@@ -1,0 +1,361 @@
+//! Exercise the actual gallery, including the mapping between the fixed header and scrollable pages.
+#[path = "../examples/gallery.rs"]
+pub mod gallery;
+use gallery::GalleryApp;
+use rusty_gui::*;
+
+type Host = rusty_gui::platform::headless::HeadlessHost<GalleryApp>;
+
+fn mount(section: &str, mode: ThemeMode, compact: bool) -> Host {
+    let app = GalleryApp::new(section, mode);
+    let theme = app.active_theme.clone();
+    Host::new(
+        app,
+        theme,
+        if compact { 390 } else { 1200 },
+        840,
+        1.,
+        compact,
+    )
+    .with_padding(Insets::all(0.))
+}
+
+fn find<'a>(node: &'a LayoutNode, label: &str) -> Option<&'a LayoutNode> {
+    if node.label == label {
+        Some(node)
+    } else {
+        node.children.iter().find_map(|n| find(n, label))
+    }
+}
+
+fn bounds(host: &mut Host, label: &str) -> Rect {
+    find(&host.layout(), label)
+        .unwrap_or_else(|| panic!("Missing {label}"))
+        .bounds
+}
+
+fn press(host: &mut Host, label: &str) {
+    let pos = bounds(host, label).center();
+    assert!(host.viewport().contains(pos), "{label} at {pos:?}");
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    host.dispatch(&Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    });
+    host.dispatch(&Event::PointerUp {
+        pos,
+        button,
+        modifiers,
+    });
+    host.layout();
+}
+
+fn key(host: &mut Host, key: Key) {
+    host.dispatch(&Event::KeyDown {
+        key,
+        modifiers: Modifiers::default(),
+    });
+    host.layout();
+}
+
+fn scroll(host: &mut Host, delta_y: f32) {
+    host.dispatch(&Event::Scroll {
+        pos: Point::new(4., 400.),
+        delta_y,
+        delta_x: 0.,
+        modifiers: Modifiers::default(),
+    });
+    host.layout();
+}
+
+#[test]
+fn every_page_reflows_and_audits_at_both_scroll_limits() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            for (section, example) in [
+                ("themes", "ThemeSelector"),
+                ("controls", "Slider"),
+                ("surfaces", "Table"),
+                ("data", "ActivityRail"),
+                ("overlays", "Open dialog"),
+            ] {
+                let mut host = mount(section, mode, compact);
+                let top = bounds(&mut host, example);
+                let nav = bounds(&mut host, "Tabs");
+                for delta in [0., 10000.] {
+                    scroll(&mut host, delta);
+                    let findings = host.audit();
+                    assert!(
+                        findings.is_empty(),
+                        "{section} {mode:?} {compact}: {findings:#?}"
+                    );
+                    assert_eq!(bounds(&mut host, "Tabs"), nav);
+                }
+                if compact {
+                    assert!(bounds(&mut host, example).y < top.y, "{section}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn selector_picker_and_fixed_header_share_one_theme() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    for (index, preset) in BUILTIN_PRESETS.iter().enumerate() {
+        press(&mut h, preset.name);
+        assert_eq!(h.widget.samples.selector.selection().preset_index, index);
+        assert_eq!(h.widget.samples.picker.hex(), preset.accent_hex);
+        assert!(h.audit().is_empty());
+    }
+    press(&mut h, "Square");
+    press(&mut h, "Compact");
+    press(&mut h, "Light");
+    let selection = h.widget.samples.selector.selection();
+    assert_eq!(
+        (selection.mode, selection.corners, selection.density),
+        (ThemeMode::Light, CornerStyle::Square, Density::Compact)
+    );
+    press(&mut h, "Saturation and brightness");
+    let samples = &h.widget.samples;
+    assert_eq!(
+        samples.selector.selection().custom_accent,
+        Some(samples.picker.hex())
+    );
+    assert_eq!(
+        h.widget.active_theme.palette.accent,
+        samples.selector.active_theme().palette.accent
+    );
+    press(&mut h, "Controls");
+    press(&mut h, "Dark mode");
+    assert_eq!(h.widget.active_theme.mode, ThemeMode::Dark);
+    let image = h.render();
+    assert_eq!(image.pixel(0, 0), h.widget.active_theme.palette.bg);
+    press(&mut h, "Themes");
+    press(&mut h, "Reset");
+    assert_eq!(
+        h.widget.samples.picker.hex(),
+        BUILTIN_PRESETS[10].accent_hex
+    );
+}
+
+#[test]
+fn keyboard_navigation_and_live_progress() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    press(&mut h, "Themes");
+    key(&mut h, Key::ArrowRight);
+    press(&mut h, "Slider");
+    key(&mut h, Key::End);
+    assert_eq!(h.widget.samples.progress.value(), 100.);
+    press(&mut h, "Surfaces");
+    press(&mut h, "Project");
+    assert!(h.widget.samples.table.sort().is_some());
+}
+
+#[test]
+fn overlays_capture_dismissal_and_guard_unsaved_changes() {
+    let mut h = mount("overlays", ThemeMode::Dark, false);
+    press(&mut h, "Actions");
+    assert!(h.widget.samples.menu.is_open());
+    key(&mut h, Key::Escape);
+    assert!(!h.widget.samples.menu.is_open());
+    press(&mut h, "Unsaved changes");
+    press(&mut h, "Open dialog");
+    assert!(h.widget.dialog.is_open());
+    assert!(h.audit().is_empty());
+    key(&mut h, Key::Escape);
+    assert!(h.widget.dialog.is_guarding());
+    key(&mut h, Key::ArrowRight);
+    key(&mut h, Key::Enter);
+    assert!(!h.widget.dialog.is_open());
+    press(&mut h, "Open sheet");
+    assert!(h.widget.sheet.is_open());
+    assert!(h.audit().is_empty());
+    key(&mut h, Key::Escape);
+    assert!(!h.widget.sheet.is_open());
+}
+
+#[test]
+fn opening_frame_has_complete_headings_and_balanced_status_rows() {
+    let mut h = mount("surfaces", ThemeMode::Dark, false);
+    for label in ["Card styles", "Split view"] {
+        let r = bounds(&mut h, label);
+        assert!(r.y >= 840. || r.bottom() <= 840., "Clipped {label} {r:?}");
+    }
+    let mut h = mount("data", ThemeMode::Dark, false);
+    let root = h.layout();
+    let mut pills = Vec::new();
+    fn collect(node: &LayoutNode, out: &mut Vec<Rect>) {
+        if node.label == "StatusPill" {
+            out.push(node.bounds);
+        }
+        for child in &node.children {
+            collect(child, out);
+        }
+    }
+    collect(&root, &mut pills);
+    let last = pills.last().unwrap_or_else(|| panic!("No status samples"));
+    assert_eq!(pills.iter().filter(|r| r.y == last.y).count(), 3);
+}
+
+#[test]
+fn drags_change_the_seed_before_pointer_release_and_hex_edits_sync_back() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    let shade = bounds(&mut h, "Saturation and brightness");
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    h.dispatch(&Event::PointerDown {
+        pos: shade.center(),
+        button,
+        modifiers,
+    });
+    let first = h.widget.samples.picker.hex();
+    let pos = Point::new(shade.x + 12., shade.y + 12.);
+    h.dispatch(&Event::PointerMove(pos));
+    assert_ne!(first, h.widget.samples.picker.hex());
+    assert_eq!(
+        h.widget.active_theme,
+        h.widget.samples.selector.active_theme()
+    );
+    h.dispatch(&Event::PointerUp {
+        pos,
+        button,
+        modifiers,
+    });
+    press(&mut h, "Reset");
+    press(&mut h, "TextBox(Custom accent)");
+    h.dispatch(&Event::TextInput("#f0448c".into()));
+    assert_eq!(h.widget.samples.picker.hex(), "#f0448c");
+}
+
+#[test]
+fn popups_and_document_actions_are_operable() {
+    let mut h = mount("controls", ThemeMode::Dark, false);
+    press(&mut h, "Close Map");
+    assert!(find(&h.layout(), "Close Map").is_none());
+    press(&mut h, "New document");
+    assert!(find(&h.layout(), "Close Note 1").is_some());
+    press(&mut h, "PickList");
+    press(&mut h, "Research");
+    assert!(find(&h.layout(), "Listbox").is_none());
+    let date = find(&h.layout(), "DatePicker")
+        .and_then(|n| find(n, "Calendar"))
+        .unwrap_or_else(|| panic!("No calendar button"))
+        .bounds;
+    let pos = date.center();
+    for event in [
+        Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        },
+        Event::PointerUp {
+            pos,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        },
+    ] {
+        h.dispatch(&event);
+    }
+    assert!(find(&h.layout(), "Next month").is_some());
+    assert!(h.audit().is_empty());
+    key(&mut h, Key::Escape);
+    assert!(find(&h.layout(), "Next month").is_none());
+}
+
+#[test]
+fn activity_can_expand_stop_and_restart() {
+    let mut h = mount("data", ThemeMode::Dark, false);
+    let before = bounds(&mut h, "ActivityRail");
+    press(&mut h, "Read 2 files");
+    assert!(bounds(&mut h, "ActivityRail").height > before.height);
+    press(&mut h, "Stop");
+    assert!(find(&h.layout(), "Stop").is_none());
+    press(&mut h, "AgentCard");
+    assert!(find(&h.layout(), "Stop").is_some());
+}
+
+#[test]
+fn menu_above_nonmodal_prompt_consumes_only_the_first_escape() {
+    let mut h = mount("overlays", ThemeMode::Light, false);
+    press(&mut h, "Request access");
+    press(&mut h, "Actions");
+    key(&mut h, Key::Escape);
+    assert!(!h.widget.samples.menu.is_open());
+    assert!(find(&h.layout(), "alertdialog").is_some());
+    key(&mut h, Key::Escape);
+    assert!(find(&h.layout(), "Declined").is_some());
+}
+
+#[test]
+fn active_theme_reaches_every_page_and_window_gutter() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    h.padding = Insets::all(h.theme.spacing.s6);
+    press(&mut h, "Iris");
+    press(&mut h, "Round");
+    press(&mut h, "Compact");
+    press(&mut h, "Light mode");
+    for name in [
+        "Themes",
+        "Controls",
+        "Surfaces",
+        "Data & Activity",
+        "Overlays",
+    ] {
+        press(&mut h, name);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            assert_eq!(h.widget.active_theme.mode, mode);
+            let findings = h.audit();
+            assert!(findings.is_empty(), "{name} {mode:?}: {findings:#?}");
+            let palette = h.widget.active_theme.palette;
+            assert_eq!(
+                find(&h.layout(), name)
+                    .and_then(|n| n.contrast)
+                    .map(|sample| sample.fg),
+                Some(palette.accent_ink)
+            );
+            press(
+                &mut h,
+                if mode == ThemeMode::Dark {
+                    "Light mode"
+                } else {
+                    "Dark mode"
+                },
+            );
+        }
+    }
+    let bg = h.widget.active_theme.palette.bg;
+    assert_ne!(bg, h.theme.palette.bg);
+    let image = h.render();
+    assert_eq!(image.pixel(0, 0), bg);
+    assert_eq!(image.pixel(1199, 839), bg);
+}
+
+#[test]
+fn desktop_chart_samples_fit_the_first_frame() {
+    let mut h = mount("data", ThemeMode::Dark, false);
+    for name in ["Sparkline", "Bars", "UptimeStrip", "Stop"] {
+        assert!(bounds(&mut h, name).bottom() < 840., "{name}");
+    }
+    scroll(&mut h, 5000.);
+    assert!(bounds(&mut h, "Heatmap").bottom() < 840.);
+    assert!(bounds(&mut h, "Timeline").bottom() < 840.);
+}
+
+#[test]
+fn compact_navigation_reveals_the_focused_control_and_preserves_input() {
+    let mut h = mount("themes", ThemeMode::Light, true);
+    h.height = 580;
+    h.layout();
+    key(&mut h, Key::Tab);
+    key(&mut h, Key::Tab);
+    key(&mut h, Key::Tab);
+    for _ in 0..5 {
+        key(&mut h, Key::Tab);
+    }
+    assert!(bounds(&mut h, "Reset").bottom() <= 580.);
+    key(&mut h, Key::Tab);
+    assert!(bounds(&mut h, "Continue").bottom() <= 580.);
+}

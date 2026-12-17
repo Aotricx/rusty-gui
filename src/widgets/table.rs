@@ -1,0 +1,529 @@
+//! Sortable tables with a scrolling body and labeled compact cards.
+use super::{
+    Control,
+    card::{child_ctx, focus, full, ink, navigate, text_node, width},
+    copy_size, label,
+    list::{RowStyle, Rows},
+};
+use crate::{
+    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode, Point,
+    Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+};
+
+/// Ordering of an active column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    /// Smaller values first.
+    Asc,
+    /// Larger values first.
+    Desc,
+}
+/// Current column and order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableSort {
+    /// Zero-based column index.
+    pub column: usize,
+    /// Direction of comparison.
+    pub direction: SortDirection,
+}
+/// Cycles a header through ascending, descending and source order.
+pub fn next_table_sort(current: Option<TableSort>, column: usize) -> Option<TableSort> {
+    let direction = match current.filter(|s| s.column == column).map(|s| s.direction) {
+        None => SortDirection::Asc,
+        Some(SortDirection::Asc) => SortDirection::Desc,
+        Some(SortDirection::Desc) => return None,
+    };
+    Some(TableSort { column, direction })
+}
+/// Horizontal alignment of values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ColumnAlign {
+    /// Align to the leading edge.
+    #[default]
+    Start,
+    /// Align to the trailing edge.
+    End,
+}
+/// Column metadata. Positive widths are relative weights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableColumn {
+    /// Application key.
+    pub key: String,
+    /// Visible column or field name.
+    pub header: String,
+    /// Value alignment.
+    pub align: ColumnAlign,
+    /// Relative width. Invalid weights default to one.
+    pub width_fraction: f32,
+    /// Whether activation changes the sort order.
+    pub sortable: bool,
+}
+impl TableColumn {
+    /// Creates a start-aligned, non-sortable column.
+    pub fn new(key: impl Into<String>, header: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            header: header.into(),
+            align: ColumnAlign::Start,
+            width_fraction: 1.,
+            sortable: false,
+        }
+    }
+    /// Chooses cell alignment.
+    #[must_use]
+    pub fn with_align(mut self, v: ColumnAlign) -> Self {
+        self.align = v;
+        self
+    }
+    /// Chooses relative width.
+    #[must_use]
+    pub fn with_width_fraction(mut self, v: f32) -> Self {
+        self.width_fraction = v;
+        self
+    }
+    /// Enables or disables the interactive header.
+    #[must_use]
+    pub fn with_sortable(mut self, v: bool) -> Self {
+        self.sortable = v;
+        self
+    }
+    fn weight(&self) -> f32 {
+        if self.width_fraction.is_finite() && self.width_fraction > 0. {
+            self.width_fraction
+        } else {
+            1.
+        }
+    }
+}
+/// A row of textual values in column order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableRow {
+    /// Application identifier.
+    pub id: String,
+    /// Missing values display and compare as empty strings.
+    pub cells: Vec<String>,
+}
+impl TableRow {
+    /// Creates a row.
+    pub fn new(id: impl Into<String>, cells: Vec<String>) -> Self {
+        Self {
+            id: id.into(),
+            cells,
+        }
+    }
+    fn value(&self, i: usize) -> &str {
+        self.cells.get(i).map_or("", String::as_str)
+    }
+}
+
+/// Single-select table. Header navigation uses Left/Right and row navigation uses Up/Down.
+#[derive(Debug)]
+pub struct Table {
+    id: WidgetId,
+    columns: Vec<TableColumn>,
+    headers: Vec<Control>,
+    rows: Vec<TableRow>,
+    source: Vec<usize>,
+    sort: Option<TableSort>,
+    selected: Option<usize>,
+    header: Option<usize>,
+    body: Rows,
+}
+impl Table {
+    /// Keeps input order until a sortable header is activated.
+    pub fn new(columns: Vec<TableColumn>, rows: Vec<TableRow>) -> Self {
+        let header = columns.iter().position(|c| c.sortable);
+        let headers = columns
+            .iter()
+            .map(|col| {
+                let mut h = Control::new();
+                h.disabled = !col.sortable;
+                h
+            })
+            .collect();
+        Self {
+            id: WidgetId::next(),
+            columns,
+            headers,
+            source: (0..rows.len()).collect(),
+            rows,
+            sort: None,
+            selected: None,
+            header,
+            body: Rows::default(),
+        }
+    }
+    /// Rows in visible order, including rows outside the viewport.
+    pub fn rows(&self) -> &[TableRow] {
+        &self.rows
+    }
+    /// Active ordering, or source order.
+    pub fn sort(&self) -> Option<TableSort> {
+        self.sort
+    }
+    /// Selected index in current sort order.
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected
+    }
+    fn cycle(&mut self, column: usize) {
+        self.sort = next_table_sort(self.sort, column);
+        let selected = self.selected.map(|i| self.source[i]);
+        let mut paired: Vec<_> = self.source.drain(..).zip(self.rows.drain(..)).collect();
+        // The source ordinal breaks ties even after switching columns or reversing.
+        paired.sort_unstable_by(|(ia, a), (ib, b)| {
+            let source = ia.cmp(ib);
+            if let Some(sort) = self.sort {
+                let cmp = a.value(column).cmp(b.value(column));
+                return match sort.direction {
+                    SortDirection::Asc => cmp,
+                    SortDirection::Desc => cmp.reverse(),
+                }
+                .then(source);
+            }
+            source
+        });
+        for (i, row) in paired {
+            if selected == Some(i) {
+                self.selected = Some(self.rows.len());
+            }
+            self.source.push(i);
+            self.rows.push(row);
+        }
+        if let Some(i) = self.selected {
+            self.body.reveal(i);
+        }
+    }
+    fn gap(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.spacing.touch_gap
+        } else {
+            0.
+        }
+    }
+    fn stacked(&self, w: f32, ctx: &UiContext<'_>) -> bool {
+        ctx.compact || self.per_line(w, ctx) < self.columns.len()
+    }
+    fn row_height(&self, w: f32, ctx: &UiContext<'_>) -> f32 {
+        let t = ctx.theme;
+        if self.stacked(w, ctx) {
+            (t.spacing.s4 + self.columns.len() as f32 * t.control_heights.xs)
+                .max(ctx.control_height())
+        } else {
+            ctx.control_height() + t.spacing.s2
+        }
+    }
+    fn per_line(&self, w: f32, ctx: &UiContext<'_>) -> usize {
+        let gap = Self::gap(ctx);
+        let min = if ctx.compact {
+            ctx.control_height()
+        } else {
+            ctx.theme.control_heights.xs
+        };
+        (((w + gap) / (min.max(ctx.theme.control_heights.md * 2.) + gap)).floor() as usize)
+            .min(self.columns.len())
+            .max(1)
+    }
+    fn header_height(&self, w: f32, ctx: &UiContext<'_>) -> f32 {
+        self.columns.len().div_ceil(self.per_line(w, ctx)) as f32
+            * (ctx.control_height() + ctx.theme.spacing.touch_gap)
+    }
+    fn header_fill(&self, i: usize, ctx: &UiContext<'_>) -> Color {
+        let p = &ctx.theme.palette;
+        let h = &self.headers[i];
+        if h.hovered && h.pressed {
+            p.press
+        } else if h.hovered {
+            p.hover
+        } else {
+            p.surface_sunken
+        }
+    }
+    fn cell(&self, row: Rect, j: usize, ctx: &UiContext<'_>) -> (Rect, Option<Rect>, Rect) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        if self.stacked(row.width, ctx) {
+            let h = t.control_heights.xs;
+            let r = Rect::new(
+                row.x + s.s3,
+                row.y + s.s2 + j as f32 * h,
+                row.width - 2. * s.s3,
+                h,
+            );
+            let field = Rect::new(r.x, r.y, r.width * 0.4, h);
+            (
+                r,
+                Some(field),
+                Rect::new(
+                    field.right() + s.s2,
+                    r.y,
+                    r.right() - field.right() - s.s2,
+                    h,
+                ),
+            )
+        } else {
+            let h = self.headers[j].bounds;
+            let r = Rect::new(h.x, row.y, h.width, row.height);
+            (r, None, r.inset(Insets::symmetric(s.s3, 0.)))
+        }
+    }
+    fn row_style(&self, i: usize, ctx: &UiContext<'_>) -> RowStyle {
+        let t = ctx.theme;
+        let selected = Some(i) == self.selected;
+        RowStyle {
+            fill: self.body.fill(i, selected, t.palette.surface, t),
+            selected,
+            radius: if ctx.compact { t.radii.lg } else { 0. },
+            divider: !ctx.compact,
+            focused: ctx.is_focus_visible(self.id)
+                && self.header.is_none()
+                && i == self.selected.unwrap_or(0),
+        }
+    }
+    fn keyboard(&mut self, key: Key) -> EventResponse {
+        let len = self.columns.len();
+        let enabled = |i: usize| self.columns[i].sortable;
+        match key {
+            Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End if self.header.is_some() => {
+                self.header = navigate(self.header, len, key, enabled);
+            }
+            Key::ArrowUp if self.header.is_none() && self.selected.unwrap_or(0) == 0 => {
+                self.header = self.columns.iter().position(|c| c.sortable);
+            }
+            Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End if !self.rows.is_empty() => {
+                if self.header.is_some() && key == Key::ArrowUp {
+                    return EventResponse::IGNORED;
+                }
+                self.selected = if self.header.take().is_some() {
+                    Some(0)
+                } else {
+                    navigate(self.selected, self.rows.len(), key, |_| true)
+                };
+                if let Some(i) = self.selected {
+                    self.body.reveal(i);
+                }
+            }
+            Key::Enter | Key::Character(' ') => {
+                if let Some(j) = self.header {
+                    self.cycle(j);
+                } else if !self.rows.is_empty() {
+                    self.selected.get_or_insert(0);
+                } else {
+                    return EventResponse::IGNORED;
+                }
+            }
+            _ => return EventResponse::IGNORED,
+        }
+        EventResponse::HANDLED_REPAINT
+    }
+}
+impl Widget for Table {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let w = full(c, 0., ctx.theme).width;
+        full(
+            c,
+            self.header_height(w, ctx)
+                + Rows::extent(self.rows.len(), self.row_height(w, ctx), Self::gap(ctx)),
+            ctx.theme,
+        )
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let gap = Self::gap(ctx);
+        let per = self.per_line(r.width, ctx);
+        let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r);
+        let mut y = r.y;
+        for (line, cols) in self.columns.chunks(per).enumerate() {
+            let total: f64 = cols.iter().map(|c| f64::from(c.weight())).sum();
+            let min = if ctx.compact {
+                ctx.control_height()
+            } else {
+                t.control_heights.xs
+            };
+            let extra = (r.width + gap - (min + gap) * cols.len() as f32).max(0.);
+            let mut x = r.x;
+            for (k, col) in cols.iter().enumerate() {
+                let j = line * per + k;
+                let w = min + extra * (f64::from(col.weight()) / total) as f32;
+                let b = Rect::new(x, y, w, ctx.control_height());
+                self.headers[j].bounds = b;
+                root.children.push(
+                    LayoutNode::new(self.headers[j].id, &col.header, WidgetRole::Control, b)
+                        .with_interactive(col.sortable)
+                        .with_contrast(p.text, self.header_fill(j, ctx), false),
+                );
+                x += w + gap;
+            }
+            y += ctx.control_height() + t.spacing.touch_gap;
+        }
+        let body = Rect::new(r.x, y.min(r.bottom()), r.width, r.bottom() - y);
+        self.body
+            .layout(body, self.rows.len(), self.row_height(r.width, ctx), gap);
+        let mut viewport = self.body.node(self.id, "Rows");
+        for i in self.body.visible() {
+            let data = &self.rows[i];
+            let r = self.body.row(i);
+            let bg = self.row_style(i, ctx).fill;
+            let mut row = LayoutNode::new(self.id, &data.id, WidgetRole::Control, r);
+            for (j, col) in self.columns.iter().enumerate() {
+                let (cell, field, value) = self.cell(r, j, ctx);
+                let mut node = LayoutNode::new(self.id, &col.key, WidgetRole::Container, cell);
+                if let Some(field) = field {
+                    node.children.push(text_node(
+                        self.id,
+                        &col.header,
+                        field,
+                        ink(p.muted, bg, t),
+                        bg,
+                    ));
+                }
+                node.children
+                    .push(text_node(self.id, data.value(j), value, p.text, bg));
+                row.children.push(node);
+            }
+            viewport.children.push(row);
+        }
+        root.children.push(viewport);
+        root
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        for (j, col) in self.columns.iter().enumerate() {
+            let r = self.headers[j].bounds;
+            let radius = CornerRadii::all(t.radii.sm);
+            let bg = self.header_fill(j, ctx);
+            c.fill_rounded_rect(r, radius, bg);
+            if self.header == Some(j) && ctx.is_focus_visible(self.id) {
+                let d = t.focus_width + t.focus_offset;
+                focus(c, r.inset(Insets::all(d)), radius.inner(d), t);
+            }
+            let mut slot = r.inset(Insets::symmetric(s.s3, 0.));
+            let text_w = width(&col.header, t.type_scale.label);
+            if col.align == ColumnAlign::End {
+                let w = (text_w + if col.sortable { s.s4 } else { 0. }).min(slot.width);
+                slot.x = slot.right() - w;
+                slot.width = w;
+            }
+            if col.sortable {
+                let active = self.sort.filter(|v| v.column == j);
+                let x = if col.align == ColumnAlign::End {
+                    let x = slot.x + s.s1;
+                    slot.x += s.s4;
+                    x
+                } else {
+                    (slot.x + text_w + s.s2 + s.s0_5).min(slot.right() - s.s1)
+                };
+                let y = r.center().y;
+                let color = if active.is_some() {
+                    ink(p.accent_ink, bg, t)
+                } else {
+                    ink(p.muted, bg, t)
+                };
+                let sign = if active.is_some_and(|v| v.direction == SortDirection::Desc) {
+                    -1.
+                } else {
+                    1.
+                };
+                for dx in [-s.s1, s.s1] {
+                    c.draw_line(
+                        Point::new(x + dx, y + sign * s.s0_5),
+                        Point::new(x, y - sign * s.s0_5),
+                        t.focus_width,
+                        color,
+                    );
+                }
+                if active.is_some() {
+                    c.draw_line(
+                        Point::new(x, y - sign * s.s0_5),
+                        Point::new(x, y + sign * s.s1_5),
+                        t.focus_width,
+                        color,
+                    );
+                }
+                slot.width = (slot.width - s.s4).max(0.);
+            }
+            label(c, slot, &col.header, t.type_scale.label, p.text, false);
+        }
+        c.push_clip(self.body.bounds);
+        for i in self.body.visible() {
+            let style = self.row_style(i, ctx);
+            let bg = style.fill;
+            self.body.decorate(c, i, style, t);
+            for (j, col) in self.columns.iter().enumerate() {
+                let (_, field, mut value) = self.cell(self.body.row(i), j, ctx);
+                if let Some(field) = field {
+                    label(
+                        c,
+                        field,
+                        &col.header,
+                        t.type_scale.label,
+                        ink(p.muted, bg, t),
+                        false,
+                    );
+                }
+                let text = self.rows[i].value(j);
+                if col.align == ColumnAlign::End {
+                    let w = width(text, copy_size(ctx)).min(value.width);
+                    value.x = value.right() - w;
+                    value.width = w;
+                }
+                label(c, value, text, copy_size(ctx), p.text, false);
+            }
+        }
+        c.pop_clip();
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let focused = ctx.is_focused(self.id);
+        if let Event::KeyDown { key, .. } = *e {
+            if focused {
+                return self.keyboard(key);
+            }
+        }
+        let (mut result, selected) = self.body.pointer(e, focused, |_| true);
+        if let Some(i) = selected {
+            self.selected = Some(i);
+            self.header = None;
+        }
+
+        let hit = match e {
+            Event::PointerMove(pos)
+            | Event::PointerDown { pos, .. }
+            | Event::PointerUp { pos, .. } => self
+                .headers
+                .iter()
+                .position(|h| h.bounds.contains_half_open(*pos)),
+            _ => None,
+        };
+        let mut sort = None;
+        for (j, h) in self.headers.iter_mut().enumerate() {
+            if matches!(
+                e,
+                Event::PointerMove(_) | Event::PointerDown { .. } | Event::PointerUp { .. }
+            ) && hit != Some(j)
+                && !h.pressed
+            {
+                result.needs_repaint |= h.hovered;
+                h.reset();
+                continue;
+            }
+            let (response, clicked) = h.handle(e, &child_ctx(ctx, self.id, h.id));
+            result = result.merge(response);
+            if response.request_focus {
+                self.header = Some(j);
+            }
+            if clicked && hit == Some(j) {
+                sort = Some(j);
+            }
+        }
+        if let Some(j) = sort {
+            self.cycle(j);
+        }
+        result.release_focus &= !result.request_focus;
+        result
+    }
+}

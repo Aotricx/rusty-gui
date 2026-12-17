@@ -1,0 +1,208 @@
+//! Core `Widget` trait, `UiContext`, stable `WidgetId`, and dismissable `LayerStack`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::event::{Event, EventResponse};
+use crate::geometry::{Constraints, Point, Rect, Size};
+use crate::layout::LayoutNode;
+use crate::paint::Canvas;
+use crate::theme::Theme;
+
+static NEXT_WIDGET_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Stable unique identifier for a widget instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WidgetId(u64);
+
+impl WidgetId {
+    /// Allocates a fresh unique widget ID.
+    #[must_use]
+    pub fn next() -> Self {
+        Self(NEXT_WIDGET_ID.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Creates a deterministic widget ID (useful in tests and fixtures).
+    #[must_use]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw numeric identifier.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// Shared read-only UI context passed into every widget's measure, layout, paint, and event passes.
+#[derive(Debug, Clone, Copy)]
+pub struct UiContext<'a> {
+    /// Active theme tokens.
+    pub theme: &'a Theme,
+    /// Currently focused widget, if any.
+    pub focused: Option<WidgetId>,
+    /// Physical-to-logical scale factor (`1.0` standard, `2.0` Retina).
+    pub scale_factor: f32,
+    /// `true` when operating in compact / touch mode (44px minimum targets).
+    pub compact: bool,
+    /// `true` when focus was activated via keyboard navigation (`:focus-visible`).
+    ///
+    /// Non-text controls (buttons, tabs, charts, cards) only draw focus rings when
+    /// `focus_visible` is `true`, keeping pointer clicks calm and outline-free.
+    pub focus_visible: bool,
+}
+
+impl<'a> UiContext<'a> {
+    /// Returns `true` if `id` currently holds keyboard focus.
+    #[must_use]
+    pub fn is_focused(&self, id: WidgetId) -> bool {
+        self.focused == Some(id)
+    }
+
+    /// Returns `true` if `id` holds keyboard-visible focus (`:focus-visible`) and should
+    /// display an outer keyboard focus ring.
+    #[must_use]
+    pub fn is_focus_visible(&self, id: WidgetId) -> bool {
+        self.focus_visible && self.focused == Some(id)
+    }
+
+    /// Standard control height for desktop vs compact/touch mode.
+    #[must_use]
+    pub fn control_height(&self) -> f32 {
+        if self.compact {
+            self.theme.control_heights.touch
+        } else {
+            self.theme.control_heights.md
+        }
+    }
+}
+
+/// Core trait implemented by every widget in `rusty-gui`.
+pub trait Widget {
+    /// Returns this widget's stable identifier.
+    fn id(&self) -> WidgetId;
+
+    /// Measures the desired size of this widget within `constraints`.
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size;
+
+    /// Assigns `bounds` to this widget and returns its `LayoutNode` for automated probes.
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode;
+
+    /// Renders this widget onto `canvas`.
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>);
+
+    /// Handles an incoming UI event.
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse;
+
+    /// Optional logical rectangle of the active text caret or IME composition anchor,
+    /// used by native hosts to position IME candidate windows.
+    fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
+        None
+    }
+}
+
+/// Kind of dismissable overlay registered on `LayerStack`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerKind {
+    /// Anchored popover or menu.
+    Popover,
+    /// Blocking modal dialog or sheet.
+    Modal,
+    /// Passive tooltip (never absorbs presses).
+    Passive,
+}
+
+/// A single active overlay entry on `LayerStack`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerEntry {
+    /// Identifier of the overlay widget.
+    pub id: WidgetId,
+    /// Layer behavior kind.
+    pub kind: LayerKind,
+    /// Bounding boxes considered "inside" this layer (popover + trigger).
+    pub inside_rects: Vec<Rect>,
+    /// Whether Escape dismisses this layer.
+    pub dismiss_on_escape: bool,
+    /// Whether an outside pointer-down dismisses this layer.
+    pub dismiss_on_outside: bool,
+}
+
+/// Unified overlay dismiss stack ensuring Escape and outside-press dismiss only the topmost layer.
+#[derive(Debug, Default, Clone)]
+pub struct LayerStack {
+    layers: Vec<LayerEntry>,
+}
+
+impl LayerStack {
+    /// Creates an empty layer stack.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { layers: Vec::new() }
+    }
+
+    /// Pushes or updates a layer at the top of the stack.
+    pub fn push(&mut self, entry: LayerEntry) {
+        self.layers.retain(|l| l.id != entry.id);
+        self.layers.push(entry);
+    }
+
+    /// Removes a layer by ID.
+    pub fn remove(&mut self, id: WidgetId) {
+        self.layers.retain(|l| l.id != id);
+    }
+
+    /// Returns the topmost non-passive layer ID, if any.
+    #[must_use]
+    pub fn top_interactive(&self) -> Option<WidgetId> {
+        self.layers
+            .iter()
+            .rev()
+            .find(|l| l.kind != LayerKind::Passive)
+            .map(|l| l.id)
+    }
+
+    /// Evaluates an Escape key press, returning the layer ID to dismiss (if any).
+    ///
+    /// Only the topmost interactive layer is considered: a non-dismissible top modal blocks
+    /// Escape from reaching layers beneath it.
+    #[must_use]
+    pub fn handle_escape(&self) -> Option<WidgetId> {
+        let top = self
+            .layers
+            .iter()
+            .rev()
+            .find(|l| l.kind != LayerKind::Passive)?;
+        if top.dismiss_on_escape {
+            Some(top.id)
+        } else {
+            None
+        }
+    }
+
+    /// Evaluates a pointer-down at `pos`, returning `(dismissed_layer_id, consume_click)`.
+    #[must_use]
+    pub fn handle_pointer_down(&self, pos: Point) -> (Option<WidgetId>, bool) {
+        let interactive_count = self
+            .layers
+            .iter()
+            .filter(|l| l.kind != LayerKind::Passive)
+            .count();
+        let Some(top) = self
+            .layers
+            .iter()
+            .rev()
+            .find(|l| l.kind != LayerKind::Passive)
+        else {
+            return (None, false);
+        };
+        if top.inside_rects.iter().any(|r| r.contains_half_open(pos)) {
+            return (None, false);
+        }
+        if top.dismiss_on_outside {
+            let consume = top.kind == LayerKind::Modal || interactive_count > 1;
+            (Some(top.id), consume)
+        } else {
+            (None, top.kind == LayerKind::Modal)
+        }
+    }
+}

@@ -1,0 +1,521 @@
+//! A single-choice trigger and anchored, scrollable listbox.
+use super::{Control, copy_size, label};
+use crate::{
+    Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerEntry, LayerKind,
+    LayerStack, LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId,
+    WidgetRole,
+};
+use std::{cell::RefCell, rc::Rc};
+
+/// Dropdown selection. Lay out the trigger in the normal flow and paint it
+/// after siblings. Use [`Self::with_layers`] to share the host dismissal stack.
+#[derive(Debug)]
+pub struct PickList {
+    control: Control,
+    options: Vec<(WidgetId, String)>,
+    selected: Option<usize>,
+    active: usize,
+    empty_feedback: bool,
+    pressed_row: Option<usize>,
+    wheel: RowWheel,
+    first: usize,
+    visible: usize,
+    layers: Rc<RefCell<LayerStack>>,
+    viewport: Option<Rect>,
+    menu: Option<Rect>,
+    menu_id: WidgetId,
+}
+impl PickList {
+    /// Creates a list with its first item selected. Empty lists cannot open.
+    #[must_use]
+    pub fn new(options: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let options: Vec<_> = options
+            .into_iter()
+            .map(|s| (WidgetId::next(), s.into()))
+            .collect();
+        Self {
+            control: Control::new(),
+            selected: (!options.is_empty()).then_some(0),
+            options,
+            active: 0,
+            empty_feedback: false,
+            pressed_row: None,
+            wheel: RowWheel::default(),
+            first: 0,
+            visible: 0,
+            layers: Rc::default(),
+            viewport: None,
+            menu: None,
+            menu_id: WidgetId::next(),
+        }
+    }
+    /// Connects the list to a shared stack before opening.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
+        self.close();
+        self.layers = layers;
+        self
+    }
+    /// Constrains the menu to the available space above or below the trigger.
+    pub fn set_viewport(&mut self, viewport: Rect) {
+        self.viewport = Some(viewport);
+    }
+    /// Creates a disabled trigger when requested.
+    #[must_use]
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.set_disabled(disabled);
+        self
+    }
+    /// Disabling a list dismisses its overlay.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.control.disabled = disabled;
+        if disabled {
+            self.close();
+            self.control.reset();
+        }
+    }
+    /// Returns the chosen option index.
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+    /// Chooses an existing option.
+    pub fn set_selected(&mut self, index: usize) {
+        if index < self.options.len() {
+            self.selected = Some(index);
+            self.active = index;
+            self.reveal();
+        }
+    }
+    /// Whether the listbox is visible.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.menu.is_some()
+    }
+    /// The listbox's current border box, excluding the trigger.
+    #[must_use]
+    pub fn overlay_bounds(&self) -> Option<Rect> {
+        self.menu
+    }
+
+    fn reveal(&mut self) {
+        self.first = self
+            .first
+            .min(self.active)
+            .max((self.active + 1).saturating_sub(self.visible))
+            .min(self.options.len().saturating_sub(self.visible));
+    }
+
+    fn position(&mut self, ctx: &UiContext<'_>) {
+        let r = self.control.bounds;
+        let pad = ctx.theme.spacing.s1;
+        let gap = ctx.theme.spacing.s2;
+        let row = ctx.control_height();
+        let spacing = row_gap(ctx);
+        let desired = (row + spacing) * self.options.len() as f32 - spacing + 2. * pad;
+        let (above, space) = if let Some(v) = self.viewport {
+            let top = r.y - v.y - gap;
+            let bottom = v.bottom() - r.bottom() - gap;
+            let above = desired > bottom && top > bottom;
+            (above, if above { top } else { bottom })
+        } else {
+            (false, desired)
+        };
+        self.visible = self
+            .options
+            .len()
+            .min(((space - 2. * pad + spacing) / (row + spacing)).floor() as usize);
+        if self.visible == 0 {
+            self.close();
+            return;
+        }
+        self.first = self.first.min(self.options.len() - self.visible);
+        let h = self.visible as f32 * (row + spacing) - spacing + 2. * pad;
+        let y = if above {
+            r.y - gap - h
+        } else {
+            r.bottom() + gap
+        };
+        let mut menu = Rect::new(r.x, y, r.width, h);
+        if let Some(v) = self.viewport {
+            menu.width = menu.width.min(v.width);
+            menu.x = menu.x.clamp(v.x, v.x + (v.width - menu.width).max(0.));
+        }
+        self.menu = Some(menu);
+        self.layers.borrow_mut().push(LayerEntry {
+            id: self.id(),
+            kind: LayerKind::Popover,
+            inside_rects: vec![r, menu],
+            dismiss_on_escape: true,
+            dismiss_on_outside: true,
+        });
+    }
+
+    fn open(&mut self, ctx: &UiContext<'_>) {
+        self.active = self.selected.unwrap_or_default();
+        self.position(ctx);
+        self.reveal();
+    }
+
+    /// Dismisses the listbox without committing the active row.
+    pub fn close(&mut self) {
+        self.wheel = RowWheel::default();
+        if self.menu.take().is_some() {
+            self.layers.borrow_mut().remove(self.id());
+        }
+        self.pressed_row = None;
+    }
+
+    fn rows(&self, ctx: &UiContext<'_>) -> impl Iterator<Item = (usize, Rect)> + use<> {
+        let inner = self
+            .menu
+            .unwrap_or_default()
+            .inset(Insets::all(ctx.theme.spacing.s1));
+        let h = ctx.control_height();
+        let stride = h + row_gap(ctx);
+        let first = self.first;
+        (0..self.visible).map(move |i| {
+            (
+                first + i,
+                Rect::new(inner.x, inner.y + i as f32 * stride, inner.width, h),
+            )
+        })
+    }
+    fn row_at(&self, pos: Point, ctx: &UiContext<'_>) -> Option<usize> {
+        if self.empty_feedback {
+            return None;
+        }
+        self.rows(ctx)
+            .find(|(_, r)| r.contains_half_open(pos))
+            .map(|(i, _)| i)
+    }
+
+    fn row_color(&self, i: usize, ctx: &UiContext<'_>) -> crate::Color {
+        let p = &ctx.theme.palette;
+        if self.pressed_row == Some(i) {
+            p.press
+        } else if self.selected == Some(i) {
+            p.selected
+        } else if !self.empty_feedback && self.active == i {
+            p.hover
+        } else {
+            p.surface_overlay
+        }
+    }
+
+    fn trigger_colors(&self, ctx: &UiContext<'_>) -> (crate::Color, crate::Color) {
+        let p = &ctx.theme.palette;
+        if self.control.disabled {
+            (p.muted, p.bg)
+        } else if self.control.pressed {
+            (p.text, p.press)
+        } else if self.control.hovered {
+            (p.text, p.hover)
+        } else {
+            (p.text, p.surface_control)
+        }
+    }
+}
+
+impl PickList {
+    pub(super) fn show_results(
+        &mut self,
+        id: WidgetId,
+        bounds: Rect,
+        options: Vec<(WidgetId, String)>,
+        ctx: &UiContext<'_>,
+    ) {
+        self.control.id = id;
+        self.control.bounds = bounds;
+        self.empty_feedback = options.is_empty();
+        self.options = options;
+        if self.empty_feedback {
+            self.options.push((WidgetId::next(), "No matches".into()));
+        }
+        self.first = 0;
+        self.pressed_row = None;
+        self.wheel = RowWheel::default();
+        self.selected = None;
+        self.open(ctx);
+    }
+    pub(super) fn top(&self) -> bool {
+        self.layers.borrow().top_interactive() == Some(self.id())
+    }
+    pub(super) fn paint_popup(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        let size = copy_size(ctx);
+        if let Some(menu) = self.menu {
+            let radii = CornerRadii::all(t.radii.lg);
+            c.draw_elevation_shadow(menu, radii, 3, t.mode);
+            c.fill_rounded_rect(menu, radii, p.surface_overlay);
+            c.stroke_rounded_rect(menu, radii, t.focus_width * 0.5, p.border);
+            for (i, row) in self.rows(ctx) {
+                let radius = radii.inner(s.s1);
+                c.fill_rounded_rect(row, radius, self.row_color(i, ctx));
+                if !self.empty_feedback && self.active == i {
+                    c.stroke_rounded_rect(row, radius, t.focus_width * 0.5, p.muted);
+                }
+                if self.selected == Some(i) {
+                    c.fill_circle(Point::new(row.x + s.s3, row.center().y), s.s1, p.accent_ink);
+                }
+                label(
+                    c,
+                    row.inset(Insets::symmetric(s.s6, 0.)),
+                    &self.options[i].1,
+                    size,
+                    p.text,
+                    false,
+                );
+            }
+        }
+    }
+}
+impl Drop for PickList {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Widget for PickList {
+    fn id(&self) -> WidgetId {
+        self.control.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(ctx.theme.spacing.s8 * 6., ctx.control_height()))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.control.bounds = r;
+        if self.is_open() && self.top() {
+            self.position(ctx);
+        }
+        let (fg, bg) = self.trigger_colors(ctx);
+        let mut node = LayoutNode::new(self.id(), "PickList", WidgetRole::Control, r)
+            .with_interactive(!self.control.disabled)
+            .with_contrast(fg, bg, false);
+        if let Some(menu) = self.menu {
+            let children = self
+                .rows(ctx)
+                .map(|(i, row)| {
+                    let (id, text) = &self.options[i];
+                    LayoutNode::new(
+                        *id,
+                        text,
+                        if self.empty_feedback {
+                            WidgetRole::Text
+                        } else {
+                            WidgetRole::Control
+                        },
+                        row,
+                    )
+                    .with_contrast(
+                        ctx.theme.palette.text,
+                        self.row_color(i, ctx),
+                        false,
+                    )
+                })
+                .collect();
+            node.children.push(
+                LayoutNode::new(self.menu_id, "Listbox", WidgetRole::Overlay, menu)
+                    .with_children(children),
+            );
+        }
+        node
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let r = self.control.bounds;
+        let s = t.spacing;
+        let (ink, fill) = self.trigger_colors(ctx);
+        self.control.focus(c, ctx);
+        let radii = CornerRadii::all(t.radii.md);
+        c.fill_rounded_rect(r, radii, fill);
+        c.stroke_rounded_rect(
+            r,
+            radii,
+            t.focus_width * 0.5,
+            if self.control.hovered {
+                p.border_strong
+            } else {
+                p.border
+            },
+        );
+        let size = copy_size(ctx);
+        if let Some(i) = self.selected {
+            let mut text = r.inset(Insets::symmetric(s.s3, 0.));
+            text.width = (text.width - s.s5).max(0.);
+            label(c, text, &self.options[i].1, size, ink, false);
+        }
+        let x = r.right() - s.s4;
+        let y = r.center().y;
+        let dy = if self.is_open() { -s.s0_5 } else { s.s0_5 };
+        for dx in [-s.s1, s.s1] {
+            c.draw_line(
+                Point::new(x + dx, y - dy),
+                Point::new(x, y + dy),
+                t.focus_width,
+                ink,
+            );
+        }
+        self.paint_popup(c, ctx);
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.control.disabled || self.options.is_empty() {
+            return EventResponse::IGNORED;
+        }
+        if let Some(menu) = self.menu {
+            if !self.top() {
+                return EventResponse::IGNORED;
+            }
+            match event {
+                Event::FocusLost => {
+                    self.close();
+                    self.control.reset();
+                    return EventResponse {
+                        needs_repaint: true,
+                        ..EventResponse::IGNORED
+                    };
+                }
+                Event::KeyDown { key, .. } => {
+                    let last = self.options.len() - 1;
+                    match key {
+                        Key::Escape if self.layers.borrow().handle_escape() == Some(self.id()) => {
+                            self.close()
+                        }
+                        Key::Tab => {
+                            self.close();
+                            return EventResponse {
+                                needs_repaint: true,
+                                ..EventResponse::IGNORED
+                            };
+                        }
+                        Key::ArrowUp => self.active = self.active.saturating_sub(1),
+                        Key::ArrowDown => self.active = (self.active + 1).min(last),
+                        Key::Home => self.active = 0,
+                        Key::End => self.active = last,
+                        Key::Enter | Key::Character(' ') => {
+                            if self.empty_feedback {
+                                return EventResponse::HANDLED_REPAINT;
+                            }
+                            self.selected = Some(self.active);
+                            self.close();
+                        }
+                        _ => return EventResponse::IGNORED,
+                    }
+                    self.reveal();
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    let (dismiss, consume) = self.layers.borrow().handle_pointer_down(*pos);
+                    if dismiss == Some(self.id()) {
+                        self.close();
+                        return EventResponse {
+                            handled: consume,
+                            release_focus: true,
+                            ..EventResponse::HANDLED_REPAINT
+                        };
+                    }
+                    if menu.contains_half_open(*pos) {
+                        self.pressed_row = self.row_at(*pos, ctx);
+                        return EventResponse::HANDLED_REPAINT;
+                    }
+                }
+                Event::PointerMove(pos) if menu.contains_half_open(*pos) => {
+                    if let Some(i) = self.row_at(*pos, ctx) {
+                        self.active = i;
+                    }
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                Event::PointerUp {
+                    pos,
+                    button: MouseButton::Left,
+                    ..
+                } if self.pressed_row.is_some() => {
+                    if self.pressed_row == self.row_at(*pos, ctx) {
+                        self.selected = self.pressed_row;
+                        self.close();
+                    }
+                    self.pressed_row = None;
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                Event::Scroll {
+                    pos,
+                    delta_x,
+                    delta_y,
+                    ..
+                } if menu.contains_half_open(*pos) => {
+                    let Some(steps) = self.wheel.steps(*delta_x, *delta_y, ctx) else {
+                        return EventResponse::IGNORED;
+                    };
+                    let next = self
+                        .first
+                        .saturating_add_signed(steps)
+                        .min(self.options.len() - self.visible);
+                    if self.first != next {
+                        self.first = next;
+                        self.pressed_row = None;
+                        return EventResponse::HANDLED_REPAINT;
+                    }
+                    return EventResponse {
+                        handled: true,
+                        ..EventResponse::IGNORED
+                    };
+                }
+                _ => {}
+            }
+        } else if ctx.is_focused(self.id())
+            && matches!(
+                event,
+                Event::KeyDown {
+                    key: Key::ArrowDown | Key::ArrowUp,
+                    ..
+                }
+            )
+        {
+            self.open(ctx);
+            return EventResponse::HANDLED_REPAINT;
+        }
+        let (resp, activated) = self.control.handle(event, ctx);
+        if activated {
+            if self.is_open() {
+                self.close();
+            } else {
+                self.open(ctx);
+            }
+        }
+        resp
+    }
+}
+
+pub(super) fn row_gap(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.spacing.touch_gap
+    } else {
+        0.
+    }
+}
+
+/// Keep sub-row motion in logical pixels, independently of keyboard focus.
+#[derive(Default, Debug)]
+pub(super) struct RowWheel(f64);
+impl RowWheel {
+    pub(super) fn steps(&mut self, x: f32, y: f32, ctx: &UiContext<'_>) -> Option<isize> {
+        if !x.is_finite() || !y.is_finite() || y == 0. || x.abs() > y.abs() {
+            return None;
+        }
+        if self.0.signum() != f64::from(y).signum() {
+            self.0 = 0.;
+        }
+        self.0 += f64::from(y);
+        let stride = f64::from(ctx.control_height() + row_gap(ctx));
+        let rows = (self.0 / stride).trunc();
+        self.0 %= stride;
+        Some(rows as isize)
+    }
+}

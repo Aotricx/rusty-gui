@@ -1,0 +1,194 @@
+//! Built-in automated UI geometry, alignment, hit-target, clipping, and WCAG contrast probes.
+//!
+//! Every widget test suite must run `audit_tree` across dark & light modes and desktop & compact
+//! viewports, asserting zero findings before a widget can be considered done.
+
+use crate::geometry::Rect;
+use crate::layout::{ClipPolicy, LayoutNode, OverlapPolicy, WidgetRole};
+
+/// Kind of UI invariant violation detected by `audit_tree`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FindingKind {
+    /// Node extends outside the viewport or its parent's bounds.
+    OutOfBounds,
+    /// Interactive control has zero width or height.
+    CollapsedControl,
+    /// Interactive control is smaller than the minimum hit target (`24px` desktop, `44px` compact).
+    SmallHitTarget,
+    /// Inner content overflows its node's padded content box.
+    ContentOverflow,
+    /// Two non-overlay sibling nodes overlap each other.
+    SiblingOverlap,
+    /// Foreground/background pair fails WCAG 2.2 AA contrast (`4.5:1` text, `3.0:1` UI).
+    LowContrast,
+}
+
+/// A single actionable violation returned by `audit_tree`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbeFinding {
+    /// Violation category.
+    pub kind: FindingKind,
+    /// Label of the offending node.
+    pub node: String,
+    /// Human-readable diagnostic message.
+    pub detail: String,
+}
+
+/// Minimum desktop interactive hit target in logical pixels.
+pub const MIN_DESKTOP_TARGET: f32 = 24.0;
+/// Minimum compact / touch interactive hit target in logical pixels.
+pub const MIN_COMPACT_TARGET: f32 = 44.0;
+
+/// Audits a laid-out widget tree against `viewport` and returns all violations.
+///
+/// Pass means the returned `Vec<ProbeFinding>` is empty.
+#[must_use]
+pub fn audit_tree(root: &LayoutNode, viewport: Rect, compact: bool) -> Vec<ProbeFinding> {
+    let mut findings = Vec::new();
+    audit_node(root, viewport, None, false, compact, &mut findings);
+    findings
+}
+
+fn audit_node(
+    node: &LayoutNode,
+    viewport: Rect,
+    parent_bounds: Option<Rect>,
+    in_scroll_viewport: bool,
+    compact: bool,
+    findings: &mut Vec<ProbeFinding>,
+) {
+    const EPS: f32 = 0.5;
+
+    // 1. Viewport containment check (skipped for scrolled descendants clipped intentionally).
+    if !in_scroll_viewport
+        && (node.bounds.x < viewport.x - EPS
+            || node.bounds.y < viewport.y - EPS
+            || node.bounds.right() > viewport.right() + EPS
+            || node.bounds.bottom() > viewport.bottom() + EPS)
+    {
+        findings.push(ProbeFinding {
+            kind: FindingKind::OutOfBounds,
+            node: node.label.clone(),
+            detail: format!("bounds {:?} exceed viewport {:?}", node.bounds, viewport),
+        });
+    }
+
+    // 2. Parent containment check (for non-overlay, non-scrolled children).
+    if node.role != WidgetRole::Overlay && !in_scroll_viewport {
+        if let Some(parent) = parent_bounds {
+            if node.bounds.x < parent.x - EPS
+                || node.bounds.y < parent.y - EPS
+                || node.bounds.right() > parent.right() + EPS
+                || node.bounds.bottom() > parent.bottom() + EPS
+            {
+                findings.push(ProbeFinding {
+                    kind: FindingKind::OutOfBounds,
+                    node: node.label.clone(),
+                    detail: format!("bounds {:?} exceed parent bounds {:?}", node.bounds, parent),
+                });
+            }
+        }
+    }
+
+    // 3. Interactive hit-target checks.
+    if node.interactive {
+        if node.bounds.is_empty() {
+            findings.push(ProbeFinding {
+                kind: FindingKind::CollapsedControl,
+                node: node.label.clone(),
+                detail: format!("interactive control has empty bounds {:?}", node.bounds),
+            });
+        } else {
+            let min_target = if compact {
+                MIN_COMPACT_TARGET
+            } else {
+                MIN_DESKTOP_TARGET
+            };
+            if node.bounds.width + EPS < min_target || node.bounds.height + EPS < min_target {
+                findings.push(ProbeFinding {
+                    kind: FindingKind::SmallHitTarget,
+                    node: node.label.clone(),
+                    detail: format!(
+                        "size {:.1}x{:.1} is below minimum {:.1}px target ({})",
+                        node.bounds.width,
+                        node.bounds.height,
+                        min_target,
+                        if compact { "compact" } else { "desktop" }
+                    ),
+                });
+            }
+        }
+    }
+
+    // 4. Content overflow / squeezed padding check.
+    if let Some(content) = node.content_bounds {
+        let inner = node.bounds.inset(node.padding);
+        if content.x < inner.x - EPS
+            || content.y < inner.y - EPS
+            || content.right() > inner.right() + EPS
+            || content.bottom() > inner.bottom() + EPS
+        {
+            findings.push(ProbeFinding {
+                kind: FindingKind::ContentOverflow,
+                node: node.label.clone(),
+                detail: format!(
+                    "content {:?} spills outside padded inner rect {:?}",
+                    content, inner
+                ),
+            });
+        }
+    }
+
+    // 5. Contrast check.
+    if let Some(sample) = node.contrast {
+        let required = if sample.large_or_ui { 3.0 } else { 4.5 };
+        let actual = sample.fg.contrast_ratio(sample.bg);
+        if actual + 0.01 < required {
+            findings.push(ProbeFinding {
+                kind: FindingKind::LowContrast,
+                node: node.label.clone(),
+                detail: format!(
+                    "contrast {:.2}:1 ({} on {}) is below {:.1}:1",
+                    actual,
+                    sample.fg.to_hex(),
+                    sample.bg.to_hex(),
+                    required
+                ),
+            });
+        }
+    }
+
+    // 6. Sibling overlap check (ignoring overlays and intentional stack containers).
+    if node.overlap_policy == OverlapPolicy::Forbid {
+        for i in 0..node.children.len() {
+            let a = &node.children[i];
+            if a.role == WidgetRole::Overlay || a.bounds.is_empty() {
+                continue;
+            }
+            for b in &node.children[(i + 1)..] {
+                if b.role == WidgetRole::Overlay || b.bounds.is_empty() {
+                    continue;
+                }
+                if a.bounds.overlaps(&b.bounds, 1.0) {
+                    findings.push(ProbeFinding {
+                        kind: FindingKind::SiblingOverlap,
+                        node: format!("{} <-> {}", a.label, b.label),
+                        detail: format!("siblings overlap: {:?} and {:?}", a.bounds, b.bounds),
+                    });
+                }
+            }
+        }
+    }
+
+    let child_in_scroll = in_scroll_viewport || node.clip_policy == ClipPolicy::ScrollViewport;
+    for child in &node.children {
+        audit_node(
+            child,
+            viewport,
+            Some(node.bounds),
+            child_in_scroll,
+            compact,
+            findings,
+        );
+    }
+}

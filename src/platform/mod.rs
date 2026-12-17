@@ -1,0 +1,209 @@
+//! Platform backends: cross-platform headless renderer/test harness and native OS windows
+//! built directly on system libraries with zero third-party crate dependencies.
+
+pub mod dialogs;
+pub mod headless;
+
+#[cfg(target_os = "macos")]
+pub mod macos;
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+
+#[cfg(target_os = "windows")]
+pub mod windows;
+
+use crate::theme::Theme;
+use crate::widget::Widget;
+
+/// Configuration for opening a preview window or headless render target.
+#[derive(Debug, Clone)]
+pub struct WindowConfig {
+    /// Window title.
+    pub title: String,
+    /// Logical window width in pixels.
+    pub width: u32,
+    /// Logical window height in pixels.
+    pub height: u32,
+    /// Theme applied to the viewport.
+    pub theme: Theme,
+    /// Whether compact / touch rules apply.
+    pub compact: bool,
+}
+
+impl WindowConfig {
+    /// Creates a standard desktop window configuration.
+    #[must_use]
+    pub fn desktop(title: impl Into<String>, width: u32, height: u32, theme: Theme) -> Self {
+        Self {
+            title: title.into(),
+            width,
+            height,
+            theme,
+            compact: false,
+        }
+    }
+}
+
+/// Runs a live native window on supported desktop platforms (macOS AppKit/Metal,
+/// Linux X11, and Windows Win32 via zero-dependency system FFI).
+///
+/// On unsupported targets or headless environments without a display server, returns
+/// a descriptive error explaining to use `headless::HeadlessHost`.
+pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::run_window(config, widget)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::run_window(config, widget)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::run_window(config, widget)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (config, widget);
+        Err(
+            "Live native windowing is not yet implemented for this target OS; use `platform::headless::HeadlessHost` to render PNG snapshots and run probes."
+                .to_string(),
+        )
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_metal;
+
+use crate::{
+    Event, EventResponse, UiContext, WidgetId,
+    input::{CaptureManager, CursorIcon},
+};
+
+/// Per-window interaction state. Neither backend schedules frames independently of this state.
+#[derive(Default)]
+struct HostInput {
+    blurred: bool,
+    restore: Option<WidgetId>,
+    capture: CaptureManager,
+    cursor: CursorIcon,
+    armed: bool,
+    composing: bool,
+    pointer_seen: bool,
+    focus_visible: bool,
+}
+
+impl HostInput {
+    /// Headless hosts default `focus_visible` to `true` so direct snapshot tests that assign
+    /// `host.focused = Some(id)` exercise keyboard focus rings; any pointer press clears it.
+    fn headless() -> Self {
+        Self {
+            focus_visible: true,
+            ..Self::default()
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        widget: &mut dyn Widget,
+        event: &Event,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        if self.blurred && !matches!(event, Event::FocusGained | Event::Resize(_)) {
+            return (EventResponse::IGNORED, None);
+        }
+        if matches!(event, Event::FocusGained) && self.blurred {
+            ctx.focused = self.restore.take();
+            self.blurred = false;
+        }
+        let mut focus_vis_changed = false;
+        use crate::{ImeEvent, Key};
+        match event {
+            Event::PointerMove(_) | Event::PointerUp { .. } => self.pointer_seen = true,
+            Event::PointerDown { .. } | Event::MultiClick { .. } => {
+                self.pointer_seen = true;
+                if self.focus_visible {
+                    self.focus_visible = false;
+                    focus_vis_changed = true;
+                }
+            }
+            Event::KeyDown { key: Key::Tab, .. } => {
+                if !self.focus_visible {
+                    self.focus_visible = true;
+                    focus_vis_changed = true;
+                }
+            }
+            Event::Ime(ImeEvent::Start | ImeEvent::Preedit { .. }) => self.composing = true,
+            Event::Ime(ImeEvent::Commit { .. } | ImeEvent::Cancel | ImeEvent::End) => {
+                self.composing = false
+            }
+            Event::FocusLost if self.composing => {
+                self.composing = false;
+                widget.handle_event(&Event::Ime(ImeEvent::Cancel), &ctx);
+            }
+            _ => {}
+        }
+        ctx.focus_visible = self.focus_visible;
+        let mut resp = widget.handle_event(event, &ctx);
+        if focus_vis_changed {
+            resp.needs_repaint = true;
+        }
+        if matches!(event, Event::FocusLost) {
+            self.restore = ctx.focused.filter(|_| !resp.release_focus);
+            self.blurred = true;
+            self.capture.on_window_blur();
+            self.cursor = CursorIcon::Default;
+            resp.needs_repaint = true;
+            ctx.focused = None;
+            // Legacy fields stop dragging on blur but update hover only on movement.
+            // Send the exit after cancellation so it cannot extend a selection.
+            if std::mem::take(&mut self.pointer_seen) {
+                widget.handle_event(&Event::PointerMove(crate::Point::new(-1., -1.)), &ctx);
+            }
+        } else if !self.blurred {
+            if resp.request_focus {
+                ctx.focused = Some(widget.id());
+            } else if resp.release_focus {
+                ctx.focused = None;
+            }
+            match event {
+                Event::PointerDown {
+                    button: crate::MouseButton::Left,
+                    ..
+                } if resp.handled => self.capture.capture(widget.id()),
+                Event::PointerUp {
+                    button: crate::MouseButton::Left,
+                    ..
+                }
+                | Event::KeyDown {
+                    key: crate::Key::Escape,
+                    ..
+                } => self.capture.release_all(),
+                _ => {}
+            }
+            if let Some(icon) = resp.cursor {
+                self.cursor = icon;
+            } else if matches!(event, Event::PointerMove(_) | Event::PointerUp { .. }) {
+                self.cursor = CursorIcon::Default;
+            }
+        }
+        self.armed = if self.blurred {
+            false
+        } else if resp.request_tick {
+            true
+        } else if resp.handled || matches!(event, Event::Tick { .. } | Event::PointerUp { .. }) {
+            false
+        } else {
+            self.armed
+        };
+        (resp, ctx.focused)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub mod macos_accessibility;
+#[cfg(target_os = "macos")]
+mod macos_input;
+#[cfg(target_os = "macos")]
+pub mod macos_native;

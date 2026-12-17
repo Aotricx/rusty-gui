@@ -1,0 +1,16 @@
+//! Shared text layout, wrapping, Unicode/word segmentation, selection, editing, and undo history.
+
+pub mod buffer;
+pub mod editor;
+pub mod history;
+pub mod layout;
+pub mod segmentation;
+
+pub use buffer::TextBuffer;
+pub use editor::{Composition, Edit, EditorState, Movement, Selection};
+pub use history::{DEFAULT_MAX_HISTORY, EditKind, History, Transaction};
+pub use layout::{Affinity, TextLayout, TextLine, TextPosition, WrapMode};
+pub use segmentation::{
+    clamp_to_char_boundary, clamp_to_grapheme_boundary, is_grapheme_boundary, line_range_at,
+    next_grapheme, next_word, prev_grapheme, prev_word, word_range_at,
+};

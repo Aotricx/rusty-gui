@@ -1,0 +1,501 @@
+//! Scrollable viewport widget with clipped painting, translated hit testing, and scrollbars.
+use crate::{
+    Animated, Canvas, ClipPolicy, Constraints, CornerRadii, Easing, Event, EventResponse, Insets,
+    Key, LayoutNode, MouseButton, Pace, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec, WheelOutcome},
+};
+use std::cell::Cell;
+
+// EventResponse has no numeric remainder. Scope the return slot to the synchronous
+// child dispatch so a nested viewport can bubble both axes through plain Widgets.
+thread_local! {
+ static REMAINDER: Cell<Option<Option<WheelOutcome>>> = const {Cell::new(None)};
+}
+pub(super) fn report_wheel(outcome: WheelOutcome) {
+    if REMAINDER.get().is_some() {
+        REMAINDER.set(Some(Some(outcome)));
+    }
+}
+fn child_wheel(
+    child: &mut impl Widget,
+    e: &Event,
+    c: &UiContext<'_>,
+) -> (EventResponse, Option<WheelOutcome>) {
+    struct Restore(Option<Option<WheelOutcome>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REMAINDER.set(self.0);
+        }
+    }
+    let _restore = Restore(REMAINDER.replace(Some(None)));
+    let response = child.handle_event(e, c);
+    (response, REMAINDER.get().flatten())
+}
+
+/// Owns only an in-flight transition. Instant input remains authoritative.
+#[derive(Default)]
+pub(super) struct SmoothScroll(Option<Animated<Point>>);
+
+impl SmoothScroll {
+    pub(super) fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    pub(super) fn start(
+        &mut self,
+        state: &mut ScrollState,
+        target: ScrollState,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let from = Point::new(state.offset_x, state.offset_y);
+        let tween = self
+            .0
+            .get_or_insert_with(|| Animated::new(from, Pace::Normal, Easing::EaseInOutCubic));
+        tween.set_target(
+            Point::new(target.offset_x, target.offset_y),
+            &c.theme.motion,
+        );
+        self.advance(state, 0., c)
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        state: &mut ScrollState,
+        dt: f32,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let Some(tween) = &mut self.0 else {
+            return EventResponse::IGNORED;
+        };
+        let active = tween.advance(dt, &c.theme.motion);
+        let before = *state;
+        let pos = tween.value();
+        state.set_offset(pos.x, pos.y);
+        if !active || pos.x != state.offset_x || pos.y != state.offset_y {
+            self.cancel();
+        }
+        EventResponse {
+            needs_repaint: before != *state,
+            request_tick: self.0.is_some(),
+            ..EventResponse::IGNORED
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    vertical: bool,
+    grab: f32,
+}
+
+/// A clipped child viewport. Layout and input both use window coordinates:
+/// the child is laid out at the translated content origin, even during drags.
+pub struct Scrollable<W> {
+    id: WidgetId,
+    /// Retained content.
+    pub child: W,
+    bounds: Rect,
+    size: Option<Size>,
+    axes: ScrollAxes,
+    state: ScrollState,
+    smooth: SmoothScroll,
+    bar: ScrollbarSpec,
+    drag: Option<Drag>,
+    captured: bool,
+    inside: bool,
+    child_focus: bool,
+}
+impl<W: Widget> Scrollable<W> {
+    /// Creates a vertical viewport sized from the child's measurement.
+    pub fn new(child: W) -> Self {
+        Self {
+            id: WidgetId::next(),
+            child,
+            bounds: Rect::ZERO,
+            size: None,
+            axes: ScrollAxes::VERTICAL,
+            state: ScrollState::default(),
+            smooth: SmoothScroll::default(),
+            bar: ScrollbarSpec::default(),
+            drag: None,
+            captured: false,
+            inside: false,
+            child_focus: false,
+        }
+    }
+    /// Sets the permitted directions.
+    #[must_use]
+    pub fn with_axes(mut self, axes: ScrollAxes) -> Self {
+        self.axes = axes;
+        self
+    }
+    /// Overrides the intrinsic content extent along scrollable axes.
+    #[must_use]
+    pub fn with_content_size(mut self, size: Size) -> Self {
+        self.size = Some(size);
+        self
+    }
+    /// Current offset and clamped extents.
+    pub fn state(&self) -> ScrollState {
+        self.state
+    }
+    /// Vertical hit rail and draggable thumb.
+    pub fn vertical_scrollbar(&self) -> Option<ScrollbarGeometry> {
+        self.state
+            .vertical_scrollbar(self.bounds, self.bar, self.state.can_scroll_x())
+    }
+    /// Horizontal hit rail and draggable thumb.
+    pub fn horizontal_scrollbar(&self) -> Option<ScrollbarGeometry> {
+        self.state
+            .horizontal_scrollbar(self.bounds, self.bar, self.state.can_scroll_y())
+    }
+    /// Animates to a clamped content offset in logical pixels after layout.
+    /// Merge the returned response into the host event to schedule frames.
+    pub fn scroll_to_smooth(&mut self, offset: Point, c: &UiContext<'_>) -> EventResponse {
+        if self.drag.is_some() {
+            return EventResponse::IGNORED;
+        }
+        let mut target = self.state;
+        target.set_offset(offset.x, offset.y);
+        let response = self.smooth.start(&mut self.state, target, c);
+        if response.needs_repaint {
+            self.arrange(c);
+        }
+        response
+    }
+    /// Smoothly reveals a content-local rectangle with the minimum displacement.
+    pub fn scroll_to_rect_smooth(&mut self, target: Rect, c: &UiContext<'_>) -> EventResponse {
+        let mut dest = self.state;
+        dest.scroll_to_rect(target, 0.);
+        self.scroll_to_smooth(Point::new(dest.offset_x, dest.offset_y), c)
+    }
+    /// Minimally reveals a content-local target and immediately updates child hit testing.
+    pub fn scroll_to_rect(&mut self, target: Rect, margin: f32, c: &UiContext<'_>) -> bool {
+        self.smooth.cancel();
+        let changed = self.state.scroll_to_rect(target, margin);
+        if changed {
+            self.arrange(c);
+        }
+        changed
+    }
+    /// Scrolls by logical pixels, returning any excess for an ancestor.
+    pub fn scroll_by(&mut self, x: f32, y: f32, c: &UiContext<'_>) -> WheelOutcome {
+        self.smooth.cancel();
+        let result = self.state.apply_wheel(x, y, self.axes);
+        if result.consumed_any() {
+            self.arrange(c);
+        }
+        result
+    }
+    fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
+        if c.is_focused(self.id) && self.child_focus {
+            UiContext {
+                focused: Some(self.child.id()),
+                ..*c
+            }
+        } else {
+            *c
+        }
+    }
+    fn arrange(&mut self, c: &UiContext<'_>) -> LayoutNode {
+        let r = self.state.content_to_viewport(
+            Point::new(self.bounds.x, self.bounds.y),
+            Rect::from_origin_size(Point::ZERO, self.state.content_size),
+        );
+        self.child.layout(r, &self.context(c))
+    }
+    fn move_thumb(&mut self, d: Drag, pos: Point, c: &UiContext<'_>) {
+        if d.vertical {
+            if let Some(bar) = self.vertical_scrollbar() {
+                self.state.drag_vertical_thumb(
+                    bar.track,
+                    bar.thumb.height,
+                    pos.y - d.grab - bar.thumb.y,
+                );
+            }
+        } else if let Some(bar) = self.horizontal_scrollbar() {
+            self.state.drag_horizontal_thumb(
+                bar.track,
+                bar.thumb.width,
+                pos.x - d.grab - bar.thumb.x,
+            );
+        }
+        self.arrange(c);
+    }
+}
+impl<W: Widget> Widget for Scrollable<W> {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
+        l.constrain(
+            self.size
+                .unwrap_or_else(|| self.child.measure(l, &self.context(c))),
+        )
+    }
+    fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        let hit = if c.compact {
+            c.control_height()
+        } else {
+            c.theme.control_heights.xs
+        };
+        self.bar = ScrollbarSpec {
+            thickness: hit,
+            min_thumb_length: hit,
+            margin: 0.,
+        };
+        let measured = self.size.unwrap_or_else(|| {
+            self.child.measure(
+                Constraints::loose(Size::new(
+                    if self.axes.horizontal {
+                        f32::INFINITY
+                    } else {
+                        r.width
+                    },
+                    if self.axes.vertical {
+                        f32::INFINITY
+                    } else {
+                        r.height
+                    },
+                )),
+                &self.context(c),
+            )
+        });
+        self.state.content_size = Size::new(
+            if self.axes.horizontal && measured.width.is_finite() {
+                measured.width.max(r.width)
+            } else {
+                r.width
+            },
+            if self.axes.vertical && measured.height.is_finite() {
+                measured.height.max(r.height)
+            } else {
+                r.height
+            },
+        );
+        self.state.viewport_size = r.size();
+        self.state.clamp();
+        self.smooth.advance(&mut self.state, 0., c);
+        LayoutNode::new(self.id, "Scrollable", WidgetRole::Container, r)
+            .with_clip_policy(ClipPolicy::ScrollViewport)
+            .with_children(vec![self.arrange(c)])
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+        let t = c.theme;
+        if c.is_focus_visible(self.id) && !self.child_focus {
+            canvas.draw_focus_ring(
+                self.bounds,
+                CornerRadii::all(t.radii.md),
+                t.focus_width,
+                t.focus_offset,
+                t.palette.focus,
+            );
+        }
+        canvas.push_clip(self.bounds);
+        self.child.paint(canvas, &self.context(c));
+        for (vertical, bar) in [
+            (true, self.vertical_scrollbar()),
+            (false, self.horizontal_scrollbar()),
+        ] {
+            if let Some(b) = bar {
+                let thin = t.spacing.s2;
+                let trim = |r: Rect| {
+                    if vertical {
+                        Rect::new(r.right() - thin, r.y, thin, r.height)
+                    } else {
+                        Rect::new(r.x, r.bottom() - thin, r.width, thin)
+                    }
+                };
+                let radius = CornerRadii::all(thin * 0.5);
+                canvas.fill_rounded_rect(trim(b.track), radius, t.palette.surface_sunken);
+                let pad = t.focus_width * 0.5;
+                canvas.fill_rounded_rect(
+                    trim(b.thumb).inset(Insets::all(pad)),
+                    radius.inner(pad),
+                    if self.drag.is_some_and(|d| d.vertical == vertical) {
+                        t.palette.text
+                    } else {
+                        t.palette.muted
+                    },
+                );
+            }
+        }
+        canvas.pop_clip();
+    }
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        self.child
+            .ime_cursor_rect(&self.context(c))?
+            .intersection(&self.bounds)
+    }
+    fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let response = self.input(e, c);
+        let dt = match *e {
+            Event::Tick { dt_ms } => dt_ms,
+            _ => 0.,
+        };
+        let motion = self.smooth.advance(&mut self.state, dt, c);
+        if motion.needs_repaint {
+            self.arrange(c);
+        }
+        response.merge(motion)
+    }
+}
+impl<W: Widget> Scrollable<W> {
+    fn input(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let child_ctx = self.context(c);
+        match *e {
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                ..
+            } => {
+                if !self.bounds.contains_half_open(pos) {
+                    return EventResponse::IGNORED;
+                }
+                self.smooth.cancel();
+                let (response, rest) = child_wheel(&mut self.child, e, &child_ctx);
+                let (x, y) = match rest {
+                    Some(out) => (out.remaining_x, out.remaining_y),
+                    None if response.handled => return response,
+                    None => (delta_x, delta_y),
+                };
+                let out = self.scroll_by(x, y, c);
+                report_wheel(out);
+                return if out.consumed_any() {
+                    response.merge(EventResponse::HANDLED_REPAINT)
+                } else {
+                    response
+                };
+            }
+            Event::PointerDown { pos, button, .. } => {
+                if !self.bounds.contains_half_open(pos) {
+                    return EventResponse::IGNORED;
+                }
+                if button == MouseButton::Left {
+                    for (vertical, bar) in [
+                        (true, self.vertical_scrollbar()),
+                        (false, self.horizontal_scrollbar()),
+                    ] {
+                        if let Some(b) = bar.filter(|b| b.track.contains_half_open(pos)) {
+                            let grab = if b.thumb.contains_half_open(pos) {
+                                if vertical {
+                                    pos.y - b.thumb.y
+                                } else {
+                                    pos.x - b.thumb.x
+                                }
+                            } else if vertical {
+                                b.thumb.height * 0.5
+                            } else {
+                                b.thumb.width * 0.5
+                            };
+                            let d = Drag { vertical, grab };
+                            self.smooth.cancel();
+                            self.drag = Some(d);
+                            self.child_focus = false;
+                            self.move_thumb(d, pos, c);
+                            return EventResponse {
+                                request_focus: true,
+                                ..EventResponse::HANDLED_REPAINT
+                            };
+                        }
+                    }
+                }
+                self.captured = true;
+            }
+            Event::PointerMove(pos) => {
+                if let Some(d) = self.drag {
+                    self.move_thumb(d, pos, c);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                let was = self.inside;
+                self.inside = self.bounds.contains_half_open(pos);
+                if !self.inside && !self.captured {
+                    if was {
+                        return self.child.handle_event(
+                            &Event::PointerMove(Point::new(f32::MIN, f32::MIN)),
+                            &child_ctx,
+                        );
+                    }
+                    return EventResponse::IGNORED;
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            } => {
+                if button == MouseButton::Left {
+                    if let Some(d) = self.drag.take() {
+                        self.move_thumb(d, pos, c);
+                        return EventResponse::HANDLED_REPAINT;
+                    }
+                }
+                if !std::mem::take(&mut self.captured) {
+                    return EventResponse::IGNORED;
+                }
+                if !self.bounds.contains_half_open(pos) {
+                    return self.child.handle_event(
+                        &Event::PointerUp {
+                            pos: Point::new(f32::MIN, f32::MIN),
+                            button,
+                            modifiers,
+                        },
+                        &child_ctx,
+                    );
+                }
+            }
+            Event::MultiClick { pos, .. } if !self.bounds.contains_half_open(pos) => {
+                return EventResponse::IGNORED;
+            }
+            Event::FocusLost => {
+                self.drag = None;
+                self.captured = false;
+                self.inside = false;
+            }
+            _ => {}
+        }
+        let mut response = self.child.handle_event(e, &child_ctx);
+        if response.request_focus {
+            self.child_focus = true
+        }
+        if response.release_focus {
+            self.child_focus = false
+        }
+        if matches!(
+            e,
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            }
+        ) && !response.handled
+        {
+            self.child_focus = false;
+            response.request_focus = true;
+            response.release_focus = false;
+            response = response.merge(EventResponse::HANDLED_REPAINT);
+        }
+        if let Event::KeyDown { key, .. } = *e {
+            if !response.handled && c.is_focused(self.id) {
+                let step = c.control_height();
+                let page = self.bounds.height;
+                let (x, y) = match key {
+                    Key::ArrowDown => (0., step),
+                    Key::ArrowUp => (0., -step),
+                    Key::ArrowLeft => (-step, 0.),
+                    Key::ArrowRight => (step, 0.),
+                    Key::PageUp => (0., -page),
+                    Key::PageDown => (0., page),
+                    Key::Home => (-self.state.offset_x, -self.state.offset_y),
+                    Key::End => (self.state.max_offset_x(), self.state.max_offset_y()),
+                    _ => return response,
+                };
+                if self.scroll_by(x, y, c).consumed_any() {
+                    return response.merge(EventResponse::HANDLED_REPAINT);
+                }
+            }
+        }
+        response
+    }
+}

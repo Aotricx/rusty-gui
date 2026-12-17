@@ -1,0 +1,910 @@
+//! Pure-Rust, zero-dependency TrueType (`.ttf` / `.ttc`) font parser and analytical
+//! anti-aliased scanline rasterizer.
+//!
+//! Supports `head`, `hhea`, `hmtx`, `maxp`, `loca` (16-bit & 32-bit), `glyf` (simple &
+//! compound glyphs), `cmap` (formats 4 & 12), and `kern` (format 0). Outlines are flattened
+//! adaptively from quadratic Bézier curves and rasterized using exact signed scanline area
+//! coverage for crisp, FreeType-grade anti-aliasing at any logical size and HiDPI scale.
+
+use std::collections::HashMap;
+
+/// A single rasterized anti-aliased glyph bitmap in physical pixels.
+#[derive(Debug, Clone)]
+pub struct RasterGlyph {
+    /// Width of the coverage bitmap in physical pixels.
+    pub width: u32,
+    /// Height of the coverage bitmap in physical pixels.
+    pub height: u32,
+    /// Horizontal bearing from pen origin to left edge of bitmap (physical pixels).
+    pub offset_x: i32,
+    /// Vertical offset from baseline (positive downward) to top edge of bitmap (physical pixels).
+    pub offset_y: i32,
+    /// Horizontal pen advance in physical pixels.
+    pub advance: f32,
+    /// Row-major coverage mask (`0..=255`), length `width * height`.
+    pub coverage: Vec<u8>,
+}
+
+/// Parsed TrueType face referencing owned font file bytes.
+pub struct TrueTypeFont {
+    data: Vec<u8>,
+    units_per_em: u16,
+    ascent: i16,
+    descent: i16,
+    line_gap: i16,
+    index_to_loc_format: i16,
+    num_hmetrics: u16,
+    num_glyphs: u16,
+    hmtx_off: usize,
+    loca_off: usize,
+    glyf_off: usize,
+    cmap: Option<(u16, usize)>,
+    kern_pairs: HashMap<(u16, u16), i16>,
+}
+
+impl TrueTypeFont {
+    /// Parses a `.ttf` file or the specified face index (`face_index`) inside a `.ttc` collection.
+    #[must_use]
+    pub fn from_bytes(data: Vec<u8>, face_index: usize) -> Option<Self> {
+        let sfnt_off = if data.len() >= 12 && &data[0..4] == b"ttcf" {
+            let num_fonts = read_u32(&data, 8)? as usize;
+            if face_index >= num_fonts {
+                return None;
+            }
+            read_u32(&data, 12 + face_index * 4)? as usize
+        } else {
+            0
+        };
+
+        let num_tables = read_u16(&data, sfnt_off + 4)? as usize;
+        let mut tables: HashMap<[u8; 4], (usize, usize)> = HashMap::with_capacity(num_tables);
+        for i in 0..num_tables {
+            let rec = sfnt_off + 12 + i * 16;
+            if rec + 16 > data.len() {
+                return None;
+            }
+            let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
+            let offset = read_u32(&data, rec + 8)? as usize;
+            let length = read_u32(&data, rec + 12)? as usize;
+            if offset + length <= data.len() {
+                tables.insert(tag, (offset, length));
+            }
+        }
+
+        let (head_off, _) = *tables.get(b"head")?;
+        let (hhea_off, _) = *tables.get(b"hhea")?;
+        let (hmtx_off, _) = *tables.get(b"hmtx")?;
+        let (maxp_off, _) = *tables.get(b"maxp")?;
+        let (loca_off, _) = *tables.get(b"loca")?;
+        let (glyf_off, _) = *tables.get(b"glyf")?;
+        let (cmap_off, _) = *tables.get(b"cmap")?;
+
+        let units_per_em = read_u16(&data, head_off + 18)?;
+        if units_per_em == 0 {
+            return None;
+        }
+        let index_to_loc_format = read_i16(&data, head_off + 50)?;
+
+        let ascent = read_i16(&data, hhea_off + 4)?;
+        let descent = read_i16(&data, hhea_off + 6)?;
+        let line_gap = read_i16(&data, hhea_off + 8)?;
+        let num_hmetrics = read_u16(&data, hhea_off + 34)?;
+        let num_glyphs = read_u16(&data, maxp_off + 4)?;
+
+        let mut kern_pairs = HashMap::new();
+        if let Some(&(kern_off, _)) = tables.get(b"kern") {
+            parse_kern_table(&data, kern_off, &mut kern_pairs);
+        }
+
+        Some(Self {
+            units_per_em,
+            ascent,
+            descent,
+            line_gap,
+            index_to_loc_format,
+            num_hmetrics,
+            num_glyphs,
+            hmtx_off,
+            loca_off,
+            glyf_off,
+            cmap: Self::select_cmap(&data, cmap_off),
+            kern_pairs,
+            data,
+        })
+    }
+
+    /// Units per em from the `head` table.
+    #[must_use]
+    pub const fn units_per_em(&self) -> f32 {
+        self.units_per_em as f32
+    }
+
+    /// Ascender height in pixels at `px_size`.
+    #[must_use]
+    pub fn ascent_px(&self, px_size: f32) -> f32 {
+        (f32::from(self.ascent) / self.units_per_em()) * px_size
+    }
+
+    /// Descender depth (typically negative) in pixels at `px_size`.
+    #[must_use]
+    pub fn descent_px(&self, px_size: f32) -> f32 {
+        (f32::from(self.descent) / self.units_per_em()) * px_size
+    }
+
+    /// Natural line height in pixels at `px_size`.
+    #[must_use]
+    pub fn line_height_px(&self, px_size: f32) -> f32 {
+        let raw = (f32::from(self.ascent) - f32::from(self.descent) + f32::from(self.line_gap))
+            / self.units_per_em()
+            * px_size;
+        raw.max(px_size * 1.2)
+    }
+
+    /// Maps a Unicode scalar value to a TrueType glyph index via `cmap` (format 12 or 4).
+    #[must_use]
+    pub fn glyph_index(&self, ch: char) -> u16 {
+        let cp = ch as u32;
+        let Some((fmt, sub_off)) = self.cmap else {
+            return 0;
+        };
+        let gid = match fmt {
+            12 => lookup_cmap_format12(&self.data, sub_off, cp).unwrap_or(0),
+            4 if cp <= 0xFFFF => lookup_cmap_format4(&self.data, sub_off, cp as u16).unwrap_or(0),
+            _ => 0,
+        };
+        if gid < self.num_glyphs { gid } else { 0 }
+    }
+
+    fn select_cmap(data: &[u8], cmap_off: usize) -> Option<(u16, usize)> {
+        let num_subtables = read_u16(data, cmap_off + 2)?;
+
+        let mut best_subtable: Option<(u16, usize)> = None;
+        for i in 0..(num_subtables as usize) {
+            let rec = cmap_off + 4 + i * 8;
+            let Some(pid) = read_u16(data, rec) else {
+                continue;
+            };
+            let Some(eid) = read_u16(data, rec + 2) else {
+                continue;
+            };
+            let Some(sub_rel) = read_u32(data, rec + 4) else {
+                continue;
+            };
+            let sub_off = cmap_off + sub_rel as usize;
+            let Some(fmt) = read_u16(data, sub_off) else {
+                continue;
+            };
+            if (pid == 3 && eid == 10 && fmt == 12) || (pid == 0 && fmt == 12) {
+                best_subtable = Some((12, sub_off));
+                break;
+            }
+            if ((pid == 3 && eid == 1) || pid == 0) && fmt == 4 {
+                best_subtable = Some((4, sub_off));
+            }
+        }
+
+        best_subtable
+    }
+
+    /// Returns horizontal advance width in pixels for `glyph_id` at `px_size`.
+    #[must_use]
+    pub fn advance_px(&self, glyph_id: u16, px_size: f32) -> f32 {
+        let scale = px_size / self.units_per_em();
+        let idx = usize::from(glyph_id);
+        let num_h = usize::from(self.num_hmetrics);
+        let adv = if num_h == 0 {
+            0
+        } else if idx < num_h {
+            read_u16(&self.data, self.hmtx_off + idx * 4).unwrap_or(0)
+        } else {
+            read_u16(&self.data, self.hmtx_off + (num_h - 1) * 4).unwrap_or(0)
+        };
+        f32::from(adv) * scale
+    }
+
+    /// Returns horizontal kerning adjustment in pixels between two glyphs at `px_size`.
+    #[must_use]
+    pub fn kerning_px(&self, left: u16, right: u16, px_size: f32) -> f32 {
+        self.kern_pairs
+            .get(&(left, right))
+            .map_or(0.0, |&k| (f32::from(k) / self.units_per_em()) * px_size)
+    }
+
+    /// Rasterizes `glyph_id` at physical pixel size `px_size` with optional synthetic emboldening
+    /// (`extra_weight_px >= 0.0`) for Medium / SemiBold weights on single-file variable fonts.
+    #[must_use]
+    pub fn rasterize(&self, glyph_id: u16, px_size: f32, extra_weight_px: f32) -> RasterGlyph {
+        let advance = self.advance_px(glyph_id, px_size);
+        let mut contours = Vec::new();
+        self.collect_contours(glyph_id, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut contours);
+
+        if contours.is_empty() {
+            return RasterGlyph {
+                width: 0,
+                height: 0,
+                offset_x: 0,
+                offset_y: 0,
+                advance,
+                coverage: Vec::new(),
+            };
+        }
+
+        let scale = px_size / self.units_per_em();
+        // Convert contours into pixel coordinates with Y pointing downward from baseline (y = 0).
+        let mut edges: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+
+        for contour in &contours {
+            if contour.is_empty() {
+                continue;
+            }
+            let segs = flatten_contour(contour, scale);
+            for (x0, y0, x1, y1) in segs {
+                min_x = min_x.min(x0).min(x1);
+                max_x = max_x.max(x0).max(x1);
+                min_y = min_y.min(y0).min(y1);
+                max_y = max_y.max(y0).max(y1);
+                if (y0 - y1).abs() > 1e-6 {
+                    edges.push((x0, y0, x1, y1));
+                }
+            }
+        }
+
+        if edges.is_empty() || !min_x.is_finite() {
+            return RasterGlyph {
+                width: 0,
+                height: 0,
+                offset_x: 0,
+                offset_y: 0,
+                advance,
+                coverage: Vec::new(),
+            };
+        }
+
+        let pad_right = extra_weight_px.ceil().max(0.0) as i32 + 1;
+        let ix0 = min_x.floor() as i32 - 1;
+        let iy0 = min_y.floor() as i32 - 1;
+        let ix1 = max_x.ceil() as i32 + pad_right;
+        let iy1 = max_y.ceil() as i32 + 1;
+
+        let width = (ix1 - ix0).max(1) as usize;
+        let height = (iy1 - iy0).max(1) as usize;
+        let mut coverage = rasterize_edges_analytical(&edges, ix0, iy0, width, height);
+
+        if extra_weight_px > 0.05 {
+            embolden_horizontal(&mut coverage, width, height, extra_weight_px);
+        }
+
+        RasterGlyph {
+            width: width as u32,
+            height: height as u32,
+            offset_x: ix0,
+            offset_y: iy0,
+            advance: advance + extra_weight_px * 0.45,
+            coverage,
+        }
+    }
+
+    fn glyph_data_range(&self, glyph_id: u16) -> Option<(usize, usize)> {
+        if glyph_id >= self.num_glyphs {
+            return None;
+        }
+        let idx = usize::from(glyph_id);
+        let (off0, off1) = if self.index_to_loc_format == 0 {
+            let a = usize::from(read_u16(&self.data, self.loca_off + idx * 2)?) * 2;
+            let b = usize::from(read_u16(&self.data, self.loca_off + (idx + 1) * 2)?) * 2;
+            (a, b)
+        } else {
+            let a = read_u32(&self.data, self.loca_off + idx * 4)? as usize;
+            let b = read_u32(&self.data, self.loca_off + (idx + 1) * 4)? as usize;
+            (a, b)
+        };
+        if off1 <= off0 {
+            return None;
+        }
+        let start = self.glyf_off + off0;
+        let end = self.glyf_off + off1;
+        if end <= self.data.len() {
+            Some((start, end))
+        } else {
+            None
+        }
+    }
+
+    fn collect_contours(
+        &self,
+        glyph_id: u16,
+        transform: [f32; 6],
+        depth: u8,
+        out: &mut Vec<Vec<OutlinePoint>>,
+    ) {
+        if depth > 6 {
+            return;
+        }
+        let Some((start, end)) = self.glyph_data_range(glyph_id) else {
+            return;
+        };
+        let Some(num_contours) = read_i16(&self.data, start) else {
+            return;
+        };
+        if num_contours > 0 {
+            parse_simple_glyph(
+                &self.data[start..end],
+                num_contours as usize,
+                transform,
+                out,
+            );
+        } else if num_contours < 0 {
+            self.parse_compound_glyph(&self.data[start..end], transform, depth, out);
+        }
+    }
+
+    fn parse_compound_glyph(
+        &self,
+        slice: &[u8],
+        parent: [f32; 6],
+        depth: u8,
+        out: &mut Vec<Vec<OutlinePoint>>,
+    ) {
+        const ARG_1_AND_2_ARE_WORDS: u16 = 0x0001;
+        const ARGS_ARE_XY_VALUES: u16 = 0x0002;
+        const WE_HAVE_A_SCALE: u16 = 0x0008;
+        const MORE_COMPONENTS: u16 = 0x0020;
+        const WE_HAVE_AN_X_AND_Y_SCALE: u16 = 0x0040;
+        const WE_HAVE_A_TWO_BY_TWO: u16 = 0x0080;
+
+        let mut pos = 10usize;
+        while let Some(flags) = read_u16(slice, pos) {
+            let Some(sub_glyph) = read_u16(slice, pos + 2) else {
+                break;
+            };
+            pos += 4;
+
+            let (dx, dy) = if (flags & ARG_1_AND_2_ARE_WORDS) != 0 {
+                let Some(a1) = read_i16(slice, pos) else {
+                    break;
+                };
+                let Some(a2) = read_i16(slice, pos + 2) else {
+                    break;
+                };
+                pos += 4;
+                if (flags & ARGS_ARE_XY_VALUES) != 0 {
+                    (f32::from(a1), f32::from(a2))
+                } else {
+                    (0.0, 0.0)
+                }
+            } else {
+                if pos + 2 > slice.len() {
+                    break;
+                }
+                let a1 = slice[pos] as i8;
+                let a2 = slice[pos + 1] as i8;
+                pos += 2;
+                if (flags & ARGS_ARE_XY_VALUES) != 0 {
+                    (f32::from(a1), f32::from(a2))
+                } else {
+                    (0.0, 0.0)
+                }
+            };
+
+            let (mut a, mut b, mut c, mut d) = (1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32);
+            if (flags & WE_HAVE_A_SCALE) != 0 {
+                let Some(s) = read_i16(slice, pos) else {
+                    break;
+                };
+                pos += 2;
+                let sf = f32::from(s) / 16384.0;
+                a = sf;
+                d = sf;
+            } else if (flags & WE_HAVE_AN_X_AND_Y_SCALE) != 0 {
+                let Some(sx) = read_i16(slice, pos) else {
+                    break;
+                };
+                let Some(sy) = read_i16(slice, pos + 2) else {
+                    break;
+                };
+                pos += 4;
+                a = f32::from(sx) / 16384.0;
+                d = f32::from(sy) / 16384.0;
+            } else if (flags & WE_HAVE_A_TWO_BY_TWO) != 0 {
+                let Some(m0) = read_i16(slice, pos) else {
+                    break;
+                };
+                let Some(m1) = read_i16(slice, pos + 2) else {
+                    break;
+                };
+                let Some(m2) = read_i16(slice, pos + 4) else {
+                    break;
+                };
+                let Some(m3) = read_i16(slice, pos + 6) else {
+                    break;
+                };
+                pos += 8;
+                a = f32::from(m0) / 16384.0;
+                b = f32::from(m1) / 16384.0;
+                c = f32::from(m2) / 16384.0;
+                d = f32::from(m3) / 16384.0;
+            }
+
+            let local = [a, b, c, d, dx, dy];
+            let combined = mul_affine(parent, local);
+            self.collect_contours(sub_glyph, combined, depth + 1, out);
+
+            if (flags & MORE_COMPONENTS) == 0 {
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OutlinePoint {
+    x: f32,
+    y: f32,
+    on_curve: bool,
+}
+
+fn mul_affine(p: [f32; 6], l: [f32; 6]) -> [f32; 6] {
+    [
+        p[0] * l[0] + p[2] * l[1],
+        p[1] * l[0] + p[3] * l[1],
+        p[0] * l[2] + p[2] * l[3],
+        p[1] * l[2] + p[3] * l[3],
+        p[0] * l[4] + p[2] * l[5] + p[4],
+        p[1] * l[4] + p[3] * l[5] + p[5],
+    ]
+}
+
+fn parse_simple_glyph(
+    slice: &[u8],
+    num_contours: usize,
+    transform: [f32; 6],
+    out: &mut Vec<Vec<OutlinePoint>>,
+) {
+    let mut pos = 10usize;
+    let mut end_pts = Vec::with_capacity(num_contours);
+    for _ in 0..num_contours {
+        let Some(ep) = read_u16(slice, pos) else {
+            return;
+        };
+        end_pts.push(usize::from(ep));
+        pos += 2;
+    }
+    let Some(&last_pt) = end_pts.last() else {
+        return;
+    };
+    let num_points = last_pt + 1;
+
+    let Some(inst_len) = read_u16(slice, pos) else {
+        return;
+    };
+    pos += 2 + usize::from(inst_len);
+    if pos > slice.len() {
+        return;
+    }
+
+    // Parse point flags.
+    let mut flags = Vec::with_capacity(num_points);
+    while flags.len() < num_points {
+        if pos >= slice.len() {
+            return;
+        }
+        let flag = slice[pos];
+        pos += 1;
+        flags.push(flag);
+        if (flag & 0x08) != 0 {
+            if pos >= slice.len() {
+                return;
+            }
+            let repeat = usize::from(slice[pos]);
+            pos += 1;
+            for _ in 0..repeat {
+                if flags.len() < num_points {
+                    flags.push(flag);
+                }
+            }
+        }
+    }
+
+    // Parse X coordinates.
+    let mut xs = Vec::with_capacity(num_points);
+    let mut cur_x: i32 = 0;
+    for &flag in &flags {
+        let short = (flag & 0x02) != 0;
+        let same_or_pos = (flag & 0x10) != 0;
+        if short {
+            if pos >= slice.len() {
+                return;
+            }
+            let dx = i32::from(slice[pos]);
+            pos += 1;
+            cur_x += if same_or_pos { dx } else { -dx };
+        } else if !same_or_pos {
+            let Some(dx) = read_i16(slice, pos) else {
+                return;
+            };
+            pos += 2;
+            cur_x += i32::from(dx);
+        }
+        xs.push(cur_x as f32);
+    }
+
+    // Parse Y coordinates.
+    let mut ys = Vec::with_capacity(num_points);
+    let mut cur_y: i32 = 0;
+    for &flag in &flags {
+        let short = (flag & 0x04) != 0;
+        let same_or_pos = (flag & 0x20) != 0;
+        if short {
+            if pos >= slice.len() {
+                return;
+            }
+            let dy = i32::from(slice[pos]);
+            pos += 1;
+            cur_y += if same_or_pos { dy } else { -dy };
+        } else if !same_or_pos {
+            let Some(dy) = read_i16(slice, pos) else {
+                return;
+            };
+            pos += 2;
+            cur_y += i32::from(dy);
+        }
+        ys.push(cur_y as f32);
+    }
+
+    let mut start_idx = 0usize;
+    for end_idx in end_pts {
+        if end_idx >= num_points || end_idx < start_idx {
+            break;
+        }
+        let mut contour = Vec::with_capacity(end_idx - start_idx + 1);
+        for i in start_idx..=end_idx {
+            let x = xs[i];
+            let y = ys[i];
+            let tx = transform[0] * x + transform[2] * y + transform[4];
+            let ty = transform[1] * x + transform[3] * y + transform[5];
+            contour.push(OutlinePoint {
+                x: tx,
+                y: ty,
+                on_curve: (flags[i] & 0x01) != 0,
+            });
+        }
+        out.push(contour);
+        start_idx = end_idx + 1;
+    }
+}
+
+/// Flattens a TrueType quadratic contour into pixel-space line segments (Y flipped downward).
+fn flatten_contour(contour: &[OutlinePoint], scale: f32) -> Vec<(f32, f32, f32, f32)> {
+    let n = contour.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let to_px = |p: OutlinePoint| (p.x * scale, -p.y * scale);
+
+    // Find starting on-curve point (or synthesize midpoint between last & first if both off-curve).
+    let (start_pt, start_idx) = if let Some(idx) = contour.iter().position(|p| p.on_curve) {
+        (to_px(contour[idx]), idx)
+    } else {
+        let a = to_px(contour[n - 1]);
+        let b = to_px(contour[0]);
+        (((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5), 0usize)
+    };
+
+    let mut segs = Vec::new();
+    let mut cur = start_pt;
+    let mut i = 1usize;
+    let total = if contour[start_idx].on_curve {
+        n
+    } else {
+        n + 1
+    };
+
+    while i <= total {
+        let p = contour[(start_idx + i) % n];
+        let p_px = to_px(p);
+        if p.on_curve {
+            segs.push((cur.0, cur.1, p_px.0, p_px.1));
+            cur = p_px;
+            i += 1;
+        } else {
+            let next = contour[(start_idx + i + 1) % n];
+            let next_px = to_px(next);
+            let end = if next.on_curve {
+                i += 2;
+                next_px
+            } else {
+                i += 1;
+                ((p_px.0 + next_px.0) * 0.5, (p_px.1 + next_px.1) * 0.5)
+            };
+            flatten_quad(cur, p_px, end, 0, &mut segs);
+            cur = end;
+        }
+    }
+
+    if (cur.0 - start_pt.0).abs() > 1e-4 || (cur.1 - start_pt.1).abs() > 1e-4 {
+        segs.push((cur.0, cur.1, start_pt.0, start_pt.1));
+    }
+    segs
+}
+
+fn flatten_quad(
+    p0: (f32, f32),
+    p1: (f32, f32),
+    p2: (f32, f32),
+    depth: u8,
+    out: &mut Vec<(f32, f32, f32, f32)>,
+) {
+    // Midpoint deviation check (0.12px flatness tolerance produces smooth curves).
+    let mx = (p0.0 + 2.0 * p1.0 + p2.0) * 0.25;
+    let my = (p0.1 + 2.0 * p1.1 + p2.1) * 0.25;
+    let lx = (p0.0 + p2.0) * 0.5;
+    let ly = (p0.1 + p2.1) * 0.5;
+    let err_sq = (mx - lx) * (mx - lx) + (my - ly) * (my - ly);
+    if err_sq <= 0.015 || depth >= 7 {
+        out.push((p0.0, p0.1, p2.0, p2.1));
+        return;
+    }
+    let q0 = ((p0.0 + p1.0) * 0.5, (p0.1 + p1.1) * 0.5);
+    let q1 = ((p1.0 + p2.0) * 0.5, (p1.1 + p2.1) * 0.5);
+    let r = ((q0.0 + q1.0) * 0.5, (q0.1 + q1.1) * 0.5);
+    flatten_quad(p0, q0, r, depth + 1, out);
+    flatten_quad(r, q1, p2, depth + 1, out);
+}
+
+/// Analytical scanline non-zero winding area coverage rasterizer (FreeType / stb_truetype method).
+fn rasterize_edges_analytical(
+    edges: &[(f32, f32, f32, f32)],
+    ix0: i32,
+    iy0: i32,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    let mut area = vec![0.0_f32; (width + 1) * height];
+    let mut cover = vec![0.0_f32; (width + 1) * height];
+
+    for &(ex0, ey0, ex1, ey1) in edges {
+        let (x0, y0, x1, y1, dir) = if ey0 < ey1 {
+            (
+                ex0 - ix0 as f32,
+                ey0 - iy0 as f32,
+                ex1 - ix0 as f32,
+                ey1 - iy0 as f32,
+                1.0_f32,
+            )
+        } else {
+            (
+                ex1 - ix0 as f32,
+                ey1 - iy0 as f32,
+                ex0 - ix0 as f32,
+                ey0 - iy0 as f32,
+                -1.0_f32,
+            )
+        };
+
+        let y_start = (y0.floor() as isize).max(0) as usize;
+        let y_end = (y1.ceil() as isize).min(height as isize) as usize;
+        if y_start >= y_end {
+            continue;
+        }
+        let inv_dy = 1.0 / (y1 - y0);
+
+        for row in y_start..y_end {
+            let sy0 = y0.max(row as f32);
+            let sy1 = y1.min((row + 1) as f32);
+            let dy = sy1 - sy0;
+            if dy <= 1e-6 {
+                continue;
+            }
+            let t0 = (sy0 - y0) * inv_dy;
+            let t1 = (sy1 - y0) * inv_dy;
+            let rx0 = x0 + (x1 - x0) * t0;
+            let rx1 = x0 + (x1 - x0) * t1;
+
+            let (lx, rx) = if rx0 <= rx1 { (rx0, rx1) } else { (rx1, rx0) };
+            let row_off = row * (width + 1);
+            let px0 = lx.floor() as isize;
+            let px1 = rx.floor() as isize;
+
+            if px0 == px1 {
+                let col = px0.clamp(0, width as isize) as usize;
+                let mid = (lx + rx) * 0.5;
+                let frac = if px0 < 0 {
+                    1.0
+                } else if px0 >= width as isize {
+                    0.0
+                } else {
+                    (px0 as f32 + 1.0) - mid
+                };
+                area[row_off + col] += dir * dy * frac;
+                if col < width {
+                    cover[row_off + col + 1] += dir * dy;
+                }
+            } else {
+                let inv_dx = 1.0 / (rx - lx);
+                let mut cur_x = lx;
+                let start_col = px0.max(0);
+                let end_col = px1.min(width as isize - 1);
+
+                // Portion entirely left of column 0 contributes full coverage starting at column 0.
+                if lx < 0.0 {
+                    let right_edge = rx.min(0.0);
+                    let seg_dy = dy * (right_edge - lx) * inv_dx;
+                    cover[row_off] += dir * seg_dy;
+                    cur_x = right_edge;
+                }
+
+                for col_i in start_col..=end_col {
+                    let next_x = rx.min((col_i + 1) as f32);
+                    let seg_dx = next_x - cur_x;
+                    if seg_dx > 1e-6 {
+                        let seg_dy = dy * seg_dx * inv_dx;
+                        let mid = (cur_x + next_x) * 0.5;
+                        let frac = (col_i as f32 + 1.0) - mid;
+                        let col = col_i as usize;
+                        area[row_off + col] += dir * seg_dy * frac;
+                        if col < width {
+                            cover[row_off + col + 1] += dir * seg_dy;
+                        }
+                        cur_x = next_x;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out = vec![0u8; width * height];
+    for row in 0..height {
+        let row_off = row * (width + 1);
+        let out_off = row * width;
+        let mut running = 0.0_f32;
+        for col in 0..width {
+            running += cover[row_off + col];
+            let val = (running + area[row_off + col]).abs().clamp(0.0, 1.0);
+            out[out_off + col] = (val * 255.0).round() as u8;
+        }
+    }
+    out
+}
+
+/// Subtle horizontal stem emboldening for Medium / SemiBold weights on single-file fonts.
+fn embolden_horizontal(buf: &mut [u8], width: usize, height: usize, amount: f32) {
+    let frac = amount.clamp(0.0, 1.2);
+    let mut tmp = vec![0u8; buf.len()];
+    for y in 0..height {
+        let row = y * width;
+        for x in 0..width {
+            let cur = f32::from(buf[row + x]);
+            let prev = if x > 0 {
+                f32::from(buf[row + x - 1])
+            } else {
+                0.0
+            };
+            let prev2 = if x > 1 && frac > 0.6 {
+                f32::from(buf[row + x - 2]) * (frac - 0.6)
+            } else {
+                0.0
+            };
+            let boosted = (cur + prev * frac.min(0.85) * 0.72 + prev2 * 0.45).clamp(0.0, 255.0);
+            tmp[row + x] = boosted.round() as u8;
+        }
+    }
+    buf.copy_from_slice(&tmp);
+}
+
+fn lookup_cmap_format4(data: &[u8], sub_off: usize, cp: u16) -> Option<u16> {
+    let seg_count = usize::from(read_u16(data, sub_off + 6)?) / 2;
+    let end_codes_off = sub_off + 14;
+    let start_codes_off = end_codes_off + seg_count * 2 + 2;
+    let id_delta_off = start_codes_off + seg_count * 2;
+    let id_range_off = id_delta_off + seg_count * 2;
+
+    let (mut lo, mut hi) = (0, seg_count);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if read_u16(data, end_codes_off + mid * 2)? < cp {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo < seg_count {
+        let i = lo;
+        let start_c = read_u16(data, start_codes_off + i * 2)?;
+        if cp < start_c {
+            return Some(0);
+        }
+        let delta = read_i16(data, id_delta_off + i * 2)?;
+        let range_pos = id_range_off + i * 2;
+        let range_val = read_u16(data, range_pos)?;
+        if range_val == 0 {
+            return Some(cp.wrapping_add(delta as u16));
+        }
+        let glyph_off = range_pos + usize::from(range_val) + usize::from(cp - start_c) * 2;
+        let gid = read_u16(data, glyph_off)?;
+        return if gid == 0 {
+            Some(0)
+        } else {
+            Some(gid.wrapping_add(delta as u16))
+        };
+    }
+    Some(0)
+}
+
+fn lookup_cmap_format12(data: &[u8], sub_off: usize, cp: u32) -> Option<u16> {
+    let num_groups = read_u32(data, sub_off + 12)? as usize;
+    let mut lo = 0usize;
+    let mut hi = num_groups;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let rec = sub_off + 16 + mid * 12;
+        let start = read_u32(data, rec)?;
+        let end = read_u32(data, rec + 4)?;
+        if cp < start {
+            hi = mid;
+        } else if cp > end {
+            lo = mid + 1;
+        } else {
+            let start_gid = read_u32(data, rec + 8)?;
+            return u16::try_from(start_gid.checked_add(cp - start)?).ok();
+        }
+    }
+    Some(0)
+}
+
+fn parse_kern_table(data: &[u8], kern_off: usize, out: &mut HashMap<(u16, u16), i16>) {
+    let Some(version) = read_u16(data, kern_off) else {
+        return;
+    };
+    if version != 0 {
+        return;
+    }
+    let Some(num_tables) = read_u16(data, kern_off + 2) else {
+        return;
+    };
+    let mut pos = kern_off + 4;
+    for _ in 0..num_tables {
+        let Some(length) = read_u16(data, pos + 2) else {
+            break;
+        };
+        let Some(coverage) = read_u16(data, pos + 4) else {
+            break;
+        };
+        let format = coverage >> 8;
+        let is_horizontal = (coverage & 0x0001) != 0;
+        let is_minimum = (coverage & 0x0002) != 0;
+        if format == 0 && is_horizontal && !is_minimum {
+            if let Some(n_pairs) = read_u16(data, pos + 6) {
+                let mut pair_pos = pos + 14;
+                for _ in 0..n_pairs {
+                    if let (Some(l), Some(r), Some(v)) = (
+                        read_u16(data, pair_pos),
+                        read_u16(data, pair_pos + 2),
+                        read_i16(data, pair_pos + 4),
+                    ) {
+                        out.insert((l, r), v);
+                    }
+                    pair_pos += 6;
+                }
+            }
+        }
+        pos += usize::from(length);
+    }
+}
+
+fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
+    let bytes = data.get(offset..offset + 2)?;
+    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+}
+
+fn read_i16(data: &[u8], offset: usize) -> Option<i16> {
+    read_u16(data, offset).map(|v| v as i16)
+}
+
+fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
+    let bytes = data.get(offset..offset + 4)?;
+    Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}

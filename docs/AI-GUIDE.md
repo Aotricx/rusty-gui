@@ -1,0 +1,259 @@
+# AI Builder's Guide to `rusty-gui`
+
+> **Designed for AI coding agents (Claude, GPT/Codex, Gemini, Cursor) and human developers alike.**
+> Read this guide to build calm, accessible, zero-dependency Rust desktop UIs on the first try — with automated layout verification and headless 2× visual inspection built right into the crate.
+
+---
+
+## 1. The 30-Second Mental Model
+
+`rusty-gui` gives you **two complementary ways** to build UIs, both backed by the same OKLCH design system, TrueType/CoreText font engine, SDF 2D painter, Metal GPU / tiled CPU renderer, and automated geometry prober:
+
+1. **Direct Stateful `Widget` Composition** (best for dashboards, tools, editors, galleries, and custom controls):
+   - Every control implements `rusty_gui::Widget` (`id`, `measure`, `layout`, `paint`, `handle_event`, optional `ime_cursor_rect`).
+   - Lay out children with `Rect` or `src/layout_engine/` (`solve_flex`, `solve_grid`, `solve_split`, `solve_scrollable`) or container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `PaneGrid`, `Scrollable`).
+   - Pass `&UiContext` everywhere. Read state directly from widgets (`btn.was_clicked()`, `input.value()`, `tabs.selected()`, `selector.take_changed()`).
+2. **Reactive Elm-Style `Application` + `ApplicationHost`** (best for async, message-driven apps):
+   - Implement `rusty_gui::Application` (`init`, `update -> Task<M>`, `view -> Element<'_, M>`, `subscription -> Subscription<M>`, `theme`, `title`).
+   - Run through `ApplicationHost<A>` (which itself implements `Widget`, so it plugs straight into `run_window` and `HeadlessHost`!).
+
+Import everything cleanly with:
+
+```rust
+use rusty_gui::prelude::*;
+```
+
+---
+
+## 2. Complete Widget Picker ("Need X? Use Y")
+
+Pick the right built-in widget instead of hand-drawing chrome from scratch.
+
+### Inputs & Actions
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
+| Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
+| Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
+| Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
+| Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
+| Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, live filtering, keyboard + pointer popup |
+| Dropdown select | `PickList` | `PickList::new(options).with_selected(idx)`, `selected()`, `take_changed()` |
+| Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
+| Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
+| Radio option | `Radio` | `Radio::new("Private", selected)`, `was_selected()` |
+| Toggle switch | `Switch` | `Switch::new("Auto-save").with_on(true)`, `is_on()` |
+| Horizontal slider | `Slider` | `Slider::new(0.0..=100.0, 50.0).with_step(1.0)`, `value()` |
+| Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0..=100.0, 68.0)`, `value()` |
+| HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
+| Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+
+### Navigation, Layout & Containers
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
+| Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")]).with_variant(TabsVariant::Underline \| Pill)`, `selected()` |
+| Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()` |
+| Application menu bar | `MenuBar` | `MenuBar::new(vec![("File", items), ...])`, `take_action()` |
+| Right-click context menu | `ContextMenu<W>` | `ContextMenu::new(child, items)`, `take_action()` |
+| Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_action()` |
+| Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars, nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
+| 100k+ row virtual list | `VirtualList` | `VirtualList::new(count, row_height, renderer)`, O(visible + overscan), `scroll_to_row_smooth` |
+| Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
+| OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
+| Recursive split panes | `PaneGrid` | `PaneGrid::new(...)`, drag-resizable dividers, split/close/maximize/restore |
+| Master-detail split | `SplitView` | `SplitView::new(items)`, responsive list/detail view |
+| Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | Backed by `layout_engine`, full focus & event routing |
+| Dividers & spacers | `Rule`, `Space` | `Rule::horizontal()`, `Rule::vertical()`, `Space::new(w, h)` |
+| Subtree theme override | `Themer<W>` | `Themer::new(theme, child)` |
+| Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
+| Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
+| Viewport & memoization | `Sensor`, `Lazy`, `Component` | Viewport observation, memoized subtrees, local component state |
+
+### Content, Surfaces & Rich Media
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Selectable text | `Text` | `Text::new("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
+| Styled text + links | `RichText` | `RichText::new(vec![TextSpan::new("...").bold(), TextSpan::link("id", "Docs")])`, `take_activated_link()` |
+| Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, blockquotes, links, tasks, embedded `CodeBlock`s |
+| Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
+| VT100/ANSI Terminal | `Terminal` | `Terminal::new(cols, rows)` or `Terminal::with_pty(pty)`, ANSI/256/TrueColor, scrollback, copy/paste |
+| Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer("...")` |
+| Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")]).with_variant(ListVariant::Inset \| Default \| Dense)` |
+| Sortable data table | `Table` | `Table::new(columns, rows)`, column sort + keyboard nav |
+| Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
+| User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
+| Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
+| Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_png`/`decode_bmp`/`decode_ppm` |
+| Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
+| Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
+| Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |
+
+### Data Visualization & Agent Activity
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Sparkline w/ scrub | `Sparkline` | `Sparkline::new(values).with_goal(v)` |
+| Stat KPI card | `StatTile` | `StatTile::new("Coverage", "84 km").with_delta(16.4)` |
+| Bar chart | `Bars` | `Bars::new(values)` |
+| Progress / segmented bar | `ProgressBar`, `Meter` | `ProgressBar::new(0.62)`, `Meter::new(0.62).with_label("Compute").with_value("62%")` |
+| Ring / dual ring gauge | `RingGauge`, `DualRing`, `ProgressRing` | `RingGauge::new(0.72).with_readout("72%")`, `DualRing::new(0.88, 0.54)`, `ProgressRing::new(None)` |
+| Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
+| Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
+| Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
+
+### Overlays & Native Desktop
+| Need | Widget / API | Notes |
+|---|---|---|
+| Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
+| Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances |
+| Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
+| Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |
+| Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
+
+---
+
+## 3. Design Token Cheatsheet (Never Hardcode Values!)
+
+Always pull colors, radii, spacing, heights, and type sizes from `ctx.theme`:
+
+```rust
+let t = ctx.theme;
+let p = &t.palette;
+let s = t.spacing;
+```
+
+### Surfaces & Ink (`theme.palette`)
+- **Surfaces (elevation ladder):** `p.bg` (app canvas) -> `p.surface_sunken` (input wells, code, tracks) -> `p.surface` (cards) -> `p.surface_raised` / `p.surface_control` (raised controls) -> `p.surface_overlay` (menus/dialogs)
+- **Interactive states:** `p.hover`, `p.press`, `p.selected`
+- **Borders:** `p.border_subtle` (hairlines/dividers), `p.border` (default), `p.border_strong` (hover/emphasis)
+- **Text:** `p.text` (primary, `>= 7:1`), `p.muted` (secondary, `>= 4.5:1`)
+- **Accent & Semantic:** `p.accent` (solid fill), `p.accent_hover`, `p.accent_text` (text on `p.accent`), `p.accent_ink` (accent-colored text on neutral surface, `>= 4.5:1`), `p.focus` (focus ring & active input border, `>= 3:1`), `p.success`, `p.warning`, `p.danger`, `p.info`
+- **Data series:** `data_color(t, 0..DATA_PALETTE_LEN)` (8 perceptually distinct WCAG-verified colors)
+
+### Spacing (`theme.spacing` — 4px rhythm)
+- `s.s0_5` (2px) · `s.s1` (4px) · `s.s1_5` (6px) · `s.s2` (8px) · `s.s3` (12px) · `s.s4` (16px) · `s.s5` (20px) · `s.s6` (24px) · `s.s8` (32px) · `s.touch_gap` (8px minimum compact separation)
+
+### Radii (`theme.radii` — scales automatically with `CornerStyle`)
+- `t.radii.xs` (4) · `sm` (6) · `md` (8 — buttons/inputs) · `lg` (12 — menus/tiles) · `xl` (16 — cards) · `xxl` (20 — dialogs) · `pill` (999)
+- **Nested radius rule:** `let inner_radii = outer_radii.inner(inset);`
+
+### Typography (`theme.type_scale`) & Heights (`theme.control_heights`)
+- `meta` (11) · `label` (12) · `copy` (13) · `copy_lg` (15) · `heading` (20) · `display` (26)
+- `xs` (24) · `sm` (28) · `md` (32 — desktop default) · `lg` (36) · `touch` (44 — compact default; use `ctx.control_height()`)
+
+---
+
+## 4. Copy-Paste App Recipes
+
+### Recipe 1: Minimal Native Window + Headless Snapshot (see `examples/hello.rs`)
+
+```rust
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::prelude::*;
+
+struct HelloApp {
+    id: WidgetId,
+    bounds: Rect,
+    name: TextBox,
+    greet: Button,
+    status: String,
+    focused_child: Option<WidgetId>,
+}
+
+impl HelloApp {
+    fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            bounds: Rect::ZERO,
+            name: TextBox::new().with_placeholder("Ada Lovelace"),
+            greet: Button::new("Say hello").with_variant(ButtonVariant::Primary),
+            status: "Enter a name and press Say hello.".into(),
+            focused_child: None,
+        }
+    }
+}
+// Implement Widget: measure -> layout -> paint -> handle_event
+// Run live: run_window(WindowConfig::desktop("Hello", 480, 260, Theme::default_dark()), HelloApp::new())
+// Or snapshot headlessly:
+//   let mut host = HeadlessHost::new(HelloApp::new(), Theme::default_dark(), 480, 260, 2.0, false);
+//   assert!(host.audit().is_empty());
+//   host.render_to_png(".private/evidence/hello.png")?;
+```
+
+### Recipe 2: Multi-Theme Live Switcher
+
+```rust
+// Inside your root widget:
+if self.selector.take_changed() {
+    self.theme = self.selector.active_theme();
+    // Pass &UiContext { theme: &self.theme, ..*ctx } to all children!
+}
+```
+
+### Recipe 3: Reactive Elm `Application` with Async `Task::perform` / `Task::then`
+
+See [`examples/reactive.rs`](../examples/reactive.rs) and `src/runtime/application.rs`:
+- Return `Task::perform(future, Message::Loaded)` or chain sequential work with `Task::then`.
+- Subscribe to timers (`Subscription::every`) or background workers (`Subscription::worker`) with automatic cancellation when the subscription leaves `subscription()`.
+- Test async workflows deterministically with zero sleeps using `FakeClock` + `TestDriver`.
+
+### Recipe 4: Pure-`std` Local AI / Daemon IPC
+
+```rust
+use rusty_gui::ipc::{HttpMethod, HttpRequest, http_request_tcp, parse_json};
+use std::time::Duration;
+
+let req = HttpRequest::new(HttpMethod::Get, "/health");
+let res = http_request_tcp("127.0.0.1:8080", &req, Duration::from_secs(5))?;
+let json = parse_json(res.body_str()?)?;
+```
+
+Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_unix` (Unix sockets), and `RpcClient` (NDJSON JSON-RPC integrated with `Task`).
+
+---
+
+## 5. Golden Rules & Common AI Anti-Patterns
+
+| Do This | Never Do This |
+|---|---|
+| `ctx.is_focus_visible(self.id())` for outer focus rings | Drawing a focus box around buttons, tabs, or charts on mouse click |
+| `parent_radii.inner(inset)` for nested fills/thumbs | Using the same radius on both parent and inset child (creates uneven seams) |
+| `Rect::contains_half_open(pos)` for adjacent targets | Closed `contains` on touching rows/cells (shared edge matches two targets) |
+| `ctx.control_height()` & `theme.spacing.touch_gap` | Hardcoding `32.0` height (fails `compact = true` 44px touch audits!) |
+| `theme.palette.*` & `data_color(theme, idx)` | Hardcoding `Color::rgb(...)` literals inside widgets |
+| `font::measure_text` for vertical & horizontal centering | Guessing `+ 6.0` pixel offsets for text placement |
+| `canvas.push_clip(rect)` / `pop_clip()` around text & lists | Letting long strings bleed across borders or adjacent cards |
+| `EventResponse.request_tick = animating` | Polling 60fps ticks when idle |
+| Return `Result` / handle `Option` safely | Calling `.unwrap()` or `.expect()` in `src/` |
+
+---
+
+## 6. The 4-Step AI Self-Verification Loop
+
+When generating or modifying ANY UI with `rusty-gui`, run this exact loop until clean:
+
+1. **Compile & lint strictly:**
+   ```sh
+   cargo fmt --check && cargo clippy --all-targets -- -D warnings
+   ```
+2. **Audit geometry & contrast automatically across all 4 modes:**
+   ```rust
+   for mode in [ThemeMode::Dark, ThemeMode::Light] {
+       for compact in [false, true] {
+           let theme = if mode == ThemeMode::Dark {
+               Theme::default_dark()
+           } else {
+               Theme::default_light()
+           };
+           let mut host = HeadlessHost::new(MyView::new(), theme, 960, 640, 2.0, compact);
+           let findings = host.audit();
+           assert!(findings.is_empty(), "{mode:?} compact={compact}: {findings:#?}");
+       }
+   }
+   ```
+3. **Render 2× Dark & Light PNGs headlessly:**
+   ```sh
+   cargo run --example my_app -- --snapshot .private/evidence/my-app-dark.png
+   cargo run --example my_app -- --snapshot .private/evidence/my-app-light.png --light
+   ```
+4. **Visually inspect both PNGs** — verify margins, alignment, text wrapping/clipping, contrast, and calm visual hierarchy before declaring the UI finished!

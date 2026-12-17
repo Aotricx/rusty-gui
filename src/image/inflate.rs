@@ -1,0 +1,227 @@
+//! RFC 1950/1951 decoding with a limit derived from the PNG scanline sizes.
+use super::{
+    ImageError::{Invalid, TooLarge},
+    Result,
+};
+
+struct Bits<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+impl Bits<'_> {
+    fn take(&mut self, count: usize) -> Result<usize> {
+        let mut n = 0;
+        for i in 0..count {
+            let b = *self.bytes.get(self.pos / 8).ok_or(Invalid)?;
+            n |= usize::from((b >> (self.pos % 8)) & 1) << i;
+            self.pos += 1;
+        }
+        Ok(n)
+    }
+}
+
+// Canonical codes of each length form a consecutive range, ordered by symbol.
+struct Tree {
+    counts: [usize; 16],
+    symbols: Vec<usize>,
+}
+impl Tree {
+    fn new(lengths: &[usize], allow_single: bool) -> Result<Self> {
+        let mut counts = [0; 16];
+        for &len in lengths {
+            if len != 0 {
+                *counts.get_mut(len).ok_or(Invalid)? += 1;
+            }
+        }
+        let mut free = 1usize;
+        let mut offset = [0; 16];
+        for len in 1..=15 {
+            free = (free * 2).checked_sub(counts[len]).ok_or(Invalid)?;
+            offset[len] = offset[len - 1] + counts[len - 1];
+        }
+        let total = offset[15] + counts[15];
+        if free != 0 && !(allow_single && total == 1 && counts[1] == 1) {
+            return Err(Invalid);
+        }
+        let mut symbols = vec![0; total];
+        for (symbol, &len) in lengths.iter().enumerate() {
+            if len > 0 {
+                symbols[offset[len]] = symbol;
+                offset[len] += 1;
+            }
+        }
+        Ok(Self { counts, symbols })
+    }
+    fn read(&self, bits: &mut Bits<'_>) -> Result<usize> {
+        let (mut index, mut code) = (0, 0);
+        for &count in &self.counts[1..] {
+            code = code * 2 + bits.take(1)?;
+            if code < count {
+                return Ok(self.symbols[index + code]);
+            }
+            code -= count;
+            index += count;
+        }
+        Err(Invalid)
+    }
+}
+
+fn fixed() -> Result<(Tree, Option<Tree>)> {
+    let mut widths = [8; 288];
+    widths[144..256].fill(9);
+    widths[256..280].fill(7);
+    Ok((
+        Tree::new(&widths, false)?,
+        Some(Tree::new(&[5; 32], false)?),
+    ))
+}
+fn dynamic(bits: &mut Bits<'_>) -> Result<(Tree, Option<Tree>)> {
+    let nl = 257 + bits.take(5)?;
+    let nd = 1 + bits.take(5)?;
+    let nc = 4 + bits.take(4)?;
+    if nl > 286 || nd > 30 {
+        return Err(Invalid);
+    }
+    let order = [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ];
+    let mut widths = [0; 19];
+    for &i in &order[..nc] {
+        widths[i] = bits.take(3)?;
+    }
+    let codes = Tree::new(&widths, false)?;
+    let mut lengths = Vec::with_capacity(nl + nd);
+    while lengths.len() < nl + nd {
+        let (width, repeat) = match codes.read(bits)? {
+            16 => (*lengths.last().ok_or(Invalid)?, 3 + bits.take(2)?),
+            17 => (0, 3 + bits.take(3)?),
+            18 => (0, 11 + bits.take(7)?),
+            w => (w, 1),
+        };
+        if lengths.len() + repeat > nl + nd {
+            return Err(Invalid);
+        }
+        lengths.resize(lengths.len() + repeat, width);
+    }
+    if lengths[256] == 0 {
+        return Err(Invalid);
+    }
+    let dist = if lengths[nl..] == [0] {
+        None
+    } else {
+        Some(Tree::new(&lengths[nl..], true)?)
+    };
+    Ok((Tree::new(&lengths[..nl], true)?, dist))
+}
+
+fn compressed(
+    bits: &mut Bits<'_>,
+    trees: &(Tree, Option<Tree>),
+    out: &mut Vec<u8>,
+    limit: usize,
+    window: usize,
+) -> Result<()> {
+    const BASE: [usize; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
+    ];
+    loop {
+        match trees.0.read(bits)? {
+            v @ 0..=255 => {
+                if out.len() == limit {
+                    return Err(TooLarge);
+                }
+                out.push(v as u8);
+            }
+            256 => return Ok(()),
+            v @ 257..=285 => {
+                let i = v - 257;
+                let extra = if i == 28 {
+                    0
+                } else {
+                    (i / 4).saturating_sub(1)
+                };
+                let len = BASE[i] + bits.take(extra)?;
+                if len > limit - out.len() {
+                    return Err(TooLarge);
+                }
+                let d = trees.1.as_ref().ok_or(Invalid)?.read(bits)?;
+                if d > 29 {
+                    return Err(Invalid);
+                }
+                let distance = if d < 4 {
+                    d + 1
+                } else {
+                    let extra = d / 2 - 1;
+                    1 + ((2 + d % 2) << extra) + bits.take(extra)?
+                };
+                if distance > window || distance > out.len() {
+                    return Err(Invalid);
+                }
+                // Short distances intentionally overlap the newly appended bytes.
+                for _ in 0..len {
+                    out.push(out[out.len() - distance]);
+                }
+            }
+            _ => return Err(Invalid),
+        }
+    }
+}
+pub(super) fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
+    if input.len() < 6
+        || input[0] & 15 != 8
+        || input[0] >> 4 > 7
+        || input[1] & 32 != 0
+        || u16::from_be_bytes([input[0], input[1]]) % 31 != 0
+    {
+        return Err(Invalid);
+    }
+    let window = 1usize << ((input[0] >> 4) + 8);
+    let (data, check) = input.split_at(input.len() - 4);
+    let mut bits = Bits {
+        bytes: &data[2..],
+        pos: 0,
+    };
+    let mut out = super::buffer(limit)?;
+    let fixed = fixed()?;
+    // Bound tiny empty blocks independently of output size.
+    let mut remaining = 65536 + limit / 16;
+    loop {
+        if remaining == 0 {
+            return Err(TooLarge);
+        }
+        remaining -= 1;
+        let last = bits.take(1)?;
+        match bits.take(2)? {
+            0 => {
+                bits.pos = bits.pos.next_multiple_of(8);
+                let n = bits.take(16)?;
+                if n ^ bits.take(16)? != 65535 {
+                    return Err(Invalid);
+                }
+                if n > limit - out.len() {
+                    return Err(TooLarge);
+                }
+                let start = bits.pos / 8;
+                out.extend_from_slice(bits.bytes.get(start..start + n).ok_or(Invalid)?);
+                bits.pos += 8 * n;
+            }
+            1 => compressed(&mut bits, &fixed, &mut out, limit, window)?,
+            2 => {
+                let trees = dynamic(&mut bits)?;
+                compressed(&mut bits, &trees, &mut out, limit, window)?;
+            }
+            _ => return Err(Invalid),
+        }
+        if last == 1 {
+            break;
+        }
+    }
+    if bits.pos.div_ceil(8) != bits.bytes.len()
+        || out.len() != limit
+        || crate::png::adler32(&out).to_be_bytes() != check
+    {
+        return Err(Invalid);
+    }
+    Ok(out)
+}

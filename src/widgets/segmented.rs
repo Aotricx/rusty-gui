@@ -1,0 +1,307 @@
+//! Seam-free `SegmentedControl` with padded track and concentric inner thumb radius.
+
+use super::{
+    icon::IconName,
+    tabs::{
+        Caption, FOCUS, animate_slide, focus, gap, indicator_slot, navigate, row_slot, slide_at,
+        target,
+    },
+};
+use crate::{
+    Animated, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, LayoutNode,
+    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+};
+
+/// An individual choice on a segmented track.
+#[derive(Debug, Clone)]
+pub struct SegmentOption {
+    /// Stable value returned by selection.
+    pub value: String,
+    /// Visible name.
+    pub label: String,
+    /// Optional leading symbol.
+    pub icon: Option<IconName>,
+    /// Skip this option for pointer and keyboard input.
+    pub disabled: bool,
+}
+impl SegmentOption {
+    /// Creates an enabled option.
+    #[must_use]
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            icon: None,
+            disabled: false,
+        }
+    }
+    /// Adds an icon.
+    #[must_use]
+    pub fn with_icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Sets availability.
+    #[must_use]
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    fn caption(&self) -> Caption<'_> {
+        Caption {
+            text: &self.label,
+            icon: self.icon,
+            badge: None,
+        }
+    }
+}
+
+/// A single raised selection on a shared, borderless track.
+#[derive(Debug)]
+pub struct SegmentedControl {
+    id: WidgetId,
+    options: Vec<SegmentOption>,
+    ids: Vec<WidgetId>,
+    active: Option<usize>,
+    slide: Animated<f32>,
+    hover: Option<usize>,
+    drag: bool,
+    changed: bool,
+    bounds: Rect,
+    gap: f32,
+}
+impl SegmentedControl {
+    /// Selects the first available option.
+    ///
+    /// # Panics
+    /// A segmented track requires two to six options.
+    #[must_use]
+    pub fn new(options: Vec<SegmentOption>) -> Self {
+        assert!(
+            (2..=6).contains(&options.len()),
+            "expected two to six segments"
+        );
+        let active = options.iter().position(|a| !a.disabled);
+        Self {
+            id: WidgetId::next(),
+            active,
+            slide: slide_at(active.unwrap_or_default()),
+            ids: options.iter().map(|_| WidgetId::next()).collect(),
+            options,
+            hover: None,
+            drag: false,
+            changed: false,
+            bounds: Rect::ZERO,
+            gap: 0.,
+        }
+    }
+    /// Selects an enabled initial value if present.
+    #[must_use]
+    pub fn with_selected(mut self, value: &str) -> Self {
+        if let Some(i) = self
+            .options
+            .iter()
+            .position(|a| !a.disabled && a.value == value)
+        {
+            self.active = Some(i);
+            self.slide = slide_at(i);
+        }
+        self
+    }
+    /// Current value, or none if the whole group is disabled.
+    #[must_use]
+    pub fn selected(&self) -> Option<&str> {
+        self.active.map(|i| self.options[i].value.as_str())
+    }
+    /// Consumes the selection change flag.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+    /// Full pointer target including the vertical track padding.
+    #[must_use]
+    pub fn segment_bounds(&self, i: usize) -> Rect {
+        row_slot(self.bounds, i, self.options.len(), self.gap)
+    }
+    fn pad(ctx: &UiContext<'_>) -> f32 {
+        ctx.theme.spacing.s1_5 * 0.5
+    }
+    /// Outer track corners.
+    #[must_use]
+    pub fn track_radii(&self, ctx: &UiContext<'_>) -> CornerRadii {
+        CornerRadii::all(ctx.theme.radii.md + Self::pad(ctx))
+    }
+    /// Corners concentric with the track.
+    #[must_use]
+    pub fn thumb_radii(&self, ctx: &UiContext<'_>) -> CornerRadii {
+        self.track_radii(ctx).inner(Self::pad(ctx))
+    }
+    fn hit(&self, pos: Point) -> Option<usize> {
+        (0..self.options.len())
+            .find(|&i| !self.options[i].disabled && self.segment_bounds(i).contains_half_open(pos))
+    }
+    fn select(&mut self, i: usize) {
+        self.changed |= self.active != Some(i);
+        self.active = Some(i);
+    }
+    fn colors(&self, i: usize, ctx: &UiContext<'_>) -> (Color, Color) {
+        let p = &ctx.theme.palette;
+        if self.active == Some(i) {
+            return (
+                if self.drag { p.accent_ink } else { p.text },
+                p.surface_control,
+            );
+        }
+        if self.hover == Some(i) {
+            return (p.text, p.hover);
+        }
+        (
+            if self.options[i].disabled {
+                p.muted
+            } else {
+                p.text
+            },
+            p.surface_sunken,
+        )
+    }
+}
+impl Widget for SegmentedControl {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let width = self
+            .options
+            .iter()
+            .map(|a| a.caption().width(ctx))
+            .fold(target(ctx), f32::max);
+        let count = self.options.len() as f32;
+        c.constrain(Size::new(
+            width * count + gap(ctx) * (count - 1.),
+            ctx.control_height() + 2. * Self::pad(ctx),
+        ))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        self.gap = gap(ctx);
+        let nodes = self
+            .options
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let (ink, bg) = self.colors(i, ctx);
+                LayoutNode::new(
+                    self.ids[i],
+                    &item.label,
+                    WidgetRole::Control,
+                    self.segment_bounds(i),
+                )
+                .with_interactive(!item.disabled)
+                .with_contrast(ink, bg, false)
+            })
+            .collect();
+        LayoutNode::new(self.id, "Segments", WidgetRole::Control, r)
+            .with_interactive(self.active.is_some())
+            .with_children(nodes)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let radius = self.track_radii(ctx);
+        if self.active.is_some() && ctx.is_focus_visible(self.id) {
+            focus(c, self.bounds, radius, ctx);
+        }
+        c.fill_rounded_rect(self.bounds, radius, ctx.theme.palette.surface_sunken);
+        let pad = Insets::all(Self::pad(ctx));
+        if let Some(i) = self.hover.filter(|&i| Some(i) != self.active) {
+            c.fill_rounded_rect(
+                self.segment_bounds(i).inset(pad),
+                self.thumb_radii(ctx),
+                ctx.theme.palette.hover,
+            );
+        }
+        if let Some(i) = self.active {
+            let r = indicator_slot(self.segment_bounds(0), self.gap, &self.slide, i, ctx);
+            c.fill_rounded_rect(
+                r.inset(pad),
+                self.thumb_radii(ctx),
+                ctx.theme.palette.surface_control,
+            );
+        }
+        for (i, item) in self.options.iter().enumerate() {
+            let r = self.segment_bounds(i).inset(pad);
+            item.caption().paint(c, r, self.colors(i, ctx).0, ctx);
+        }
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let response = self.interact(e, ctx);
+        animate_slide(
+            &mut self.slide,
+            self.active.unwrap_or_default(),
+            e,
+            ctx,
+            response,
+        )
+    }
+}
+impl SegmentedControl {
+    fn interact(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        match *e {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.hover = self.hit(pos);
+                self.drag = self.hover.is_some();
+                if let Some(i) = self.hover {
+                    self.select(i);
+                    return FOCUS;
+                }
+                return EventResponse {
+                    release_focus: ctx.is_focused(self.id) && !self.bounds.contains(pos),
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::PointerMove(p) => {
+                let old = self.hover;
+                self.hover = self.hit(p);
+                if !self.drag {
+                    return EventResponse {
+                        needs_repaint: old != self.hover,
+                        ..EventResponse::IGNORED
+                    };
+                }
+                if let Some(i) = self.hover {
+                    self.select(i);
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.drag => {
+                self.drag = false;
+                self.hover = self.hit(pos);
+                if let Some(i) = self.hover {
+                    self.select(i);
+                }
+            }
+            Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
+                let Some(i) = self.active.and_then(|j| {
+                    navigate(key, j, self.options.len(), |n| !self.options[n].disabled)
+                }) else {
+                    return EventResponse::IGNORED;
+                };
+                self.select(i);
+            }
+            Event::FocusLost => {
+                self.drag = false;
+                self.hover = None;
+                return EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                };
+            }
+            _ => return EventResponse::IGNORED,
+        }
+        EventResponse::HANDLED_REPAINT
+    }
+}

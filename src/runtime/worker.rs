@@ -1,0 +1,182 @@
+//! Bounded blocking worker pool isolating synchronous I/O and CPU-heavy work from async futures.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+
+use crate::runtime::task::AbortHandle;
+
+type BlockingJob = Box<dyn FnOnce() + Send + 'static>;
+
+struct PoolInner {
+    queue: Mutex<VecDeque<BlockingJob>>,
+    available: Condvar,
+    stopping: AtomicBool,
+    active: AtomicUsize,
+}
+
+/// Bounded thread pool for executing [`crate::runtime::Task::blocking`] closures off the UI and
+/// async executor threads.
+///
+/// Worker threads park on a condition variable when idle (zero CPU usage) and join cleanly on
+/// [`Drop`].
+pub struct BlockingPool {
+    inner: Arc<PoolInner>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+    worker_count: usize,
+}
+
+impl fmt::Debug for BlockingPool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlockingPool")
+            .field("worker_count", &self.worker_count)
+            .field("active", &self.active_count())
+            .field("pending", &self.pending_count())
+            .finish()
+    }
+}
+
+impl BlockingPool {
+    /// Creates a new bounded [`BlockingPool`] with `worker_count` OS threads (clamped to at least 1).
+    #[must_use]
+    pub fn new(worker_count: usize) -> Self {
+        let count = worker_count.max(1);
+        let inner = Arc::new(PoolInner {
+            queue: Mutex::new(VecDeque::new()),
+            available: Condvar::new(),
+            stopping: AtomicBool::new(false),
+            active: AtomicUsize::new(0),
+        });
+
+        let mut handles = Vec::with_capacity(count);
+        for index in 0..count {
+            let shared = Arc::clone(&inner);
+            let builder = thread::Builder::new().name(format!("rusty-gui-blocking-{index}"));
+            let spawned = builder.spawn(move || worker_loop(&shared));
+            if let Ok(handle) = spawned {
+                handles.push(handle);
+            } else {
+                // Fallback without custom thread name if OS rejects naming.
+                let shared_fallback = Arc::clone(&inner);
+                handles.push(thread::spawn(move || worker_loop(&shared_fallback)));
+            }
+        }
+
+        Self {
+            inner,
+            workers: Mutex::new(handles),
+            worker_count: count,
+        }
+    }
+
+    /// Returns the fixed number of worker threads in this pool.
+    #[must_use]
+    pub fn worker_count(&self) -> usize {
+        self.worker_count
+    }
+
+    /// Returns the number of blocking jobs currently executing.
+    #[must_use]
+    pub fn active_count(&self) -> usize {
+        self.inner.active.load(Ordering::Acquire)
+    }
+
+    /// Returns the number of blocking jobs queued and waiting for a worker thread.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.inner
+            .queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// Submits a blocking closure to run on the worker pool.
+    ///
+    /// If the pool has already begun shutting down, the closure is dropped without running.
+    pub fn spawn(&self, work: impl FnOnce() + Send + 'static) {
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut queue = self
+                .inner
+                .queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.inner.stopping.load(Ordering::Acquire) {
+                return;
+            }
+            queue.push_back(Box::new(work));
+        }
+        self.inner.available.notify_one();
+    }
+
+    /// Submits a blocking closure guarded by `aborts`; if any handle is aborted before execution
+    /// starts, the closure is skipped.
+    pub fn spawn_abortable(&self, aborts: Vec<AbortHandle>, work: impl FnOnce() + Send + 'static) {
+        if aborts.iter().any(AbortHandle::is_aborted) {
+            return;
+        }
+        self.spawn(move || {
+            if aborts.iter().any(AbortHandle::is_aborted) {
+                return;
+            }
+            work();
+        });
+    }
+
+    /// Stops accepting new jobs, drops unstarted queued jobs, and joins all worker threads cleanly.
+    pub fn shutdown(&self) {
+        self.inner.stopping.store(true, Ordering::SeqCst);
+        {
+            let mut queue = self
+                .inner
+                .queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            queue.clear();
+        }
+        self.inner.available.notify_all();
+
+        let handles = {
+            let mut guard = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *guard)
+        };
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for BlockingPool {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn worker_loop(inner: &PoolInner) {
+    loop {
+        let job = {
+            let mut queue = inner.queue.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if inner.stopping.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(next) = queue.pop_front() {
+                    break next;
+                }
+                queue = inner
+                    .available
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+
+        inner.active.fetch_add(1, Ordering::AcqRel);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        inner.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}

@@ -1,0 +1,533 @@
+//! Selectable inline text, decorations, and keyboard-accessible links.
+
+use super::{
+    card::{focus, ink},
+    copy_size,
+};
+use crate::{
+    Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
+    MouseButton, Point, Rect, Size, Tone, UiContext, Widget, WidgetId, WidgetRole,
+    clipboard::{Clipboard, SystemClipboard},
+    font,
+    input::CursorIcon,
+    text::{
+        Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
+        layout::StyleRun, next_grapheme,
+    },
+};
+use std::ops::Range;
+
+/// A styled substring of a rich text document. A cluster crossing a style
+/// boundary inherits the style of its first scalar.
+#[derive(Debug, Clone, Default)]
+pub struct TextSpan {
+    text: String,
+    pub(super) weight: FontWeight,
+    pub(super) tone: Option<Tone>,
+    underline: bool,
+    code: bool,
+    link: Option<u64>,
+}
+impl TextSpan {
+    /// Creates an undecorated span in the primary text color.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+    /// Sets the typographic weight.
+    #[must_use]
+    pub fn weight(mut self, weight: FontWeight) -> Self {
+        self.weight = weight;
+        self
+    }
+    /// Sets the semantic foreground tone, with an AA contrast fallback.
+    #[must_use]
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+    /// Underlines the span.
+    #[must_use]
+    pub fn underline(mut self) -> Self {
+        self.underline = true;
+        self
+    }
+    /// Adds a neutral rounded inline code background.
+    #[must_use]
+    pub fn code(mut self) -> Self {
+        self.code = true;
+        self
+    }
+    /// Makes the span a link. Activation reports this application-owned identifier.
+    #[must_use]
+    pub fn link(mut self, id: u64) -> Self {
+        self.link = Some(id);
+        self
+    }
+}
+
+struct Fragment {
+    span: usize,
+    bytes: Range<usize>,
+    bounds: Rect,
+    inset: f32,
+}
+
+/// Selectable read-only text. Tab and arrow keys visit links, Enter and Space
+/// activate them, and primary+A/C select and copy the underlying plain text.
+pub struct RichText {
+    id: WidgetId,
+    pub(super) spans: Vec<TextSpan>,
+    editor: EditorState,
+    clipboard: Box<dyn Clipboard>,
+    layout: TextLayout,
+    bounds: Rect,
+    fragments: Vec<Fragment>,
+    height: f32,
+    hover: Option<usize>,
+    active: Option<usize>,
+    pressed: Option<usize>,
+    dragging: bool,
+    activated: Option<u64>,
+    pub(super) wrap: WrapMode,
+    pub(super) ellipsis: bool,
+}
+impl RichText {
+    /// Builds one document from the supplied spans.
+    pub fn new(spans: impl IntoIterator<Item = TextSpan>) -> Self {
+        let spans: Vec<_> = spans.into_iter().collect();
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+        let mut editor = EditorState::multiline(text);
+        editor.selection = Selection::caret(0);
+        Self {
+            id: WidgetId::next(),
+            spans,
+            editor,
+            clipboard: Box::new(SystemClipboard::new()),
+            layout: TextLayout::single_line("", 0., FontWeight::Regular),
+            bounds: Rect::ZERO,
+            fragments: vec![],
+            height: 1.,
+            hover: None,
+            active: None,
+            pressed: None,
+            dragging: false,
+            activated: None,
+            wrap: WrapMode::Word,
+            ellipsis: false,
+        }
+    }
+    /// Sets the line breaking strategy.
+    #[must_use]
+    pub fn wrap(mut self, wrap: WrapMode) -> Self {
+        self.wrap = wrap;
+        self
+    }
+    /// Overrides the system clipboard.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = Box::new(clipboard);
+        self
+    }
+    /// Returns the selected plain text in document order.
+    #[must_use]
+    pub fn selected_text(&self) -> &str {
+        self.editor.selected_text()
+    }
+    /// Takes the most recent unconsumed activation.
+    pub fn take_activated(&mut self) -> Option<u64> {
+        self.activated.take()
+    }
+    /// Number of visual lines at the current width.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.layout.lines.len()
+    }
+    pub(super) fn display_text(&self) -> &str {
+        self.layout.text()
+    }
+
+    fn target(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.control_heights.touch
+        } else {
+            ctx.theme.control_heights.xs
+        }
+    }
+    fn row_height(&self, ctx: &UiContext<'_>) -> f32 {
+        let lh = font::line_height(copy_size(ctx));
+        if self.spans.iter().any(|s| s.link.is_some()) {
+            lh.max(Self::target(ctx))
+        } else {
+            lh + ctx.theme.spacing.s1
+        }
+    }
+    fn shape(&self, width: f32, ctx: &UiContext<'_>) -> (TextLayout, Vec<StyleRun>) {
+        let size = copy_size(ctx);
+        let text = self.editor.text();
+        let mut styles = Vec::with_capacity(self.spans.len());
+        let mut raw = 0;
+        let mut start = 0;
+        for span in &self.spans {
+            raw += span.text.len();
+            let mut end = clamp_to_grapheme_boundary(text, raw);
+            if end < raw {
+                end = next_grapheme(text, end);
+            }
+            let mut padding = if span.code { ctx.theme.spacing.s1 } else { 0. };
+            if span.link.is_some() {
+                let w = font::measure_text(&text[start..end], size, span.weight).width;
+                padding = padding.max((Self::target(ctx) - w) * 0.5);
+            }
+            styles.push(StyleRun {
+                range: start..end,
+                weight: span.weight,
+                padding,
+            });
+            start = end;
+        }
+        if self.ellipsis {
+            let weight = self.spans[0].weight;
+            let first = text.split(['\r', '\n']).next().unwrap_or_default();
+            let full = TextLayout::single_line(first, size, weight);
+            if first.len() == text.len() && full.size.width <= width {
+                return (full, styles);
+            }
+            let room = width - font::measure_text("…", size, weight).width;
+            let mut end = full.hit_test(Point::new(room, 0.)).byte;
+            if full.x_for_byte(0, end) > room {
+                end = crate::text::prev_grapheme(first, end);
+            }
+            let truncated = if room >= 0. {
+                format!("{}…", &first[..end])
+            } else {
+                String::new()
+            };
+            styles[0].range.end = truncated.len();
+            return (TextLayout::single_line(&truncated, size, weight), styles);
+        }
+        (
+            TextLayout::styled(
+                text,
+                size,
+                FontWeight::Regular,
+                self.wrap,
+                Some(width),
+                &styles,
+            ),
+            styles,
+        )
+    }
+
+    fn visible_end(&self) -> usize {
+        let displayed = self.layout.text();
+        if self.ellipsis && displayed != self.editor.text() {
+            displayed.strip_suffix('…').unwrap_or(displayed).len()
+        } else {
+            self.editor.text().len()
+        }
+    }
+
+    fn local(&self, p: Point) -> Point {
+        let lh = self.layout.lines[0].bounds.height;
+        let mut x = p.x - self.bounds.x;
+        if self.ellipsis {
+            x = x.min(self.layout.x_for_byte(0, self.visible_end()));
+        }
+        Point::new(x, (p.y - self.bounds.y) * lh / self.height)
+    }
+    fn link_at(&self, p: Point) -> Option<usize> {
+        if !self.bounds.contains_half_open(p) {
+            return None;
+        }
+        self.fragments
+            .iter()
+            .find(|f| f.bounds.contains_half_open(p) && self.spans[f.span].link.is_some())
+            .map(|f| f.span)
+    }
+    fn visit(&mut self, backward: bool) -> bool {
+        let mut links = self
+            .spans
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.link.is_some() && self.fragments.iter().any(|f| f.span == *i))
+            .map(|(i, _)| i);
+        let next = if backward {
+            links.rev().find(|&i| self.active.is_none_or(|a| i < a))
+        } else {
+            links.find(|&i| self.active.is_none_or(|a| i > a))
+        };
+        if next.is_some() {
+            self.active = next;
+        }
+        next.is_some()
+    }
+    fn stop_drag(&mut self) {
+        self.dragging = false;
+        self.pressed = None;
+        self.editor.pointer_up();
+    }
+}
+
+impl Widget for RichText {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let (l, _) = self.shape(c.max_width, ctx);
+        let min = Self::target(ctx);
+        c.constrain(Size::new(
+            l.size.width.max(min),
+            (l.lines.len() as f32 * self.row_height(ctx)).max(min),
+        ))
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = bounds;
+        let (layout, styles) = self.shape(bounds.width, ctx);
+        self.layout = layout;
+        self.height = self.row_height(ctx);
+        self.fragments.clear();
+        let t = ctx.theme;
+        let mut children = vec![];
+        for (i, line) in self.layout.lines.iter().enumerate() {
+            let y = bounds.y + i as f32 * self.height;
+            if y >= bounds.bottom() {
+                break;
+            }
+            let first = styles.partition_point(|s| s.range.end <= line.range.start);
+            for (span, style) in styles.iter().enumerate().skip(first) {
+                if style.range.start >= line.range.end {
+                    break;
+                }
+                let start = style.range.start.max(line.range.start);
+                let end = style.range.end.min(line.range.end);
+                if end <= start {
+                    continue;
+                }
+                let x = self.layout.x_for_byte(i, start);
+                let width = self.layout.x_for_byte(i, end) - x;
+                let rect = Rect::new(bounds.x + x, y, width, self.height);
+                let s = &self.spans[span];
+                let bg = if s.code {
+                    t.palette.surface_raised
+                } else {
+                    t.palette.bg
+                };
+                if let Some(r) = rect.intersection(&bounds) {
+                    let fg = ink(s.tone.map_or(t.palette.text, |tone| tone.color(t)), bg, t);
+                    children.push(
+                        LayoutNode::new(WidgetId::next(), "Span", WidgetRole::Text, r)
+                            .with_interactive(false)
+                            .with_contrast(fg, bg, false),
+                    );
+                }
+                self.fragments.push(Fragment {
+                    span,
+                    bytes: start..end,
+                    bounds: rect,
+                    inset: if start == style.range.start {
+                        style.padding
+                    } else {
+                        0.
+                    },
+                });
+            }
+        }
+        LayoutNode::new(self.id, "Selectable text", WidgetRole::Text, bounds)
+            .with_interactive(true)
+            .with_children(children)
+    }
+
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let focused = ctx.is_focus_visible(self.id);
+        let radii = CornerRadii::all(t.radii.xs);
+        if focused {
+            focus(c, self.bounds, radii, t);
+        }
+        c.push_clip(self.bounds);
+        let lh = self.layout.lines[0].bounds.height;
+        let selection = self.editor.selection.range();
+        for f in &self.fragments {
+            let s = &self.spans[f.span];
+            let r = f.bounds;
+            let y = r.center().y - lh * 0.5;
+            let rect = Rect::new(r.x, y, r.width, lh);
+            let bg = if self.pressed == Some(f.span) {
+                p.press
+            } else if self.hover == Some(f.span) {
+                p.hover
+            } else if s.code {
+                p.surface_raised
+            } else {
+                p.bg
+            };
+            if s.code || self.hover == Some(f.span) || self.pressed == Some(f.span) {
+                c.fill_rounded_rect(rect, radii, bg);
+            }
+            let mut fg = ink(s.tone.map_or(p.text, |tone| tone.color(t)), bg, t);
+            let start = selection.start.max(f.bytes.start);
+            let end = selection.end.min(f.bytes.end);
+            if start < end {
+                let i = self.layout.line_and_column(f.bytes.start).0;
+                let x = self.layout.x_for_byte(i, start);
+                c.fill_rect(
+                    Rect::new(self.bounds.x + x, y, self.layout.x_for_byte(i, end) - x, lh),
+                    p.selected,
+                );
+                fg = ink(fg, p.selected, t);
+            }
+            c.draw_text(
+                &self.layout.text()[f.bytes.clone()],
+                Point::new(r.x + f.inset, y),
+                self.layout.font_size,
+                s.weight,
+                fg,
+            );
+            if s.underline || s.link.is_some() {
+                let active = focused && self.active == Some(f.span);
+                let stroke = if active || self.pressed == Some(f.span) {
+                    t.focus_width
+                } else {
+                    t.focus_width * 0.5
+                };
+                c.fill_rect(
+                    Rect::new(rect.x, rect.bottom() - stroke, rect.width, stroke),
+                    if active { p.focus } else { fg },
+                );
+            }
+        }
+        c.pop_clip();
+    }
+
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let handled = EventResponse::HANDLED_REPAINT;
+        let ignored = EventResponse::IGNORED;
+        match *event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            } if self.bounds.contains_half_open(pos) => {
+                self.editor
+                    .pointer_down(self.local(pos), 1, modifiers.shift, &self.layout);
+                self.dragging = true;
+                self.pressed = self.link_at(pos);
+                self.active = self.pressed;
+                EventResponse {
+                    request_focus: true,
+                    ..handled
+                }
+            }
+            Event::PointerMove(pos) => {
+                let old = self.hover;
+                self.hover = self.link_at(pos);
+                if self.dragging {
+                    self.editor.pointer_drag(self.local(pos), &self.layout);
+                    if !self.editor.selection.is_empty() {
+                        self.pressed = None;
+                    }
+                }
+                let cursor = if self.dragging || self.bounds.contains_half_open(pos) {
+                    Some(if self.hover.is_some() && !self.dragging {
+                        CursorIcon::Pointer
+                    } else {
+                        CursorIcon::Text
+                    })
+                } else {
+                    None
+                };
+                EventResponse {
+                    cursor,
+                    handled: self.dragging,
+                    needs_repaint: self.dragging || old != self.hover,
+                    ..ignored
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.dragging => {
+                if let Some(i) = self.pressed.filter(|_| {
+                    self.pressed == self.link_at(pos) && self.editor.selection.is_empty()
+                }) {
+                    self.activated = self.spans[i].link;
+                }
+                self.stop_drag();
+                handled
+            }
+            Event::FocusLost => {
+                self.stop_drag();
+                self.active = None;
+                self.hover = None;
+                EventResponse {
+                    needs_repaint: true,
+                    ..ignored
+                }
+            }
+            Event::FocusGained => {
+                if self.active.is_none() {
+                    self.visit(false);
+                }
+                EventResponse {
+                    needs_repaint: true,
+                    ..ignored
+                }
+            }
+            Event::KeyDown { key, modifiers: m } if ctx.is_focused(self.id) => {
+                match key {
+                    Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'c') => {
+                        let _ = self.editor.copy(&mut *self.clipboard);
+                    }
+                    Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'a') => {
+                        self.editor.apply(Edit::SelectAll, None);
+                    }
+                    Key::Enter | Key::Character(' ') if self.active.is_some() => {
+                        self.activated = self.active.and_then(|i| self.spans[i].link);
+                    }
+                    Key::Tab => {
+                        if !self.visit(m.shift) {
+                            return ignored;
+                        }
+                    }
+                    Key::ArrowLeft | Key::ArrowRight
+                        if !m.shift && self.spans.iter().any(|s| s.link.is_some()) =>
+                    {
+                        if !self.visit(key == Key::ArrowLeft) {
+                            return ignored;
+                        }
+                    }
+                    Key::Escape => {
+                        self.stop_drag();
+                        self.active = None;
+                        self.editor.selection = Selection::caret(0);
+                        return EventResponse {
+                            release_focus: true,
+                            ..handled
+                        };
+                    }
+                    _ => {
+                        let Some(edit @ (Edit::Move(_) | Edit::Extend(_))) =
+                            super::text_editor::command(key, m, true, 1)
+                        else {
+                            return ignored;
+                        };
+                        self.active = None;
+                        self.editor.apply(edit, Some(&self.layout));
+                        if self.ellipsis {
+                            let end = self.visible_end();
+                            self.editor.selection.head = self.editor.selection.head.min(end);
+                            self.editor.selection.anchor = self.editor.selection.anchor.min(end);
+                        }
+                    }
+                }
+                handled
+            }
+            _ => ignored,
+        }
+    }
+}

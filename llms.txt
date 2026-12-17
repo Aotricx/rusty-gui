@@ -1,0 +1,31 @@
+# rusty-gui
+
+> A calm, accessible, zero-dependency UI library written in pure Rust (`std` only, MSRV 1.85). Designed to be effortless for both humans and AI coding agents to build studio-grade desktop UIs with built-in automated layout/contrast probes and headless 2x PNG snapshot verification.
+
+## Start Here
+- [README.md](README.md): Overview, screenshots, quick start, complete widget & subsystem catalog, and platform matrix
+- [AGENTS.md](AGENTS.md): Core engineering rules (Rule 0 zero dependencies, MSRV 1.85, tokens-only, `:focus-visible`, TDD + probes + visual inspection)
+- [docs/AI-GUIDE.md](docs/AI-GUIDE.md): AI Builder's Handbook — 60+ widget picker table, design token cheatsheet, copy-paste app recipes, anti-patterns, and 4-step self-verification loop
+- [docs/UI-DESIGN.md](docs/UI-DESIGN.md): OKLCH 12-step color scales, surfaces, nested radii, 4px spacing scale, typography, bounce-free motion, and `:focus-visible` rules
+- [docs/UI-CHECKLIST.md](docs/UI-CHECKLIST.md): Mandatory automated and visual verification checklist
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Original architecture proposal (Element/Tree, layout engine, Scene/Damage, CPU & Metal renderers, runtime, text, and platform FFI)
+
+## Key Entry Points
+- [src/prelude.rs](src/prelude.rs): Single-import prelude re-exporting all widgets, animation primitives, layout solvers, theme tokens, runtime, IPC, Markdown, and Terminal APIs
+- [src/animation/mod.rs](src/animation/mod.rs): Bounce-free `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `Interpolate` (`Color`/`Size`/`Rect`/`CornerRadii`), `Animated`, and `Easing`
+- [src/lib.rs](src/lib.rs): Crate root and module map
+- [src/probe.rs](src/probe.rs): Automated `audit_tree` geometry, target-size, overlap, clipping, and WCAG 2.2 AA contrast verifier
+- [src/platform/headless.rs](src/platform/headless.rs): `HeadlessHost` for deterministic tests, audits, and 2x PNG snapshots without a display server
+
+## Starter & Showcase Examples
+- [examples/animations.rs](examples/animations.rs): Motion Studio showcasing `Spring`, `AnimationTimeline`, `Fade`, `Slide`, `Collapse`, `Crossfade`, `Transition`, and reduced-motion handling
+- [examples/hello.rs](examples/hello.rs): Minimal interactive starter app with `--snapshot` and live window support
+- [examples/dashboard.rs](examples/dashboard.rs): Realistic multi-panel desktop dashboard combining KPIs, charts, agent activity, Markdown, and code blocks
+- [examples/gallery.rs](examples/gallery.rs): Live 5-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
+- [examples/composable_workspace.rs](examples/composable_workspace.rs): 100k-row `VirtualList`, resizable `PaneGrid`, `Scrollable`, `ComboBox`, `Popover`, `Themer`, `VerticalSlider`
+- [examples/markdown.rs](examples/markdown.rs): Pure-Rust Markdown viewer + syntax-highlighted `CodeBlock`s + interactive task checklist
+- [examples/terminal.rs](examples/terminal.rs): Pure-Rust VT100/ANSI/TrueColor `Terminal` widget + POSIX PTY
+- [examples/desktop_features.rs](examples/desktop_features.rs): `MenuBar`, `ContextMenu`, reorderable `DragList`, OS `DropZone`, and macOS CoreText color emoji
+- [examples/image.rs](examples/image.rs): Pure-Rust PNG/BMP/PPM decoders, `Image` content-fit modes, and `QrCode`
+- [examples/reactive.rs](examples/reactive.rs): Elm-style `Application` + `ApplicationHost` + `Transition` + async `Task`
+- [examples/canvas.rs](examples/canvas.rs): Retained 2D vector `VectorCanvas` with paths, fills, strokes, and transforms

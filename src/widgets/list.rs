@@ -1,0 +1,523 @@
+//! Selectable lists and shared scrolling geometry for tabular rows.
+use super::{
+    card::{focus, full, ink, navigate, text_node, width},
+    copy_size, label,
+};
+use crate::{
+    Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
+    font,
+};
+
+/// The data for a selectable list row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListRowItem {
+    /// Stable application identifier.
+    pub id: String,
+    /// Primary label.
+    pub title: String,
+    /// Optional second line.
+    pub description: Option<String>,
+    /// Optional trailing metadata.
+    pub meta: Option<String>,
+    /// Optional trailing status pill.
+    pub badge: Option<String>,
+    /// Initial selection.
+    pub selected: bool,
+    /// Excludes the row from pointer and keyboard selection.
+    pub disabled: bool,
+}
+impl ListRowItem {
+    /// Creates an enabled row.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+    /// Adds supporting text.
+    #[must_use]
+    pub fn with_description(mut self, s: impl Into<String>) -> Self {
+        self.description = Some(s.into());
+        self
+    }
+    /// Adds metadata.
+    #[must_use]
+    pub fn with_meta(mut self, s: impl Into<String>) -> Self {
+        self.meta = Some(s.into());
+        self
+    }
+    /// Adds a status pill.
+    #[must_use]
+    pub fn with_badge(mut self, s: impl Into<String>) -> Self {
+        self.badge = Some(s.into());
+        self
+    }
+    /// Sets initial selection.
+    #[must_use]
+    pub fn with_selected(mut self, v: bool) -> Self {
+        self.selected = v;
+        self
+    }
+    /// Disables input.
+    #[must_use]
+    pub fn with_disabled(mut self, v: bool) -> Self {
+        self.disabled = v;
+        self
+    }
+}
+/// Short name for the data rendered in a list row.
+pub type ListRow = ListRowItem;
+/// List spacing and separators.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListVariant {
+    /// Standard rows with hairlines.
+    #[default]
+    Default,
+    /// Tighter rows with hairlines.
+    Dense,
+    /// Rounded highlights with outer gutters.
+    Inset,
+    /// Rounded highlights without outer gutters.
+    Plain,
+}
+
+// Fixed-stride viewport. Only visible rows need layout nodes or painting.
+#[derive(Debug, Default)]
+pub(super) struct Rows {
+    pub bounds: Rect,
+    height: f32,
+    gap: f32,
+    len: usize,
+    offset: f32,
+    hovered: Option<usize>,
+    pressed: Option<usize>,
+}
+impl Rows {
+    pub fn extent(len: usize, h: f32, gap: f32) -> f32 {
+        (len as f32 * (h + gap) - gap).max(0.)
+    }
+    pub fn layout(&mut self, bounds: Rect, len: usize, height: f32, gap: f32) {
+        self.bounds = bounds;
+        self.height = height;
+        self.gap = gap;
+        self.len = len;
+        self.scroll(0.);
+    }
+    fn scroll(&mut self, delta: f32) {
+        let max = (Self::extent(self.len, self.height, self.gap) - self.bounds.height).max(0.);
+        let old = self.offset;
+        self.offset = (old + delta).clamp(0., max);
+        if old != self.offset {
+            self.hovered = None;
+            self.pressed = None;
+        }
+    }
+    pub fn visible(&self) -> std::ops::Range<usize> {
+        let stride = self.height + self.gap;
+        (self.offset / stride) as usize
+            ..(((self.offset + self.bounds.height) / stride).ceil() as usize).min(self.len)
+    }
+    pub fn row(&self, i: usize) -> Rect {
+        let b = self.bounds;
+        Rect::new(
+            b.x,
+            b.y + i as f32 * (self.height + self.gap) - self.offset,
+            b.width,
+            self.height,
+        )
+    }
+    pub fn reveal(&mut self, i: usize) {
+        let r = self.row(i);
+        self.scroll(if r.y < self.bounds.y {
+            r.y - self.bounds.y
+        } else {
+            (r.bottom() - self.bounds.bottom()).max(0.)
+        });
+    }
+    pub fn node(&self, id: WidgetId, name: &str) -> LayoutNode {
+        LayoutNode::new(id, name, WidgetRole::Container, self.bounds)
+            .with_clip_policy(ClipPolicy::ScrollViewport)
+    }
+    fn hit(&self, p: Point, enabled: &impl Fn(usize) -> bool) -> Option<usize> {
+        if !self.bounds.contains_half_open(p) {
+            return None;
+        }
+        let i = ((p.y - self.bounds.y + self.offset) / (self.height + self.gap)) as usize;
+        (i < self.len && self.row(i).contains_half_open(p) && enabled(i)).then_some(i)
+    }
+    pub fn pointer(
+        &mut self,
+        e: &Event,
+        focused: bool,
+        enabled: impl Fn(usize) -> bool,
+    ) -> (EventResponse, Option<usize>) {
+        let old = self.hovered;
+        match *e {
+            Event::PointerMove(p) => self.hovered = self.hit(p, &enabled),
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.hovered = self.hit(pos, &enabled);
+                self.pressed = self.hovered;
+                if self.pressed.is_some() {
+                    return (
+                        EventResponse {
+                            request_focus: true,
+                            ..EventResponse::HANDLED_REPAINT
+                        },
+                        None,
+                    );
+                }
+                return (
+                    EventResponse {
+                        release_focus: focused,
+                        needs_repaint: focused || old != self.hovered,
+                        ..EventResponse::IGNORED
+                    },
+                    None,
+                );
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.pressed.is_some() => {
+                self.hovered = self.hit(pos, &enabled);
+                return (
+                    EventResponse::HANDLED_REPAINT,
+                    self.pressed.take().filter(|&i| Some(i) == self.hovered),
+                );
+            }
+            Event::Scroll { pos, delta_y, .. } if self.bounds.contains_half_open(pos) => {
+                let prev = self.offset;
+                self.scroll(delta_y);
+                if self.offset != prev {
+                    return (EventResponse::HANDLED_REPAINT, None);
+                }
+            }
+            Event::FocusLost => {
+                self.hovered = None;
+                self.pressed = None;
+            }
+            _ => {}
+        }
+        (
+            EventResponse {
+                needs_repaint: old != self.hovered,
+                ..EventResponse::IGNORED
+            },
+            None,
+        )
+    }
+    pub fn fill(&self, i: usize, selected: bool, base: Color, t: &Theme) -> Color {
+        let p = &t.palette;
+        if self.hovered == Some(i) {
+            if self.pressed == Some(i) {
+                p.press
+            } else {
+                p.hover
+            }
+        } else if selected {
+            p.selected
+        } else {
+            base
+        }
+    }
+    pub fn decorate(&self, c: &mut Canvas<'_>, i: usize, style: RowStyle, t: &Theme) {
+        let p = &t.palette;
+        let r = self.row(i);
+        let radius = CornerRadii::all(style.radius);
+        c.fill_rounded_rect(r, radius, style.fill);
+        if style.selected {
+            c.fill_rounded_rect(
+                Rect::new(
+                    r.x + t.spacing.s1,
+                    r.y + t.spacing.s2,
+                    t.spacing.s1,
+                    r.height - t.spacing.s4,
+                ),
+                CornerRadii::all(t.radii.pill),
+                ink(p.accent_ink, style.fill, t),
+            );
+        }
+        if style.focused {
+            let pad = t.focus_width + t.focus_offset;
+            focus(c, r.inset(Insets::all(pad)), radius.inner(pad), t);
+        }
+        if style.divider && i + 1 < self.len {
+            let h = t.focus_width * 0.5;
+            c.fill_rect(Rect::new(r.x, r.bottom() - h, r.width, h), p.border_subtle);
+        }
+    }
+}
+pub(super) struct RowStyle {
+    pub fill: Color,
+    pub radius: f32,
+    pub selected: bool,
+    pub focused: bool,
+    pub divider: bool,
+}
+
+/// Single-select list with keyboard navigation and scroll-to-selection.
+#[derive(Debug)]
+pub struct List {
+    id: WidgetId,
+    items: Vec<ListRowItem>,
+    variant: ListVariant,
+    rows: Rows,
+    selected: Option<usize>,
+    activated: bool,
+    descriptions: bool,
+}
+impl List {
+    /// Uses the first enabled row marked selected, if any.
+    pub fn new(items: Vec<ListRowItem>) -> Self {
+        let selected = items.iter().position(|x| x.selected && !x.disabled);
+        let descriptions = items.iter().any(|x| x.description.is_some());
+        Self {
+            id: WidgetId::next(),
+            items,
+            variant: ListVariant::Default,
+            rows: Rows::default(),
+            selected,
+            activated: false,
+            descriptions,
+        }
+    }
+    /// Changes row chrome and density.
+    #[must_use]
+    pub fn with_variant(mut self, v: ListVariant) -> Self {
+        self.variant = v;
+        self
+    }
+    /// Current selection.
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected
+    }
+    /// Enabled row underneath the pointer.
+    pub fn hovered_index(&self) -> Option<usize> {
+        self.rows.hovered
+    }
+    /// Consumes the last click or Enter activation.
+    pub fn was_activated(&mut self) -> bool {
+        std::mem::take(&mut self.activated)
+    }
+    pub(super) fn current(&self) -> Option<&ListRowItem> {
+        self.cursor().and_then(|i| self.items.get(i))
+    }
+    fn cursor(&self) -> Option<usize> {
+        self.selected
+            .or_else(|| self.items.iter().position(|x| !x.disabled))
+    }
+    fn metrics(&self, ctx: &UiContext<'_>) -> (f32, f32, f32) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let dense = self.variant == ListVariant::Dense;
+        let line = font::line_height(copy_size(ctx))
+            + if self.descriptions {
+                s.s0_5 + font::line_height(t.type_scale.label)
+            } else {
+                0.
+            };
+        let h = (line + if dense { s.s2 } else { s.s4 }).max(if dense && !ctx.compact {
+            t.control_heights.xs
+        } else {
+            ctx.control_height()
+        });
+        (
+            h,
+            if ctx.compact {
+                s.touch_gap
+            } else if self.variant == ListVariant::Inset {
+                s.s1
+            } else {
+                0.
+            },
+            if self.variant == ListVariant::Inset {
+                s.s2
+            } else {
+                0.
+            },
+        )
+    }
+    fn style(&self, i: usize, ctx: &UiContext<'_>, cursor: Option<usize>) -> RowStyle {
+        let t = ctx.theme;
+        let selected = self.selected == Some(i);
+        let divider = matches!(self.variant, ListVariant::Default | ListVariant::Dense);
+        RowStyle {
+            selected,
+            fill: self.rows.fill(
+                i,
+                selected,
+                if divider {
+                    t.palette.surface
+                } else {
+                    t.palette.bg
+                },
+                t,
+            ),
+            radius: if divider { 0. } else { t.radii.md },
+            focused: cursor == Some(i) && ctx.is_focus_visible(self.id),
+            divider,
+        }
+    }
+    fn slots(&self, i: usize, ctx: &UiContext<'_>) -> [Rect; 4] {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let item = &self.items[i];
+        let r = self.rows.row(i).inset(Insets::symmetric(s.s3, 0.));
+        let mut end = r.right();
+        let mut trailing = |text: &Option<String>, pad: f32| {
+            let w = text.as_ref().map_or(0., |v| {
+                (width(v, t.type_scale.label) + pad).min(r.width * 0.25)
+            });
+            let slot = Rect::new(
+                end - w,
+                r.center().y - t.control_heights.xs * 0.5,
+                w,
+                t.control_heights.xs,
+            );
+            if w > 0. {
+                end -= w + s.s2;
+            }
+            slot
+        };
+        let badge = trailing(&item.badge, s.s4);
+        let meta = trailing(&item.meta, 0.);
+        let h = font::line_height(copy_size(ctx));
+        let (gap_y, d) = if item.description.is_some() {
+            (s.s0_5, font::line_height(t.type_scale.label))
+        } else {
+            (0., 0.)
+        };
+        let title = Rect::new(r.x, r.center().y - (h + gap_y + d) * 0.5, end - r.x, h);
+        [
+            title,
+            Rect::new(r.x, title.bottom() + gap_y, title.width, d),
+            meta,
+            badge,
+        ]
+    }
+}
+impl Widget for List {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let (h, g, p) = self.metrics(ctx);
+        full(c, Rows::extent(self.items.len(), h, g) + p * 2., ctx.theme)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let (h, g, pad) = self.metrics(ctx);
+        self.rows
+            .layout(r.inset(Insets::all(pad)), self.items.len(), h, g);
+        let mut root = self.rows.node(self.id, "List");
+        root.bounds = r;
+        let t = ctx.theme;
+        let p = &t.palette;
+        let cursor = self.cursor();
+        for i in self.rows.visible() {
+            let item = &self.items[i];
+            let bg = self.style(i, ctx, cursor).fill;
+            let muted = ink(p.muted, bg, t);
+            let mut row = LayoutNode::new(self.id, &item.id, WidgetRole::Control, self.rows.row(i))
+                .with_interactive(!item.disabled);
+            let [title, desc, meta, badge] = self.slots(i, ctx);
+            row.children.push(text_node(
+                self.id,
+                &item.title,
+                title,
+                if item.disabled { muted } else { p.text },
+                bg,
+            ));
+            for (s, r) in [(&item.description, desc), (&item.meta, meta)] {
+                if let Some(v) = s {
+                    row.children.push(text_node(self.id, v, r, muted, bg));
+                }
+            }
+            if let Some(s) = &item.badge {
+                row.children
+                    .push(text_node(self.id, s, badge, p.text, p.surface_sunken));
+            }
+            root.children.push(row);
+        }
+        root
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let cursor = self.cursor();
+        c.push_clip(self.rows.bounds);
+        for i in self.rows.visible() {
+            let item = &self.items[i];
+            let style = self.style(i, ctx, cursor);
+            let muted = ink(p.muted, style.fill, t);
+            self.rows.decorate(c, i, style, t);
+            let [title, desc, meta, badge] = self.slots(i, ctx);
+            label(
+                c,
+                title,
+                &item.title,
+                copy_size(ctx),
+                if item.disabled { muted } else { p.text },
+                false,
+            );
+            if item.disabled {
+                let len = width(&item.title, copy_size(ctx)).min(title.width);
+                c.fill_rect(
+                    Rect::new(title.x, title.center().y, len, t.focus_width * 0.5),
+                    muted,
+                );
+            }
+            for (s, r) in [(&item.description, desc), (&item.meta, meta)] {
+                if let Some(v) = s {
+                    label(c, r, v, t.type_scale.label, muted, false);
+                }
+            }
+            if let Some(s) = &item.badge {
+                c.fill_rounded_rect(badge, CornerRadii::all(t.radii.pill), p.surface_sunken);
+                label(
+                    c,
+                    badge.inset(Insets::symmetric(t.spacing.s1, 0.)),
+                    s,
+                    t.type_scale.label,
+                    p.text,
+                    true,
+                );
+            }
+        }
+        c.pop_clip();
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let focused = ctx.is_focused(self.id);
+        if let Event::KeyDown { key, .. } = *e {
+            if focused {
+                let next = match key {
+                    Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown => {
+                        navigate(self.selected, self.items.len(), key, |i| {
+                            !self.items[i].disabled
+                        })
+                    }
+                    Key::Enter | Key::Character(' ') => self.cursor(),
+                    _ => None,
+                };
+                if let Some(i) = next {
+                    self.selected = Some(i);
+                    self.activated |= matches!(key, Key::Enter | Key::Character(' '));
+                    self.rows.reveal(i);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+        }
+        let (resp, clicked) = self.rows.pointer(e, focused, |i| !self.items[i].disabled);
+        if let Some(i) = clicked {
+            self.selected = Some(i);
+            self.activated = true;
+        }
+        resp
+    }
+}

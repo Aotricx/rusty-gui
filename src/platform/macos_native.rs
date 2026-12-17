@@ -1,0 +1,650 @@
+//! AppKit desktop integration and CoreText rasterization via the system frameworks.
+use super::{dialogs::*, macos::*};
+use crate::{DragPhase, DropPayload, Event, Point};
+use std::{
+    cell::Cell,
+    ffi::{CStr, OsStr, c_char, c_void},
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
+    ptr,
+};
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSPasteboardTypeFileURL: Id;
+    static NSPasteboardTypeString: Id;
+}
+unsafe extern "C" {
+    fn object_getClass(obj: Id) -> Id;
+    fn objc_getProtocol(name: *const c_char) -> Id;
+    fn class_addProtocol(class: Id, protocol: Id) -> Bool;
+}
+
+// All callers pass a live receiver and a selector whose signature matches the cast.
+unsafe fn object(receiver: Id, name: &str, arg: Id) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(receiver, sel(name), arg) }
+}
+unsafe fn objects(array: Id) -> impl Iterator<Item = Id> {
+    let count = unsafe { msg_usize(array, sel("count")) };
+    let get: unsafe extern "C" fn(Id, Sel, usize) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    let index = sel("objectAtIndex:");
+    (0..count).map(move |i| unsafe { get(array, index, i) })
+}
+unsafe fn string(value: Id) -> Option<String> {
+    let bytes = unsafe { msg_id(value, sel("UTF8String")) }.cast::<c_char>();
+    if bytes.is_null() {
+        return None;
+    }
+    let length: unsafe extern "C" fn(Id, Sel, usize) -> usize =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    // NSUTF8StringEncoding. Count bytes explicitly to preserve embedded NUL in drops.
+    let n = unsafe { length(value, sel("lengthOfBytesUsingEncoding:"), 4) };
+    Some(
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(bytes.cast(), n) })
+            .into_owned(),
+    )
+}
+unsafe fn path(url: Id) -> Option<PathBuf> {
+    let p = unsafe { msg_id(url, sel("fileSystemRepresentation")) }.cast::<c_char>();
+    if p.is_null() {
+        return None;
+    }
+    Some(OsStr::from_bytes(unsafe { CStr::from_ptr(p) }.to_bytes()).into())
+}
+fn title(text: &str) -> Id {
+    unsafe { nsstring(&text.replace('\0', "")) }
+}
+struct Pool(Id);
+impl Drop for Pool {
+    fn drop(&mut self) {
+        unsafe { msg_void(self.0, sel("drain")) }
+    }
+}
+fn appkit() -> Result<(Pool, Id), String> {
+    if unsafe { pthread_main_np() } == 0 {
+        return Err("AppKit requires the main thread".into());
+    }
+    unsafe {
+        let pool = Pool(msg_id(cls("NSAutoreleasePool"), sel("new")));
+        let app = msg_id(cls("NSApplication"), sel("sharedApplication"));
+        if app.is_null() {
+            return Err("Cannot initialize AppKit".into());
+        }
+        register_objc_classes();
+        Ok((pool, app))
+    }
+}
+
+pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathBuf>>, String> {
+    let (_pool, _) = appkit()?;
+    unsafe {
+        let save = kind == Panel::Save;
+        let p = if save {
+            msg_id(cls("NSSavePanel"), sel("savePanel"))
+        } else {
+            msg_id(cls("NSOpenPanel"), sel("openPanel"))
+        };
+        if p.is_null() {
+            return Err("Cannot create file panel".into());
+        }
+        if !save {
+            msg_void_bool(
+                p,
+                sel("setCanChooseFiles:"),
+                (kind != Panel::Folder) as Bool,
+            );
+            msg_void_bool(
+                p,
+                sel("setCanChooseDirectories:"),
+                (kind == Panel::Folder) as Bool,
+            );
+            msg_void_bool(
+                p,
+                sel("setAllowsMultipleSelection:"),
+                (kind == Panel::Files) as Bool,
+            );
+        } else if let Some(name) = &config.default_name {
+            msg_void_id(p, sel("setNameFieldStringValue:"), title(name));
+        }
+        if let Some(label) = &config.title {
+            msg_void_id(p, sel("setTitle:"), title(label));
+        }
+        if let Some(dir) = &config.directory {
+            let dir = std::path::absolute(dir).map_err(|e| e.to_string())?;
+            let url = object(
+                cls("NSURL"),
+                "fileURLWithPath:",
+                title(dir.to_str().ok_or("Invalid directory")?),
+            );
+            msg_void_id(p, sel("setDirectoryURL:"), url);
+        }
+        if kind != Panel::Folder {
+            let types = msg_id(cls("NSMutableArray"), sel("array"));
+            for ext in config.filters.iter().flat_map(|f| &f.extensions) {
+                let ext = ext.trim_start_matches('.');
+                if !ext.is_empty() {
+                    msg_void_id(types, sel("addObject:"), title(ext));
+                }
+            }
+            if msg_usize(types, sel("count")) > 0 {
+                msg_void_id(p, sel("setAllowedFileTypes:"), types);
+            }
+        }
+        if msg_usize(p, sel("runModal")) != 1 {
+            return Ok(None);
+        }
+        let paths = if save {
+            vec![path(msg_id(p, sel("URL"))).ok_or("Missing save URL")?]
+        } else {
+            objects(msg_id(p, sel("URLs")))
+                .map(|url| path(url).ok_or("Invalid file URL"))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(Some(paths))
+    }
+}
+
+extern "C" fn activate(_: Id, _: Sel, sender: Id) {
+    unsafe {
+        let Some(id) = string(msg_id(sender, sel("representedObject"))) else {
+            return;
+        };
+        let app = msg_id(cls("NSApplication"), sel("sharedApplication"));
+        let mut win = msg_id(app, sel("keyWindow"));
+        if win.is_null() {
+            win = msg_id(app, sel("mainWindow"));
+        }
+        let view = msg_id(win, sel("contentView"));
+        let Some(state) = live(view) else { return };
+        if state.try_borrow().is_ok() {
+            dispatch_live_event(view, &Event::MenuAction(id));
+        } else {
+            // A synchronous context menu can run inside a widget event callback.
+            let address = view as usize;
+            MacWindowExecutor::defer(move |_| {
+                dispatch_live_event(address as Id, &Event::MenuAction(id));
+            });
+        }
+    }
+}
+fn shortcut(value: &str) -> (String, usize) {
+    let mut parts = value.rsplit('+');
+    let key = parts.next().unwrap_or_default().to_lowercase();
+    let mut mask = 0;
+    for part in parts {
+        mask |= match part.to_ascii_lowercase().as_str() {
+            "shift" => 1 << 17,
+            "ctrl" | "control" => 1 << 18,
+            "alt" | "option" => 1 << 19,
+            "cmd" | "command" | "meta" => 1 << 20,
+            _ => 0,
+        }
+    }
+    (key, if mask == 0 { 1 << 20 } else { mask })
+}
+unsafe fn menu_item(label: &str, key: &str, action: Sel) -> Id {
+    unsafe {
+        let init: unsafe extern "C" fn(Id, Sel, Id, Sel, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let item = init(
+            msg_id(cls("NSMenuItem"), sel("alloc")),
+            sel("initWithTitle:action:keyEquivalent:"),
+            title(label),
+            action,
+            title(key),
+        );
+        msg_id(item, sel("autorelease"))
+    }
+}
+unsafe fn submenu(label: &str, items: &[NativeMenuItem]) -> Id {
+    unsafe {
+        let item = menu_item(label, "", ptr::null_mut());
+        msg_void_id(item, sel("setSubmenu:"), build_menu(label, items));
+        item
+    }
+}
+unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
+    unsafe {
+        let menu = object(
+            msg_id(cls("NSMenu"), sel("alloc")),
+            "initWithTitle:",
+            title(label),
+        );
+        msg_void_bool(menu, sel("setAutoenablesItems:"), NO);
+        let set: unsafe extern "C" fn(Id, Sel, usize) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        for item in items {
+            let row = match item {
+                NativeMenuItem::Action {
+                    id,
+                    label,
+                    shortcut: hint,
+                    enabled,
+                    checked,
+                } => {
+                    let (key, mask) = shortcut(hint.as_deref().unwrap_or_default());
+                    let row = menu_item(label, &key, sel("rustyMenuAction:"));
+                    msg_void_id(row, sel("setTarget:"), cls("RustyGuiView"));
+                    msg_void_id(row, sel("setRepresentedObject:"), title(id));
+                    msg_void_bool(row, sel("setEnabled:"), *enabled as Bool);
+                    set(row, sel("setKeyEquivalentModifierMask:"), mask);
+                    set(row, sel("setState:"), usize::from(*checked));
+                    row
+                }
+                NativeMenuItem::Separator => msg_id(cls("NSMenuItem"), sel("separatorItem")),
+                NativeMenuItem::Submenu { label, items } => submenu(label, items),
+            };
+            msg_void_id(menu, sel("addItem:"), row);
+        }
+        msg_id(menu, sel("autorelease"))
+    }
+}
+/// Replaces the application's main menu on the main thread.
+pub fn install_menu_bar(bar: &NativeMenuBar) -> Result<(), String> {
+    let (_pool, app) = appkit()?;
+    unsafe {
+        let menu = build_menu("", &[]);
+        for item in &bar.menus {
+            msg_void_id(menu, sel("addItem:"), submenu(&item.label, &item.items));
+        }
+        msg_void_id(app, sel("setMainMenu:"), menu);
+    }
+    Ok(())
+}
+/// Shows a native popup at a top-left logical position in a rusty-gui view.
+///
+/// # Safety
+/// `view` must be a live host NSView on the main thread for the popup's lifetime.
+pub unsafe fn show_context_menu(
+    view: *mut c_void,
+    pos: Point,
+    menu: &NativeMenu,
+) -> Result<(), String> {
+    let (_pool, _) = appkit()?;
+    if live(view).is_none() {
+        return Err("Unknown content view".into());
+    }
+    unsafe {
+        let popup: unsafe extern "C" fn(Id, Sel, Id, NSPoint, Id) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let p = NSPoint {
+            x: pos.x.into(),
+            y: msg_rect(view, sel("bounds")).size.height - f64::from(pos.y),
+        };
+        popup(
+            build_menu(&menu.label, &menu.items),
+            sel("popUpMenuPositioningItem:atLocation:inView:"),
+            ptr::null_mut(),
+            p,
+            view,
+        );
+    }
+    Ok(())
+}
+thread_local! {static TRAY:Cell<Id>=const{Cell::new(ptr::null_mut())};}
+/// Creates or updates the application's retained status item on the main thread.
+pub fn install_tray(config: &TrayMenuConfig) -> Result<(), String> {
+    let (_pool, _) = appkit()?;
+    unsafe {
+        let mut item = TRAY.get();
+        if item.is_null() {
+            let make: unsafe extern "C" fn(Id, Sel, f64) -> Id =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            item = make(
+                msg_id(cls("NSStatusBar"), sel("systemStatusBar")),
+                sel("statusItemWithLength:"),
+                -1.,
+            );
+            if item.is_null() {
+                return Err("Status bar unavailable".into());
+            }
+            TRAY.set(msg_id(item, sel("retain")));
+        }
+        msg_void_id(
+            msg_id(item, sel("button")),
+            sel("setTitle:"),
+            title(&config.title),
+        );
+        msg_void_id(
+            item,
+            sel("setMenu:"),
+            build_menu(&config.menu.label, &config.menu.items),
+        );
+    }
+    Ok(())
+}
+/// Removes the installed status item, if present.
+pub fn remove_tray() -> Result<(), String> {
+    let (_pool, _) = appkit()?;
+    let item = TRAY.replace(ptr::null_mut());
+    if !item.is_null() {
+        unsafe {
+            msg_void_id(
+                msg_id(cls("NSStatusBar"), sel("systemStatusBar")),
+                sel("removeStatusItem:"),
+                item,
+            );
+            msg_void(item, sel("release"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) unsafe fn accept_drops(view: Id) {
+    unsafe {
+        let types = msg_id(cls("NSMutableArray"), sel("array"));
+        for ty in [NSPasteboardTypeFileURL, NSPasteboardTypeString] {
+            msg_void_id(types, sel("addObject:"), ty);
+        }
+        msg_void_id(view, sel("registerForDraggedTypes:"), types);
+    }
+}
+unsafe fn payload(board: Id) -> Option<DropPayload> {
+    unsafe {
+        let files: Vec<_> = objects(msg_id(board, sel("pasteboardItems")))
+            .filter_map(|item| {
+                let value = object(item, "stringForType:", NSPasteboardTypeFileURL);
+                if value.is_null() {
+                    return None;
+                }
+                let url = object(cls("NSURL"), "URLWithString:", value);
+                let is_file: unsafe extern "C" fn(Id, Sel) -> Bool =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                if is_file(url, sel("isFileURL")) == NO {
+                    return None;
+                }
+                path(url)
+            })
+            .collect();
+        if files.is_empty() {
+            string(object(board, "stringForType:", NSPasteboardTypeString)).map(DropPayload::Text)
+        } else {
+            Some(DropPayload::Files(files))
+        }
+    }
+}
+fn drag(view: Id, info: Id, phase: DragPhase) -> bool {
+    unsafe {
+        let point = msg_point_from_view(
+            view,
+            sel("convertPoint:fromView:"),
+            msg_point(info, sel("draggingLocation")),
+            ptr::null_mut(),
+        );
+        let pos = Point::new(
+            point.x as f32,
+            (msg_rect(view, sel("bounds")).size.height - point.y) as f32,
+        );
+        let payload = if matches!(phase, DragPhase::Enter | DragPhase::Drop) {
+            payload(msg_id(info, sel("draggingPasteboard")))
+        } else {
+            None
+        };
+        dispatch_live_event(
+            view,
+            &Event::FileDrop {
+                phase,
+                pos,
+                payload,
+            },
+        )
+    }
+}
+extern "C" fn dragging(view: Id, cmd: Sel, info: Id) -> usize {
+    let phase = if cmd == sel("draggingEntered:") {
+        DragPhase::Enter
+    } else {
+        DragPhase::Hover
+    };
+    usize::from(drag(view, info, phase))
+        & unsafe { msg_usize(info, sel("draggingSourceOperationMask")) }
+}
+extern "C" fn exited(view: Id, _: Sel, info: Id) {
+    drag(view, info, DragPhase::Leave);
+}
+extern "C" fn perform(view: Id, _: Sel, info: Id) -> Bool {
+    drag(view, info, DragPhase::Drop) as Bool
+}
+
+pub(super) fn register(view: Id, bool_arg: &CStr) {
+    unsafe {
+        // Use a class target so NSMenuItem's weak target never dangles.
+        class_addMethod(
+            object_getClass(view),
+            sel("rustyMenuAction:"),
+            activate as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+        let protocol = objc_getProtocol(c"NSDraggingDestination".as_ptr());
+        if !protocol.is_null() {
+            class_addProtocol(view, protocol);
+        }
+        for name in ["draggingEntered:", "draggingUpdated:"] {
+            class_addMethod(view, sel(name), dragging as *const c_void, c"Q@:@".as_ptr());
+        }
+        class_addMethod(
+            view,
+            sel("draggingExited:"),
+            exited as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+        class_addMethod(
+            view,
+            sel("performDragOperation:"),
+            perform as *const c_void,
+            bool_arg.as_ptr(),
+        );
+    }
+}
+
+// Core Foundation create-rule references are scoped to one rasterization. The
+// bitmap owns its pixels independently once the graphics context is released.
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(value: Id);
+    fn CFStringCreateWithBytes(
+        allocator: Id,
+        bytes: *const u8,
+        count: isize,
+        encoding: u32,
+        external: u8,
+    ) -> Id;
+    fn CFDictionaryCreate(
+        allocator: Id,
+        keys: *const Id,
+        values: *const Id,
+        count: isize,
+        key_callbacks: Id,
+        value_callbacks: Id,
+    ) -> Id;
+    fn CFAttributedStringCreate(allocator: Id, string: Id, attributes: Id) -> Id;
+}
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {
+    static kCTFontAttributeName: Id;
+    static kCTForegroundColorAttributeName: Id;
+    fn CTFontCreateWithName(name: Id, size: f64, matrix: Id) -> Id;
+    fn CTLineCreateWithAttributedString(text: Id) -> Id;
+    fn CTLineGetTypographicBounds(
+        line: Id,
+        ascent: *mut f64,
+        descent: *mut f64,
+        leading: *mut f64,
+    ) -> f64;
+    fn CTLineDraw(line: Id, context: Id);
+}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    static kCGColorSpaceSRGB: Id;
+    fn CGColorSpaceCreateWithName(name: Id) -> Id;
+    fn CGColorCreate(space: Id, components: *const f64) -> Id;
+    fn CGBitmapContextCreate(
+        data: Id,
+        width: usize,
+        height: usize,
+        bits: usize,
+        stride: usize,
+        space: Id,
+        info: u32,
+    ) -> Id;
+    fn CGContextSetTextPosition(context: Id, x: f64, y: f64);
+}
+struct Owned(Id);
+impl Owned {
+    unsafe fn new(id: Id) -> Option<Self> {
+        (!id.is_null()).then_some(Self(id))
+    }
+    fn text(value: &str) -> Option<Self> {
+        unsafe {
+            Self::new(CFStringCreateWithBytes(
+                ptr::null_mut(),
+                value.as_ptr(),
+                value.len() as isize,
+                0x08000100,
+                0,
+            ))
+        }
+    }
+}
+impl Drop for Owned {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+pub(crate) fn rasterize(
+    text: &str,
+    px: f32,
+    weight: crate::FontWeight,
+    ink: [u8; 3],
+) -> Option<crate::font::GlyphBitmap> {
+    use crate::{FontWeight, font::GlyphBitmap, scene::ImageData};
+    if !(1.0..=2048.).contains(&px) || text.is_empty() || text.len() > 32768 {
+        return None;
+    }
+    let null = ptr::null_mut();
+    unsafe {
+        let name = Owned::text(match weight {
+            FontWeight::Regular => "HelveticaNeue",
+            FontWeight::Medium => "HelveticaNeue-Medium",
+            FontWeight::SemiBold => "HelveticaNeue-Bold",
+        })?;
+        let font = Owned::new(CTFontCreateWithName(name.0, px.into(), null))?;
+        let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+        let [r, g, b] = ink.map(|v| f64::from(v) / 255.);
+        let color = Owned::new(CGColorCreate(space.0, [r, g, b, 1.].as_ptr()))?;
+        let string = Owned::text(text)?;
+        // Borrowed keys and values remain alive through CTLineDraw.
+        let attrs = Owned::new(CFDictionaryCreate(
+            null,
+            [kCTFontAttributeName, kCTForegroundColorAttributeName].as_ptr(),
+            [font.0, color.0].as_ptr(),
+            2,
+            null,
+            null,
+        ))?;
+        let attributed = Owned::new(CFAttributedStringCreate(null, string.0, attrs.0))?;
+        let line = Owned::new(CTLineCreateWithAttributedString(attributed.0))?;
+        let (mut ascent, mut descent) = (0., 0.);
+        let advance =
+            CTLineGetTypographicBounds(line.0, &mut ascent, &mut descent, ptr::null_mut());
+        if !advance.is_finite() || advance <= 0. {
+            return None;
+        }
+        // Allow overhanging ink and accents on all sides of typographic bounds.
+        let pad = (f64::from(px) * 0.25).ceil();
+        let width = (advance.ceil() + 2. * pad) as u32;
+        let height = (ascent.ceil() + descent.ceil() + 2. * pad) as u32;
+        let len = ImageData::byte_len(width, height).filter(|&n| n <= 32 * 1024 * 1024)?;
+        let mut rgba = vec![0u8; len];
+        // kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast
+        let context = Owned::new(CGBitmapContextCreate(
+            rgba.as_mut_ptr().cast(),
+            width as usize,
+            height as usize,
+            8,
+            width as usize * 4,
+            space.0,
+            0x4001,
+        ))?;
+        CGContextSetTextPosition(context.0, pad, descent.ceil() + pad);
+        CTLineDraw(line.0, context.0);
+        drop(context);
+        for pixel in rgba.chunks_exact_mut(4) {
+            let alpha = u32::from(pixel[3]);
+            if alpha != 0 && alpha != 255 {
+                for c in &mut pixel[..3] {
+                    *c = ((u32::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+        Some(GlyphBitmap::Color {
+            width,
+            height,
+            bearing_x: -(pad as i32),
+            bearing_y: (pad + ascent.ceil()) as i32,
+            advance: advance as f32,
+            rgba: std::sync::Arc::new(ImageData::new(width, height, rgba)?),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_pasteboard_preserves_file_order_spaces_unicode_and_text() {
+        // Exercise AppKit conversions without reading or replacing the general clipboard.
+        unsafe {
+            let _pool = Pool(msg_id(cls("NSAutoreleasePool"), sel("new")));
+            let board = msg_id(cls("NSPasteboard"), sel("pasteboardWithUniqueName"));
+            assert!(!board.is_null());
+            let put: unsafe extern "C" fn(Id, Sel, Id, Id) -> Bool =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            let write: unsafe extern "C" fn(Id, Sel, Id) -> Bool =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            let files = msg_id(cls("NSMutableArray"), sel("array"));
+            for url in ["file:///tmp/a%20b.txt", "file:///tmp/%E7%95%8C.txt"] {
+                let item = msg_id(cls("NSPasteboardItem"), sel("new"));
+                assert_eq!(
+                    put(
+                        item,
+                        sel("setString:forType:"),
+                        title(url),
+                        NSPasteboardTypeFileURL
+                    ),
+                    YES
+                );
+                msg_void_id(files, sel("addObject:"), item);
+                msg_void(item, sel("release"));
+            }
+            msg_usize(board, sel("clearContents"));
+            assert_eq!(write(board, sel("writeObjects:"), files), YES);
+            let paths = payload(board);
+            msg_usize(board, sel("clearContents"));
+            assert_eq!(
+                put(
+                    board,
+                    sel("setString:forType:"),
+                    title("hello 世界"),
+                    NSPasteboardTypeString
+                ),
+                YES
+            );
+            let text = payload(board);
+            msg_void(board, sel("releaseGlobally"));
+            assert_eq!(
+                paths,
+                Some(DropPayload::Files(vec![
+                    "/tmp/a b.txt".into(),
+                    "/tmp/界.txt".into()
+                ]))
+            );
+            assert_eq!(text, Some(DropPayload::Text("hello 世界".into())));
+        }
+    }
+}

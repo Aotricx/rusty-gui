@@ -1,0 +1,198 @@
+//! Frame-to-frame visual damage representation and `DamageTracker`.
+
+use crate::geometry::Rect;
+use crate::scene::primitive::rect_is_finite;
+use crate::scene::recorder::{DrawCommand, Scene};
+
+/// Conservative logical-pixel inflation added around damaged primitive bounds
+/// to guarantee anti-aliasing fringes, strokes, shadows, and subpixel rounding are covered.
+const DAMAGE_AA_INFLATE: f32 = 2.0;
+
+/// Maximum number of disjoint damage rectangles before coalescing to stay bounded.
+const MAX_DAMAGE_REGIONS: usize = 32;
+
+/// Describes which portion of a rendering surface must be re-rasterized for a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Damage {
+    /// No pixels changed; the renderer can skip rasterization completely.
+    None,
+    /// Entire surface must be cleared and re-rendered.
+    Full,
+    /// Only tiles intersecting one or more of these logical rectangles need re-rasterization.
+    Regions(Vec<Rect>),
+}
+
+impl Damage {
+    /// Returns `true` if no rasterization is required.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Full => false,
+            Self::Regions(rects) => rects.iter().all(Rect::is_empty),
+        }
+    }
+}
+
+/// Computes minimal conservative [`Damage`] regions between consecutive [`Scene`] frames.
+///
+/// Tracks `previous_bounds ∪ current_bounds` inflated for anti-aliasing fringes, strokes,
+/// focus rings, and shadows so moving overlays or shadows never leave residual pixels.
+#[derive(Debug, Clone, Default)]
+pub struct DamageTracker {
+    previous: Option<Scene>,
+    force_full: bool,
+}
+
+impl DamageTracker {
+    /// Creates a new damage tracker (the first frame always reports [`Damage::Full`]).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            previous: None,
+            force_full: false,
+        }
+    }
+
+    /// Forces the next call to [`DamageTracker::compute`] to return [`Damage::Full`]
+    /// (for example after a surface resize or scale-factor change).
+    pub fn invalidate_all(&mut self) {
+        self.force_full = true;
+    }
+
+    /// Clears the stored previous scene and resets the tracker.
+    pub fn reset(&mut self) {
+        self.previous = None;
+        self.force_full = false;
+    }
+
+    /// Compares `current` against the previously tracked scene, updates internal state,
+    /// and returns the resulting [`Damage`].
+    #[must_use]
+    pub fn compute(&mut self, current: &Scene) -> Damage {
+        let damage = if self.force_full {
+            self.force_full = false;
+            Damage::Full
+        } else if let Some(prev) = &self.previous {
+            Self::diff(prev, current)
+        } else {
+            Damage::Full
+        };
+        self.previous = Some(current.clone());
+        damage
+    }
+
+    /// Purely compares two scenes and computes the conservative [`Damage`] required
+    /// to transition a surface from `previous` to `current`.
+    #[must_use]
+    pub fn diff(previous: &Scene, current: &Scene) -> Damage {
+        Self::diff_with_comparisons(previous, current).0
+    }
+
+    /// Like [`Self::diff`], also reporting rectangle overlap comparisons for profiling.
+    pub fn diff_with_comparisons(previous: &Scene, current: &Scene) -> (Damage, usize) {
+        if previous.background != current.background {
+            return (Damage::Full, 0);
+        }
+
+        let prev_cmds = &previous.commands;
+        let curr_cmds = &current.commands;
+        let min_len = prev_cmds.len().min(curr_cmds.len());
+
+        // 1. Strip identical common prefix.
+        let mut prefix = 0;
+        while prefix < min_len
+            && resolved_command_eq(previous, &prev_cmds[prefix], current, &curr_cmds[prefix])
+        {
+            prefix += 1;
+        }
+
+        // Identical scenes!
+        if prefix == prev_cmds.len() && prefix == curr_cmds.len() {
+            return (Damage::None, 0);
+        }
+
+        // 2. Strip identical common suffix (keeps middle/overlay insertions localized).
+        let mut suffix = 0;
+        let max_suffix = min_len - prefix;
+        while suffix < max_suffix
+            && resolved_command_eq(
+                previous,
+                &prev_cmds[prev_cmds.len() - 1 - suffix],
+                current,
+                &curr_cmds[curr_cmds.len() - 1 - suffix],
+            )
+        {
+            suffix += 1;
+        }
+
+        let prev_end = prev_cmds.len() - suffix;
+        let curr_end = curr_cmds.len() - suffix;
+
+        // Stream changed bounds to avoid storing an unbounded intermediate list.
+        let changed = prev_cmds[prefix..prev_end]
+            .iter()
+            .chain(&curr_cmds[prefix..curr_end])
+            .map(|cmd| cmd.bounds)
+            .filter(|r| rect_is_finite(*r) && !r.is_empty())
+            .map(|r| r.inflate(DAMAGE_AA_INFLATE));
+        merge_damage_rects(changed)
+    }
+}
+
+fn resolved_command_eq(
+    prev_scene: &Scene,
+    prev_cmd: &DrawCommand,
+    curr_scene: &Scene,
+    curr_cmd: &DrawCommand,
+) -> bool {
+    prev_cmd.layer == curr_cmd.layer
+        && prev_cmd.bounds == curr_cmd.bounds
+        && prev_scene.clip_rect(prev_cmd.clip) == curr_scene.clip_rect(curr_cmd.clip)
+        && prev_scene.transform_offset(prev_cmd.transform)
+            == curr_scene.transform_offset(curr_cmd.transform)
+        && prev_cmd.primitive == curr_cmd.primitive
+}
+
+fn rect_union(a: Rect, b: Rect) -> Rect {
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = a.right().max(b.right());
+    let y1 = a.bottom().max(b.bottom());
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+fn rects_touch_or_overlap(a: Rect, b: Rect) -> bool {
+    a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
+}
+
+fn merge_damage_rects(mut rects: impl Iterator<Item = Rect>) -> (Damage, usize) {
+    let mut regions = Vec::with_capacity(MAX_DAMAGE_REGIONS);
+    let mut comparisons = 0;
+    while let Some(mut incoming) = rects.next() {
+        let mut index = 0;
+        while index < regions.len() {
+            comparisons += 1;
+            if rects_touch_or_overlap(incoming, regions[index]) {
+                incoming = rect_union(incoming, regions.swap_remove(index));
+                // Growth may bridge a region we previously skipped.
+                index = 0;
+            } else {
+                index += 1;
+            }
+        }
+        if regions.len() == MAX_DAMAGE_REGIONS {
+            let total = regions.into_iter().chain(rects).fold(incoming, rect_union);
+            return (Damage::Regions(vec![total]), comparisons);
+        }
+        regions.push(incoming);
+    }
+    (
+        if regions.is_empty() {
+            Damage::None
+        } else {
+            Damage::Regions(regions)
+        },
+        comparisons,
+    )
+}

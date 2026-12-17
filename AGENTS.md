@@ -1,0 +1,73 @@
+# rusty-gui Agent & Contributor Guide
+
+Read this file together with [`docs/AI-GUIDE.md`](docs/AI-GUIDE.md), [`docs/UI-DESIGN.md`](docs/UI-DESIGN.md), and [`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md) before designing, implementing, or reviewing any UI, widget, or engine change.
+
+## Rule 0 — Zero Third-Party Dependencies
+
+- `Cargo.toml` keeps `[dependencies]`, `[dev-dependencies]`, and `[build-dependencies]` strictly empty. `tests/zero_deps.rs` enforces this on every `cargo test` run.
+- Everything is built in house on Rust `std`: perceptual OKLCH color math, WCAG 2.2 contrast validation, 12-step theme generation, TrueType font parsing and rasterization, analytical SDF 2D painting, PNG/BMP/PPM codecs, QR code encoding, Markdown & syntax highlighting, VT100/ANSI terminal emulation, JSON/HTTP/WebSocket/Unix IPC, layout, geometry probes, focus management, reactive tasks, and overlay layering.
+- OS integration (macOS AppKit/Metal/CoreText, Linux runtime-loaded X11, Windows Win32 GDI, POSIX PTY) lives strictly behind thin `extern "C"` FFI inside `src/platform/` and `src/terminal/pty.rs` with zero external crates.
+- External libraries and specs (WAI-ARIA APG, Apple HIG, Radix Colors, GPUI, egui) are studied for behavior specifications only — never depended on or copied.
+
+## MSRV & Rust Code Quality
+
+- **Minimum Supported Rust Version:** `1.85` (Edition `2024`). Do not use syntax stabilized after 1.85 (for example, avoid Rust 1.88 `if cond && let ...` let-chains).
+- **Zero `unwrap()` / `expect()` in `src/`** (enforced by `clippy`).
+- **Complete rustdoc comments:** every public item in `src/` must have doc comments (`missing_docs = "warn"`).
+- **Open-source hygiene:** never commit private hostnames, SSH aliases, internal domains, credentials, local usernames, or raw machine diagnostics into tracked files. Use neutral placeholders (`example.com`, `Acme`, `Ada Lovelace`).
+
+## Build, Test, and Visual Verification
+
+Standard Cargo commands work everywhere out of the box:
+
+```sh
+# Format, lint (zero warnings), and run the full test suite
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# Render headless 2x PNG snapshots (works on Linux, macOS, and Windows — no display required)
+cargo run --example gallery -- --section themes --snapshot .private/evidence/gallery-dark.png
+cargo run --example gallery -- --section themes --snapshot .private/evidence/gallery-light.png --light
+
+# Launch a live interactive native window (macOS AppKit/Metal, Linux X11, Windows Win32)
+cargo run --release --example gallery
+```
+
+> **Optional helper script:** `./scripts/dev.sh` wraps `fmt`, `clippy`, `test`, `check-all`, `snapshot`, and `preview` using local `cargo` by default, and optionally offloads builds to a remote build machine if `.remote-dev.env` is configured locally.
+
+## UI Design & Widget Standards
+
+Every UI and widget built with `rusty-gui` must follow [`docs/UI-DESIGN.md`](docs/UI-DESIGN.md) and pass [`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md):
+
+1. **Tokens only.** Draw exclusively from `ctx.theme` (`palette`, `radii`, `spacing`, `type_scale`, `control_heights`, `motion`, `focus_width`, `focus_offset`) and `theme_presets::data_color`. Never hardcode literal RGB/hex colors, radii, or arbitrary magic spacing inside widgets.
+2. **Accent budget.** Reserve `palette.accent` / `palette.accent_ink` for the single primary action in a view, active selection indicators, active text borders, keyboard focus rings (`palette.focus`), and live/running status. Keep idle chrome, hover fills, headers, and borders neutral.
+3. **Owned geometry.**
+   - **Nested-radius rule:** `child_radius = parent_radii.inner(inset)` so inner fills, thumbs, and overlays stay mathematically concentric.
+   - **4px spacing rhythm:** use `theme.spacing` (`s0_5` 2px, `s1` 4px, `s1_5` 6px, `s2` 8px, `s3` 12px, `s4` 16px, `s5` 20px, `s6` 24px, `s8` 32px).
+   - **Accessible hit targets:** at least `24px` (`control_heights.xs`, default `32px` `md`) on desktop and `44px` (`control_heights.touch`) with `8px` (`spacing.touch_gap`) inter-target separation when `ctx.compact` is `true`.
+   - **Half-open boundaries:** adjacent interactive targets use `Rect::contains_half_open` (`[x, right) × [y, bottom)`) so shared borders belong to at most one control.
+4. **`:focus-visible` discipline.**
+   - Non-text controls (buttons, tabs, switches, sliders, charts, cards, lists, tables) draw outer focus rings **only** when `ctx.is_focus_visible(self.id())` (keyboard `Tab` navigation), keeping mouse clicks calm and outline-free.
+   - Text inputs (`TextBox`, `TextEditor`, `SearchField`) highlight their own border cleanly (`1.5px` `palette.focus`) + show a 530ms blinking caret when focused, and show the outer ring only on keyboard `:focus-visible`.
+5. **Typography & contrast.**
+   - Content text never drops below `12px` (`type_scale.label` / `copy`).
+   - Text/surface pairs meet WCAG 2.2 AA (`>= 4.5:1`); UI/focus/status indicators meet `>= 3.0:1`.
+   - Never rely on color alone to distinguish states (pair color with shape, border weight, icon, or label).
+6. **Calm, bounce-free motion.**
+   - Durations stay within `120ms` (`fast`), `180ms` (`normal`), and `240ms` (`slow`), strictly within `0.0..=1.0` (zero overshoot).
+   - Zero animation on keyboard navigation, caret movement, or selection changes.
+   - Respect `theme.motion.reduced`: transitions collapse immediately and carets stay solid.
+   - Use demand-driven `EventResponse::request_tick` so idle windows consume zero polling frames.
+7. **Keyboard & pointer parity + overlays.**
+   - Every interactive widget works completely via keyboard and pointer (press feedback on `PointerDown` immediately).
+   - Overlays, popovers, context menus, and modals register with `LayerStack` so Escape and outside-press dismiss only the topmost layer.
+
+## Required AI & Contributor Workflow (TDD + Probes + Visual Inspection)
+
+1. **Write failing behavior + geometry probe tests first** in `tests/<widget>.rs` covering interaction states, keyboard & pointer workflows, and `probe::audit_tree` passing with **zero findings** across all four configurations:
+   - Dark × Desktop, Dark × Compact (`compact = true`)
+   - Light × Desktop, Light × Compact (`compact = true`)
+2. **Implement** the widget cleanly in `src/widgets/<name>.rs`, re-export from `src/widgets/mod.rs`, `src/lib.rs`, and `src/prelude.rs`, and add an example in `examples/<name>.rs` supporting both `--snapshot <path.png> [--light]` and `run_window`.
+3. **Run the full gate** (`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`) and fix every warning or failure.
+4. **Visually inspect every rendered 2× PNG** (both Dark and Light modes). Check alignment, centering, padding, text clipping, contrast, and `:focus-visible` geometry before calling the work done.

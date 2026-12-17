@@ -1,0 +1,453 @@
+//! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
+use super::mouse_area::position;
+use crate::{
+    Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode, OverlapPolicy, Rect, Size,
+    UiContext, Widget, WidgetId, WidgetRole, layout_engine::*,
+};
+
+struct Item {
+    child: Box<dyn Widget>,
+    sizing: Sizing,
+    rect: Rect,
+    overlay: bool,
+    focusable: bool,
+}
+impl Item {
+    fn new(child: impl Widget + 'static, sizing: Sizing) -> Self {
+        Self {
+            child: Box::new(child),
+            sizing,
+            rect: Rect::ZERO,
+            overlay: false,
+            focusable: false,
+        }
+    }
+}
+enum Flow {
+    Flex(Axis),
+    Grid(usize),
+    Stack,
+}
+struct Group {
+    id: WidgetId,
+    flow: Flow,
+    items: Vec<Item>,
+    gap: Option<f32>,
+    focus: Option<usize>,
+    hover: Option<usize>,
+    capture: Option<usize>,
+}
+fn focusable(n: &LayoutNode) -> bool {
+    n.interactive || n.children.iter().any(focusable)
+}
+fn has_overlay(n: &LayoutNode) -> bool {
+    n.role == WidgetRole::Overlay || n.children.iter().any(has_overlay)
+}
+impl Group {
+    fn new(flow: Flow) -> Self {
+        Self {
+            id: WidgetId::next(),
+            flow,
+            items: vec![],
+            gap: None,
+            focus: None,
+            hover: None,
+            capture: None,
+        }
+    }
+    fn gap(&self, c: &UiContext<'_>) -> f32 {
+        self.gap
+            .unwrap_or(c.theme.spacing.s2)
+            .max(super::pick_list::row_gap(c))
+    }
+    fn flex(&self, a: Axis, l: Constraints, c: &UiContext<'_>) -> (FlexSpec, Vec<FlexItem>) {
+        let spec = FlexSpec {
+            axis: a,
+            ..FlexSpec::row().with_spacing(self.gap(c))
+        };
+        let items = self
+            .items
+            .iter()
+            .map(|i| {
+                FlexItem::new(i.child.id(), "", WidgetRole::Container)
+                    .with_intrinsic(i.child.measure(l, c))
+                    .with_sizing(i.sizing)
+            })
+            .collect();
+        (spec, items)
+    }
+    fn grid(&self, n: usize, l: Constraints, c: &UiContext<'_>) -> (GridSpec, Vec<GridItem>) {
+        let gap = self.gap(c);
+        let spec = GridSpec::fixed(n).with_gap(gap);
+        let width = ((l.max_width - gap * (n - 1) as f32) / n as f32).max(0.);
+        let items = self
+            .items
+            .iter()
+            .map(|i| {
+                GridItem::new(i.child.id(), "", WidgetRole::Container).with_intrinsic(
+                    i.child
+                        .measure(Constraints::loose(Size::new(width, l.max_height)), c),
+                )
+            })
+            .collect();
+        (spec, items)
+    }
+    fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
+        if c.is_focused(self.id) {
+            UiContext {
+                focused: self.focus.map(|i| self.items[i].child.id()),
+                ..*c
+            }
+        } else {
+            *c
+        }
+    }
+}
+impl Widget for Group {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
+        let max = Size::new(l.max_width, l.max_height);
+        let loose = Constraints::loose(max);
+        let size = match self.flow {
+            Flow::Flex(a) => {
+                let (spec, items) = self.flex(a, loose, c);
+                measure_flex(&spec, Limits::loose(max), &items).unwrap_or_default()
+            }
+            Flow::Grid(n) => {
+                let (spec, items) = self.grid(n, loose, c);
+                measure_grid(&spec, l.max_width, &items).unwrap_or_default()
+            }
+            Flow::Stack => self.items.iter().fold(Size::ZERO, |s, i| {
+                let child = i.child.measure(loose, c);
+                Size::new(s.width.max(child.width), s.height.max(child.height))
+            }),
+        };
+        l.constrain(size)
+    }
+    fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        let l = Constraints::loose(r.size());
+        let ctx = self.context(c);
+        let mut root = LayoutNode::new(self.id, "Group", WidgetRole::Container, r);
+        let rects = match self.flow {
+            Flow::Flex(a) => {
+                let (spec, items) = self.flex(a, l, &ctx);
+                solve_flex(self.id, "Flex", &spec, r, &items).map(|o| o.item_rects)
+            }
+            Flow::Grid(n) => {
+                let (spec, items) = self.grid(n, l, &ctx);
+                solve_grid(self.id, "Grid", &spec, r, &items).map(|o| o.item_rects)
+            }
+            Flow::Stack => {
+                root.overlap_policy = OverlapPolicy::AllowIntentional;
+                let items: Vec<_> = self
+                    .items
+                    .iter()
+                    .map(|i| {
+                        StackLayer::new(i.child.id(), "", WidgetRole::Container)
+                            .with_intrinsic(i.child.measure(l, &ctx))
+                            .with_sizing(i.sizing)
+                    })
+                    .collect();
+                solve_stack(self.id, "Stack", &StackSpec::new(), r, &items).map(|o| o.layer_rects)
+            }
+        }
+        .unwrap_or_default();
+        for (i, item) in self.items.iter_mut().enumerate() {
+            item.rect = rects.get(i).copied().unwrap_or_default();
+            let node = item.child.layout(item.rect, &ctx);
+            item.overlay = has_overlay(&node);
+            item.focusable = focusable(&node);
+            root.children.push(node);
+        }
+        root
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+        let ctx = self.context(c);
+        for overlays in [false, true] {
+            for item in self.items.iter().filter(|i| i.overlay == overlays) {
+                item.child.paint(canvas, &ctx);
+            }
+        }
+    }
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        self.items
+            .get(self.focus?)?
+            .child
+            .ime_cursor_rect(&self.context(c))
+    }
+    fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let ctx = self.context(c);
+        let mut result = EventResponse::IGNORED;
+        if matches!(
+            e,
+            Event::FocusLost | Event::FocusGained | Event::Tick { .. } | Event::Resize(_)
+        ) {
+            if matches!(e, Event::FocusLost) {
+                self.capture = None;
+                self.hover = None;
+            }
+            for item in &mut self.items {
+                result = result.merge(item.child.handle_event(e, &ctx));
+            }
+            return result;
+        }
+        let pos = position(e);
+        let overlay = self.items.iter().rposition(|i| i.overlay);
+        let bubble = matches!(self.flow, Flow::Stack)
+            && overlay.is_none()
+            && self.capture.is_none()
+            && pos.is_some();
+        let mut target = overlay.or(self.capture).or_else(|| match pos {
+            Some(p) => self
+                .items
+                .iter()
+                .rposition(|i| i.rect.contains_half_open(p)),
+            None => self.focus,
+        });
+        if matches!(e, Event::PointerMove(_)) && self.hover != target {
+            if let Some(old) = self.hover {
+                result = result.merge(self.items[old].child.handle_event(e, &ctx));
+            }
+            self.hover = target;
+        }
+        if matches!(e, Event::PointerUp { .. }) {
+            self.capture = None;
+        }
+        while let Some(i) = target {
+            let response = self.items[i].child.handle_event(e, &ctx);
+            if matches!(e, Event::PointerDown { .. }) && response.handled {
+                self.capture = Some(i);
+            }
+            if response.request_focus {
+                self.focus = Some(i);
+            }
+            if response.release_focus && !response.request_focus {
+                self.focus = None;
+            }
+            result = result.merge(response);
+            if !bubble || response.handled {
+                break;
+            }
+            target = pos.and_then(|p| {
+                self.items[..i]
+                    .iter()
+                    .rposition(|item| item.rect.contains_half_open(p))
+            });
+        }
+        if let Event::KeyDown {
+            key: Key::Tab,
+            modifiers,
+        } = e
+        {
+            if !result.handled && c.is_focused(self.id) {
+                let mut indices = 0..self.items.len();
+                self.focus = if modifiers.shift {
+                    indices
+                        .rev()
+                        .find(|&i| self.items[i].focusable && self.focus.is_none_or(|f| i < f))
+                } else {
+                    indices.find(|&i| self.items[i].focusable && self.focus.is_none_or(|f| i > f))
+                };
+                result.needs_repaint = true;
+                result.handled = self.focus.is_some();
+                result.request_focus = result.handled;
+            }
+        }
+        result
+    }
+}
+macro_rules! group {
+    ($name:ident,$doc:literal) => {
+        #[doc=$doc]
+        pub struct $name(Group);
+        impl $name {
+            /// Appends a child at its intrinsic size.
+            #[must_use]
+            pub fn push(self, child: impl Widget + 'static) -> Self {
+                self.push_sized(child, Sizing::shrink())
+            }
+            /// Appends a child with explicit flex or stack size rules. Grid cells use equal columns.
+            #[must_use]
+            pub fn push_sized(mut self, child: impl Widget + 'static, sizing: Sizing) -> Self {
+                self.0.items.push(Item::new(child, sizing));
+                self
+            }
+            /// Sets the gap in rows, columns and grids. Compact spacing retains its minimum.
+            #[must_use]
+            pub fn with_gap(mut self, gap: f32) -> Self {
+                self.0.gap = Some(gap.max(0.));
+                self
+            }
+        }
+        impl Widget for $name {
+            fn id(&self) -> WidgetId {
+                self.0.id()
+            }
+            fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
+                self.0.measure(l, c)
+            }
+            fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+                self.0.layout(r, c)
+            }
+            fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+                self.0.paint(canvas, c)
+            }
+            fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+                self.0.handle_event(e, c)
+            }
+            fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+                self.0.ime_cursor_rect(c)
+            }
+        }
+    };
+    ($name:ident,$doc:literal,$flow:expr) => {
+        group!($name, $doc);
+        impl $name {
+            /// Creates an empty layout.
+            pub fn new() -> Self {
+                Self(Group::new($flow))
+            }
+        }
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
+}
+group!(Row, "Horizontal flex layout.", Flow::Flex(Axis::Horizontal));
+group!(Column, "Vertical flex layout.", Flow::Flex(Axis::Vertical));
+group!(Stack, "Overlapping layers, back to front.", Flow::Stack);
+group!(
+    Grid,
+    "Grid of equal-width columns with intrinsic row heights."
+);
+impl Grid {
+    /// Creates a grid with at least one column.
+    pub fn new(columns: usize) -> Self {
+        Self(Group::new(Flow::Grid(columns.max(1))))
+    }
+}
+
+/// Padded single-child layout.
+pub struct Container<W> {
+    /// Retained content.
+    pub child: W,
+    /// Padding, alignment and size limits.
+    pub spec: ContainerSpec,
+}
+impl<W: Widget> Container<W> {
+    /// Creates an unpadded container.
+    pub fn new(child: W) -> Self {
+        Self {
+            child,
+            spec: ContainerSpec::new(),
+        }
+    }
+    /// Sets content insets.
+    #[must_use]
+    pub fn with_padding(mut self, padding: Insets) -> Self {
+        self.spec.padding = padding;
+        self
+    }
+    fn item(&self, size: Size, c: &UiContext<'_>) -> ContainerChild {
+        let inner = Limits::loose(size).pad(self.spec.padding);
+        ContainerChild::new(self.child.id(), "", WidgetRole::Container)
+            .with_sizing(Sizing::shrink())
+            .with_intrinsic(self.child.measure(Constraints::loose(inner.max), c))
+    }
+}
+impl<W: Widget> Widget for Container<W> {
+    fn id(&self) -> WidgetId {
+        self.child.id()
+    }
+    fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
+        let size = Size::new(l.max_width, l.max_height);
+        l.constrain(
+            measure_container(&self.spec, Limits::loose(size), Some(&self.item(size, c)))
+                .unwrap_or_default(),
+        )
+    }
+    fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        let child_rect = solve_container(
+            self.id(),
+            "Container",
+            WidgetRole::Container,
+            &self.spec,
+            r,
+            Some(&self.item(r.size(), c)),
+        )
+        .map_or(r, |o| o.child_rect);
+        LayoutNode::new(self.id(), "Container", WidgetRole::Container, r)
+            .with_children(vec![self.child.layout(child_rect, c)])
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+        self.child.paint(canvas, c)
+    }
+    fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        self.child.handle_event(e, c)
+    }
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        self.child.ime_cursor_rect(c)
+    }
+}
+/// Switches between retained compact and wide subtrees at the layout breakpoint.
+pub struct Responsive {
+    id: WidgetId,
+    views: [Box<dyn Widget>; 2],
+    active: usize,
+}
+impl Responsive {
+    /// Takes separate compact and wide views.
+    pub fn new(compact: impl Widget + 'static, wide: impl Widget + 'static) -> Self {
+        Self {
+            id: WidgetId::next(),
+            views: [Box::new(compact), Box::new(wide)],
+            active: 0,
+        }
+    }
+    fn index(width: f32) -> usize {
+        usize::from(!Breakpoint::from_width(width).is_compact())
+    }
+    fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
+        if c.is_focused(self.id) {
+            UiContext {
+                focused: Some(self.views[self.active].id()),
+                ..*c
+            }
+        } else {
+            *c
+        }
+    }
+}
+impl Widget for Responsive {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
+        self.views[Self::index(l.max_width)].measure(l, c)
+    }
+    fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        let next = Self::index(r.width);
+        if next != self.active {
+            let ctx = self.context(c);
+            self.views[self.active].handle_event(&Event::FocusLost, &ctx);
+            self.active = next;
+        }
+        let ctx = self.context(c);
+        LayoutNode::new(self.id, "Responsive", WidgetRole::Container, r)
+            .with_children(vec![self.views[self.active].layout(r, &ctx)])
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+        self.views[self.active].paint(canvas, &self.context(c))
+    }
+    fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let ctx = self.context(c);
+        self.views[self.active].handle_event(e, &ctx)
+    }
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        self.views[self.active].ime_cursor_rect(&self.context(c))
+    }
+}

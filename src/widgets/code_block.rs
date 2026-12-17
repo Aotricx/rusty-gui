@@ -1,0 +1,373 @@
+//! Syntax-highlighted source with a fixed header, gutter and copy action.
+use super::{
+    Control,
+    card::{child_ctx, focus, full, ink, width},
+    copy_size, label,
+};
+use crate::{
+    Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
+    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    clipboard::{Clipboard, SystemClipboard},
+    font,
+    input::CursorIcon,
+    markdown::{HighlightSpan, Language, highlight, token_color},
+};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+/// Scrollable, highlighted code with optional line numbers. Enter or Space
+/// copies the exact source, including its original line endings and tabs.
+pub struct CodeBlock {
+    id: WidgetId,
+    name: String,
+    source: String,
+    lines: Vec<Vec<HighlightSpan>>,
+    numbers: bool,
+    bounds: Rect,
+    body: Rect,
+    offset: Point,
+    limit: Point,
+    copy: Control,
+    pub(super) clipboard: Rc<RefCell<dyn Clipboard>>,
+    feedback_ms: f32,
+    failed: bool,
+}
+
+impl CodeBlock {
+    /// Creates a code block with line numbers enabled.
+    pub fn new(language: Language, source: impl Into<String>) -> Self {
+        let source = source.into();
+        let mut lines = highlight(language, &source);
+        for span in lines.iter_mut().flatten() {
+            if span.text.contains('\t') {
+                span.text = span.text.replace('\t', "    ")
+            }
+        }
+        Self {
+            id: WidgetId::next(),
+            name: match language {
+                Language::Json => "JSON".into(),
+                Language::Sql => "SQL".into(),
+                Language::Plain => "Text".into(),
+                _ => format!("{language:?}"),
+            },
+            source,
+            lines,
+            numbers: true,
+            bounds: Rect::ZERO,
+            body: Rect::ZERO,
+            offset: Point::default(),
+            limit: Point::default(),
+            copy: Control::new(),
+            clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
+            feedback_ms: 0.,
+            failed: false,
+        }
+    }
+    /// Sets whether the gutter displays one-based line numbers.
+    #[must_use]
+    pub fn line_numbers(mut self, show: bool) -> Self {
+        self.numbers = show;
+        self
+    }
+    /// Uses an application-supplied clipboard.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = Rc::new(RefCell::new(clipboard));
+        self
+    }
+    /// Hit rectangle of the Copy control after layout.
+    #[must_use]
+    pub fn copy_bounds(&self) -> Rect {
+        self.copy.bounds
+    }
+    /// Whether a successful copy is being confirmed.
+    #[must_use]
+    pub fn copied(&self) -> bool {
+        self.feedback_ms > 0. && !self.failed
+    }
+    /// Current position within the code body in logical pixels.
+    #[must_use]
+    pub fn scroll_offset(&self) -> Point {
+        self.offset
+    }
+    pub(super) fn feedback(&self) -> bool {
+        self.feedback_ms > 0.
+    }
+    fn row(ctx: &UiContext<'_>) -> f32 {
+        font::line_height(copy_size(ctx)) + ctx.theme.spacing.s1
+    }
+    pub(super) fn height(&self, ctx: &UiContext<'_>) -> f32 {
+        ctx.control_height()
+            + ctx.theme.spacing.s2
+            + ctx.theme.spacing.s6
+            + self.lines.len().max(1) as f32 * Self::row(ctx)
+    }
+    fn scroll(&mut self, x: f32, y: f32) -> bool {
+        let old = self.offset;
+        self.offset = Point::new(x.clamp(0., self.limit.x), y.clamp(0., self.limit.y));
+        old != self.offset
+    }
+    pub(super) fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    pub(super) fn copy(&mut self) {
+        self.failed = self
+            .clipboard
+            .borrow_mut()
+            .write_text(&self.source)
+            .is_err();
+        self.feedback_ms = 1500.;
+    }
+    pub(super) fn pointer_state(&mut self, hover: bool, pressed: bool) {
+        self.copy.hovered = hover;
+        self.copy.pressed = pressed;
+    }
+
+    fn input(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let repaint = EventResponse::HANDLED_REPAINT;
+        let request = EventResponse {
+            request_focus: true,
+            ..repaint
+        };
+        let mut x = self.offset.x;
+        let mut y = self.offset.y;
+        let step = Self::row(ctx);
+        match *e {
+            Event::FocusLost => self.feedback_ms = 0.,
+            Event::Tick { dt_ms } if self.feedback() => {
+                self.feedback_ms = (self.feedback_ms - dt_ms.max(0.)).max(0.);
+                return EventResponse {
+                    needs_repaint: !self.feedback(),
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::KeyDown { key: Key::Tab, .. } if !ctx.is_focused(self.id) => return request,
+            Event::KeyDown { key, .. } if ctx.is_focused(self.id) => match key {
+                Key::Home => {
+                    x = 0.;
+                    y = 0.
+                }
+                Key::End => y = self.limit.y,
+                Key::PageUp => y -= self.body.height,
+                Key::PageDown => y += self.body.height,
+                Key::ArrowUp => y -= step,
+                Key::ArrowDown => y += step,
+                Key::ArrowLeft => x -= step,
+                Key::ArrowRight => x += step,
+                Key::Escape => {
+                    self.copy.reset();
+                    return EventResponse {
+                        release_focus: true,
+                        ..repaint
+                    };
+                }
+                _ => {}
+            },
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if self.bounds.contains_half_open(pos) => {
+                x += delta_x;
+                if modifiers.shift {
+                    x += delta_y
+                } else {
+                    y += delta_y
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.bounds.contains_half_open(pos)
+                && !self.copy.bounds.contains_half_open(pos) =>
+            {
+                self.copy.reset();
+                return request;
+            }
+            _ => {}
+        }
+        if self.scroll(x, y) {
+            return repaint;
+        }
+        let (mut response, activate) = self.copy.handle(e, &child_ctx(ctx, self.id, self.copy.id));
+        if activate {
+            self.copy()
+        }
+        if self.copy.hovered && matches!(e, Event::PointerMove(_) | Event::PointerUp { .. }) {
+            response.cursor = Some(CursorIcon::Pointer)
+        }
+        response
+    }
+}
+
+impl Widget for CodeBlock {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        full(c, self.height(ctx), ctx.theme)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let h = ctx.control_height();
+        let w = (width("Copied", t.type_scale.label) + s.s6)
+            .max(h)
+            .min((r.width - s.s2).max(0.));
+        self.copy.bounds = Rect::new(r.right() - s.s1 - w, r.y + s.s1, w, h);
+        let gutter = if self.numbers {
+            width(
+                &"8".repeat(self.lines.len().to_string().len()),
+                t.type_scale.label,
+            ) + s.s4
+        } else {
+            0.
+        };
+        let top = h + s.s2 + s.s3;
+        self.body = Rect::new(
+            r.x + s.s4 + gutter,
+            r.y + top,
+            r.width - s.s8 - gutter,
+            r.height - top - s.s3,
+        );
+        let max_width = self
+            .lines
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .map(|span| {
+                        font::measure_text(&span.text, copy_size(ctx), FontWeight::Regular).width
+                    })
+                    .sum::<f32>()
+            })
+            .fold(0., f32::max);
+        self.limit = Point::new(
+            (max_width - self.body.width).max(0.),
+            (self.height(ctx) - r.height).max(0.),
+        );
+        self.scroll(self.offset.x, self.offset.y);
+        let copy = LayoutNode::new(self.copy.id, "Copy", WidgetRole::Control, self.copy.bounds)
+            .with_contrast(p.text, p.surface_control, false);
+        LayoutNode::new(self.id, "CodeBlock", WidgetRole::Surface, r)
+            .with_contrast(p.text, p.surface_sunken, false)
+            .with_children(vec![copy])
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        let r = self.bounds;
+        let radius = CornerRadii::all(t.radii.lg);
+        let small = t.type_scale.label;
+        let button = self.copy.bounds;
+        let header = Rect::new(r.x, r.y, r.width, button.height + s.s2);
+        c.push_clip(r);
+        c.fill_rounded_rect(r, radius, p.surface_sunken);
+        c.push_clip(header);
+        c.fill_rounded_rect(r, radius, p.surface);
+        c.pop_clip();
+        let border = t.focus_width * 0.5;
+        c.fill_rect(
+            Rect::new(r.x, header.bottom(), r.width, border),
+            p.border_subtle,
+        );
+        let badge = Rect::new(
+            r.x + s.s3,
+            header.center().y - t.control_heights.xs * 0.5,
+            (width(&self.name, small) + s.s4).min(button.x - r.x - s.s5),
+            t.control_heights.xs,
+        );
+        if !badge.is_empty() {
+            c.fill_rounded_rect(badge, CornerRadii::all(t.radii.sm), p.surface_raised);
+            label(
+                c,
+                badge,
+                &self.name,
+                small,
+                ink(p.muted, p.surface_raised, t),
+                true,
+            );
+        }
+        let bg = if self.copy.pressed {
+            p.press
+        } else if self.copy.hovered {
+            p.hover
+        } else {
+            p.surface_control
+        };
+        let br = radius.inner(s.s1);
+        c.fill_rounded_rect(button, br, bg);
+        c.stroke_rounded_rect(button, br, border, p.border);
+        let status = if self.copied() {
+            "Copied"
+        } else if self.feedback() {
+            "Failed"
+        } else {
+            "Copy"
+        };
+        label(c, button, status, small, p.text, true);
+        if ctx.is_focus_visible(self.id) {
+            focus(c, button, br, t)
+        }
+        let body = self.body;
+        let row = Self::row(ctx);
+        let size = copy_size(ctx);
+        let mut colors = HashMap::new();
+        let first = (self.offset.y / row) as usize;
+        let end = ((self.offset.y + body.height) / row).ceil() as usize;
+        c.push_clip(Rect::new(r.x, body.y, r.width, body.height));
+        for i in first..end.min(self.lines.len()) {
+            let y = body.y + row * i as f32 - self.offset.y;
+            if self.numbers {
+                let n = (i + 1).to_string();
+                let w = width(&n, small);
+                label(
+                    c,
+                    Rect::new(body.x - s.s4 - w, y, w, row),
+                    &n,
+                    small,
+                    ink(p.muted, p.surface_sunken, t),
+                    false,
+                );
+            }
+            c.push_clip(body);
+            let mut x = body.x - self.offset.x;
+            for span in &self.lines[i] {
+                if x >= body.right() {
+                    break;
+                }
+                let m = font::measure_text(&span.text, size, FontWeight::Regular);
+                if x + m.width > body.x {
+                    let color = *colors
+                        .entry(span.kind)
+                        .or_insert_with(|| token_color(span.kind, t, p.surface_sunken));
+                    c.draw_text(
+                        &span.text,
+                        Point::new(x, y + (row - m.height) * 0.5),
+                        size,
+                        FontWeight::Regular,
+                        color,
+                    );
+                }
+                x += m.width;
+            }
+            c.pop_clip();
+        }
+        c.pop_clip();
+        c.stroke_rounded_rect(r, radius, border, p.border);
+        c.pop_clip();
+        if ctx.is_focus_visible(self.id) {
+            focus(c, r, radius, t)
+        }
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let mut response = self.input(e, ctx);
+        response.request_tick = self.feedback();
+        response
+    }
+}

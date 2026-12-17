@@ -1,0 +1,554 @@
+//! Backend-independent 2D scene primitives and shared image resources.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::color::Color;
+use crate::font::{self, FontWeight};
+use crate::geometry::{CornerRadii, Point, Rect};
+use crate::theme::ThemeMode;
+
+static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Opaque identifier for a shared image texture resource used during batching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TextureId(pub u64);
+
+impl TextureId {
+    /// Allocates a fresh unique texture identifier.
+    #[must_use]
+    pub fn next() -> Self {
+        Self(NEXT_TEXTURE_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Immutable RGBA8 pixel buffer shared across scene replays via `Arc`.
+#[derive(Debug, Clone)]
+pub struct ImageData {
+    id: TextureId,
+    /// Image width in pixels.
+    width: u32,
+    /// Image height in pixels.
+    height: u32,
+    /// Row-major RGBA8 pixel bytes (`width * height * 4`).
+    rgba: Vec<u8>,
+}
+
+impl PartialEq for ImageData {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.rgba == other.rgba
+    }
+}
+
+impl Eq for ImageData {}
+
+/// Upper bound for one decoded RGBA image (256 MiB).
+pub const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
+
+impl ImageData {
+    pub(crate) fn byte_len(width: u32, height: u32) -> Option<usize> {
+        if width > 32768 || height > 32768 {
+            return None;
+        }
+        (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)
+            .filter(|&n| n <= MAX_IMAGE_BYTES)
+    }
+    /// Validates row-major RGBA8 bytes. Both dimensions must be at most 32768,
+    /// with at most [`MAX_IMAGE_BYTES`] bytes. Empty dimensions require empty data.
+    #[must_use]
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        if Self::byte_len(width, height)? != rgba.len() {
+            return None;
+        }
+        Some(Self {
+            id: TextureId::next(),
+            width,
+            height,
+            rgba,
+        })
+    }
+    /// Returns a solid image or an empty no-op image if allocation is unsafe or fails.
+    #[must_use]
+    pub fn from_solid(width: u32, height: u32, color: Color) -> Self {
+        let mut rgba = Vec::new();
+        if let Some(len) =
+            Self::byte_len(width, height).filter(|&len| rgba.try_reserve_exact(len).is_ok())
+        {
+            for _ in 0..len / 4 {
+                rgba.extend_from_slice(&[color.r, color.g, color.b, color.a]);
+            }
+            Self {
+                id: TextureId::next(),
+                width,
+                height,
+                rgba,
+            }
+        } else {
+            Self {
+                id: TextureId::next(),
+                width: 0,
+                height: 0,
+                rgba,
+            }
+        }
+    }
+    /// Source width in pixels.
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+    /// Source height in pixels.
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+    /// Immutable, tightly packed straight-alpha RGBA8 pixels.
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+    /// Whether either dimension is zero. Empty images never draw.
+    pub fn is_empty(&self) -> bool {
+        self.rgba.is_empty()
+    }
+    /// Number of bytes of pixel storage in use.
+    pub fn size_bytes(&self) -> usize {
+        self.rgba.len()
+    }
+
+    /// Returns the opaque texture identifier shared by clones of this `Arc<ImageData>`.
+    #[must_use]
+    pub const fn texture_id(&self) -> TextureId {
+        self.id
+    }
+}
+
+/// Anti-aliased rounded rectangle with optional fill and inner-aligned border.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Quad {
+    /// Logical bounding rectangle.
+    pub bounds: Rect,
+    /// Per-corner radii in logical pixels.
+    pub radii: CornerRadii,
+    /// Interior fill color (`Color::TRANSPARENT` skips filling).
+    pub fill: Color,
+    /// Inner-aligned border stroke color (`Color::TRANSPARENT` skips stroking).
+    pub border: Color,
+    /// Border stroke width in logical pixels (`<= 0.0` skips stroking).
+    pub border_width: f32,
+}
+
+impl Quad {
+    /// Creates a rounded rectangle with both fill and border parameters.
+    #[must_use]
+    pub const fn new(
+        bounds: Rect,
+        radii: CornerRadii,
+        fill: Color,
+        border: Color,
+        border_width: f32,
+    ) -> Self {
+        Self {
+            bounds,
+            radii,
+            fill,
+            border,
+            border_width,
+        }
+    }
+
+    /// Creates a filled rounded rectangle with no border.
+    #[must_use]
+    pub const fn filled(bounds: Rect, radii: CornerRadii, fill: Color) -> Self {
+        Self {
+            bounds,
+            radii,
+            fill,
+            border: Color::TRANSPARENT,
+            border_width: 0.0,
+        }
+    }
+
+    /// Creates a hollow inner-aligned stroked rounded rectangle border.
+    #[must_use]
+    pub const fn stroked(
+        bounds: Rect,
+        radii: CornerRadii,
+        border: Color,
+        border_width: f32,
+    ) -> Self {
+        Self {
+            bounds,
+            radii,
+            fill: Color::TRANSPARENT,
+            border,
+            border_width,
+        }
+    }
+
+    /// Computes conservative logical visual bounds in local coordinates.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if !rect_is_finite(self.bounds) || self.bounds.is_empty() {
+            return Rect::ZERO;
+        }
+        let has_fill = self.fill.a > 0;
+        let has_border =
+            self.border.a > 0 && self.border_width.is_finite() && self.border_width > 0.0;
+        if !has_fill && !has_border {
+            return Rect::ZERO;
+        }
+        self.bounds
+    }
+}
+
+/// Soft analytical rounded-rectangle drop shadow.
+///
+/// Created either via [`Shadow::elevation`] (matching `Canvas::draw_elevation_shadow` exactly)
+/// or [`Shadow::custom`] for explicit offset, blur, spread, and color parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    /// Logical bounding rectangle of the casting surface.
+    pub bounds: Rect,
+    /// Per-corner radii of the casting surface.
+    pub radii: CornerRadii,
+    /// Shadow offset in logical pixels relative to `bounds`.
+    pub offset: Point,
+    /// Soft blur radius in logical pixels.
+    pub blur_radius: f32,
+    /// Outward spread in logical pixels before blurring.
+    pub spread: f32,
+    /// Shadow tint and peak opacity.
+    pub color: Color,
+    /// Optional theme elevation parameters when created via [`Shadow::elevation`].
+    pub elevation: Option<(u8, ThemeMode)>,
+}
+
+impl Shadow {
+    /// Creates a theme-calibrated elevation shadow (`level` in `1..=4`, `0` draws nothing).
+    #[must_use]
+    pub fn elevation(bounds: Rect, radii: CornerRadii, level: u8, mode: ThemeMode) -> Self {
+        if level == 0 {
+            return Self {
+                bounds,
+                radii,
+                offset: Point::ZERO,
+                blur_radius: 0.0,
+                spread: 0.0,
+                color: Color::TRANSPARENT,
+                elevation: Some((0, mode)),
+            };
+        }
+        let (blur, y_offset, alpha_scale) = match level {
+            1 => (4.0_f32, 1.0_f32, 0.10_f32),
+            2 => (10.0, 3.0, 0.14),
+            3 => (18.0, 6.0, 0.20),
+            _ => (28.0, 10.0, 0.26),
+        };
+        let alpha = match mode {
+            ThemeMode::Dark => alpha_scale * 1.4,
+            ThemeMode::Light => alpha_scale * 0.65,
+        };
+        let color = Color::rgba(0, 0, 0, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8);
+        Self {
+            bounds,
+            radii,
+            offset: Point::new(0.0, y_offset),
+            blur_radius: blur,
+            spread: 0.0,
+            color,
+            elevation: Some((level, mode)),
+        }
+    }
+
+    /// Creates a custom drop shadow with explicit offset, blur radius, spread, and color.
+    #[must_use]
+    pub const fn custom(
+        bounds: Rect,
+        radii: CornerRadii,
+        offset: Point,
+        blur_radius: f32,
+        spread: f32,
+        color: Color,
+    ) -> Self {
+        Self {
+            bounds,
+            radii,
+            offset,
+            blur_radius,
+            spread,
+            color,
+            elevation: None,
+        }
+    }
+
+    /// Computes conservative logical visual bounds including offset, spread, and blur.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if !rect_is_finite(self.bounds)
+            || self.bounds.is_empty()
+            || !point_is_finite(self.offset)
+            || !self.blur_radius.is_finite()
+            || !self.spread.is_finite()
+        {
+            return Rect::ZERO;
+        }
+        if let Some((0, _)) = self.elevation {
+            return Rect::ZERO;
+        }
+        if self.color.a == 0 {
+            return Rect::ZERO;
+        }
+        let shifted = Rect::new(
+            self.bounds.x + self.offset.x,
+            self.bounds.y + self.offset.y,
+            self.bounds.width,
+            self.bounds.height,
+        );
+        let expand = self.spread.max(0.0) + self.blur_radius.max(0.0) + 1.0;
+        shifted.inflate(expand)
+    }
+}
+
+/// Owned single-line text run in logical coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextRun {
+    /// Owned UTF-8 text content.
+    pub text: String,
+    /// Top-left logical origin of the line box.
+    pub origin: Point,
+    /// Font size in logical pixels.
+    pub font_size: f32,
+    /// Typographic weight.
+    pub weight: FontWeight,
+    /// Foreground text color.
+    pub color: Color,
+}
+
+impl TextRun {
+    /// Creates an owned text run from any string-like value.
+    #[must_use]
+    pub fn new(
+        text: impl Into<String>,
+        origin: Point,
+        font_size: f32,
+        weight: FontWeight,
+        color: Color,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            origin,
+            font_size,
+            weight,
+            color,
+        }
+    }
+
+    /// Computes conservative logical visual bounds including glyph overhang padding.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if self.color.a == 0
+            || self.text.is_empty()
+            || !point_is_finite(self.origin)
+            || !self.font_size.is_finite()
+            || self.font_size <= 0.0
+        {
+            return Rect::ZERO;
+        }
+        let measured = font::measure_text(&self.text, self.font_size, self.weight);
+        // Pad conservatively for glyph left/right overhangs, bold stem dilation, and ascenders/descenders.
+        let pad_x = (self.font_size * 0.35).max(4.0);
+        let pad_y = (self.font_size * 0.25).max(4.0);
+        Rect::new(
+            self.origin.x - pad_x,
+            self.origin.y - pad_y,
+            measured.width + pad_x * 2.0,
+            measured.height + pad_y * 2.0,
+        )
+    }
+}
+
+/// Anti-aliased line segment between two logical points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinePrim {
+    /// Start point in logical pixels.
+    pub a: Point,
+    /// End point in logical pixels.
+    pub b: Point,
+    /// Stroke width in logical pixels.
+    pub width: f32,
+    /// Stroke color.
+    pub color: Color,
+}
+
+impl LinePrim {
+    /// Creates a new line primitive.
+    #[must_use]
+    pub const fn new(a: Point, b: Point, width: f32, color: Color) -> Self {
+        Self { a, b, width, color }
+    }
+
+    /// Computes conservative logical visual bounds matching `Canvas::draw_line`.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if self.color.a == 0
+            || !point_is_finite(self.a)
+            || !point_is_finite(self.b)
+            || !self.width.is_finite()
+            || self.width <= 0.0
+        {
+            return Rect::ZERO;
+        }
+        let pad = self.width * 0.5 + 1.5;
+        Rect::new(
+            self.a.x.min(self.b.x) - pad,
+            self.a.y.min(self.b.y) - pad,
+            (self.a.x - self.b.x).abs() + pad * 2.0,
+            (self.a.y - self.b.y).abs() + pad * 2.0,
+        )
+    }
+}
+
+/// Anti-aliased filled circle primitive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CirclePrim {
+    /// Center point in logical pixels.
+    pub center: Point,
+    /// Radius in logical pixels.
+    pub radius: f32,
+    /// Fill color.
+    pub color: Color,
+}
+
+impl CirclePrim {
+    /// Creates a new filled circle primitive.
+    #[must_use]
+    pub const fn new(center: Point, radius: f32, color: Color) -> Self {
+        Self {
+            center,
+            radius,
+            color,
+        }
+    }
+
+    /// Computes conservative logical visual bounds matching `Canvas::fill_circle`.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if self.color.a == 0
+            || !point_is_finite(self.center)
+            || !self.radius.is_finite()
+            || self.radius <= 0.0
+        {
+            return Rect::ZERO;
+        }
+        let pad = self.radius + 1.0;
+        Rect::new(
+            self.center.x - pad,
+            self.center.y - pad,
+            pad * 2.0,
+            pad * 2.0,
+        )
+    }
+}
+
+/// Textured RGBA8 image quad with optional rounded corners and opacity.
+#[derive(Debug, Clone)]
+pub struct ImagePrim {
+    /// Logical destination rectangle.
+    pub bounds: Rect,
+    /// Per-corner clip radii in logical pixels.
+    pub radii: CornerRadii,
+    /// Normalized opacity multiplier (`0.0..=1.0`).
+    pub opacity: f32,
+    /// Shared immutable RGBA8 pixel buffer.
+    pub data: Arc<ImageData>,
+}
+
+impl PartialEq for ImagePrim {
+    fn eq(&self, other: &Self) -> bool {
+        self.bounds == other.bounds
+            && self.radii == other.radii
+            && self.opacity == other.opacity
+            && (Arc::ptr_eq(&self.data, &other.data) || self.data == other.data)
+    }
+}
+
+impl ImagePrim {
+    /// Creates a new image primitive referencing a shared `Arc<ImageData>`.
+    #[must_use]
+    pub fn new(bounds: Rect, radii: CornerRadii, opacity: f32, data: Arc<ImageData>) -> Self {
+        Self {
+            bounds,
+            radii,
+            opacity: if opacity.is_finite() {
+                opacity.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            data,
+        }
+    }
+
+    /// Computes conservative logical visual bounds in local coordinates.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if !rect_is_finite(self.bounds)
+            || self.bounds.is_empty()
+            || !self.opacity.is_finite()
+            || self.opacity <= 0.0
+            || self.data.is_empty()
+        {
+            return Rect::ZERO;
+        }
+        self.bounds
+    }
+}
+
+/// Backend-independent 2D drawing primitive stored inside a `DrawCommand`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Primitive {
+    /// Filled and/or bordered rounded rectangle.
+    Quad(Quad),
+    /// Analytical soft drop shadow.
+    Shadow(Shadow),
+    /// Single-line owned text run.
+    TextRun(TextRun),
+    /// Anti-aliased line segment.
+    Line(LinePrim),
+    /// Anti-aliased filled circle.
+    Circle(CirclePrim),
+    /// Textured RGBA8 image quad.
+    Image(ImagePrim),
+}
+
+impl Primitive {
+    /// Computes conservative logical visual bounds in local (pre-transform) coordinates.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        match self {
+            Self::Quad(q) => q.visual_bounds(),
+            Self::Shadow(s) => s.visual_bounds(),
+            Self::TextRun(t) => t.visual_bounds(),
+            Self::Line(l) => l.visual_bounds(),
+            Self::Circle(c) => c.visual_bounds(),
+            Self::Image(i) => i.visual_bounds(),
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn point_is_finite(p: Point) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+#[inline]
+pub(crate) fn rect_is_finite(r: Rect) -> bool {
+    r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite()
+}
+
+#[inline]
+pub(crate) fn translate_rect(r: Rect, offset: Point) -> Rect {
+    if r.is_empty() || !rect_is_finite(r) || !point_is_finite(offset) {
+        return Rect::ZERO;
+    }
+    Rect::new(r.x + offset.x, r.y + offset.y, r.width, r.height)
+}

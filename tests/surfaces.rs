@@ -1,0 +1,573 @@
+//! Surface behavior, geometry, contrast and opt-in visual gallery.
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::widgets::{avatar::*, badge::*, card::*, list::*, navigation::*, table::*};
+use rusty_gui::{
+    Constraints, Event, Key, Modifiers, MouseButton, Pixmap, Point, Rect, Size, Theme, UiContext,
+    Widget, audit_tree, png,
+};
+
+fn host<W: Widget>(widget: W, compact: bool) -> HeadlessHost<W> {
+    HeadlessHost::new(widget, Theme::default_dark(), 368, 420, 2., compact)
+}
+fn key(k: Key) -> Event {
+    Event::KeyDown {
+        key: k,
+        modifiers: Modifiers::default(),
+    }
+}
+fn down(pos: Point) -> Event {
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+fn up(pos: Point) -> Event {
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+fn click<W: Widget>(h: &mut HeadlessHost<W>, pos: Point) {
+    assert!(h.dispatch(&down(pos)).request_focus);
+    assert!(h.dispatch(&up(pos)).handled);
+}
+fn entries() -> Vec<ListRowItem> {
+    vec![
+        ListRowItem::new("a", "Inbox")
+            .with_badge("New")
+            .with_meta("12")
+            .with_description("Shared messages"),
+        ListRowItem::new("b", "Archive").with_disabled(true),
+        ListRowItem::new("c", "Drafts"),
+    ]
+}
+fn strip() -> TileStrip {
+    TileStrip::new(vec![
+        Tile::new("Week"),
+        Tile::new("Month"),
+        Tile::new("Year"),
+    ])
+}
+fn table() -> Table {
+    Table::new(
+        vec![
+            TableColumn::new("name", "Name")
+                .with_sortable(true)
+                .with_width_fraction(2.),
+            TableColumn::new("qty", "Count")
+                .with_align(ColumnAlign::End)
+                .with_sortable(true),
+            TableColumn::new("team", "Team"),
+        ],
+        vec![
+            TableRow::new("a", vec!["Pear".into(), "3".into(), "West".into()]),
+            TableRow::new("b", vec!["Apple".into(), "2".into(), "North".into()]),
+            TableRow::new("c", vec!["Pear".into(), "1".into(), "East".into()]),
+        ],
+    )
+}
+fn ids(t: &Table) -> Vec<&str> {
+    t.rows().iter().map(|row| row.id.as_str()).collect()
+}
+fn details() -> Details {
+    Details::new(vec![
+        KeyValueItem::new("Owner", "Ada"),
+        KeyValueItem::new("Team", "North"),
+        KeyValueItem::new("Status", "Active"),
+    ])
+}
+fn card() -> Card {
+    Card::new()
+        .with_title("Release")
+        .with_subtitle("Next milestone")
+        .with_aside_badge("Ready")
+        .with_footer_text("Updated today")
+}
+
+#[test]
+fn card_spacing_and_hierarchy() {
+    let mut h = host(card(), false);
+    for (v, pad) in [
+        (CardVariant::Default, 20.),
+        (CardVariant::Dense, 12.),
+        (CardVariant::Flush, 0.),
+        (CardVariant::Sunken, 20.),
+    ] {
+        h.widget = card().with_variant(v);
+        let n = h.layout();
+        assert_eq!(n.padding.left, pad);
+        assert_eq!(n.children.len(), 4);
+        assert!(h.audit().is_empty());
+    }
+}
+#[test]
+fn tile_and_chip_release_cancel_and_toggle() {
+    macro_rules! check {
+        ($w:expr) => {{
+            let mut h = host($w, false);
+            let pt = h.layout().bounds.center();
+            assert!(!h.dispatch(&key(Key::Enter)).handled);
+            h.dispatch(&down(pt));
+            assert!(h.widget.is_pressed());
+            h.dispatch(&up(Point::new(0., 0.)));
+            assert!(!h.widget.is_selected());
+            click(&mut h, pt);
+            assert!(h.widget.is_selected());
+            h.dispatch(&key(Key::Character(' ')));
+            assert!(!h.widget.is_selected());
+            h.dispatch(&key(Key::Enter));
+            assert!(h.widget.is_selected());
+            h.widget.set_disabled(true);
+            assert!(!h.dispatch(&down(pt)).handled);
+            assert!(!h.dispatch(&key(Key::Enter)).handled);
+        }};
+    }
+    check!(Tile::new("Option"));
+    check!(Chip::new("Filter").with_count(5));
+}
+#[test]
+fn strip_single_selection_and_navigation() {
+    let mut h = host(strip(), true);
+    let pt = h.layout().children[1].bounds.center();
+    click(&mut h, pt);
+    assert_eq!(h.widget.selected_index(), Some(1));
+    for (k, i) in [
+        (Key::ArrowRight, 2),
+        (Key::ArrowLeft, 1),
+        (Key::Home, 0),
+        (Key::End, 2),
+        (Key::Enter, 2),
+    ] {
+        assert!(h.dispatch(&key(k)).handled);
+        assert_eq!(h.widget.selected_index(), Some(i));
+    }
+}
+#[test]
+fn list_skips_disabled_and_cancels_cross_row_presses() {
+    for variant in [
+        ListVariant::Default,
+        ListVariant::Dense,
+        ListVariant::Inset,
+        ListVariant::Plain,
+    ] {
+        let mut h = host(List::new(entries()).with_variant(variant), false);
+        let n = h.layout();
+        let a = n.children[0].bounds.center();
+        let b = n.children[1].bounds.center();
+        let c = n.children[2].bounds.center();
+        assert!(h.dispatch(&Event::PointerMove(a)).needs_repaint);
+        assert_eq!(h.widget.hovered_index(), Some(0));
+        assert!(!h.dispatch(&down(b)).handled);
+        h.dispatch(&down(a));
+        h.dispatch(&up(c));
+        assert_eq!(h.widget.selected_index(), None);
+        click(&mut h, c);
+        assert_eq!(h.widget.selected_index(), Some(2));
+        for (k, i) in [
+            (Key::ArrowUp, 0),
+            (Key::ArrowDown, 2),
+            (Key::Home, 0),
+            (Key::End, 2),
+            (Key::Enter, 2),
+        ] {
+            assert!(h.dispatch(&key(k)).handled);
+            assert_eq!(h.widget.selected_index(), Some(i));
+        }
+    }
+}
+#[test]
+fn stable_sort_restores_source_order_and_preserves_selected_id() {
+    let mut h = host(table(), false);
+    let n = h.layout();
+    let header = n.children[0].bounds.center();
+    let body = &n.children[3];
+    click(&mut h, body.children[0].bounds.center());
+    click(&mut h, header);
+    assert_eq!(
+        h.widget.sort(),
+        Some(TableSort {
+            column: 0,
+            direction: SortDirection::Asc
+        })
+    );
+    assert_eq!(ids(&h.widget), ["b", "a", "c"]);
+    assert_eq!(h.widget.selected_index(), Some(1));
+    h.dispatch(&key(Key::Enter));
+    assert_eq!(
+        h.widget.sort().map(|s| s.direction),
+        Some(SortDirection::Desc)
+    );
+    assert_eq!(ids(&h.widget), ["a", "c", "b"]);
+    h.dispatch(&key(Key::Character(' ')));
+    assert_eq!(h.widget.sort(), None);
+    assert_eq!(ids(&h.widget), ["a", "b", "c"]);
+    h.dispatch(&key(Key::ArrowRight));
+    h.dispatch(&key(Key::Enter));
+    assert_eq!(ids(&h.widget), ["c", "b", "a"]);
+    assert!(!h.dispatch(&down(n.children[2].bounds.center())).handled);
+}
+#[test]
+fn table_navigation_and_stacked_labels() {
+    for compact in [true, false] {
+        let mut h = host(table(), compact);
+        let n = h.layout();
+        let row = &n.children[3].children[0];
+        assert_eq!(row.children[1].bounds.y > row.children[0].bounds.y, compact);
+        if compact {
+            assert!(row.bounds.height >= 44.);
+            assert_eq!(row.children[0].children[0].label, "Name");
+        }
+        click(&mut h, row.bounds.center());
+        assert_eq!(h.widget.selected_index(), Some(0));
+        h.dispatch(&key(Key::ArrowDown));
+        assert_eq!(h.widget.selected_index(), Some(1));
+        h.dispatch(&key(Key::ArrowUp));
+        assert_eq!(h.widget.selected_index(), Some(0));
+        h.dispatch(&key(Key::ArrowUp));
+        h.dispatch(&key(Key::Enter));
+        assert_eq!(ids(&h.widget), ["b", "a", "c"]);
+    }
+}
+#[test]
+fn avatar_identity_size_and_status_silhouettes() {
+    assert_eq!(avatar_initials("  "), "?");
+    assert_eq!(avatar_initials("ada"), "A");
+    assert_eq!(avatar_initials(" élise de   ley "), "ÉL");
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        let tint = avatar_tint("Ada", &theme);
+        assert_eq!(tint, avatar_tint("Ada", &theme));
+        assert_ne!(tint, avatar_tint("Grace", &theme));
+        assert!(tint.contrast_ratio(theme.palette.text) >= 4.5);
+    }
+    for (size, w) in [
+        (AvatarSize::Sm, 24.),
+        (AvatarSize::Md, 32.),
+        (AvatarSize::Lg, 48.),
+    ] {
+        let mut silhouettes = vec![];
+        for status in [
+            AvatarStatus::Online,
+            AvatarStatus::Idle,
+            AvatarStatus::Busy,
+            AvatarStatus::Offline,
+        ] {
+            let mut h = host(
+                Avatar::new("Ada Lovelace")
+                    .with_size(size)
+                    .with_status(status),
+                false,
+            );
+            assert_eq!(
+                h.widget
+                    .measure(Constraints::loose(h.viewport().size()), &h.context())
+                    .width,
+                w
+            );
+            let status = h.layout().children[0].bounds;
+            let image = h.render();
+            let mut mask = vec![];
+            for y in (status.y * 2.) as u32..(status.bottom() * 2.) as u32 {
+                for x in (status.x * 2.) as u32..(status.right() * 2.) as u32 {
+                    mask.push(image.pixel(x, y).contrast_ratio(h.theme.palette.bg) >= 3.);
+                }
+            }
+            assert!(!silhouettes.contains(&mask));
+            silhouettes.push(mask);
+        }
+    }
+}
+#[test]
+fn header_empty_state_and_toolbar_actions() {
+    macro_rules! action {
+        ($w:expr) => {{
+            let mut h = host($w, true);
+            let n = h.layout();
+            let pt = n
+                .children
+                .iter()
+                .find(|c| c.interactive)
+                .map(|c| c.bounds.center())
+                .unwrap_or_default();
+            click(&mut h, pt);
+            assert!(h.widget.was_clicked());
+            assert!(!h.widget.was_clicked());
+            h.dispatch(&key(Key::Enter));
+            assert!(h.widget.was_clicked());
+        }};
+    }
+    action!(PageHeader::new("Reports").with_action("Add"));
+    action!(EmptyState::new("No data", "Create a report").with_action("Create"));
+    let mut h = host(
+        Toolbar::new(vec!["Add".into(), "Edit".into()]).with_spacer(1),
+        true,
+    );
+    let n = h.layout();
+    assert_eq!(n.children[1].bounds.right(), n.bounds.right());
+    click(&mut h, n.children[0].bounds.center());
+    assert_eq!(h.widget.take_action(), Some(0));
+    h.dispatch(&key(Key::ArrowRight));
+    h.dispatch(&key(Key::Enter));
+    assert_eq!(h.widget.take_action(), Some(1));
+}
+#[test]
+fn responsive_details_and_split_view_back() {
+    let mut h = host(details(), false);
+    h.width = 780;
+    let wide = h.layout();
+    assert_eq!(wide.children[0].bounds.y, wide.children[1].bounds.y);
+    h.width = 320;
+    h.compact = true;
+    let narrow = h.layout();
+    assert!(narrow.children[0].bounds.y < narrow.children[1].bounds.y);
+    let mut h = host(SplitView::new(entries()), false);
+    h.width = 780;
+    let wide = h.layout();
+    assert_eq!(wide.children.len(), 2);
+    assert!(wide.children[0].bounds.right() < wide.children[1].bounds.x);
+    h.compact = true;
+    h.width = 320;
+    let n = h.layout();
+    assert_eq!(n.children.len(), 1);
+    click(&mut h, n.children[0].children[2].bounds.center());
+    assert!(h.widget.showing_detail());
+    assert!(h.audit().is_empty());
+    let back = h.layout().children[0].bounds.center();
+    click(&mut h, back);
+    assert!(!h.widget.showing_detail());
+    h.dispatch(&key(Key::Home));
+    h.dispatch(&key(Key::Enter));
+    assert!(h.widget.showing_detail());
+    h.dispatch(&key(Key::Escape));
+    assert!(!h.widget.showing_detail());
+}
+fn widgets() -> Vec<Box<dyn Widget>> {
+    vec![
+        Box::new(
+            PageHeader::new("Overview")
+                .with_subtitle("Workspace")
+                .with_action("Add"),
+        ),
+        Box::new(Toolbar::new(vec!["Edit".into(), "Share".into(), "More".into()]).with_spacer(2)),
+        Box::new(Eyebrow::new("Summary")),
+        Box::new(SectionTitle::new("Projects")),
+        Box::new(card()),
+        Box::new(Tile::new("Pinned").with_selected(true)),
+        Box::new(strip()),
+        Box::new(List::new(entries()).with_variant(ListVariant::Inset)),
+        Box::new(table()),
+        Box::new(Badge::new("Active").with_tone(Tone::Success).with_dot(true)),
+        Box::new(Dot::new(Tone::Danger)),
+        Box::new(Chip::new("Open").with_count(4).with_selected(true)),
+        Box::new(Notice::new("Storage", "Review your saved files.").with_tone(Tone::Warning)),
+        Box::new(
+            Avatar::new("Ada Lovelace")
+                .with_status(AvatarStatus::Busy)
+                .with_size(AvatarSize::Lg),
+        ),
+        Box::new(details()),
+        Box::new(SplitView::new(entries())),
+        Box::new(EmptyState::new("No drafts", "Create your first draft.").with_action("Create")),
+    ]
+}
+#[test]
+fn audit_all_modes_targets_and_tones() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut all = widgets();
+            for tone in [
+                Tone::Neutral,
+                Tone::Accent,
+                Tone::Success,
+                Tone::Warning,
+                Tone::Danger,
+                Tone::Info,
+            ] {
+                all.push(Box::new(Notice::new("Notice", "Message").with_tone(tone)));
+                all.push(Box::new(Badge::new("Label").with_tone(tone).with_dot(true)));
+                all.push(Box::new(Dot::new(tone)));
+            }
+            for v in [
+                ListVariant::Inset,
+                ListVariant::Plain,
+                ListVariant::Default,
+                ListVariant::Dense,
+            ] {
+                all.push(Box::new(List::new(entries()).with_variant(v)));
+            }
+            for w in &mut all {
+                let ctx = UiContext {
+                    theme: &theme,
+                    compact,
+                    focused: Some(w.id()),
+                    scale_factor: 2.,
+                    focus_visible: true,
+                };
+                let max = Size::new(if compact { 288. } else { 680. }, 600.);
+                let size = w.measure(Constraints::loose(max), &ctx);
+                let r = Rect::from_origin_size(Point::new(8., 8.), size);
+                let n = w.layout(r, &ctx);
+                let findings = audit_tree(&n, r, compact);
+                assert!(findings.is_empty(), "{:?}: {findings:?}", n.label);
+                let mut pix = Pixmap::new(
+                    size.width.ceil() as u32 + 16,
+                    size.height.ceil() as u32 + 16,
+                    2.,
+                );
+                w.paint(&mut pix.canvas(), &ctx);
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_desktop_table_reflows_instead_of_overlapping_columns() {
+    let mut h = host(
+        Table::new(
+            (0..8)
+                .map(|i| TableColumn::new(i.to_string(), "Field").with_sortable(true))
+                .collect(),
+            vec![TableRow::new("row", vec!["Cell".into(); 8])],
+        ),
+        false,
+    );
+    h.width = 220;
+    let findings = h.audit();
+    assert!(findings.is_empty(), "{findings:?}");
+}
+#[test]
+fn scroll_to_end_and_back_uses_the_displayed_rows() {
+    let mut h = host(
+        List::new(
+            (0..10000)
+                .map(|i| ListRowItem::new(i.to_string(), "Item"))
+                .collect(),
+        ),
+        true,
+    );
+    let n = h.layout();
+    assert!(n.children.len() < 12);
+    click(&mut h, n.children[0].bounds.center());
+    h.dispatch(&key(Key::End));
+    assert_eq!(h.widget.selected_index(), Some(9999));
+    assert!(h.audit().is_empty());
+    let n = h.layout();
+    let pos = n.children[n.children.len() - 2].bounds.center();
+    click(&mut h, pos);
+    assert_eq!(h.widget.selected_index(), Some(9998));
+    h.dispatch(&Event::Scroll {
+        pos,
+        modifiers: Modifiers::default(),
+        delta_x: 0.,
+        delta_y: -52.,
+    });
+    click(&mut h, pos);
+    assert_eq!(h.widget.selected_index(), Some(9997));
+    h.dispatch(&key(Key::Home));
+    assert_eq!(h.layout().children[0].label, "0");
+}
+#[test]
+fn overflow_tiles_are_reachable_with_pointer_and_keyboard() {
+    let mut h = host(
+        TileStrip::new((0..12).map(|i| Tile::new(i.to_string())).collect()),
+        true,
+    );
+    let n = h.layout();
+    let pos = n.bounds.center();
+    assert!(
+        h.dispatch(&Event::Scroll {
+            pos,
+            modifiers: Modifiers::default(),
+            delta_x: 1000.,
+            delta_y: 0.
+        })
+        .handled
+    );
+    let n = h.layout();
+    let last = &n.children[n.children.len() - 1];
+    assert_eq!(last.label, "11");
+    click(&mut h, last.bounds.center());
+    assert_eq!(h.widget.selected_index(), Some(11));
+    h.dispatch(&key(Key::Home));
+    assert_eq!(h.layout().children[0].label, "0");
+}
+#[test]
+#[ignore = "writes a 2x visual gallery to the private evidence directory"]
+fn render_surfaces() -> std::io::Result<()> {
+    std::fs::create_dir_all(".private/evidence")?;
+    for (mode, theme) in [
+        ("dark", Theme::default_dark()),
+        ("light", Theme::default_light()),
+    ] {
+        let mut pix = Pixmap::new(916, 2000, 2.);
+        let mut c = pix.canvas();
+        c.clear(theme.palette.bg);
+        for (x, w, compact) in [(20., 520., false), (568., 328., true)] {
+            let mut y = 20.;
+            for mut widget in widgets() {
+                let ctx = UiContext {
+                    theme: &theme,
+                    compact,
+                    focused: Some(widget.id()),
+                    scale_factor: 2.,
+                    focus_visible: true,
+                };
+                let size = widget.measure(Constraints::loose(Size::new(w, 600.)), &ctx);
+                let r = Rect::from_origin_size(Point::new(x, y), size);
+                let n = widget.layout(r, &ctx);
+                assert!(audit_tree(&n, r, compact).is_empty());
+                widget.paint(&mut c, &ctx);
+                y += size.height + 20.;
+            }
+            assert!(y <= 2000., "{y}");
+        }
+        png::write_png(format!(".private/evidence/surfaces-{mode}.png"), &pix)?;
+    }
+    Ok(())
+}
+#[test]
+fn sidebar_preserves_short_descriptions_beside_badges() {
+    let mut h = host(SplitView::new(entries()), false);
+    h.width = 568;
+    let n = h.layout();
+    let desc = &n.children[0].children[0].children[1];
+    let width = rusty_gui::font::measure_text(
+        &desc.label,
+        h.theme.type_scale.label,
+        rusty_gui::FontWeight::Medium,
+    )
+    .width;
+    assert!(
+        desc.bounds.width >= width,
+        "available {} needed {width}",
+        desc.bounds.width
+    );
+}
+#[test]
+fn header_boundaries_activate_only_one_sort() {
+    let mut h = host(table(), false);
+    let n = h.layout();
+    let r = n.children[0].bounds;
+    assert_eq!(r.right(), n.children[1].bounds.x);
+    click(&mut h, Point::new(r.right() - 0.25, r.center().y));
+    assert_eq!(h.widget.sort().map(|s| s.column), Some(0));
+    click(&mut h, Point::new(r.right(), r.center().y));
+    assert_eq!(h.widget.sort().map(|s| s.column), Some(1));
+}
+#[test]
+fn uppercase_expansion_still_uses_one_initial_per_word() {
+    assert_eq!(avatar_initials("ßeta"), "S");
+}
+
+#[test]
+fn list_rejects_its_trailing_edge() {
+    let mut h = host(List::new(entries()), false);
+    let r = h.layout().children[0].bounds;
+    assert!(
+        !h.dispatch(&down(Point::new(r.right(), r.center().y)))
+            .handled
+    );
+    click(&mut h, Point::new(r.right() - 0.25, r.center().y));
+    assert_eq!(h.widget.selected_index(), Some(0));
+}

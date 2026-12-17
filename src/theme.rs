@@ -1,0 +1,639 @@
+//! Design system tokens, 12-step OKLCH theme generation, typography/spacing/radius scales,
+//! motion curves (120-240ms, zero overshoot), and automated WCAG 2.2 contrast validation.
+
+use crate::color::{Color, Oklch};
+
+/// Color mode for a theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    /// Dark appearance.
+    Dark,
+    /// Light appearance.
+    Light,
+}
+
+/// Global corner style presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CornerStyle {
+    /// Completely sharp corners (factor `0.0`).
+    Square,
+    /// Crisp, subtle rounding (factor `0.5`).
+    Sharp,
+    /// Default balanced rounding (factor `1.0`).
+    Soft,
+    /// Generous pill-leaning rounding (factor `1.5`).
+    Round,
+}
+
+impl CornerStyle {
+    /// Multiplier applied to the base `soft` radius scale.
+    #[must_use]
+    pub const fn factor(self) -> f32 {
+        match self {
+            Self::Square => 0.0,
+            Self::Sharp => 0.5,
+            Self::Soft => 1.0,
+            Self::Round => 1.5,
+        }
+    }
+}
+
+/// UI density presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Density {
+    /// Default spacious density.
+    Comfortable,
+    /// Tighter spacing for high-density workspaces.
+    Compact,
+}
+
+/// A 12-step perceptual color scale (indices `0..12` represent steps `1..=12`).
+///
+/// Step roles follow the standard 12-step UI convention:
+/// - 1: App background
+/// - 2: Subtle background
+/// - 3: Component surface
+/// - 4: Hovered component
+/// - 5: Pressed / selected component
+/// - 6: Quiet border / hairline
+/// - 7: Standard border
+/// - 8: Strong / hovered border
+/// - 9: Solid fill / focus ring
+/// - 10: Solid hover fill
+/// - 11: Quiet / muted text (>= 4.5:1)
+/// - 12: Primary text (>= 7:1)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scale(pub [Color; 12]);
+
+impl Scale {
+    /// Returns step `1..=12` (clamped).
+    #[must_use]
+    pub fn step(&self, step: usize) -> Color {
+        self.0[step.clamp(1, 12) - 1]
+    }
+}
+
+/// Generates a 12-step OKLCH scale for a given hue, chroma, mode, and contrast factor.
+#[must_use]
+pub fn generate_scale(hue: f32, chroma: f32, mode: ThemeMode, contrast: f32) -> Scale {
+    // Perceptual lightness tables tuned for calm, legible surfaces and crisp hierarchy.
+    const L_DARK: [f32; 12] = [
+        0.165, 0.195, 0.235, 0.268, 0.302, 0.345, 0.405, 0.490, 0.620, 0.665, 0.780, 0.945,
+    ];
+    const L_LIGHT: [f32; 12] = [
+        0.992, 0.976, 0.950, 0.924, 0.896, 0.864, 0.818, 0.745, 0.545, 0.500, 0.475, 0.255,
+    ];
+    // Chroma eases gently toward the lightest/darkest ends so backgrounds stay calm.
+    const C_MULT: [f32; 12] = [
+        0.16, 0.24, 0.38, 0.50, 0.62, 0.70, 0.80, 0.90, 1.00, 1.00, 0.92, 0.55,
+    ];
+
+    let base_l = match mode {
+        ThemeMode::Dark => L_DARK,
+        ThemeMode::Light => L_LIGHT,
+    };
+    let k = contrast.clamp(0.85, 1.25);
+    let mut colors = [Color::BLACK; 12];
+
+    for i in 0..12 {
+        let mut l = if i >= 5 {
+            let delta = base_l[i] - base_l[0];
+            (base_l[0] + delta * k).clamp(0.05, 0.995)
+        } else {
+            base_l[i]
+        };
+
+        // Yellow / amber solids (70..=115 deg) keep a lighter step 9 so they read golden, not brown.
+        if i == 8 && (70.0..=115.0).contains(&hue.rem_euclid(360.0)) && chroma > 0.05 {
+            l = 0.80;
+        }
+        let c = chroma * C_MULT[i];
+        colors[i] = Color::from_oklch(Oklch::new(l, c, hue));
+    }
+
+    // Guarantee WCAG AA (4.5:1) for step 11 and AAA (7.0:1) for step 12 against surfaces 1..=5.
+    let surfaces = [colors[0], colors[1], colors[2], colors[3], colors[4]];
+    colors[10] = nudge_for_contrast(hue, chroma * C_MULT[10], base_l[10], mode, &surfaces, 4.6);
+    colors[11] = nudge_for_contrast(hue, chroma * C_MULT[11], base_l[11], mode, &surfaces, 7.2);
+
+    Scale(colors)
+}
+
+fn nudge_for_contrast(
+    hue: f32,
+    chroma: f32,
+    start_l: f32,
+    mode: ThemeMode,
+    surfaces: &[Color],
+    min_ratio: f32,
+) -> Color {
+    let mut l = start_l;
+    let step = match mode {
+        ThemeMode::Dark => 0.015,
+        ThemeMode::Light => -0.015,
+    };
+    let mut color = Color::from_oklch(Oklch::new(l, chroma, hue));
+    for _ in 0..45 {
+        if surfaces
+            .iter()
+            .all(|&bg| color.contrast_ratio(bg) >= min_ratio)
+        {
+            return color;
+        }
+        l = (l + step).clamp(0.0, 1.0);
+        color = Color::from_oklch(Oklch::new(l, chroma, hue));
+    }
+    color
+}
+
+/// Picks the best contrasting ink (`white` or near-black) on a solid fill, nudging the fill if needed.
+fn solid_and_text(solid: Color, hue: f32, chroma: f32) -> (Color, Color) {
+    let light_ink = Color::rgb(250, 251, 253);
+    let dark_ink = Color::rgb(16, 18, 22);
+    let best_ink = |bg: Color| {
+        if bg.contrast_ratio(light_ink) >= bg.contrast_ratio(dark_ink) {
+            light_ink
+        } else {
+            dark_ink
+        }
+    };
+    let mut bg = solid;
+    let mut ink = best_ink(bg);
+    if bg.contrast_ratio(ink) >= 4.5 {
+        return (bg, ink);
+    }
+    let oklch = bg.to_oklch();
+    let dir = if ink == light_ink { -0.02 } else { 0.02 };
+    let mut l = oklch.l;
+    for _ in 0..25 {
+        l = (l + dir).clamp(0.05, 0.95);
+        bg = Color::from_oklch(Oklch::new(l, chroma, hue));
+        ink = best_ink(bg);
+        if bg.contrast_ratio(ink) >= 4.5 {
+            break;
+        }
+    }
+    (bg, ink)
+}
+
+/// Semantic color tokens for a theme variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    /// Application canvas background (elevation 0).
+    pub bg: Color,
+    /// Primary card / panel surface (elevation 1-2).
+    pub surface: Color,
+    /// Sunken well surface (tracks, inputs, footers).
+    pub surface_sunken: Color,
+    /// Raised emphasis surface (dark mode hover/cards).
+    pub surface_raised: Color,
+    /// Control surface sitting inside a track (selected segment, secondary button).
+    pub surface_control: Color,
+    /// Floating overlay surface (popovers, menus, dialogs).
+    pub surface_overlay: Color,
+    /// Primary body text.
+    pub text: Color,
+    /// Secondary / quiet text (captions, placeholders, metadata).
+    pub muted: Color,
+    /// Standard outer border.
+    pub border: Color,
+    /// Stronger hover / active border.
+    pub border_strong: Color,
+    /// Subtle inner divider / hairline.
+    pub border_subtle: Color,
+    /// Neutral hover fill.
+    pub hover: Color,
+    /// Neutral press fill.
+    pub press: Color,
+    /// Selected surface tint (accent-soft).
+    pub selected: Color,
+    /// Primary accent fill (reserved for primary action, selection, focus, live state).
+    pub accent: Color,
+    /// Text drawn on top of `accent`.
+    pub accent_text: Color,
+    /// Accent ink drawn directly on ordinary surfaces (>= 4.5:1).
+    pub accent_ink: Color,
+    /// Soft accent wash surface.
+    pub accent_soft: Color,
+    /// Keyboard focus ring color (>= 3:1 on bg and surface).
+    pub focus: Color,
+    /// Modal backdrop scrim.
+    pub scrim: Color,
+    /// Semantic success indicator.
+    pub success: Color,
+    /// Semantic warning indicator.
+    pub warning: Color,
+    /// Semantic danger / destructive indicator.
+    pub danger: Color,
+    /// Semantic informational indicator.
+    pub info: Color,
+    /// Full 12-step neutral scale.
+    pub neutral_scale: Scale,
+    /// Full 12-step accent scale.
+    pub accent_scale: Scale,
+}
+
+/// Radius scale tokens in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Radii {
+    /// Extra-small radius (default `4.0`).
+    pub xs: f32,
+    /// Small radius (default `6.0`).
+    pub sm: f32,
+    /// Standard control radius (default `8.0`).
+    pub md: f32,
+    /// Popover / menu / tile radius (default `12.0`).
+    pub lg: f32,
+    /// Card radius (default `16.0`).
+    pub xl: f32,
+    /// Dialog / sheet radius (default `20.0`).
+    pub xxl: f32,
+    /// Full pill radius (`999.0`).
+    pub pill: f32,
+}
+
+impl Radii {
+    /// Computes the radius scale for a given global corner factor (`0.0..=2.0`).
+    #[must_use]
+    pub fn from_factor(factor: f32) -> Self {
+        let f = factor.clamp(0.0, 2.0);
+        Self {
+            xs: 4.0 * f,
+            sm: 6.0 * f,
+            md: 8.0 * f,
+            lg: 12.0 * f,
+            xl: 16.0 * f,
+            xxl: 20.0 * f,
+            pill: 999.0,
+        }
+    }
+}
+
+/// Spacing scale tokens in logical pixels (4px base rhythm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spacing {
+    /// 2px hairline gap.
+    pub s0_5: f32,
+    /// 4px tight gap.
+    pub s1: f32,
+    /// 6px inner control gap.
+    pub s1_5: f32,
+    /// 8px default sibling gap.
+    pub s2: f32,
+    /// 12px control horizontal padding / compact card padding.
+    pub s3: f32,
+    /// 16px section gap / default card padding.
+    pub s4: f32,
+    /// 20px comfortable card padding.
+    pub s5: f32,
+    /// 24px major section spacing.
+    pub s6: f32,
+    /// 32px page gutter.
+    pub s8: f32,
+    /// Minimum separation between adjacent interactive touch/compact targets (`8.0px`).
+    pub touch_gap: f32,
+}
+
+impl Spacing {
+    /// Computes spacing tokens for a density mode.
+    #[must_use]
+    pub const fn for_density(density: Density) -> Self {
+        match density {
+            Density::Comfortable => Self {
+                s0_5: 2.0,
+                s1: 4.0,
+                s1_5: 6.0,
+                s2: 8.0,
+                s3: 12.0,
+                s4: 16.0,
+                s5: 20.0,
+                s6: 24.0,
+                s8: 32.0,
+                touch_gap: 8.0,
+            },
+            Density::Compact => Self {
+                s0_5: 2.0,
+                s1: 3.0,
+                s1_5: 5.0,
+                s2: 6.0,
+                s3: 10.0,
+                s4: 12.0,
+                s5: 14.0,
+                s6: 18.0,
+                s8: 24.0,
+                touch_gap: 8.0,
+            },
+        }
+    }
+}
+
+/// Typography roles named by job (content text never drops below 12px).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TypeScale {
+    /// Metadata, timestamps, counts (`11px`).
+    pub meta: f32,
+    /// Single-line UI labels (`12px`).
+    pub label: f32,
+    /// Body / input copy (`13px`).
+    pub copy: f32,
+    /// Large body copy (`15px`).
+    pub copy_lg: f32,
+    /// Section headings (`20px`).
+    pub heading: f32,
+    /// Page display titles (`26px`).
+    pub display: f32,
+}
+
+impl Default for TypeScale {
+    fn default() -> Self {
+        Self {
+            meta: 11.0,
+            label: 12.0,
+            copy: 13.0,
+            copy_lg: 15.0,
+            heading: 20.0,
+            display: 26.0,
+        }
+    }
+}
+
+/// Standard interactive control heights in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlHeights {
+    /// Extra-small icon/inline control (`24px`).
+    pub xs: f32,
+    /// Small control (`28px`).
+    pub sm: f32,
+    /// Standard desktop control (`32px`).
+    pub md: f32,
+    /// Large control (`36px`).
+    pub lg: f32,
+    /// Minimum touch / compact hit target (`44px`).
+    pub touch: f32,
+}
+
+impl Default for ControlHeights {
+    fn default() -> Self {
+        Self {
+            xs: 24.0,
+            sm: 28.0,
+            md: 32.0,
+            lg: 36.0,
+            touch: 44.0,
+        }
+    }
+}
+
+/// Motion timing constants (calm 120-240ms range, zero bounce/overshoot).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    /// Hover and color feedback (`120ms`).
+    pub fast_ms: f32,
+    /// Standard state transition (`180ms`).
+    pub normal_ms: f32,
+    /// Overlays, fills, and numeric tweens (`240ms`).
+    pub slow_ms: f32,
+    /// Whether reduced motion is active (transitions collapse to instant).
+    pub reduced: bool,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self {
+            fast_ms: 120.0,
+            normal_ms: 180.0,
+            slow_ms: 240.0,
+            reduced: false,
+        }
+    }
+}
+
+impl Motion {
+    /// Critically damped ease-out curve with zero overshoot (y strictly within `0..=1`).
+    #[must_use]
+    pub fn ease_enter(t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        1.0 - inv * inv * inv
+    }
+
+    /// Gentle accelerate curve for exiting elements (y strictly within `0..=1`).
+    #[must_use]
+    pub fn ease_exit(t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        t * t
+    }
+}
+
+/// A contrast violation detected by `Theme::check_contrast`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContrastViolation {
+    /// Human-readable token pair description.
+    pub pair: &'static str,
+    /// Measured WCAG contrast ratio.
+    pub actual: f32,
+    /// Required minimum ratio (`4.5` or `3.0`).
+    pub required: f32,
+}
+
+/// Complete theme data driving every widget's visual presentation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theme {
+    /// Theme name.
+    pub name: String,
+    /// Light or dark color mode.
+    pub mode: ThemeMode,
+    /// Resolved semantic color palette.
+    pub palette: Palette,
+    /// Corner radius scale.
+    pub radii: Radii,
+    /// Spacing rhythm scale.
+    pub spacing: Spacing,
+    /// Typography sizes.
+    pub type_scale: TypeScale,
+    /// Standard control heights.
+    pub control_heights: ControlHeights,
+    /// Motion timing and reduced-motion flag.
+    pub motion: Motion,
+    /// Focus ring stroke width (`2.0`).
+    pub focus_width: f32,
+    /// Focus ring outward offset (`2.0`).
+    pub focus_offset: f32,
+}
+
+impl Theme {
+    /// Generates a complete contrast-verified theme from a single accent hex color.
+    #[must_use]
+    pub fn generate(
+        name: impl Into<String>,
+        accent_hex: &str,
+        mode: ThemeMode,
+        corners: CornerStyle,
+        density: Density,
+    ) -> Self {
+        let seed = Color::from_hex(accent_hex)
+            .unwrap_or(Color::rgb(43, 179, 168))
+            .to_oklch();
+        let accent_hue = seed.h;
+        let accent_chroma = seed.c.clamp(0.08, 0.22);
+
+        let accent_scale = generate_scale(accent_hue, accent_chroma, mode, 1.0);
+        // Neutral scale carries a subtle whisper of the accent hue (chroma 0.010).
+        let neutral_scale = generate_scale(accent_hue, 0.010, mode, 1.0);
+
+        let (bg, surface, surface_sunken, surface_raised, surface_control, surface_overlay) =
+            match mode {
+                ThemeMode::Dark => (
+                    neutral_scale.step(1),
+                    neutral_scale.step(3),
+                    neutral_scale.step(2),
+                    neutral_scale.step(4),
+                    neutral_scale.step(4),
+                    neutral_scale.step(3),
+                ),
+                ThemeMode::Light => (
+                    neutral_scale.step(2),
+                    neutral_scale.step(1),
+                    neutral_scale.step(3),
+                    neutral_scale.step(3),
+                    neutral_scale.step(1),
+                    neutral_scale.step(1),
+                ),
+            };
+
+        let (hover, press) = match mode {
+            ThemeMode::Dark => (neutral_scale.step(4), neutral_scale.step(5)),
+            ThemeMode::Light => (neutral_scale.step(3), neutral_scale.step(4)),
+        };
+
+        let (accent, accent_text) = solid_and_text(accent_scale.step(9), accent_hue, accent_chroma);
+        let accent_soft = accent_scale.step(3);
+        let selected = accent_scale.step(4);
+        let accent_ink = nudge_for_contrast(
+            accent_hue,
+            accent_chroma * 0.9,
+            accent_scale.step(11).to_oklch().l,
+            mode,
+            &[bg, surface, accent_soft],
+            4.6,
+        );
+        let focus = if accent.contrast_ratio(bg) >= 3.1 && accent.contrast_ratio(surface) >= 3.1 {
+            accent
+        } else {
+            accent_ink
+        };
+
+        let status = |hue: f32| {
+            let start_l = match mode {
+                ThemeMode::Dark => 0.72,
+                ThemeMode::Light => 0.50,
+            };
+            nudge_for_contrast(hue, 0.14, start_l, mode, &[bg, surface], 3.2)
+        };
+
+        let palette = Palette {
+            bg,
+            surface,
+            surface_sunken,
+            surface_raised,
+            surface_control,
+            surface_overlay,
+            text: neutral_scale.step(12),
+            muted: neutral_scale.step(11),
+            border: neutral_scale.step(7),
+            border_strong: neutral_scale.step(8),
+            border_subtle: neutral_scale.step(6),
+            hover,
+            press,
+            selected,
+            accent,
+            accent_text,
+            accent_ink,
+            accent_soft,
+            focus,
+            scrim: match mode {
+                ThemeMode::Dark => Color::rgba(0, 0, 0, 150),
+                ThemeMode::Light => Color::rgba(15, 20, 28, 96),
+            },
+            success: status(150.0),
+            warning: status(75.0),
+            danger: status(25.0),
+            info: status(245.0),
+            neutral_scale,
+            accent_scale,
+        };
+
+        Self {
+            name: name.into(),
+            mode,
+            palette,
+            radii: Radii::from_factor(corners.factor()),
+            spacing: Spacing::for_density(density),
+            type_scale: TypeScale::default(),
+            control_heights: ControlHeights::default(),
+            motion: Motion::default(),
+            focus_width: 2.0,
+            focus_offset: 2.0,
+        }
+    }
+
+    /// Default calm dark theme (Lagoon teal accent on cool slate neutrals).
+    #[must_use]
+    pub fn default_dark() -> Self {
+        Self::generate(
+            "Lagoon Dark",
+            "#2bb3a8",
+            ThemeMode::Dark,
+            CornerStyle::Soft,
+            Density::Comfortable,
+        )
+    }
+
+    /// Default calm light theme (Lagoon teal accent on crisp cool neutrals).
+    #[must_use]
+    pub fn default_light() -> Self {
+        Self::generate(
+            "Lagoon Light",
+            "#2bb3a8",
+            ThemeMode::Light,
+            CornerStyle::Soft,
+            Density::Comfortable,
+        )
+    }
+
+    /// Audits every semantic token pair against WCAG 2.2 AA contrast thresholds.
+    #[must_use]
+    pub fn check_contrast(&self) -> Vec<ContrastViolation> {
+        let p = &self.palette;
+        let checks: [(&'static str, Color, Color, f32); 15] = [
+            ("text on bg", p.text, p.bg, 4.5),
+            ("text on surface", p.text, p.surface, 4.5),
+            ("text on surface_sunken", p.text, p.surface_sunken, 4.5),
+            ("text on surface_raised", p.text, p.surface_raised, 4.5),
+            ("text on hover", p.text, p.hover, 4.5),
+            ("muted on bg", p.muted, p.bg, 4.5),
+            ("muted on surface", p.muted, p.surface, 4.5),
+            ("muted on surface_sunken", p.muted, p.surface_sunken, 4.5),
+            ("accent_text on accent", p.accent_text, p.accent, 4.5),
+            ("accent_ink on surface", p.accent_ink, p.surface, 4.5),
+            ("focus on bg", p.focus, p.bg, 3.0),
+            ("focus on surface", p.focus, p.surface, 3.0),
+            ("success on surface", p.success, p.surface, 3.0),
+            ("warning on surface", p.warning, p.surface, 3.0),
+            ("danger on surface", p.danger, p.surface, 3.0),
+        ];
+
+        let mut violations = Vec::new();
+        for (pair, fg, bg, required) in checks {
+            let actual = fg.contrast_ratio(bg);
+            if actual < required {
+                violations.push(ContrastViolation {
+                    pair,
+                    actual,
+                    required,
+                });
+            }
+        }
+        violations
+    }
+}

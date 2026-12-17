@@ -1,0 +1,884 @@
+//! Behavior, interaction, clipping/scroll, and geometry/contrast probe tests for `TextBox`.
+
+use rusty_gui::font::{self, FontWeight};
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::{
+    Constraints, Event, Insets, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Size,
+    TextBox, Theme, UiContext, Widget, WidgetId, WidgetRole, audit_tree,
+};
+
+fn key_down(key: Key) -> Event {
+    Event::KeyDown {
+        key,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn pointer_down(pos: Point) -> Event {
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn pointer_up(pos: Point) -> Event {
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+
+#[test]
+fn typing_editing_navigation_and_escape_blur() {
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_label("name").with_placeholder("Name"),
+        Theme::default_dark(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    let node = host.layout();
+    assert_eq!(host.widget.value(), "");
+    assert_eq!(host.focused, None);
+
+    // Unfocused TextBox ignores typing and key events.
+    let ignored = host.dispatch(&Event::TextInput("ignored".to_string()));
+    assert!(!ignored.handled);
+    assert_eq!(host.widget.value(), "");
+
+    // Click inside to focus.
+    let click_resp = host.dispatch(&pointer_down(node.bounds.center()));
+    assert!(click_resp.handled);
+    assert!(click_resp.request_focus);
+    assert!(host.widget.is_pressed());
+    assert_eq!(host.focused, Some(host.widget.id()));
+    let up_resp = host.dispatch(&pointer_up(node.bounds.center()));
+    assert!(up_resp.handled);
+    assert!(!host.widget.is_pressed());
+
+    // Type text (control chars stripped in single-line input).
+    let type_resp = host.dispatch(&Event::TextInput("Hello\nWorld".to_string()));
+    assert!(type_resp.handled);
+    assert!(type_resp.needs_repaint);
+    assert_eq!(host.widget.value(), "HelloWorld");
+    assert_eq!(host.widget.caret(), 10);
+
+    // ArrowLeft moves caret backward; insert space in the middle.
+    for _ in 0..5 {
+        assert!(host.dispatch(&key_down(Key::ArrowLeft)).handled);
+    }
+    assert_eq!(host.widget.caret(), 5);
+    host.dispatch(&Event::TextInput(" ".to_string()));
+    assert_eq!(host.widget.value(), "Hello World");
+    assert_eq!(host.widget.caret(), 6);
+
+    // Backspace deletes character before caret.
+    host.dispatch(&key_down(Key::Backspace));
+    assert_eq!(host.widget.value(), "HelloWorld");
+    assert_eq!(host.widget.caret(), 5);
+
+    // Delete removes character at caret.
+    host.dispatch(&key_down(Key::Delete));
+    assert_eq!(host.widget.value(), "Helloorld");
+    assert_eq!(host.widget.caret(), 5);
+
+    // Home and End jump to start and end.
+    host.dispatch(&key_down(Key::Home));
+    assert_eq!(host.widget.caret(), 0);
+    // ArrowLeft at 0 stays at 0.
+    host.dispatch(&key_down(Key::ArrowLeft));
+    assert_eq!(host.widget.caret(), 0);
+
+    host.dispatch(&key_down(Key::End));
+    assert_eq!(host.widget.caret(), "Helloorld".chars().count());
+    // ArrowRight at end stays at end.
+    host.dispatch(&key_down(Key::ArrowRight));
+    assert_eq!(host.widget.caret(), "Helloorld".chars().count());
+
+    // ArrowLeft then ArrowRight steps cleanly.
+    host.dispatch(&key_down(Key::ArrowLeft));
+    assert_eq!(host.widget.caret(), 8);
+    host.dispatch(&key_down(Key::ArrowRight));
+    assert_eq!(host.widget.caret(), 9);
+
+    // Escape releases focus.
+    let esc_resp = host.dispatch(&key_down(Key::Escape));
+    assert!(esc_resp.handled);
+    assert!(esc_resp.release_focus);
+    assert_eq!(host.focused, None);
+
+    // Subsequent text input is ignored once blurred.
+    let after_blur = host.dispatch(&Event::TextInput("!".to_string()));
+    assert!(!after_blur.handled);
+    assert_eq!(host.widget.value(), "Helloorld");
+}
+
+#[test]
+fn pointer_click_focuses_and_places_caret_via_hit_test() {
+    let text = "Ada Lovelace";
+    let theme = Theme::default_dark();
+    let font_size = theme.type_scale.copy;
+    let mut host = HeadlessHost::new(TextBox::new().with_value(text), theme, 360, 100, 2.0, false);
+    host.layout();
+
+    let text_rect = host.widget.text_rect();
+    let target_idx = 4; // Right before 'L'
+    let target_x = font::char_x_offset(text, target_idx, font_size, FontWeight::Regular);
+    let click_pt = Point::new(text_rect.x + target_x, text_rect.center().y);
+
+    let resp = host.dispatch(&pointer_down(click_pt));
+    assert!(resp.handled);
+    assert!(resp.request_focus);
+    assert_eq!(host.focused, Some(host.widget.id()));
+    assert_eq!(host.widget.caret(), target_idx);
+
+    // Clicking past the end places caret at the end.
+    let end_pt = Point::new(text_rect.right() - 2.0, text_rect.center().y);
+    host.dispatch(&pointer_down(end_pt));
+    assert_eq!(host.widget.caret(), text.chars().count());
+
+    // Clicking at the left padding places caret at 0.
+    let start_pt = Point::new(host.widget.bounds().x + 2.0, text_rect.center().y);
+    host.dispatch(&pointer_down(start_pt));
+    assert_eq!(host.widget.caret(), 0);
+
+    // Clicking outside releases focus.
+    let outside = Point::new(2.0, 2.0);
+    let blur_resp = host.dispatch(&pointer_down(outside));
+    assert!(blur_resp.release_focus);
+    assert_eq!(host.focused, None);
+}
+
+#[test]
+fn hover_state_tracks_pointer_move() {
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_placeholder("Hover me"),
+        Theme::default_light(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    let node = host.layout();
+    assert!(!host.widget.is_hovered());
+
+    let enter = host.dispatch(&Event::PointerMove(node.bounds.center()));
+    assert!(enter.needs_repaint);
+    assert!(host.widget.is_hovered());
+
+    let leave = host.dispatch(&Event::PointerMove(Point::new(1.0, 1.0)));
+    assert!(leave.needs_repaint);
+    assert!(!host.widget.is_hovered());
+}
+
+#[test]
+fn disabled_state_ignores_pointer_and_keyboard_input() {
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_value("Locked").with_disabled(true),
+        Theme::default_dark(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    let node = host.layout();
+    assert!(host.widget.is_disabled());
+
+    // Pointer move & click are completely ignored.
+    let mv = host.dispatch(&Event::PointerMove(node.bounds.center()));
+    assert!(!mv.handled);
+    assert!(!mv.needs_repaint);
+    assert!(!host.widget.is_hovered());
+
+    let click = host.dispatch(&pointer_down(node.bounds.center()));
+    assert!(!click.handled);
+    assert!(!click.request_focus);
+    assert_eq!(host.focused, None);
+
+    // Even if focus were forced externally, disabled widget ignores keyboard & text input.
+    host.focused = Some(host.widget.id());
+    assert!(!host.dispatch(&Event::TextInput("abc".to_string())).handled);
+    assert!(!host.dispatch(&key_down(Key::Backspace)).handled);
+    assert!(!host.dispatch(&key_down(Key::ArrowLeft)).handled);
+    assert_eq!(host.widget.value(), "Locked");
+}
+
+#[test]
+fn error_state_is_distinct_and_keeps_editable_behavior() {
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_value("bad").with_error(true),
+        Theme::default_dark(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    let err_node = host.layout();
+    assert!(host.widget.is_error());
+    let err_text_rect = host.widget.text_rect();
+
+    // Error state reserves space on the right for the non-color error indicator icon,
+    // so its text content box is narrower than a normal TextBox at identical bounds.
+    let mut normal_host = HeadlessHost::new(
+        TextBox::new().with_value("bad"),
+        Theme::default_dark(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    normal_host.layout();
+    assert!(
+        err_text_rect.width < normal_host.widget.text_rect().width,
+        "error TextBox must reserve trailing space for its error indicator icon"
+    );
+
+    // Error TextBox remains interactive and editable.
+    host.dispatch(&pointer_down(err_node.bounds.center()));
+    assert_eq!(host.focused, Some(host.widget.id()));
+    host.dispatch(&key_down(Key::End));
+    host.dispatch(&Event::TextInput("_fix".to_string()));
+    assert_eq!(host.widget.value(), "bad_fix");
+
+    // Rendering succeeds cleanly without panics and paints pixels inside bounds.
+    let pixmap = host.render();
+    let cx = (err_node.bounds.center().x * 2.0) as u32;
+    let cy = (err_node.bounds.center().y * 2.0) as u32;
+    assert_eq!(pixmap.pixel(cx, cy).a, 255);
+}
+
+#[test]
+fn horizontal_scroll_tracks_caret_and_clips_long_text() {
+    let long_text = "https://workspace.example.com/projects/rusty-gui/very/long/single-line/path";
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_value(long_text),
+        Theme::default_dark(),
+        220,
+        90,
+        2.0,
+        false,
+    );
+    let node = host.layout();
+    assert!(
+        host.widget.scroll_x() > 0.0,
+        "caret at end of long text should scroll horizontally"
+    );
+
+    // Focus and jump to Home: scroll_x should return to 0.
+    host.focused = Some(host.widget.id());
+    host.dispatch(&key_down(Key::Home));
+    assert_eq!(host.widget.caret(), 0);
+    assert_eq!(host.widget.scroll_x(), 0.0);
+
+    // Jump back to End: scroll_x should advance again.
+    host.dispatch(&key_down(Key::End));
+    assert!(host.widget.scroll_x() > 0.0);
+
+    // Render and verify pixels strictly outside the focus ring + bounds remain canvas bg
+    // (long text did not bleed outside the textbox borders).
+    let pixmap = host.render();
+    let right_outside_x = ((node.bounds.right() + 8.0) * 2.0) as u32;
+    let mid_y = (node.bounds.center().y * 2.0) as u32;
+    assert_eq!(
+        pixmap.pixel(right_outside_x, mid_y),
+        host.theme.palette.bg,
+        "long text must not bleed outside the right edge of TextBox"
+    );
+
+    // Clicking inside a scrolled TextBox maps hit-test using scroll_x.
+    let scrolled_x = host.widget.scroll_x();
+    assert!(scrolled_x > 0.0);
+    let left_edge_click = Point::new(
+        host.widget.text_rect().x + 4.0,
+        host.widget.text_rect().center().y,
+    );
+    host.dispatch(&pointer_down(left_edge_click));
+    assert!(
+        host.widget.caret() > 0 && host.widget.caret() < long_text.chars().count(),
+        "clicking near left edge while scrolled should place caret at visible scrolled character, got {}",
+        host.widget.caret()
+    );
+}
+
+#[test]
+fn utf8_multibyte_editing_never_splits_code_points() {
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_value("café"),
+        Theme::default_dark(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    host.layout();
+    host.focused = Some(host.widget.id());
+    assert_eq!(host.widget.caret(), 4);
+
+    host.dispatch(&Event::TextInput(" — naïve".to_string()));
+    assert_eq!(host.widget.value(), "café — naïve");
+
+    host.dispatch(&key_down(Key::Backspace));
+    assert_eq!(host.widget.value(), "café — naïv");
+
+    host.dispatch(&key_down(Key::ArrowLeft));
+    host.dispatch(&key_down(Key::Backspace));
+    assert_eq!(host.widget.value(), "café — nav");
+
+    host.dispatch(&key_down(Key::Home));
+    host.dispatch(&key_down(Key::ArrowRight));
+    host.dispatch(&key_down(Key::ArrowRight));
+    host.dispatch(&key_down(Key::ArrowRight));
+    host.dispatch(&key_down(Key::Delete));
+    assert_eq!(host.widget.value(), "caf — nav");
+}
+
+#[test]
+fn focus_ring_paints_at_two_pixel_offset_when_focused() {
+    let theme = Theme::default_dark();
+    let mut host = HeadlessHost::new(
+        TextBox::new().with_value("Focus"),
+        theme.clone(),
+        320,
+        100,
+        2.0,
+        false,
+    );
+    let node = host.layout();
+
+    // Unfocused: pixel 3px above top border is plain canvas background.
+    let unfocused_px = host.render();
+    let probe_x = (node.bounds.center().x * 2.0) as u32;
+    let ring_y = ((node.bounds.y - theme.focus_offset - theme.focus_width * 0.5) * 2.0) as u32;
+    assert_eq!(unfocused_px.pixel(probe_x, ring_y), theme.palette.bg);
+
+    // Focused: pixel at offset + half-width above top border is painted with palette.focus.
+    host.focused = Some(host.widget.id());
+    let focused_px = host.render();
+    assert_eq!(focused_px.pixel(probe_x, ring_y), theme.palette.focus);
+}
+
+#[test]
+fn probe_audit_passes_across_modes_viewports_and_states() {
+    let themes = [Theme::default_dark(), Theme::default_light()];
+    let viewports = [
+        (false, Rect::new(0.0, 0.0, 420.0, 320.0)),
+        (true, Rect::new(0.0, 0.0, 420.0, 420.0)),
+    ];
+
+    for theme in &themes {
+        for &(compact, viewport) in &viewports {
+            let mut idle = TextBox::new()
+                .with_label("idle")
+                .with_placeholder("Enter value");
+            let mut focused = TextBox::new().with_label("focused").with_value("Ada");
+            let mut error = TextBox::new()
+                .with_label("error")
+                .with_value("bad")
+                .with_error(true);
+            let mut disabled = TextBox::new()
+                .with_label("disabled")
+                .with_value("Acme")
+                .with_disabled(true);
+
+            let focused_id = focused.id();
+            let ctx = UiContext {
+                theme,
+                focused: Some(focused_id),
+                scale_factor: 2.0,
+                compact,
+                focus_visible: true,
+            };
+
+            let pad = Insets::all(theme.spacing.s6);
+            let inner = viewport.inset(pad);
+            let gap = theme.spacing.s3;
+            let constraints = Constraints::loose(Size::new(inner.width, inner.height));
+
+            let mut y = inner.y;
+            let mut children = Vec::new();
+            for widget in [&mut idle, &mut focused, &mut error, &mut disabled] {
+                let measured = widget.measure(constraints, &ctx);
+                let expected_min_h = if compact {
+                    theme.control_heights.touch
+                } else {
+                    theme.control_heights.md
+                };
+                assert!(
+                    measured.height >= expected_min_h,
+                    "measured height {} below expected {} (compact={compact})",
+                    measured.height,
+                    expected_min_h
+                );
+                let rect = Rect::new(inner.x, y, inner.width, measured.height);
+                children.push(widget.layout(rect, &ctx));
+                y += measured.height + gap;
+            }
+
+            let root = LayoutNode::new(
+                WidgetId::from_raw(999),
+                "Form",
+                WidgetRole::Container,
+                viewport,
+            )
+            .with_padding(pad)
+            .with_children(children);
+
+            let findings = audit_tree(&root, viewport, compact);
+            assert!(
+                findings.is_empty(),
+                "expected zero probe findings for theme={} compact={compact}, got:\n{findings:#?}",
+                theme.name
+            );
+        }
+    }
+}
+
+fn field(value: &str) -> HeadlessHost<TextBox> {
+    let mut h = HeadlessHost::new(
+        TextBox::new()
+            .with_value(value)
+            .with_clipboard(rusty_gui::clipboard::MemoryClipboard::new()),
+        Theme::default_dark(),
+        320,
+        88,
+        2.0,
+        false,
+    );
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h
+}
+
+fn modified(key: Key, modifiers: Modifiers) -> Event {
+    Event::KeyDown { key, modifiers }
+}
+
+#[test]
+fn drag_shift_click_and_multiclick_preserve_anchor() {
+    let mut h = field("one two");
+    let r = h.widget.text_rect();
+    let at = |i| {
+        Point::new(
+            r.x + font::char_x_offset("one two", i, 13.0, FontWeight::Regular),
+            r.center().y,
+        )
+    };
+    h.dispatch(&pointer_down(at(3)));
+    h.dispatch(&Event::PointerMove(at(0)));
+    assert_eq!(h.widget.selection(), Some((3, 0)));
+    assert_eq!(h.widget.selected_text(), "one");
+    let pixels = h.render();
+    assert_eq!(
+        pixels.pixel((r.center().x * 2.) as u32, (r.center().y * 2.) as u32),
+        h.theme.palette.surface_sunken
+    );
+    h.dispatch(&pointer_up(at(0)));
+    h.dispatch(&Event::PointerMove(at(7)));
+    assert_eq!(h.widget.selected_text(), "one");
+    h.dispatch(&Event::PointerDown {
+        pos: at(7),
+        button: MouseButton::Left,
+        modifiers: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    assert_eq!(h.widget.selected_text(), " two");
+    for (count, selected) in [(2, "two"), (3, "one two"), (4, "one two")] {
+        h.dispatch(&Event::MultiClick {
+            pos: at(5),
+            button: MouseButton::Left,
+            count,
+            modifiers: Modifiers::default(),
+        });
+        assert_eq!(h.widget.selected_text(), selected);
+        h.dispatch(&pointer_up(at(5)));
+    }
+}
+
+#[test]
+fn holding_drag_at_edge_continues_scroll_and_stops_on_release() {
+    let mut h = field(&"word ".repeat(60));
+    h.dispatch(&key_down(Key::Home));
+    let r = h.widget.text_rect();
+    let outside = Point::new(r.right() + 30., r.center().y);
+    h.dispatch(&pointer_down(Point::new(r.x, r.center().y)));
+    assert!(h.dispatch(&Event::PointerMove(outside)).request_tick);
+    let initial = h.widget.scroll_x();
+    assert!(initial > 0. && !h.widget.selected_text().is_empty());
+    let tick = Event::Tick { dt_ms: 16. };
+    h.dispatch(&tick);
+    assert!(h.widget.scroll_x() > initial);
+    assert!(!h.dispatch(&pointer_up(outside)).request_tick);
+    let stopped = h.widget.scroll_x();
+    h.dispatch(&tick);
+    assert_eq!(h.widget.scroll_x(), stopped);
+}
+
+#[test]
+fn shift_navigation_word_edit_and_grapheme_replacement() {
+    let mut h = field("one café");
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    h.dispatch(&modified(Key::ArrowLeft, shift));
+    assert_eq!(h.widget.selected_text(), "é");
+    assert_eq!(h.widget.caret(), 7);
+    h.dispatch(&modified(Key::ArrowRight, shift));
+    assert_eq!(h.widget.selection(), None);
+    h.dispatch(&modified(Key::ArrowLeft, alt));
+    assert_eq!(h.widget.caret(), 4);
+    h.dispatch(&modified(Key::Home, shift));
+    assert_eq!(h.widget.selected_text(), "one ");
+    h.dispatch(&modified(Key::End, shift));
+    assert_eq!(h.widget.selected_text(), "café");
+    h.widget.clear_selection();
+    h.dispatch(&modified(Key::ArrowLeft, Modifiers { shift: true, ..alt }));
+    assert_eq!(h.widget.selected_text(), "café");
+    h.dispatch(&Event::TextInput("what".into()));
+    assert_eq!(h.widget.value(), "one what");
+    h.dispatch(&modified(Key::Backspace, alt));
+    assert_eq!(h.widget.value(), "one ");
+    h.dispatch(&key_down(Key::Home));
+    h.dispatch(&modified(Key::ArrowRight, alt));
+    assert_eq!(h.widget.caret(), 3);
+    for key in [Key::Backspace, Key::Delete] {
+        h.widget.select_all();
+        h.dispatch(&key_down(key));
+        assert_eq!(h.widget.value(), "");
+        h.dispatch(&Event::TextInput("e\u{301}".into()));
+    }
+    h.dispatch(&key_down(Key::Backspace));
+    assert_eq!(h.widget.value(), "");
+}
+
+#[test]
+fn clipboard_shortcuts_and_history_round_trip() {
+    for m in [
+        Modifiers {
+            meta: true,
+            ..Default::default()
+        },
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    ] {
+        let mut h = field("café");
+        let cmd = |c| modified(Key::Character(c), m);
+        h.dispatch(&cmd('a'));
+        h.dispatch(&cmd('c'));
+        h.dispatch(&key_down(Key::End));
+        h.dispatch(&cmd('v'));
+        assert_eq!(h.widget.value(), "cafécafé");
+        h.dispatch(&cmd('a'));
+        h.dispatch(&cmd('x'));
+        assert_eq!(h.widget.value(), "");
+        h.dispatch(&cmd('z'));
+        assert_eq!(h.widget.selected_text(), "cafécafé");
+        h.dispatch(&modified(
+            Key::Character('Z'),
+            Modifiers { shift: true, ..m },
+        ));
+        assert_eq!(h.widget.value(), "");
+        h.dispatch(&cmd('v'));
+        assert_eq!(h.widget.value(), "cafécafé");
+    }
+}
+
+#[test]
+fn selection_pixels_and_geometry_in_both_modes_and_densities() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut h = HeadlessHost::new(
+                TextBox::new().with_value("    "),
+                theme.clone(),
+                320,
+                96,
+                2.,
+                compact,
+            );
+            h.focused = Some(h.widget.id());
+            h.widget.select_all();
+            assert!(h.audit().is_empty());
+            let r = h.widget.text_rect();
+            let pixels = h.render();
+            let at = |x: f32| pixels.pixel((x * 2.) as u32, (r.center().y * 2.) as u32);
+            assert_eq!(at(r.x + 3.), theme.palette.selected);
+            assert_eq!(at(r.x - 3.), theme.palette.surface_sunken);
+            assert_eq!(at(r.center().x), theme.palette.surface_sunken);
+        }
+    }
+}
+
+#[test]
+fn edge_scroll_keeps_moving_across_wide_glyphs() {
+    let mut h = field(&"W".repeat(180));
+    h.dispatch(&key_down(Key::Home));
+    let r = h.widget.text_rect();
+    h.dispatch(&pointer_down(Point::new(r.x, r.center().y)));
+    h.dispatch(&Event::PointerMove(Point::new(
+        r.right() + 2.,
+        r.center().y,
+    )));
+    let initial = h.widget.scroll_x();
+    for _ in 0..30 {
+        h.dispatch(&Event::Tick { dt_ms: 16. });
+    }
+    assert!(h.widget.scroll_x() > initial + 20.);
+}
+
+#[test]
+fn replacing_a_scrolled_value_refreshes_hit_testing_before_next_layout() {
+    let mut h = field(&"old ".repeat(50));
+    assert!(h.widget.scroll_x() > 0.);
+    h.widget.set_value("new");
+    let r = h.widget.text_rect();
+    h.dispatch(&pointer_down(Point::new(r.x, r.center().y)));
+    assert_eq!(h.widget.caret(), 0);
+}
+
+#[test]
+fn failed_clipboard_operations_preserve_selected_text() {
+    use rusty_gui::{ClipboardError, clipboard::Clipboard};
+    struct Unavailable;
+    impl Clipboard for Unavailable {
+        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Err(ClipboardError::Failed("write".into()))
+        }
+        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+            Err(ClipboardError::Failed("read".into()))
+        }
+    }
+    let mut editor = rusty_gui::text::EditorState::single_line("abc");
+    editor.set_composition("語", Some(0..3));
+    assert!(editor.cut(&mut Unavailable).is_err());
+    assert_eq!(editor.selected_text(), "語");
+    assert!(editor.composition.is_some());
+    assert!(!editor.history.can_undo());
+    let mut h = field("keep this");
+    h.widget = h.widget.with_clipboard(Unavailable);
+    h.widget.select_all();
+    for c in ['c', 'x', 'v'] {
+        h.dispatch(&modified(
+            Key::Character(c),
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        ));
+        assert_eq!(h.widget.selected_text(), "keep this");
+    }
+}
+
+#[test]
+fn ime_tracks_candidate_and_restores_selection_on_cancel_and_undo() {
+    use rusty_gui::{ImeEvent, SearchField};
+    let mut h = field("abc");
+    h.widget.set_caret(3);
+    assert!(h.dispatch(&Event::Ime(ImeEvent::Start)).handled);
+    let preedit = Event::Ime(ImeEvent::Preedit {
+        text: "にほん".into(),
+        selection: Some(3..3),
+        replacement: Some(1..2),
+    });
+    assert!(h.dispatch(&preedit).handled);
+    assert_eq!(h.widget.value(), "aにほんc");
+    assert_eq!(h.widget.caret(), 2);
+    let r = h.widget.ime_cursor_rect(&h.context()).unwrap();
+    assert!(h.widget.text_rect().contains(r.center()));
+    assert!(h.dispatch(&key_down(Key::Escape)).handled);
+    assert_eq!(h.widget.value(), "abc");
+    assert_eq!(h.widget.caret(), 3);
+    h.dispatch(&preedit);
+    h.dispatch(&Event::Ime(ImeEvent::Commit {
+        text: "日本".into(),
+        replacement: None,
+    }));
+    h.dispatch(&Event::Ime(ImeEvent::End));
+    assert_eq!(h.widget.value(), "a日本c");
+    h.dispatch(&modified(
+        Key::Character('z'),
+        Modifiers {
+            meta: true,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(h.widget.value(), "abc");
+    assert_eq!(h.widget.caret(), 3);
+    h.dispatch(&preedit);
+    h.dispatch(&Event::FocusLost);
+    assert_eq!(h.widget.value(), "abc");
+    let mut s = HeadlessHost::new(
+        SearchField::new().with_value("abc"),
+        Theme::default_light(),
+        300,
+        96,
+        2.,
+        false,
+    );
+    s.focused = Some(s.widget.id());
+    assert!(s.dispatch(&preedit).handled);
+    assert!(s.widget.ime_cursor_rect(&s.context()).is_some());
+    s.dispatch(&key_down(Key::Escape));
+    assert_eq!(s.widget.value(), "abc");
+    s.dispatch(&preedit);
+    s.dispatch(&Event::Ime(ImeEvent::End));
+    assert_eq!(s.widget.value(), "aにほんc");
+    assert!(s.widget.take_changed());
+}
+
+#[test]
+fn editing_commands_and_cursor_are_scoped_to_enabled_fields() {
+    use rusty_gui::input::CursorIcon;
+    let mut h = field("one two three");
+    let pos = h.widget.text_rect().center();
+    assert_eq!(
+        h.dispatch(&Event::PointerMove(pos)).cursor,
+        Some(CursorIcon::Text)
+    );
+    let meta = Modifiers {
+        meta: true,
+        ..Default::default()
+    };
+    h.widget.set_caret(4);
+    h.dispatch(&modified(Key::Backspace, meta));
+    assert_eq!(h.widget.value(), "two three");
+    h.widget.set_caret(3);
+    h.dispatch(&modified(Key::Delete, meta));
+    assert_eq!(h.widget.value(), "two");
+    for alt in [false, true] {
+        let m = Modifiers {
+            ctrl: !alt,
+            alt,
+            ..Default::default()
+        };
+        h.widget.set_value("one two three");
+        h.widget.set_caret(4);
+        h.dispatch(&modified(Key::Delete, m));
+        assert_eq!(h.widget.value(), "one  three");
+        h.dispatch(&modified(Key::Backspace, m));
+        assert_eq!(h.widget.value(), " three");
+    }
+    for c in "acvxz".chars() {
+        let e = modified(Key::Character(c), meta);
+        h.focused = None;
+        assert!(!h.dispatch(&e).handled);
+        h.focused = Some(h.widget.id());
+        h.widget.set_disabled(true);
+        assert!(!h.dispatch(&e).handled);
+        assert_eq!(
+            h.dispatch(&Event::PointerMove(pos)).cursor,
+            Some(CursorIcon::NotAllowed)
+        );
+        h.widget.set_disabled(false);
+        assert!(h.dispatch(&e).handled);
+    }
+}
+
+#[test]
+fn multiline_drag_requests_ticks_until_focus_loss() {
+    let mut h = HeadlessHost::new(
+        rusty_gui::TextEditor::new().with_value("line\n".repeat(80)),
+        Theme::default_dark(),
+        280,
+        150,
+        2.,
+        false,
+    );
+    h.layout();
+    h.widget.set_caret(0);
+    let r = h.widget.text_rect();
+    h.dispatch(&pointer_down(r.center()));
+    assert!(
+        h.dispatch(&Event::PointerMove(Point::new(r.x, r.bottom() + 15.)))
+            .request_tick
+    );
+    assert!(h.dispatch(&Event::Tick { dt_ms: 16. }).request_tick);
+    assert!(!h.dispatch(&Event::FocusLost).request_tick);
+    assert!(!h.dispatch(&Event::Tick { dt_ms: 16. }).request_tick);
+}
+
+#[test]
+fn focused_caret_blinks_resets_on_input_and_respects_reduced_motion() {
+    fn ctx_of(host: &HeadlessHost<TextBox>) -> UiContext<'_> {
+        UiContext {
+            theme: &host.theme,
+            focused: host.focused,
+            scale_factor: host.scale_factor,
+            compact: host.compact,
+            focus_visible: true,
+        }
+    }
+    let mut h = field("hello");
+    let center = h.layout().bounds.center();
+    let down = h.dispatch(&pointer_down(center));
+    assert!(down.request_tick);
+    assert!(h.widget.is_caret_visible(&ctx_of(&h)));
+    // Holding the mouse button keeps the caret solid; releasing starts the blink cycle.
+    let held = h.dispatch(&Event::Tick { dt_ms: 600. });
+    assert!(held.request_tick);
+    assert!(h.widget.is_caret_visible(&ctx_of(&h)));
+    let up = h.dispatch(&pointer_up(center));
+    assert!(up.request_tick);
+    assert!(h.widget.is_caret_visible(&ctx_of(&h)));
+
+    // Intermediate frame stays visible without unnecessary repaints.
+    let mid = h.dispatch(&Event::Tick { dt_ms: 200. });
+    assert!(mid.request_tick);
+    assert!(!mid.needs_repaint);
+    assert!(h.widget.is_caret_visible(&ctx_of(&h)));
+
+    // Crossing the 530ms half-period hides the caret and triggers a repaint.
+    let off = h.dispatch(&Event::Tick { dt_ms: 340. });
+    assert!(off.request_tick);
+    assert!(off.needs_repaint);
+    assert!(!h.widget.is_caret_visible(&ctx_of(&h)));
+
+    // Typing resets the blink phase immediately to visible, and KeyUp keeps ticking armed.
+    let typed = h.dispatch(&Event::TextInput("!".into()));
+    assert!(typed.request_tick);
+    assert!(h.widget.is_caret_visible(&ctx_of(&h)));
+    let up = h.dispatch(&Event::KeyUp {
+        key: Key::Character('!'),
+        modifiers: Modifiers::default(),
+    });
+    assert!(up.request_tick);
+
+    // Full cycle returns to visible again.
+    h.dispatch(&Event::Tick { dt_ms: 540. });
+    assert!(!h.widget.is_caret_visible(&ctx_of(&h)));
+    let back_on = h.dispatch(&Event::Tick { dt_ms: 540. });
+    assert!(back_on.needs_repaint);
+    assert!(h.widget.is_caret_visible(&ctx_of(&h)));
+
+    // Blur stops blinking immediately.
+    let blur = h.dispatch(&Event::FocusLost);
+    assert!(!blur.request_tick);
+
+    // Reduced motion keeps the caret solid with zero tick polling.
+    let mut reduced = Theme::default_dark();
+    reduced.motion.reduced = true;
+    let mut rh = HeadlessHost::new(
+        TextBox::new().with_value("calm"),
+        reduced,
+        320,
+        48,
+        2.,
+        false,
+    );
+    let rcenter = rh.layout().bounds.center();
+    let rdown = rh.dispatch(&pointer_down(rcenter));
+    assert!(!rdown.request_tick);
+    assert!(rh.widget.is_caret_visible(&ctx_of(&rh)));
+    rh.dispatch(&Event::Tick { dt_ms: 600. });
+    assert!(rh.widget.is_caret_visible(&ctx_of(&rh)));
+}

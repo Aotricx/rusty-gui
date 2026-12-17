@@ -1,0 +1,490 @@
+//! One-shot HTTP/1.1 over plaintext TCP and Unix sockets. Header values
+//! must be UTF-8. No redirects, proxies or content decompression.
+use super::{IpcError, JsonValue, parse_json};
+use std::io::{BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
+
+/// Maximum bytes in the start line and header section, including CRLFs.
+pub const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+/// Maximum decoded message body, including the sum of all chunks.
+pub const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+type Headers = Vec<(String, String)>;
+type Result<T> = std::result::Result<T, IpcError>;
+use IpcError::{Limit, Protocol};
+
+/// Methods supported by the local HTTP transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    /// Retrieve a representation.
+    Get,
+    /// Submit data.
+    Post,
+    /// Replace a resource.
+    Put,
+    /// Partially update a resource.
+    Patch,
+    /// Remove a resource.
+    Delete,
+    /// Retrieve metadata only.
+    Head,
+    /// Query supported operations.
+    Options,
+}
+
+const METHODS: [(HttpMethod, &str); 7] = [
+    (HttpMethod::Get, "GET"),
+    (HttpMethod::Post, "POST"),
+    (HttpMethod::Put, "PUT"),
+    (HttpMethod::Patch, "PATCH"),
+    (HttpMethod::Delete, "DELETE"),
+    (HttpMethod::Head, "HEAD"),
+    (HttpMethod::Options, "OPTIONS"),
+];
+
+/// HTTP request with an origin-form target and ordered headers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    /// Operation.
+    pub method: HttpMethod,
+    /// Path and optional query string.
+    pub path: String,
+    /// Header fields. Set Host explicitly for virtual hosting.
+    pub headers: Vec<(String, String)>,
+    /// Unencoded payload.
+    pub body: Vec<u8>,
+}
+
+/// HTTP response after transfer decoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// Three-digit status code.
+    pub status: u16,
+    /// Status phrase (possibly empty).
+    pub reason: String,
+    /// Wire headers in arrival order.
+    pub headers: Vec<(String, String)>,
+    /// Decoded payload.
+    pub body: Vec<u8>,
+}
+
+pub(super) fn values<'a>(
+    headers: &'a [(String, String)],
+    name: &'a str,
+) -> impl Iterator<Item = &'a str> {
+    headers
+        .iter()
+        .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+pub(super) fn single<'a>(headers: &'a [(String, String)], name: &str) -> Result<Option<&'a str>> {
+    let mut found = None;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case(name) && found.replace(v.as_str()).is_some() {
+            return Err(Protocol("duplicate singleton header"));
+        }
+    }
+    Ok(found)
+}
+
+macro_rules! accessors {
+    () => {
+        /// Finds the first field with this case-insensitive name.
+        pub fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
+        }
+        /// Interprets the payload as UTF-8.
+        pub fn body_str(&self) -> Result<&str> {
+            std::str::from_utf8(&self.body).map_err(|_| Protocol("invalid UTF-8 body"))
+        }
+        /// Parses a JSON payload.
+        pub fn json(&self) -> Result<JsonValue> {
+            parse_json(self.body_str()?)
+        }
+    };
+}
+impl HttpRequest {
+    /// Constructs an empty request. The client supplies Host, Connection and framing.
+    pub fn new(method: HttpMethod, path: impl Into<String>) -> Self {
+        Self {
+            method,
+            path: path.into(),
+            headers: vec![],
+            body: vec![],
+        }
+    }
+    accessors!();
+}
+impl HttpResponse {
+    /// Constructs a response without extra headers.
+    pub fn new(status: u16, reason: impl Into<String>, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            reason: reason.into(),
+            headers: vec![],
+            body: body.into(),
+        }
+    }
+    accessors!();
+}
+
+fn check_value(s: &str) -> Result<()> {
+    if s.bytes().any(|b| b.is_ascii_control() && b != b'\t') {
+        return Err(Protocol("invalid HTTP field value"));
+    }
+    Ok(())
+}
+
+fn check_header(k: &str, v: &str) -> Result<()> {
+    if k.is_empty()
+        || !k
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_\x60|~".contains(&b))
+    {
+        return Err(Protocol("invalid HTTP field name"));
+    }
+    check_value(v)
+}
+
+pub(super) fn check_target(path: &str) -> Result<()> {
+    if !(path.starts_with('/') || path == "*")
+        || path.contains('#')
+        || !path.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(Protocol("invalid HTTP request target"));
+    }
+    Ok(())
+}
+
+pub(super) fn check_host(host: &str) -> Result<()> {
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"/?#@,".contains(&b))
+    {
+        return Err(Protocol("invalid Host"));
+    }
+    Ok(())
+}
+
+// Never read past a line: the server may switch protocols or read a pipelined
+// request. Callers retaining a BufReader across messages can amortize syscalls.
+fn line(reader: &mut impl Read, budget: &mut usize) -> Result<String> {
+    let mut bytes = vec![];
+    loop {
+        *budget = budget.checked_sub(1).ok_or(Limit("HTTP metadata"))?;
+        let mut b = [0];
+        reader.read_exact(&mut b)?;
+        if b[0] == b'\n' {
+            if bytes.pop() != Some(b'\r') {
+                return Err(Protocol("expected CRLF"));
+            }
+            return String::from_utf8(bytes).map_err(|_| Protocol("non-UTF-8 HTTP header"));
+        }
+        bytes.push(b[0]);
+    }
+}
+
+fn headers(reader: &mut impl Read, budget: &mut usize) -> Result<Headers> {
+    let mut result = vec![];
+    loop {
+        let field = line(reader, budget)?;
+        if field.is_empty() {
+            return Ok(result);
+        }
+        let (k, v) = field
+            .split_once(':')
+            .ok_or(Protocol("malformed HTTP field"))?;
+        check_header(k, v)?;
+        result.push((k.to_owned(), v.trim_matches([' ', '\t']).to_owned()));
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Framing {
+    Fixed(usize),
+    Chunked,
+    Unspecified,
+}
+
+fn framing(fields: &Headers) -> Result<Framing> {
+    match (
+        single(fields, "Content-Length")?,
+        single(fields, "Transfer-Encoding")?,
+    ) {
+        (None, None) => Ok(Framing::Unspecified),
+        (Some(n), None) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => Ok(
+            Framing::Fixed(n.parse().map_err(|_| Limit("Content-Length"))?),
+        ),
+        (None, Some(te)) if te.eq_ignore_ascii_case("chunked") => Ok(Framing::Chunked),
+        _ => Err(Protocol("unsupported or ambiguous HTTP framing")),
+    }
+}
+
+fn chunks(reader: &mut impl Read) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut metadata = MAX_HTTP_BODY_BYTES;
+    loop {
+        let mut budget = MAX_HTTP_HEADER_BYTES;
+        let size = line(reader, &mut budget)?;
+        metadata = metadata
+            .checked_sub(size.len() + 4)
+            .ok_or(Limit("chunk metadata"))?;
+        check_value(&size)?;
+        let hex = size
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches([' ', '\t']);
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Protocol("invalid chunk size"));
+        }
+        let n = usize::from_str_radix(hex, 16).map_err(|_| Limit("chunk size"))?;
+        if n == 0 {
+            let trailers = headers(reader, &mut budget)?;
+            if !matches!(framing(&trailers)?, Framing::Unspecified) {
+                return Err(Protocol("framing field in trailers"));
+            }
+            return Ok(out);
+        }
+        let start = out.len();
+        if n > MAX_HTTP_BODY_BYTES - start {
+            return Err(Limit("HTTP body"));
+        }
+        out.resize(start + n, 0);
+        reader.read_exact(&mut out[start..])?;
+        let mut end = [0; 2];
+        reader.read_exact(&mut end)?;
+        if &end != b"\r\n" {
+            return Err(Protocol("invalid chunk terminator"));
+        }
+    }
+}
+
+fn body(reader: &mut impl Read, mode: Framing, response: bool) -> Result<Vec<u8>> {
+    match mode {
+        Framing::Fixed(n) if n > MAX_HTTP_BODY_BYTES => Err(Limit("HTTP body")),
+        Framing::Fixed(n) => {
+            let mut data = vec![0; n];
+            reader.read_exact(&mut data)?;
+            Ok(data)
+        }
+        Framing::Chunked => chunks(reader),
+        Framing::Unspecified if response => {
+            let mut data = vec![];
+            reader
+                .take(MAX_HTTP_BODY_BYTES as u64 + 1)
+                .read_to_end(&mut data)?;
+            if data.len() > MAX_HTTP_BODY_BYTES {
+                return Err(Limit("HTTP body"));
+            }
+            Ok(data)
+        }
+        Framing::Unspecified => Ok(vec![]),
+    }
+}
+
+pub(super) fn request_head(reader: &mut impl Read) -> Result<HttpRequest> {
+    let mut budget = MAX_HTTP_HEADER_BYTES;
+    let start = line(reader, &mut budget)?;
+    let (verb, target) = start
+        .split_once(' ')
+        .ok_or(Protocol("invalid request line"))?;
+    let path = target
+        .strip_suffix(" HTTP/1.1")
+        .ok_or(Protocol("expected HTTP/1.1"))?;
+    check_target(path)?;
+    let method = METHODS
+        .iter()
+        .find(|(_, s)| *s == verb)
+        .ok_or(Protocol("unknown HTTP method"))?
+        .0;
+    let mut req = HttpRequest::new(method, path);
+    req.headers = headers(reader, &mut budget)?;
+    check_host(single(&req.headers, "Host")?.ok_or(Protocol("missing Host"))?)?;
+    Ok(req)
+}
+
+/// Reads exactly one HTTP/1.1 request, leaving subsequent bytes untouched.
+/// The caller owns socket timeouts and connection lifetime.
+pub fn read_http_request(reader: &mut impl Read) -> Result<HttpRequest> {
+    let mut req = request_head(reader)?;
+    req.body = body(reader, framing(&req.headers)?, false)?;
+    Ok(req)
+}
+
+pub(super) fn response_head(reader: &mut impl Read) -> Result<HttpResponse> {
+    let mut budget = MAX_HTTP_HEADER_BYTES;
+    loop {
+        let start = line(reader, &mut budget)?;
+        let (code, reason) = start
+            .strip_prefix("HTTP/1.1 ")
+            .and_then(|s| s.split_once(' '))
+            .ok_or(Protocol("invalid HTTP/1.1 status line"))?;
+        let status = code
+            .parse::<u16>()
+            .map_err(|_| Protocol("invalid HTTP status"))?;
+        if code.len() != 3 || !(100..600).contains(&status) {
+            return Err(Protocol("invalid HTTP status"));
+        }
+        check_value(reason)?;
+        let fields = headers(reader, &mut budget)?;
+        if status >= 200 || status == 101 {
+            return Ok(HttpResponse {
+                status,
+                reason: reason.into(),
+                headers: fields,
+                body: vec![],
+            });
+        }
+        if !matches!(framing(&fields)?, Framing::Unspecified) {
+            return Err(Protocol("framed informational response"));
+        }
+    }
+}
+
+fn no_body(status: u16) -> bool {
+    status < 200 || matches!(status, 204 | 304)
+}
+
+fn write_message(
+    writer: &mut impl Write,
+    mut head: String,
+    fields: &Headers,
+    data: &[u8],
+    omit: bool,
+) -> Result<()> {
+    use std::fmt::Write as _;
+    if data.len() > MAX_HTTP_BODY_BYTES {
+        return Err(Limit("HTTP body"));
+    }
+    let mode = framing(fields)?;
+    match mode {
+        Framing::Fixed(n) if n != data.len() => return Err(Protocol("Content-Length mismatch")),
+        Framing::Unspecified if !omit => {
+            let _ = write!(head, "Content-Length: {}\r\n", data.len());
+        }
+        _ => {}
+    }
+    if omit && (!data.is_empty() || !matches!(mode, Framing::Unspecified)) {
+        return Err(Protocol("unexpected HTTP body or framing"));
+    }
+    for (k, v) in fields {
+        check_header(k, v)?;
+        if head.len() + k.len() + v.len() + 4 > MAX_HTTP_HEADER_BYTES {
+            return Err(Limit("HTTP headers"));
+        }
+        let _ = write!(head, "{k}: {v}\r\n");
+    }
+    if single(fields, "Connection")?.is_none() {
+        head.push_str("Connection: close\r\n");
+    }
+    head.push_str("\r\n");
+    if head.len() > MAX_HTTP_HEADER_BYTES {
+        return Err(Limit("HTTP headers"));
+    }
+    writer.write_all(head.as_bytes())?;
+    if matches!(mode, Framing::Chunked) {
+        if !data.is_empty() {
+            write!(writer, "{:x}\r\n", data.len())?;
+            writer.write_all(data)?;
+            writer.write_all(b"\r\n")?;
+        }
+        writer.write_all(b"0\r\n\r\n")?;
+    } else {
+        writer.write_all(data)?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+/// Writes and flushes one response. Defaults to Content-Length and Connection:
+/// close. An explicit chunked transfer encoding frames the body as one chunk.
+pub fn write_http_response(writer: &mut impl Write, res: &HttpResponse) -> Result<()> {
+    if !(100..600).contains(&res.status) {
+        return Err(Protocol("invalid HTTP status"));
+    }
+    check_value(&res.reason)?;
+    write_message(
+        writer,
+        format!("HTTP/1.1 {} {}\r\n", res.status, res.reason),
+        &res.headers,
+        &res.body,
+        no_body(res.status),
+    )
+}
+
+fn exchange(
+    mut stream: impl Read + Write,
+    req: &HttpRequest,
+    default_host: &str,
+) -> Result<HttpResponse> {
+    check_target(&req.path)?;
+    let verb = METHODS
+        .iter()
+        .find(|(m, _)| *m == req.method)
+        .ok_or(Protocol("unknown method"))?
+        .1;
+    let mut head = format!("{verb} {} HTTP/1.1\r\n", req.path);
+    if let Some(host) = single(&req.headers, "Host")? {
+        check_host(host)?;
+    } else {
+        head.push_str(&format!("Host: {default_host}\r\n"));
+    }
+    write_message(&mut stream, head, &req.headers, &req.body, false)?;
+    let mut reader = BufReader::new(stream);
+    let mut res = response_head(&mut reader)?;
+    let mode = framing(&res.headers)?;
+    if req.method != HttpMethod::Head && !no_body(res.status) {
+        res.body = body(&mut reader, mode, true)?;
+    }
+    Ok(res)
+}
+
+pub(super) fn dial(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStream> {
+    let mut last = None;
+    for address in addr.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(s) => {
+                s.set_read_timeout(Some(timeout))?;
+                s.set_write_timeout(Some(timeout))?;
+                return Ok(s);
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last
+        .map(IpcError::Io)
+        .unwrap_or(Protocol("no socket addresses")))
+}
+
+/// Performs a single request with per-address connect and per-I/O timeouts.
+/// DNS resolution uses the system resolver. Host defaults to the peer address.
+pub fn http_request_tcp(
+    addr: impl ToSocketAddrs,
+    req: &HttpRequest,
+    timeout: Duration,
+) -> Result<HttpResponse> {
+    let stream = dial(addr, timeout)?;
+    let host = stream.peer_addr()?.to_string();
+    exchange(stream, req, &host)
+}
+
+/// Performs one request over a Unix socket. Timeout applies to reads and
+/// writes after the blocking connect. Host defaults to localhost.
+#[cfg(unix)]
+pub fn http_request_unix(
+    path: impl AsRef<std::path::Path>,
+    req: &HttpRequest,
+    timeout: Duration,
+) -> Result<HttpResponse> {
+    let stream = std::os::unix::net::UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    exchange(stream, req, "localhost")
+}

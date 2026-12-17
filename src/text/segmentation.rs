@@ -1,0 +1,549 @@
+//! UTF-8-safe grapheme cluster, word, and line boundary segmentation helpers.
+//!
+//! All offsets returned by this module are guaranteed valid UTF-8 character and
+//! grapheme cluster boundaries in `0..=text.len()`.
+
+use std::ops::Range;
+
+/// Clamps `byte_offset` to `0..=text.len()` and walks back to a valid UTF-8
+/// character boundary.
+#[must_use]
+pub fn clamp_to_char_boundary(text: &str, byte_offset: usize) -> usize {
+    let mut pos = byte_offset.min(text.len());
+    while pos > 0 && !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    pos
+}
+
+/// Snaps `byte_offset` to the start of the grapheme cluster containing it
+/// (or `text.len()` if `byte_offset >= text.len()`).
+#[must_use]
+pub fn clamp_to_grapheme_boundary(text: &str, byte_offset: usize) -> usize {
+    if byte_offset >= text.len() {
+        return text.len();
+    }
+    let pos = clamp_to_char_boundary(text, byte_offset);
+    if pos == 0 {
+        return 0;
+    }
+    let mut cursor = find_safe_grapheme_anchor(text, pos);
+    while cursor < text.len() {
+        let end = grapheme_cluster_end(text, cursor);
+        if end > pos {
+            return cursor;
+        }
+        cursor = end;
+    }
+    text.len()
+}
+
+/// Returns `true` if `byte_offset` lies on a valid grapheme cluster boundary in `text`.
+#[must_use]
+pub fn is_grapheme_boundary(text: &str, byte_offset: usize) -> bool {
+    if byte_offset == 0 || byte_offset == text.len() {
+        return true;
+    }
+    if byte_offset > text.len() || !text.is_char_boundary(byte_offset) {
+        return false;
+    }
+    clamp_to_grapheme_boundary(text, byte_offset) == byte_offset
+}
+
+/// Returns the byte offset of the previous grapheme cluster boundary strictly before
+/// `byte_offset`, or `0` if already at the start of `text`.
+#[must_use]
+pub fn prev_grapheme(text: &str, byte_offset: usize) -> usize {
+    let target = clamp_to_char_boundary(text, byte_offset);
+    if target == 0 {
+        return 0;
+    }
+    // Step back at least one scalar value so `start_probe < text.len()`.
+    let prev_char_start = prev_char_boundary(text, target);
+    let mut cursor = find_safe_grapheme_anchor(text, prev_char_start);
+    let mut last_start = cursor;
+    while cursor < target {
+        last_start = cursor;
+        let end = grapheme_cluster_end(text, cursor);
+        if end >= target {
+            return last_start;
+        }
+        cursor = end;
+    }
+    last_start
+}
+
+/// Returns the byte offset of the next grapheme cluster boundary strictly after
+/// `byte_offset`, or `text.len()` if already at the end of `text`.
+#[must_use]
+pub fn next_grapheme(text: &str, byte_offset: usize) -> usize {
+    if byte_offset >= text.len() {
+        return text.len();
+    }
+    let start = clamp_to_grapheme_boundary(text, byte_offset);
+    grapheme_cluster_end(text, start)
+}
+
+/// Returns the byte offset of the start of the previous word before `byte_offset`.
+///
+/// Skips any immediately preceding whitespace (including newlines), then skips the
+/// contiguous run of word or punctuation graphemes before it.
+#[must_use]
+pub fn prev_word(text: &str, byte_offset: usize) -> usize {
+    let mut pos = clamp_to_grapheme_boundary(text, byte_offset);
+    if pos == 0 {
+        return 0;
+    }
+
+    // Skip trailing whitespace/newlines before the caret.
+    while pos > 0 {
+        let prev = prev_grapheme(text, pos);
+        let class = classify_grapheme(&text[prev..pos]);
+        if matches!(class, WordClass::Whitespace | WordClass::Newline) {
+            pos = prev;
+        } else {
+            break;
+        }
+    }
+    if pos == 0 {
+        return 0;
+    }
+
+    // Skip the contiguous word or punctuation class run.
+    let first_prev = prev_grapheme(text, pos);
+    let target_class = classify_grapheme(&text[first_prev..pos]);
+    pos = first_prev;
+
+    while pos > 0 {
+        let prev = prev_grapheme(text, pos);
+        if classify_grapheme(&text[prev..pos]) == target_class {
+            pos = prev;
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
+/// Returns the byte offset of the end of the next word after `byte_offset`.
+///
+/// Skips any immediately following whitespace (including newlines), then skips the
+/// contiguous run of word or punctuation graphemes after it.
+#[must_use]
+pub fn next_word(text: &str, byte_offset: usize) -> usize {
+    let mut pos = clamp_to_grapheme_boundary(text, byte_offset);
+    if pos >= text.len() {
+        return text.len();
+    }
+
+    // Skip leading whitespace/newlines after the caret.
+    while pos < text.len() {
+        let next = next_grapheme(text, pos);
+        let class = classify_grapheme(&text[pos..next]);
+        if matches!(class, WordClass::Whitespace | WordClass::Newline) {
+            pos = next;
+        } else {
+            break;
+        }
+    }
+    if pos >= text.len() {
+        return text.len();
+    }
+
+    // Skip the contiguous word or punctuation class run.
+    let first_next = next_grapheme(text, pos);
+    let target_class = classify_grapheme(&text[pos..first_next]);
+    pos = first_next;
+
+    while pos < text.len() {
+        let next = next_grapheme(text, pos);
+        if classify_grapheme(&text[pos..next]) == target_class {
+            pos = next;
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
+/// Returns the byte range of the word (or punctuation/whitespace run) containing `byte_offset`.
+///
+/// Suitable for double-click word selection. When `byte_offset` is at the end of `text`,
+/// selects the final word/token before the end.
+#[must_use]
+pub fn word_range_at(text: &str, byte_offset: usize) -> Range<usize> {
+    if text.is_empty() {
+        return 0..0;
+    }
+    let mut pos = clamp_to_grapheme_boundary(text, byte_offset);
+    if pos == text.len() {
+        pos = prev_grapheme(text, pos);
+    }
+
+    let mut end = next_grapheme(text, pos);
+    let target_class = classify_grapheme(&text[pos..end]);
+    if target_class == WordClass::Newline {
+        return pos..end;
+    }
+
+    let mut start = pos;
+    while start > 0 {
+        let prev = prev_grapheme(text, start);
+        if classify_grapheme(&text[prev..start]) == target_class {
+            start = prev;
+        } else {
+            break;
+        }
+    }
+    while end < text.len() {
+        let next = next_grapheme(text, end);
+        if classify_grapheme(&text[end..next]) == target_class {
+            end = next;
+        } else {
+            break;
+        }
+    }
+    start..end
+}
+
+/// Returns the byte range of the logical line containing `byte_offset`, excluding any
+/// trailing `\n` or `\r\n` line terminator.
+#[must_use]
+pub fn line_range_at(text: &str, byte_offset: usize) -> Range<usize> {
+    if text.is_empty() {
+        return 0..0;
+    }
+    let pos = clamp_to_grapheme_boundary(text, byte_offset);
+    let bytes = text.as_bytes();
+
+    // Scan backwards from `pos` for the preceding `\n`.
+    let mut start = pos;
+    while start > 0 {
+        if bytes[start - 1] == b'\n' {
+            break;
+        }
+        start -= 1;
+    }
+
+    // Scan forwards from `pos` for `\n` or `\r\n`.
+    let mut end = pos;
+    while end < bytes.len() {
+        if bytes[end] == b'\n' {
+            break;
+        }
+        if bytes[end] == b'\r' {
+            if end + 1 < bytes.len() && bytes[end + 1] == b'\n' {
+                break;
+            }
+            break;
+        }
+        end += 1;
+    }
+
+    // If `pos` was right after `\r`? Not possible because clamp_to_grapheme_boundary snaps
+    // inside `\r\n` to `\r`. Still guard `start <= end`.
+    if end < start {
+        end = start;
+    }
+    start..end
+}
+
+/// Counts the number of extended grapheme clusters in `text`.
+#[must_use]
+pub(crate) fn grapheme_count(text: &str) -> usize {
+    let mut count = 0;
+    let mut cursor = 0;
+    while cursor < text.len() {
+        cursor = grapheme_cluster_end(text, cursor);
+        count += 1;
+    }
+    count
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WordClass {
+    Word,
+    Whitespace,
+    Newline,
+    Punctuation,
+}
+
+fn classify_grapheme(grapheme: &str) -> WordClass {
+    let Some(first) = grapheme.chars().next() else {
+        return WordClass::Whitespace;
+    };
+    if first == '\n' || first == '\r' {
+        return WordClass::Newline;
+    }
+    if first.is_whitespace() {
+        return WordClass::Whitespace;
+    }
+    if first.is_alphanumeric() || first == '_' {
+        return WordClass::Word;
+    }
+    WordClass::Punctuation
+}
+
+fn prev_char_boundary(text: &str, pos: usize) -> usize {
+    let mut p = pos.saturating_sub(1);
+    while p > 0 && !text.is_char_boundary(p) {
+        p -= 1;
+    }
+    p
+}
+
+/// Finds a guaranteed grapheme cluster boundary `<= pos` (`pos` must be a char boundary
+/// with `pos < text.len()`).
+fn find_safe_grapheme_anchor(text: &str, pos: usize) -> usize {
+    let mut p = pos;
+    while p > 0 {
+        let Some(curr) = text[p..].chars().next() else {
+            break;
+        };
+        let prev_pos = prev_char_boundary(text, p);
+        let Some(prev) = text[prev_pos..p].chars().next() else {
+            break;
+        };
+        if is_guaranteed_break(prev, curr) {
+            return p;
+        }
+        p = prev_pos;
+    }
+    0
+}
+
+/// Returns `true` when UAX #29 rules guarantee a grapheme boundary between `prev` and `curr`
+/// regardless of wider context.
+fn is_guaranteed_break(prev: char, curr: char) -> bool {
+    if prev == '\n' {
+        return true;
+    }
+    if prev == '\r' {
+        return curr != '\n';
+    }
+    if curr == '\n' || curr == '\r' {
+        return true;
+    }
+    if is_extend(curr)
+        || curr == '\u{200D}'
+        || is_regional_indicator(curr)
+        || is_hangul_v(curr)
+        || is_hangul_t(curr)
+    {
+        return false;
+    }
+    if prev == '\u{200D}'
+        || is_regional_indicator(prev)
+        || is_hangul_l(prev)
+        || is_hangul_v(prev)
+        || is_hangul_lv(prev)
+    {
+        return false;
+    }
+    true
+}
+
+/// Advances from a known grapheme cluster start `start` to the byte offset immediately
+/// following that grapheme cluster.
+pub(crate) fn grapheme_cluster_end(text: &str, start: usize) -> usize {
+    let mut iter = text[start..].char_indices();
+    let Some((_, first)) = iter.next() else {
+        return text.len();
+    };
+    let mut end = start + first.len_utf8();
+
+    // GB3 / GB4: CRLF stays together; bare CR or LF breaks immediately.
+    if first == '\r' {
+        if let Some((_, '\n')) = iter.next() {
+            end += 1;
+        }
+        return end;
+    }
+    if first == '\n' {
+        return end;
+    }
+
+    // GB12 / GB13: pair up Regional Indicator flags.
+    if is_regional_indicator(first) {
+        if let Some((_, next)) = text[end..].char_indices().next() {
+            if is_regional_indicator(next) {
+                end += next.len_utf8();
+            }
+        }
+        return consume_trailing_extend_and_zwj(text, end);
+    }
+
+    // GB6 / GB7 / GB8: Hangul Jamo composition.
+    if is_hangul_l(first) || is_hangul_v(first) || is_hangul_lv(first) || is_hangul_lvt(first) {
+        end = consume_hangul_syllable(text, first, end);
+        return consume_trailing_extend_and_zwj(text, end);
+    }
+
+    consume_trailing_extend_and_zwj(text, end)
+}
+
+fn consume_hangul_syllable(text: &str, first: char, mut end: usize) -> usize {
+    #[derive(Clone, Copy)]
+    enum Stage {
+        L,
+        VOrLv,
+        TOrLvt,
+    }
+
+    let mut stage = if is_hangul_l(first) {
+        Stage::L
+    } else if is_hangul_v(first) || is_hangul_lv(first) {
+        Stage::VOrLv
+    } else {
+        Stage::TOrLvt
+    };
+
+    while let Some(next) = text[end..].chars().next() {
+        let next_stage = match stage {
+            Stage::L => {
+                if is_hangul_l(next) {
+                    Some(Stage::L)
+                } else if is_hangul_v(next) || is_hangul_lv(next) {
+                    Some(Stage::VOrLv)
+                } else if is_hangul_lvt(next) {
+                    Some(Stage::TOrLvt)
+                } else {
+                    None
+                }
+            }
+            Stage::VOrLv => {
+                if is_hangul_v(next) {
+                    Some(Stage::VOrLv)
+                } else if is_hangul_t(next) {
+                    Some(Stage::TOrLvt)
+                } else {
+                    None
+                }
+            }
+            Stage::TOrLvt => {
+                if is_hangul_t(next) {
+                    Some(Stage::TOrLvt)
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(s) = next_stage {
+            end += next.len_utf8();
+            stage = s;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+fn consume_trailing_extend_and_zwj(text: &str, mut end: usize) -> usize {
+    while let Some(next) = text[end..].chars().next() {
+        if next == '\r' || next == '\n' {
+            break;
+        }
+        if is_extend(next) {
+            end += next.len_utf8();
+            continue;
+        }
+        if next == '\u{200D}' {
+            // Consume ZWJ and the joined character following it (if not a line break).
+            end += next.len_utf8();
+            if let Some(joined) = text[end..].chars().next() {
+                if joined != '\r' && joined != '\n' {
+                    end += joined.len_utf8();
+                    continue;
+                }
+            }
+            break;
+        }
+        break;
+    }
+    end
+}
+
+fn is_regional_indicator(c: char) -> bool {
+    matches!(c as u32, 0x1F1E6..=0x1F1FF)
+}
+
+fn is_hangul_l(c: char) -> bool {
+    matches!(c as u32, 0x1100..=0x115F | 0xA960..=0xA97C)
+}
+
+fn is_hangul_v(c: char) -> bool {
+    matches!(c as u32, 0x1160..=0x11A7 | 0xD7B0..=0xD7C6)
+}
+
+fn is_hangul_t(c: char) -> bool {
+    matches!(c as u32, 0x11A8..=0x11FF | 0xD7CB..=0xD7FB)
+}
+
+fn is_hangul_lv(c: char) -> bool {
+    let cp = c as u32;
+    (0xAC00..=0xD7A3).contains(&cp) && (cp - 0xAC00) % 28 == 0
+}
+
+fn is_hangul_lvt(c: char) -> bool {
+    let cp = c as u32;
+    (0xAC00..=0xD7A3).contains(&cp) && (cp - 0xAC00) % 28 != 0
+}
+
+fn is_extend(c: char) -> bool {
+    matches!(
+        c as u32,
+        // Combining Diacritical Marks & script nonspacing marks
+        0x0300..=0x036F
+            | 0x0483..=0x0489
+            | 0x0591..=0x05BD
+            | 0x05BF
+            | 0x05C1..=0x05C2
+            | 0x05C4..=0x05C5
+            | 0x05C7
+            | 0x0610..=0x061A
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x06D6..=0x06DC
+            | 0x06DF..=0x06E4
+            | 0x06E7..=0x06E8
+            | 0x06EA..=0x06ED
+            | 0x0711
+            | 0x0730..=0x074A
+            | 0x0900..=0x0903
+            | 0x093A..=0x094F
+            | 0x0951..=0x0957
+            | 0x0962..=0x0963
+            | 0x0981..=0x0983
+            | 0x09BC
+            | 0x09BE..=0x09C4
+            | 0x09C7..=0x09C8
+            | 0x09CB..=0x09CD
+            | 0x09D7
+            | 0x09E2..=0x09E3
+            | 0x0E31
+            | 0x0E34..=0x0E3A
+            | 0x0E47..=0x0E4E
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            // Zero-Width Non-Joiner
+            | 0x200C
+            // Combining Diacritical Marks for Symbols (includes U+20E3 keycap)
+            | 0x20D0..=0x20FF
+            // CJK / Kana combining marks
+            | 0x302A..=0x302F
+            | 0x3099..=0x309A
+            // Variation Selectors
+            | 0xFE00..=0xFE0F
+            // Combining Half Marks
+            | 0xFE20..=0xFE2F
+            // Halfwidth Katakana voiced sound marks
+            | 0xFF9E..=0xFF9F
+            // Emoji skin-tone modifiers (Fitzpatrick)
+            | 0x1F3FB..=0x1F3FF
+            // Emoji tag characters (subdivision flags)
+            | 0xE0020..=0xE007F
+            // Variation Selectors Supplement
+            | 0xE0100..=0xE01EF
+    )
+}

@@ -1,0 +1,200 @@
+//! Zero-dependency macOS clipboard backend using AppKit `NSPasteboard` Objective-C FFI.
+
+#![cfg(target_os = "macos")]
+
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::ptr;
+
+use crate::clipboard::Clipboard;
+use crate::error::ClipboardError;
+
+type Id = *mut c_void;
+type Sel = *mut c_void;
+type Class = *mut c_void;
+type ObjcBool = i8;
+
+const NS_UTF8_STRING_ENCODING: usize = 4;
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const c_char) -> Class;
+    fn sel_registerName(name: *const c_char) -> Sel;
+    fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSPasteboardTypeString: Id;
+}
+
+struct AutoreleasePool(*mut c_void);
+
+impl AutoreleasePool {
+    fn new() -> Self {
+        Self(unsafe { objc_autoreleasePoolPush() })
+    }
+}
+
+impl Drop for AutoreleasePool {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { objc_autoreleasePoolPop(self.0) };
+        }
+    }
+}
+
+fn sel(name: &str) -> Sel {
+    let Ok(cstr) = CString::new(name) else {
+        return ptr::null_mut();
+    };
+    unsafe { sel_registerName(cstr.as_ptr()) }
+}
+
+fn cls(name: &str) -> Class {
+    let Ok(cstr) = CString::new(name) else {
+        return ptr::null_mut();
+    };
+    unsafe { objc_getClass(cstr.as_ptr()) }
+}
+
+unsafe fn msg_id(obj: Id, s: Sel) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s) }
+}
+
+unsafe fn msg_id_id(obj: Id, s: Sel, a: Id) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s, a) }
+}
+
+unsafe fn msg_void(obj: Id, s: Sel) {
+    let f: unsafe extern "C" fn(Id, Sel) =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s) }
+}
+
+unsafe fn msg_isize(obj: Id, s: Sel) -> isize {
+    let f: unsafe extern "C" fn(Id, Sel) -> isize =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s) }
+}
+
+unsafe fn msg_cstr(obj: Id, s: Sel) -> *const c_char {
+    let f: unsafe extern "C" fn(Id, Sel) -> *const c_char =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s) }
+}
+
+unsafe fn msg_bool_id_id(obj: Id, s: Sel, a: Id, b: Id) -> ObjcBool {
+    let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> ObjcBool =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s, a, b) }
+}
+
+unsafe fn alloc_nsstring_from_str(text: &str) -> Id {
+    let ns_string_cls = cls("NSString");
+    if ns_string_cls.is_null() {
+        return ptr::null_mut();
+    }
+    let allocated = unsafe { msg_id(ns_string_cls, sel("alloc")) };
+    if allocated.is_null() {
+        return ptr::null_mut();
+    }
+    let init_fn: unsafe extern "C" fn(Id, Sel, *const c_void, usize, usize) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe {
+        init_fn(
+            allocated,
+            sel("initWithBytes:length:encoding:"),
+            text.as_ptr().cast::<c_void>(),
+            text.len(),
+            NS_UTF8_STRING_ENCODING,
+        )
+    }
+}
+
+unsafe fn general_pasteboard() -> Result<Id, ClipboardError> {
+    let pb_cls = cls("NSPasteboard");
+    if pb_cls.is_null() {
+        return Err(ClipboardError::Unavailable(
+            "AppKit NSPasteboard class not available".to_string(),
+        ));
+    }
+    let pb = unsafe { msg_id(pb_cls, sel("generalPasteboard")) };
+    if pb.is_null() {
+        return Err(ClipboardError::Unavailable(
+            "NSPasteboard.generalPasteboard returned null".to_string(),
+        ));
+    }
+    Ok(pb)
+}
+
+unsafe fn pasteboard_type_string() -> Result<Id, ClipboardError> {
+    let ptype = unsafe { NSPasteboardTypeString };
+    if !ptype.is_null() {
+        return Ok(ptype);
+    }
+    Err(ClipboardError::Unavailable(
+        "NSPasteboardTypeString symbol was null".to_string(),
+    ))
+}
+
+/// Native macOS clipboard backend powered by `NSPasteboard.generalPasteboard`.
+#[derive(Debug, Default)]
+pub struct MacOsClipboard;
+
+impl MacOsClipboard {
+    /// Creates a new macOS pasteboard handle.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Clipboard for MacOsClipboard {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        let ptype = unsafe { pasteboard_type_string() }?;
+        let ns_str = unsafe { msg_id_id(pb, sel("stringForType:"), ptype) };
+        if ns_str.is_null() {
+            return Ok(None);
+        }
+        let c_ptr = unsafe { msg_cstr(ns_str, sel("UTF8String")) };
+        if c_ptr.is_null() {
+            return Ok(None);
+        }
+        let text = unsafe { CStr::from_ptr(c_ptr) }
+            .to_string_lossy()
+            .into_owned();
+        Ok(Some(text))
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        let ptype = unsafe { pasteboard_type_string() }?;
+        let _ = unsafe { msg_isize(pb, sel("clearContents")) };
+        let ns_str = unsafe { alloc_nsstring_from_str(text) };
+        if ns_str.is_null() {
+            return Err(ClipboardError::Failed(
+                "failed to allocate NSString for clipboard write".to_string(),
+            ));
+        }
+        let ok = unsafe { msg_bool_id_id(pb, sel("setString:forType:"), ns_str, ptype) };
+        unsafe { msg_void(ns_str, sel("release")) };
+        if ok == 0 {
+            return Err(ClipboardError::Failed(
+                "NSPasteboard setString:forType: failed".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}

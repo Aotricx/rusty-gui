@@ -1,0 +1,1527 @@
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays, --light and/or --snapshot FILE.
+use rusty_gui::{platform::headless::HeadlessHost, *};
+use std::{cell::RefCell, rc::Rc};
+
+const WIDTH: u32 = 1200;
+const HEIGHT: u32 = 840;
+const SECTIONS: [(&str, &str); 5] = [
+    ("themes", "Themes"),
+    ("controls", "Controls"),
+    ("surfaces", "Surfaces"),
+    ("data", "Data & Activity"),
+    ("overlays", "Overlays"),
+];
+type Layers = Rc<RefCell<LayerStack>>;
+
+fn navigation(section: &str, short: bool) -> Tabs {
+    Tabs::new(
+        SECTIONS
+            .iter()
+            .zip(["Style", "Input", "Cards", "Data", "Layers"])
+            .map(|(&(id, label), abbr)| TabItem::new(id, if short { abbr } else { label }))
+            .collect(),
+    )
+    .with_selected(section)
+}
+
+fn primary(name: &str) -> Button {
+    Button::new(name).with_variant(ButtonVariant::Primary)
+}
+fn mode_button(mode: ThemeMode) -> Button {
+    Button::new(if mode == ThemeMode::Dark {
+        "Light mode"
+    } else {
+        "Dark mode"
+    })
+}
+
+fn project_table() -> Table {
+    Table::new(
+        vec![
+            TableColumn::new("name", "Project")
+                .with_sortable(true)
+                .with_width_fraction(1.4),
+            TableColumn::new("stage", "Stage").with_sortable(true),
+            TableColumn::new("count", "Files")
+                .with_align(ColumnAlign::End)
+                .with_sortable(true),
+        ],
+        [
+            ("Tide charts", "Review", "32"),
+            ("Atlas", "Draft", "18"),
+            ("Field notes", "Ready", "64"),
+            ("Reef maps", "Draft", "24"),
+            ("Habitats", "Review", "12"),
+        ]
+        .into_iter()
+        .map(|(name, stage, count)| {
+            TableRow::new(name, vec![name.into(), stage.into(), count.into()])
+        })
+        .collect(),
+    )
+}
+
+fn rail(running: bool) -> ActivityRail {
+    use ActivityState::*;
+    ActivityRail::new(vec![
+        ActivityStep::new(1, "Read", "coast.csv", Done)
+            .with_fold_key("files")
+            .with_detail("84 observations"),
+        ActivityStep::new(2, "Read", "islands.csv", Done)
+            .with_fold_key("files")
+            .with_detail("16 observations"),
+        ActivityStep::new(3, "Check", "coordinates", Done)
+            .with_detail("All points are within the survey area."),
+        ActivityStep::new(
+            4,
+            if running { "Draw" } else { "Stopped" },
+            "contours",
+            if running { Working } else { Idle },
+        )
+        .with_detail("Rendering elevation bands."),
+    ])
+    .with_footer("1m 24s", 3240, "$0.08")
+    .with_active(running)
+}
+fn agent(running: bool) -> AgentCard {
+    AgentCard::new(
+        "Map builder",
+        if running {
+            ActivityState::Working
+        } else {
+            ActivityState::Idle
+        },
+    )
+    .with_activity(if running {
+        "Tracing the shoreline"
+    } else {
+        "Select to restart"
+    })
+    .with_progress(68)
+    .with_elapsed("1m 24s")
+}
+fn parts(t: &Theme) -> Meter {
+    Meter::new(1.)
+        .with_label("Storage")
+        .with_value("84 GB")
+        .with_parts(
+            [0.4, 0.28, 0.16]
+                .into_iter()
+                .enumerate()
+                .map(|(i, fraction)| MeterPart {
+                    fraction,
+                    color: data_color(t, i),
+                })
+                .collect(),
+        )
+}
+
+// Controls with connections to other samples have typed storage. Standalone
+// examples live directly in their row. Both keep their state across page changes.
+pub(crate) struct Samples {
+    pub(crate) selector: ThemeSelector,
+    pub(crate) picker: ColorPicker,
+    preview: ProgressBar,
+    advance: Button,
+    restart: Button,
+    slider: Slider,
+    pub(crate) progress: ProgressBar,
+    private: Radio,
+    shared: Radio,
+    docs: DocumentTabs,
+    next_doc: usize,
+    pick: PickList,
+    date: DatePicker,
+    editor: TextEditor,
+    save: Button,
+    restore: Button,
+    select: Button,
+    clear: Button,
+    saved: String,
+    add: IconButton,
+    toolbar: Toolbar,
+    pub(crate) table: Table,
+    rail: ActivityRail,
+    agent: AgentCard,
+    parts: Meter,
+    pub(crate) menu: MenuButton,
+    hint: Button,
+    tooltip: Tooltip,
+    dirty: Checkbox,
+    open_dialog: Button,
+    open_sheet: Button,
+    ask: Button,
+    outcome: Badge,
+    covered: Card,
+    cover: Overlay,
+}
+impl Samples {
+    fn new(theme: &Theme, layers: &Layers) -> Self {
+        let hint = Button::new("Hover for help").with_variant(ButtonVariant::Ghost);
+        let saved="Collect the latest survey notes.\nMark each observation on the coastal map.\n\nNext step: review the draft.".to_owned();
+        let mut date = DatePicker::new().with_layers(layers.clone());
+        if let Some(d) = SimpleDate::new(2026, 6, 18) {
+            date.set_date(d);
+        }
+        Self {
+            selector: ThemeSelector::new().with_selection(ThemeSelection {
+                mode: theme.mode,
+                ..Default::default()
+            }),
+            picker: ColorPicker::new(
+                Color::from_hex(BUILTIN_PRESETS[0].accent_hex).unwrap_or(theme.palette.accent),
+            ),
+            preview: ProgressBar::new(60., 100.),
+            advance: primary("Continue"),
+            restart: Button::new("Start over"),
+            slider: Slider::new(0., 100., 65.),
+            progress: ProgressBar::new(65., 100.),
+            private: Radio::new("Private").with_selected(true),
+            shared: Radio::new("Shared"),
+            docs: DocumentTabs::new(vec![
+                DocumentTab::new("index", "Index"),
+                DocumentTab::new("map", "Map").with_dirty(true),
+                DocumentTab::new("notes", "Notes"),
+            ]),
+            next_doc: 1,
+            pick: PickList::new(["Design", "Research", "Engineering"]).with_layers(layers.clone()),
+            date,
+            editor: TextEditor::new()
+                .with_value(&saved)
+                .with_placeholder("Write a note"),
+            saved,
+            save: primary("Save"),
+            restore: Button::new("Revert"),
+            select: Button::new("Select all").with_variant(ButtonVariant::Ghost),
+            clear: Button::new("Clear").with_variant(ButtonVariant::Danger),
+            add: IconButton::new(IconName::Plus, "New document"),
+            toolbar: Toolbar::new(vec!["New".into(), "Select text".into(), "Revert".into()])
+                .with_spacer(2),
+            table: project_table(),
+            rail: rail(true),
+            agent: agent(true),
+            parts: parts(theme),
+            menu: MenuButton::new(
+                "Actions",
+                [
+                    MenuItem::action("dialog", "Open dialog"),
+                    MenuItem::action("sheet", "Open sheet"),
+                    MenuItem::action("prompt", "Request access"),
+                ],
+            )
+            .with_layers(layers.clone()),
+            tooltip: Tooltip::new("Use Escape to dismiss the top layer")
+                .with_target(hint.id())
+                .with_layers(layers.clone()),
+            hint,
+            dirty: Checkbox::new("Unsaved changes"),
+            open_dialog: primary("Open dialog"),
+            open_sheet: Button::new("Open sheet"),
+            ask: Button::new("Request access"),
+            covered: host_card(),
+            outcome: Badge::new("No decision yet"),
+            cover: cover(theme, layers),
+        }
+    }
+    fn controls(&mut self, focus: &mut Option<WidgetId>) {
+        self.progress.set_value(self.slider.value());
+        if self.private.is_selected() && self.shared.is_selected() {
+            self.private.set_selected(*focus == Some(self.private.id()));
+            self.shared.set_selected(!self.private.is_selected());
+        }
+        let action = self.toolbar.take_action();
+        if self.save.was_clicked() {
+            self.saved = self.editor.value().to_owned();
+        }
+        if self.restore.was_clicked() || action == Some(2) {
+            self.editor.set_value(&self.saved);
+        }
+        if self.select.was_clicked() || action == Some(1) {
+            self.editor.select_all();
+            *focus = Some(self.editor.id());
+        }
+        if self.clear.was_clicked() {
+            self.editor.set_value("");
+        }
+        if self.add.was_clicked() || self.docs.take_add_requested() || action == Some(0) {
+            let title = format!("Note {}", self.next_doc);
+            self.docs.open(DocumentTab::new(&title, &title));
+            self.next_doc += 1;
+        }
+    }
+    fn activity(&mut self) {
+        let stop = self.rail.take_stop_requested();
+        if stop || self.agent.take_open_requested() {
+            self.rail = rail(!stop);
+            self.agent = agent(!stop);
+        }
+    }
+}
+fn cover(theme: &Theme, layers: &Layers) -> Overlay {
+    Overlay::new(OverlayTone::Scrim, theme.radii.xl, theme.focus_width * 0.5)
+        .with_layers(layers.clone())
+}
+
+enum Item {
+    Owned(Box<dyn Widget>),
+    Linked(
+        fn(&Samples) -> &dyn Widget,
+        fn(&mut Samples) -> &mut dyn Widget,
+    ),
+}
+macro_rules! linked {
+    ($field:ident) => {
+        Item::Linked(|s| &s.$field, |s| &mut s.$field)
+    };
+}
+fn sample(w: impl Widget + 'static) -> Item {
+    Item::Owned(Box::new(w))
+}
+impl Item {
+    fn get<'a>(&'a self, s: &'a Samples) -> &'a dyn Widget {
+        match self {
+            Self::Owned(w) => w.as_ref(),
+            Self::Linked(get, _) => get(s),
+        }
+    }
+    fn get_mut<'a>(&'a mut self, s: &'a mut Samples) -> &'a mut dyn Widget {
+        match self {
+            Self::Owned(w) => w.as_mut(),
+            Self::Linked(_, get) => get(s),
+        }
+    }
+}
+struct Row {
+    items: Vec<Item>,
+    fill: bool,
+}
+fn full(item: Item) -> Row {
+    Row {
+        items: vec![item],
+        fill: true,
+    }
+}
+fn single(widget: impl Widget + 'static) -> Row {
+    full(sample(widget))
+}
+fn flow(items: Vec<Item>) -> Row {
+    Row { items, fill: false }
+}
+struct Panel {
+    id: WidgetId,
+    title: Option<SectionTitle>,
+    rows: Vec<Row>,
+    rect: Rect,
+}
+fn panel(title: &str, rows: Vec<Row>) -> Panel {
+    Panel {
+        id: WidgetId::next(),
+        title: (!title.is_empty()).then(|| SectionTitle::new(title)),
+        rows,
+        rect: Rect::ZERO,
+    }
+}
+type Page = [Vec<Panel>; 2];
+
+fn themes() -> Page {
+    [
+        vec![
+            panel("", vec![full(linked!(selector))]),
+            panel(
+                "Live preview",
+                vec![
+                    flow(vec![
+                        linked!(advance),
+                        linked!(restart),
+                        sample(Switch::new("Auto-save").with_checked(true)),
+                        sample(
+                            Badge::new("In sync")
+                                .with_dot(true)
+                                .with_tone(Tone::Success),
+                        ),
+                    ]),
+                    full(linked!(preview)),
+                ],
+            ),
+        ],
+        vec![
+            panel("Accent color", vec![full(linked!(picker))]),
+            panel(
+                "Palette",
+                vec![
+                    single(Swatches::new("Neutral", 0)),
+                    single(Swatches::new("Accent", 1)),
+                    single(Swatches::new("Categorical", 2)),
+                ],
+            ),
+        ],
+    ]
+}
+
+fn controls() -> Page {
+    [
+        vec![
+            panel(
+                "Actions",
+                vec![
+                    flow(vec![
+                        linked!(save),
+                        linked!(restore),
+                        linked!(select),
+                        linked!(clear),
+                        linked!(add),
+                    ]),
+                    flow(
+                        [
+                            IconName::Folder,
+                            IconName::File,
+                            IconName::Edit,
+                            IconName::Copy,
+                            IconName::Calendar,
+                            IconName::Search,
+                            IconName::Settings,
+                            IconName::Palette,
+                            IconName::Sun,
+                            IconName::Moon,
+                        ]
+                        .into_iter()
+                        .map(|n| sample(Icon::new(n)))
+                        .collect(),
+                    ),
+                ],
+            ),
+            panel(
+                "Text input",
+                vec![
+                    single(SearchField::new().with_placeholder("Search projects")),
+                    single(
+                        TextBox::new()
+                            .with_label("Title")
+                            .with_value("Coastal survey"),
+                    ),
+                    full(linked!(editor)),
+                ],
+            ),
+            panel(
+                "Selection",
+                vec![
+                    flow(vec![
+                        sample(Checkbox::new("Alerts").with_checked(true)),
+                        sample(Checkbox::new("All files").with_indeterminate(true)),
+                        sample(Switch::new("Auto-sync").with_checked(true)),
+                    ]),
+                    flow(vec![
+                        linked!(private),
+                        linked!(shared),
+                        sample(Checkbox::new("Locked").with_disabled(true)),
+                    ]),
+                ],
+            ),
+        ],
+        vec![
+            panel(
+                "Navigation",
+                vec![
+                    single(
+                        SegmentedControl::new(
+                            ["Day", "Week", "Month"]
+                                .map(|v| SegmentOption::new(v, v))
+                                .to_vec(),
+                        )
+                        .with_selected("Week"),
+                    ),
+                    single(
+                        Tabs::new(
+                            ["Overview", "Files", "Activity"]
+                                .map(|v| TabItem::new(v, v))
+                                .to_vec(),
+                        )
+                        .with_variant(TabsVariant::Pill),
+                    ),
+                    full(linked!(docs)),
+                    full(linked!(toolbar)),
+                ],
+            ),
+            panel(
+                "Progress",
+                vec![full(linked!(slider)), full(linked!(progress))],
+            ),
+            panel(
+                "Team and date",
+                vec![full(linked!(pick)), full(linked!(date))],
+            ),
+        ],
+    ]
+}
+
+fn surfaces() -> Page {
+    let projects = || {
+        vec![
+            ListRowItem::new("atlas", "Atlas")
+                .with_description("Illustrated field guide")
+                .with_meta("18 files"),
+            ListRowItem::new("tides", "Tide charts")
+                .with_description("June observations")
+                .with_meta("32 files"),
+            ListRowItem::new("reef", "Reef maps")
+                .with_description("Depth and habitat")
+                .with_meta("24 files"),
+        ]
+    };
+    [
+        vec![
+            panel(
+                "",
+                vec![single(
+                    Card::new()
+                        .with_title("Coastal survey")
+                        .with_subtitle("Marine research  /  Summer collection")
+                        .with_aside_badge("Active")
+                        .with_footer_text("Last updated by Ada Lovelace"),
+                )],
+            ),
+            panel(
+                "Collections",
+                vec![
+                    single(TileStrip::new(
+                        ["Maps", "Charts", "Guides"]
+                            .map(Tile::new)
+                            .into_iter()
+                            .collect(),
+                    )),
+                    single(List::new(projects()).with_variant(ListVariant::Inset)),
+                ],
+            ),
+            panel(
+                "Contributors",
+                vec![
+                    flow(
+                        ["Ada Lovelace", "Sam Lee", "Robin Park", "Kai Wu"]
+                            .into_iter()
+                            .zip([
+                                AvatarStatus::Online,
+                                AvatarStatus::Idle,
+                                AvatarStatus::Busy,
+                                AvatarStatus::Offline,
+                            ])
+                            .map(|(name, status)| {
+                                sample(
+                                    Avatar::new(name)
+                                        .with_status(status)
+                                        .with_size(AvatarSize::Lg),
+                                )
+                            })
+                            .collect(),
+                    ),
+                    single(Details::new(vec![
+                        KeyValue::new("Lead", "Ada Lovelace"),
+                        KeyValue::new("Team", "Research"),
+                        KeyValue::new("Access", "Shared"),
+                    ])),
+                ],
+            ),
+            panel(
+                "Card styles",
+                vec![
+                    single(
+                        Card::new()
+                            .with_title("Dense")
+                            .with_variant(CardVariant::Dense),
+                    ),
+                    single(
+                        Card::new()
+                            .with_title("Flush")
+                            .with_variant(CardVariant::Flush),
+                    ),
+                    single(
+                        Card::new()
+                            .with_title("Sunken")
+                            .with_variant(CardVariant::Sunken),
+                    ),
+                ],
+            ),
+        ],
+        vec![
+            panel(
+                "Projects",
+                vec![single(Eyebrow::new("Sort by column")), full(linked!(table))],
+            ),
+            panel(
+                "Labels and feedback",
+                vec![
+                    flow(vec![
+                        sample(Dot::new(Tone::Success)),
+                        sample(Badge::new("Published").with_tone(Tone::Success)),
+                        sample(Badge::new("Draft")),
+                        sample(Chip::new("Maps").with_count(8).with_selected(true)),
+                        sample(Chip::new("Notes").with_count(3)),
+                    ]),
+                    single(
+                        Notice::new("Review requested", "Two maps are waiting for approval.")
+                            .with_tone(Tone::Info),
+                    ),
+                    single(EmptyState::new(
+                        "No archived projects",
+                        "Archived collections will appear here.",
+                    )),
+                ],
+            ),
+            panel("Split view", vec![single(SplitView::new(projects()))]),
+        ],
+    ]
+}
+
+fn data() -> Page {
+    use ActivityState::*;
+    let series = vec![
+        12., 18., 16., 24., 20., 28., 36., 34., 42., 38., 41., 50., 48., 56., 52., 64., 72., 68.,
+        82., 84.,
+    ];
+    let heat = (0..6)
+        .map(|y| {
+            (0..32)
+                .map(|x| Some(((x * x + y * 7 + 3 * x * y) % 17) as f32 / 16.))
+                .collect()
+        })
+        .collect();
+    let uptime = (0..56)
+        .map(|i| match i {
+            12 | 13 | 34 => UptimeStatus::Degraded,
+            27 => UptimeStatus::Down,
+            _ => UptimeStatus::Up,
+        })
+        .collect();
+    let states = [Idle, Queued, Working, NeedsInput, Done, Failed];
+    [
+        vec![
+            panel(
+                "",
+                vec![single(
+                    StatTile::new("Survey coverage  /  Last 20 days", "84 km")
+                        .with_delta(16.4)
+                        .with_sparkline(
+                            Sparkline::new(series.iter().copied().map(Some).collect())
+                                .with_goal(60.),
+                        ),
+                )],
+            ),
+            panel(
+                "Resource usage",
+                vec![
+                    single(
+                        Meter::new(0.62)
+                            .with_label("Compute")
+                            .with_value("62%")
+                            .with_marker(0.8),
+                    ),
+                    single(
+                        Meter::new(0.75)
+                            .with_label("Workers")
+                            .with_segments(16)
+                            .with_value("12 of 16"),
+                    ),
+                    full(linked!(parts)),
+                    flow(vec![
+                        sample(RingGauge::new(0.72).with_readout("72%")),
+                        sample(DualRing::new(0.88, 0.54).with_readout("88 / 54")),
+                        sample(ProgressRing::new(Some(68))),
+                    ]),
+                ],
+            ),
+            panel(
+                "Traffic",
+                vec![single(Bars::new(
+                    series.into_iter().map(|n| n / 90.).collect(),
+                ))],
+            ),
+            panel("Observation density", vec![single(Heatmap::new(heat))]),
+            panel(
+                "Loading",
+                vec![single(Skeleton::new()), single(SkeletonText::new(3))],
+            ),
+        ],
+        vec![
+            panel("", vec![full(linked!(agent))]),
+            panel("Agent activity", vec![full(linked!(rail))]),
+            panel(
+                "States",
+                vec![
+                    flow(
+                        states
+                            .map(|s| sample(StatusDot::new(s)))
+                            .into_iter()
+                            .collect(),
+                    ),
+                    flow(
+                        states[..3]
+                            .iter()
+                            .map(|&s| sample(StatusPill::new(s)))
+                            .collect(),
+                    ),
+                    flow(
+                        states[3..]
+                            .iter()
+                            .map(|&s| sample(StatusPill::new(s)))
+                            .collect(),
+                    ),
+                ],
+            ),
+            panel("Service uptime", vec![single(UptimeStrip::new(uptime))]),
+            panel(
+                "Timeline",
+                vec![single(
+                    Timeline::new(vec![
+                        TimelineEvent::new("Survey imported", Done),
+                        TimelineEvent::new("Contours in progress", Working),
+                        TimelineEvent::new("Publish atlas", Queued),
+                    ])
+                    .with_now(2),
+                )],
+            ),
+        ],
+    ]
+}
+
+fn overlays() -> Page {
+    [
+        vec![
+            panel(
+                "Menus and hints",
+                vec![
+                    flow(vec![linked!(menu), linked!(hint)]),
+                    single(Details::new(vec![
+                        KeyValue::new("Navigate", "Up / Down"),
+                        KeyValue::new("Choose", "Enter"),
+                        KeyValue::new("Dismiss", "Escape"),
+                    ])),
+                ],
+            ),
+            panel(
+                "Modal dialog",
+                vec![
+                    single(Notice::new(
+                        "Protect a draft",
+                        "Enable the guard, then press Escape in the dialog.",
+                    )),
+                    flow(vec![linked!(open_dialog), linked!(dirty)]),
+                ],
+            ),
+            panel(
+                "Side sheet",
+                vec![
+                    single(
+                        Card::new()
+                            .with_variant(CardVariant::Sunken)
+                            .with_title("Project inspector")
+                            .with_subtitle("View survey details alongside the workspace."),
+                    ),
+                    flow(vec![linked!(open_sheet)]),
+                ],
+            ),
+        ],
+        vec![
+            panel(
+                "Permission prompt",
+                vec![
+                    single(
+                        Notice::new("Map access", "Try the non-modal permission prompt.")
+                            .with_tone(Tone::Info),
+                    ),
+                    flow(vec![linked!(ask), linked!(outcome)]),
+                ],
+            ),
+            panel(
+                "Rounded overlay",
+                vec![
+                    single(Eyebrow::new("Original")),
+                    single(host_card()),
+                    single(Eyebrow::new("With scrim")),
+                    full(linked!(covered)),
+                ],
+            ),
+        ],
+    ]
+}
+fn host_card() -> Card {
+    Card::new()
+        .with_title("Coastal survey")
+        .with_subtitle("Field notes and illustrations")
+        .with_aside_badge("Shared")
+        .with_footer_text("Updated today")
+}
+
+struct Swatches {
+    id: WidgetId,
+    label: &'static str,
+    scale: usize,
+    rect: Rect,
+}
+impl Swatches {
+    fn new(label: &'static str, scale: usize) -> Self {
+        Self {
+            id: WidgetId::next(),
+            label,
+            scale,
+            rect: Rect::ZERO,
+        }
+    }
+}
+impl Widget for Swatches {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let t = ctx.theme;
+        c.constrain(Size::new(
+            c.max_width,
+            font::line_height(t.type_scale.copy) + t.spacing.s2 + t.control_heights.lg,
+        ))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.rect = r;
+        LayoutNode::new(self.id, self.label, WidgetRole::Surface, r).with_contrast(
+            ctx.theme.palette.muted,
+            ctx.theme.palette.surface,
+            false,
+        )
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = t.palette;
+        let r = self.rect;
+        c.draw_text(
+            self.label,
+            Point::new(r.x, r.y),
+            t.type_scale.copy,
+            FontWeight::Medium,
+            p.muted,
+        );
+        let n = if self.scale == 2 {
+            DATA_PALETTE_LEN
+        } else {
+            12
+        };
+        let gap = t.spacing.s1;
+        let pitch = (r.width + gap) / n as f32;
+        let h = t.control_heights.lg;
+        for i in 0..n {
+            let color = match self.scale {
+                0 => p.neutral_scale.0[i],
+                1 => p.accent_scale.0[i],
+                _ => data_color(t, i),
+            };
+            let cell = Rect::new(r.x + i as f32 * pitch, r.bottom() - h, pitch - gap, h);
+            let radii = CornerRadii::all(t.radii.sm);
+            c.fill_rounded_rect(cell, radii, color);
+            if color.contrast_ratio(p.surface) < 1.2 {
+                c.stroke_rounded_rect(cell, radii, t.focus_width * 0.5, p.border);
+            }
+        }
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+
+fn limits(width: f32) -> Constraints {
+    Constraints {
+        min_width: width,
+        max_width: width,
+        min_height: 0.,
+        max_height: f32::INFINITY,
+    }
+}
+
+fn focusable(node: &LayoutNode) -> bool {
+    node.interactive || node.children.iter().any(focusable)
+}
+
+impl Panel {
+    fn layout(
+        &mut self,
+        origin: Point,
+        width: f32,
+        viewport_height: f32,
+        samples: &mut Samples,
+        ctx: &UiContext<'_>,
+        stops: &mut Vec<(WidgetId, Rect)>,
+    ) -> LayoutNode {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let pad = if self.title.is_some() { s.s5 } else { 0. };
+        let x = origin.x + pad;
+        let w = width - 2. * pad;
+        let mut y = origin.y + pad;
+        let mut nodes = Vec::new();
+        if let Some(title) = &mut self.title {
+            let h = title.measure(limits(w), ctx).height;
+            nodes.push(title.layout(Rect::new(x, y, w, h), ctx));
+            y += h + s.s4;
+        }
+        let gap = s.s3.max(s.touch_gap);
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            if i > 0 {
+                y += s.s4;
+            }
+            let constraints = if row.fill {
+                limits(w)
+            } else {
+                Constraints::loose(Size::new(w, f32::INFINITY))
+            };
+            let sizes = row
+                .items
+                .iter()
+                .map(|item| {
+                    let widget = item.get(samples);
+                    let mut c = constraints;
+                    // The selector has its own roving Tab stops and scrolls the
+                    // active group into view when the complete grid cannot fit.
+                    if widget.id() == samples.selector.id() {
+                        c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
+                    }
+                    widget.measure(c, ctx)
+                })
+                .collect::<Vec<_>>();
+            // Wrap groups of controls as units and center each line on its tallest sample.
+            let mut sizes = sizes.as_slice();
+            let mut items = row.items.as_mut_slice();
+            while !items.is_empty() {
+                let mut line = 0;
+                let mut used = 0.;
+                let mut h = 0_f32;
+                for size in sizes {
+                    if line > 0 && used + size.width > w {
+                        break;
+                    }
+                    used += size.width + gap;
+                    h = h.max(size.height);
+                    line += 1;
+                }
+                let mut left = x;
+                for (item, size) in items[..line].iter_mut().zip(sizes) {
+                    let r = Rect::new(left, y + (h - size.height) * 0.5, size.width, size.height);
+                    let widget = item.get_mut(samples);
+                    let node = widget.layout(r, ctx);
+                    if focusable(&node)
+                        || matches!(
+                            node.label.as_str(),
+                            "ActivityRail" | "AgentCard" | "Heatmap" | "ColorPicker"
+                        )
+                    {
+                        stops.push((widget.id(), r));
+                    }
+                    nodes.push(node);
+                    left += size.width + gap;
+                }
+                y += h;
+                items = &mut items[line..];
+                sizes = &sizes[line..];
+                if !items.is_empty() {
+                    y += gap;
+                }
+            }
+        }
+        self.rect = Rect::new(origin.x, origin.y, width, y + pad - origin.y);
+        LayoutNode::new(self.id, "Panel", WidgetRole::Surface, self.rect)
+            .with_padding(Insets::all(pad))
+            .with_children(nodes)
+    }
+    fn paint(
+        &self,
+        c: &mut Canvas<'_>,
+        ctx: &UiContext<'_>,
+        samples: &Samples,
+        popup: Option<WidgetId>,
+    ) {
+        let t = ctx.theme;
+        if let Some(title) = &self.title {
+            let radius = CornerRadii::all(t.radii.xl);
+            c.fill_rounded_rect(self.rect, radius, t.palette.surface);
+            c.stroke_rounded_rect(self.rect, radius, t.focus_width * 0.5, t.palette.border);
+            title.paint(c, ctx);
+        }
+        for item in self.rows.iter().flat_map(|row| &row.items) {
+            let widget = item.get(samples);
+            if Some(widget.id()) != popup {
+                widget.paint(c, ctx);
+            }
+        }
+    }
+}
+
+pub(crate) struct GalleryApp {
+    id: WidgetId,
+    body_id: WidgetId,
+    pub(crate) active_theme: Theme,
+    pub(crate) samples: Samples,
+    pages: [Page; 5],
+    header: PageHeader,
+    badge: Badge,
+    mode: Button,
+    tabs: Tabs,
+    short: bool,
+    focus: Option<WidgetId>,
+    stops: Vec<(WidgetId, Rect)>,
+    body: Rect,
+    scroll: f32,
+    max_scroll: f32,
+    layers: Layers,
+    pub(crate) dialog: Dialog,
+    pub(crate) sheet: Sheet,
+    prompt: PromptCard,
+}
+impl GalleryApp {
+    pub(crate) fn new(section: &str, mode: ThemeMode) -> Self {
+        let active_theme = ThemeSelection {
+            mode,
+            ..Default::default()
+        }
+        .build_theme();
+        let layers = Layers::default();
+        Self {
+            id: WidgetId::next(),
+            body_id: WidgetId::next(),
+            samples: Samples::new(&active_theme, &layers),
+            active_theme,
+            pages: [themes(), controls(), surfaces(), data(), overlays()],
+            header: PageHeader::new("rusty-gui Gallery"),
+            badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
+            mode: mode_button(mode),
+            tabs: navigation(section, false),
+            short: false,
+            focus: None,
+            stops: Vec::new(),
+            body: Rect::ZERO,
+            scroll: 0.,
+            max_scroll: 0.,
+            dialog: Dialog::new("Survey draft")
+                .with_description("Review your changes before saving.")
+                .with_body("The new map includes 16 islands.")
+                .with_layers(layers.clone()),
+            sheet: Sheet::new("Project inspector", SheetSide::Right)
+                .with_body("Coastal survey   /   84 observations")
+                .with_layers(layers.clone()),
+            prompt: PromptCard::new("Allow map access?", "Let the atlas read your field notes.")
+                .with_layers(layers.clone()),
+            layers,
+        }
+    }
+    fn page(&self) -> usize {
+        SECTIONS
+            .iter()
+            .position(|&(id, _)| Some(id) == self.tabs.selected())
+            .unwrap_or_default()
+    }
+    fn focused(&self) -> Option<WidgetId> {
+        if self.dialog.is_open() {
+            Some(self.dialog.id())
+        } else if self.sheet.is_open() {
+            Some(self.sheet.id())
+        } else {
+            self.focus
+        }
+    }
+    fn popup(&self) -> Option<&dyn Widget> {
+        let s = &self.samples;
+        if s.menu.is_open() {
+            Some(&s.menu)
+        } else if s.pick.is_open() {
+            Some(&s.pick)
+        } else if s.date.is_open() {
+            Some(&s.date)
+        } else {
+            None
+        }
+    }
+    fn sync_theme(&mut self) {
+        let s = &mut self.samples;
+        let switched = self.mode.was_clicked();
+        let picked = s.picker.take_changed();
+        if !s.selector.take_changed() && !switched && !picked {
+            return;
+        }
+        let mut selection = s.selector.selection().clone();
+        if switched {
+            selection.mode = match selection.mode {
+                ThemeMode::Dark => ThemeMode::Light,
+                ThemeMode::Light => ThemeMode::Dark,
+            };
+        }
+        if picked {
+            selection.custom_accent = Some(s.picker.hex());
+        }
+        if switched || picked {
+            s.selector = std::mem::take(&mut s.selector).with_selection(selection.clone());
+        }
+        // Keep HSB drag capture (including hue on greys) when the picker is the source.
+        let preset = BUILTIN_PRESETS[selection.preset_index];
+        if !picked {
+            if let Some(seed) = Color::from_hex(
+                selection
+                    .custom_accent
+                    .as_deref()
+                    .unwrap_or(preset.accent_hex),
+            ) {
+                s.picker.set_value(seed);
+                s.picker.take_changed();
+            }
+        }
+        if self.active_theme.mode != selection.mode {
+            self.mode = mode_button(selection.mode);
+            if switched {
+                self.focus = Some(self.mode.id());
+            }
+        }
+        self.active_theme = selection.build_theme();
+        self.badge = Badge::new(selection.custom_accent.as_deref().unwrap_or(preset.name))
+            .with_dot(true)
+            .with_tone(Tone::Accent);
+        s.parts = parts(&self.active_theme);
+        s.cover = cover(&self.active_theme, &self.layers);
+    }
+    fn actions(&mut self, host: &UiContext<'_>) -> EventResponse {
+        if self.tabs.take_changed() {
+            self.scroll = 0.;
+            self.prompt.close();
+            self.samples.menu.close();
+            self.samples.pick.close();
+            self.samples.date.close();
+        }
+        self.sync_theme();
+        let ctx = UiContext {
+            theme: &self.active_theme,
+            focused: self.focus,
+            ..*host
+        };
+        let mut extra = EventResponse::IGNORED;
+        let page = self.page();
+        let s = &mut self.samples;
+        match page {
+            0 => {
+                let mut changed = false;
+                if s.advance.was_clicked() {
+                    s.preview.set_value(if s.preview.value() >= 100. {
+                        0.
+                    } else {
+                        s.preview.value() + 20.
+                    });
+                    changed = true;
+                }
+                if s.restart.was_clicked() {
+                    s.preview.set_value(0.);
+                    changed = true;
+                }
+                if changed {
+                    extra = extra.merge(s.preview.handle_event(&Event::Tick { dt_ms: 0. }, &ctx));
+                }
+            }
+            1 => s.controls(&mut self.focus),
+            3 => s.activity(),
+            4 => {
+                let action = s.menu.take_activated();
+                if s.open_dialog.was_clicked() || action.as_deref() == Some("dialog") {
+                    self.dialog.set_dirty(s.dirty.is_checked());
+                    extra = extra.merge(self.dialog.open_animated(&ctx));
+                }
+                if s.open_sheet.was_clicked() || action.as_deref() == Some("sheet") {
+                    extra = extra.merge(self.sheet.open_animated(&ctx));
+                }
+                if s.ask.was_clicked() || action.as_deref() == Some("prompt") {
+                    extra = extra.merge(self.prompt.open_animated(&ctx));
+                    self.focus = Some(self.prompt.id());
+                }
+                if let Some(allowed) = self.prompt.take_response() {
+                    s.outcome = if allowed {
+                        Badge::new("Allowed").with_tone(Tone::Success)
+                    } else {
+                        Badge::new("Declined")
+                    };
+                    self.focus = Some(s.ask.id());
+                }
+            }
+            _ => {}
+        }
+        extra
+    }
+}
+
+impl Widget for GalleryApp {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(WIDTH as f32, HEIGHT as f32))
+    }
+    fn layout(&mut self, r: Rect, host: &UiContext<'_>) -> LayoutNode {
+        // The native widget host insets its root on all sides. Own the full
+        // window, including that gutter, so sheets and scrims reach the edges.
+        let window = r.inflate(r.x.min(r.y));
+        let ctx = &UiContext {
+            theme: &self.active_theme,
+            focused: self.focused(),
+            ..*host
+        };
+        let t = ctx.theme;
+        let s = t.spacing;
+        let single = ctx.compact || window.width < 900.;
+        let short = window.width < 680.;
+        if short != self.short {
+            let tabs = navigation(self.tabs.selected().unwrap_or("themes"), short);
+            if self.focus == Some(self.tabs.id()) {
+                self.focus = Some(tabs.id());
+            }
+            self.tabs = tabs;
+            self.header = PageHeader::new(if short {
+                "Gallery"
+            } else {
+                "rusty-gui Gallery"
+            });
+            self.short = short;
+        }
+        let margin = if short { s.s3 } else { s.s8 };
+        let x = window.x + margin;
+        let width = window.width - 2. * margin;
+        let h = ctx
+            .control_height()
+            .max(font::line_height(t.type_scale.display));
+        let y = window.y + s.s4;
+        let loose = Constraints::loose(Size::new(width, h));
+        let button = self.mode.measure(loose, ctx);
+        let mode = Rect::new(x + width - button.width, y, button.width, h);
+        let size = self.badge.measure(loose, ctx);
+        let badge = Rect::new(
+            mode.x - size.width - s.s3,
+            y + (h - size.height) * 0.5,
+            size.width,
+            size.height,
+        );
+        let title = Rect::new(x, y, badge.x - x - s.s2, h);
+        let nav = Rect::new(
+            x,
+            y + h + s.s3,
+            width,
+            ctx.control_height().max(t.control_heights.lg),
+        );
+        let mut root = LayoutNode::new(self.id, "Gallery", WidgetRole::Container, window)
+            .with_children(vec![
+                self.header.layout(title, ctx),
+                self.badge.layout(badge, ctx),
+                self.mode.layout(mode, ctx),
+                self.tabs.layout(nav, ctx),
+            ]);
+        self.stops = vec![(self.tabs.id(), nav), (self.mode.id(), mode)];
+        let top = nav.bottom() + s.s1;
+        self.body = Rect::new(window.x, top, window.width, window.bottom() - top);
+        let page = self.page();
+        let gap = if single { s.s4 } else { s.s6 };
+        let column = if single { width } else { (width - gap) * 0.5 };
+        self.samples.menu.set_viewport(self.body);
+        self.samples.date.set_viewport(self.body);
+        self.samples.pick.set_viewport(self.body);
+        self.samples.tooltip.set_viewport(self.body);
+        let mut body = LayoutNode::new(self.body_id, "Examples", WidgetRole::Container, self.body)
+            .with_clip_policy(ClipPolicy::ScrollViewport);
+        let start = top + s.s5 - self.scroll;
+        let mut y = start;
+        let mut bottom = start;
+        for (i, panels) in self.pages[page].iter_mut().enumerate() {
+            let left = if single {
+                x
+            } else {
+                y = start;
+                x + i as f32 * (column + gap)
+            };
+            for panel in panels {
+                let node = panel.layout(
+                    Point::new(left, y),
+                    column,
+                    self.body.height,
+                    &mut self.samples,
+                    ctx,
+                    &mut self.stops,
+                );
+                if page == 4 {
+                    for child in &node.children {
+                        if child.id == self.samples.hint.id() {
+                            body.children
+                                .push(self.samples.tooltip.layout(child.bounds, ctx));
+                        }
+                        if child.id == self.samples.covered.id() {
+                            body.children
+                                .push(self.samples.cover.layout(child.bounds, ctx));
+                        }
+                    }
+                }
+                y = node.bounds.bottom() + gap;
+                bottom = bottom.max(y);
+                body.children.push(node);
+            }
+        }
+        self.max_scroll = (bottom + self.scroll - window.bottom()).max(0.);
+        if self.scroll > self.max_scroll + 0.01 {
+            self.scroll = self.max_scroll;
+            return self.layout(r, host);
+        }
+        root.children.push(body);
+        if self.prompt.is_open() {
+            root.children.push(self.prompt.layout(window, ctx));
+        }
+        if self.dialog.is_open() {
+            root.children.push(self.dialog.layout(window, ctx));
+        }
+        if self.sheet.is_open() {
+            root.children.push(self.sheet.layout(window, ctx));
+        }
+        root
+    }
+    fn paint(&self, c: &mut Canvas<'_>, host: &UiContext<'_>) {
+        let ctx = &UiContext {
+            theme: &self.active_theme,
+            focused: self.focused(),
+            ..*host
+        };
+        let t = ctx.theme;
+        c.clear(t.palette.bg);
+        self.header.paint(c, ctx);
+        self.badge.paint(c, ctx);
+        self.mode.paint(c, ctx);
+        self.tabs.paint(c, ctx);
+        let b = self.body;
+        c.fill_rect(
+            Rect::new(b.x, b.y, b.width, t.focus_width * 0.5),
+            t.palette.border_subtle,
+        );
+        let popup = self.popup();
+        c.push_clip(b);
+        for p in self.pages[self.page()].iter().flatten() {
+            if b.intersection(&p.rect).is_some() {
+                p.paint(c, ctx, &self.samples, popup.map(Widget::id));
+            }
+        }
+        if self.page() == 4 {
+            self.samples.cover.paint(c, ctx);
+            self.samples.tooltip.paint(c, ctx);
+        }
+        if let Some(w) = popup {
+            w.paint(c, ctx);
+        }
+        c.pop_clip();
+        if self.max_scroll > 0. {
+            let h = b.height * b.height / (b.height + self.max_scroll);
+            let s = t.spacing;
+            let r = Rect::new(
+                b.right() - s.s2,
+                b.y + (b.height - h) * self.scroll / self.max_scroll,
+                s.s1,
+                h,
+            );
+            c.fill_rounded_rect(r, CornerRadii::all(t.radii.pill), t.palette.border_strong);
+        }
+        self.prompt.paint(c, ctx);
+        self.dialog.paint(c, ctx);
+        self.sheet.paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, host: &UiContext<'_>) -> EventResponse {
+        let page = self.page();
+        let ctx = &UiContext {
+            theme: &self.active_theme,
+            focused: self.focused(),
+            ..*host
+        };
+        if self.dialog.is_open() || self.sheet.is_open() {
+            let response = if self.dialog.is_open() {
+                self.dialog.handle_event(e, ctx)
+            } else {
+                self.sheet.handle_event(e, ctx)
+            };
+            // The host focuses the gallery. Keep the opener as the internal
+            // focus target while the modal temporarily owns keyboard input.
+            return EventResponse {
+                release_focus: false,
+                request_focus: true,
+                ..response
+            };
+        }
+        let popup = self.popup().map(Widget::id);
+        let mut response = EventResponse::IGNORED;
+        let mut target = None;
+        if self.prompt.is_open() {
+            response = self.prompt.handle_event(e, ctx);
+            if response.request_focus {
+                target = Some(self.prompt.id());
+            }
+        }
+        let mut deliver = |w: &mut dyn Widget, ev: &Event| {
+            let result = w.handle_event(ev, ctx);
+            if result.request_focus {
+                target = Some(w.id());
+            }
+            result
+        };
+        if !response.handled {
+            if let Some(id) = popup {
+                let s = &mut self.samples;
+                let w: &mut dyn Widget = if id == s.menu.id() {
+                    &mut s.menu
+                } else if id == s.date.id() {
+                    &mut s.date
+                } else {
+                    &mut s.pick
+                };
+                response = response.merge(deliver(w, e));
+            }
+        }
+        if !response.handled {
+            response = response
+                .merge(deliver(&mut self.tabs, e))
+                .merge(deliver(&mut self.mode, e));
+            // A scrolled-off control must never receive a press in the header.
+            // Moves and releases still cancel captured presses on leaving the body.
+            let outside = Point::new(self.body.x - self.active_theme.spacing.s8, self.body.y);
+            let routed = match *e {
+                Event::PointerMove(pos) if !self.body.contains(pos) => Event::PointerMove(outside),
+                Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                } if !self.body.contains(pos) => Event::PointerUp {
+                    pos: outside,
+                    button,
+                    modifiers,
+                },
+                Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. }
+                    if !self.body.contains(pos) =>
+                {
+                    Event::FocusLost
+                }
+                _ => e.clone(),
+            };
+            for item in self.pages[page]
+                .iter_mut()
+                .flatten()
+                .flat_map(|p| &mut p.rows)
+                .flat_map(|r| &mut r.items)
+            {
+                let w = item.get_mut(&mut self.samples);
+                if Some(w.id()) != popup {
+                    response = response.merge(deliver(w, &routed));
+                }
+            }
+            if page == 4 {
+                response = response.merge(deliver(&mut self.samples.tooltip, &routed));
+            }
+        }
+        if target.is_some()
+            || response.release_focus
+            || matches!(e, Event::PointerDown { .. } | Event::FocusLost)
+        {
+            self.focus = target;
+        }
+        if !response.handled && popup.is_none() {
+            let delta = match *e {
+                Event::Scroll { pos, delta_y, .. } if self.body.contains(pos) => delta_y,
+                Event::KeyDown {
+                    key: Key::PageDown, ..
+                } => self.body.height * 0.85,
+                Event::KeyDown {
+                    key: Key::PageUp, ..
+                } => -self.body.height * 0.85,
+                _ => 0.,
+            };
+            if delta != 0. {
+                self.scroll = (self.scroll + delta).clamp(0., self.max_scroll);
+                response = EventResponse::HANDLED_REPAINT;
+            }
+        }
+        if let Event::KeyDown {
+            key: Key::Tab,
+            modifiers,
+        } = e
+        {
+            if !response.handled {
+                let n = self.stops.len();
+                let i = self
+                    .stops
+                    .iter()
+                    .position(|&(id, _)| Some(id) == self.focus);
+                let next = if modifiers.shift {
+                    (i.unwrap_or_default() + n - 1) % n
+                } else {
+                    i.map_or(0, |i| (i + 1) % n)
+                };
+                let (id, r) = self.stops[next];
+                self.focus = Some(id);
+                if next >= 2 {
+                    let r = r.inflate(self.active_theme.spacing.s2);
+                    let dy = if r.height > self.body.height {
+                        r.y - self.body.y
+                    } else {
+                        (r.y - self.body.y).min(0.) + (r.bottom() - self.body.bottom()).max(0.)
+                    };
+                    self.scroll = (self.scroll + dy).clamp(0., self.max_scroll);
+                }
+                let next_ctx = UiContext {
+                    theme: &self.active_theme,
+                    focused: Some(id),
+                    ..*host
+                };
+                let mut gained = EventResponse::IGNORED;
+                for item in self.pages[page]
+                    .iter_mut()
+                    .flatten()
+                    .flat_map(|p| &mut p.rows)
+                    .flat_map(|r| &mut r.items)
+                {
+                    let w = item.get_mut(&mut self.samples);
+                    if w.id() == id {
+                        gained = w.handle_event(&Event::FocusGained, &next_ctx);
+                        break;
+                    }
+                }
+                response = EventResponse::HANDLED_REPAINT.merge(gained);
+            }
+        }
+        response = response.merge(self.actions(host));
+        EventResponse {
+            request_focus: self.focus.is_some() && host.focused != Some(self.id),
+            release_focus: self.focus.is_none() && host.focused == Some(self.id),
+            ..response
+        }
+    }
+}
+
+/// Run the desktop gallery or save an audited two-times snapshot.
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let mut section = "themes".to_owned();
+    let mut mode = ThemeMode::Dark;
+    let mut snapshot = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--snapshot" => snapshot = Some(args.next().ok_or("Missing PNG path")?),
+            "--light" => mode = ThemeMode::Light,
+            "--section" => {
+                section = args
+                    .next()
+                    .filter(|name| SECTIONS.iter().any(|&(id, _)| id == name))
+                    .ok_or("Choose themes, controls, surfaces, data or overlays")?
+            }
+            _ => return Err(format!("Unknown argument {arg}").into()),
+        }
+    }
+    let gallery = GalleryApp::new(&section, mode);
+    let theme = gallery.active_theme.clone();
+    if let Some(path) = snapshot {
+        let mut host = HeadlessHost::new(gallery, theme, WIDTH, HEIGHT, 2., false)
+            .with_padding(Insets::all(0.));
+        let findings = host.audit();
+        assert!(findings.is_empty(), "{findings:#?}");
+        host.render_to_png(path)?;
+    } else {
+        run_window(
+            WindowConfig::desktop("rusty-gui Gallery", WIDTH, HEIGHT, theme),
+            gallery,
+        )?;
+    }
+    Ok(())
+}

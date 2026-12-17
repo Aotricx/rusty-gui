@@ -1,0 +1,812 @@
+//! A scrollable reader for Markdown documents.
+use super::{
+    IconName,
+    card::{focus, full, ink},
+    code_block::CodeBlock,
+    copy_size, draw_icon,
+};
+use crate::{
+    Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets,
+    Key, LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    clipboard::Clipboard,
+    font,
+    input::CursorIcon,
+    markdown::{Alignment, Block, Document, Inline, Language, parse, parser::safe_url},
+    text::{TextLayout, WrapMode, layout::StyleRun},
+};
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Copy, Default)]
+struct Style {
+    weight: FontWeight,
+    code: bool,
+    italic: bool,
+    strike: bool,
+    link: Option<usize>,
+}
+
+struct Fragment {
+    rect: Rect,
+    text: String,
+    size: f32,
+    style: Style,
+    inset: f32,
+}
+
+enum Action {
+    Link(String),
+    Task(usize),
+    Copy(usize),
+}
+
+#[derive(Default)]
+struct Page {
+    fills: Vec<(Rect, Color)>,
+    fragments: Vec<Fragment>,
+    actions: Vec<Action>,
+    hits: Vec<(Rect, usize)>,
+}
+
+fn target(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.control_heights.touch
+    } else {
+        ctx.theme.control_heights.xs
+    }
+}
+
+impl Page {
+    fn action(&mut self, a: Action) -> usize {
+        self.actions.push(a);
+        self.actions.len() - 1
+    }
+    fn collect<'a>(&mut self, parts: &'a [Inline], style: Style, runs: &mut Vec<(&'a str, Style)>) {
+        for part in parts {
+            let mut next = style;
+            let inner = match part {
+                Inline::Text(text) | Inline::Code(text) => {
+                    next.code = matches!(part, Inline::Code(_));
+                    if !text.is_empty() {
+                        runs.push((text, next))
+                    }
+                    continue;
+                }
+                Inline::Bold(nodes) => {
+                    next.weight = FontWeight::SemiBold;
+                    nodes
+                }
+                Inline::Italic(nodes) => {
+                    next.italic = true;
+                    nodes
+                }
+                Inline::Strike(nodes) => {
+                    next.strike = true;
+                    nodes
+                }
+                Inline::Link { url, label } => {
+                    if safe_url(url) && !label.is_empty() {
+                        next.link = Some(self.action(Action::Link(url.clone())));
+                    }
+                    label
+                }
+            };
+            self.collect(inner, next, runs);
+        }
+    }
+
+    // Use the same shaped runs for word wrapping, link hit testing and painting.
+    fn paragraph(
+        &mut self,
+        parts: &[Inline],
+        area: Rect,
+        size: f32,
+        bold: bool,
+        align: Alignment,
+        ctx: &UiContext<'_>,
+    ) -> f32 {
+        let mut runs = Vec::new();
+        let weight = if bold {
+            FontWeight::SemiBold
+        } else {
+            FontWeight::Regular
+        };
+        self.collect(
+            parts,
+            Style {
+                weight,
+                ..Style::default()
+            },
+            &mut runs,
+        );
+        let s = ctx.theme.spacing;
+        let mut text = String::new();
+        let mut styles = Vec::new();
+        let mut row = (font::line_height(size) + s.s1).max(area.height);
+        let min = target(ctx);
+        for &(part, style) in &runs {
+            let start = text.len();
+            text.push_str(part);
+            let mut padding = if style.code { s.s1 } else { 0. };
+            if style.link.is_some() {
+                row = row.max(min);
+                let w = font::measure_text(part, size, style.weight).width;
+                padding = padding.max((min - w) * 0.5);
+            }
+            styles.push(StyleRun {
+                weight: style.weight,
+                range: start..text.len(),
+                padding,
+            });
+        }
+        let layout = TextLayout::styled(
+            &text,
+            size,
+            weight,
+            WrapMode::Word,
+            Some(area.width),
+            &styles,
+        );
+        let mut y = area.y;
+        for (i, line) in layout.lines.iter().enumerate() {
+            let gap = (area.width - line.bounds.width).max(0.);
+            let left = area.x
+                + match align {
+                    Alignment::Left => 0.,
+                    Alignment::Center => gap * 0.5,
+                    Alignment::Right => gap,
+                };
+            let mut shift = 0.;
+            let mut last_hit = None::<f32>;
+            let first = styles.partition_point(|run| run.range.end <= line.range.start);
+            for (j, run) in styles.iter().enumerate().skip(first) {
+                if run.range.start >= line.range.end {
+                    break;
+                }
+                let a = run.range.start.max(line.range.start);
+                let b = run.range.end.min(line.range.end);
+                let style = runs[j].1;
+                let x = layout.x_for_byte(i, a);
+                let w = layout.x_for_byte(i, b) - x;
+                // A soft wrap can leave just one glyph of a link on this
+                // line. Reserve its minimum hit area before placing neighbors.
+                let occupied = if style.link.is_some() { w.max(min) } else { w };
+                let mut start = left + x + shift;
+                if let (Some(_), Some(right)) = (style.link, last_hit) {
+                    start = start.max(right + s.s2);
+                }
+                if start + occupied > area.right() + 0.01 && start > area.x {
+                    if last_hit.is_some() || x > 0. {
+                        y += row;
+                        last_hit = None;
+                    }
+                    start = area.x;
+                }
+                let rect = Rect::new(start, y, occupied, row);
+                shift = rect.right() - (left + x + w);
+                if let Some(action) = style.link {
+                    last_hit = Some(rect.right());
+                    self.hits.push((rect, action));
+                }
+                self.fragments.push(Fragment {
+                    rect,
+                    size,
+                    style,
+                    text: text[a..b].to_owned(),
+                    inset: if a == run.range.start {
+                        run.padding
+                    } else {
+                        0.
+                    },
+                });
+            }
+            y += row;
+        }
+        y - area.y
+    }
+
+    fn table(
+        &mut self,
+        headers: &[Vec<Inline>],
+        alignments: &[Alignment],
+        rows: &[Vec<Vec<Inline>>],
+        area: Rect,
+        ctx: &UiContext<'_>,
+    ) -> f32 {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let mut y = area.y;
+        let count = headers.len().max(1);
+        let fit = (area.width / (target(ctx) + s.s4)).floor().max(1.) as usize;
+        let cols = count.min(fit);
+        let col = area.width / cols as f32;
+        for (index, cells) in std::iter::once(headers)
+            .chain(rows.iter().map(Vec::as_slice))
+            .enumerate()
+        {
+            let top = y;
+            for (band, chunk) in cells.chunks(cols).enumerate() {
+                let mut height = target(ctx);
+                for (i, cell) in chunk.iter().enumerate() {
+                    let slot = Rect::new(area.x + i as f32 * col + s.s2, y + s.s1, col - s.s4, 0.);
+                    let align = alignments
+                        .get(band * cols + i)
+                        .copied()
+                        .unwrap_or(Alignment::Left);
+                    height = height.max(self.paragraph(
+                        cell,
+                        slot,
+                        copy_size(ctx),
+                        index == 0,
+                        align,
+                        ctx,
+                    ));
+                }
+                y += height + s.s2;
+            }
+            if index == 0 {
+                self.fills.push((
+                    Rect::new(area.x, top, area.width, y - top),
+                    p.surface_raised,
+                ))
+            }
+            self.fills.push((
+                Rect::new(area.x, y, area.width, t.focus_width * 0.5),
+                p.border,
+            ));
+        }
+        y - area.y
+    }
+}
+
+/// Markdown reader with tab traversal, inline actions and embedded code blocks.
+/// Link activation reports a destination without launching an external browser.
+pub struct MarkdownView {
+    id: WidgetId,
+    document: Document,
+    bounds: Rect,
+    page: Page,
+    code: Vec<CodeBlock>,
+    tasks: Vec<bool>,
+    offset: f32,
+    limit: f32,
+    active: Option<usize>,
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    activated: Option<String>,
+    toggled: Option<(usize, bool)>,
+}
+
+impl MarkdownView {
+    /// Parses a Markdown source string.
+    pub fn new(source: impl AsRef<str>) -> Self {
+        Self::from_document(parse(source.as_ref()))
+    }
+    /// Mounts a parsed document.
+    pub fn from_document(document: Document) -> Self {
+        let mut code = Vec::new();
+        let mut tasks = Vec::new();
+        for block in &document.blocks {
+            match block {
+                Block::Code { tag, code: source } => {
+                    code.push(CodeBlock::new(Language::from_tag(tag), source))
+                }
+                Block::List { items, .. } => {
+                    tasks.extend(items.iter().filter_map(|item| item.checked))
+                }
+                _ => {}
+            }
+        }
+        Self {
+            id: WidgetId::next(),
+            document,
+            bounds: Rect::ZERO,
+            page: Page::default(),
+            code,
+            tasks,
+            offset: 0.,
+            limit: 0.,
+            active: None,
+            hover: None,
+            pressed: None,
+            activated: None,
+            toggled: None,
+        }
+    }
+    /// Shares a clipboard between all embedded Copy actions.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        let shared: Rc<RefCell<dyn Clipboard>> = Rc::new(RefCell::new(clipboard));
+        for block in &mut self.code {
+            block.clipboard = shared.clone()
+        }
+        self
+    }
+    /// Takes the latest unconsumed link activation.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        self.activated.take()
+    }
+    /// Takes the zero-based task index in document order and its new state.
+    pub fn take_toggled_task(&mut self) -> Option<(usize, bool)> {
+        self.toggled.take()
+    }
+    /// Current vertical offset in logical pixels.
+    #[must_use]
+    pub fn scroll_offset(&self) -> f32 {
+        self.offset
+    }
+
+    fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let scale = t.type_scale;
+        let inner = self.bounds.inset(Insets::all(s.s2));
+        let (x, w) = (inner.x, inner.width);
+        let mut y = inner.y - self.offset;
+        let mut page = Page::default();
+        let mut children = Vec::new();
+        let mut code = 0;
+        let mut task = 0;
+        let min = target(ctx);
+        for block in &self.document.blocks {
+            let area = Rect::new(x, y, w, 0.);
+            match block {
+                Block::Heading { level, content } => {
+                    let size = match level {
+                        1 => scale.display,
+                        2 => scale.heading,
+                        3 | 4 => scale.copy_lg,
+                        _ => scale.copy,
+                    };
+                    y += page.paragraph(content, area, size, true, Alignment::Left, ctx);
+                }
+                Block::Paragraph(parts) => {
+                    y += page.paragraph(parts, area, copy_size(ctx), false, Alignment::Left, ctx)
+                }
+                Block::Quote(parts) => {
+                    let slot = Rect::new(x + s.s4, y + s.s2, w - s.s8, 0.);
+                    let h =
+                        page.paragraph(parts, slot, copy_size(ctx), false, Alignment::Left, ctx)
+                            + s.s4;
+                    page.fills.push((Rect::new(x, y, w, h), p.surface_sunken));
+                    page.fills
+                        .push((Rect::new(x, y, t.focus_width, h), p.muted));
+                    y += h
+                }
+                Block::Rule => {
+                    page.fills
+                        .push((Rect::new(x, y, w, t.focus_width * 0.5), p.border));
+                    y += t.focus_width * 0.5;
+                }
+                Block::List { start, items } => {
+                    for (i, item) in items.iter().enumerate() {
+                        if i > 0 {
+                            y += if ctx.compact { s.s2 } else { s.s1 }
+                        }
+                        let mut indent = min;
+                        if item.checked.is_some() {
+                            let a = page.action(Action::Task(task));
+                            page.hits.push((Rect::new(x, y, min, min), a));
+                            task += 1;
+                        } else {
+                            let marker = start.map_or_else(
+                                || "•".into(),
+                                |n| format!("{}.", n.saturating_add(i)),
+                            );
+                            let size = copy_size(ctx);
+                            let m = font::measure_text(&marker, size, FontWeight::Regular);
+                            indent = indent.max(m.width + s.s2);
+                            page.fragments.push(Fragment {
+                                rect: Rect::new(x + (indent - m.width) * 0.5, y, m.width, min),
+                                style: Style::default(),
+                                text: marker,
+                                size,
+                                inset: 0.,
+                            });
+                        }
+                        indent += s.s2;
+                        let slot = Rect::new(x + indent, y, w - indent, min);
+                        y += page.paragraph(
+                            &item.content,
+                            slot,
+                            copy_size(ctx),
+                            false,
+                            Alignment::Left,
+                            ctx,
+                        );
+                    }
+                }
+                Block::Table {
+                    headers,
+                    alignments,
+                    rows,
+                } => y += page.table(headers, alignments, rows, area, ctx),
+                Block::Code { .. } => {
+                    let child = &mut self.code[code];
+                    let h = child.height(ctx);
+                    children.push(child.layout(Rect::new(x, y, w, h), ctx));
+                    let action = page.action(Action::Copy(code));
+                    page.hits.push((child.copy_bounds(), action));
+                    code += 1;
+                    y += h;
+                }
+            }
+            y += s.s3;
+        }
+        for &(r, a) in &page.hits {
+            let name = match page.actions[a] {
+                Action::Link(_) => "Link",
+                Action::Task(_) => "Task",
+                Action::Copy(_) => continue,
+            };
+            children.push(
+                LayoutNode::new(WidgetId::next(), name, WidgetRole::Control, r)
+                    .with_contrast(p.text, p.bg, false),
+            );
+        }
+        self.limit = (y - s.s3 + self.offset - inner.bottom()).max(0.);
+        self.page = page;
+        children
+    }
+
+    fn scroll(&mut self, to: f32, ctx: &UiContext<'_>) -> bool {
+        let next = to.clamp(0., self.limit);
+        if next == self.offset {
+            return false;
+        }
+        self.offset = next;
+        self.hover = None;
+        self.compose(ctx);
+        true
+    }
+    fn hit(&self, p: Point) -> Option<usize> {
+        if !self.bounds.contains_half_open(p) {
+            return None;
+        }
+        self.page
+            .hits
+            .iter()
+            .find(|(r, _)| r.contains_half_open(p))
+            .map(|&(_, i)| i)
+    }
+    fn visit(&mut self, back: bool, ctx: &UiContext<'_>) -> EventResponse {
+        let count = self.page.actions.len();
+        let next = if back {
+            self.active.unwrap_or(count).checked_sub(1)
+        } else {
+            Some(self.active.map_or(0, |i| i + 1)).filter(|&i| i < count)
+        };
+        if next.is_none() && ctx.is_focused(self.id) {
+            return EventResponse::IGNORED;
+        }
+        self.active = next;
+        if let Some((r, _)) = self.page.hits.iter().find(|(_, a)| Some(*a) == next) {
+            let inset = ctx.theme.spacing.s2;
+            // Keep short snippets visible with the focused Copy action.
+            let r = self
+                .focused_code()
+                .map(|i| self.code[i].bounds())
+                .filter(|b| b.height + 2. * inset <= self.bounds.height)
+                .unwrap_or(*r);
+            let delta = (r.y - self.bounds.y - inset).min(0.)
+                + (r.bottom() - self.bounds.bottom() + inset).max(0.);
+            self.scroll(self.offset + delta, ctx);
+        }
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
+    }
+    fn activate(&mut self, a: usize) {
+        match &self.page.actions[a] {
+            Action::Link(url) => self.activated = Some(url.clone()),
+            Action::Task(i) => {
+                self.tasks[*i] = !self.tasks[*i];
+                self.toggled = Some((*i, self.tasks[*i]));
+            }
+            Action::Copy(i) => self.code[*i].copy(),
+        }
+    }
+
+    fn focused_code(&self) -> Option<usize> {
+        match self.page.actions.get(self.active?) {
+            Some(Action::Copy(i)) => Some(*i),
+            _ => None,
+        }
+    }
+    fn input(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let repaint = EventResponse::HANDLED_REPAINT;
+        let ignored = EventResponse::IGNORED;
+        match *e {
+            Event::FocusLost => {
+                self.hover = None;
+                self.pressed = None;
+                self.active = None;
+                repaint
+            }
+            Event::PointerMove(pos) => {
+                let hit = self.hit(pos);
+                let changed = hit != self.hover;
+                self.hover = hit;
+                EventResponse {
+                    cursor: hit.map(|_| CursorIcon::Pointer),
+                    needs_repaint: changed,
+                    ..ignored
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.active = self.hit(pos);
+                self.pressed = self.active;
+                self.hover = self.active;
+                if self.bounds.contains_half_open(pos) {
+                    EventResponse {
+                        request_focus: true,
+                        ..repaint
+                    }
+                } else {
+                    EventResponse {
+                        release_focus: ctx.is_focused(self.id),
+                        needs_repaint: true,
+                        ..ignored
+                    }
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(a) = self.pressed.take() {
+                    if self.hit(pos) == Some(a) {
+                        self.activate(a)
+                    }
+                    repaint
+                } else {
+                    ignored
+                }
+            }
+            Event::Scroll {
+                pos,
+                delta_y,
+                modifiers,
+                ..
+            } if self.bounds.contains_half_open(pos) && !modifiers.shift => {
+                if self.scroll(self.offset + delta_y, ctx) {
+                    repaint
+                } else {
+                    ignored
+                }
+            }
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+            } => self.visit(modifiers.shift, ctx),
+            Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
+                let step = ctx.theme.spacing.s8;
+                let next = match key {
+                    Key::ArrowLeft | Key::ArrowRight if self.focused_code().is_none() => {
+                        return self.visit(key == Key::ArrowLeft, ctx);
+                    }
+                    Key::Enter | Key::Character(' ') => {
+                        if let Some(a) = self.active {
+                            self.activate(a);
+                            return repaint;
+                        }
+                        return ignored;
+                    }
+                    Key::Escape => {
+                        self.active = None;
+                        self.pressed = None;
+                        return EventResponse {
+                            release_focus: true,
+                            ..repaint
+                        };
+                    }
+                    Key::ArrowUp => self.offset - step,
+                    Key::ArrowDown => self.offset + step,
+                    Key::PageUp => self.offset - self.bounds.height + step,
+                    Key::PageDown => self.offset + self.bounds.height - step,
+                    Key::Home => 0.,
+                    Key::End => self.limit,
+                    _ => return ignored,
+                };
+                if self.scroll(next, ctx) {
+                    repaint
+                } else {
+                    ignored
+                }
+            }
+            _ => ignored,
+        }
+    }
+}
+
+impl Widget for MarkdownView {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        full(
+            c,
+            if c.max_height.is_finite() {
+                c.max_height
+            } else {
+                ctx.theme.control_heights.md * 12.
+            },
+            ctx.theme,
+        )
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        let mut children = self.compose(ctx);
+        if self.offset > self.limit {
+            self.offset = self.limit;
+            children = self.compose(ctx);
+        }
+        let p = &ctx.theme.palette;
+        LayoutNode::new(self.id, "MarkdownView", WidgetRole::Container, r)
+            .with_clip_policy(ClipPolicy::ScrollViewport)
+            .with_contrast(p.text, p.bg, false)
+            .with_children(children)
+    }
+
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        let radius = CornerRadii::all(t.radii.xs);
+        let visible = ctx.is_focus_visible(self.id);
+        if visible {
+            focus(c, self.bounds, CornerRadii::all(t.radii.md), t)
+        }
+        c.push_clip(self.bounds);
+        for &(rect, color) in &self.page.fills {
+            c.fill_rect(rect, color)
+        }
+        for &(r, a) in &self.page.hits {
+            if r.intersection(&self.bounds).is_none()
+                || matches!(self.page.actions[a], Action::Copy(_))
+            {
+                continue;
+            }
+            if self.pressed == Some(a) || self.hover == Some(a) {
+                c.fill_rounded_rect(
+                    r,
+                    radius,
+                    if self.pressed == Some(a) {
+                        p.press
+                    } else {
+                        p.hover
+                    },
+                );
+            }
+            if visible && self.active == Some(a) {
+                focus(c, r, radius, t)
+            }
+            if let Action::Task(i) = self.page.actions[a] {
+                let size = t.control_heights.xs - s.s2;
+                let check = Rect::new(
+                    r.center().x - size * 0.5,
+                    r.center().y - size * 0.5,
+                    size,
+                    size,
+                );
+                if self.tasks[i] {
+                    c.fill_rounded_rect(check, radius, p.accent);
+                    draw_icon(
+                        c,
+                        check.inset(Insets::all(s.s0_5)),
+                        IconName::Check,
+                        t.focus_width,
+                        p.accent_text,
+                    );
+                } else {
+                    c.stroke_rounded_rect(check, radius, t.focus_width * 0.75, p.muted);
+                }
+            }
+        }
+        for f in &self.page.fragments {
+            if f.rect.intersection(&self.bounds).is_none() {
+                continue;
+            }
+            let m = font::measure_text(&f.text, f.size, f.style.weight);
+            let r = Rect::new(
+                f.rect.x + f.inset,
+                f.rect.center().y - m.height * 0.5,
+                m.width,
+                m.height,
+            );
+            if f.style.code {
+                c.fill_rounded_rect(
+                    Rect::new(f.rect.x, r.y, f.rect.width, r.height),
+                    radius,
+                    p.surface_raised,
+                );
+            }
+            let color = if f.style.link.is_some() {
+                ink(p.accent_ink, p.bg, t)
+            } else {
+                p.text
+            };
+            if f.style.italic {
+                // Synthetic oblique for the weight-only font API. Shear narrow
+                // horizontal bands of the same shaped run without moving its baseline.
+                let pixel = 1. / ctx.scale_factor.max(1.);
+                let top_px = (r.y / pixel).floor() as i32;
+                let bottom_px = (r.bottom() / pixel).ceil() as i32;
+                for scanline in top_px..bottom_px {
+                    let top = scanline as f32 * pixel;
+                    c.push_clip(Rect::new(r.x - s.s1, top, r.width + s.s2, pixel));
+                    let shift = (r.center().y - top) * 0.18;
+                    c.draw_text(
+                        &f.text,
+                        Point::new(r.x + shift, r.y),
+                        f.size,
+                        f.style.weight,
+                        color,
+                    );
+                    c.pop_clip();
+                }
+            } else {
+                c.draw_text(&f.text, Point::new(r.x, r.y), f.size, f.style.weight, color);
+            }
+            if f.style.strike {
+                c.fill_rect(
+                    Rect::new(r.x, r.center().y, r.width, t.focus_width * 0.5),
+                    color,
+                )
+            }
+            if f.style.link.is_some() {
+                c.fill_rect(
+                    Rect::new(r.x, r.bottom() - s.s0_5, r.width, t.focus_width * 0.5),
+                    color,
+                )
+            }
+        }
+        for (i, child) in self.code.iter().enumerate() {
+            if child.bounds().intersection(&self.bounds).is_some() {
+                let focused = (visible && self.focused_code() == Some(i)).then_some(child.id());
+                child.paint(c, &UiContext { focused, ..*ctx });
+            }
+        }
+        if self.limit > 0. {
+            let h = self.bounds.height;
+            let thumb = (h * h / (h + self.limit)).max(t.control_heights.xs).min(h);
+            let y = self.bounds.y + (h - thumb) * self.offset / self.limit;
+            c.fill_rounded_rect(
+                Rect::new(self.bounds.right() - s.s1, y, s.s1, thumb),
+                CornerRadii::all(t.radii.pill),
+                p.muted,
+            );
+        }
+        c.pop_clip();
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let mut resp = self.input(e, ctx);
+        let selected = self.focused_code();
+        for (i, child) in self.code.iter_mut().enumerate() {
+            let focused = (ctx.is_focused(self.id) && selected == Some(i)).then_some(child.id());
+            let route = match *e {
+                Event::FocusLost | Event::Tick { .. } => true,
+                Event::Scroll { pos, .. } => !resp.handled && self.bounds.contains_half_open(pos),
+                Event::KeyDown {
+                    key: Key::ArrowLeft | Key::ArrowRight,
+                    ..
+                } => focused.is_some(),
+                _ => false,
+            };
+            if route {
+                resp = resp.merge(child.handle_event(e, &UiContext { focused, ..*ctx }))
+            }
+            let is_copy = |a: Option<usize>| matches!(a.and_then(|a|self.page.actions.get(a)),Some(Action::Copy(j)) if *j==i);
+            child.pointer_state(is_copy(self.hover), is_copy(self.pressed));
+            resp.request_tick |= child.feedback();
+        }
+        resp
+    }
+}

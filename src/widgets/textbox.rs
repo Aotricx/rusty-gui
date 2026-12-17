@@ -1,0 +1,907 @@
+//! Single-line accessible `TextBox` widget built strictly on `rusty-gui` design tokens.
+
+use crate::color::Color;
+use crate::event::{Event, EventResponse, Key, MouseButton};
+use crate::font::{self, FontWeight};
+use crate::geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
+use crate::layout::{LayoutNode, WidgetRole};
+use crate::paint::Canvas;
+use crate::widget::{UiContext, Widget, WidgetId};
+
+use crate::Modifiers;
+use crate::clipboard::{Clipboard, SystemClipboard};
+use crate::input::CursorIcon;
+use crate::text::{
+    Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
+};
+use std::{cell::RefCell, fmt, rc::Rc};
+
+/// Single-line input with horizontal scrolling and grapheme-aware editing.
+pub type TextBox = TextField<false>;
+
+/// Standard caret blink half-period in milliseconds (530ms on, 530ms off).
+const CARET_BLINK_MS: f32 = 530.0;
+
+#[derive(Clone)]
+struct Backend(Rc<RefCell<dyn Clipboard>>);
+
+impl fmt::Debug for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Clipboard")
+    }
+}
+
+/// Shared implementation of [`TextBox`] and [`super::TextEditor`].
+#[derive(Debug, Clone)]
+pub struct TextField<const MULTILINE: bool> {
+    id: WidgetId,
+    editor: EditorState,
+    layout: Option<TextLayout>,
+    clipboard: Backend,
+    caret_width: f32,
+    blink_ms: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+    drag: Option<Point>,
+    placeholder: String,
+    label: Option<String>,
+    disabled: bool,
+    error: bool,
+    hovered: bool,
+    bounds: Rect,
+    text_rect: Rect,
+}
+
+impl<const M: bool> Default for TextField<M> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const M: bool> TextField<M> {
+    /// Creates an empty, enabled field with a fresh [`WidgetId`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            editor: EditorState::new(M),
+            layout: None,
+            clipboard: Backend(Rc::new(RefCell::new(SystemClipboard::new()))),
+            caret_width: 0.,
+            blink_ms: 0.,
+            scroll_x: 0.,
+            scroll_y: 0.,
+            drag: None,
+            placeholder: String::new(),
+            label: None,
+            disabled: false,
+            error: false,
+            hovered: false,
+            bounds: Rect::ZERO,
+            text_rect: Rect::ZERO,
+        }
+    }
+
+    /// Assigns an explicit [`WidgetId`] (useful for deterministic tests and fixtures).
+    #[must_use]
+    pub fn with_id(mut self, id: WidgetId) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Injects a clipboard backend. Clones share the same backend.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = Backend(Rc::new(RefCell::new(clipboard)));
+        self
+    }
+
+    /// Initializes the document with the caret at the end.
+    #[must_use]
+    pub fn with_value(mut self, value: impl Into<String>) -> Self {
+        self.reset(value.into());
+        self
+    }
+
+    fn reset(&mut self, value: String) {
+        self.stop_drag();
+        self.editor = if M {
+            EditorState::multiline(value)
+        } else {
+            EditorState::single_line(sanitize_single_line(&value))
+        };
+        self.scroll_x = 0.;
+        self.scroll_y = 0.;
+        self.blink_ms = 0.;
+        if let Some(layout) = &self.layout {
+            self.reflow(layout.font_size);
+            self.reveal();
+        }
+    }
+
+    /// Sets the placeholder text displayed when the input value is empty.
+    #[must_use]
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = sanitize_single_line(&placeholder.into());
+        self
+    }
+
+    /// Sets an accessible debug label reported in [`LayoutNode::label`].
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Sets whether this field is disabled (ignores pointer and keyboard input).
+    #[must_use]
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.set_disabled(disabled);
+        self
+    }
+
+    /// Sets whether this field displays its invalid / error state.
+    #[must_use]
+    pub fn with_error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.editor.buffer.revision()
+    }
+
+    /// Returns the current text value.
+    #[must_use]
+    pub fn value(&self) -> &str {
+        self.editor.text()
+    }
+
+    /// Replaces the document, clearing history and clamping the previous caret.
+    pub fn set_value(&mut self, value: impl Into<String>) {
+        let caret = self.caret();
+        self.reset(value.into());
+        self.set_caret(caret);
+    }
+
+    /// Directional (anchor, head) UTF-8 byte offsets, or None for a collapsed caret.
+    #[must_use]
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let s = self.editor.selection;
+        (!s.is_empty()).then_some((s.anchor, s.head))
+    }
+
+    /// Returns the selected slice, in document order.
+    #[must_use]
+    pub fn selected_text(&self) -> &str {
+        self.editor.selected_text()
+    }
+
+    /// Selects the full document.
+    pub fn select_all(&mut self) {
+        self.editor.apply(Edit::SelectAll, None);
+        self.reveal();
+    }
+
+    /// Collapses a selection at its moving end.
+    pub fn clear_selection(&mut self) {
+        self.editor.finish_preedit();
+        self.editor.history.break_coalescing();
+        self.editor.selection = Selection::caret(self.editor.selection.head);
+        self.editor.preferred_x = None;
+        self.reveal();
+    }
+
+    /// Returns the placeholder text.
+    #[must_use]
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
+    /// Returns `true` if the field is disabled.
+    #[must_use]
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// Updates the disabled state.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+        if disabled {
+            self.cancel_preedit();
+            self.hovered = false;
+            self.stop_drag();
+        }
+    }
+
+    /// Returns `true` if the field is currently in its error state.
+    #[must_use]
+    pub fn is_error(&self) -> bool {
+        self.error
+    }
+
+    /// Updates the error state.
+    pub fn set_error(&mut self, error: bool) {
+        self.error = error;
+    }
+
+    /// Returns `true` while the pointer is hovering over this control.
+    #[must_use]
+    pub fn is_hovered(&self) -> bool {
+        self.hovered
+    }
+
+    /// Returns `true` while the primary pointer button is pressed inside this control.
+    #[must_use]
+    pub fn is_pressed(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Returns the current caret position as a character index (`0..=chars`).
+    #[must_use]
+    pub fn caret(&self) -> usize {
+        self.value()[..self.editor.selection.head].chars().count()
+    }
+
+    /// Sets the character index, snapping back to a grapheme boundary.
+    pub fn set_caret(&mut self, char_index: usize) {
+        let byte = self
+            .value()
+            .char_indices()
+            .nth(char_index)
+            .map_or(self.value().len(), |(i, _)| i);
+        self.editor.selection = Selection::caret(clamp_to_grapheme_boundary(self.value(), byte));
+        self.editor.affinity = Affinity::Downstream;
+        self.clear_selection();
+    }
+
+    /// Vertical viewport offset in logical pixels.
+    #[must_use]
+    pub fn scroll_y(&self) -> f32 {
+        self.scroll_y
+    }
+
+    /// Returns the current horizontal scroll offset in logical pixels.
+    #[must_use]
+    pub fn scroll_x(&self) -> f32 {
+        self.scroll_x
+    }
+
+    /// Returns the last laid-out outer border-box rectangle.
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    /// Returns the last laid-out inner text clipping rectangle.
+    #[must_use]
+    pub fn text_rect(&self) -> Rect {
+        self.text_rect
+    }
+
+    fn show_error_indicator(&self) -> bool {
+        self.error && !self.disabled
+    }
+
+    fn error_icon_size(&self, ctx: &UiContext<'_>) -> f32 {
+        ctx.theme.spacing.s4
+    }
+
+    fn compute_padding(&self, ctx: &UiContext<'_>) -> Insets {
+        let s = &ctx.theme.spacing;
+        let pad_v = if ctx.compact { s.s2 } else { s.s1_5 };
+        let pad_right = if self.show_error_indicator() {
+            s.s3 + self.error_icon_size(ctx) + s.s2
+        } else {
+            s.s3
+        };
+        Insets {
+            top: pad_v,
+            right: pad_right,
+            bottom: pad_v,
+            left: s.s3,
+        }
+    }
+
+    fn fill_color(&self, ctx: &UiContext<'_>) -> Color {
+        let p = &ctx.theme.palette;
+        if self.disabled {
+            p.bg
+        } else {
+            p.surface_sunken
+        }
+    }
+
+    fn border_style(&self, ctx: &UiContext<'_>) -> (Color, f32) {
+        let p = &ctx.theme.palette;
+        let focused = ctx.is_focused(self.id) && !self.disabled;
+        if self.disabled {
+            (p.border_subtle, 1.0)
+        } else if self.error {
+            (p.danger, 1.5)
+        } else if focused {
+            (p.focus, 1.5)
+        } else if self.is_pressed() || self.hovered {
+            (p.border_strong, 1.0)
+        } else {
+            (p.border, 1.0)
+        }
+    }
+
+    fn text_color(&self, ctx: &UiContext<'_>) -> Color {
+        let p = &ctx.theme.palette;
+        if self.disabled || self.value().is_empty() {
+            p.muted
+        } else {
+            p.text
+        }
+    }
+
+    fn reflow(&mut self, size: f32) {
+        let limit = M.then_some((self.text_rect.width - self.caret_width).max(0.));
+        let wrap = if M { WrapMode::Word } else { WrapMode::None };
+        self.layout
+            .get_or_insert_with(|| TextLayout::single_line("", size, FontWeight::Regular))
+            .update(&self.editor.buffer, size, FontWeight::Regular, wrap, limit);
+    }
+
+    fn reveal(&mut self) {
+        let Some(layout) = &self.layout else { return };
+        let caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
+        let (start, extent, total, available, scroll) = if M {
+            (
+                caret.y,
+                caret.height,
+                layout.size.height,
+                self.text_rect.height,
+                &mut self.scroll_y,
+            )
+        } else {
+            (
+                caret.x,
+                caret.width,
+                layout.size.width + caret.width,
+                self.text_rect.width,
+                &mut self.scroll_x,
+            )
+        };
+        *scroll = scroll
+            .min(start)
+            .max(start + extent - available)
+            .clamp(0., (total - available).max(0.));
+    }
+
+    fn origin(&self, layout: &TextLayout) -> Point {
+        let r = self.text_rect;
+        Point::new(
+            r.x - self.scroll_x,
+            if M {
+                r.y - self.scroll_y
+            } else {
+                r.center().y - layout.size.height * 0.5
+            },
+        )
+    }
+
+    /// Returns the active marked text and relative UTF-8 selection.
+    pub fn composition(&self) -> Option<&crate::text::Composition> {
+        self.editor.composition.as_ref()
+    }
+
+    fn cancel_preedit(&mut self) {
+        if self.composition().is_some() {
+            self.editor.cancel_composition();
+            if let Some(l) = &self.layout {
+                self.reflow(l.font_size);
+            }
+            self.reveal();
+        }
+    }
+
+    /// Returns `true` when the text caret is currently painted (focused, visible blink phase or reduced motion).
+    #[must_use]
+    pub fn is_caret_visible(&self, ctx: &UiContext<'_>) -> bool {
+        !self.disabled
+            && ctx.is_focused(self.id)
+            && (self.editor.selection.is_empty() || self.composition().is_some())
+            && (ctx.theme.motion.reduced || self.blink_ms < CARET_BLINK_MS)
+    }
+
+    fn wants_blink(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
+        focused
+            && !self.disabled
+            && !ctx.theme.motion.reduced
+            && (self.editor.selection.is_empty() || self.composition().is_some())
+    }
+
+    fn wants_tick(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
+        self.needs_drag_tick() || self.wants_blink(focused, ctx)
+    }
+
+    fn needs_drag_tick(&self) -> bool {
+        let (Some(pos), Some(layout)) = (self.drag, &self.layout) else {
+            return false;
+        };
+        let r = self.text_rect;
+        if M {
+            (pos.y < r.y && self.scroll_y > 0.)
+                || (pos.y > r.bottom() && self.scroll_y < layout.size.height - r.height)
+        } else {
+            (pos.x < r.x && self.scroll_x > 0.)
+                || (pos.x > r.right()
+                    && self.scroll_x < layout.size.width + self.caret_width - r.width)
+        }
+    }
+
+    fn stop_drag(&mut self) {
+        self.drag = None;
+        self.editor.pointer_up();
+    }
+
+    fn extend_drag(&mut self, pos: Point, step: f32) {
+        let Some(layout) = &self.layout else { return };
+        // Scroll in pixels before hit testing. A tiny per-frame delta may never
+        // cross the midpoint of a wide glyph if each tick snaps to the caret.
+        let r = self.text_rect;
+        let (pointer, start, end, limit, offset) = if M {
+            (
+                pos.y,
+                r.y,
+                r.bottom(),
+                layout.size.height - r.height,
+                &mut self.scroll_y,
+            )
+        } else {
+            (
+                pos.x,
+                r.x,
+                r.right(),
+                layout.size.width + self.caret_width - r.width,
+                &mut self.scroll_x,
+            )
+        };
+        let distance = pointer - pointer.clamp(start, end);
+        *offset = (*offset + distance.clamp(-step, step)).clamp(0., limit.max(0.));
+        let origin = self.origin(layout);
+        let point = Point::new(
+            pos.x.clamp(r.x, r.right()) - origin.x,
+            pos.y.clamp(r.y, r.bottom()) - origin.y,
+        );
+        self.editor.pointer_drag(point, layout);
+        if distance == 0. {
+            self.reveal();
+        }
+    }
+
+    fn key(&mut self, key: Key, m: Modifiers) -> bool {
+        if m.meta || m.ctrl {
+            if let Key::Character(c) = key {
+                let mut clipboard = self.clipboard.0.borrow_mut();
+                match c.to_ascii_lowercase() {
+                    'a' => {
+                        self.editor.apply(Edit::SelectAll, None);
+                    }
+                    'z' => {
+                        self.editor
+                            .apply(if m.shift { Edit::Redo } else { Edit::Undo }, None);
+                    }
+                    'c' => {
+                        let _ = self.editor.copy(&mut *clipboard);
+                    }
+                    'x' => {
+                        let _ = self.editor.cut(&mut *clipboard);
+                    }
+                    'v' => {
+                        if let Ok(Some(text)) = clipboard.read_text() {
+                            let value = if M { text } else { sanitize_single_line(&text) };
+                            if !value.is_empty() {
+                                self.editor.paste_text(&value);
+                            }
+                        }
+                    }
+                    _ => return false,
+                }
+                return true;
+            }
+        }
+        let page = self.layout.as_ref().map_or(1, |l| {
+            (self.text_rect.height / font::line_height(l.font_size)) as usize
+        });
+        let Some(edit) = super::text_editor::command(key, m, M, page) else {
+            return false;
+        };
+        self.editor.apply(edit, self.layout.as_ref());
+        true
+    }
+
+    fn paint_error_indicator(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let size = self.error_icon_size(ctx);
+        if self.bounds.width < size + t.spacing.s3 * 2.0 {
+            return;
+        }
+        let cx = self.bounds.right() - t.spacing.s3 - size * 0.5;
+        let cy = self.bounds.center().y;
+        let r = size * 0.5;
+        let ring = Rect::new(cx - r, cy - r, size, size);
+        let stroke = (t.focus_width * 0.75).max(1.0);
+        let color = t.palette.danger;
+
+        canvas.stroke_rounded_rect(ring, CornerRadii::all(t.radii.pill), stroke, color);
+        canvas.draw_line(
+            Point::new(cx, cy - r * 0.475),
+            Point::new(cx, cy + r * 0.075),
+            stroke,
+            color,
+        );
+        canvas.fill_circle(Point::new(cx, cy + r * 0.45), stroke * 0.6, color);
+    }
+}
+
+impl<const M: bool> Widget for TextField<M> {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
+        let desired_w = ctx.theme.spacing.s8 * 8.0;
+        let desired_h = if M {
+            ctx.control_height() * 4.
+        } else {
+            ctx.control_height()
+        };
+        constraints.constrain(Size::new(desired_w, desired_h))
+    }
+
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = bounds;
+        let padding = self.compute_padding(ctx);
+        let rect = bounds.inset(padding);
+        let caret_width = ctx.theme.focus_width * 0.75;
+        let changed = caret_width != self.caret_width
+            || rect.size() != self.text_rect.size()
+            || self
+                .layout
+                .as_ref()
+                .is_none_or(|l| l.font_size != super::copy_size(ctx));
+        self.text_rect = rect;
+        self.caret_width = caret_width;
+        if changed {
+            self.reflow(super::copy_size(ctx));
+            self.reveal();
+        }
+        let kind = if M { "TextEditor" } else { "TextBox" };
+        let node_label = self
+            .label
+            .as_ref()
+            .map_or_else(|| kind.to_owned(), |name| format!("{kind}({name})"));
+
+        LayoutNode::new(self.id, node_label, WidgetRole::Control, bounds)
+            .with_padding(padding)
+            .with_content_bounds(self.text_rect)
+            .with_interactive(!self.disabled)
+            .with_contrast(self.text_color(ctx), self.fill_color(ctx), false)
+    }
+
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if self.bounds.is_empty() {
+            return;
+        }
+        let t = ctx.theme;
+        let radii = CornerRadii::all(t.radii.md);
+
+        if ctx.is_focus_visible(self.id) && !self.disabled {
+            canvas.draw_focus_ring(
+                self.bounds,
+                radii,
+                t.focus_width,
+                t.focus_offset,
+                t.palette.focus,
+            );
+        }
+
+        let fill = self.fill_color(ctx);
+        let (border_color, border_width) = self.border_style(ctx);
+        canvas.fill_rounded_rect(self.bounds, radii, fill);
+        canvas.stroke_rounded_rect(self.bounds, radii, border_width, border_color);
+
+        if self.show_error_indicator() {
+            self.paint_error_indicator(canvas, ctx);
+        }
+
+        let Some(layout) = &self.layout else { return };
+        let origin = self.origin(layout);
+        let offset = |r: Rect| Rect::new(origin.x + r.x, origin.y + r.y, r.width, r.height);
+        let visible = layout.visible_lines(
+            self.text_rect.y - origin.y,
+            self.text_rect.bottom() - origin.y,
+        );
+        canvas.push_clip(self.text_rect);
+        if !self.disabled {
+            for rect in layout.selection_on_lines(self.editor.selection, visible.clone()) {
+                canvas.fill_rect(offset(rect), t.palette.selected);
+            }
+        }
+        if self.value().is_empty() {
+            canvas.draw_text(
+                &self.placeholder,
+                origin,
+                layout.font_size,
+                layout.weight,
+                self.text_color(ctx),
+            );
+        } else {
+            for line in &layout.lines[visible.clone()] {
+                let rect = offset(line.bounds);
+                canvas.draw_text(
+                    &self.value()[line.range.clone()],
+                    Point::new(rect.x, rect.y),
+                    layout.font_size,
+                    layout.weight,
+                    self.text_color(ctx),
+                );
+            }
+        }
+        if let Some(mark) = self.composition() {
+            for rect in
+                layout.selection_on_lines(Selection::new(mark.range.start, mark.range.end), visible)
+            {
+                let r = offset(rect);
+                let height = t.focus_width * 0.5;
+                canvas.fill_rect(
+                    Rect::new(r.x, r.bottom() - height, r.width, height),
+                    t.palette.text,
+                );
+            }
+        }
+        if self.is_caret_visible(ctx) {
+            if let Some(caret) = self.ime_cursor_rect(ctx) {
+                canvas.fill_rect(caret, t.palette.focus);
+            }
+        }
+        canvas.pop_clip();
+    }
+
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.disabled || !ctx.is_focused(self.id) || self.text_rect.is_empty() {
+            return None;
+        }
+        let (doc, sel) = self.editor.committed_document();
+        crate::input::set_ime_document(&doc, sel);
+        let layout = self.layout.as_ref()?;
+        let origin = self.origin(layout);
+        let mut caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
+        caret.x = (origin.x + caret.x).min(self.text_rect.right() - caret.width);
+        caret.y += origin.y;
+        Some(caret)
+    }
+
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.disabled {
+            return EventResponse {
+                cursor: match event {
+                    Event::PointerMove(pos) if self.bounds.contains(*pos) => {
+                        Some(CursorIcon::NotAllowed)
+                    }
+                    _ => None,
+                },
+                ..EventResponse::IGNORED
+            };
+        }
+        if self.layout.is_none() {
+            self.reflow(super::copy_size(ctx));
+        }
+        let focused = ctx.is_focused(self.id);
+        let revision = self.editor.buffer.revision();
+        match event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            }
+            | Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+                ..
+            } => {
+                if !self.bounds.contains(*pos) {
+                    self.stop_drag();
+                    self.cancel_preedit();
+                    return EventResponse {
+                        release_focus: focused,
+                        needs_repaint: focused,
+                        ..EventResponse::IGNORED
+                    };
+                }
+                let count = if let Event::MultiClick { count, .. } = event {
+                    *count
+                } else {
+                    1
+                };
+                if let Some(layout) = &self.layout {
+                    let origin = self.origin(layout);
+                    self.editor.pointer_down(
+                        Point::new(pos.x - origin.x, pos.y - origin.y),
+                        count,
+                        modifiers.shift,
+                        layout,
+                    );
+                }
+                self.hovered = true;
+                self.drag = Some(*pos);
+                self.blink_ms = 0.;
+                self.reveal();
+                return EventResponse {
+                    request_focus: true,
+                    cursor: Some(CursorIcon::Text),
+                    request_tick: self.wants_tick(true, ctx),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::PointerMove(pos) => {
+                let old = self.hovered;
+                self.hovered = self.bounds.contains(*pos);
+                if self.drag.is_none() {
+                    return EventResponse {
+                        needs_repaint: old != self.hovered,
+                        request_tick: self.wants_blink(focused, ctx),
+                        cursor: if self.hovered {
+                            Some(CursorIcon::Text)
+                        } else if old {
+                            Some(CursorIcon::Default)
+                        } else {
+                            None
+                        },
+                        ..EventResponse::IGNORED
+                    };
+                }
+                self.drag = Some(*pos);
+                self.blink_ms = 0.;
+                self.extend_drag(*pos, ctx.theme.spacing.s4);
+                return EventResponse {
+                    request_tick: self.wants_tick(focused, ctx),
+                    cursor: Some(CursorIcon::Text),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::Tick { dt_ms } => {
+                let mut needs_repaint = false;
+                if let Some(pos) = self.drag {
+                    if self.needs_drag_tick() && *dt_ms > 0. {
+                        let before = (self.scroll_x, self.scroll_y, self.editor.selection);
+                        self.blink_ms = 0.;
+                        self.extend_drag(
+                            pos,
+                            ctx.theme.spacing.s4
+                                * (dt_ms / ctx.theme.motion.fast_ms.max(1.)).clamp(0., 1.),
+                        );
+                        needs_repaint =
+                            before != (self.scroll_x, self.scroll_y, self.editor.selection);
+                    }
+                } else if self.wants_blink(focused, ctx) && *dt_ms > 0. {
+                    let was_visible = self.blink_ms < CARET_BLINK_MS;
+                    self.blink_ms = (self.blink_ms + *dt_ms) % (CARET_BLINK_MS * 2.0);
+                    let is_visible = self.blink_ms < CARET_BLINK_MS;
+                    needs_repaint = was_visible != is_visible;
+                }
+                return EventResponse {
+                    request_tick: self.wants_tick(focused, ctx),
+                    needs_repaint,
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::PointerUp {
+                button: MouseButton::Left,
+                pos,
+                ..
+            } if self.is_pressed() => {
+                self.stop_drag();
+                self.blink_ms = 0.;
+                self.hovered = self.bounds.contains(*pos);
+                return EventResponse {
+                    request_tick: self.wants_blink(focused, ctx),
+                    cursor: Some(if self.hovered {
+                        CursorIcon::Text
+                    } else {
+                        CursorIcon::Default
+                    }),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::Scroll { pos, delta_y, .. } if M && self.bounds.contains(*pos) => {
+                let max = self
+                    .layout
+                    .as_ref()
+                    .map_or(0., |l| (l.size.height - self.text_rect.height).max(0.));
+                let next = (self.scroll_y + delta_y).clamp(0., max);
+                if next == self.scroll_y {
+                    return EventResponse {
+                        request_tick: self.wants_tick(focused, ctx),
+                        ..EventResponse::IGNORED
+                    };
+                }
+                self.scroll_y = next;
+                return EventResponse {
+                    request_tick: self.wants_tick(focused, ctx),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if focused => {
+                self.stop_drag();
+                self.blink_ms = 0.;
+                let composing = self.composition().is_some();
+                self.cancel_preedit();
+                return EventResponse {
+                    release_focus: !composing,
+                    request_tick: composing && self.wants_blink(true, ctx),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::KeyDown { key, modifiers } if focused => {
+                if !self.key(*key, *modifiers) {
+                    return EventResponse {
+                        request_tick: self.wants_tick(focused, ctx),
+                        ..EventResponse::IGNORED
+                    };
+                }
+            }
+            Event::Ime(ime) if focused => {
+                self.stop_drag();
+                self.editor.handle_ime(ime);
+            }
+            Event::TextInput(text) if focused => {
+                let value = if M {
+                    text.clone()
+                } else {
+                    sanitize_single_line(text)
+                };
+                if value.is_empty() {
+                    return EventResponse {
+                        request_tick: self.wants_tick(focused, ctx),
+                        ..EventResponse::IGNORED
+                    };
+                }
+                if self.composition().is_some() {
+                    self.editor.commit_composition(&value);
+                } else {
+                    self.editor.apply(Edit::Insert(value), None);
+                }
+            }
+            Event::FocusLost | Event::FocusGained => {
+                let lost = matches!(event, Event::FocusLost);
+                if lost {
+                    self.cancel_preedit();
+                }
+                self.stop_drag();
+                self.blink_ms = 0.;
+                return EventResponse {
+                    needs_repaint: true,
+                    request_tick: !lost && self.wants_blink(focused, ctx),
+                    ..EventResponse::IGNORED
+                };
+            }
+            _ => {
+                return EventResponse {
+                    request_tick: self.wants_tick(focused, ctx),
+                    ..EventResponse::IGNORED
+                };
+            }
+        }
+        if revision != self.editor.buffer.revision() {
+            self.reflow(super::copy_size(ctx));
+        }
+        self.blink_ms = 0.;
+        self.reveal();
+        EventResponse {
+            request_tick: self.wants_blink(focused, ctx),
+            ..EventResponse::HANDLED_REPAINT
+        }
+    }
+}
+
+fn sanitize_single_line(input: &str) -> String {
+    input.chars().filter(|c| !c.is_control()).collect()
+}

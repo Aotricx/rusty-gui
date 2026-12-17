@@ -1,0 +1,727 @@
+//! Typography engine backed by system TrueType fonts (`src/ttf.rs`) with cached analytical
+//! anti-aliased glyph bitmaps and a built-in pure-Rust vector fallback.
+//!
+//! On macOS this automatically loads Apple San Francisco (`SFNS.ttf`), and on Linux it prefers
+//! Adwaita Sans (Inter), Noto Sans, Liberation Sans, or DejaVu Sans — zero third-party crates.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::geometry::{Point, Size};
+use crate::ttf::{RasterGlyph, TrueTypeFont};
+
+/// Typographic weight controlling glyph thickness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontWeight {
+    /// Body and input text (`400`).
+    #[default]
+    Regular,
+    /// Single-line UI labels (`500`).
+    Medium,
+    /// Headings and emphasis (`600`).
+    SemiBold,
+}
+
+impl FontWeight {
+    /// Stroke radius factor used by the built-in vector fallback font.
+    #[must_use]
+    pub const fn stroke_factor(self) -> f32 {
+        match self {
+            Self::Regular => 0.044,
+            Self::Medium => 0.056,
+            Self::SemiBold => 0.070,
+        }
+    }
+
+    /// Extra stem weight in physical pixels for synthetic Medium/SemiBold on single-file TTFs.
+    #[must_use]
+    pub fn extra_weight_px(self, px_size: f32) -> f32 {
+        match self {
+            Self::Regular => 0.0,
+            Self::Medium => (px_size * 0.022).clamp(0.25, 0.75),
+            Self::SemiBold => (px_size * 0.046).clamp(0.55, 1.15),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct MaskKey {
+    face: usize,
+    glyph_id: u16,
+    px_tenths: u32,
+    weight: FontWeight,
+}
+
+const CANDIDATES: &[&str] = &[
+    // macOS system UI fonts (Apple SF Pro, then Helvetica Neue, then Arial)
+    "/System/Library/Fonts/SFNS.ttf",
+    "/System/Library/Fonts/HelveticaNeue.ttc",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    // Linux modern sans-serif UI fonts (Inter / Adwaita Sans, Noto, Liberation, DejaVu)
+    "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+    "/usr/share/fonts/inter/Inter-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Apple Symbols.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc",
+    "/System/Library/Fonts/Supplemental/Songti.ttc",
+    "/System/Library/Fonts/GeezaPro.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",
+    // Windows system UI fonts
+    "C:\\Windows\\Fonts\\segoeui.ttf",
+    "C:\\Windows\\Fonts\\arial.ttf",
+];
+
+static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
+    [const { OnceLock::new() }; CANDIDATES.len()];
+
+fn face(index: usize) -> Option<&'static TrueTypeFont> {
+    FACES
+        .get(index)?
+        .get_or_init(|| TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0))
+        .as_ref()
+}
+
+fn primary() -> Option<usize> {
+    static PRIMARY: OnceLock<Option<usize>> = OnceLock::new();
+    *PRIMARY.get_or_init(|| (0..FACES.len()).find(|&i| face(i).is_some()))
+}
+
+/// Returns whether a supported system TrueType face was found.
+#[must_use]
+pub fn has_system_truetype() -> bool {
+    primary().is_some()
+}
+
+fn resolve(ch: char) -> (usize, u16) {
+    let Some(first) = primary() else {
+        return (usize::MAX, 0);
+    };
+    for i in first..FACES.len() {
+        if let Some(f) = face(i) {
+            let id = f.glyph_index(ch);
+            if id != 0 {
+                return (i, id);
+            }
+        }
+    }
+    (first, 0)
+}
+
+/// A glyph in visual order with its source cluster in the original UTF-8 string.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapedGlyph {
+    /// Source grapheme byte range shared by all glyphs in the cluster.
+    pub cluster: Range<usize>,
+    /// Stable process-local system face slot, or usize::MAX for vector fallback.
+    pub face_index: usize,
+    /// Face-local TrueType glyph index. Zero denotes a missing mapping.
+    pub glyph_id: u16,
+    /// Logical horizontal pen advance, including leading kerning.
+    pub advance: f32,
+    /// Position relative to the current pen, in logical pixels.
+    pub offset: Point,
+    hidden: bool,
+}
+
+/// A line of glyphs with logical cluster associations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapedRun {
+    /// Glyphs ordered for painting.
+    pub glyphs: Vec<ShapedGlyph>,
+    /// Total logical advance.
+    pub width: f32,
+}
+
+/// Shapes a single line. This implements left-to-right cluster mapping and pair
+/// kerning. Contextual substitutions and bidi reordering are not performed.
+#[must_use]
+pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
+    let mut glyphs = Vec::with_capacity(text.len());
+    let mut width = 0.;
+    let mut previous = None;
+    let mut start = 0;
+    while start < text.len() {
+        let end = crate::text::segmentation::grapheme_cluster_end(text, start);
+        #[cfg(target_os = "macos")]
+        if needs_fallback(&text[start..end]) {
+            // A flag or ZWJ sequence has one advance, irrespective of how many
+            // scalar values make up its source cluster.
+            if let Some(GlyphBitmap::Color { advance, .. }) =
+                native_bitmap(&text[start..end], font_size, weight, [255; 3])
+            {
+                let (face_index, glyph_id) = text[start..end]
+                    .chars()
+                    .next()
+                    .map(resolve)
+                    .unwrap_or((usize::MAX, 0));
+                glyphs.push(ShapedGlyph {
+                    cluster: start..end,
+                    face_index,
+                    glyph_id,
+                    advance,
+                    offset: Point::ZERO,
+                    hidden: false,
+                });
+                width += advance;
+                previous = None;
+                start = end;
+                continue;
+            }
+        }
+        for ch in text[start..end].chars() {
+            let hidden = invisible(ch);
+            let (index, id) = if hidden {
+                (primary().unwrap_or(usize::MAX), 0)
+            } else {
+                resolve(ch)
+            };
+            let mut kern = 0.;
+            let advance = if hidden {
+                0.
+            } else if let Some(f) = face(index) {
+                if let Some((prior, gid)) = previous {
+                    if prior == index {
+                        kern = f.kerning_px(gid, id, font_size);
+                    }
+                }
+                previous = Some((index, id));
+                let a = f.advance_px(id, font_size);
+                if a > 0. {
+                    a + weight.extra_weight_px(font_size) * 0.45 + kern
+                } else {
+                    0.
+                }
+            } else {
+                fallback_glyph(ch).advance * unit_scale(font_size)
+            };
+            glyphs.push(ShapedGlyph {
+                cluster: start..end,
+                face_index: index,
+                glyph_id: id,
+                offset: Point::new(kern, 0.),
+                advance,
+                hidden,
+            });
+            width += advance;
+        }
+        start = end;
+    }
+    ShapedRun { glyphs, width }
+}
+
+/// Current CPU glyph cache accounting. Counters are cumulative since process start.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct GlyphCacheStats {
+    /// Maximum retained bytes.
+    pub budget: usize,
+    /// Charged coverage capacity and fixed per-entry storage.
+    pub bytes: usize,
+    /// Number of cached glyphs.
+    pub entries: usize,
+    /// Number of lookups served by retained glyphs.
+    pub hits: u64,
+    /// Number of glyphs evicted.
+    pub evictions: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum CacheKey {
+    Mask(MaskKey),
+    #[cfg(target_os = "macos")]
+    Color {
+        text: Arc<str>,
+        px_tenths: u32,
+        weight: FontWeight,
+        ink: [u8; 3],
+    },
+}
+
+#[derive(Clone)]
+pub(crate) enum GlyphBitmap {
+    Mask(Arc<RasterGlyph>),
+    #[cfg(target_os = "macos")]
+    Color {
+        width: u32,
+        height: u32,
+        bearing_x: i32,
+        bearing_y: i32,
+        advance: f32,
+        rgba: Arc<crate::scene::ImageData>,
+    },
+}
+
+#[derive(Default)]
+struct Cache {
+    stats: GlyphCacheStats,
+    entries: HashMap<CacheKey, GlyphBitmap>,
+    fifo: VecDeque<CacheKey>,
+}
+
+fn charge(key: &CacheKey, g: &GlyphBitmap) -> usize {
+    let data = match (key, g) {
+        (_, GlyphBitmap::Mask(g)) => size_of::<RasterGlyph>() + g.coverage.capacity(),
+        #[cfg(target_os = "macos")]
+        (CacheKey::Color { text, .. }, GlyphBitmap::Color { rgba, .. }) => {
+            size_of::<crate::scene::ImageData>()
+                + rgba.rgba().len()
+                + text.len()
+                + 2 * size_of::<usize>()
+        }
+        #[cfg(target_os = "macos")]
+        _ => unreachable!("cache key and bitmap kind disagree"),
+    };
+    data + 2 * size_of::<CacheKey>() + size_of::<GlyphBitmap>() + 2 * size_of::<usize>()
+}
+
+impl Cache {
+    fn trim(&mut self) {
+        while self.stats.bytes > self.stats.budget {
+            let Some(key) = self.fifo.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.entries.remove(&key) {
+                self.stats.bytes -= charge(&key, &old);
+                self.stats.evictions += 1;
+            }
+        }
+        self.stats.entries = self.entries.len();
+    }
+}
+
+fn cache() -> std::sync::MutexGuard<'static, Cache> {
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            Mutex::new(Cache {
+                stats: GlyphCacheStats {
+                    budget: 8 * 1024 * 1024,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        })
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sets the process-wide CPU raster budget in bytes. Zero disables retention.
+/// Outstanding draw calls retain their own references during eviction.
+pub fn set_glyph_cache_budget(bytes: usize) {
+    let mut c = cache();
+    c.stats.budget = bytes;
+    c.trim();
+    c.entries.shrink_to_fit();
+    c.fifo.shrink_to_fit();
+}
+
+/// Returns a consistent snapshot of CPU glyph cache usage.
+#[must_use]
+pub fn glyph_cache_stats() -> GlyphCacheStats {
+    cache().stats
+}
+
+fn cached(key: CacheKey, make: impl FnOnce() -> Option<GlyphBitmap>) -> Option<GlyphBitmap> {
+    {
+        let mut c = cache();
+        if let Some(g) = c.entries.get(&key).cloned() {
+            c.stats.hits += 1;
+            return Some(g);
+        }
+    }
+    // Rasterize outside the lock, then recheck after concurrent inserts or budget changes.
+    let glyph = make()?;
+    let cost = charge(&key, &glyph);
+    let mut c = cache();
+    if cost <= c.stats.budget && !c.entries.contains_key(&key) {
+        c.stats.bytes += cost;
+        c.entries.insert(key.clone(), glyph.clone());
+        c.fifo.push_back(key);
+        c.trim();
+    }
+    Some(glyph)
+}
+
+fn raster(key: MaskKey, f: &TrueTypeFont) -> Option<Arc<RasterGlyph>> {
+    let px = key.px_tenths as f32 / 10.;
+    match cached(CacheKey::Mask(key), || {
+        Some(GlyphBitmap::Mask(Arc::new(f.rasterize(
+            key.glyph_id,
+            px,
+            key.weight.extra_weight_px(px),
+        ))))
+    })? {
+        GlyphBitmap::Mask(g) => Some(g),
+        #[cfg(target_os = "macos")]
+        GlyphBitmap::Color { .. } => None,
+    }
+}
+
+pub(crate) struct RasterPlacement {
+    pub x_px: f32,
+    pub baseline_y_px: f32,
+    pub raster: Arc<RasterGlyph>,
+}
+
+pub(crate) fn shape_truetype_line(
+    text: &str,
+    font_size: f32,
+    scale_factor: f32,
+    weight: FontWeight,
+) -> Option<Vec<RasterPlacement>> {
+    let f = face(primary()?)?;
+    let px = (font_size * scale_factor).max(1.);
+    let baseline =
+        (line_height(font_size) * scale_factor + f.ascent_px(px) + f.descent_px(px)) * 0.5;
+    let run = shape_run(text, font_size, weight);
+    let mut out = Vec::with_capacity(run.glyphs.len());
+    let mut pen = 0.;
+    for g in run.glyphs {
+        let key = MaskKey {
+            face: g.face_index,
+            glyph_id: g.glyph_id,
+            px_tenths: (px * 10.).round() as u32,
+            weight,
+        };
+        let raster = if g.hidden {
+            Arc::new(RasterGlyph {
+                width: 0,
+                height: 0,
+                offset_x: 0,
+                offset_y: 0,
+                advance: 0.,
+                coverage: Vec::new(),
+            })
+        } else {
+            raster(key, face(g.face_index)?)?
+        };
+        out.push(RasterPlacement {
+            x_px: (pen + g.offset.x) * scale_factor,
+            baseline_y_px: baseline + g.offset.y * scale_factor,
+            raster,
+        });
+        pen += g.advance;
+    }
+    Some(out)
+}
+
+/// Line height in logical pixels for a given font size.
+#[must_use]
+pub fn line_height(font_size: f32) -> f32 {
+    (font_size * 1.45).round()
+}
+
+/// Measures a single line of text in logical pixels.
+#[must_use]
+pub fn measure_text(text: &str, font_size: f32, weight: FontWeight) -> Size {
+    let width = shape_run(text, font_size, weight).width;
+    Size::new(width, line_height(font_size))
+}
+
+/// Returns the horizontal offset in logical pixels for the cursor before `char_index`.
+#[must_use]
+pub fn char_x_offset(text: &str, char_index: usize, font_size: f32, weight: FontWeight) -> f32 {
+    let byte = text
+        .char_indices()
+        .nth(char_index)
+        .map_or(text.len(), |(i, _)| i);
+    shape_run(text, font_size, weight)
+        .glyphs
+        .iter()
+        .take_while(|g| g.cluster.end <= byte)
+        .map(|g| g.advance)
+        .sum()
+}
+
+/// Maps a logical pixel offset to the nearest grapheme boundary as a character index.
+#[must_use]
+pub fn hit_test_x(text: &str, x: f32, font_size: f32, weight: FontWeight) -> usize {
+    let run = shape_run(text, font_size, weight);
+    let mut pen = 0.;
+    for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+        let left = pen;
+        for g in group {
+            pen += g.advance;
+        }
+        if x < (left + pen) * 0.5 {
+            return text[..group[0].cluster.start].chars().count();
+        }
+    }
+    text.chars().count()
+}
+
+/// Fallback vector glyph segment in normalized coordinates (used only when no system TTF exists).
+pub(crate) type Seg = (f32, f32, f32, f32);
+
+pub(crate) struct FallbackGlyph {
+    pub advance: f32,
+    pub segments: &'static [Seg],
+}
+
+#[inline]
+pub(crate) fn unit_scale(font_size: f32) -> f32 {
+    font_size / 10.5
+}
+
+fn invisible(ch: char) -> bool {
+    matches!(ch,'\u{200c}'|'\u{200d}'|'\u{fe00}'..='\u{fe0f}'|'\u{e0100}'..='\u{e01ef}')
+}
+
+pub(crate) fn fallback_glyph(ch: char) -> FallbackGlyph {
+    if invisible(ch) {
+        return FallbackGlyph {
+            advance: 0.,
+            segments: &[],
+        };
+    }
+    match ch {
+        ' ' => FallbackGlyph {
+            advance: 3.6,
+            segments: &[],
+        },
+        _ => FallbackGlyph {
+            advance: 6.0,
+            segments: &[
+                (1.0, 2.0, 5.0, 2.0),
+                (5.0, 2.0, 5.0, 11.0),
+                (5.0, 11.0, 1.0, 11.0),
+                (1.0, 11.0, 1.0, 2.0),
+            ],
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_mapping_uses_the_first_installed_alternative() {
+        let Some(first) = primary() else { return };
+        let Some(base) = face(first) else { return };
+        for i in first + 1..FACES.len() {
+            let Some(other) = face(i) else { continue };
+            // Probe the real installed faces without requiring any optional font.
+            for ch in (0x80..=0xffff).filter_map(char::from_u32) {
+                let id = other.glyph_index(ch);
+                if id != 0 && base.glyph_index(ch) == 0 {
+                    let (slot, mapping) = resolve(ch);
+                    assert!((first + 1..=i).contains(&slot));
+                    assert_ne!(mapping, 0);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn core_text_color_is_blended_onto_canvas() {
+    let mut image = crate::Pixmap::new(240, 64, 2.);
+    let draw = |image: &mut crate::Pixmap| {
+        draw_fallback_line(
+            &mut image.canvas(),
+            "🚀 Hello 世界",
+            Point::new(0., 0.),
+            24.,
+            FontWeight::Regular,
+            crate::Color::rgba(255, 255, 255, 255),
+            2.,
+        )
+    };
+    assert!(draw(&mut image));
+    assert!(
+        image
+            .data
+            .chunks_exact(4)
+            .any(|p| p[3] > 128 && p[0].abs_diff(p[2]) > 30)
+    );
+    let hits = glyph_cache_stats().hits;
+    assert!(draw(&mut image));
+    assert!(glyph_cache_stats().hits > hits);
+}
+
+/// Whether a line needs CoreText shaping or a fallback outside the primary outlines.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn needs_fallback(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
+    let slot = primary();
+    let primary = slot.and_then(face);
+    text.chars().any(|ch| {
+        if ch.is_ascii() || ch.is_whitespace() {
+            return false;
+        }
+        // Include joining scripts and multi-scalar emoji even if a single scalar
+        // happens to have a monochrome mapping.
+        if matches!(ch as u32,0x590..=0x109f|0x1780..=0x18af|0x200d|0xfe0f|0x1f000..=0x1faff) {
+            return true;
+        }
+        let Some(f) = primary else {
+            return true;
+        };
+        let glyph_id = f.glyph_index(ch);
+        glyph_id == 0
+            || raster(
+                MaskKey {
+                    face: slot.unwrap_or(usize::MAX),
+                    glyph_id,
+                    px_tenths: 120,
+                    weight: FontWeight::Regular,
+                },
+                f,
+            )
+            .is_none_or(|g| g.coverage.is_empty())
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn native_bitmap(text: &str, px: f32, weight: FontWeight, ink: [u8; 3]) -> Option<GlyphBitmap> {
+    if text.len() > 32768 {
+        return None;
+    }
+    let px_tenths = (px * 10.).round() as u32;
+    let key = CacheKey::Color {
+        text: text.into(),
+        px_tenths,
+        weight,
+        ink,
+    };
+    cached(key, || {
+        crate::platform::macos_native::rasterize(text, px_tenths as f32 / 10., weight, ink)
+    })
+}
+
+/// Paints mixed CoreText and TrueType runs at the supplied canvas scale. Returns
+/// false without painting when the ordinary TrueType renderer should take over.
+#[cfg(target_os = "macos")]
+pub fn draw_fallback_line(
+    canvas: &mut crate::Canvas<'_>,
+    text: &str,
+    origin: Point,
+    font_size: f32,
+    weight: FontWeight,
+    color: crate::Color,
+    scale: f32,
+) -> bool {
+    if !needs_fallback(text) || !scale.is_finite() || scale <= 0. {
+        return false;
+    }
+    let px = font_size * scale;
+    let mut spans = Vec::new();
+    let mut start = 0;
+    // Keep joined emoji and regional indicator pairs intact. Adjacent joining
+    // script clusters share a line so CoreText can apply contextual substitutions.
+    while start < text.len() {
+        let mut end = crate::text::segmentation::grapheme_cluster_end(text, start);
+        let native = needs_fallback(&text[start..end]);
+        let joining = |s: &str| {
+            s.chars()
+                .next()
+                .is_some_and(|c| matches!(c as u32,0x590..=0x109f|0x1780..=0x18af))
+        };
+        if !native || joining(&text[start..end]) {
+            while end < text.len() {
+                let next = crate::text::segmentation::grapheme_cluster_end(text, end);
+                let cluster = &text[end..next];
+                if (native && !joining(cluster)) || (!native && needs_fallback(cluster)) {
+                    break;
+                }
+                end = next;
+            }
+        }
+        let span = &text[start..end];
+        let glyph = if native {
+            let Some(bitmap) = native_bitmap(span, px, weight, [color.r, color.g, color.b]) else {
+                return false;
+            };
+            Some(bitmap)
+        } else {
+            None
+        };
+        spans.push((span, glyph));
+        start = end;
+    }
+    let mut x = origin.x;
+    for (span, glyph) in spans {
+        if let Some(GlyphBitmap::Color {
+            width,
+            height,
+            bearing_x,
+            bearing_y,
+            advance,
+            rgba,
+        }) = glyph
+        {
+            let baseline = (origin.y + line_height(font_size) * 0.5) * scale
+                + primary()
+                    .and_then(face)
+                    .map_or(px * 0.35, |f| (f.ascent_px(px) + f.descent_px(px)) * 0.5);
+            let rect = crate::Rect::new(
+                ((x * scale).round() + bearing_x as f32) / scale,
+                (baseline.round() - bearing_y as f32) / scale,
+                width as f32 / scale,
+                height as f32 / scale,
+            );
+            canvas.draw_image(
+                &rgba,
+                rect,
+                rect,
+                crate::CornerRadii::ZERO,
+                f32::from(color.a) / 255.,
+            );
+            x += advance / scale;
+        } else {
+            canvas.draw_text(span, Point::new(x, origin.y), font_size, weight, color);
+            x += measure_text(span, font_size, weight).width;
+        }
+    }
+    true
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn native_clusters_have_one_measured_advance_and_reuse_color_bitmaps() {
+    let weight = FontWeight::Regular;
+    for text in ["🚀", "😀", "🎨", "🇫🇷", "👩🏽‍💻", "界"] {
+        let Some(GlyphBitmap::Color { advance, rgba, .. }) =
+            native_bitmap(text, 24., weight, [255; 3])
+        else {
+            panic!("missing bitmap {text}");
+        };
+        if text != "界" {
+            assert!(
+                rgba.rgba()
+                    .chunks_exact(4)
+                    .any(|p| p[3] > 128 && p[0].abs_diff(p[2]) > 30),
+                "{text}"
+            );
+        }
+        assert!(
+            (measure_text(text, 24., weight).width - advance).abs() < 0.01,
+            "{text}"
+        );
+    }
+}
