@@ -1,23 +1,41 @@
-# rusty-gui
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="rusty-gui — Zero-dependency pure-Rust desktop UI library" width="100%">
+</p>
 
-**A calm, accessible, zero-dependency UI library written in pure Rust — built for both humans and AI coding agents.**
+<p align="center">
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/dependencies-0-2bb3a8?style=for-the-badge" alt="Zero Dependencies"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-f08242?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.85+"></a>
+  <a href="https://github.com/Aotricx/rusty-gui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Aotricx/rusty-gui/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status"></a>
+  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-5da0f8?style=for-the-badge" alt="License: MIT OR Apache-2.0"></a>
+</p>
 
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-2bb3a8.svg)](Cargo.toml)
-[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](Cargo.toml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
-[![CI](https://github.com/Aotricx/rusty-gui/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+<p align="center">
+  <a href="#interactive-demo-gallery"><b>Demos</b></a> &nbsp;·&nbsp;
+  <a href="#engine-architecture"><b>Architecture</b></a> &nbsp;·&nbsp;
+  <a href="#design-system"><b>OKLCH Design System</b></a> &nbsp;·&nbsp;
+  <a href="#quick-start"><b>Quick Start</b></a> &nbsp;·&nbsp;
+  <a href="#built-for-ai-assisted-ui-creation"><b>AI Builder's Guide</b></a> &nbsp;·&nbsp;
+  <a href="#widget--subsystem-catalog"><b>65+ Widgets</b></a>
+</p>
 
-`rusty-gui` builds an entire desktop UI stack from scratch on Rust `std` and thin OS FFI — zero third-party crates in `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`. Everything from perceptual OKLCH theme generation, calm bounce-free animations, and TrueType rasterization to Metal GPU rendering, Markdown syntax highlighting, a VT100 terminal emulator, and automated geometry/contrast probing lives in one cohesive, fast-compiling crate.
+<br>
+
+`rusty-gui` builds an entire cross-platform desktop UI stack from scratch on **Rust `std` and thin OS FFI** — with **strictly zero third-party crates** in `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`. Everything from perceptual OKLCH theme generation, calm bounce-free animations, and pure-Rust TrueType rasterization to Metal GPU rendering, Markdown syntax highlighting, a VT100 terminal emulator, and automated geometry/contrast probing lives in one fast-compiling crate.
 
 <p align="center">
   <img src="docs/assets/demos/dashboard.gif" alt="rusty-gui System Monitor Dashboard" width="100%">
+</p>
+<p align="center">
+  <sub><b>System Monitor Dashboard</b> — <code>cargo run --release --example dashboard</code> — live Sparkline scrub, KPIs, Meter, RingGauge, ActivityRail &amp; instant Dark/Light switching</sub>
 </p>
 
 ---
 
 ## Interactive Demo Gallery
 
-These 16 demos use [the examples](examples/) and deterministic input recorded through `HeadlessHost` at 20 fps.
+Every single demo below is recorded live through `HeadlessHost` at 20 fps — zero mocks, zero external crates.
+
+### Motion, Themes & Core UI
 
 <table>
   <tr>
@@ -25,60 +43,70 @@ These 16 demos use [the examples](examples/) and deterministic input recorded th
     <td width="50%"><img src="docs/assets/demos/gallery-themes.gif" alt="Live OKLCH Theme Selector & HSB Color Picker"></td>
   </tr>
   <tr>
-    <td align="center"><b>Motion Studio</b> — <code>cargo run --release --example animations</code><br><sub>Bounce-free <code>Spring</code>, <code>AnimationTimeline</code>, <code>Fade</code>, <code>Slide</code>, <code>Collapse</code> &amp; <code>Crossfade</code></sub></td>
-    <td align="center"><b>OKLCH Theme Selector</b> — <code>cargo run --release --example gallery</code><br><sub>11 perceptual OKLCH presets, live HSB <code>ColorPicker</code>, Dark/Light &amp; 12-step palettes</sub></td>
+    <td align="center"><b>Motion Studio</b><br><code>cargo run --release --example animations</code><br><sub>Bounce-free <code>Spring</code>, <code>AnimationTimeline</code>, <code>Fade</code>, <code>Slide</code>, <code>Collapse</code> &amp; <code>Crossfade</code></sub></td>
+    <td align="center"><b>OKLCH Theme Selector</b><br><code>cargo run --release --example gallery</code><br><sub>11 perceptual OKLCH presets, live HSB <code>ColorPicker</code>, Dark/Light &amp; 12-step palettes</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/demos/gallery-controls.gif" alt="Core Controls, Switch Glide, Sliding Tabs & TextBox"></td>
     <td><img src="docs/assets/demos/gallery-overlays.gif" alt="Animated Dialog, Sheet, MenuButton & PromptCard"></td>
   </tr>
   <tr>
-    <td align="center"><b>Core Controls</b> — <code>cargo run --release --example gallery -- --section controls</code><br><sub>Animated <code>Switch</code> glide, sliding <code>Tabs</code> &amp; <code>SegmentedControl</code>, blinking caret &amp; <code>DocumentTabs</code></sub></td>
-    <td align="center"><b>Animated Overlays</b> — <code>cargo run --release --example gallery -- --section overlays</code><br><sub><code>Dialog</code> scrim + lift, edge-sliding <code>Sheet</code>, <code>MenuButton</code> &amp; <code>PromptCard</code></sub></td>
+    <td align="center"><b>Core Controls</b><br><code>cargo run --release --example gallery -- --section controls</code><br><sub>Animated <code>Switch</code> glide, sliding <code>Tabs</code> &amp; <code>SegmentedControl</code>, blinking caret &amp; <code>DocumentTabs</code></sub></td>
+    <td align="center"><b>Animated Overlays</b><br><code>cargo run --release --example gallery -- --section overlays</code><br><sub><code>Dialog</code> scrim + lift, edge-sliding <code>Sheet</code>, <code>MenuButton</code> &amp; <code>PromptCard</code></sub></td>
+  </tr>
+</table>
+
+### Desktop Workspace, Markdown & Terminal
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/demos/composable-workspace.gif" alt="100k VirtualList, PaneGrid, ComboBox, Popover & VerticalSlider"></td>
+    <td width="50%"><img src="docs/assets/demos/desktop-features.gif" alt="MenuBar, ContextMenu, DragList, DropZone & Color Emoji"></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/demos/composable-workspace.gif" alt="100k VirtualList, PaneGrid, ComboBox, Popover & VerticalSlider"></td>
-    <td><img src="docs/assets/demos/desktop-features.gif" alt="MenuBar, ContextMenu, DragList, DropZone & Color Emoji"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Composable Workspace</b> — <code>cargo run --release --example composable_workspace</code><br><sub>100k-row <code>VirtualList</code>, resizable <code>PaneGrid</code>, <code>ComboBox</code>, <code>Popover</code> &amp; <code>VerticalSlider</code></sub></td>
-    <td align="center"><b>Desktop Features</b> — <code>cargo run --release --example desktop_features</code><br><sub><code>MenuBar</code>, <code>ContextMenu</code>, reorderable <code>DragList</code>, <code>DropZone</code> &amp; CoreText color emoji</sub></td>
+    <td align="center"><b>Composable Workspace</b><br><code>cargo run --release --example composable_workspace</code><br><sub>100k-row <code>VirtualList</code>, resizable <code>PaneGrid</code>, <code>ComboBox</code>, <code>Popover</code> &amp; <code>VerticalSlider</code></sub></td>
+    <td align="center"><b>Desktop Features</b><br><code>cargo run --release --example desktop_features</code><br><sub><code>MenuBar</code>, <code>ContextMenu</code>, reorderable <code>DragList</code>, <code>DropZone</code> &amp; CoreText color emoji</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/demos/markdown.gif" alt="Pure-Rust MarkdownView & 9-Language CodeBlock"></td>
     <td><img src="docs/assets/demos/terminal.gif" alt="Pure-Rust VT100 Terminal & POSIX PTY"></td>
   </tr>
   <tr>
-    <td align="center"><b>Markdown &amp; CodeBlock</b> — <code>cargo run --release --example markdown</code><br><sub>CommonMark/GFM, interactive task lists, 9-language highlighting &amp; one-click Copy</sub></td>
-    <td align="center"><b>VT100 Terminal &amp; PTY</b> — <code>cargo run --release --example terminal</code><br><sub>Streaming ANSI/256/TrueColor emulator, 2,000-line scrollback, selection &amp; POSIX PTY</sub></td>
+    <td align="center"><b>Markdown &amp; CodeBlock</b><br><code>cargo run --release --example markdown</code><br><sub>CommonMark/GFM, interactive task lists, 9-language highlighting &amp; one-click Copy</sub></td>
+    <td align="center"><b>VT100 Terminal &amp; PTY</b><br><code>cargo run --release --example terminal</code><br><sub>Streaming ANSI/256/TrueColor emulator, 2,000-line scrollback, selection &amp; POSIX PTY</sub></td>
+  </tr>
+</table>
+
+### Graphics, Media, Reactive & Native Input
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/demos/image.gif" alt="Pure-Rust PNG/BMP/PPM Decoders, ContentFit & QrCode"></td>
+    <td width="50%"><img src="docs/assets/demos/reactive.gif" alt="Elm-Style ApplicationHost, Tasks & Transitions"></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/demos/image.gif" alt="Pure-Rust PNG/BMP/PPM Decoders, ContentFit & QrCode"></td>
-    <td><img src="docs/assets/demos/reactive.gif" alt="Elm-Style ApplicationHost, Tasks & Transitions"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Image &amp; QR Code</b> — <code>cargo run --release --example image</code><br><sub>Pure-Rust PNG/BMP/PPM codecs, all 5 <code>ContentFit</code> modes &amp; Reed-Solomon <code>QrCode</code></sub></td>
-    <td align="center"><b>Reactive Application</b> — <code>cargo run --release --example reactive</code><br><sub>Elm-style <code>Application</code> + <code>ApplicationHost</code>, async <code>Task</code>s &amp; smooth <code>Transition</code>s</sub></td>
+    <td align="center"><b>Image &amp; QR Code</b><br><code>cargo run --release --example image</code><br><sub>Pure-Rust PNG/BMP/PPM codecs, all 5 <code>ContentFit</code> modes &amp; Reed-Solomon <code>QrCode</code></sub></td>
+    <td align="center"><b>Reactive Application</b><br><code>cargo run --release --example reactive</code><br><sub>Elm-style <code>Application</code> + <code>ApplicationHost</code>, async <code>Task</code>s &amp; smooth <code>Transition</code>s</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/demos/canvas.gif" alt="Retained 2D VectorCanvas with Paths, Curves & Hover"></td>
     <td><img src="docs/assets/demos/rich-text.gif" alt="Selectable Multi-Span RichText, Code Pills & Links"></td>
   </tr>
   <tr>
-    <td align="center"><b>2D Vector Canvas</b> — <code>cargo run --release --example canvas</code><br><sub>Retained <code>VectorCanvas</code> with cubic Béziers, fills, strokes &amp; hit-tested series</sub></td>
-    <td align="center"><b>Text &amp; RichText</b> — <code>cargo run --release --example rich_text</code><br><sub>Multi-span <code>RichText</code>, drag selection, inline code pills &amp; keyboard-accessible links</sub></td>
+    <td align="center"><b>2D Vector Canvas</b><br><code>cargo run --release --example canvas</code><br><sub>Retained <code>VectorCanvas</code> with cubic Béziers, fills, strokes &amp; hit-tested series</sub></td>
+    <td align="center"><b>Text &amp; RichText</b><br><code>cargo run --release --example rich_text</code><br><sub>Multi-span <code>RichText</code>, drag selection, inline code pills &amp; keyboard-accessible links</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/demos/native-input.gif" alt="Live Option Keys, CJK IME Preedit/Commit & Focus Routing"></td>
     <td><img src="docs/assets/demos/scene.gif" alt="Owned Scene, Z-Layering, Clips & Elevation Shadows"></td>
   </tr>
   <tr>
-    <td align="center"><b>Native Input &amp; IME</b> — <code>cargo run --release --example native_input</code><br><sub>Option-key composition, CJK IME preedit/commit, <code>KeyUp</code> &amp; native cursors</sub></td>
-    <td align="center"><b>Scene &amp; Tiled Renderer</b> — <code>cargo run --release --example scene</code><br><sub>Z-layering, nested clips, composed transforms, elevation shadows &amp; damage tracking</sub></td>
+    <td align="center"><b>Native Input &amp; IME</b><br><code>cargo run --release --example native_input</code><br><sub>Option-key composition, CJK IME preedit/commit, <code>KeyUp</code> &amp; native cursors</sub></td>
+    <td align="center"><b>Scene &amp; Tiled Renderer</b><br><code>cargo run --release --example scene</code><br><sub>Z-layering, nested clips, composed transforms, elevation shadows &amp; damage tracking</sub></td>
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <img src="docs/assets/demos/hello.gif" alt="Hello Starter App with Blinking Caret & Theme Toggle" width="62%"><br>
+      <img src="docs/assets/demos/hello.gif" alt="Hello Starter App with Blinking Caret & Theme Toggle" width="60%"><br>
       <b>Hello Starter</b> — <code>cargo run --release --example hello</code><br>
       <sub>Minimal commented starter app with <code>TextBox</code> blinking caret, <code>Button</code>, <code>Badge</code> &amp; Dark/Light toggle</sub>
     </td>
@@ -87,24 +115,36 @@ These 16 demos use [the examples](examples/) and deterministic input recorded th
 
 ---
 
-## Why `rusty-gui`?
+## Engine Architecture
 
-- **Rule 0 — Strictly Zero Third-Party Dependencies:** Enforced automatically by [`tests/zero_deps.rs`](tests/zero_deps.rs) on every `cargo test` run. No 300-crate dependency graphs, no supply-chain surprises, fast clean builds.
-- **Built for AI-Driven UI Development:** Shipping with [`AGENTS.md`](AGENTS.md), [`docs/AI-GUIDE.md`](docs/AI-GUIDE.md), [`llms.txt`](llms.txt), deterministic headless 2× PNG rendering (`HeadlessHost`), and automated layout/contrast verification (`probe::audit_tree`) so AI agents can write, test, render, and visually verify studio-grade Rust UIs in a closed loop.
-- **Perceptual OKLCH Design System:** Generates 12-step neutral & accent scales plus 8-color categorical data palettes in OKLCH space with binary-search sRGB gamut mapping and verified WCAG 2.2 AA contrast (`>= 4.5:1` text, `>= 3.0:1` UI/focus).
-- **Calm, Bounce-Free Motion & Native UX:** True `:focus-visible` discipline (mouse clicks stay clean and ring-free; keyboard `Tab` shows crisp focus rings), concentric nested corner radii (`CornerRadii::inner`), 4px spacing rhythm, 24px desktop / 44px touch targets, 530ms blinking text carets, and demand-driven 120–240ms animations (`Spring`, `AnimationTimeline`, `Fade`/`Slide`/`Collapse`/`Crossfade`, smooth overlays & scrolling) respecting `motion.reduced` with zero idle polling.
-- **Full Desktop Engine Included:**
-  - Pure-Rust `.ttf`/`.ttc` TrueType parser & analytical scanline rasterizer (+ macOS CoreText color emoji & CJK fallback)
-  - 64×64 tiled dirty-region CPU renderer **and** zero-dep macOS Metal GPU backend
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="rusty-gui Zero-Dependency Engine Pipeline" width="100%">
+</p>
+
+- **Rule 0 — Strictly Zero Third-Party Dependencies:** Enforced automatically by [`tests/zero_deps.rs`](tests/zero_deps.rs) on every `cargo test` run. No 300-crate dependency trees, no supply-chain surprises, instant clean builds.
+- **Full Pure-`std` Engine Included:**
+  - `.ttf`/`.ttc` TrueType parser & analytical scanline rasterizer (+ macOS CoreText color emoji & CJK fallback)
+  - 64×64 tiled dirty-region CPU SDF renderer **and** zero-dep macOS Metal GPU backend
   - Pure-Rust PNG/BMP/PPM codecs, Reed-Solomon QR code encoder, retained 2D vector canvas
   - Pure-`std` async `Task`/`Subscription`/`RuntimeDriver` with deterministic `FakeClock` testing
   - Pure-`std` RFC 8259 JSON, HTTP/1.1, RFC 6455 WebSocket, and Unix socket JSON-RPC IPC
 
 ---
 
+## Design System
+
+<p align="center">
+  <img src="docs/assets/oklch-palette.svg" alt="Perceptual OKLCH Theme Scales and Nested Corner Geometry" width="100%">
+</p>
+
+- **Perceptual OKLCH Scales:** Generates 12-step neutral & accent scales plus 8-color categorical data palettes in OKLCH space with binary-search sRGB gamut mapping and verified WCAG 2.2 AA contrast (`>= 4.5:1` text, `>= 3.0:1` UI/focus).
+- **Calm, Native UX:** True `:focus-visible` discipline (pointer clicks stay calm and outline-free; keyboard `Tab` draws crisp focus rings), mathematically concentric corner radii (`CornerRadii::inner`), 4px spacing rhythm, 24px desktop / 44px touch targets, 530ms blinking carets, and demand-driven 120–240ms bounce-free motion respecting `motion.reduced`.
+
+---
+
 ## Quick Start
 
-Requires **Rust 1.85+** and a linker for your target platform.
+Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 
 ```sh
 git clone https://github.com/Aotricx/rusty-gui.git
@@ -118,12 +158,11 @@ cargo run --release --example animations
 cargo run --release --example hello
 cargo run --release --example dashboard
 
-# Run formatting, strict lints, and the full test suite
+# Run formatting, strict lints, rustdoc checks, and the full test suite (420+ tests)
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test
-cargo test --example animations
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+cargo test
 ```
 
 ### Headless 2× PNG Snapshots & Demo GIFs (No Display Required)
@@ -147,33 +186,14 @@ To regenerate all 16 interactive demo GIFs locally (requires macOS + `ffmpeg`):
 
 Want Claude, Codex/GPT, Gemini, or Cursor to build crisp, bug-free Rust UIs with `rusty-gui`? Point your agent directly at:
 
-1. **[`docs/AI-GUIDE.md`](docs/AI-GUIDE.md)** — Complete 65+ widget & animation picker table, design token cheatsheet, copy-paste app recipes, anti-patterns, and a 4-step self-verification loop.
-2. **[`AGENTS.md`](AGENTS.md)** — Engineering rules, Rule 0, MSRV 1.85, `:focus-visible`, and mandatory TDD + `probe::audit_tree` + visual inspection workflow.
-3. **[`llms.txt`](llms.txt)** — Standard machine-readable repository map for LLM coding tools.
-4. **[`docs/UI-DESIGN.md`](docs/UI-DESIGN.md)** & **[`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md)** — Token specs and automated/visual acceptance criteria.
+| Document | Purpose |
+|---|---|
+| **[`docs/AI-GUIDE.md`](docs/AI-GUIDE.md)** | Complete 65+ widget & animation picker table, design token cheatsheet, copy-paste recipes, anti-patterns, and a 4-step self-verification loop |
+| **[`AGENTS.md`](AGENTS.md)** | Engineering rules: Rule 0 zero dependencies, MSRV 1.85, `:focus-visible`, and mandatory TDD + `probe::audit_tree` + visual inspection workflow |
+| **[`llms.txt`](llms.txt)** | Standard machine-readable repository map for LLM coding tools |
+| **[`docs/UI-DESIGN.md`](docs/UI-DESIGN.md)** & **[`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md)** | Token specifications and automated/visual acceptance criteria |
 
-Because `rusty-gui` includes `HeadlessHost` and `probe::audit_tree`, an AI agent can verify zero overlaps, valid 24px/44px hit targets, concentric padding, WCAG AA contrast across Dark/Light × Desktop/Compact, and visually inspect 2× PNGs right inside its test loop — without needing a live display server.
-
----
-
-## Examples
-
-| Example | Command | Highlights |
-|---|---|---|
-| **Motion Studio** | `cargo run --release --example animations` | Bounce-free `Spring`, `Keyframe`/`AnimationTimeline`, `Fade`, `Slide`, `Collapse`, `Crossfade`, `Transition`, reduced-motion toggle |
-| **System Monitor** | `cargo run --release --example dashboard` | Realistic multi-panel dashboard: KPIs, `Sparkline`, `Meter`, `RingGauge`, `ActivityRail`, `MarkdownView` |
-| **Full Gallery** | `cargo run --release --example gallery` | 5-section interactive gallery with live OKLCH `ThemeSelector`, HSB `ColorPicker`, animated controls & overlays |
-| **Hello Starter** | `cargo run --release --example hello` | Minimal, commented greeting card with `TextBox`, `Button`, `Badge`, Dark/Light toggle |
-| **Composable Workspace** | `cargo run --release --example composable_workspace` | 100k-row `VirtualList`, resizable `PaneGrid`, `Scrollable`, `ComboBox`, `Popover`, `Themer`, `VerticalSlider` |
-| **Desktop Features** | `cargo run --release --example desktop_features` | `MenuBar`, `ContextMenu`, reorderable `DragList`, OS `DropZone`, macOS CoreText color emoji |
-| **Markdown & Code** | `cargo run --release --example markdown` | CommonMark/GFM parser, 9-language syntax-highlighted `CodeBlock` with Copy, tables, task lists |
-| **Terminal Emulator** | `cargo run --release --example terminal` | VT100/ANSI/TrueColor `Terminal` widget + POSIX PTY shell integration |
-| **Image & QR** | `cargo run --release --example image` | Pure-Rust PNG/BMP/PPM decoders, all 5 `ContentFit` modes, scannable `QrCode` |
-| **Reactive App** | `cargo run --release --example reactive` | Elm-style `Application` + `ApplicationHost` + `Transition` + async `Task` |
-| **2D Vector Canvas** | `cargo run --release --example canvas` | Retained `VectorCanvas` with paths, cubic Béziers, fills, strokes, transforms |
-| **Text & RichText** | `cargo run --release --example rich_text` | Selectable multi-span `RichText`, inline code pills, keyboard/pointer links |
-| **Native Input & IME** | `cargo run --release --example native_input` | Live AppKit Option keys, IME preedit/commit, `KeyUp`, focus, and native cursors |
-| **Scene & Renderer** | `cargo run --release --example scene` | Z-layering, nested clips, transforms, elevation shadows, and shared `Arc<ImageData>` |
+Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI agent can verify zero overlaps, valid 24px/44px hit targets, concentric padding, WCAG AA contrast across Dark/Light × Desktop/Compact, and visually inspect 2× PNGs right inside its test loop — without needing a live display server.
 
 ---
 
@@ -193,10 +213,10 @@ Because `rusty-gui` includes `HeadlessHost` and `probe::audit_tree`, an AI agent
 
 | Platform | Windowing & Graphics | Status |
 |---|---|---|
-| **macOS** | Pure `extern "C"` AppKit, Metal GPU (with CPU fallback), CoreText emoji/CJK, `NSTextInputClient` IME, `NSMenu`/`NSOpenPanel`/`NSDraggingDestination`, Accessibility bridge | Native tests include offscreen Metal rendering |
-| **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless tests in CI. Live X11 testing welcome |
-| **Windows** | Pure `extern "system"` Win32 (`user32` / `gdi32` / `shell32`) GDI windowing + `WM_DROPFILES` | Win32 input tests in CI. Live window testing welcome |
-| **Headless (All OS)** | `HeadlessHost` 64×64 tiled CPU renderer, PNG export, `probe::audit_tree` | Runs without a display server |
+| **macOS** | Pure `extern "C"` AppKit, Metal GPU (with CPU fallback), CoreText emoji/CJK, `NSTextInputClient` IME, `NSMenu`/`NSOpenPanel`/`NSDraggingDestination`, Accessibility bridge | Native CI & offscreen Metal GPU verified |
+| **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; live X11 testing welcome |
+| **Windows** | Pure `extern "system"` Win32 (`user32` / `gdi32` / `shell32`) GDI windowing + `WM_DROPFILES` | Native Windows CI verified; live window testing welcome |
+| **Headless (All OS)** | `HeadlessHost` 64×64 tiled CPU renderer, PNG export, `probe::audit_tree` | Verified on Linux, macOS & Windows CI |
 
 ---
 

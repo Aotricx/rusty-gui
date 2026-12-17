@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 290" width="1200" height="290" role="img" aria-label="rusty-gui Zero-Dependency Architecture Pipeline">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#111822"/>
+    </linearGradient>
+    <linearGradient id="accentBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2bb3a8"/>
+      <stop offset="50%" stop-color="#4e9af5"/>
+      <stop offset="100%" stop-color="#8b6df2"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#4f6478"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="288" rx="16" fill="url(#archBg)" stroke="#232d38" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="38" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#eef4f9">Zero-Dependency Engine Pipeline</text>
+  <text x="312" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#7d90a2">Rust std + thin OS FFI · 0 external crates</text>
+  <rect x="36" y="50" width="1128" height="1.5" fill="#1e2936"/>
+
+  <!-- Stage 1 -->
+  <g transform="translate(36, 74)">
+    <rect width="196" height="132" rx="12" fill="#131c26" stroke="#2bb3a8" stroke-opacity="0.55" stroke-width="1.4"/>
+    <rect x="14" y="14" width="54" height="20" rx="10" fill="#123134"/>
+    <text x="41" y="27.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#3cd3c6">STEP 1</text>
+    <text x="14" y="58" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#f0f6fc">Widgets &amp; App</text>
+    <text x="14" y="80" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Widget / Application</text>
+    <text x="14" y="98" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Element &amp; Keyed Tree</text>
+    <text x="14" y="116" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Spring &amp; Timelines</text>
+  </g>
+
+  <line x1="236" y1="140" x2="266" y2="140" stroke="#4f6478" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2 -->
+  <g transform="translate(270, 74)">
+    <rect width="196" height="132" rx="12" fill="#131c26" stroke="#4e9af5" stroke-opacity="0.55" stroke-width="1.4"/>
+    <rect x="14" y="14" width="54" height="20" rx="10" fill="#152840"/>
+    <text x="41" y="27.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#6fb2ff">STEP 2</text>
+    <text x="14" y="58" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#f0f6fc">Layout &amp; Audit</text>
+    <text x="14" y="80" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Flex, Grid, Split</text>
+    <text x="14" y="98" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">LayerStack &amp; Focus</text>
+    <text x="14" y="116" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">probe::audit_tree</text>
+  </g>
+
+  <line x1="470" y1="140" x2="500" y2="140" stroke="#4f6478" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3 -->
+  <g transform="translate(504, 74)">
+    <rect width="196" height="132" rx="12" fill="#131c26" stroke="#8b6df2" stroke-opacity="0.55" stroke-width="1.4"/>
+    <rect x="14" y="14" width="54" height="20" rx="10" fill="#231c3f"/>
+    <text x="41" y="27.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#b39dff">STEP 3</text>
+    <text x="14" y="58" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#f0f6fc">Scene &amp; Text</text>
+    <text x="14" y="80" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Z-Layers &amp; Clips</text>
+    <text x="14" y="98" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">DamageTracker</text>
+    <text x="14" y="116" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Pure-Rust TTF + IME</text>
+  </g>
+
+  <line x1="704" y1="140" x2="734" y2="140" stroke="#4f6478" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4 -->
+  <g transform="translate(738, 74)">
+    <rect width="196" height="132" rx="12" fill="#131c26" stroke="#e8629c" stroke-opacity="0.55" stroke-width="1.4"/>
+    <rect x="14" y="14" width="54" height="20" rx="10" fill="#3a192b"/>
+    <text x="41" y="27.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#ff8fbe">STEP 4</text>
+    <text x="14" y="58" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#f0f6fc">Renderers</text>
+    <text x="14" y="80" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">64x64 Tiled CPU SDF</text>
+    <text x="14" y="98" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">macOS Metal GPU</text>
+    <text x="14" y="116" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">2x Headless PNG</text>
+  </g>
+
+  <line x1="938" y1="140" x2="968" y2="140" stroke="#4f6478" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 5 -->
+  <g transform="translate(972, 74)">
+    <rect width="192" height="132" rx="12" fill="#131c26" stroke="#f08242" stroke-opacity="0.55" stroke-width="1.4"/>
+    <rect x="14" y="14" width="54" height="20" rx="10" fill="#3b2316"/>
+    <text x="41" y="27.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#ffaa75">STEP 5</text>
+    <text x="14" y="58" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#f0f6fc">Native Hosts</text>
+    <text x="14" y="80" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">macOS AppKit/CoreText</text>
+    <text x="14" y="98" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Linux dlopen X11</text>
+    <text x="14" y="116" font-family="ui-monospace, monospace" font-size="11.5" fill="#9fb0c0">Windows Win32 GDI</text>
+  </g>
+
+  <!-- Shared Foundation Bar -->
+  <g transform="translate(36, 226)">
+    <rect width="1128" height="42" rx="10" fill="#121a24" stroke="#243140" stroke-width="1.2"/>
+    <rect x="1" y="1" width="6" height="40" rx="3" fill="url(#accentBar)"/>
+    <text x="22" y="26" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#dbe7f3">Pure-std Foundation:</text>
+    <text x="168" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#8ea1b2">OKLCH Color · Async Task/Executor · PNG/BMP/PPM · QR Code · Markdown/Highlight · VT100/PTY · JSON/HTTP/WebSocket/RPC</text>
+  </g>
+</svg>
