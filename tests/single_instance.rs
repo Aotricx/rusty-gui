@@ -1,5 +1,7 @@
 //! Single-instance forwarding over a private socket (or loopback port).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use rusty_gui::platform::events::{ServiceEvent, channel_sink};
 use rusty_gui::platform::single_instance::{
     InstanceConfig, Launch, LaunchRequest, PrimaryInstance, Transport, acquire,

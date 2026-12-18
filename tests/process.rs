@@ -1,5 +1,6 @@
 //! Process groups and interruptible child-exit waits.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
 
 use rusty_gui::platform::process::{

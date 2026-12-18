@@ -467,10 +467,7 @@ fn connect_abstract(_name: &str) -> Result<UnixStream, DbusError> {
 }
 
 fn reader_loop(shared: &Arc<Shared>, mut stream: UnixStream) {
-    loop {
-        let Ok(message) = read_message(&mut stream) else {
-            break;
-        };
+    while let Ok(message) = read_message(&mut stream) {
         dispatch(shared, message);
     }
     shared.close();
@@ -530,10 +527,8 @@ fn dispatch(shared: &Arc<Shared>, m: Message) {
                 ),
             };
             out.serial = shared.next_serial();
-            // A reply that cannot be marshalled (a handler bug) becomes a plain error.
-            if shared.write(&out).is_err() && shared.closed.load(Ordering::SeqCst) {
-                return;
-            }
+            // A failed write means the connection is closing; the reader loop notices.
+            let _ = shared.write(&out);
         }
     }
 }

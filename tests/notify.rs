@@ -1,5 +1,7 @@
 //! Desktop notifications: model, in-flight cap, fake backend, freedesktop backend.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use rusty_gui::platform::events::{ServiceEvent, channel_sink};
 use rusty_gui::platform::notify::{
     CloseReason, Delivery, Notification, NotificationEvent, Notifier, escape_markup,
@@ -382,5 +384,4 @@ mod fdo {
 }
 
 #[cfg(unix)]
-#[path = "support_bus.rs"]
 mod support_bus;

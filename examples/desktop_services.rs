@@ -12,7 +12,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 /// A simple blue rounded-square logo.
-fn logo() -> TrayIcon {
+fn logo() -> Result<TrayIcon, String> {
     let n = 64u32;
     let mut rgba = Vec::new();
     for y in 0..n {
@@ -29,7 +29,7 @@ fn logo() -> TrayIcon {
             }
         }
     }
-    TrayIcon::from_rgba(n, n, rgba).expect("icon")
+    TrayIcon::from_rgba(n, n, rgba).map_err(|e| e.to_string())
 }
 
 /// Runs the platform event loop for `secs` seconds so the OS can deliver callbacks.
@@ -53,8 +53,8 @@ fn pump(secs: f64) {
 
 fn tray_demo() -> Result<(), String> {
     let (sink, rx) = channel_sink::<TrayEvent>();
-    let config =
-        TrayConfig::new("com.example.rusty-gui-demo", "Rusty GUI demo", logo()).with_menu(vec![
+    let config = TrayConfig::new("com.example.rusty-gui-demo", "Rusty GUI demo", logo()?)
+        .with_menu(vec![
             NativeMenuItem::action("open", "Open"),
             NativeMenuItem::Separator,
             NativeMenuItem::action("quit", "Quit"),

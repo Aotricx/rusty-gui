@@ -31,6 +31,9 @@ mod sni;
 #[cfg(windows)]
 pub(crate) mod windows;
 
+/// A tooltip builder: `(title, unread) -> text`.
+type TooltipFn = Arc<dyn Fn(&str, usize) -> String + Send + Sync>;
+
 /// Why a tray could not be created.
 #[derive(Debug)]
 pub enum TrayError {
@@ -218,7 +221,7 @@ pub struct TrayConfig {
     pub template: bool,
     /// The right-click menu.
     pub menu: Vec<NativeMenuItem>,
-    unread_text: Arc<dyn Fn(&str, usize) -> String + Send + Sync>,
+    unread_text: TooltipFn,
 }
 
 impl TrayConfig {

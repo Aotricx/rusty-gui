@@ -1,5 +1,6 @@
 //! The D-Bus connection against the in-process fake bus.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
 
 use rusty_gui::platform::dbus::fake::{FakeBus, FakeReply};

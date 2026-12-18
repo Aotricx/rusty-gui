@@ -1,5 +1,7 @@
 //! Tray icon: badge compositing, state handling and the headless backend.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use rusty_gui::platform::dialogs::NativeMenuItem;
 use rusty_gui::platform::events::{ServiceEvent, channel_sink};
 use rusty_gui::platform::tray::{BadgeStyle, Tray, TrayConfig, TrayEvent, TrayIcon};

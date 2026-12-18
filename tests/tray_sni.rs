@@ -1,4 +1,6 @@
 //! StatusNotifierItem + DBusMenu: against the fake bus and a private real `dbus-daemon`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
 
 mod support_bus;

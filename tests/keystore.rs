@@ -1,6 +1,8 @@
 //! Credential stores: memory, encrypted file, env override, Secret Service (fake bus) and
 //! the live OS keychain (ignored; run by hand).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use rusty_gui::platform::keystore::{
     EncryptedFileStore, EnvOverride, KeyStore, KeyStoreError, MemoryKeyStore,
 };
@@ -238,9 +240,11 @@ mod secret_service {
 
     const COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
 
+    type StoredItem = (HashMap<String, String>, Vec<u8>);
+
     #[derive(Default)]
     struct Service {
-        items: Mutex<HashMap<String, (HashMap<String, String>, Vec<u8>)>>,
+        items: Mutex<HashMap<String, StoredItem>>,
         locked: Mutex<bool>,
         prompt_dismissed: bool,
     }

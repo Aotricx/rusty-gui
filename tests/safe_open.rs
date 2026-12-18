@@ -1,5 +1,7 @@
 //! Safe open: only files that cannot run code reach the system's default app.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use rusty_gui::platform::safe_open::{
     LaunchRecord, OpenDecision, OpenOutcome, RecordingLauncher, RevealReason, decide,
     mark_downloaded, name_reorders_text, open_or_reveal_with, runs_code, zone_identifier,

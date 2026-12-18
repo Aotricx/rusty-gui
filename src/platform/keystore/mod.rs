@@ -221,7 +221,7 @@ impl<S: KeyStore> EnvOverride<S> {
         &self.inner
     }
 
-    fn from_env(&self, key: &str) -> Option<String> {
+    fn override_for(&self, key: &str) -> Option<String> {
         let var = self.vars.get(key)?;
         let value = (self.lookup)(var)?;
         let value = value.trim();
@@ -230,14 +230,14 @@ impl<S: KeyStore> EnvOverride<S> {
 
     /// Whether the environment currently overrides `key`.
     pub fn is_overridden(&self, key: &str) -> bool {
-        self.from_env(key).is_some()
+        self.override_for(key).is_some()
     }
 }
 
 impl<S: KeyStore> KeyStore for EnvOverride<S> {
     fn get(&self, key: &str) -> Result<Option<String>, KeyStoreError> {
         check_key(key)?;
-        match self.from_env(key) {
+        match self.override_for(key) {
             Some(v) => Ok(Some(v)),
             None => self.inner.get(key),
         }

@@ -1,5 +1,7 @@
 //! D-Bus wire format: marshalling, framing and address parsing.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use rusty_gui::platform::dbus::{
     Message, MessageType, Value, WireError, parse_address, valid_object_path,
 };

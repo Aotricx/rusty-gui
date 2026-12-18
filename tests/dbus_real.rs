@@ -1,4 +1,6 @@
 //! The client against a real `dbus-daemon` (private instance; skipped when not installed).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
 
 mod support_bus;
