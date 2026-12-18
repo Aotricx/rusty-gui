@@ -1,8 +1,11 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+pub mod dbus;
 pub mod dialogs;
 pub mod headless;
+pub mod process;
+pub mod safe_open;
 pub mod wake;
 
 pub use wake::{Waker, WindowHandle};

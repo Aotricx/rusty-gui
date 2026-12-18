@@ -1,0 +1,159 @@
+//! Process groups and interruptible child-exit waits.
+
+#![cfg(unix)]
+
+use rusty_gui::platform::process::{
+    ExitWatch, WaitOutcome, WatchStrategy, kill_process_group, spawn_group_leader,
+};
+use std::io::{BufRead, BufReader};
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only probes for existence.
+    unsafe { kill(pid as i32, 0) == 0 }
+}
+
+fn sleeper(seconds: &str) -> std::process::Child {
+    spawn_group_leader(Command::new("sleep").arg(seconds)).expect("spawn sleep")
+}
+
+#[test]
+fn killing_a_group_takes_the_leader_and_its_grandchildren() {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "sleep 60 & echo $!; wait"])
+        .stdout(Stdio::piped());
+    let mut child = spawn_group_leader(&mut cmd).expect("spawn");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("grandchild pid");
+    let grandchild: u32 = line.trim().parse().expect("pid");
+    assert!(alive(grandchild));
+
+    kill_process_group(child.id()).expect("kill group");
+    let status = child.wait().expect("reap leader");
+    assert_eq!(status.signal(), Some(9), "leader died of SIGKILL");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(grandchild) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(grandchild), "grandchild must die with the group");
+}
+
+#[test]
+fn dangerous_group_ids_are_refused() {
+    for pgid in [0u32, 1, u32::MAX, i32::MAX as u32 + 1] {
+        let err = kill_process_group(pgid).expect_err("refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{pgid}");
+    }
+}
+
+#[test]
+fn killing_a_group_that_is_gone_reports_not_found() {
+    let mut child = sleeper("60");
+    let pgid = child.id();
+    kill_process_group(pgid).expect("first kill");
+    child.wait().expect("reap");
+    let err = kill_process_group(pgid).expect_err("gone");
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+fn each_strategy(f: impl Fn(WatchStrategy)) {
+    f(WatchStrategy::Native);
+    f(WatchStrategy::Polling);
+}
+
+#[test]
+fn waiting_reports_exit_without_reaping_the_child() {
+    each_strategy(|strategy| {
+        let mut child =
+            spawn_group_leader(Command::new("sh").args(["-c", "sleep 0.2"])).expect("spawn");
+        let (watch, _interrupt) = ExitWatch::with_strategy(child.id(), strategy).expect("watch");
+        let started = Instant::now();
+        assert_eq!(watch.wait().expect("wait"), WaitOutcome::Exited);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Still reapable: the watcher never consumed the exit status.
+        assert!(child.wait().expect("reap").success());
+        // And waiting again stays Exited.
+        assert_eq!(watch.wait().expect("again"), WaitOutcome::Exited);
+    });
+}
+
+#[test]
+fn another_thread_can_interrupt_a_wait() {
+    each_strategy(|strategy| {
+        let mut child = sleeper("60");
+        let (watch, interrupt) = ExitWatch::with_strategy(child.id(), strategy).expect("watch");
+        let started = Instant::now();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            interrupt.interrupt();
+        });
+        assert_eq!(watch.wait().expect("wait"), WaitOutcome::Interrupted);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        t.join().expect("thread");
+        // Interruption is sticky: later waits return at once.
+        assert_eq!(watch.wait().expect("again"), WaitOutcome::Interrupted);
+        kill_process_group(child.id()).expect("kill");
+        child.wait().expect("reap");
+    });
+}
+
+#[test]
+fn wait_timeout_expires_while_the_child_runs() {
+    each_strategy(|strategy| {
+        let mut child = sleeper("60");
+        let (watch, _i) = ExitWatch::with_strategy(child.id(), strategy).expect("watch");
+        let started = Instant::now();
+        assert_eq!(
+            watch
+                .wait_timeout(Duration::from_millis(150))
+                .expect("wait"),
+            WaitOutcome::TimedOut
+        );
+        assert!(started.elapsed() >= Duration::from_millis(120));
+        kill_process_group(child.id()).expect("kill");
+        assert_eq!(
+            watch.wait_timeout(Duration::from_secs(5)).expect("wait"),
+            WaitOutcome::Exited
+        );
+        child.wait().expect("reap");
+    });
+}
+
+#[test]
+fn an_unreaped_zombie_and_a_reaped_child_both_count_as_exited() {
+    each_strategy(|strategy| {
+        let mut child = spawn_group_leader(&mut Command::new("true")).expect("spawn");
+        std::thread::sleep(Duration::from_millis(200)); // exited, not yet reaped
+        let (watch, _i) = ExitWatch::with_strategy(child.id(), strategy).expect("watch");
+        assert_eq!(
+            watch.wait_timeout(Duration::from_secs(5)).expect("zombie"),
+            WaitOutcome::Exited
+        );
+        let pid = child.id();
+        child.wait().expect("reap");
+        let (watch, _i) = ExitWatch::with_strategy(pid, strategy).expect("watch gone");
+        assert_eq!(
+            watch.wait_timeout(Duration::from_secs(5)).expect("gone"),
+            WaitOutcome::Exited
+        );
+    });
+}
+
+#[test]
+fn interrupting_before_waiting_returns_immediately() {
+    let mut child = sleeper("60");
+    let (watch, interrupt) = ExitWatch::new(child.id()).expect("watch");
+    interrupt.interrupt();
+    interrupt.interrupt(); // idempotent, never blocks
+    assert_eq!(watch.wait().expect("wait"), WaitOutcome::Interrupted);
+    kill_process_group(child.id()).expect("kill");
+    child.wait().expect("reap");
+}
