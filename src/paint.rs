@@ -855,9 +855,29 @@ impl<'a> Canvas<'a> {
                 chunk[2] = color.b;
                 chunk[3] = 255;
             }
-        } else {
-            for px in x0..x1 {
-                self.blend_pixel(px, y, color, 1.0);
+        } else if color.a > 0 {
+            let row = (y as usize) * (self.pixmap.width as usize);
+            let (start, end) = ((row + x0 as usize) * 4, (row + x1 as usize) * 4);
+            let a = u32::from(color.a);
+            let inv = 255 - a;
+            // Premultiply the source once; opaque backdrops (the common case) then need only
+            // an add and a division-free rounding per channel.
+            let src = [
+                u32::from(color.r) * a + 128,
+                u32::from(color.g) * a + 128,
+                u32::from(color.b) * a + 128,
+            ];
+            for chunk in self.pixmap.data[start..end].chunks_exact_mut(4) {
+                if chunk[3] == 255 {
+                    for c in 0..3 {
+                        let t = src[c] + u32::from(chunk[c]) * inv;
+                        chunk[c] = ((t + (t >> 8)) >> 8) as u8;
+                    }
+                } else {
+                    let dst = Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]);
+                    let out = color.blend_over(dst);
+                    chunk.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+                }
             }
         }
     }
@@ -865,35 +885,33 @@ impl<'a> Canvas<'a> {
     #[inline]
     fn blend_pixel(&mut self, x: u32, y: u32, color: Color, coverage: f32) {
         let i = ((y as usize) * (self.pixmap.width as usize) + (x as usize)) * 4;
-        let src_a = (f32::from(color.a) / 255.0) * coverage;
-        if src_a <= 0.0 {
-            return;
-        }
-        if src_a >= 0.999 {
-            self.pixmap.data[i] = color.r;
-            self.pixmap.data[i + 1] = color.g;
-            self.pixmap.data[i + 2] = color.b;
-            self.pixmap.data[i + 3] = 255;
-            return;
-        }
-        let dst = Color::rgba(
-            self.pixmap.data[i],
-            self.pixmap.data[i + 1],
-            self.pixmap.data[i + 2],
-            self.pixmap.data[i + 3],
-        );
-        let src = Color::rgba(
-            color.r,
-            color.g,
-            color.b,
-            (src_a * 255.0).round().clamp(0.0, 255.0) as u8,
-        );
-        let out = src.blend_over(dst);
-        self.pixmap.data[i] = out.r;
-        self.pixmap.data[i + 1] = out.g;
-        self.pixmap.data[i + 2] = out.b;
-        self.pixmap.data[i + 3] = out.a;
+        blend_rgba(&mut self.pixmap.data[i..i + 4], color, coverage);
     }
+}
+
+/// Source-over blends `color` (scaled by `coverage`) onto one non-premultiplied RGBA pixel.
+#[inline]
+pub(crate) fn blend_rgba(px: &mut [u8], color: Color, coverage: f32) {
+    let src_a = (f32::from(color.a) / 255.0) * coverage;
+    if src_a <= 0.0 {
+        return;
+    }
+    if src_a >= 0.999 {
+        px[0] = color.r;
+        px[1] = color.g;
+        px[2] = color.b;
+        px[3] = 255;
+        return;
+    }
+    let dst = Color::rgba(px[0], px[1], px[2], px[3]);
+    let src = Color::rgba(
+        color.r,
+        color.g,
+        color.b,
+        (src_a * 255.0).round().clamp(0.0, 255.0) as u8,
+    );
+    let out = src.blend_over(dst);
+    px.copy_from_slice(&[out.r, out.g, out.b, out.a]);
 }
 
 #[inline]

@@ -13,7 +13,8 @@ pub use crate::error::{
     ClipboardError, Error, LayoutError, ReconcileError, RenderError, WindowError,
 };
 pub use crate::event::{
-    DragPhase, DropPayload, Event, EventResponse, ImeEvent, Key, Modifiers, MouseButton,
+    DialogOutcome, DialogRequestId, DragPhase, DropPayload, Event, EventResponse, FileDialogEvent,
+    ImeEvent, Key, Modifiers, MouseButton, UserEvent,
 };
 pub use crate::font::{
     FontWeight, GlyphCacheStats, ShapedGlyph, ShapedRun, glyph_cache_stats, set_glyph_cache_budget,
@@ -29,7 +30,9 @@ pub use crate::input::{
     ActionId, CaptureManager, CursorIcon, FocusManager, HitBehavior, HitTestIndex, Hitbox,
     KeyChord, Keymap, set_ime_document,
 };
-pub use crate::input::{RouteItem, Router};
+pub use crate::input::{
+    PointerInfo, PointerKind, RouteItem, Router, pointer_info, with_pointer_info,
+};
 pub use crate::ipc::{
     HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, RpcClient, RpcMessage,
     WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,
@@ -49,10 +52,10 @@ pub use crate::overlay::{
 };
 pub use crate::paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use crate::platform::dialogs::{
-    FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
+    DialogKind, FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
     install_menu_bar, install_tray, remove_tray, show_context_menu,
 };
-pub use crate::platform::{WindowConfig, run_window};
+pub use crate::platform::{Waker, WindowConfig, WindowHandle, run_window};
 pub use crate::probe::{FindingKind, ProbeFinding, audit_tree};
 pub use crate::renderer::{CpuRenderer, CpuSurface, FrameStats, GlyphAtlas, Renderer};
 pub use crate::runtime::{
@@ -81,18 +84,18 @@ pub use crate::widgets::{
     CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Container,
     ContentFit, ContextMenu, Crossfade, DataTooLong, DatePicker, Details, Dialog, DialogResult,
     DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EmptyState,
-    ErrorCorrection, Eyebrow, Fade, Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize,
-    IconButtonVariant, IconName, Image, KeyValue, KeyValueItem, Lazy, List, ListRow, ListRowItem,
-    ListVariant, MarkdownView, Menu, MenuBar, MenuButton, MenuItem, Meter, MeterPart, MouseAction,
-    MouseArea, Notice, Observation, Opaque, Overlay, OverlayTone, PageHeader, PaneGrid, PickList,
-    Popover, ProgressBar, ProgressRing, ProgressTone, PromptCard, QrCode, Radio, Responsive,
-    RichText, RingGauge, Row, Rule, Scrollable, SearchField, SectionTitle, SegmentOption,
-    SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText, Slide,
-    SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack, StatTile, StatusDot,
-    StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile, TileStrip,
-    Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip,
-    VerticalSlider, VirtualList,
+    ErrorCorrection, Eyebrow, Fade, Grid, Heatmap, Highlight, HighlightKind, Hover, Icon,
+    IconButton, IconButtonSize, IconButtonVariant, IconName, Image, KeyValue, KeyValueItem, Lazy,
+    List, ListRow, ListRowItem, ListVariant, MarkdownView, Menu, MenuBar, MenuButton, MenuItem,
+    Meter, MeterPart, MouseAction, MouseArea, Notice, Observation, Opaque, Overlay, OverlayTone,
+    PageHeader, PaneGrid, PickList, Popover, ProgressBar, ProgressRing, ProgressTone, PromptCard,
+    QrCode, Radio, Responsive, RichText, RingGauge, Row, Rule, Scrollable, SearchField,
+    SectionTitle, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
+    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack,
+    StatTile, StatusDot, StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort,
+    Tabs, TabsVariant, Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile,
+    TileStrip, Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
+    UptimeStrip, VerticalSlider, VirtualList,
 };
 pub use crate::window::{
     AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor,

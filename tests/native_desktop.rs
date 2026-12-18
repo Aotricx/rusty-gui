@@ -29,12 +29,16 @@ fn desktop_models_and_unsupported_backends() {
     let tray = TrayMenuConfig::new("Files", menu);
     assert_eq!(bar.menus[0], tray.menu);
     assert!(show_context_menu(WindowId(0), Point::ZERO, &tray.menu).is_err());
-    #[cfg(not(target_os = "macos"))]
+    // Linux and Windows now show real panels; never present them from tests.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         assert_eq!(dialog.pick_file(), Ok(None));
         assert_eq!(dialog.pick_files(), Ok(None));
         assert_eq!(dialog.pick_folder(), Ok(None));
         assert_eq!(dialog.save_file(), Ok(None));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
         assert!(install_menu_bar(&bar).is_err());
         assert!(install_tray(&tray).is_err());
     }

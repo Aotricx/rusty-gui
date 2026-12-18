@@ -3,6 +3,9 @@
 
 pub mod dialogs;
 pub mod headless;
+pub mod wake;
+
+pub use wake::{Waker, WindowHandle};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -29,6 +32,8 @@ pub struct WindowConfig {
     pub theme: Theme,
     /// Whether compact / touch rules apply.
     pub compact: bool,
+    /// Optional handle that other threads use to wake this window (see [`WindowHandle`]).
+    pub handle: Option<WindowHandle>,
 }
 
 impl WindowConfig {
@@ -41,7 +46,24 @@ impl WindowConfig {
             height,
             theme,
             compact: false,
+            handle: None,
         }
+    }
+
+    /// Attaches a [`WindowHandle`] that the backend binds when the window opens.
+    #[must_use]
+    pub fn with_handle(mut self, handle: WindowHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+
+    /// Creates (or reuses) the window's [`WindowHandle`] and passes its
+    /// `Arc<dyn Fn() + Send + Sync>` waker to `install` so the app can store it.
+    #[must_use]
+    pub fn with_waker_installer(mut self, install: impl FnOnce(Waker)) -> Self {
+        let handle = self.handle.get_or_insert_with(WindowHandle::new);
+        install(handle.waker());
+        self
     }
 }
 
@@ -78,7 +100,7 @@ mod macos_metal;
 
 use crate::{
     Event, EventResponse, UiContext, WidgetId,
-    input::{CaptureManager, CursorIcon},
+    input::{CaptureManager, CursorIcon, PointerInfo, with_pointer_info},
 };
 
 /// Per-window interaction state. Neither backend schedules frames independently of this state.
@@ -92,6 +114,8 @@ struct HostInput {
     composing: bool,
     pointer_seen: bool,
     focus_visible: bool,
+    /// Metadata for the next pointer event, supplied by the backend from the native event.
+    pointer: Option<PointerInfo>,
 }
 
 impl HostInput {
@@ -104,7 +128,25 @@ impl HostInput {
         }
     }
 
+    /// Arms frames when the widget reports an animation after layout.
+    fn poll_wants_tick(&mut self, widget: &dyn Widget) {
+        if !self.blurred && widget.wants_tick() {
+            self.armed = true;
+        }
+    }
+
     fn dispatch(
+        &mut self,
+        widget: &mut dyn Widget,
+        event: &Event,
+        ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        // Publish the native timestamp / device kind for the duration of this dispatch.
+        let info = self.pointer.take().unwrap_or_default();
+        with_pointer_info(info, || self.dispatch_inner(widget, event, ctx))
+    }
+
+    fn dispatch_inner(
         &mut self,
         widget: &mut dyn Widget,
         event: &Event,

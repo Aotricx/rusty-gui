@@ -107,6 +107,10 @@ impl Widget for Group {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn wants_tick(&self) -> bool {
+        self.items.iter().any(|i| i.child.wants_tick())
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let max = Size::new(l.max_width, l.max_height);
         let loose = Constraints::loose(max);
@@ -285,6 +289,10 @@ macro_rules! group {
             fn id(&self) -> WidgetId {
                 self.0.id()
             }
+
+            fn wants_tick(&self) -> bool {
+                self.0.wants_tick()
+            }
             fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
                 self.0.measure(l, c)
             }
@@ -363,6 +371,10 @@ impl<W: Widget> Widget for Container<W> {
     fn id(&self) -> WidgetId {
         self.child.id()
     }
+
+    fn wants_tick(&self) -> bool {
+        self.child.wants_tick()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let size = Size::new(l.max_width, l.max_height);
         l.constrain(
@@ -425,6 +437,10 @@ impl Responsive {
 impl Widget for Responsive {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.views.iter().any(|v| v.wants_tick())
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.views[Self::index(l.max_width)].measure(l, c)

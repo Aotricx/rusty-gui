@@ -238,6 +238,60 @@ pub enum Event {
         /// Elapsed time since previous tick in milliseconds.
         dt_ms: f32,
     },
+    /// Another thread woke this window through a `WindowHandle`. Coalesced: one event may
+    /// represent many wake requests.
+    Wake,
+    /// Application-defined event posted from any thread through a `WindowHandle`.
+    User(UserEvent),
+    /// A non-blocking native file dialog finished.
+    FileDialog(FileDialogEvent),
+}
+
+/// Application-defined payload carried by [`Event::User`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserEvent {
+    /// Application-chosen discriminator.
+    pub tag: u64,
+    /// Free-form payload.
+    pub data: String,
+}
+
+/// Identifies one asynchronous file dialog request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DialogRequestId(u64);
+
+impl DialogRequestId {
+    /// Allocates a fresh, process-unique request id.
+    #[must_use]
+    pub fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Raw numeric value.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// How a native file dialog ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogOutcome {
+    /// The user chose one or more paths (exactly one for single-selection kinds).
+    Picked(Vec<PathBuf>),
+    /// The user cancelled.
+    Cancelled,
+    /// The dialog could not be shown or read.
+    Failed(String),
+}
+
+/// Result of an asynchronous file dialog, delivered as [`Event::FileDialog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDialogEvent {
+    /// Request this result answers.
+    pub request: DialogRequestId,
+    /// What happened.
+    pub outcome: DialogOutcome,
 }
 
 /// Result returned by `Widget::handle_event`.

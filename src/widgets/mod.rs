@@ -264,7 +264,7 @@ pub use pane_grid::PaneGrid;
 pub use pick_list::PickList;
 pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
-pub use rich_text::{RichText, TextSpan};
+pub use rich_text::{Highlight, HighlightKind, RichText, TextSpan};
 pub use rule::{Rule, Space};
 pub use scrollable::Scrollable;
 pub use search_field::SearchField;

@@ -6,7 +6,7 @@
 #![allow(non_snake_case)]
 
 use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRenderer};
-use crate::input::{Composition, CursorIcon, editing_shortcut};
+use crate::input::{Composition, CursorIcon, PointerInfo, PointerKind, editing_shortcut};
 use crate::{
     WindowError, WindowId,
     renderer::CpuRenderer,
@@ -132,6 +132,7 @@ pub(super) struct LiveState {
     pub(super) widget: Option<Box<dyn Widget>>,
     pixmap: Pixmap,
     metal: Option<MetalRenderer>,
+    handle: Option<crate::platform::WindowHandle>,
 }
 
 #[derive(Default)]
@@ -167,6 +168,9 @@ extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
         }
         if let Ok(mut s) = state.try_borrow_mut() {
             s.stop_timer();
+            if let Some(handle) = s.handle.take() {
+                handle.close();
+            }
         }
     }
     let removed = HOST.with_borrow_mut(|host| {
@@ -408,6 +412,9 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
         } = &mut *state;
         let Some(widget) = widget else { return false };
         let prev = input.cursor;
+        if event.is_pointer() {
+            input.pointer = NATIVE_POINTER.get();
+        }
         let ctx = UiContext {
             theme: &window.theme,
             focused: window.focused,
@@ -485,6 +492,30 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         };
         state = updated;
     }
+    {
+        let LiveState {
+            input,
+            window,
+            widget,
+            ..
+        } = &mut *state;
+        if let Some(widget) = widget {
+            let ctx = UiContext {
+                theme: &window.theme,
+                focused: window.focused,
+                scale_factor: scale,
+                compact: window.compact,
+                focus_visible: input.focus_visible,
+            };
+            window.layout = Some(widget.layout(
+                window.viewport.inset(Insets::all(window.theme.spacing.s6)),
+                &ctx,
+            ));
+            // Animations discovered during layout arm frames without another event.
+            input.poll_wants_tick(widget.as_ref());
+        }
+    }
+    state.sync_timer(this);
     let LiveState {
         input,
         window,
@@ -501,10 +532,6 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             compact: window.compact,
             focus_visible: input.focus_visible,
         };
-        window.layout = Some(widget.layout(
-            window.viewport.inset(Insets::all(window.theme.spacing.s6)),
-            &ctx,
-        ));
         let mut canvas = pixmap.canvas();
         canvas.clear(window.theme.palette.bg);
         widget.paint(&mut canvas, &ctx);
@@ -591,7 +618,45 @@ fn press_events(pos: Point, modifiers: Modifiers, count: isize) -> [Option<Event
     ]
 }
 
+thread_local! {
+    /// Timestamp and device kind of the native event whose handler is running.
+    static NATIVE_POINTER: std::cell::Cell<Option<PointerInfo>> = const { std::cell::Cell::new(None) };
+}
+
+/// Reads the AppKit timestamp (seconds since boot) and mouse subtype (tablet point/proximity
+/// are pens, touch is a finger) of a mouse-type `NSEvent`.
+unsafe fn native_pointer_info(event: Id, has_subtype: bool) -> PointerInfo {
+    unsafe {
+        let ms = (msg_f64(event, sel("timestamp")) * 1000.0).max(0.0) as u64;
+        let kind = if has_subtype {
+            let f: unsafe extern "C" fn(Id, Sel) -> i16 =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            match f(event, sel("subtype")) {
+                1 | 2 => PointerKind::Pen,
+                3 => PointerKind::Touch,
+                _ => PointerKind::Mouse,
+            }
+        } else {
+            PointerKind::Mouse
+        };
+        PointerInfo::new(ms, kind)
+    }
+}
+
+/// Publishes `info` to every pointer event dispatched while `body` runs.
+fn with_native_pointer<R>(info: PointerInfo, body: impl FnOnce() -> R) -> R {
+    let previous = NATIVE_POINTER.replace(Some(info));
+    let result = body();
+    NATIVE_POINTER.set(previous);
+    result
+}
+
 extern "C" fn view_mouse_down(this: Id, _cmd: Sel, event: Id) {
+    let info = unsafe { native_pointer_info(event, true) };
+    with_native_pointer(info, || view_mouse_down_inner(this, event));
+}
+
+fn view_mouse_down_inner(this: Id, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     let count = unsafe {
@@ -615,6 +680,11 @@ fn scroll_event(pos: Point, dx: f64, dy: f64, modifiers: Modifiers) -> Event {
 }
 
 extern "C" fn view_scroll(this: Id, _cmd: Sel, event: Id) {
+    let info = unsafe { native_pointer_info(event, false) };
+    with_native_pointer(info, || view_scroll_inner(this, event));
+}
+
+fn view_scroll_inner(this: Id, event: Id) {
     unsafe {
         dispatch_live_event(
             this,
@@ -629,6 +699,11 @@ extern "C" fn view_scroll(this: Id, _cmd: Sel, event: Id) {
 }
 
 extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
+    let info = unsafe { native_pointer_info(event, true) };
+    with_native_pointer(info, || view_button_inner(this, cmd, event));
+}
+
+fn view_button_inner(this: Id, cmd: Sel, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let modifiers = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     let button = match unsafe { msg_usize(event, sel("buttonNumber")) } {
@@ -656,8 +731,11 @@ extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
 }
 
 extern "C" fn view_mouse_moved(this: Id, _cmd: Sel, event: Id) {
-    let pos = unsafe { event_point_in_view(this, event) };
-    dispatch_live_event(this, &Event::PointerMove(pos));
+    let info = unsafe { native_pointer_info(event, true) };
+    with_native_pointer(info, || {
+        let pos = unsafe { event_point_in_view(this, event) };
+        dispatch_live_event(this, &Event::PointerMove(pos));
+    });
 }
 
 fn event_text(event: Id, name: &str) -> String {
@@ -836,7 +914,40 @@ pub fn run_windows(
     }
 }
 
+/// Routes cross-thread wakes to the main queue, where the window drains them. The notifier
+/// only captures the window id, so it is `Send + Sync` and harmless after the window closes.
+fn bind_wake(handle: &crate::platform::WindowHandle, id: WindowId) {
+    handle.bind(std::sync::Arc::new(move || {
+        MacWindowExecutor::defer(move |_| drain_wake(id));
+    }));
+}
+
+fn drain_wake(id: WindowId) {
+    let Ok(view) = MacWindowExecutor::view(id) else {
+        return;
+    };
+    let Some(state) = live(view) else { return };
+    let (handle, busy) = match state.try_borrow() {
+        Ok(s) => (s.handle.clone(), false),
+        Err(_) => (None, true),
+    };
+    if busy {
+        // The window is inside a widget callback (nested run loop); try again afterwards.
+        MacWindowExecutor::defer(move |_| drain_wake(id));
+        return;
+    }
+    let Some(handle) = handle else { return };
+    let address = view as usize;
+    let redraw = handle.drain(|event| {
+        dispatch_live_event(address as Id, event);
+    });
+    if redraw == Some(true) {
+        unsafe { msg_void_bool(view, sel("setNeedsDisplay:"), YES) };
+    }
+}
+
 fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowId, String> {
+    let config_handle = config.handle.clone();
     let theme_mode = config.theme.mode;
     let bg_color = config.theme.palette.bg;
     let min = config.min_size;
@@ -961,8 +1072,12 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
                 widget,
                 pixmap,
                 metal,
+                handle: config_handle.clone(),
             },
         );
+        if let Some(handle) = config_handle {
+            bind_wake(&handle, id);
+        }
         msg_void_bool(window, sel("setReleasedWhenClosed:"), YES);
         msg_void_id(window, sel("setContentView:"), view);
         msg_void_id(window, sel("setDelegate:"), view);
@@ -1165,6 +1280,7 @@ mod tests {
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
                     metal: None,
+                    handle: None,
                 },
             );
         }

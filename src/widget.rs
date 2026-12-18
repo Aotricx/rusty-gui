@@ -99,6 +99,15 @@ pub trait Widget {
     fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
         None
     }
+
+    /// Whether this widget (or any descendant) is animating and needs `Event::Tick` frames.
+    ///
+    /// Hosts poll this after every layout pass, so an animation discovered during layout
+    /// arms frames without waiting for another input event. Defaults to `false`; idle
+    /// windows therefore stay at zero frames. Containers must forward to their children.
+    fn wants_tick(&self) -> bool {
+        false
+    }
 }
 
 /// Kind of dismissable overlay registered on `LayerStack`.

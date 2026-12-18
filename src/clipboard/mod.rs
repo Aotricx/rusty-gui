@@ -15,7 +15,25 @@ pub trait Clipboard {
 
     /// Replaces the clipboard contents with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError>;
+
+    /// Reads an image from the clipboard as PNG-encoded bytes, returning `Ok(None)` when the
+    /// clipboard holds no image. Backends without image support return `Ok(None)`.
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        Ok(None)
+    }
+
+    /// Replaces the clipboard contents with the PNG-encoded image in `png`.
+    /// Backends without image support return [`ClipboardError::Unavailable`].
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        let _ = png;
+        Err(ClipboardError::Unavailable(
+            "image clipboard is not supported by this backend".to_string(),
+        ))
+    }
 }
+
+/// The eight-byte signature every PNG stream starts with.
+pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 /// Default system clipboard for the current target platform.
 ///
@@ -55,5 +73,13 @@ impl Clipboard for SystemClipboard {
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         self.inner.write_text(text)
+    }
+
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        self.inner.read_image()
+    }
+
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        self.inner.write_image(png)
     }
 }

@@ -78,10 +78,9 @@ fn appkit() -> Result<(Pool, Id), String> {
     }
 }
 
-pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathBuf>>, String> {
-    let (_pool, _) = appkit()?;
+unsafe fn configure_panel(config: &FileDialog, kind: DialogKind) -> Result<Id, String> {
     unsafe {
-        let save = kind == Panel::Save;
+        let save = kind == DialogKind::SaveFile;
         let p = if save {
             msg_id(cls("NSSavePanel"), sel("savePanel"))
         } else {
@@ -94,17 +93,17 @@ pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathB
             msg_void_bool(
                 p,
                 sel("setCanChooseFiles:"),
-                (kind != Panel::Folder) as Bool,
+                (kind != DialogKind::OpenFolder) as Bool,
             );
             msg_void_bool(
                 p,
                 sel("setCanChooseDirectories:"),
-                (kind == Panel::Folder) as Bool,
+                (kind == DialogKind::OpenFolder) as Bool,
             );
             msg_void_bool(
                 p,
                 sel("setAllowsMultipleSelection:"),
-                (kind == Panel::Files) as Bool,
+                (kind == DialogKind::OpenFiles) as Bool,
             );
         } else if let Some(name) = &config.default_name {
             msg_void_id(p, sel("setNameFieldStringValue:"), title(name));
@@ -121,7 +120,7 @@ pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathB
             );
             msg_void_id(p, sel("setDirectoryURL:"), url);
         }
-        if kind != Panel::Folder {
+        if kind != DialogKind::OpenFolder {
             let types = msg_id(cls("NSMutableArray"), sel("array"));
             for ext in config.filters.iter().flat_map(|f| &f.extensions) {
                 let ext = ext.trim_start_matches('.');
@@ -133,17 +132,121 @@ pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathB
                 msg_void_id(p, sel("setAllowedFileTypes:"), types);
             }
         }
+        Ok(p)
+    }
+}
+
+unsafe fn read_panel(p: Id, kind: DialogKind) -> Result<Vec<PathBuf>, String> {
+    unsafe {
+        if kind == DialogKind::SaveFile {
+            Ok(vec![path(msg_id(p, sel("URL"))).ok_or("Missing save URL")?])
+        } else {
+            objects(msg_id(p, sel("URLs")))
+                .map(|url| path(url).ok_or("Invalid file URL".to_string()))
+                .collect()
+        }
+    }
+}
+
+pub(super) fn panel(config: &FileDialog, kind: DialogKind) -> Result<Option<Vec<PathBuf>>, String> {
+    let (_pool, _) = appkit()?;
+    unsafe {
+        let p = configure_panel(config, kind)?;
         if msg_usize(p, sel("runModal")) != 1 {
             return Ok(None);
         }
-        let paths = if save {
-            vec![path(msg_id(p, sel("URL"))).ok_or("Missing save URL")?]
-        } else {
-            objects(msg_id(p, sel("URLs")))
-                .map(|url| path(url).ok_or("Invalid file URL"))
-                .collect::<Result<Vec<_>, _>>()?
+        read_panel(p, kind).map(Some)
+    }
+}
+
+type PanelDone = Box<dyn FnOnce(Result<Option<Vec<PathBuf>>, String>) + Send>;
+
+struct PanelContext {
+    panel: Id,
+    kind: DialogKind,
+    done: PanelDone,
+}
+
+#[repr(C)]
+struct BlockDescriptor {
+    reserved: usize,
+    size: usize,
+}
+
+/// Objective-C block literal for `void (^)(NSModalResponse)` carrying one context pointer.
+#[repr(C)]
+struct PanelBlock {
+    isa: *const c_void,
+    flags: i32,
+    reserved: i32,
+    invoke: unsafe extern "C" fn(*mut PanelBlock, isize),
+    descriptor: *const BlockDescriptor,
+    context: *mut PanelContext,
+}
+
+static PANEL_BLOCK_DESCRIPTOR: BlockDescriptor = BlockDescriptor {
+    reserved: 0,
+    size: size_of::<PanelBlock>(),
+};
+
+unsafe extern "C" {
+    static _NSConcreteStackBlock: [*const c_void; 0];
+}
+
+unsafe extern "C" fn panel_finished(block: *mut PanelBlock, response: isize) {
+    // `context` was produced by Box::into_raw in `begin_panel` and AppKit invokes the
+    // completion handler exactly once.
+    let context = unsafe { Box::from_raw((*block).context) };
+    let PanelContext { panel, kind, done } = *context;
+    let result = if response == 1 {
+        unsafe { read_panel(panel, kind) }.map(Some)
+    } else {
+        Ok(None)
+    };
+    unsafe { msg_void(panel, sel("release")) };
+    done(result);
+}
+
+/// Shows the panel non-modally on the main thread; `done` runs from AppKit's completion
+/// handler. Must be called on the main thread.
+fn begin_panel(config: &FileDialog, kind: DialogKind, done: PanelDone) {
+    let (pool, _) = match appkit() {
+        Ok(v) => v,
+        Err(e) => return done(Err(e)),
+    };
+    unsafe {
+        let p = match configure_panel(config, kind) {
+            Ok(p) => p,
+            Err(e) => return done(Err(e)),
         };
-        Ok(Some(paths))
+        msg_id(p, sel("retain"));
+        let context = Box::into_raw(Box::new(PanelContext {
+            panel: p,
+            kind,
+            done,
+        }));
+        let block = PanelBlock {
+            isa: ptr::addr_of!(_NSConcreteStackBlock).cast(),
+            flags: 0,
+            reserved: 0,
+            invoke: panel_finished,
+            descriptor: &PANEL_BLOCK_DESCRIPTOR,
+            context,
+        };
+        let begin: unsafe extern "C" fn(Id, Sel, *const PanelBlock) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        // AppKit copies the stack block (plain memcpy: no copy/dispose helpers are needed).
+        begin(p, sel("beginWithCompletionHandler:"), &block);
+    }
+    drop(pool);
+}
+
+/// Starts a non-blocking panel from any thread, hopping to the main queue when needed.
+pub(super) fn begin(config: FileDialog, kind: DialogKind, done: PanelDone) {
+    if unsafe { pthread_main_np() } != 0 {
+        begin_panel(&config, kind, done);
+    } else {
+        MacWindowExecutor::defer(move |_| begin_panel(&config, kind, done));
     }
 }
 

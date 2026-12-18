@@ -18,6 +18,8 @@ pub struct WindowSettings {
     pub theme: Theme,
     /// Use touch-sized controls.
     pub compact: bool,
+    /// Optional cross-thread wake handle bound when the window opens.
+    pub handle: Option<crate::platform::WindowHandle>,
 }
 
 impl Default for WindowSettings {
@@ -34,6 +36,7 @@ impl From<WindowConfig> for WindowSettings {
             height: config.height,
             theme: config.theme,
             compact: config.compact,
+            handle: config.handle,
             min_size: None,
             resizable: true,
         }

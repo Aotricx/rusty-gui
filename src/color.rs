@@ -128,6 +128,23 @@ impl Color {
         if self.a == 0 {
             return dst;
         }
+        if dst.a == 255 {
+            // Opaque backdrop (the common case): exact integer source-over, no divisions
+            // by a float alpha. `255` is odd, so there are no rounding ties.
+            let a = u32::from(self.a);
+            let inv = 255 - a;
+            // round(n / 255) without a division: exact for n <= 255 * 255.
+            let mix = |s: u8, d: u8| {
+                let t = u32::from(s) * a + u32::from(d) * inv + 128;
+                ((t + (t >> 8)) >> 8) as u8
+            };
+            return Self::rgba(
+                mix(self.r, dst.r),
+                mix(self.g, dst.g),
+                mix(self.b, dst.b),
+                255,
+            );
+        }
         let sa = f32::from(self.a) / 255.0;
         let da = f32::from(dst.a) / 255.0;
         let out_a = sa + da * (1.0 - sa);

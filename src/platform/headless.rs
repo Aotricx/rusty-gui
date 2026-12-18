@@ -6,12 +6,15 @@ use std::path::Path;
 
 use crate::event::{Event, EventResponse};
 use crate::geometry::{Insets, Rect};
+use crate::input::PointerInfo;
 use crate::layout::LayoutNode;
 use crate::paint::Pixmap;
 use crate::png;
 use crate::probe::{self, ProbeFinding};
 use crate::theme::Theme;
 use crate::widget::{UiContext, Widget, WidgetId};
+
+use super::WindowHandle;
 
 /// Headless host that mounts a widget inside a virtual viewport, routes events, runs probes,
 /// and renders crisp RGBA8 pixmaps and PNGs.
@@ -34,6 +37,7 @@ pub struct HeadlessHost<W: Widget> {
     pub focused: Option<WidgetId>,
     input: super::HostInput,
     closed: bool,
+    handle: WindowHandle,
     last_layout: Option<LayoutNode>,
 }
 
@@ -59,8 +63,33 @@ impl<W: Widget> HeadlessHost<W> {
             focused: None,
             input: super::HostInput::headless(),
             closed: false,
+            handle: {
+                let handle = WindowHandle::new();
+                // Headless hosts have no native loop: tests pump wakes explicitly.
+                handle.bind(std::sync::Arc::new(|| {}));
+                handle
+            },
             last_layout: None,
         }
+    }
+
+    /// The cross-thread handle for this host. Wake requests are recorded
+    /// ([`WindowHandle::wake_count`]) and delivered by [`Self::pump_wakes`].
+    #[must_use]
+    pub fn handle(&self) -> WindowHandle {
+        self.handle.clone()
+    }
+
+    /// Delivers pending wakes, posted events and redraw requests as a native loop would.
+    /// Returns `None` when nothing was pending.
+    pub fn pump_wakes(&mut self) -> Option<EventResponse> {
+        let handle = self.handle.clone();
+        let mut merged = EventResponse::IGNORED;
+        let redraw = handle.drain(|event| {
+            merged = merged.merge(self.dispatch(event));
+        })?;
+        merged.needs_repaint |= redraw;
+        Some(merged)
     }
 
     /// Sets outer canvas padding around the root widget.
@@ -99,6 +128,7 @@ impl<W: Widget> HeadlessHost<W> {
             focus_visible: self.input.focus_visible,
         };
         let node = self.widget.layout(content_bounds, &ctx);
+        self.input.poll_wants_tick(&self.widget);
         self.last_layout = Some(node.clone());
         node
     }
@@ -133,6 +163,14 @@ impl<W: Widget> HeadlessHost<W> {
         self.is_tick_armed()
             .then(|| self.dispatch(&Event::Tick { dt_ms }))
     }
+    /// Dispatches a pointer event with explicit native metadata (timestamp and device kind),
+    /// as a touch screen, pen or mouse backend would.
+    pub fn dispatch_pointer(&mut self, event: &Event, info: PointerInfo) -> EventResponse {
+        self.input.pointer = Some(info);
+        let response = self.dispatch(event);
+        self.input.pointer = None;
+        response
+    }
     /// Current pointer capture owner.
     pub fn captured(&self) -> Option<WidgetId> {
         self.input.capture.captured()
@@ -147,6 +185,7 @@ impl<W: Widget> HeadlessHost<W> {
             self.dispatch(&Event::FocusLost);
         }
         self.closed = true;
+        self.handle.close();
     }
 
     /// Lays out the widget and audits its tree with `probe::audit_tree`.

@@ -1,6 +1,6 @@
 //! Pixmap blitting with opacity and affine transforms, and offscreen layers.
 
-use super::{Canvas, PixelBounds, Pixmap};
+use super::{Canvas, PixelBounds, Pixmap, blend_rgba};
 use crate::color::Color;
 use crate::geometry::{Point, Rect};
 use crate::graphics::Transform2D;
@@ -139,36 +139,80 @@ impl Canvas<'_> {
             1
         };
         let opacity = opacity.clamp(0.0, 1.0);
+        // Pixel-aligned identity blit (layers, drag previews): copy texels directly. Sampling
+        // at integer offsets is exactly the texel, so this matches the filtered path.
+        let (off_x, off_y) = ((ox - dest.x) * scale, (oy - dest.y) * scale);
+        let aligned = |v: f32| (v - v.round()).abs() < 1e-3;
+        if transform.0 == Transform2D::IDENTITY.0
+            && taps == 1
+            && (ux - scale).abs() < 1e-3
+            && (uy - scale).abs() < 1e-3
+            && aligned(off_x)
+            && aligned(off_y)
+        {
+            self.blit_aligned(
+                src,
+                (x0, y0, x1, y1),
+                (off_x.round() as i64, off_y.round() as i64),
+                opacity,
+            );
+            return;
+        }
         let weight = 1.0 / (taps * taps) as f32;
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let mut acc = [0.0_f32; 4];
-                for j in 0..taps {
-                    for i in 0..taps {
-                        let sx = px as f32 + (i as f32 + 0.5) / taps as f32;
-                        let sy = py as f32 + (j as f32 + 0.5) / taps as f32;
-                        let q =
-                            inverse.transform_point(Point::new(sx / scale + ox, sy / scale + oy));
-                        let t = sample(src, (q.x - dest.x) * ux, (q.y - dest.y) * uy);
-                        for (a, t) in acc.iter_mut().zip(t) {
-                            *a += t * weight;
+        let stride = self.pixmap.width as usize;
+        let rows = (y1 - y0) as usize;
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let n = if rows * (x1 - x0) as usize >= 64 * 1024 {
+            cores.clamp(1, 8).min(rows)
+        } else {
+            1
+        };
+        let per = rows.div_ceil(n);
+        let region = &mut self.pixmap.data[y0 as usize * stride * 4..y1 as usize * stride * 4];
+        std::thread::scope(|scope| {
+            for (band, chunk) in region.chunks_mut(per * stride * 4).enumerate() {
+                let mut work = move || {
+                    for (dy, row) in chunk.chunks_exact_mut(stride * 4).enumerate() {
+                        let py = y0 + (band * per + dy) as u32;
+                        for px in x0..x1 {
+                            let mut acc = [0.0_f32; 4];
+                            for j in 0..taps {
+                                for i in 0..taps {
+                                    let sx = px as f32 + (i as f32 + 0.5) / taps as f32;
+                                    let sy = py as f32 + (j as f32 + 0.5) / taps as f32;
+                                    let q = inverse.transform_point(Point::new(
+                                        sx / scale + ox,
+                                        sy / scale + oy,
+                                    ));
+                                    let t = sample(src, (q.x - dest.x) * ux, (q.y - dest.y) * uy);
+                                    for (a, t) in acc.iter_mut().zip(t) {
+                                        *a += t * weight;
+                                    }
+                                }
+                            }
+                            let alpha = acc[3] / 255.0;
+                            if alpha <= 0.002 {
+                                continue;
+                            }
+                            let k = 255.0 / acc[3];
+                            let color = Color::rgba(
+                                (acc[0] * k).round().clamp(0.0, 255.0) as u8,
+                                (acc[1] * k).round().clamp(0.0, 255.0) as u8,
+                                (acc[2] * k).round().clamp(0.0, 255.0) as u8,
+                                255,
+                            );
+                            let at = px as usize * 4;
+                            blend_rgba(&mut row[at..at + 4], color, alpha * opacity);
                         }
                     }
+                };
+                if n == 1 {
+                    work();
+                } else {
+                    scope.spawn(work);
                 }
-                let alpha = acc[3] / 255.0;
-                if alpha <= 0.002 {
-                    continue;
-                }
-                let k = 255.0 / acc[3];
-                let color = Color::rgba(
-                    (acc[0] * k).round().clamp(0.0, 255.0) as u8,
-                    (acc[1] * k).round().clamp(0.0, 255.0) as u8,
-                    (acc[2] * k).round().clamp(0.0, 255.0) as u8,
-                    255,
-                );
-                self.blend_pixel(px, py, color, alpha * opacity);
             }
-        }
+        });
     }
 
     /// Paints `draw` into an offscreen layer covering `bounds`, then composites the layer
@@ -250,4 +294,37 @@ pub(crate) fn render_layer(
         draw(&mut canvas);
     }
     Some((layer, area))
+}
+
+impl Canvas<'_> {
+    /// Composites `src` texel `(px + offset)` over destination pixel `(px, py)` for the pixel
+    /// rectangle `(x0, y0, x1, y1)`, skipping transparent texels.
+    fn blit_aligned(
+        &mut self,
+        src: &Pixmap,
+        (x0, y0, x1, y1): (u32, u32, u32, u32),
+        (off_x, off_y): (i64, i64),
+        opacity: f32,
+    ) {
+        let (sw, sh) = (i64::from(src.width), i64::from(src.height));
+        for py in y0..y1 {
+            let sy = i64::from(py) + off_y;
+            if sy < 0 || sy >= sh {
+                continue;
+            }
+            // Clamp the column range to the source so the inner loop needs no bounds tests.
+            let first = (i64::from(x0)).max(-off_x);
+            let last = (i64::from(x1)).min(sw - off_x);
+            let mut px = first;
+            while px < last {
+                let si = ((sy * sw + px + off_x) as usize) * 4;
+                let a = src.data[si + 3];
+                if a != 0 {
+                    let color = Color::rgba(src.data[si], src.data[si + 1], src.data[si + 2], 255);
+                    self.blend_pixel(px as u32, py, color, f32::from(a) / 255.0 * opacity);
+                }
+                px += 1;
+            }
+        }
+    }
 }

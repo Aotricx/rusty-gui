@@ -75,6 +75,10 @@ impl<W: Widget, const OPAQUE: bool> Widget for PointerArea<W, OPAQUE> {
     fn id(&self) -> WidgetId {
         self.child.id()
     }
+
+    fn wants_tick(&self) -> bool {
+        self.child.wants_tick()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.child.measure(l, c)
     }

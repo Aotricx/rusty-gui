@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `WindowHandle` / `Waker`: wake the native event loop, request a redraw and deliver `Event::Wake` / `Event::User` from any thread (AppKit main queue, X11 self-pipe, Win32 `PostMessageW`, headless recording). Install through `WindowConfig::with_handle` or `with_waker_installer`.
+- Non-blocking file dialogs (`pick_file_async`, `pick_files_async`, `pick_folder_async`, `save_file_async`, `*_channel`) delivered as `Event::FileDialog`; Linux (`zenity`/`kdialog`) and Windows (comdlg32/shell32) blocking dialogs.
+- `Widget::wants_tick`: animations discovered during layout arm frames in every host without another event; forwarded by containers and wrappers.
+- Canvas performance: reduced-resolution blur, parallel layer composition, pixel-aligned layer blits and division-free opaque blending; a release-mode timing test guards full 2x windows.
+- `Clipboard::read_image` / `write_image` (PNG bytes) for macOS and the memory clipboard.
+- Pointer events carry a millisecond timestamp and `PointerKind` (`Event::pointer_info`, `PointerInfo`, `HeadlessHost::dispatch_pointer`).
+- Public `StyleRun`, `TextLayout::styled`, `selection_on_lines`, `x_for_byte`, `line_index_for_position`.
+- `RichText::set_selection`, `with_selection`, `Highlight` / `HighlightKind`, `plain_text`, `text_layout`; public `Tone::color`.
 - Canvas: pixmap blits with opacity, rotation and affine transforms, offscreen layers, `Pixmap::canvas_at`, backdrop blur and frosted surfaces, dashed rounded outlines, wrapped aligned text.
 - Offscreen rendering of widgets (`render_widget`) for drag previews and fades.
 - Icons: Link, Diagram, Branch, Star, Reply, Code, Maximize, Minimize and status marks.

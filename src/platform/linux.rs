@@ -15,7 +15,8 @@ pub fn rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
 pub(in crate::platform) mod desktop {
     use crate::{
         Event, Insets, Pixmap, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
-        platform::HostInput,
+        input::{PointerInfo, PointerKind},
+        platform::{HostInput, WindowHandle},
         renderer::{CpuSurface, PhysicalSize},
     };
     use std::time::Instant;
@@ -32,6 +33,8 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) dirty: bool,
         pixmap: Pixmap,
         bgra: Vec<u8>,
+        handle: Option<WindowHandle>,
+        native_pointer: Option<PointerInfo>,
     }
 
     fn surface(width: u32, height: u32) -> Result<Pixmap, String> {
@@ -60,7 +63,10 @@ pub(in crate::platform) mod desktop {
             widget: impl Widget + 'static,
         ) -> Result<Self, String> {
             let pixmap = surface(config.width, config.height)?;
+            let handle = config.handle.clone();
             let mut host = Self {
+                handle,
+                native_pointer: None,
                 focus: Some(widget.id()),
                 widget: Box::new(widget),
                 config,
@@ -87,7 +93,15 @@ pub(in crate::platform) mod desktop {
             Ok(())
         }
 
+        /// Records the native timestamp and device kind for pointer events that follow.
+        pub(in crate::platform) fn set_pointer(&mut self, time_ms: u64, kind: PointerKind) {
+            self.native_pointer = Some(PointerInfo::new(time_ms, kind));
+        }
+
         pub(in crate::platform) fn dispatch(&mut self, event: Event) -> bool {
+            if event.is_pointer() {
+                self.input.pointer = self.native_pointer;
+            }
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
             let (response, focus) = self.input.dispatch(self.widget.as_mut(), &event, ctx);
             self.dirty |= response.needs_repaint || self.focus != focus;
@@ -98,6 +112,25 @@ pub(in crate::platform) mod desktop {
                 self.last_tick = None;
             }
             response.handled
+        }
+
+        /// Cross-thread wake handle supplied through the window configuration.
+        pub(in crate::platform) fn handle(&self) -> Option<&WindowHandle> {
+            self.handle.as_ref()
+        }
+
+        /// Delivers work posted from other threads. Returns whether anything was pending.
+        pub(in crate::platform) fn pump_wakes(&mut self) -> bool {
+            let Some(handle) = self.handle.clone() else {
+                return false;
+            };
+            let Some(redraw) = handle.drain(|event| {
+                self.dispatch(event.clone());
+            }) else {
+                return false;
+            };
+            self.dirty |= redraw;
+            true
         }
 
         pub(in crate::platform) fn tick(&mut self) {
@@ -118,6 +151,12 @@ pub(in crate::platform) mod desktop {
             let mut canvas = self.pixmap.canvas();
             canvas.clear(ctx.theme.palette.bg);
             self.widget.paint(&mut canvas, &ctx);
+            drop(canvas);
+            // Animations discovered during layout arm frames without another event.
+            self.input.poll_wants_tick(self.widget.as_ref());
+            if self.input.armed {
+                self.last_tick.get_or_insert_with(Instant::now);
+            }
             self.bgra.resize(self.pixmap.data.len(), 0);
             super::rgba_to_bgra(&self.pixmap.data, &mut self.bgra);
             self.dirty = false;
@@ -255,7 +294,7 @@ mod x11 {
     };
     use crate::{
         Event, Key, MouseButton, Point, Widget, WindowConfig,
-        input::{CursorIcon, committed_text},
+        input::{CursorIcon, PointerKind, committed_text},
     };
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
@@ -277,6 +316,55 @@ mod x11 {
         fn dlsym(handle: Handle, symbol: *const c_char) -> Handle;
         fn dlclose(handle: Handle) -> c_int;
         fn poll(fds: *mut c_void, count: c_ulong, timeout: c_int) -> c_int;
+        fn pipe(fds: *mut c_int) -> c_int;
+        fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
+        fn close(fd: c_int) -> c_int;
+        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    }
+
+    /// Non-blocking self-pipe whose write end any thread may poke to interrupt `poll`.
+    struct WakePipe {
+        read: c_int,
+        write: c_int,
+    }
+
+    impl WakePipe {
+        fn new() -> Result<Self, String> {
+            let mut fds = [0 as c_int; 2];
+            if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+                return Err(format!("pipe: {}", std::io::Error::last_os_error()));
+            }
+            for fd in fds {
+                // F_GETFL = 3, F_SETFL = 4, O_NONBLOCK = 0o4000 on Linux.
+                unsafe {
+                    let flags = fcntl(fd, 3, 0);
+                    fcntl(fd, 4, flags | 0o4000);
+                }
+            }
+            Ok(Self {
+                read: fds[0],
+                write: fds[1],
+            })
+        }
+        fn poke(&self) {
+            // A full pipe already guarantees a pending wake, so the result is irrelevant.
+            let byte = 1u8;
+            unsafe { write(self.write, (&byte as *const u8).cast(), 1) };
+        }
+        fn drain(&self) {
+            let mut buf = [0u8; 64];
+            while unsafe { read(self.read, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+        }
+    }
+
+    impl Drop for WakePipe {
+        fn drop(&mut self) {
+            unsafe {
+                close(self.read);
+                close(self.write);
+            }
+        }
     }
 
     // Only the prefix accessed by the presenter is needed. Xlib owns the header.
@@ -599,11 +687,23 @@ mod x11 {
         fn run(&mut self, mut host: Host) -> Result<(), String> {
             let mut last = None;
             let mut cursor = CursorIcon::Default;
-            let mut fd = PollFd {
-                fd: unsafe { (self.x.XConnectionNumber)(self.display) },
-                events: 1, // POLLIN
-                revents: 0,
-            };
+            let wake = std::sync::Arc::new(WakePipe::new()?);
+            if let Some(handle) = host.handle() {
+                let notifier = std::sync::Arc::clone(&wake);
+                handle.bind(std::sync::Arc::new(move || notifier.poke()));
+            }
+            let mut fds = [
+                PollFd {
+                    fd: unsafe { (self.x.XConnectionNumber)(self.display) },
+                    events: 1, // POLLIN
+                    revents: 0,
+                },
+                PollFd {
+                    fd: wake.read,
+                    events: 1,
+                    revents: 0,
+                },
+            ];
             'running: loop {
                 // Bound batches so sustained pointer traffic cannot starve frames.
                 for _ in 0..64 {
@@ -630,6 +730,7 @@ mod x11 {
                                 host.dispatch(Event::FocusLost);
                             }
                             MOTION => {
+                                host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
                                 host.dispatch(Event::PointerMove(Point::new(
                                     event.input.x as f32,
                                     event.input.y as f32,
@@ -654,6 +755,7 @@ mod x11 {
                         }
                     }
                 }
+                host.pump_wakes();
                 if host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
                     host.tick();
                 }
@@ -664,6 +766,7 @@ mod x11 {
                 if host.dirty {
                     self.present(&mut host)?;
                 }
+
                 // Drawing can enqueue events in Xlib's userspace queue.
                 if unsafe { (self.x.XPending)(self.display) } > 0 {
                     continue;
@@ -674,12 +777,21 @@ mod x11 {
                         .as_nanos()
                         .div_ceil(1_000_000) as i32
                 });
-                if unsafe { poll((&mut fd as *mut PollFd).cast::<c_void>(), 1, timeout) } < 0 {
+                if unsafe { poll(fds.as_mut_ptr().cast::<c_void>(), 2, timeout) } < 0 {
                     let error = std::io::Error::last_os_error();
                     if error.kind() != std::io::ErrorKind::Interrupted {
                         return Err(format!("X11 poll: {error}"));
                     }
                 }
+                // Drain before the next `pump_wakes` so a poke racing with the drain is
+                // never lost: queued work is always taken after the pipe is emptied.
+                if fds[1].revents != 0 {
+                    wake.drain();
+                    fds[1].revents = 0;
+                }
+            }
+            if let Some(handle) = host.handle() {
+                handle.close();
             }
             if !host.input.blurred {
                 host.dispatch(Event::FocusLost);
@@ -699,11 +811,18 @@ mod x11 {
     const DESTROY: i32 = 17;
     const CONFIGURE: i32 = 22;
     const CLIENT_MESSAGE: i32 = 33;
+    /// X server timestamp (milliseconds) widened to 64 bits.
+    #[allow(clippy::unnecessary_cast)]
+    fn server_ms(time: c_ulong) -> u64 {
+        time as u64
+    }
+
     const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
 
     fn button(host: &mut Host, input: Input, last: &mut Option<(u32, Point, MouseButton, u8)>) {
         let pos = Point::new(input.x as f32, input.y as f32);
         let modifiers = translate_modifiers(input.state);
+        host.set_pointer(server_ms(input.time), PointerKind::Mouse);
         let pressed = input.header.kind == BUTTON_PRESS;
         let button = match input.detail {
             1 => MouseButton::Left,

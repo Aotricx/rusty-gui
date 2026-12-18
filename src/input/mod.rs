@@ -6,6 +6,7 @@ mod cursor;
 mod focus;
 mod hit_test;
 mod keymap;
+mod pointer;
 mod router;
 
 pub use action::{ActionId, dispatch_action_chain};
@@ -14,6 +15,7 @@ pub use cursor::CursorIcon;
 pub use focus::{FocusManager, FocusableEntry};
 pub use hit_test::{HitBehavior, HitTestIndex, Hitbox};
 pub use keymap::{KeyChord, Keymap};
+pub use pointer::{PointerInfo, PointerKind, pointer_info, with_pointer_info};
 pub use router::{RouteItem, Router};
 
 mod text;

@@ -51,6 +51,11 @@ mod shared;
 pub use shared::rgba_to_bgra;
 #[cfg(target_os = "windows")]
 pub use win32::run_window;
+#[cfg(target_os = "windows")]
+#[path = "windows_dialogs.rs"]
+mod dialogs_impl;
+#[cfg(target_os = "windows")]
+pub(in crate::platform) use dialogs_impl::blocking_dialog;
 
 #[cfg(target_os = "windows")]
 mod win32 {
@@ -61,7 +66,7 @@ mod win32 {
     };
     use crate::{
         DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, Widget, WindowConfig,
-        input::{CursorIcon, committed_text},
+        input::{CursorIcon, PointerKind, committed_text},
     };
     use std::cell::RefCell;
     use std::ffi::{OsString, c_void};
@@ -168,6 +173,9 @@ mod win32 {
         fn DispatchMessageW(msg: *const Message) -> isize;
         fn DefWindowProcW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
         fn PostQuitMessage(code: i32);
+        fn GetMessageTime() -> i32;
+        fn GetMessageExtraInfo() -> isize;
+        fn PostMessageW(hwnd: Handle, id: u32, w: usize, l: isize) -> i32;
         fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
         fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;
         fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
@@ -234,7 +242,26 @@ mod win32 {
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
     const WM_DROPFILES: u32 = 0x233;
+    /// Posted from any thread by `WindowHandle` notifiers (`WM_APP + 1`).
+    const WM_WAKE: u32 = 0x8001;
     const TIMER: usize = 1;
+
+    /// Message timestamp (ms since boot) and device kind of the mouse message being handled.
+    /// Touch and pen input synthesize mouse messages tagged with the `0xFF515700` signature
+    /// in the message extra info; bit `0x80` marks touch.
+    fn message_pointer() -> (u64, PointerKind) {
+        let (time, extra) = unsafe { (GetMessageTime(), GetMessageExtraInfo()) };
+        let kind = if (extra as usize & 0xffff_ff00) == 0xff51_5700 {
+            if extra as usize & 0x80 != 0 {
+                PointerKind::Touch
+            } else {
+                PointerKind::Pen
+            }
+        } else {
+            PointerKind::Mouse
+        };
+        (u64::from(time as u32), kind)
+    }
 
     fn modifiers() -> Modifiers {
         let down = |key| unsafe { GetKeyState(key) < 0 };
@@ -404,8 +431,15 @@ mod win32 {
         fn message(&mut self, id: u32, w: usize, l: isize) -> Option<isize> {
             let prev = self.host.input.cursor;
             let mut result = Some(0);
+            if (WM_MOUSEMOVE..=WM_MOUSEHWHEEL).contains(&id) {
+                let (time, kind) = message_pointer();
+                self.host.set_pointer(time, kind);
+            }
             match id {
                 WM_DESTROY => {
+                    if let Some(handle) = self.host.handle() {
+                        handle.close();
+                    }
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
@@ -417,6 +451,9 @@ mod win32 {
                     }
                     self.hwnd = null_mut();
                     return Some(0);
+                }
+                WM_WAKE => {
+                    self.host.pump_wakes();
                 }
                 WM_PAINT => self.paint(),
                 WM_SIZE => {
@@ -619,6 +656,13 @@ mod win32 {
                 text: Utf16Input::default(),
                 error: None,
             };
+            if let Some(handle) = window.host.handle() {
+                // PostMessageW is thread-safe; the address stays valid until `close()`.
+                let address = hwnd as usize;
+                handle.bind(std::sync::Arc::new(move || {
+                    PostMessageW(address as Handle, WM_WAKE, 0, 0);
+                }));
+            }
             window.sync();
             WINDOW.set(Some(window));
             DragAcceptFiles(hwnd, 1);

@@ -21,6 +21,10 @@ impl<W: Widget> Widget for Themer<W> {
     fn id(&self) -> WidgetId {
         self.child.id()
     }
+
+    fn wants_tick(&self) -> bool {
+        self.child.wants_tick()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.child.measure(
             l,

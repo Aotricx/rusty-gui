@@ -338,6 +338,10 @@ impl<W: Widget> Widget for ContextMenu<W> {
     fn id(&self) -> WidgetId {
         self.child.id()
     }
+
+    fn wants_tick(&self) -> bool {
+        self.child.wants_tick()
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         self.child.measure(c, ctx)
     }

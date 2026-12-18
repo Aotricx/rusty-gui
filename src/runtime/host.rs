@@ -353,6 +353,10 @@ impl<A: Application> Widget for ApplicationHost<A> {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn wants_tick(&self) -> bool {
+        self.tree.needs_tick() || self.driver.has_pending_work()
+    }
     fn measure(&self, c: Constraints, _: &UiContext) -> Size {
         c.constrain(self.app().view(self.window).size())
     }
