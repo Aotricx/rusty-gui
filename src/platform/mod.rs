@@ -9,6 +9,7 @@ pub mod keystore;
 pub mod process;
 pub mod safe_open;
 pub mod single_instance;
+pub mod tray;
 pub mod wake;
 
 pub use wake::{Waker, WindowHandle};

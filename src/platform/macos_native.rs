@@ -303,13 +303,33 @@ unsafe fn menu_item(label: &str, key: &str, action: Sel) -> Id {
     }
 }
 unsafe fn submenu(label: &str, items: &[NativeMenuItem]) -> Id {
+    unsafe { submenu_for(label, items, cls("RustyGuiView"), sel("rustyMenuAction:")) }
+}
+unsafe fn submenu_for(label: &str, items: &[NativeMenuItem], target: Id, action: Sel) -> Id {
     unsafe {
         let item = menu_item(label, "", ptr::null_mut());
-        msg_void_id(item, sel("setSubmenu:"), build_menu(label, items));
+        msg_void_id(
+            item,
+            sel("setSubmenu:"),
+            build_menu_for(label, items, target, action),
+        );
         item
     }
 }
 unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
+    unsafe { build_menu_for(label, items, cls("RustyGuiView"), sel("rustyMenuAction:")) }
+}
+/// Builds an autoreleased `NSMenu` whose actions are sent to `target` with `action`; the
+/// chosen item's `representedObject` is its action id as an `NSString`.
+///
+/// # Safety
+/// Main thread only; `target` must outlive the menu (use a class object).
+pub(super) unsafe fn build_menu_for(
+    label: &str,
+    items: &[NativeMenuItem],
+    target: Id,
+    action_sel: Sel,
+) -> Id {
     unsafe {
         let menu = object(
             msg_id(cls("NSMenu"), sel("alloc")),
@@ -329,8 +349,8 @@ unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
                     checked,
                 } => {
                     let (key, mask) = shortcut(hint.as_deref().unwrap_or_default());
-                    let row = menu_item(label, &key, sel("rustyMenuAction:"));
-                    msg_void_id(row, sel("setTarget:"), cls("RustyGuiView"));
+                    let row = menu_item(label, &key, action_sel);
+                    msg_void_id(row, sel("setTarget:"), target);
                     msg_void_id(row, sel("setRepresentedObject:"), title(id));
                     msg_void_bool(row, sel("setEnabled:"), *enabled as Bool);
                     set(row, sel("setKeyEquivalentModifierMask:"), mask);
@@ -338,7 +358,9 @@ unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
                     row
                 }
                 NativeMenuItem::Separator => msg_id(cls("NSMenuItem"), sel("separatorItem")),
-                NativeMenuItem::Submenu { label, items } => submenu(label, items),
+                NativeMenuItem::Submenu { label, items } => {
+                    submenu_for(label, items, target, action_sel)
+                }
             };
             msg_void_id(menu, sel("addItem:"), row);
         }
