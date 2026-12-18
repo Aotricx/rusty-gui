@@ -6,6 +6,7 @@ mod cursor;
 mod focus;
 mod hit_test;
 mod keymap;
+mod router;
 
 pub use action::{ActionId, dispatch_action_chain};
 pub use capture::CaptureManager;
@@ -13,6 +14,7 @@ pub use cursor::CursorIcon;
 pub use focus::{FocusManager, FocusableEntry};
 pub use hit_test::{HitBehavior, HitTestIndex, Hitbox};
 pub use keymap::{KeyChord, Keymap};
+pub use router::{RouteItem, Router};
 
 mod text;
 #[cfg(target_os = "macos")]

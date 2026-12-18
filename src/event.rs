@@ -130,6 +130,24 @@ pub enum ImeEvent {
     Cancel,
 }
 
+impl Event {
+    /// Logical window position carried by pointer-addressed events (move, press, release,
+    /// scroll, multi-click, context menu and file drop), or `None` for the rest.
+    #[must_use]
+    pub fn pointer_position(&self) -> Option<Point> {
+        match *self {
+            Self::PointerMove(pos)
+            | Self::PointerDown { pos, .. }
+            | Self::PointerUp { pos, .. }
+            | Self::Scroll { pos, .. }
+            | Self::MultiClick { pos, .. }
+            | Self::ContextMenu { pos }
+            | Self::FileDrop { pos, .. } => Some(pos),
+            _ => None,
+        }
+    }
+}
+
 /// Platform-neutral UI event dispatched into the widget tree.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {

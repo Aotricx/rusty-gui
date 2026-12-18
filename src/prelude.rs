@@ -29,6 +29,7 @@ pub use crate::input::{
     ActionId, CaptureManager, CursorIcon, FocusManager, HitBehavior, HitTestIndex, Hitbox,
     KeyChord, Keymap, set_ime_document,
 };
+pub use crate::input::{RouteItem, Router};
 pub use crate::ipc::{
     HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, RpcClient, RpcMessage,
     WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,

@@ -60,6 +60,7 @@ pub use font::{
 };
 pub use geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 pub use image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
+pub use input::{RouteItem, Router};
 pub use layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
 pub use paint::{Canvas, Pixmap};
 pub use platform::dialogs::{
