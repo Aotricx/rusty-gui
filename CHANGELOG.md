@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `rusty_gui::crypto`: SHA-2, HMAC, HKDF, AES-256-GCM, P-256 (ECDSA with RFC 6979, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, DEFLATE/gzip/zlib and OS randomness, with no dependencies.
+
 ## 0.1.0 — Initial open-source release
 
 - Build native desktop interfaces on macOS, Linux and Windows with Rust 1.85 and no third-party crates.
