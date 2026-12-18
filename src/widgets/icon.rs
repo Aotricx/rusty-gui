@@ -72,6 +72,30 @@ pub enum IconName {
     ArrowUp,
     /// Arrow down symbol.
     ArrowDown,
+    /// Chain link symbol.
+    Link,
+    /// Node-and-edge diagram symbol (one parent, two children).
+    Diagram,
+    /// Source-control branch symbol.
+    Branch,
+    /// Five-point star outline.
+    Star,
+    /// Reply arrow symbol.
+    Reply,
+    /// Code brackets symbol (`</>`).
+    Code,
+    /// Maximize symbol (corners pointing outward).
+    Maximize,
+    /// Minimize symbol (corners pointing inward).
+    Minimize,
+    /// Status mark: circle with a check (success, done).
+    CheckCircle,
+    /// Status mark: circle with a cross (failed, rejected).
+    CrossCircle,
+    /// Status mark: clock (pending, scheduled).
+    Clock,
+    /// Status mark: empty circle (idle, not started).
+    Circle,
 }
 
 pub(super) fn square(r: Rect, side: f32) -> Rect {
@@ -294,6 +318,76 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             path(c, &[(12, end), (12, y)]);
             path(c, &[(5, 12), (12, y), (19, 12)]);
         }
+        Link => {
+            outline(c, 2., 8., 11., 8., 4.);
+            outline(c, 11., 8., 11., 8., 4.);
+            path(c, &[(9, 12), (15, 12)]);
+        }
+        Diagram => {
+            outline(c, 8., 3., 8., 5., 1.5);
+            outline(c, 2., 16., 8., 5., 1.5);
+            outline(c, 14., 16., 8., 5., 1.5);
+            path(c, &[(12, 8), (12, 12)]);
+            path(c, &[(6, 16), (6, 12), (18, 12), (18, 16)]);
+        }
+        Branch => {
+            ring(c, 6., 5.5, 2.5);
+            ring(c, 6., 18.5, 2.5);
+            ring(c, 18., 7.5, 2.5);
+            path(c, &[(6, 8), (6, 16)]);
+            path(c, &[(18, 10), (18, 12), (15, 15), (6, 15)]);
+        }
+        Star => path(
+            c,
+            &[
+                (12, 2),
+                (15, 9),
+                (22, 9),
+                (16, 14),
+                (18, 21),
+                (12, 17),
+                (6, 21),
+                (8, 14),
+                (2, 9),
+                (9, 9),
+                (12, 2),
+            ],
+        ),
+        Reply => {
+            path(c, &[(9, 6), (3, 12), (9, 18)]);
+            path(c, &[(3, 12), (14, 12), (21, 18)]);
+        }
+        Code => {
+            path(c, &[(8, 6), (2, 12), (8, 18)]);
+            path(c, &[(16, 6), (22, 12), (16, 18)]);
+            path(c, &[(14, 4), (10, 20)]);
+        }
+        Maximize => {
+            path(c, &[(3, 9), (3, 3), (9, 3)]);
+            path(c, &[(15, 3), (21, 3), (21, 9)]);
+            path(c, &[(21, 15), (21, 21), (15, 21)]);
+            path(c, &[(9, 21), (3, 21), (3, 15)]);
+        }
+        Minimize => {
+            path(c, &[(9, 3), (9, 9), (3, 9)]);
+            path(c, &[(15, 3), (15, 9), (21, 9)]);
+            path(c, &[(21, 15), (15, 15), (15, 21)]);
+            path(c, &[(3, 15), (9, 15), (9, 21)]);
+        }
+        CheckCircle => {
+            ring(c, 12., 12., 10.);
+            path(c, &[(7, 12), (11, 16), (17, 8)]);
+        }
+        CrossCircle => {
+            ring(c, 12., 12., 10.);
+            path(c, &[(8, 8), (16, 16)]);
+            path(c, &[(16, 8), (8, 16)]);
+        }
+        Clock => {
+            ring(c, 12., 12., 10.);
+            path(c, &[(12, 6), (12, 12), (16, 14)]);
+        }
+        Circle => ring(c, 12., 12., 9.),
     }
 }
 

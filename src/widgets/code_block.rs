@@ -96,7 +96,10 @@ impl CodeBlock {
     fn row(ctx: &UiContext<'_>) -> f32 {
         font::line_height(copy_size(ctx)) + ctx.theme.spacing.s1
     }
-    pub(super) fn height(&self, ctx: &UiContext<'_>) -> f32 {
+    /// Natural height of the whole block (header, padding and every source line), so hosts
+    /// can size or cap the block without laying it out first.
+    #[must_use]
+    pub fn height(&self, ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
             + ctx.theme.spacing.s2
             + ctx.theme.spacing.s6

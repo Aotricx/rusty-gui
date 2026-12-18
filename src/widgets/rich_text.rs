@@ -93,6 +93,8 @@ pub struct RichText {
     activated: Option<u64>,
     pub(super) wrap: WrapMode,
     pub(super) ellipsis: bool,
+    font_size: Option<f32>,
+    scale: f32,
 }
 impl RichText {
     /// Builds one document from the supplied spans.
@@ -117,6 +119,8 @@ impl RichText {
             activated: None,
             wrap: WrapMode::Word,
             ellipsis: false,
+            font_size: None,
+            scale: 1.0,
         }
     }
     /// Sets the line breaking strategy.
@@ -124,6 +128,30 @@ impl RichText {
     pub fn wrap(mut self, wrap: WrapMode) -> Self {
         self.wrap = wrap;
         self
+    }
+    /// Sets an explicit font size in logical pixels (for example `theme.type_scale.heading`),
+    /// replacing the theme's body copy size. Headings built this way stay selectable rich
+    /// text with links, spans and copy. Non-finite or non-positive sizes are ignored.
+    #[must_use]
+    pub fn with_font_size(mut self, size: f32) -> Self {
+        self.font_size = (size.is_finite() && size > 0.0).then_some(size);
+        self
+    }
+    /// Multiplies the effective font size (body copy unless [`Self::with_font_size`] is set).
+    /// Non-finite or non-positive factors are ignored.
+    #[must_use]
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        self
+    }
+    /// Effective font size in logical pixels under `ctx`.
+    #[must_use]
+    pub fn font_size(&self, ctx: &UiContext<'_>) -> f32 {
+        self.font_size.unwrap_or_else(|| copy_size(ctx)) * self.scale
     }
     /// Overrides the system clipboard.
     #[must_use]
@@ -157,7 +185,7 @@ impl RichText {
         }
     }
     fn row_height(&self, ctx: &UiContext<'_>) -> f32 {
-        let lh = font::line_height(copy_size(ctx));
+        let lh = font::line_height(self.font_size(ctx));
         if self.spans.iter().any(|s| s.link.is_some()) {
             lh.max(Self::target(ctx))
         } else {
@@ -165,7 +193,7 @@ impl RichText {
         }
     }
     fn shape(&self, width: f32, ctx: &UiContext<'_>) -> (TextLayout, Vec<StyleRun>) {
-        let size = copy_size(ctx);
+        let size = self.font_size(ctx);
         let text = self.editor.text();
         let mut styles = Vec::with_capacity(self.spans.len());
         let mut raw = 0;
