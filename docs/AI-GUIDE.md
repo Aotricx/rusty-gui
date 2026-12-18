@@ -236,14 +236,30 @@ Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_
 ```rust
 use rusty_gui::crypto::*;
 
-let mut rng = OsRandom; // unix only; use TestRandom in tests
+let mut rng = OsRandom; // unix and windows; use TestRandom in tests
 let key = P256SecretKey::generate(&mut rng)?;
 let sig = key.sign(b"message"); // RFC 6979, 64-byte r||s
 assert!(key.public_key().verify(b"message", &sig));
 let sealed = aes256_gcm_seal(&[0; 32], &[0; 12], b"aad", b"plaintext")?;
 ```
 
-Provides SHA-256/512, HMAC-SHA-256, HKDF, AES-256-GCM, P-256 (ECDSA, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, hex, DEFLATE/gzip/zlib and OS randomness. Secret-dependent paths are constant time by construction; see the module docs for the exact posture and the Windows entropy gap. Never invent a protocol on top of these without review.
+Provides SHA-256/512, HMAC-SHA-256, HKDF, AES-256-GCM, P-256 (ECDSA, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, hex, DEFLATE/gzip/zlib and OS randomness. Secret-dependent paths are constant time by construction; see the module docs for the exact posture. `OsRandom` uses `/dev/urandom` on Unix and `BCryptGenRandom` on Windows. Never invent a protocol on top of these without review.
+
+### Recipe 6: HTTPS, Server-Sent Events and `wss://` (`rusty_gui::net`)
+
+```rust
+use rusty_gui::net::{HttpsClient, RedirectPolicy, Request, SseStream, WsClientConfig, connect_ws};
+use rusty_gui::ipc::WsMessage;
+
+let client = HttpsClient::new().with_redirects(RedirectPolicy::Follow { max: 5, same_host_only: false });
+let res = client.send(&Request::get("https://api.example.com/v1/me")?.with_bearer(&token))?; // token never leaves that origin
+let mut events = SseStream::open(&client, Request::get("https://db.example.com/feed.json")?, None)?;
+while let Some(event) = events.next_event()? { /* event.event, event.data */ }
+let mut ws = connect_ws("wss://relay.example.com/v1/host", &WsClientConfig::default())?;
+ws.send(&WsMessage::Text("hello".into()))?;
+```
+
+TLS comes from the operating system (Network.framework on macOS, SChannel on Windows, the system OpenSSL loaded with `dlopen` elsewhere), always verifies the chain and the host name, and fails with `TlsError::Unavailable` rather than falling back to plaintext. Everything blocks: run it on a worker. `TlsConfig::with_root_pem` adds a trust anchor for private PKI and local fakes. See `src/net/tls/mod.rs` for the backend table and failure semantics.
 
 ---
 

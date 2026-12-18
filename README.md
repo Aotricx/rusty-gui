@@ -128,6 +128,7 @@ Every single demo below is recorded live through `HeadlessHost` at 20 fps — ze
   - Pure-Rust PNG/BMP/PPM codecs, Reed-Solomon QR code encoder, retained 2D vector canvas
   - Pure-`std` async `Task`/`Subscription`/`RuntimeDriver` with deterministic `FakeClock` testing
   - Pure-`std` RFC 8259 JSON, HTTP/1.1, RFC 6455 WebSocket, and Unix socket JSON-RPC IPC
+  - HTTPS, Server-Sent Events and `wss://` over the operating system's TLS stack (`net`)
 
 ---
 

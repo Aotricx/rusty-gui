@@ -1,6 +1,6 @@
 //! Blocking, dependency-free transports for local services. Use a worker or
 //! [`crate::runtime::Task::blocking`] for socket operations in a reactive app.
-//! TCP connections are plaintext. Discard a stream after a framing or I/O
+//! TCP connections here are plaintext; see [`crate::net`] for TLS. Discard a stream after a framing or I/O
 //! failure, as the peer may have sent or received only part of a message.
 
 pub mod crypto;

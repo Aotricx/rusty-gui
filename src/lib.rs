@@ -26,6 +26,7 @@ pub mod ipc;
 pub mod layout;
 pub mod layout_engine;
 pub mod markdown;
+pub mod net;
 pub mod offscreen;
 pub mod overlay;
 pub mod paint;
