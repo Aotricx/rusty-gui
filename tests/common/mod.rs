@@ -1,0 +1,365 @@
+//! Shared fixtures for the networking tests: a throw-away PKI generated with the
+//! `openssl` command line tool, and local fake servers (plain TCP in-process, TLS
+//! through `openssl s_server` driven over pipes by an in-process handler).
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A bidirectional byte stream a fake server script talks to.
+pub trait Duplex: Read + Write {}
+impl<T: Read + Write> Duplex for T {}
+
+fn openssl(dir: &Path, args: &[&str]) -> bool {
+    Command::new("openssl")
+        .current_dir(dir)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// A test certificate authority and leaf certificates it signed.
+pub struct Pki {
+    dir: PathBuf,
+    /// PEM of the CA certificate.
+    pub ca_pem: Vec<u8>,
+}
+
+/// A leaf certificate and key on disk.
+pub struct Leaf {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+impl Pki {
+    /// Generates a CA, or returns `None` (after printing why) when `openssl` is missing.
+    pub fn generate() -> Option<Self> {
+        let dir = std::env::temp_dir().join(format!(
+            "rusty-gui-pki-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).ok()?;
+        let ok = openssl(
+            &dir,
+            &[
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-keyout",
+                "ca.key",
+                "-out",
+                "ca.pem",
+                "-subj",
+                "/CN=Rusty Test CA",
+                "-days",
+                "2",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,keyCertSign,cRLSign",
+            ],
+        );
+        if !ok {
+            eprintln!("SKIPPED: the `openssl` command line tool is not available");
+            let _ = fs::remove_dir_all(&dir);
+            return None;
+        }
+        let ca_pem = fs::read(dir.join("ca.pem")).ok()?;
+        Some(Self { dir, ca_pem })
+    }
+
+    /// Issues a server leaf for the given subject alternative names
+    /// (for example `DNS:localhost,IP:127.0.0.1`) valid for `days` days.
+    pub fn leaf(&self, name: &str, san: &str, days: u32) -> Leaf {
+        self.issue(name, san, &["-days", &days.to_string()])
+    }
+
+    /// A leaf whose validity ended in 2020, or `None` when this `openssl` cannot
+    /// set explicit validity dates.
+    pub fn expired_leaf(&self) -> Option<Leaf> {
+        self.try_issue(
+            "expired",
+            "DNS:localhost,IP:127.0.0.1",
+            &[
+                "-not_before",
+                "20200101000000Z",
+                "-not_after",
+                "20200102000000Z",
+            ],
+        )
+    }
+
+    fn issue(&self, name: &str, san: &str, validity: &[&str]) -> Leaf {
+        self.try_issue(name, san, validity).expect("issue leaf")
+    }
+
+    fn try_issue(&self, name: &str, san: &str, validity: &[&str]) -> Option<Leaf> {
+        let key = format!("{name}.key");
+        let csr = format!("{name}.csr");
+        let cert = format!("{name}.pem");
+        let ext = format!("{name}.cnf");
+        fs::write(
+            self.dir.join(&ext),
+            format!(
+                "subjectAltName={san}\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n"
+            ),
+        )
+        .expect("write ext");
+        assert!(openssl(
+            &self.dir,
+            &[
+                "req",
+                "-new",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-keyout",
+                &key,
+                "-out",
+                &csr,
+                "-subj",
+                "/CN=Rusty Test Leaf",
+            ],
+        ));
+        let mut args = vec![
+            "x509",
+            "-req",
+            "-in",
+            &csr,
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-out",
+            &cert,
+            "-extfile",
+            &ext,
+        ];
+        args.extend_from_slice(validity);
+        if !openssl(&self.dir, &args) {
+            return None;
+        }
+        Some(Leaf {
+            cert: self.dir.join(cert),
+            key: self.dir.join(key),
+        })
+    }
+
+    /// A leaf valid for localhost and 127.0.0.1.
+    pub fn localhost(&self) -> Leaf {
+        self.leaf("localhost", "DNS:localhost,IP:127.0.0.1", 2)
+    }
+}
+
+impl Drop for Pki {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Pipes to an `openssl s_server` child: `read` yields decrypted client bytes and
+/// `write` sends bytes to the client.
+pub struct ServerPipe {
+    out: std::process::ChildStdout,
+    input: Option<std::process::ChildStdin>,
+}
+
+impl Read for ServerPipe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.out.read(buf)
+    }
+}
+
+impl Write for ServerPipe {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.input {
+            Some(w) => w.write(buf),
+            None => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match &mut self.input {
+            Some(w) => w.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+impl ServerPipe {
+    /// Closes the write side so the server sends `close_notify`.
+    pub fn close(&mut self) {
+        self.input = None;
+    }
+}
+
+/// A one-connection TLS server whose behaviour is a script run in-process.
+pub struct TlsFake {
+    pub port: u16,
+    child: Child,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// Ports handed out so far in this process. The kernel may hand the same ephemeral
+/// port to two concurrent tests once the probe listener is dropped.
+static USED_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+fn free_port(used: &mut Vec<u16>) -> u16 {
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .unwrap_or(0);
+        if port != 0 && !used.contains(&port) {
+            used.push(port);
+            return port;
+        }
+    }
+}
+
+impl TlsFake {
+    /// Starts the server. `extra` are additional `s_server` arguments such as
+    /// `["-tls1_2"]`. The script runs after the client's handshake completes.
+    pub fn start(
+        leaf: &Leaf,
+        extra: &[&str],
+        script: impl FnOnce(&mut ServerPipe) + Send + 'static,
+    ) -> Self {
+        // Serialize start-up so one test's probe cannot connect to another's server.
+        let mut used = USED_PORTS.lock().unwrap_or_else(|p| p.into_inner());
+        let port = free_port(&mut used);
+        let mut child = Command::new("openssl")
+            .args([
+                "s_server",
+                "-quiet",
+                "-naccept",
+                "2",
+                "-accept",
+                &format!("127.0.0.1:{port}"),
+            ])
+            .arg("-cert")
+            .arg(&leaf.cert)
+            .arg("-key")
+            .arg(&leaf.key)
+            .args(["-alpn", "http/1.1"])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn openssl s_server");
+        let input = child.stdin.take();
+        let out = child.stdout.take().expect("stdout");
+        // Wait until the port accepts connections. The probe connection is
+        // rejected by the TLS layer and the server goes back to listening.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(Instant::now() < deadline, "s_server did not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(used);
+        let thread = thread::spawn(move || {
+            let mut pipe = ServerPipe { out, input };
+            script(&mut pipe);
+        });
+        Self {
+            port,
+            child,
+            thread: Some(thread),
+        }
+    }
+
+    /// Waits for the script to finish and reaps the server.
+    pub fn finish(mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for TlsFake {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// An in-process plaintext TCP server running `script` once per connection.
+pub struct PlainFake {
+    pub port: u16,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PlainFake {
+    /// Accepts exactly `connections` clients, passing the zero-based index to `script`.
+    pub fn start(
+        connections: usize,
+        script: impl Fn(usize, &mut TcpStream) + Send + 'static,
+    ) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let thread = thread::spawn(move || {
+            for i in 0..connections {
+                let Ok((mut s, _)) = listener.accept() else {
+                    return;
+                };
+                let _ = s.set_read_timeout(Some(IO_TIMEOUT));
+                let _ = s.set_write_timeout(Some(IO_TIMEOUT));
+                script(i, &mut s);
+            }
+        });
+        Self {
+            port,
+            thread: Some(thread),
+        }
+    }
+
+    /// Waits for the server thread (it exits after its last connection).
+    pub fn finish(mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Reads one HTTP request head (up to the blank line) and returns it as text.
+pub fn read_head(conn: &mut dyn Read) -> String {
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        match conn.read(&mut b) {
+            Ok(1) => head.push(b[0]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&head).into_owned()
+}
+
+/// The value of a header in a request head, case-insensitively.
+pub fn head_header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().skip(1).find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.eq_ignore_ascii_case(name).then(|| v.trim())
+    })
+}

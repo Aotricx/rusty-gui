@@ -1,8 +1,8 @@
 //! Randomness sources.
 //!
 //! [`OsRandom`] reads the kernel CSPRNG through `/dev/urandom` on Unix (Linux, macOS,
-//! BSDs) and `RtlGenRandom` (`SystemFunction036`, advapi32) on Windows. On any other
-//! target it returns [`CryptoError::RandomUnavailable`] and callers must supply their own
+//! BSDs) and `BCryptGenRandom` (system-preferred RNG) on Windows; other targets return
+//! [`CryptoError::RandomUnavailable`], and callers there must supply their own
 //! [`SecureRandom`]. [`TestRandom`] is a deterministic generator for tests and
 //! reproducible fixtures only.
 
@@ -30,7 +30,7 @@ pub trait SecureRandom {
     }
 }
 
-/// Operating-system entropy (see the module docs).
+/// Operating-system entropy (see the module docs for the Windows gap).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsRandom;
 
@@ -46,14 +46,28 @@ impl SecureRandom for OsRandom {
 
     #[cfg(windows)]
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), CryptoError> {
-        #[link(name = "advapi32")]
+        #[link(name = "bcrypt")]
         unsafe extern "system" {
-            fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
+            fn BCryptGenRandom(
+                algorithm: *mut std::ffi::c_void,
+                buffer: *mut u8,
+                count: u32,
+                flags: u32,
+            ) -> i32;
         }
-        // The API takes a 32-bit length, so fill in chunks.
-        for chunk in buf.chunks_mut(1 << 20) {
-            // SAFETY: `chunk` is a valid writable buffer of the stated length.
-            if unsafe { SystemFunction036(chunk.as_mut_ptr(), chunk.len() as u32) } == 0 {
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG
+        const SYSTEM_RNG: u32 = 2;
+        for chunk in buf.chunks_mut(u32::MAX as usize) {
+            // SAFETY: the pointer and length describe a valid, writable slice.
+            let status = unsafe {
+                BCryptGenRandom(
+                    std::ptr::null_mut(),
+                    chunk.as_mut_ptr(),
+                    chunk.len() as u32,
+                    SYSTEM_RNG,
+                )
+            };
+            if status != 0 {
                 return Err(CryptoError::RandomUnavailable);
             }
         }
