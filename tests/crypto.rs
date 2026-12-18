@@ -730,7 +730,7 @@ fn checksums() {
 fn random_sources() -> R {
     let mut a = [0u8; 32];
     let mut b = [0u8; 32];
-    if cfg!(unix) {
+    if cfg!(any(unix, windows)) {
         OsRandom.fill(&mut a)?;
         OsRandom.fill(&mut b)?;
         assert_ne!(a, b);

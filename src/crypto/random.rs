@@ -1,9 +1,8 @@
 //! Randomness sources.
 //!
 //! [`OsRandom`] reads the kernel CSPRNG through `/dev/urandom` on Unix (Linux, macOS,
-//! BSDs). **Windows gap:** there is no safe-`std` route to `BCryptGenRandom` or
-//! `ProcessPrng` without FFI that this crate has not yet added, so [`OsRandom`] returns
-//! [`CryptoError::RandomUnavailable`] there; callers must supply their own
+//! BSDs) and `RtlGenRandom` (`SystemFunction036`, advapi32) on Windows. On any other
+//! target it returns [`CryptoError::RandomUnavailable`] and callers must supply their own
 //! [`SecureRandom`]. [`TestRandom`] is a deterministic generator for tests and
 //! reproducible fixtures only.
 
@@ -31,7 +30,7 @@ pub trait SecureRandom {
     }
 }
 
-/// Operating-system entropy (see the module docs for the Windows gap).
+/// Operating-system entropy (see the module docs).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsRandom;
 
@@ -45,7 +44,23 @@ impl SecureRandom for OsRandom {
             .map_err(|_| CryptoError::RandomUnavailable)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), CryptoError> {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
+        }
+        // The API takes a 32-bit length, so fill in chunks.
+        for chunk in buf.chunks_mut(1 << 20) {
+            // SAFETY: `chunk` is a valid writable buffer of the stated length.
+            if unsafe { SystemFunction036(chunk.as_mut_ptr(), chunk.len() as u32) } == 0 {
+                return Err(CryptoError::RandomUnavailable);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(unix, windows)))]
     fn fill(&mut self, _buf: &mut [u8]) -> Result<(), CryptoError> {
         Err(CryptoError::RandomUnavailable)
     }

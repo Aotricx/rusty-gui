@@ -4,6 +4,7 @@
 pub mod dbus;
 pub mod dialogs;
 pub mod headless;
+pub mod keystore;
 pub mod process;
 pub mod safe_open;
 pub mod wake;
