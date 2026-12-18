@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Canvas: pixmap blits with opacity, rotation and affine transforms, offscreen layers, `Pixmap::canvas_at`, backdrop blur and frosted surfaces, dashed rounded outlines, wrapped aligned text.
+- Offscreen rendering of widgets (`render_widget`) for drag previews and fades.
+- Icons: Link, Diagram, Branch, Star, Reply, Code, Maximize, Minimize and status marks.
+- `TextEditor` frameless mode and `set_placeholder`, `RichText` font size and scale, public `CodeBlock::height`.
+- `Router` for container event, focus and hover routing.
+- `civil`: TZif parsing, local UTC offset and date formatting.
+
 ## 0.1.0 — Initial open-source release
 
 - Build native desktop interfaces on macOS, Linux and Windows with Rust 1.85 and no third-party crates.

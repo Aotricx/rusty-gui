@@ -103,7 +103,21 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 
 ### Overlays & Native Desktop
 | Need | Widget / API | Notes |
-|---|---|---|
+|### Canvas layers, blur, civil time and routing (library additions)
+
+| Need | API |
+|---|---|
+| Rotated / faded / scaled group of drawing | `canvas.draw_layer(bounds, Transform2D::rotate_about(angle, pivot), opacity, \|c\| ...)`, `draw_rotated`, `draw_with_opacity`; blit a `Pixmap` with `draw_pixmap`, `draw_pixmap_rotated`, `draw_pixmap_transformed` |
+| Widget subtree into a `Pixmap` (drag preview, fade) | `render_widget(&widget, bounds, ctx, scale)` / `render_to_pixmap(bounds, scale, \|c\| ...)`, then blit; `pixmap.canvas_at(origin)` paints window coordinates into a small pixmap |
+| Scrim / frosted surface | `canvas.blur_backdrop(rect, radii, radius)`, `canvas.draw_frosted(rect, radii, radius, tint)`, `pixmap.blur(radius)`; cost is independent of radius and of `motion.reduced` |
+| Dashed outline | `canvas.stroke_dashed_rounded_rect(rect, radii, width, color, dash, gap)` |
+| Wrapped, centered text | `canvas.draw_text_centered(...)`, `canvas.draw_text_wrapped(text, rect, &WrappedText::new(..).centered())`, `measure_wrapped(...)` |
+| Embedded editor | `TextEditor::new().with_frameless(true)`, `set_placeholder`, `content_height()` |
+| Heading as selectable text | `RichText::new(spans).with_font_size(theme.type_scale.heading)` / `.with_scale(f)` |
+| Container event routing | `Router<K>::route(container_id, &mut [RouteItem], event, ctx)` |
+| Local time and dates | `civil::local_utc_offset(unix)`, `civil::TimeZone::parse_tzif`, `CivilDateTime::from_unix(..)`, `format_relative_day`, `format_age` |
+
+---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
 | Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |

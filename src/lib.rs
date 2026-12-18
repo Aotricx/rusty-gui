@@ -10,8 +10,8 @@
 //!   target size, and contrast before it ships.
 
 pub mod animation;
-pub mod clipboard;
 pub mod civil;
+pub mod clipboard;
 pub mod color;
 pub mod core;
 pub mod error;
@@ -25,6 +25,7 @@ pub mod ipc;
 pub mod layout;
 pub mod layout_engine;
 pub mod markdown;
+pub mod offscreen;
 pub mod overlay;
 pub mod paint;
 pub mod platform;
@@ -59,10 +60,12 @@ pub use font::{
     shape_run,
 };
 pub use geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
+pub use graphics::Transform2D;
 pub use image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
 pub use input::{RouteItem, Router};
 pub use layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
-pub use paint::{Canvas, Pixmap};
+pub use offscreen::{render_to_pixmap, render_widget};
+pub use paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use platform::dialogs::{
     FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
     install_menu_bar, install_tray, remove_tray, show_context_menu,

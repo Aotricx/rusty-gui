@@ -8,6 +8,14 @@ use crate::geometry::{CornerRadii, Point, Rect};
 use crate::scene::{ImageData, Shadow};
 use crate::theme::ThemeMode;
 
+mod blit;
+pub(crate) use blit::render_layer;
+mod blur;
+mod dashed;
+mod text_wrap;
+
+pub use text_wrap::{TextAlign, VerticalAlign, WrappedText, measure_wrapped};
+
 /// An RGBA8 pixel buffer rendered in physical pixels.
 #[derive(Debug, Clone)]
 pub struct Pixmap {
@@ -36,6 +44,22 @@ impl Pixmap {
         }
     }
 
+    /// Allocates a transparent pixmap with an exact physical size at `scale_factor`.
+    ///
+    /// Unlike [`Pixmap::new`], the dimensions are physical pixels, so offscreen layers
+    /// can be sized to whole device pixels. Empty sizes are clamped to one pixel.
+    #[must_use]
+    pub fn with_physical_size(width: u32, height: u32, scale_factor: f32) -> Self {
+        let width = width.max(1);
+        let height = height.max(1);
+        Self {
+            width,
+            height,
+            scale_factor: scale_factor.clamp(1.0, 4.0),
+            data: vec![0; (width as usize) * (height as usize) * 4],
+        }
+    }
+
     /// Reads the color of the physical pixel at `(x, y)`.
     #[must_use]
     pub fn pixel(&self, x: u32, y: u32) -> Color {
@@ -55,17 +79,43 @@ impl Pixmap {
     pub fn canvas(&mut self) -> Canvas<'_> {
         Canvas::new(self)
     }
+
+    /// Returns a canvas whose logical coordinate `origin` maps to this pixmap's top-left
+    /// corner, so content laid out in window coordinates can be painted into a small
+    /// offscreen pixmap without moving it.
+    pub fn canvas_at(&mut self, origin: Point) -> Canvas<'_> {
+        Canvas::with_origin(self, origin)
+    }
+
+    /// Logical size of this pixmap (`physical / scale_factor`).
+    #[must_use]
+    pub fn logical_size(&self) -> crate::Size {
+        crate::Size::new(
+            self.width as f32 / self.scale_factor,
+            self.height as f32 / self.scale_factor,
+        )
+    }
 }
 
 /// Immediate-mode 2D drawing surface over a `Pixmap` using logical pixel coordinates.
 pub struct Canvas<'a> {
     pixmap: &'a mut Pixmap,
+    /// Clip rectangles in pixmap-local logical coordinates.
     clip_stack: Vec<Rect>,
+    /// Logical coordinate of the pixmap's top-left corner (zero for window canvases).
+    origin: Point,
 }
 
 impl<'a> Canvas<'a> {
     /// Creates a new canvas bound to `pixmap`.
     pub fn new(pixmap: &'a mut Pixmap) -> Self {
+        Self::with_origin(pixmap, Point::ZERO)
+    }
+
+    /// Creates a canvas bound to `pixmap` whose logical coordinate `origin` is the
+    /// pixmap's top-left corner. All drawing, clipping and [`Canvas::current_clip`]
+    /// use the shifted (user) coordinate space.
+    pub fn with_origin(pixmap: &'a mut Pixmap, origin: Point) -> Self {
         let full = Rect::new(
             0.0,
             0.0,
@@ -75,21 +125,48 @@ impl<'a> Canvas<'a> {
         Self {
             pixmap,
             clip_stack: vec![full],
+            origin,
         }
+    }
+
+    /// Logical coordinate of the underlying pixmap's top-left corner.
+    #[must_use]
+    pub fn origin(&self) -> Point {
+        self.origin
+    }
+
+    /// Returns the underlying pixmap's physical-to-logical scale factor.
+    #[must_use]
+    pub fn scale_factor(&self) -> f32 {
+        self.pixmap.scale_factor
+    }
+
+    #[inline]
+    fn rel(&self, r: Rect) -> Rect {
+        Rect::new(r.x - self.origin.x, r.y - self.origin.y, r.width, r.height)
+    }
+
+    #[inline]
+    fn rel_pt(&self, p: Point) -> Point {
+        Point::new(p.x - self.origin.x, p.y - self.origin.y)
+    }
+
+    /// Returns the active clip rectangle in pixmap-local logical pixels.
+    fn local_clip(&self) -> Rect {
+        self.clip_stack.last().copied().unwrap_or(Rect::ZERO)
     }
 
     /// Returns the active clip rectangle in logical pixels.
     #[must_use]
     pub fn current_clip(&self) -> Rect {
-        self.clip_stack.last().copied().unwrap_or(Rect::ZERO)
+        let c = self.local_clip();
+        Rect::new(c.x + self.origin.x, c.y + self.origin.y, c.width, c.height)
     }
 
     /// Pushes a new clip rectangle intersected with the current clip region.
     pub fn push_clip(&mut self, rect: Rect) {
-        let next = self
-            .current_clip()
-            .intersection(&rect)
-            .unwrap_or(Rect::ZERO);
+        let rect = self.rel(rect);
+        let next = self.local_clip().intersection(&rect).unwrap_or(Rect::ZERO);
         self.clip_stack.push(next);
     }
 
@@ -111,7 +188,7 @@ impl<'a> Canvas<'a> {
     }
 
     fn pixel_bounds(&self, bounds: Rect) -> Option<PixelBounds> {
-        let r = bounds.intersection(&self.current_clip())?;
+        let r = bounds.intersection(&self.local_clip())?;
         let scale = self.pixmap.scale_factor;
         Some(PixelBounds {
             x0: (r.x * scale).floor() as u32,
@@ -121,8 +198,20 @@ impl<'a> Canvas<'a> {
         })
     }
 
+    /// Physical pixel bounds of a pixmap-local logical rectangle, ignoring the clip.
+    fn pixel_bounds_unclipped(&self, r: Rect) -> Option<PixelBounds> {
+        let scale = self.pixmap.scale_factor;
+        let b = PixelBounds {
+            x0: (r.x * scale).floor().max(0.0) as u32,
+            y0: (r.y * scale).floor().max(0.0) as u32,
+            x1: ((r.right() * scale).ceil().max(0.0) as u32).min(self.pixmap.width),
+            y1: ((r.bottom() * scale).ceil().max(0.0) as u32).min(self.pixmap.height),
+        };
+        (b.x1 > b.x0 && b.y1 > b.y0).then_some(b)
+    }
+
     pub(crate) fn clear_clip(&mut self, color: Color) {
-        if let Some(r) = self.pixel_bounds(self.current_clip()) {
+        if let Some(r) = self.pixel_bounds(self.local_clip()) {
             let w = self.pixmap.width as usize;
             for y in r.y0..r.y1 {
                 let row = y as usize * w;
@@ -136,6 +225,11 @@ impl<'a> Canvas<'a> {
     }
 
     pub(crate) fn draw_custom_shadow(&mut self, shadow: &Shadow, offset: Point) {
+        let offset = self.rel_pt(offset);
+        self.draw_custom_shadow_local(shadow, offset);
+    }
+
+    fn draw_custom_shadow_local(&mut self, shadow: &Shadow, offset: Point) {
         if shadow.color.a == 0 || shadow.bounds.is_empty() {
             return;
         }
@@ -191,6 +285,18 @@ impl<'a> Canvas<'a> {
     /// Samples an RGBA image bilinearly over `mapping`, cropped to the rounded
     /// destination `rect`. The mapping may be larger for center-cropped content.
     pub fn draw_image(
+        &mut self,
+        data: &ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        let (mapping, rect) = (self.rel(mapping), self.rel(rect));
+        self.draw_image_local(data, mapping, rect, radii, opacity);
+    }
+
+    fn draw_image_local(
         &mut self,
         data: &ImageData,
         mapping: Rect,
@@ -254,10 +360,15 @@ impl<'a> Canvas<'a> {
 
     /// Fills an anti-aliased rounded rectangle using an analytical signed distance field.
     pub fn fill_rounded_rect(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        let rect = self.rel(rect);
+        self.fill_rounded_rect_local(rect, radii, color);
+    }
+
+    pub(crate) fn fill_rounded_rect_local(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
         if color.a == 0 || rect.is_empty() {
             return;
         }
-        let Some(visible) = rect.intersection(&self.current_clip()) else {
+        let Some(visible) = rect.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -335,10 +446,21 @@ impl<'a> Canvas<'a> {
         stroke_width: f32,
         color: Color,
     ) {
+        let rect = self.rel(rect);
+        self.stroke_rounded_rect_local(rect, radii, stroke_width, color);
+    }
+
+    fn stroke_rounded_rect_local(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        stroke_width: f32,
+        color: Color,
+    ) {
         if color.a == 0 || stroke_width <= 0.0 || rect.is_empty() {
             return;
         }
-        let Some(visible) = rect.intersection(&self.current_clip()) else {
+        let Some(visible) = rect.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -407,6 +529,17 @@ impl<'a> Canvas<'a> {
         level: u8,
         mode: ThemeMode,
     ) {
+        let rect = self.rel(rect);
+        self.draw_elevation_shadow_local(rect, radii, level, mode);
+    }
+
+    fn draw_elevation_shadow_local(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        level: u8,
+        mode: ThemeMode,
+    ) {
         if level == 0 || rect.is_empty() {
             return;
         }
@@ -422,7 +555,7 @@ impl<'a> Canvas<'a> {
         };
         let shadow_rect = Rect::new(rect.x, rect.y + y_offset, rect.width, rect.height);
         let expanded = shadow_rect.inflate(blur);
-        let Some(visible) = expanded.intersection(&self.current_clip()) else {
+        let Some(visible) = expanded.intersection(&self.local_clip()) else {
             return;
         };
 
@@ -487,6 +620,11 @@ impl<'a> Canvas<'a> {
 
     /// Draws an anti-aliased line segment between `a` and `b`.
     pub fn draw_line(&mut self, a: Point, b: Point, width: f32, color: Color) {
+        let (a, b) = (self.rel_pt(a), self.rel_pt(b));
+        self.draw_line_local(a, b, width, color);
+    }
+
+    pub(crate) fn draw_line_local(&mut self, a: Point, b: Point, width: f32, color: Color) {
         if color.a == 0 || width <= 0.0 {
             return;
         }
@@ -497,7 +635,7 @@ impl<'a> Canvas<'a> {
             (a.x - b.x).abs() + pad * 2.0,
             (a.y - b.y).abs() + pad * 2.0,
         );
-        let Some(visible) = bounds.intersection(&self.current_clip()) else {
+        let Some(visible) = bounds.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -531,6 +669,11 @@ impl<'a> Canvas<'a> {
 
     /// Draws an anti-aliased filled circle.
     pub fn fill_circle(&mut self, center: Point, radius: f32, color: Color) {
+        let center = self.rel_pt(center);
+        self.fill_circle_local(center, radius, color);
+    }
+
+    fn fill_circle_local(&mut self, center: Point, radius: f32, color: Color) {
         if color.a == 0 || radius <= 0.0 {
             return;
         }
@@ -540,7 +683,7 @@ impl<'a> Canvas<'a> {
             (radius + 1.0) * 2.0,
             (radius + 1.0) * 2.0,
         );
-        let Some(visible) = bounds.intersection(&self.current_clip()) else {
+        let Some(visible) = bounds.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -582,13 +725,15 @@ impl<'a> Canvas<'a> {
         if color.a == 0 || text.is_empty() || font_size <= 0.0 {
             return;
         }
-        let clip = self.current_clip();
         let scale = self.pixmap.scale_factor;
 
+        // The mixed-font path re-enters the public drawing methods (user coordinates).
         #[cfg(target_os = "macos")]
         if font::draw_fallback_line(self, text, origin, font_size, weight, color, scale) {
             return;
         }
+        let origin = self.rel_pt(origin);
+        let clip = self.local_clip();
 
         // Primary path: cached analytical TrueType glyph bitmaps.
         if let Some(glyphs) = font::shape_truetype_line(text, font_size, scale, weight) {

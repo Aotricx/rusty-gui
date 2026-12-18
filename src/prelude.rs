@@ -43,10 +43,11 @@ pub use crate::markdown::{
     Block as MarkdownBlock, Document as MarkdownDocument, Inline as MarkdownInline, Language,
     TokenKind, parse as parse_markdown,
 };
+pub use crate::offscreen::{render_to_pixmap, render_widget};
 pub use crate::overlay::{
     AnchorPlacement, OverlayManager, OverlayPortal, PlacementRequest, PlacementResult,
 };
-pub use crate::paint::{Canvas, Pixmap};
+pub use crate::paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use crate::platform::dialogs::{
     FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
     install_menu_bar, install_tray, remove_tray, show_context_menu,
