@@ -8,6 +8,7 @@
 - `TextEditor` frameless mode and `set_placeholder`, `RichText` font size and scale, public `CodeBlock::height`.
 - `Router` for container event, focus and hover routing.
 - `civil`: TZif parsing, local UTC offset and date formatting.
+- Add `rusty_gui::crypto`: SHA-2, HMAC, HKDF, AES-256-GCM, P-256 (ECDSA with RFC 6979, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, DEFLATE/gzip/zlib and OS randomness, with no dependencies.
 
 ## 0.1.0 — Initial open-source release
 

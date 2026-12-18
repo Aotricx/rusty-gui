@@ -224,6 +224,20 @@ let json = parse_json(res.body_str()?)?;
 
 Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_unix` (Unix sockets), and `RpcClient` (NDJSON JSON-RPC integrated with `Task`).
 
+### Recipe 5: Pure-`std` Cryptography (`rusty_gui::crypto`)
+
+```rust
+use rusty_gui::crypto::*;
+
+let mut rng = OsRandom; // unix only; use TestRandom in tests
+let key = P256SecretKey::generate(&mut rng)?;
+let sig = key.sign(b"message"); // RFC 6979, 64-byte r||s
+assert!(key.public_key().verify(b"message", &sig));
+let sealed = aes256_gcm_seal(&[0; 32], &[0; 12], b"aad", b"plaintext")?;
+```
+
+Provides SHA-256/512, HMAC-SHA-256, HKDF, AES-256-GCM, P-256 (ECDSA, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, hex, DEFLATE/gzip/zlib and OS randomness. Secret-dependent paths are constant time by construction; see the module docs for the exact posture and the Windows entropy gap. Never invent a protocol on top of these without review.
+
 ---
 
 ## 5. Golden Rules & Common AI Anti-Patterns
