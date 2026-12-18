@@ -78,10 +78,10 @@ pub use theme_presets::{
 pub use widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use widgets::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, Avatar, AvatarSize, AvatarStatus, Badge,
-    Bars, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, Chip, CodeBlock,
-    Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Container, ContentFit,
-    ContextMenu, Crossfade, DataTooLong, DatePicker, Details, Dialog, DialogResult, DialogSize,
-    DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EmptyState,
+    BalancedGrid, Bars, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, Chip,
+    CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Container,
+    ContentFit, ContextMenu, Crossfade, DataTooLong, DatePicker, Details, Dialog, DialogResult,
+    DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EmptyState,
     ErrorCorrection, Eyebrow, Fade, Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize,
     IconButtonVariant, IconName, Image, KeyValue, KeyValueItem, Lazy, List, ListRow, ListRowItem,
     ListVariant, MarkdownView, Menu, MenuBar, MenuButton, MenuItem, Meter, MeterPart, MouseAction,

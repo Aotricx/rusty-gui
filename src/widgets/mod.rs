@@ -180,6 +180,7 @@ pub mod activity;
 pub mod animated;
 pub mod avatar;
 pub mod badge;
+pub mod balanced_grid;
 pub mod button;
 pub mod card;
 pub mod code_block;
@@ -231,6 +232,7 @@ pub use activity::{
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
+pub use balanced_grid::BalancedGrid;
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use card::{Card, CardVariant, Tile, TileStrip};
 pub use code_block::CodeBlock;

@@ -34,7 +34,10 @@ pub use crate::ipc::{
     WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,
 };
 pub use crate::layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
-pub use crate::layout_engine::{Alignment, Axis, Breakpoint, Length, Limits, ScrollState, Sizing};
+pub use crate::layout_engine::{
+    Alignment, Axis, BalancedLayout, BalancedSpec, Breakpoint, GridDirection, Length, Limits,
+    ScrollState, Sizing, solve_balanced_grid,
+};
 pub use crate::markdown::{
     Block as MarkdownBlock, Document as MarkdownDocument, Inline as MarkdownInline, Language,
     TokenKind, parse as parse_markdown,
@@ -72,10 +75,10 @@ pub use crate::tree::{
 pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use crate::widgets::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, Avatar, AvatarSize, AvatarStatus, Badge,
-    Bars, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, Chip, CodeBlock,
-    Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Container, ContentFit,
-    ContextMenu, Crossfade, DataTooLong, DatePicker, Details, Dialog, DialogResult, DialogSize,
-    DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EmptyState,
+    BalancedGrid, Bars, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, Chip,
+    CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Container,
+    ContentFit, ContextMenu, Crossfade, DataTooLong, DatePicker, Details, Dialog, DialogResult,
+    DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EmptyState,
     ErrorCorrection, Eyebrow, Fade, Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize,
     IconButtonVariant, IconName, Image, KeyValue, KeyValueItem, Lazy, List, ListRow, ListRowItem,
     ListVariant, MarkdownView, Menu, MenuBar, MenuButton, MenuItem, Meter, MeterPart, MouseAction,
