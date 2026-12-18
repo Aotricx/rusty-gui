@@ -55,7 +55,9 @@ fn map_err(e: DbusError) -> KeyStoreError {
         {
             unavailable(&e)
         }
-        DbusError::Remote { name, .. } if name.ends_with("IsLocked") || name.ends_with("AccessDenied") => {
+        DbusError::Remote { name, .. }
+            if name.ends_with("IsLocked") || name.ends_with("AccessDenied") =>
+        {
             KeyStoreError::Denied(e.to_string())
         }
         _ => KeyStoreError::Backend(e.to_string()),
@@ -190,7 +192,12 @@ impl SecretServiceStore {
         )
     }
 
-    fn find(&self, conn: &Connection, collection: &str, key: &str) -> Result<Option<String>, KeyStoreError> {
+    fn find(
+        &self,
+        conn: &Connection,
+        collection: &str,
+        key: &str,
+    ) -> Result<Option<String>, KeyStoreError> {
         let found = conn
             .call_method(
                 DEST,
@@ -243,7 +250,9 @@ fn run_prompt(conn: &Connection, prompt: &str) -> Result<(), KeyStoreError> {
         .map_err(map_err)?;
         match rx.recv_timeout(PROMPT_WAIT) {
             Ok(false) => Ok(()),
-            Ok(true) => Err(KeyStoreError::Denied("the unlock prompt was dismissed".into())),
+            Ok(true) => Err(KeyStoreError::Denied(
+                "the unlock prompt was dismissed".into(),
+            )),
             Err(_) => Err(KeyStoreError::Denied("the unlock prompt timed out".into())),
         }
     })();
@@ -289,7 +298,10 @@ impl KeyStore for SecretServiceStore {
                     "org.freedesktop.Secret.Item.Label",
                     Value::str(format!("{} {key}", self.service)),
                 ),
-                ("org.freedesktop.Secret.Item.Attributes", self.attributes(key)),
+                (
+                    "org.freedesktop.Secret.Item.Attributes",
+                    self.attributes(key),
+                ),
             ]);
             let secret = Value::Struct(vec![
                 Value::path(session),

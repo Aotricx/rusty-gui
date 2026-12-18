@@ -39,7 +39,12 @@ fn primary(cfg: &InstanceConfig) -> PrimaryInstance {
     }
 }
 
-fn serve(p: PrimaryInstance) -> (rusty_gui::platform::single_instance::InstanceServer, Receiver<LaunchRequest>) {
+fn serve(
+    p: PrimaryInstance,
+) -> (
+    rusty_gui::platform::single_instance::InstanceServer,
+    Receiver<LaunchRequest>,
+) {
     let (sink, rx) = channel_sink();
     (p.serve(sink).expect("serve"), rx)
 }
@@ -50,8 +55,15 @@ fn a_second_launch_forwards_show_and_argv_to_the_first() {
         let dir = scratch("fwd");
         let cfg = config(&dir, "app", transport);
         let (server, rx) = serve(primary(&cfg));
-        let argv = vec!["app".to_string(), "--open".to_string(), "ünï code.txt".to_string()];
-        assert!(matches!(acquire(&cfg, &argv).expect("second"), Launch::Forwarded));
+        let argv = vec![
+            "app".to_string(),
+            "--open".to_string(),
+            "ünï code.txt".to_string(),
+        ];
+        assert!(matches!(
+            acquire(&cfg, &argv).expect("second"),
+            Launch::Forwarded
+        ));
         let got = rx.recv_timeout(T).expect("request");
         assert_eq!(got.command, "show");
         assert_eq!(got.argv, argv);
@@ -104,7 +116,10 @@ fn a_launch_during_startup_waits_for_the_first_to_start_serving() {
             acquire(&cfg, &["late".into()]).expect("second"),
             Launch::Forwarded
         ));
-        assert_eq!(rx.recv_timeout(T).expect("request").argv, vec!["late".to_string()]);
+        assert_eq!(
+            rx.recv_timeout(T).expect("request").argv,
+            vec!["late".to_string()]
+        );
         drop(starter.join().expect("join"));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -149,8 +164,14 @@ fn a_stale_socket_from_a_crashed_instance_is_replaced() {
     drop(dead); // closed, but the file remains
     assert!(sock.exists());
     let (server, rx) = serve(primary(&cfg));
-    assert!(matches!(acquire(&cfg, &["x".into()]).expect("second"), Launch::Forwarded));
-    assert_eq!(rx.recv_timeout(T).expect("request").argv, vec!["x".to_string()]);
+    assert!(matches!(
+        acquire(&cfg, &["x".into()]).expect("second"),
+        Launch::Forwarded
+    ));
+    assert_eq!(
+        rx.recv_timeout(T).expect("request").argv,
+        vec!["x".to_string()]
+    );
     drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -162,8 +183,15 @@ fn the_socket_and_its_directory_are_private() {
     let dir = scratch("perms");
     let cfg = config(&dir, "app", Transport::Native);
     let p = primary(&cfg);
-    let mode = std::fs::metadata(dir.join("app.sock")).expect("sock").permissions().mode();
-    assert_eq!(mode & 0o077, 0, "socket must not be reachable by others: {mode:o}");
+    let mode = std::fs::metadata(dir.join("app.sock"))
+        .expect("sock")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o077,
+        0,
+        "socket must not be reachable by others: {mode:o}"
+    );
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -194,7 +222,10 @@ fn the_loopback_port_requires_the_secret_in_the_port_file() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join("app.port")).expect("meta").permissions().mode();
+        let mode = std::fs::metadata(dir.join("app.port"))
+            .expect("meta")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0);
     }
     let send = |line: String| -> String {
@@ -207,10 +238,18 @@ fn the_loopback_port_requires_the_secret_in_the_port_file() {
     };
     let bad = send("{\"v\":1,\"token\":\"wrong\",\"cmd\":\"show\",\"argv\":[\"evil\"]}\n".into());
     assert_eq!(bad.trim(), "err");
-    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "bad token must not deliver");
-    let good = send(format!("{{\"v\":1,\"token\":\"{token}\",\"cmd\":\"show\",\"argv\":[\"fine\"]}}\n"));
+    assert!(
+        rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "bad token must not deliver"
+    );
+    let good = send(format!(
+        "{{\"v\":1,\"token\":\"{token}\",\"cmd\":\"show\",\"argv\":[\"fine\"]}}\n"
+    ));
     assert_eq!(good.trim(), "ok");
-    assert_eq!(rx.recv_timeout(T).expect("good request").argv, vec!["fine".to_string()]);
+    assert_eq!(
+        rx.recv_timeout(T).expect("good request").argv,
+        vec!["fine".to_string()]
+    );
     drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -235,8 +274,14 @@ fn garbage_and_oversized_input_never_hurt_the_server() {
                 let _ = s.shutdown();
             }
         }
-        assert!(matches!(acquire(&cfg, &["ok".into()]).expect("second"), Launch::Forwarded));
-        assert_eq!(rx.recv_timeout(T).expect("request").argv, vec!["ok".to_string()]);
+        assert!(matches!(
+            acquire(&cfg, &["ok".into()]).expect("second"),
+            Launch::Forwarded
+        ));
+        assert_eq!(
+            rx.recv_timeout(T).expect("request").argv,
+            vec!["ok".to_string()]
+        );
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -278,12 +323,16 @@ fn raw_connect(dir: &std::path::Path, app: &str, transport: Transport) -> Option
         Transport::Loopback => {
             let file = std::fs::read_to_string(dir.join(format!("{app}.port"))).ok()?;
             let port: u16 = file.lines().next()?.parse().ok()?;
-            std::net::TcpStream::connect(("127.0.0.1", port)).ok().map(Raw::Tcp)
+            std::net::TcpStream::connect(("127.0.0.1", port))
+                .ok()
+                .map(Raw::Tcp)
         }
         #[cfg(unix)]
-        Transport::Native => std::os::unix::net::UnixStream::connect(dir.join(format!("{app}.sock")))
-            .ok()
-            .map(Raw::Unix),
+        Transport::Native => {
+            std::os::unix::net::UnixStream::connect(dir.join(format!("{app}.sock")))
+                .ok()
+                .map(Raw::Unix)
+        }
         #[cfg(not(unix))]
         Transport::Native => None,
     }
@@ -301,6 +350,9 @@ fn launch_requests_round_trip_through_user_events() {
         data: req.encode(),
     });
     assert_eq!(LaunchRequest::from_event(&ev), Some(req));
-    let other = rusty_gui::Event::User(rusty_gui::UserEvent { tag: 1, data: String::new() });
+    let other = rusty_gui::Event::User(rusty_gui::UserEvent {
+        tag: 1,
+        data: String::new(),
+    });
     assert_eq!(LaunchRequest::from_event(&other), None);
 }

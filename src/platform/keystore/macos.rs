@@ -27,7 +27,7 @@ unsafe extern "C" {
         encoding: u32,
         external: u8,
     ) -> CFTypeRef;
-    fn CFDataCreate(alloc: CFTypeRef, bytes: *const u8, len: isize) -> CFTypeRef;
+    fn CFDataCreate(alloc: CFTypeRef, bytes: *const u8, len: std::ffi::c_long) -> CFTypeRef;
     fn CFDictionaryCreate(
         alloc: CFTypeRef,
         keys: *const CFTypeRef,
@@ -74,7 +74,13 @@ impl Cf {
     fn data(bytes: &[u8]) -> Self {
         // SAFETY: pointer and length describe a live buffer (a dangling-but-aligned
         // pointer is valid for length zero).
-        Cf(unsafe { CFDataCreate(ptr::null_mut(), bytes.as_ptr(), bytes.len() as isize) })
+        Cf(unsafe {
+            CFDataCreate(
+                ptr::null_mut(),
+                bytes.as_ptr(),
+                bytes.len() as std::ffi::c_long,
+            )
+        })
     }
     fn dict(pairs: &[(CFTypeRef, CFTypeRef)]) -> Self {
         let keys: Vec<CFTypeRef> = pairs.iter().map(|p| p.0).collect();
@@ -87,7 +93,9 @@ impl Cf {
                 values.as_ptr(),
                 pairs.len() as isize,
                 (&raw const kCFTypeDictionaryKeyCallBacks).cast_mut().cast(),
-                (&raw const kCFTypeDictionaryValueCallBacks).cast_mut().cast(),
+                (&raw const kCFTypeDictionaryValueCallBacks)
+                    .cast_mut()
+                    .cast(),
             )
         })
     }
@@ -169,7 +177,10 @@ impl KeyStore for MacKeychain {
         let (query, _keep) = unsafe {
             self.query(
                 key,
-                &[(kSecReturnData, kCFBooleanTrue), (kSecMatchLimit, kSecMatchLimitOne)],
+                &[
+                    (kSecReturnData, kCFBooleanTrue),
+                    (kSecMatchLimit, kSecMatchLimitOne),
+                ],
             )
         };
         let mut result: CFTypeRef = ptr::null_mut();

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `platform` desktop services, all std-only: `process` (`kill_process_group`, interruptible `ExitWatch` over pidfd/kqueue/job objects), `tray` (`Tray::spawn`, `set_unread`, menu, click events; NSStatusItem, StatusNotifierItem + dbusmenu, `Shell_NotifyIcon`; unread badge dot composited with a transparent ring), `notify` (`Notifier`; freedesktop with `ActionInvoked`, macOS `osascript`, Windows balloon; bounded in-flight tracking), `keystore` (`KeyStore`; Keychain, Credential Manager, Secret Service, AES-256-GCM file fallback, env override), `single_instance` (second launch forwards `show` + argv), `safe_open` (open only if the extension cannot run code, else reveal; Mark-of-the-Web), an in-crate `dbus` client, and `events` (`EventSink`, `window_sink`, `ServiceEvent`) for delivery as `Event::User`. See `examples/desktop_services.rs`.
 - `WindowHandle` / `Waker`: wake the native event loop, request a redraw and deliver `Event::Wake` / `Event::User` from any thread (AppKit main queue, X11 self-pipe, Win32 `PostMessageW`, headless recording). Install through `WindowConfig::with_handle` or `with_waker_installer`.
 - Non-blocking file dialogs (`pick_file_async`, `pick_files_async`, `pick_folder_async`, `save_file_async`, `*_channel`) delivered as `Event::FileDialog`; Linux (`zenity`/`kdialog`) and Windows (comdlg32/shell32) blocking dialogs.
 - `Widget::wants_tick`: animations discovered during layout arm frames in every host without another event; forwarded by containers and wrappers.

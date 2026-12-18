@@ -135,8 +135,7 @@ impl EncryptedFileStore {
                         Ok(()) => Ok(Some(key)),
                         // Another thread or process won the race: use its key.
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                            parse_key_hex(&std::fs::read_to_string(path)?, "the key file")
-                                .map(Some)
+                            parse_key_hex(&std::fs::read_to_string(path)?, "the key file").map(Some)
                         }
                         Err(e) => Err(e.into()),
                     }
@@ -162,7 +161,8 @@ impl EncryptedFileStore {
         };
         let mut nonce = [0u8; GCM_NONCE_LEN];
         nonce.copy_from_slice(&raw[HEADER..HEADER + GCM_NONCE_LEN]);
-        let opened = Aes256Gcm::new(&key).open(&nonce, &raw[..HEADER], &raw[HEADER + GCM_NONCE_LEN..]);
+        let opened =
+            Aes256Gcm::new(&key).open(&nonce, &raw[..HEADER], &raw[HEADER + GCM_NONCE_LEN..]);
         wipe(&mut key);
         let plain = opened.map_err(|e| match e {
             CryptoError::AuthenticationFailed => {
@@ -222,7 +222,8 @@ impl EncryptedFileStore {
             std::process::id(),
             TMP.fetch_add(1, Ordering::Relaxed)
         ));
-        let result = write_private(&tmp, &header, true).and_then(|()| std::fs::rename(&tmp, &self.path));
+        let result =
+            write_private(&tmp, &header, true).and_then(|()| std::fs::rename(&tmp, &self.path));
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -262,10 +263,12 @@ impl KeyStore for EncryptedFileStore {
     fn describe(&self) -> String {
         let key = match &self.source {
             KeySource::Fixed(_) => "a caller-supplied key",
-            KeySource::Store(store, _) => return format!(
-                "an encrypted file (AES-256-GCM), key held in {}",
-                store.describe()
-            ),
+            KeySource::Store(store, _) => {
+                return format!(
+                    "an encrypted file (AES-256-GCM), key held in {}",
+                    store.describe()
+                );
+            }
             KeySource::File(_) => "a key file next to it, so only file permissions protect it",
         };
         format!("an encrypted file (AES-256-GCM) with {key}")

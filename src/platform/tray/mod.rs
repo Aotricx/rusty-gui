@@ -29,7 +29,7 @@ pub(crate) mod macos;
 #[cfg(unix)]
 mod sni;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 /// Why a tray could not be created.
 #[derive(Debug)]
@@ -81,7 +81,9 @@ impl TrayIcon {
             return Err(TrayError::InvalidIcon("size must be 1..=1024 pixels"));
         }
         if rgba.len() != width as usize * height as usize * 4 {
-            return Err(TrayError::InvalidIcon("buffer is not width * height * 4 bytes"));
+            return Err(TrayError::InvalidIcon(
+                "buffer is not width * height * 4 bytes",
+            ));
         }
         Ok(Self {
             width,
@@ -95,8 +97,8 @@ impl TrayIcon {
     /// # Errors
     /// [`TrayError::InvalidIcon`] when it does not decode.
     pub fn from_png(bytes: &[u8]) -> Result<Self, TrayError> {
-        let image = crate::decode_png(bytes)
-            .map_err(|_| TrayError::InvalidIcon("not a decodable PNG"))?;
+        let image =
+            crate::decode_png(bytes).map_err(|_| TrayError::InvalidIcon("not a decodable PNG"))?;
         Self::from_rgba(image.width(), image.height(), image.rgba().to_vec())
     }
 
@@ -132,7 +134,8 @@ impl TrayIcon {
                     continue;
                 }
                 let mix = |dot: f32, base: u8| {
-                    let v = (dot * dot_cover + f32::from(base) / 255.0 * a * (1.0 - dot_cover)) / out_a;
+                    let v =
+                        (dot * dot_cover + f32::from(base) / 255.0 * a * (1.0 - dot_cover)) / out_a;
                     (v * 255.0).round().clamp(0.0, 255.0) as u8
                 };
                 let (r, g, b) = (mix(dr, px[0]), mix(dg, px[1]), mix(db, px[2]));
@@ -305,9 +308,7 @@ pub struct Tray {
 /// Finds an *enabled* action called `id` anywhere in `items` (submenus included).
 pub(crate) fn action_is_enabled(items: &[NativeMenuItem], id: &str) -> bool {
     items.iter().any(|item| match item {
-        NativeMenuItem::Action {
-            id: i, enabled, ..
-        } => i == id && *enabled,
+        NativeMenuItem::Action { id: i, enabled, .. } => i == id && *enabled,
         NativeMenuItem::Submenu { items, .. } => action_is_enabled(items, id),
         NativeMenuItem::Separator => false,
     })
@@ -364,7 +365,9 @@ impl Tray {
         sink: EventSink<TrayEvent>,
         conn: crate::platform::dbus::Connection,
     ) -> Result<Self, TrayError> {
-        Self::from_backend(config.clone(), |state| sni::spawn(conn, &config, state, sink))
+        Self::from_backend(config.clone(), |state| {
+            sni::spawn(conn, &config, state, sink)
+        })
     }
 
     /// A tray that exists only in memory, with a handle to inspect and drive it (tests).
@@ -422,7 +425,10 @@ impl Tray {
 
     /// Overrides the tooltip text until the next call (replacing the unread phrasing).
     pub fn set_tooltip(&self, text: &str) {
-        *self.custom_tooltip.lock().unwrap_or_else(|p| p.into_inner()) = Some(text.to_string());
+        *self
+            .custom_tooltip
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(text.to_string());
         let mut state = self.lock();
         state.tooltip = text.to_string();
         self.backend.apply(&state);
@@ -456,7 +462,9 @@ fn spawn_backend(
     #[cfg(not(any(unix, windows)))]
     {
         let _ = (config, state, sink);
-        Err(TrayError::Unavailable("no tray backend for this platform".into()))
+        Err(TrayError::Unavailable(
+            "no tray backend for this platform".into(),
+        ))
     }
 }
 
@@ -498,7 +506,11 @@ pub struct FakeTray(Arc<FakeInner>);
 impl FakeTray {
     /// What the fake desktop is currently showing.
     pub fn snapshot(&self) -> TraySnapshot {
-        self.0.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// How many times the tray pushed a state to the backend.

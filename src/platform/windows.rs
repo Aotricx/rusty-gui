@@ -58,6 +58,7 @@ mod dialogs_impl;
 pub(in crate::platform) use dialogs_impl::blocking_dialog;
 
 #[cfg(target_os = "windows")]
+#[allow(clashing_extern_declarations)] // the shared `platform::win32` helpers declare some of these with integer handles
 mod win32 {
     use super::{
         Utf16Input,

@@ -134,7 +134,10 @@ impl ServiceEvent for LaunchRequest {
 
     fn encode(&self) -> String {
         let mut members = vec![
-            ("command".to_string(), JsonValue::String(self.command.clone())),
+            (
+                "command".to_string(),
+                JsonValue::String(self.command.clone()),
+            ),
             (
                 "argv".to_string(),
                 JsonValue::Array(self.argv.iter().cloned().map(JsonValue::String).collect()),
@@ -259,7 +262,10 @@ fn lock_exclusive(path: &Path) -> io::Result<Option<File>> {
     #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported platform"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "unsupported platform",
+        ))
     }
 }
 
@@ -279,7 +285,10 @@ fn private_fallback_dir() -> io::Result<PathBuf> {
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{} exists but is not a private directory of yours", dir.display()),
+            format!(
+                "{} exists but is not a private directory of yours",
+                dir.display()
+            ),
         ));
     }
     Ok(dir)
@@ -415,7 +424,10 @@ fn bind(paths: Paths, lock: File) -> io::Result<PrimaryInstance> {
     #[cfg(not(unix))]
     {
         let _ = lock;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "no native transport"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no native transport",
+        ))
     }
 }
 
@@ -469,7 +481,10 @@ fn forward(paths: &Paths, argv: &[String]) -> io::Result<()> {
         }
         #[cfg(not(unix))]
         {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "no native transport"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "no native transport",
+            ));
         }
     };
     stream.set_timeouts(IO_TIMEOUT)?;
@@ -496,7 +511,10 @@ fn forward(paths: &Paths, argv: &[String]) -> io::Result<()> {
     if &reply == b"ok\n" {
         Ok(())
     } else {
-        Err(io::Error::new(io::ErrorKind::PermissionDenied, "request refused"))
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "request refused",
+        ))
     }
 }
 
@@ -551,7 +569,12 @@ impl Drop for InstanceServer {
     }
 }
 
-fn run(listener: Listener, token: Option<String>, stop: &AtomicBool, sink: &EventSink<LaunchRequest>) {
+fn run(
+    listener: Listener,
+    token: Option<String>,
+    stop: &AtomicBool,
+    sink: &EventSink<LaunchRequest>,
+) {
     loop {
         let accepted: io::Result<Box<dyn Stream>> = match &listener {
             #[cfg(unix)]
@@ -597,7 +620,8 @@ fn read_request(stream: &mut dyn Stream, token: Option<&str>) -> Option<LaunchRe
         }
     }
     let command = v.get("cmd")?.as_str()?;
-    if command.is_empty() || command.len() > 32 || !command.bytes().all(|b| b.is_ascii_lowercase()) {
+    if command.is_empty() || command.len() > 32 || !command.bytes().all(|b| b.is_ascii_lowercase())
+    {
         return None;
     }
     Some(LaunchRequest {

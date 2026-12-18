@@ -244,7 +244,11 @@ fn invalid(what: &str) -> Reply {
 
 fn string_list(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -345,7 +349,10 @@ fn handle(shared: &Mutex<Shared>, sink: &EventSink<TrayEvent>, m: &Message) -> R
                     } else {
                         node_props(find(&s.nodes, *id)?)
                     };
-                    Some(Value::Struct(vec![Value::I32(*id), filtered(props, &names)]))
+                    Some(Value::Struct(vec![
+                        Value::I32(*id),
+                        filtered(props, &names),
+                    ]))
                 })
                 .collect();
             Reply::Return(vec![Value::array("(ia{sv})", out)])
@@ -386,10 +393,9 @@ fn handle(shared: &Mutex<Shared>, sink: &EventSink<TrayEvent>, m: &Message) -> R
             Reply::Return(vec![Value::array("i", missing)])
         }
         (MENU_PATH, MENU_IFACE, "AboutToShow") => Reply::Return(vec![Value::Bool(false)]),
-        (MENU_PATH, MENU_IFACE, "AboutToShowGroup") => Reply::Return(vec![
-            Value::array("i", vec![]),
-            Value::array("i", vec![]),
-        ]),
+        (MENU_PATH, MENU_IFACE, "AboutToShowGroup") => {
+            Reply::Return(vec![Value::array("i", vec![]), Value::array("i", vec![])])
+        }
         _ => Reply::Unhandled,
     }
 }
@@ -421,8 +427,12 @@ fn introspection(path: &str) -> String {
 \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n";
     let std_ifaces = "  <interface name=\"org.freedesktop.DBus.Introspectable\"><method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method></interface>\n  <interface name=\"org.freedesktop.DBus.Properties\"><method name=\"Get\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method><method name=\"GetAll\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"out\"/></method></interface>\n";
     let body = match path {
-        ITEM_PATH => "  <interface name=\"org.kde.StatusNotifierItem\">\n    <property name=\"Category\" type=\"s\" access=\"read\"/>\n    <property name=\"Id\" type=\"s\" access=\"read\"/>\n    <property name=\"Title\" type=\"s\" access=\"read\"/>\n    <property name=\"Status\" type=\"s\" access=\"read\"/>\n    <property name=\"WindowId\" type=\"u\" access=\"read\"/>\n    <property name=\"IconName\" type=\"s\" access=\"read\"/>\n    <property name=\"IconPixmap\" type=\"a(iiay)\" access=\"read\"/>\n    <property name=\"OverlayIconName\" type=\"s\" access=\"read\"/>\n    <property name=\"OverlayIconPixmap\" type=\"a(iiay)\" access=\"read\"/>\n    <property name=\"AttentionIconName\" type=\"s\" access=\"read\"/>\n    <property name=\"AttentionIconPixmap\" type=\"a(iiay)\" access=\"read\"/>\n    <property name=\"AttentionMovieName\" type=\"s\" access=\"read\"/>\n    <property name=\"ToolTip\" type=\"(sa(iiay)ss)\" access=\"read\"/>\n    <property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/>\n    <property name=\"Menu\" type=\"o\" access=\"read\"/>\n    <method name=\"Activate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"SecondaryActivate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"ContextMenu\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"Scroll\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n    <signal name=\"NewIcon\"/>\n    <signal name=\"NewToolTip\"/>\n    <signal name=\"NewStatus\"><arg type=\"s\"/></signal>\n  </interface>\n",
-        MENU_PATH => "  <interface name=\"com.canonical.dbusmenu\">\n    <property name=\"Version\" type=\"u\" access=\"read\"/>\n    <property name=\"TextDirection\" type=\"s\" access=\"read\"/>\n    <property name=\"Status\" type=\"s\" access=\"read\"/>\n    <property name=\"IconThemePath\" type=\"as\" access=\"read\"/>\n    <method name=\"GetLayout\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/><arg type=\"(ia{sv}av)\" direction=\"out\"/></method>\n    <method name=\"GetGroupProperties\"><arg type=\"ai\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"a(ia{sv})\" direction=\"out\"/></method>\n    <method name=\"GetProperty\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method>\n    <method name=\"Event\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/></method>\n    <method name=\"EventGroup\"><arg type=\"a(isvu)\" direction=\"in\"/><arg type=\"ai\" direction=\"out\"/></method>\n    <method name=\"AboutToShow\"><arg type=\"i\" direction=\"in\"/><arg type=\"b\" direction=\"out\"/></method>\n    <method name=\"AboutToShowGroup\"><arg type=\"ai\" direction=\"in\"/><arg type=\"ai\" direction=\"out\"/><arg type=\"ai\" direction=\"out\"/></method>\n    <signal name=\"LayoutUpdated\"><arg type=\"u\"/><arg type=\"i\"/></signal>\n  </interface>\n",
+        ITEM_PATH => {
+            "  <interface name=\"org.kde.StatusNotifierItem\">\n    <property name=\"Category\" type=\"s\" access=\"read\"/>\n    <property name=\"Id\" type=\"s\" access=\"read\"/>\n    <property name=\"Title\" type=\"s\" access=\"read\"/>\n    <property name=\"Status\" type=\"s\" access=\"read\"/>\n    <property name=\"WindowId\" type=\"u\" access=\"read\"/>\n    <property name=\"IconName\" type=\"s\" access=\"read\"/>\n    <property name=\"IconPixmap\" type=\"a(iiay)\" access=\"read\"/>\n    <property name=\"OverlayIconName\" type=\"s\" access=\"read\"/>\n    <property name=\"OverlayIconPixmap\" type=\"a(iiay)\" access=\"read\"/>\n    <property name=\"AttentionIconName\" type=\"s\" access=\"read\"/>\n    <property name=\"AttentionIconPixmap\" type=\"a(iiay)\" access=\"read\"/>\n    <property name=\"AttentionMovieName\" type=\"s\" access=\"read\"/>\n    <property name=\"ToolTip\" type=\"(sa(iiay)ss)\" access=\"read\"/>\n    <property name=\"ItemIsMenu\" type=\"b\" access=\"read\"/>\n    <property name=\"Menu\" type=\"o\" access=\"read\"/>\n    <method name=\"Activate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"SecondaryActivate\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"ContextMenu\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/></method>\n    <method name=\"Scroll\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n    <signal name=\"NewIcon\"/>\n    <signal name=\"NewToolTip\"/>\n    <signal name=\"NewStatus\"><arg type=\"s\"/></signal>\n  </interface>\n"
+        }
+        MENU_PATH => {
+            "  <interface name=\"com.canonical.dbusmenu\">\n    <property name=\"Version\" type=\"u\" access=\"read\"/>\n    <property name=\"TextDirection\" type=\"s\" access=\"read\"/>\n    <property name=\"Status\" type=\"s\" access=\"read\"/>\n    <property name=\"IconThemePath\" type=\"as\" access=\"read\"/>\n    <method name=\"GetLayout\"><arg type=\"i\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/><arg type=\"(ia{sv}av)\" direction=\"out\"/></method>\n    <method name=\"GetGroupProperties\"><arg type=\"ai\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"a(ia{sv})\" direction=\"out\"/></method>\n    <method name=\"GetProperty\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method>\n    <method name=\"Event\"><arg type=\"i\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/></method>\n    <method name=\"EventGroup\"><arg type=\"a(isvu)\" direction=\"in\"/><arg type=\"ai\" direction=\"out\"/></method>\n    <method name=\"AboutToShow\"><arg type=\"i\" direction=\"in\"/><arg type=\"b\" direction=\"out\"/></method>\n    <method name=\"AboutToShowGroup\"><arg type=\"ai\" direction=\"in\"/><arg type=\"ai\" direction=\"out\"/><arg type=\"ai\" direction=\"out\"/></method>\n    <signal name=\"LayoutUpdated\"><arg type=\"u\"/><arg type=\"i\"/></signal>\n  </interface>\n"
+        }
         _ => "",
     };
     format!("{header}<node>\n{std_ifaces}{body}</node>\n")
@@ -466,7 +476,9 @@ pub(super) fn spawn(
         id: config.id.clone(),
     }));
     let handler_shared = shared.clone();
-    conn.set_method_handler(Arc::new(move |m: &Message| handle(&handler_shared, &sink, m)));
+    conn.set_method_handler(Arc::new(move |m: &Message| {
+        handle(&handler_shared, &sink, m)
+    }));
     let os = |e: DbusError| TrayError::Os(e.to_string());
     if !conn.request_name(&name).map_err(os)? {
         return Err(TrayError::Os(format!("could not own {name}")));
@@ -478,7 +490,10 @@ pub(super) fn spawn(
     conn.on_signal(Arc::new(move |m: &Message| {
         let is_watcher = m.member.as_deref() == Some("NameOwnerChanged")
             && m.body.first().and_then(Value::as_str) == Some(WATCHER)
-            && m.body.get(2).and_then(Value::as_str).is_some_and(|o| !o.is_empty());
+            && m.body
+                .get(2)
+                .and_then(Value::as_str)
+                .is_some_and(|o| !o.is_empty());
         if is_watcher {
             let (weak, name) = (weak.clone(), reg_name.clone());
             std::thread::spawn(move || {

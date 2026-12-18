@@ -308,3 +308,7 @@ When generating or modifying ANY UI with `rusty-gui`, run this exact loop until 
    cargo run --example my_app -- --snapshot .private/evidence/my-app-light.png --light
    ```
 4. **Visually inspect both PNGs** — verify margins, alignment, text wrapping/clipping, contrast, and calm visual hierarchy before declaring the UI finished!
+
+## Desktop services (`rusty_gui::platform`)
+
+`tray::Tray`, `notify::Notifier`, `keystore::KeyStore`, `single_instance::acquire`, `safe_open::open_or_reveal`, `process::{kill_process_group, ExitWatch}` and the in-crate `dbus` client are std-only. Services report through an `events::EventSink<T>`; use `events::window_sink(&handle)` to receive them as `Event::User` and decode with `T::from_event(&event)` (tags `0x5247_0001` tray, `0x5247_0002` notifications, `0x5247_0003` launch requests). Keystore and notification calls block: run them off the UI thread. `Tray::spawn` on macOS must run on the main thread. Tests use `Tray::fake`, `Notifier::fake`, `MemoryKeyStore` and `dbus::fake::FakeBus`; tests that touch the real desktop are `#[ignore]`.

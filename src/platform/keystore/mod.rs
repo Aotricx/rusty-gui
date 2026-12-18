@@ -208,7 +208,10 @@ impl<S: KeyStore> EnvOverride<S> {
 
     /// Replaces how variables are read (for tests; the default is `std::env::var`).
     #[must_use]
-    pub fn with_lookup(mut self, lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+    pub fn with_lookup(
+        mut self,
+        lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
         self.lookup = Arc::new(lookup);
         self
     }
@@ -285,7 +288,12 @@ pub fn os_keystore(service: &str) -> Result<Box<dyn KeyStore>, KeyStoreError> {
 /// decrypt; [`describe`](KeyStore::describe) says so).
 pub fn default_keystore(service: &str, fallback_dir: &Path) -> Box<dyn KeyStore> {
     match os_keystore(service) {
-        Ok(store) if !matches!(store.get("rusty-gui-probe"), Err(KeyStoreError::Unavailable(_))) => {
+        Ok(store)
+            if !matches!(
+                store.get("rusty-gui-probe"),
+                Err(KeyStoreError::Unavailable(_))
+            ) =>
+        {
             store
         }
         _ => {

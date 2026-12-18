@@ -30,7 +30,10 @@ fn exercise(store: &dyn KeyStore) {
     store.delete("a").expect("delete");
     store.delete("a").expect("delete is idempotent");
     assert_eq!(store.get("a").expect("get"), None);
-    assert_eq!(store.get("b").expect("get b").as_deref(), Some("two ✓ \n multi\nline"));
+    assert_eq!(
+        store.get("b").expect("get b").as_deref(),
+        Some("two ✓ \n multi\nline")
+    );
     assert!(matches!(store.set("", "x"), Err(KeyStoreError::InvalidKey)));
     assert!(matches!(store.get(""), Err(KeyStoreError::InvalidKey)));
     assert!(!store.describe().is_empty());
@@ -95,7 +98,10 @@ fn fresh_nonce_every_write_and_tampering_is_detected() {
         bad[i] ^= 0x01;
         std::fs::write(&path, &bad).expect("write");
         let r = store.get("k");
-        assert!(matches!(r, Err(KeyStoreError::Corrupt(_))), "byte {i}: {r:?}");
+        assert!(
+            matches!(r, Err(KeyStoreError::Corrupt(_))),
+            "byte {i}: {r:?}"
+        );
     }
     // Truncation.
     std::fs::write(&path, &second[..10]).expect("write");
@@ -116,7 +122,10 @@ fn file_key_can_live_in_another_store_and_is_created_once() {
     // A second instance finds the same key and reads the data.
     let b = EncryptedFileStore::with_store_key(&path, os.clone(), "file-key");
     assert_eq!(b.get("k").expect("get").as_deref(), Some("v"));
-    assert_eq!(os.get("file-key").expect("os").as_deref(), Some(key.as_str()));
+    assert_eq!(
+        os.get("file-key").expect("os").as_deref(),
+        Some(key.as_str())
+    );
     // The key file never touches the disk in this mode.
     assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 1);
     let _ = std::fs::remove_dir_all(dir);
@@ -131,7 +140,10 @@ fn key_file_fallback_is_private_and_stable() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join("s.key")).expect("meta").permissions().mode();
+        let mode = std::fs::metadata(dir.join("s.key"))
+            .expect("meta")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
     let b = EncryptedFileStore::with_key_file(&path, dir.join("s.key"));
@@ -162,7 +174,10 @@ fn an_unavailable_os_store_surfaces_as_unavailable_not_a_silent_new_key() {
     }
     let dir = scratch("broken");
     let s = EncryptedFileStore::with_store_key(dir.join("s.bin"), Arc::new(Broken), "k");
-    assert!(matches!(s.set("a", "b"), Err(KeyStoreError::Unavailable(_))));
+    assert!(matches!(
+        s.set("a", "b"),
+        Err(KeyStoreError::Unavailable(_))
+    ));
     assert!(!dir.join("s.bin").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -184,10 +199,16 @@ fn env_override_wins_and_is_never_persisted() {
     for _ in 0..3 {
         env.get("api").expect("get");
     }
-    assert_eq!(inner.get("api").expect("inner").as_deref(), Some("stored-key"));
+    assert_eq!(
+        inner.get("api").expect("inner").as_deref(),
+        Some("stored-key")
+    );
     // Explicit writes go to the store with the value given, never the environment's.
     env.set("api", "typed-key").expect("set");
-    assert_eq!(inner.get("api").expect("inner").as_deref(), Some("typed-key"));
+    assert_eq!(
+        inner.get("api").expect("inner").as_deref(),
+        Some("typed-key")
+    );
     assert_eq!(env.get("api").expect("get").as_deref(), Some("env-key"));
     env.delete("api").expect("delete");
     assert_eq!(inner.get("api").expect("inner"), None);
@@ -285,7 +306,10 @@ mod secret_service {
                             *svc.locked.lock().expect("lock"),
                         ))])
                     } else {
-                        FakeReply::Error("org.freedesktop.DBus.Error.UnknownProperty".into(), prop.into())
+                        FakeReply::Error(
+                            "org.freedesktop.DBus.Error.UnknownProperty".into(),
+                            prop.into(),
+                        )
                     }
                 }
                 ("org.freedesktop.Secret.Collection", "SearchItems") => {
@@ -305,7 +329,10 @@ mod secret_service {
                         .map(attrs_of)
                         .unwrap_or_default();
                     let secret = m.body[1].as_struct().expect("secret struct");
-                    assert_eq!(secret[0].as_str(), Some("/org/freedesktop/secrets/session/s1"));
+                    assert_eq!(
+                        secret[0].as_str(),
+                        Some("/org/freedesktop/secrets/session/s1")
+                    );
                     assert_eq!(secret[3].as_str(), Some("text/plain"));
                     let value = secret[2].as_bytes().expect("bytes");
                     let mut items = svc.items.lock().expect("lock");
@@ -313,9 +340,8 @@ mod secret_service {
                         .iter()
                         .find(|(_, (a, _))| *a == attrs)
                         .map(|(p, _)| p.clone());
-                    let path = existing.unwrap_or_else(|| {
-                        format!("{COLLECTION}/{}", items.len() + 1)
-                    });
+                    let path =
+                        existing.unwrap_or_else(|| format!("{COLLECTION}/{}", items.len() + 1));
                     items.insert(path.clone(), (attrs, value));
                     FakeReply::Return(vec![Value::path(path), Value::path("/")])
                 }
@@ -328,7 +354,10 @@ mod secret_service {
                             Value::byte_array(value),
                             Value::str("text/plain"),
                         ])]),
-                        None => FakeReply::Error("org.freedesktop.Secret.Error.NoSuchObject".into(), "gone".into()),
+                        None => FakeReply::Error(
+                            "org.freedesktop.Secret.Error.NoSuchObject".into(),
+                            "gone".into(),
+                        ),
                     }
                 }
                 ("org.freedesktop.Secret.Item", "Delete") => {
@@ -365,7 +394,10 @@ mod secret_service {
             .values()
             .find(|(a, _)| a.get("account").map(String::as_str) == Some("token"))
             .expect("the token item");
-        assert_eq!(attrs.get("service").map(String::as_str), Some("rusty-gui-test"));
+        assert_eq!(
+            attrs.get("service").map(String::as_str),
+            Some("rusty-gui-test")
+        );
         assert_eq!(attrs.get("account").map(String::as_str), Some("token"));
         assert_eq!(value, b"abc");
     }
@@ -440,7 +472,10 @@ fn live_os_keystore_round_trip() {
 fn exercise_live(store: &dyn KeyStore) {
     assert_eq!(store.get("live-a").expect("get"), None);
     store.set("live-a", "first ✓").expect("set");
-    assert_eq!(store.get("live-a").expect("get").as_deref(), Some("first ✓"));
+    assert_eq!(
+        store.get("live-a").expect("get").as_deref(),
+        Some("first ✓")
+    );
     store.set("live-a", "second").expect("overwrite");
     assert_eq!(store.get("live-a").expect("get").as_deref(), Some("second"));
     store.set("live-b", "").expect("empty");
