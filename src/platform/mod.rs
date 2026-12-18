@@ -3,10 +3,12 @@
 
 pub mod dbus;
 pub mod dialogs;
+pub mod events;
 pub mod headless;
 pub mod keystore;
 pub mod process;
 pub mod safe_open;
+pub mod single_instance;
 pub mod wake;
 
 pub use wake::{Waker, WindowHandle};
