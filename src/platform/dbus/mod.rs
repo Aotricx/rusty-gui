@@ -1,7 +1,7 @@
 //! A minimal, dependency-free D-Bus client, enough for the freedesktop desktop services
 //! (StatusNotifierItem, Notifications, Secret Service, FileManager1).
 //!
-//! * [`wire`] marshals messages and parses bus addresses on every platform.
+//! * `wire` marshals messages and parses bus addresses on every platform.
 //! * [`Connection`] (Unix) authenticates with `EXTERNAL`, says `Hello`, and runs one reader
 //!   thread that routes replies to blocked callers, signals to subscribers and method calls
 //!   to a handler. Every call blocks: keep them off the UI thread.

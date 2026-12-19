@@ -181,6 +181,7 @@ fn frameless_editor_has_no_chrome_and_still_edits() {
 
     let mut host = HeadlessHost::new(
         TextEditor::new()
+            .with_label("Session notes")
             .with_frameless(true)
             .with_clipboard(MemoryClipboard::new()),
         Theme::default_dark(),
@@ -197,7 +198,10 @@ fn frameless_editor_has_no_chrome_and_still_edits() {
     assert!(host.audit().is_empty());
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
-            let e = TextEditor::new().with_frameless(true).with_value("hi");
+            let e = TextEditor::new()
+                .with_label("Session notes")
+                .with_frameless(true)
+                .with_value("hi");
             let mut h = HeadlessHost::new(e, theme.clone(), 300, 120, 2.0, compact);
             let f = h.audit();
             assert!(f.is_empty(), "{f:#?}");

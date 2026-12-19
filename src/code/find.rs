@@ -66,7 +66,7 @@ impl Finder {
         }
     }
 
-    /// All matches found, in order, at most [`MATCH_LIMIT`].
+    /// All matches found, in order, at most `MATCH_LIMIT`.
     #[must_use]
     pub fn matches(&self) -> &[Range<usize>] {
         &self.matches

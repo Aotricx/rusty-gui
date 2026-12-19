@@ -2,7 +2,7 @@
 //!
 //! [`Notifier::notify`] shows a notification; when the person clicks it (or one of its
 //! action buttons) or it closes, a [`NotificationEvent`] carrying the notification's
-//! caller-chosen *token* arrives on the [`EventSink`](super::events::EventSink), ready to be
+//! caller-chosen *token* arrives on the [`EventSink`], ready to be
 //! turned into [`Event::User`](crate::Event::User) with
 //! [`window_sink`](super::events::window_sink).
 //!

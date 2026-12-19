@@ -679,6 +679,12 @@ impl Widget for DiagramEditor {
             for i in &p.items {
                 let mut n = LayoutNode::new(self.id, i.label.clone(), WidgetRole::Control, i.rect)
                     .with_interactive(i.enabled);
+                if matches!(i.action, Action::Group) {
+                    n = n.with_semantics(
+                        crate::Semantics::new(crate::AccessRole::Button)
+                            .named("Group selected shapes"),
+                    );
+                }
                 if i.enabled && !matches!(i.glyph, Glyph::Swatch(_)) {
                     let (fg, bg) = if i.selected {
                         (ctx.theme.palette.accent_text, ctx.theme.palette.accent)
@@ -692,6 +698,9 @@ impl Widget for DiagramEditor {
             children.push(node);
         }
         let mut root = LayoutNode::new(self.id, "Diagram editor", WidgetRole::Container, bounds)
+            .with_semantics(
+                crate::Semantics::new(crate::AccessRole::Document).named("Diagram editor"),
+            )
             .with_overlap_policy(OverlapPolicy::AllowIntentional)
             .with_interactive(true);
         root.children = children;

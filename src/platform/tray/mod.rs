@@ -4,7 +4,7 @@
 //! StatusNotifierItem over D-Bus on Linux (any SNI host: KDE, GNOME's AppIndicator
 //! extension, waybar, noctalia) and a `Shell_NotifyIcon` notification-area icon on
 //! Windows. All three share one behaviour: a left click and each menu choice arrive as a
-//! [`TrayEvent`] on an [`EventSink`](super::events::EventSink), and
+//! [`TrayEvent`] on an [`EventSink`], and
 //! [`Tray::set_unread`] composites a badge dot, with a transparent ring so it stays legible
 //! on the logo, into the RGBA icon.
 //!

@@ -1,6 +1,6 @@
 //! Layered frames on hosts that composite on the CPU.
 //!
-//! A window that separates its backdrop from the foreground (see [`Canvas::begin_backdrop`])
+//! A window that separates its backdrop from the foreground (see [`crate::Canvas::begin_backdrop`])
 //! lets a host redraw an animated backdrop without repainting the widgets over it.
 //! [`CpuBackdrop`] is the [`BackdropSink`] of a host without a GPU compositor: it records the
 //! backdrop calls of a layered frame, draws them into a pixmap when they change, and
@@ -31,7 +31,7 @@ enum Op {
 /// Records the backdrop of layered frames and draws it on the CPU.
 ///
 /// It takes fills and images but no shader scenes: a window offered
-/// [`Canvas::backdrop_scene`] is told no and paints its own picture of the scene.
+/// [`crate::Canvas::backdrop_scene`] is told no and paints its own picture of the scene.
 #[derive(Default)]
 pub struct CpuBackdrop {
     ops: Vec<Op>,

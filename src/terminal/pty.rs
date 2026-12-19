@@ -1,6 +1,6 @@
 //! Terminal transports. PTY reads never block the UI thread.
 //!
-//! [`PosixPty`] (Unix) and [`ConPty`] (Windows, `CreatePseudoConsole`) share one host-grade
+//! `PosixPty` (Unix) and `ConPty` (Windows, `CreatePseudoConsole`) share one host-grade
 //! API, aliased as [`NativePty`]:
 //!
 //! * [`PtyCommand`] describes the program, arguments, working directory, environment and size.

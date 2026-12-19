@@ -134,7 +134,7 @@ impl CodeEditor {
                 focus: FindFocus::None,
                 query: SearchField::new().with_placeholder("Find"),
                 with: TextBox::new()
-                    .with_label("Replace")
+                    .with_label("Replacement text")
                     .with_placeholder("Replace"),
                 toggle: IconButton::new(IconName::ChevronRight, "Toggle replace")
                     .with_variant(IconButtonVariant::Ghost),
