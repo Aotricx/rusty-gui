@@ -9,7 +9,11 @@
 //!   fallback ([`WatchStrategy::Polling`]). The paired [`ExitInterrupt`] can be cloned to
 //!   other threads and wakes the waiter immediately.
 //!
-//! Both are blocking: run waits on a worker thread, never the UI thread.
+//! * [`signal_process`] / [`terminate_process`] reach a single process, [`group_alive`] asks
+//!   whether anything of a group is still running, and [`assign_to_kill_on_close_job`] ties a
+//!   process the host did not spawn itself to the host's lifetime (Windows).
+//!
+//! Waits are blocking: run them on a worker thread, never the UI thread.
 
 use std::io;
 use std::process::{Child, Command};
@@ -37,12 +41,17 @@ pub enum WatchStrategy {
 
 #[cfg(unix)]
 pub use unix::{
-    ExitInterrupt, ExitWatch, kill_process_group, release_process_group, signal_process_group,
+    ExitInterrupt, ExitWatch, group_alive, kill_process_group, release_process_group,
+    signal_process, signal_process_group,
 };
+#[cfg(unix)]
+pub(crate) use unix::{POLLIN, make_pipe, wait_fds};
 #[cfg(windows)]
 pub(crate) use windows_impl::Job;
 #[cfg(windows)]
-pub use windows_impl::{ExitInterrupt, ExitWatch, kill_process_group, release_process_group};
+pub use windows_impl::{
+    ExitInterrupt, ExitWatch, group_alive, kill_process_group, release_process_group,
+};
 
 /// Asks every process in group `pgid` to terminate: `SIGTERM` on Unix; on Windows, which has
 /// no polite group request, the job is terminated like [`kill_process_group`].
@@ -65,7 +74,55 @@ pub fn terminate_process_group(pgid: u32) -> io::Result<()> {
     }
 }
 
-/// A signal that can be sent to a whole process group with [`signal_process_group`].
+/// Asks one process (not its group) to terminate: `SIGTERM` on Unix; on Windows, which has
+/// no polite request, the process is terminated with `TerminateProcess`. A job registered by
+/// [`spawn_group_leader`] is left alone; use [`terminate_process_group`] for the tree.
+///
+/// # Errors
+/// `InvalidInput` for ids 0 and 1 (Unix) or 0 (Windows), `NotFound` when no such process
+/// exists, otherwise the OS error.
+pub fn terminate_process(pid: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        signal_process(pid, GroupSignal::Term)
+    }
+    #[cfg(windows)]
+    {
+        windows_impl::terminate_process(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Puts the running process `pid` into a job object that kills everything in it when this
+/// process exits, however it exits, so a helper the host did not spawn through
+/// [`spawn_group_leader`] cannot outlive the host. The job is created on first use, is shared
+/// by every process assigned, and lives as long as this process. Children of the assigned
+/// process join the job too.
+///
+/// On Unix there is no equivalent (a child outlives its parent unless it is signalled), so
+/// this does nothing and returns `Ok`.
+///
+/// # Errors
+/// Windows only: `NotFound` when no such process exists, otherwise the OS error (for
+/// example access denied, or a process already in a job that forbids nesting).
+pub fn assign_to_kill_on_close_job(pid: u32) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        windows_impl::assign_to_kill_on_close_job(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        Ok(())
+    }
+}
+
+/// A signal that can be sent to a process or a whole process group with
+/// [`signal_process`] and [`signal_process_group`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupSignal {
     /// Polite termination request (`SIGTERM`).
@@ -83,13 +140,28 @@ pub enum GroupSignal {
 /// placed in a new job object that is registered under its process id (descendants
 /// started before the assignment completes can escape; this window is a few microseconds).
 ///
+/// An executable that was just written (by an installer, an updater or another thread) can still
+/// be open for writing in a child forked elsewhere in the process until that child execs, and
+/// `exec` then fails with `ETXTBSY`. The window is short, so the start is retried briefly
+/// (up to half a second) on that error alone; any other failure returns at once.
+///
 /// # Errors
 /// Whatever spawning (or job creation on Windows) reports.
 pub fn spawn_group_leader(cmd: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0).spawn()
+        cmd.process_group(0);
+        let mut attempt = 0u32;
+        loop {
+            match cmd.spawn() {
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && attempt < 50 => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                other => return other,
+            }
+        }
     }
     #[cfg(windows)]
     {
@@ -139,7 +211,7 @@ mod unix {
     }
 
     const SIGKILL: c_int = 9;
-    const POLLIN: i16 = 1;
+    pub(crate) const POLLIN: i16 = 1;
     const F_SETFD: c_int = 2;
     const F_SETFL: c_int = 4;
     const FD_CLOEXEC: c_int = 1;
@@ -155,6 +227,7 @@ mod unix {
     #[cfg(not(target_os = "linux"))]
     const WNOWAIT: c_int = 0x20;
     const ESRCH: i32 = 3;
+    const EPERM: i32 = 1;
     const ECHILD: i32 = 10;
 
     fn check_pid(pid: u32) -> io::Result<i32> {
@@ -185,23 +258,44 @@ mod unix {
     /// # Errors
     /// `InvalidInput`, `NotFound` when no such group exists, otherwise the OS error.
     pub fn signal_process_group(pgid: u32, signal: GroupSignal) -> io::Result<()> {
-        let pgid = check_pid(pgid)?;
+        send(-check_pid(pgid)?, signal, "no such process group")
+    }
+
+    /// Sends `signal` to the single process `pid` (`kill(pid, signal)`), with the same
+    /// validation as [`signal_process_group`]. Its children are not signalled.
+    ///
+    /// # Errors
+    /// `InvalidInput` for the ids 0 and 1 and anything above `i32::MAX`, `NotFound` when no
+    /// such process exists, otherwise the OS error.
+    pub fn signal_process(pid: u32, signal: GroupSignal) -> io::Result<()> {
+        send(check_pid(pid)?, signal, "no such process")
+    }
+
+    /// Whether any process of group `pgid` still exists (`kill(-pgid, 0)`). A group that
+    /// exists but belongs to another user counts as alive. Zombies not yet reaped count too.
+    /// The ids 0 and 1 and anything above `i32::MAX` are never a group of ours: `false`.
+    pub fn group_alive(pgid: u32) -> bool {
+        let Ok(pgid) = check_pid(pgid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only probes for existence; the negated id is a validated group.
+        unsafe { kill(-pgid, 0) == 0 || io::Error::last_os_error().raw_os_error() == Some(EPERM) }
+    }
+
+    fn send(target: i32, signal: GroupSignal, missing: &'static str) -> io::Result<()> {
         let number = match signal {
             GroupSignal::Hup => 1,
             GroupSignal::Int => 2,
             GroupSignal::Kill => SIGKILL,
             GroupSignal::Term => 15,
         };
-        // SAFETY: plain syscall; the negated id is a validated process group.
-        if unsafe { kill(-pgid, number) } == 0 {
+        // SAFETY: plain syscall on a validated process or (negated) group id.
+        if unsafe { kill(target, number) } == 0 {
             return Ok(());
         }
         let err = io::Error::last_os_error();
         if err.raw_os_error() == Some(ESRCH) {
-            Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "no such process group",
-            ))
+            Err(io::Error::new(io::ErrorKind::NotFound, missing))
         } else {
             Err(err)
         }
@@ -210,7 +304,7 @@ mod unix {
     /// Releases bookkeeping for a group. Nothing to do on Unix; see the Windows build.
     pub fn release_process_group(_pgid: u32) {}
 
-    fn make_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    pub(crate) fn make_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0 as c_int; 2];
         // SAFETY: `fds` has room for two descriptors.
         if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
@@ -403,7 +497,10 @@ mod unix {
     }
 
     /// Polls descriptors; returns which became readable. `None` waits forever.
-    fn wait_fds(fds: &[(RawFd, i16)], timeout: Option<Duration>) -> io::Result<Vec<bool>> {
+    pub(crate) fn wait_fds(
+        fds: &[(RawFd, i16)],
+        timeout: Option<Duration>,
+    ) -> io::Result<Vec<bool>> {
         let mut polls: Vec<PollFd> = fds
             .iter()
             .map(|&(fd, events)| PollFd {
@@ -610,6 +707,14 @@ mod windows_impl {
         fn TerminateJobObject(job: Handle, code: u32) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn TerminateProcess(process: Handle, code: u32) -> i32;
+        fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
+        fn QueryInformationJobObject(
+            job: Handle,
+            class: i32,
+            info: *mut c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
         fn CreateEventW(
             attrs: *const c_void,
@@ -623,7 +728,13 @@ mod windows_impl {
 
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS: i32 = 3;
     const PROCESS_TERMINATE: u32 = 0x0001;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_MORE_DATA: i32 = 234;
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const WAIT_OBJECT_0: u32 = 0;
     const WAIT_TIMEOUT: u32 = 258;
@@ -761,8 +872,23 @@ mod windows_impl {
                 Err(io::Error::last_os_error())
             };
         }
+        terminate_process(pgid)
+    }
+
+    /// Terminates the single process `pid` with `TerminateProcess`.
+    ///
+    /// # Errors
+    /// `InvalidInput` for id 0, `NotFound` when the process does not exist, otherwise the
+    /// OS error.
+    pub fn terminate_process(pid: u32) -> io::Result<()> {
+        if pid == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "process id 0 is not a process",
+            ));
+        }
         // SAFETY: opening by id with terminate access; the handle is owned below.
-        let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pgid) };
+        let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
         if process.is_null() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "no such process"));
         }
@@ -773,6 +899,84 @@ mod windows_impl {
         } else {
             Err(io::Error::last_os_error())
         }
+    }
+
+    fn shared_job() -> &'static Mutex<Option<Job>> {
+        static JOB: OnceLock<Mutex<Option<Job>>> = OnceLock::new();
+        JOB.get_or_init(|| Mutex::new(None))
+    }
+
+    /// See [`assign_to_kill_on_close_job`](super::assign_to_kill_on_close_job).
+    pub fn assign_to_kill_on_close_job(pid: u32) -> io::Result<()> {
+        // SAFETY: opening by id with the two rights `AssignProcessToJobObject` needs.
+        let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
+        if process.is_null() {
+            let err = io::Error::last_os_error();
+            return Err(if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
+                err
+            } else {
+                io::Error::new(io::ErrorKind::NotFound, "no such process")
+            });
+        }
+        let process = Owned(process);
+        let mut slot = shared_job().lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_none() {
+            *slot = Some(Job::new()?);
+        }
+        match slot.as_ref() {
+            Some(job) => job.assign(process.0),
+            None => Err(io::Error::other("job object missing")),
+        }
+    }
+
+    /// Whether any process of the job registered for `pgid` still runs; for a process that
+    /// was not started by [`spawn_group_leader`](super::spawn_group_leader), whether that
+    /// process itself runs. A process that exists but cannot be opened counts as alive.
+    pub fn group_alive(pgid: u32) -> bool {
+        if pgid == 0 {
+            return false;
+        }
+        {
+            let jobs = jobs().lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(job) = jobs.get(&pgid) {
+                return job_has_processes(job.0);
+            }
+        }
+        // SAFETY: opening by id for a status query; the handle is owned below.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pgid) };
+        if process.is_null() {
+            return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+        }
+        let process = Owned(process);
+        let mut code = 0u32;
+        // SAFETY: valid process handle and a writable exit-code slot.
+        unsafe { GetExitCodeProcess(process.0, &mut code) != 0 && code == STILL_ACTIVE }
+    }
+
+    fn job_has_processes(job: Handle) -> bool {
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST with room for one id; the counts are filled in
+        // even when the list does not fit (ERROR_MORE_DATA).
+        #[repr(C)]
+        #[derive(Default)]
+        struct IdList {
+            assigned: u32,
+            listed: u32,
+            first: usize,
+        }
+        let mut list = IdList::default();
+        let mut returned = 0u32;
+        // SAFETY: `list` is a live, correctly laid out buffer of the length passed.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job,
+                JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS,
+                (&raw mut list).cast(),
+                std::mem::size_of::<IdList>() as u32,
+                &mut returned,
+            )
+        };
+        (ok != 0 || io::Error::last_os_error().raw_os_error() == Some(ERROR_MORE_DATA))
+            && list.assigned > 0
     }
 
     /// Drops the job registered for `pgid`. Because jobs are kill-on-close, any process

@@ -166,6 +166,30 @@ fn a_recycled_pid_is_not_mistaken_for_the_daemon() {
 }
 
 #[test]
+fn the_record_holds_the_start_time_and_a_pid_started_at_another_time_is_not_the_daemon() {
+    let root = scratch("started");
+    let dir = DaemonDir::new(root.join("daemons")).expect("dir");
+    starter(&root.join("daemons"), &root.join("d.sock"));
+    let record = dir.find("chat-host").expect("find").expect("alive");
+    let all = rusty_gui::platform::proctable::list(None).expect("table");
+    let me = all.iter().find(|p| p.pid == record.pid).expect("in table");
+    assert!(record.started.is_some(), "start time recorded");
+    assert_eq!(record.started, me.start_time_ms);
+    // The same pid and token with another start time is a recycled pid.
+    let path = root.join("daemons/chat-host.json");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let started = record.started.expect("started");
+    let forged = text.replace(
+        &format!("\"started\":{started}"),
+        &format!("\"started\":{}", started + 60_000),
+    );
+    assert_ne!(forged, text, "the record names the start time");
+    std::fs::write(&path, forged).expect("write");
+    assert_eq!(dir.find("chat-host").expect("find"), None);
+    kill_process_group(record.pid).expect("stop");
+}
+
+#[test]
 fn only_the_chosen_descriptors_are_inherited() {
     let root = scratch("fds");
     let dir = DaemonDir::new(root.join("daemons")).expect("dir");

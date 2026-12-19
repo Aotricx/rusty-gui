@@ -93,6 +93,9 @@ impl Canvas<'_> {
         transform: Transform2D,
         opacity: f32,
     ) {
+        if self.track_opaque() {
+            return;
+        }
         if !opacity.is_finite() || opacity <= 0.0 || dest.is_empty() {
             return;
         }
@@ -229,6 +232,12 @@ impl Canvas<'_> {
         opacity: f32,
         draw: impl FnOnce(&mut Canvas<'_>),
     ) {
+        if self.track_opaque() {
+            return;
+        }
+        if self.track_opaque() {
+            return;
+        }
         let scale = self.pixmap.scale_factor;
         if let Some((layer, area)) = render_layer(bounds, scale, draw) {
             self.draw_pixmap_transformed(&layer, area, transform, opacity);

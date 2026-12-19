@@ -213,6 +213,13 @@ struct DynamicFace {
 static DYNAMIC: Mutex<Vec<DynamicFace>> = Mutex::new(Vec::new());
 static SELECTION: RwLock<[Option<Arc<LoadedFamily>>; 2]> = RwLock::new([None, None]);
 static CUSTOM: AtomicBool = AtomicBool::new(false);
+/// A value that changes whenever the text system's output for the same string could change:
+/// font registration or the active role and style. Used by frame damage tracking.
+pub(crate) fn tracking_key() -> u64 {
+    let (role, style) = CURRENT.get();
+    (GENERATION.load(Ordering::Relaxed) << 8) ^ ((role as u64) << 4) ^ (style as u64)
+}
+
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {

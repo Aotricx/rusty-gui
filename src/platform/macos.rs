@@ -5,6 +5,7 @@
 
 #![allow(non_snake_case)]
 
+use super::frame_stats::{self, Frame, FrameStats, Presenter};
 use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRenderer};
 use crate::input::{Composition, CursorIcon, PointerInfo, PointerKind, editing_shortcut};
 use crate::{
@@ -126,6 +127,8 @@ pub(super) struct LiveState {
     pub(super) window: WindowState,
     pub(super) widget: Option<Box<dyn Widget>>,
     pixmap: Pixmap,
+    /// Repaints only what changed between widget frames.
+    painter: crate::paint::FramePainter,
     metal: Option<MetalRenderer>,
     handle: Option<crate::platform::WindowHandle>,
 }
@@ -138,6 +141,18 @@ struct Host {
 
 thread_local! {
     static HOST: RefCell<Host> = RefCell::new(Host::default());
+    /// Frame instrumentation, present only when `RUSTY_GUI_FRAME_STATS` is set.
+    static STATS: RefCell<Option<FrameStats>> =
+        RefCell::new(frame_stats::enabled().then(FrameStats::new));
+}
+
+/// Runs `f` on the frame statistics when instrumentation is enabled.
+fn with_stats(f: impl FnOnce(&mut FrameStats)) {
+    STATS.with_borrow_mut(|s| {
+        if let Some(s) = s {
+            f(s);
+        }
+    });
 }
 
 fn register_view(view: Id, state: LiveState) {
@@ -393,7 +408,159 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
         *last = now;
         elapsed.as_secs_f32() * 1000.
     };
+    with_stats(FrameStats::tick);
     dispatch_live_event(view, &Event::Tick { dt_ms });
+}
+
+thread_local! {
+    /// Start of the scripted input run (`RUSTY_GUI_FRAME_DRIVE`), once begun.
+    static DRIVE: RefCell<Option<Instant>> = const { RefCell::new(None) };
+}
+
+/// Starts the scripted input run when `RUSTY_GUI_FRAME_DRIVE=1` (with `RUSTY_GUI_FRAME_STATS`).
+///
+/// A measurement aid: it feeds the window synthetic events at 60 Hz through the same
+/// dispatch path as native ones (4 s each of idle, hover, scroll, typing and live resize,
+/// printing a `drive:` marker per phase) and exits the process at the end. It posts nothing
+/// to the system, so it never touches other windows.
+fn start_drive(view: Id) {
+    let on = std::env::var("RUSTY_GUI_FRAME_DRIVE").is_ok_and(|v| v == "1");
+    if !on || !frame_stats::enabled() || DRIVE.with_borrow(Option::is_some) {
+        return;
+    }
+    DRIVE.with_borrow_mut(|d| *d = Some(Instant::now()));
+    unsafe {
+        let schedule: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, Bool) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let timer = schedule(
+            cls("NSTimer"),
+            sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
+            1. / 60.,
+            view,
+            sel("rustyDrive:"),
+            ptr::null_mut(),
+            YES,
+        );
+        let add: unsafe extern "C" fn(Id, Sel, Id, Id) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        add(
+            msg_id(cls("NSRunLoop"), sel("mainRunLoop")),
+            sel("addTimer:forMode:"),
+            timer,
+            NSRunLoopCommonModes,
+        );
+    }
+}
+
+unsafe extern "C" {
+    fn _exit(code: i32) -> !;
+}
+
+extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
+    let Some(start) = DRIVE.with_borrow(|d| *d) else {
+        return;
+    };
+    let t = start.elapsed().as_secs_f32();
+    let (phase, local) = ((t / 4.0) as u32, t % 4.0);
+    let step = (local * 60.0) as i32;
+    let mods = Modifiers::default();
+    let pos = |x: f32, y: f32| Point::new(x, y);
+    if step == 0 || DRIVE_PHASE.with(|p| p.replace(phase)) != phase {
+        eprintln!(
+            "drive: {}",
+            ["idle", "hover", "scroll", "typing", "resize"]
+                .get(phase as usize)
+                .copied()
+                .unwrap_or("done")
+        );
+    }
+    match phase {
+        1 => {
+            let a = step as f32 * 0.05;
+            dispatch_live_event(
+                view,
+                &Event::PointerMove(pos(
+                    640.0 + 330.0 * a.sin(),
+                    300.0 + 220.0 * (a * 1.7).cos(),
+                )),
+            );
+        }
+        2 => {
+            dispatch_live_event(
+                view,
+                &Event::Scroll {
+                    pos: pos(370.0, 290.0),
+                    delta_x: 0.0,
+                    delta_y: if (step / 10) % 2 == 0 { -10.0 } else { 10.0 },
+                    modifiers: mods,
+                },
+            );
+        }
+        3 => {
+            if step == 0 {
+                // `RUSTY_GUI_FRAME_DRIVE_CLICK=x,y` picks the field to type into (default: the
+                // search field).
+                let at = std::env::var("RUSTY_GUI_FRAME_DRIVE_CLICK")
+                    .ok()
+                    .and_then(|v| {
+                        let (x, y) = v.split_once(',')?;
+                        Some(pos(x.trim().parse().ok()?, y.trim().parse().ok()?))
+                    })
+                    .unwrap_or_else(|| pos(300.0, 64.0));
+                dispatch_live_event(
+                    view,
+                    &Event::PointerDown {
+                        pos: at,
+                        button: MouseButton::Left,
+                        modifiers: mods,
+                    },
+                );
+                dispatch_live_event(
+                    view,
+                    &Event::PointerUp {
+                        pos: at,
+                        button: MouseButton::Left,
+                        modifiers: mods,
+                    },
+                );
+            }
+            // Type 40 characters, then delete them, so the composer never fills up.
+            if step % 80 < 40 {
+                dispatch_live_event(view, &Event::TextInput("a".to_string()));
+            } else {
+                dispatch_live_event(
+                    view,
+                    &Event::KeyDown {
+                        key: Key::Backspace,
+                        modifiers: mods,
+                        keypad: false,
+                    },
+                );
+            }
+        }
+        4 => unsafe {
+            let window = msg_id(view, sel("window"));
+            if !window.is_null() {
+                let set: unsafe extern "C" fn(Id, Sel, NSSize) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let w = 980.0 + f64::from((step * 7) % 300);
+                set(
+                    window,
+                    sel("setContentSize:"),
+                    NSSize {
+                        width: w,
+                        height: 800.0,
+                    },
+                );
+            }
+        },
+        p if p >= 5 => unsafe { _exit(0) },
+        _ => {}
+    }
+}
+
+thread_local! {
+    static DRIVE_PHASE: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
 }
 
 fn set_cursor(icon: CursorIcon) {
@@ -414,6 +581,17 @@ fn set_cursor(icon: CursorIcon) {
 }
 
 pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
+    if matches!(
+        event,
+        Event::PointerMove(_)
+            | Event::PointerDown { .. }
+            | Event::PointerUp { .. }
+            | Event::Scroll { .. }
+            | Event::KeyDown { .. }
+            | Event::TextInput(_)
+    ) {
+        with_stats(|s| s.input(Instant::now()));
+    }
     let Some(live) = live(view) else { return false };
     let (resp, changed, focus_changed) = {
         let Ok(mut state) = live.try_borrow_mut() else {
@@ -481,6 +659,7 @@ extern "C" fn view_accepts_first_responder(_self: Id, _cmd: Sel) -> Bool {
 }
 
 extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
+    start_drive(this);
     let bounds = unsafe { msg_rect(this, sel("bounds")) };
     let window = unsafe { msg_id(this, sel("window")) };
     let scale = if !window.is_null() {
@@ -506,6 +685,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     if state.window.viewport.size() != size || state.window.scale_factor != scale {
         state.window.resize(size, scale);
         state.pixmap = Pixmap::new(logical_w, logical_h, scale);
+        state.painter.invalidate();
         drop(state);
         dispatch_live_event(this, &Event::Resize(size));
         let Ok(updated) = live.try_borrow_mut() else {
@@ -513,6 +693,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         };
         state = updated;
     }
+    let layout_start = Instant::now();
     {
         let LiveState {
             input,
@@ -540,15 +721,21 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         }
     }
     state.sync_timer(this);
+    let layout_ms = layout_start.elapsed().as_secs_f32() * 1000.0;
+    let paint_start = Instant::now();
     let LiveState {
         input,
         window,
         widget,
         pixmap,
+        painter,
         metal,
         handle,
         ..
     } = &mut *state;
+    let mut damage = crate::paint::FrameDamage::Full;
+    // The pixmap holds only the foreground; Metal composites it over the window backdrop.
+    let mut layered = false;
     if let Some(widget) = widget {
         let ctx = UiContext {
             theme: &window.theme,
@@ -557,25 +744,69 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             compact: window.compact,
             focus_visible: input.focus_visible,
         };
-        let mut canvas = pixmap.canvas();
-        canvas.clear(if matches!(window.kind, WindowKind::Panel(_)) {
+        let panel = matches!(window.kind, WindowKind::Panel(_));
+        let bg = if panel {
             crate::Color::TRANSPARENT
         } else {
             window.theme.palette.bg
-        });
-        widget.paint(&mut canvas, &ctx);
-        drop(canvas);
-        if let Some(handle) = handle {
-            handle.publish_frame(pixmap);
+        };
+        if panel || window.scene.is_some() {
+            painter.invalidate();
+            let mut canvas = pixmap.canvas();
+            canvas.clear(bg);
+            widget.paint(&mut canvas, &ctx);
+        } else {
+            // A window with a backdrop section (animated art under translucent panels) is split
+            // so a backdrop frame costs the GPU a picture, not the CPU a window repaint. Frame
+            // capture needs whole pixels, so it paints plain.
+            let capturing = handle.as_ref().is_some_and(|h| h.frame_capture());
+            if let (Some(renderer), false) = (metal.as_mut(), capturing) {
+                if let Some(frame) =
+                    painter.paint_layered(pixmap, renderer, |canvas| widget.paint(canvas, &ctx))
+                {
+                    damage = frame.damage;
+                    layered = true;
+                }
+            }
+            if !layered {
+                damage = painter.paint(pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+            }
+        }
+        if !layered && damage != crate::paint::FrameDamage::None {
+            if let Some(handle) = handle {
+                handle.publish_frame(pixmap);
+            }
         }
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
     let panel = matches!(window.kind, WindowKind::Panel(_));
+    let paint_ms = paint_start.elapsed().as_secs_f32() * 1000.0;
+    let present_start = Instant::now();
+    let record = |presenter: Presenter| {
+        let now = Instant::now();
+        with_stats(|s| {
+            let latency_ms = s.take_latency(now);
+            s.frame(Frame {
+                layout_ms,
+                paint_ms,
+                present_ms: now.duration_since(present_start).as_secs_f32() * 1000.0,
+                presenter,
+                latency_ms,
+            });
+            if let Some(line) = s.report(now) {
+                eprintln!("{line}");
+            }
+        });
+    };
     if let Some(renderer) = metal {
-        if renderer.present(window.scene.as_ref(), pixmap, bounds) {
+        let rects = damage.pixel_rects(pixmap.width, pixmap.height, pixmap.scale_factor);
+        if renderer.present(window.scene.as_ref(), pixmap, bounds, &rects, layered) {
+            record(Presenter::Metal);
             return;
         }
+        // Whole pixels next time, in case the fallback below shows this frame.
+        painter.invalidate();
     }
     if let Some(scene) = &window.scene {
         CpuRenderer::replay_to_canvas(scene, &mut pixmap.canvas());
@@ -630,6 +861,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         CGDataProviderRelease(provider);
         CGColorSpaceRelease(color_space);
     }
+    record(Presenter::Cpu);
 }
 
 unsafe extern "C" fn release_pixels(_: Id, data: *const c_void, len: usize) {
@@ -920,6 +1152,7 @@ pub(super) fn register_objc_classes() {
                 ("rightMouseDragged:", view_mouse_moved),
                 ("otherMouseDragged:", view_mouse_moved),
                 ("rustyTick:", tick),
+                ("rustyDrive:", drive),
                 ("windowDidBecomeKey:", window_became_key),
                 ("windowDidResignKey:", window_resigned),
                 ("windowDidChangeBackingProperties:", backing_changed),
@@ -1233,6 +1466,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
                 window: state,
                 widget,
                 pixmap,
+                painter: crate::paint::FramePainter::new(),
                 metal,
                 handle: config_handle.clone(),
             },
@@ -1478,6 +1712,7 @@ mod tests {
                     window: WindowState::new(WindowSettings::default()),
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
+                    painter: crate::paint::FramePainter::new(),
                     metal: None,
                     handle: None,
                 },

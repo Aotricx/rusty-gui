@@ -4,7 +4,8 @@
 #![cfg(unix)]
 
 use rusty_gui::platform::process::{
-    ExitWatch, WaitOutcome, WatchStrategy, kill_process_group, spawn_group_leader,
+    ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, assign_to_kill_on_close_job, group_alive,
+    kill_process_group, signal_process, spawn_group_leader, terminate_process,
 };
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::ExitStatusExt;
@@ -157,4 +158,106 @@ fn interrupting_before_waiting_returns_immediately() {
     assert_eq!(watch.wait().expect("wait"), WaitOutcome::Interrupted);
     kill_process_group(child.id()).expect("kill");
     child.wait().expect("reap");
+}
+
+#[test]
+fn a_single_process_can_be_signalled_without_its_group() {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "sleep 60 & echo $!; wait"])
+        .stdout(Stdio::piped());
+    let mut leader = spawn_group_leader(&mut cmd).expect("spawn");
+    let mut line = String::new();
+    BufReader::new(leader.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("grandchild pid");
+    let grandchild: u32 = line.trim().parse().expect("pid");
+
+    signal_process(leader.id(), GroupSignal::Term).expect("signal leader only");
+    assert_eq!(leader.wait().expect("reap").signal(), Some(15));
+    assert!(alive(grandchild), "the grandchild is not signalled");
+    kill_process_group(leader.id()).expect("clean up the group");
+}
+
+#[test]
+fn terminate_process_sends_sigterm() {
+    let mut child = sleeper("60");
+    terminate_process(child.id()).expect("terminate");
+    assert_eq!(child.wait().expect("reap").signal(), Some(15));
+}
+
+#[test]
+fn single_process_signals_refuse_dangerous_ids_and_report_missing_ones() {
+    for pid in [0u32, 1, u32::MAX, i32::MAX as u32 + 1] {
+        let err = signal_process(pid, GroupSignal::Term).expect_err("refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{pid}");
+    }
+    let mut child = sleeper("60");
+    let pid = child.id();
+    kill_process_group(pid).expect("kill");
+    child.wait().expect("reap");
+    let err = signal_process(pid, GroupSignal::Term).expect_err("gone");
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+fn group_alive_follows_the_whole_group_not_just_its_leader() {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "sleep 60 & echo $!; wait"])
+        .stdout(Stdio::piped());
+    let mut leader = spawn_group_leader(&mut cmd).expect("spawn");
+    let pgid = leader.id();
+    let mut line = String::new();
+    BufReader::new(leader.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("grandchild pid");
+    assert!(group_alive(pgid));
+
+    signal_process(pgid, GroupSignal::Kill).expect("kill leader only");
+    leader.wait().expect("reap leader");
+    assert!(group_alive(pgid), "the grandchild keeps the group alive");
+
+    kill_process_group(pgid).expect("kill group");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while group_alive(pgid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!group_alive(pgid), "an empty group is not alive");
+}
+
+#[test]
+fn group_alive_is_false_for_ids_that_are_never_ours() {
+    for pgid in [0u32, 1, u32::MAX, i32::MAX as u32 + 1] {
+        assert!(!group_alive(pgid), "{pgid}");
+    }
+}
+
+#[test]
+fn the_kill_on_close_job_is_a_no_op_on_unix() {
+    let mut child = sleeper("60");
+    assign_to_kill_on_close_job(child.id()).expect("no-op");
+    assign_to_kill_on_close_job(u32::MAX).expect("no-op even for an id that does not exist");
+    kill_process_group(child.id()).expect("kill");
+    child.wait().expect("reap");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_start_waits_out_an_executable_that_is_still_open_for_writing() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("rg-busy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("busy.sh");
+    let mut file = std::fs::File::create(&path).expect("create");
+    file.write_all(b"#!/bin/sh\nexit 7\n").expect("write");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    // While the file is open for writing, exec fails with ETXTBSY; it closes shortly after.
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(file);
+    });
+    let mut child = spawn_group_leader(&mut Command::new(&path)).expect("started after the close");
+    assert_eq!(child.wait().expect("wait").code(), Some(7));
+    closer.join().expect("closer");
+    let _ = std::fs::remove_dir_all(&dir);
 }
