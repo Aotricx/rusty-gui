@@ -245,11 +245,24 @@ fn branch(
 
 struct App {
     modal: bool,
+    // Cached regions: a roving group, a plain leaf, and a leaf inside the trap. Reused
+    // subtrees must register exactly like walked ones (tab index, group, trap scope).
+    toolbar: rusty_gui::widgets::Lazy<u8, &'static str>,
+    plain: rusty_gui::widgets::Lazy<u8, &'static str>,
+    ok: rusty_gui::widgets::Lazy<u8, &'static str>,
 }
 impl ReactiveApp for App {
     type Message = &'static str;
     fn new() -> (Self, Task<&'static str>) {
-        (Self { modal: false }, Task::none())
+        (
+            Self {
+                modal: false,
+                toolbar: Default::default(),
+                plain: Default::default(),
+                ok: Default::default(),
+            },
+            Task::none(),
+        )
     }
     fn update(&mut self, m: &'static str) -> Task<&'static str> {
         self.modal = m == "open";
@@ -269,10 +282,12 @@ impl Application for App {
         };
         let mut kids = vec![
             leaf(stop("a")),
-            branch(
-                toolbar,
-                vec![leaf(stop("t1")), leaf(stop("t2")), leaf(stop("t3"))],
-            ),
+            self.toolbar.view(0, || {
+                branch(
+                    toolbar,
+                    vec![leaf(stop("t1")), leaf(stop("t2")), leaf(stop("t3"))],
+                )
+            }),
             leaf(Spec {
                 tab: 1,
                 ..stop("first")
@@ -281,7 +296,7 @@ impl Application for App {
                 tab: -1,
                 ..stop("skipped")
             }),
-            leaf(stop("z")),
+            self.plain.view(0, || leaf(stop("z"))),
         ];
         if self.modal {
             kids.push(branch(
@@ -290,7 +305,7 @@ impl Application for App {
                     trap: true,
                     ..stop("modal")
                 },
-                vec![leaf(stop("ok")), leaf(stop("cancel"))],
+                vec![self.ok.view(0, || leaf(stop("ok"))), leaf(stop("cancel"))],
             ));
         }
         branch(container, kids)
@@ -391,5 +406,56 @@ fn host_traps_focus_in_a_modal_and_restores_on_close() {
         focused_label(&h).as_deref(),
         Some("a"),
         "focus returns to the opener"
+    );
+}
+
+/// Re-runs `view` (keeping `modal` as given) so every frame reconciles, lays out and registers.
+fn rebuild(h: &mut ApplicationHost<App>, modal: bool) {
+    h.sender().send(if modal { "open" } else { "noop" });
+    h.step();
+    h.scene(300, 400, 1., false).expect("scene");
+}
+
+#[test]
+fn reused_lazy_subtrees_keep_groups_tab_indices_and_traps() {
+    let mut h = host();
+    for _ in 0..3 {
+        rebuild(&mut h, false);
+    }
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        press(&mut h, Key::Tab, false);
+        rebuild(&mut h, false);
+        seen.push(focused_label(&h).expect("focus"));
+    }
+    assert_eq!(seen, ["first", "a", "t1", "z", "first"]);
+    let stats = h.reuse_stats();
+    assert!(
+        stats.layouts_reused > 0 && stats.registrations_spliced > 0,
+        "cached layouts are reused and plain subtrees spliced: {stats:?}"
+    );
+    press(&mut h, Key::Tab, true);
+    press(&mut h, Key::Tab, true);
+    rebuild(&mut h, false);
+    press(&mut h, Key::ArrowRight, false);
+    assert_eq!(
+        focused_label(&h).as_deref(),
+        Some("t2"),
+        "group survives reuse"
+    );
+
+    for _ in 0..3 {
+        rebuild(&mut h, true);
+    }
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        press(&mut h, Key::Tab, false);
+        rebuild(&mut h, true);
+        seen.push(focused_label(&h).expect("focus"));
+    }
+    assert_eq!(
+        seen,
+        ["cancel", "ok", "cancel"],
+        "a cached leaf inside a trap stays trapped"
     );
 }

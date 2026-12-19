@@ -228,6 +228,11 @@ Rules of thumb:
 - Stateful widgets inside a `Lazy` must keep the existing declarative contract: report visual change with `tree.mark_dirty(..)` (or by returning `EventStatus::Captured`) and animation with `tree.request_tick(..)`. Anything that does not is considered clean and will be reused.
 - `ApplicationHost::refresh()` forces one frame that ignores all caches; `ApplicationHost::set_frame_reuse(false)` disables reuse; `reuse_stats()` / `last_frame_reuse_stats()` report reused vs recomputed subtrees (`tree::ReuseStats`).
 
+- **Moved subtrees are reused too.** Declarative layout is origin-relative, so a `Lazy` whose siblings above it grew or shrank keeps its cached layout; when only its origin changed the recorded fragment is re-inserted *translated* (`SceneBuilder::insert_fragment_translated`; counter `ReuseStats::paints_moved`). Cached layouts are also keyed on paint invalidation, because `LayoutNode::contrast` is paint-derived data the probes read: hovering a control inside a `Lazy` re-lays out that subtree (a repaint happens anyway), an untouched subtree does neither.
+- **Focus registrations and key scopes are spliced.** A reused `Lazy` hands the host its recorded focusable ids (`ReuseStats::registrations_spliced`) and replays its recorded key-scope discovery for read-only operations (`WidgetOperation::replayable`, `ReuseStats::operations_reused`). Hit testing walks the assembled layout path and needs no cache.
+- **Catch silent appearance changes with verification mode.** `host.set_reuse_verification(true)` makes every `Lazy` recompute layout, paint, key scopes and focus registrations *and* compare them with what reuse would have served; differences are returned by `host.take_reuse_mismatches()` as `tree::reuse::ReuseMismatch { id, label, kind, detail }`. A mismatch means a widget changed appearance without `mark_dirty`, a tick request or a captured event. Run it in tests (see `tests/reuse_verify.rs`, which drives every gallery section); it costs a full frame, so keep it off in production.
+- Paint into a recording canvas with fills, not `Canvas::clear`: a group containing a surface clear cannot be captured as a reusable fragment.
+
 ```rust
 let expanded = Component::new(false);          // lives beside the model
 // in Application::view:
@@ -253,6 +258,17 @@ let body = expanded.view(body, |open, local| match local {
 | Return `Result` / handle `Option` safely | Calling `.unwrap()` or `.expect()` in `src/` |
 
 ---
+
+## 5a. Developer Tools: Debug Overlay & Inspector (`rusty_gui::devtools`)
+
+Both tools are opt-in, painted **directly into the scene after the frame** (layer `devtools::LAYER`, above every app layer) and never take part in layout, reuse or invalidation. They are styled only from theme tokens and are themselves accessible: each panel is a real `LayoutNode` tree (readable text lines, `Status` live region for the inspector) that appears in `host.accessibility_tree()` and passes `probe::audit_tree`.
+
+| Tool | API | Keyboard |
+|---|---|---|
+| Debug overlay: frame time p50/p95/p99 over a rolling 120-frame window, primitives, draw calls, reuse counters (painted/reused/moved subtrees, layouts, skipped reconciles) | `host.set_debug_overlay(bool)`, `toggle_debug_overlay()`, `frame_times()`, `devtools_layout()` | `devtools::TOGGLE_DEBUG_OVERLAY` (`ctrl-shift-d`) |
+| Inspector: hover/click picks the element under the pointer; shows id, role, accessible name/role/states, bounds, padding, layout constraints, reuse status and live `probe::audit_tree` findings of that subtree with each offending rect outlined and numbered | `host.set_inspector(bool)`, `toggle_inspector()`, `inspect(id)`, `inspector()`, `inspector_report() -> InspectorReport` | `devtools::TOGGLE_INSPECTOR` (`ctrl-shift-i`); while active: `↑` parent, `↓` first child, `←`/`→` sibling, `Esc` clears the selection then leaves |
+
+Install the two default bindings with `host.install_devtools_bindings()` (it extends any bindings you already set via `set_keybindings`; `devtools::default_bindings()` returns them for custom keymaps). While the inspector is active, pointer events and the walking keys are consumed by it, so clicking never triggers the app. Findings name nodes by label, so the outlines mark every node in the subtree carrying that label. See `examples/inspector.rs` (`--snapshot out.png [--light] [--overlay]`, or run the live window) and `tests/devtools.rs`.
 
 ## 6. The 4-Step AI Self-Verification Loop
 

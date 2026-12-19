@@ -9,10 +9,11 @@ use crate::{
     core::Invalidation,
     error::{LayoutError, ReconcileError},
     event::Event,
-    geometry::{Constraints, Size},
+    geometry::{Constraints, Point, Size},
     input::ActionId,
     layout::LayoutNode,
     paint::Canvas,
+    scene::SceneFragment,
     tree::{
         DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree,
         WidgetOperation,
@@ -102,6 +103,32 @@ impl<M: 'static> LazyWidget<M> {
     fn revision(&self) -> u64 {
         self.entry.revision
     }
+    fn store_layout(
+        &self,
+        tree: &mut Tree,
+        constraints: Constraints,
+        ctx: &UiContext<'_>,
+        node: &LayoutNode,
+    ) {
+        if tree.needs_tick() {
+            return;
+        }
+        let epochs = tree.subtree_epochs();
+        let mut interactive = Vec::new();
+        let plain = reuse::interactive_ids(node, &mut interactive);
+        let mut slot = tree.reuse.borrow_mut();
+        let slot = slot.get_or_insert_with(ReuseSlot::default);
+        slot.revision = self.revision();
+        slot.layout = Some(LayoutEntry {
+            constraints,
+            theme: ctx.theme.clone(),
+            scale: ctx.scale_factor,
+            compact: ctx.compact,
+            epochs,
+            node: node.clone(),
+            interactive: plain.then(|| interactive.into()),
+        });
+    }
 }
 
 fn collect_layout_ids(node: &LayoutNode, out: &mut Vec<WidgetId>) {
@@ -139,6 +166,7 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
         let mode = reuse::mode();
         mode.enabled
             && !mode.bypass
+            && !mode.verify
             && tree
                 .reuse
                 .borrow()
@@ -170,8 +198,9 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
         if !mode.enabled {
             return self.inner().layout(tree, constraints, ctx);
         }
+        let mut cached = None;
         if !mode.bypass && !tree.needs_tick() {
-            let epoch = tree.subtree_epochs().1;
+            let epochs = tree.subtree_epochs();
             if let Some(slot) = tree
                 .reuse
                 .borrow()
@@ -179,33 +208,53 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
                 .filter(|s| s.revision == self.revision())
             {
                 if let Some(hit) = slot.layout.as_ref().filter(|e| {
-                    e.epoch == epoch
+                    e.epochs == epochs
                         && e.constraints == constraints
                         && e.scale == ctx.scale_factor
                         && e.compact == ctx.compact
                         && e.theme == *ctx.theme
                 }) {
-                    reuse::count(|s| s.layouts_reused += 1);
-                    return Ok(hit.node.clone());
+                    cached = Some((hit.node.clone(), hit.interactive.clone()));
                 }
             }
         }
+        if let Some((node, interactive)) = cached.take() {
+            if !mode.verify {
+                reuse::count(|s| s.layouts_reused += 1);
+                if mode.trace {
+                    reuse::trace_layout(node.id, true);
+                }
+                if let Some(ids) = interactive {
+                    reuse::splice_note(node.id, ids);
+                }
+                return Ok(node);
+            }
+            // Verification: lay out again and compare with what would have been reused.
+            let fresh = self.inner().layout(tree, constraints, ctx)?;
+            reuse::count(|s| s.verified += 1);
+            if let Some(detail) = reuse::layout_difference(&node, &fresh) {
+                reuse::report_mismatch(reuse::ReuseMismatch {
+                    id: fresh.id,
+                    label: fresh.label.clone(),
+                    kind: reuse::MismatchKind::Layout,
+                    detail,
+                });
+            }
+            if let Some(ids) = interactive {
+                reuse::splice_note(fresh.id, ids);
+            }
+            self.store_layout(tree, constraints, ctx, &fresh);
+            if mode.trace {
+                reuse::trace_layout(fresh.id, true);
+            }
+            return Ok(fresh);
+        }
         let node = self.inner().layout(tree, constraints, ctx)?;
         reuse::count(|s| s.layouts_computed += 1);
-        if !tree.needs_tick() {
-            let epoch = tree.subtree_epochs().1;
-            let mut slot = tree.reuse.borrow_mut();
-            let slot = slot.get_or_insert_with(ReuseSlot::default);
-            slot.revision = self.revision();
-            slot.layout = Some(LayoutEntry {
-                constraints,
-                theme: ctx.theme.clone(),
-                scale: ctx.scale_factor,
-                compact: ctx.compact,
-                epoch,
-                node: node.clone(),
-            });
+        if mode.trace {
+            reuse::trace_layout(node.id, false);
         }
+        self.store_layout(tree, constraints, ctx, &node);
         Ok(node)
     }
     fn event(
@@ -231,9 +280,11 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
         }
         let epoch = tree.subtree_epochs().0;
         let idle = !tree.needs_tick();
+        // `Some((delta, fragment))` when a valid recording exists for this frame.
+        let mut hit: Option<(Point, SceneFragment)> = None;
         if !mode.bypass && idle {
             let slot = tree.reuse.borrow();
-            if let Some(hit) = slot
+            if let Some(entry) = slot
                 .as_ref()
                 .filter(|s| s.revision == self.revision())
                 .and_then(|s| s.paint.as_ref())
@@ -243,25 +294,61 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
                         && e.compact == ctx.compact
                         && e.focus == focus_inside(ctx, &e.ids)
                         && e.theme == *ctx.theme
-                        && e.layout == *layout
                 })
             {
-                if canvas.insert_fragment(&hit.fragment) {
-                    let commands = hit.fragment.len() as u64;
-                    reuse::count(|s| {
-                        s.paints_reused += 1;
-                        s.commands_reused += commands;
-                    });
-                    return;
+                let delta = if entry.layout == *layout {
+                    Some(Point::ZERO)
+                } else {
+                    reuse::moved_by(&entry.layout, layout)
+                };
+                if let Some(delta) = delta.filter(|_| canvas.fragment_fits(&entry.fragment)) {
+                    hit = Some((delta, entry.fragment.clone()));
                 }
+            }
+        }
+        if let Some((delta, fragment)) = hit.take_if(|_| !mode.verify) {
+            let moved = delta != Point::ZERO;
+            if canvas.insert_fragment_translated(&fragment, delta) {
+                let commands = fragment.len() as u64;
+                reuse::count(|s| {
+                    s.paints_reused += 1;
+                    s.commands_reused += commands;
+                    s.paints_moved += u64::from(moved);
+                });
+                if mode.trace {
+                    reuse::trace_paint(layout.id, true, moved);
+                }
+                return;
             }
         }
         let mark = canvas.begin_group();
         self.inner().draw(tree, layout, canvas, ctx);
-        reuse::count(|s| s.paints_recorded += 1);
         let Some(fragment) = mark.and_then(|m| canvas.end_group(m)) else {
+            reuse::count(|s| s.paints_recorded += 1);
             return;
         };
+        if let Some((delta, cached)) = hit {
+            // Verification: the cached recording (moved into place) must equal this one.
+            reuse::count(|s| s.verified += 1);
+            if let Some(expected) = cached.moved(delta) {
+                if let Some(detail) = expected.difference(&fragment) {
+                    reuse::report_mismatch(reuse::ReuseMismatch {
+                        id: layout.id,
+                        label: layout.label.clone(),
+                        kind: reuse::MismatchKind::Paint,
+                        detail,
+                    });
+                }
+            }
+            if mode.trace {
+                reuse::trace_paint(layout.id, true, delta != Point::ZERO);
+            }
+        } else {
+            reuse::count(|s| s.paints_recorded += 1);
+            if mode.trace {
+                reuse::trace_paint(layout.id, false, false);
+            }
+        }
         if !idle {
             return;
         }
@@ -284,6 +371,68 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
         slot.paint = Some(entry);
     }
     fn operate(&self, tree: &mut Tree, layout: &LayoutNode, operation: &mut dyn WidgetOperation) {
+        let mode = reuse::mode();
+        let replayable = mode.enabled && operation.is_read_only() && operation.replayable();
+        if replayable && !mode.bypass && !tree.needs_tick() {
+            let epochs = tree.subtree_epochs();
+            let cached = tree
+                .reuse
+                .borrow()
+                .as_ref()
+                .filter(|s| s.revision == self.revision())
+                .and_then(|s| s.operation.as_ref())
+                .filter(|e| {
+                    e.revision == self.revision() && e.epochs == epochs && e.root == layout.bounds
+                })
+                .map(|e| e.events.clone());
+            if let Some(events) = cached {
+                if !mode.verify {
+                    reuse::count(|s| s.operations_reused += 1);
+                    reuse::replay(&events, operation);
+                    return;
+                }
+                let mut recorder = reuse::OpRecorder {
+                    inner: operation,
+                    events: Vec::new(),
+                    poisoned: false,
+                };
+                self.inner().operate(tree, layout, &mut recorder);
+                reuse::count(|s| s.verified += 1);
+                if recorder.events != events {
+                    reuse::report_mismatch(reuse::ReuseMismatch {
+                        id: layout.id,
+                        label: layout.label.clone(),
+                        kind: reuse::MismatchKind::Operation,
+                        detail: format!(
+                            "{} cached vs {} fresh callbacks",
+                            events.len(),
+                            recorder.events.len()
+                        ),
+                    });
+                }
+                return;
+            }
+            let epochs = tree.subtree_epochs();
+            let mut recorder = reuse::OpRecorder {
+                inner: operation,
+                events: Vec::new(),
+                poisoned: false,
+            };
+            self.inner().operate(tree, layout, &mut recorder);
+            if !recorder.poisoned {
+                let events = recorder.events;
+                let mut slot = tree.reuse.borrow_mut();
+                let slot = slot.get_or_insert_with(ReuseSlot::default);
+                slot.revision = self.revision();
+                slot.operation = Some(reuse::OperationEntry {
+                    revision: self.revision(),
+                    epochs,
+                    root: layout.bounds,
+                    events,
+                });
+            }
+            return;
+        }
         self.inner().operate(tree, layout, operation);
         // Operations hand out mutable widget state; assume it changed unless read-only.
         if !operation.is_read_only() {

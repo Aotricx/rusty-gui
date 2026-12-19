@@ -54,11 +54,12 @@ impl Rng {
 
 // ───────────────────────── generated declarative app ─────────────────────────
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Msg {
     Click(usize),
     Bump(usize),
     Dark(bool),
+    Grow(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +78,7 @@ enum Spec {
         idx: usize,
     },
     Stack {
+        id: usize,
         row: bool,
         kids: Vec<Spec>,
     },
@@ -87,7 +89,13 @@ enum Spec {
     },
 }
 
-fn generate(rng: &mut Rng, depth: u32, leaves: &mut usize, lazies: &mut usize) -> Spec {
+fn generate(
+    rng: &mut Rng,
+    depth: u32,
+    leaves: &mut usize,
+    lazies: &mut usize,
+    stacks: &mut usize,
+) -> Spec {
     let roll = rng.below(100);
     if depth >= 3 || roll < 35 {
         let kind = [
@@ -108,7 +116,7 @@ fn generate(rng: &mut Rng, depth: u32, leaves: &mut usize, lazies: &mut usize) -
         let id = *lazies;
         *lazies += 1;
         let first = *leaves;
-        let body = generate(rng, depth + 1, leaves, lazies);
+        let body = generate(rng, depth + 1, leaves, lazies, stacks);
         return Spec::Lazy {
             id,
             reads: (first..*leaves).collect(),
@@ -117,10 +125,13 @@ fn generate(rng: &mut Rng, depth: u32, leaves: &mut usize, lazies: &mut usize) -
     }
     let n = 2 + rng.below(3);
     let row = depth > 0 && rng.chance(30);
+    let id = *stacks;
+    *stacks += 1;
     Spec::Stack {
+        id,
         row,
         kids: (0..n)
-            .map(|_| generate(rng, depth + 1, leaves, lazies))
+            .map(|_| generate(rng, depth + 1, leaves, lazies, stacks))
             .collect(),
     }
 }
@@ -132,6 +143,7 @@ thread_local! {
 struct App {
     spec: Spec,
     vals: Vec<u32>,
+    gaps: Vec<u32>,
     lazies: Vec<Lazy<Vec<u32>, Msg>>,
     dark: bool,
 }
@@ -144,10 +156,19 @@ impl App {
                 idx: *idx,
                 text: format!("Count {}", self.vals[*idx]),
             }),
-            Spec::Stack { row, kids } => Element::new(Stack {
-                row: *row,
-                children: kids.iter().map(|k| self.build(k)).collect(),
-            }),
+            Spec::Stack { id, row, kids } => {
+                // A spacer above every child: growing it moves everything below (and the
+                // `Lazy` subtrees among it) without touching their descriptions.
+                let mut children = Vec::new();
+                for kid in kids {
+                    children.push(Element::new(Gap(self.gaps[*id] as f32 * 6.)));
+                    children.push(self.build(kid));
+                }
+                Element::new(Stack {
+                    row: *row,
+                    children,
+                })
+            }
             Spec::Lazy { id, reads, body } => {
                 let key = reads.iter().map(|i| self.vals[*i]).collect();
                 self.lazies[*id].view(key, || self.build(body))
@@ -160,14 +181,19 @@ impl ReactiveApp for App {
     type Message = Msg;
     fn new() -> (Self, Task<Msg>) {
         let mut rng = Rng::new(SEED.with(Cell::get));
-        let (mut leaves, mut lazies) = (0, 0);
+        let (mut leaves, mut lazies, mut stacks) = (0, 0, 1);
         let n = 3 + rng.below(3);
         let kids = (0..n)
-            .map(|_| generate(&mut rng, 1, &mut leaves, &mut lazies))
+            .map(|_| generate(&mut rng, 1, &mut leaves, &mut lazies, &mut stacks))
             .collect();
         let app = Self {
-            spec: Spec::Stack { row: false, kids },
+            spec: Spec::Stack {
+                id: 0,
+                row: false,
+                kids,
+            },
             vals: vec![0; leaves],
+            gaps: vec![0; stacks],
             lazies: (0..lazies).map(|_| Lazy::default()).collect(),
             dark: true,
         };
@@ -177,6 +203,10 @@ impl ReactiveApp for App {
         match msg {
             Msg::Click(i) | Msg::Bump(i) => self.vals[i] += 1,
             Msg::Dark(dark) => self.dark = dark,
+            Msg::Grow(i) => {
+                let gap = &mut self.gaps[i];
+                *gap = (*gap + 1) % 4;
+            }
         }
         Task::none()
     }
@@ -204,6 +234,41 @@ fn translate(node: &mut LayoutNode, dx: f32, dy: f32) {
     for child in &mut node.children {
         translate(child, dx, dy);
     }
+}
+
+/// Fixed-height, non-interactive spacer.
+struct Gap(f32);
+impl DeclarativeWidget<Msg> for Gap {
+    fn tag(&self) -> TypeId {
+        TypeId::of::<u8>()
+    }
+    fn size(&self) -> Size {
+        Size::new(8., self.0)
+    }
+    fn layout(
+        &self,
+        t: &mut Tree,
+        _: Constraints,
+        _: &UiContext,
+    ) -> Result<LayoutNode, LayoutError> {
+        Ok(LayoutNode::new(
+            t.id(),
+            "Gap",
+            WidgetRole::Container,
+            Rect::new(0., 0., 8., self.0),
+        ))
+    }
+    fn event(
+        &self,
+        _: &mut Tree,
+        _: &LayoutNode,
+        _: &Event,
+        _: &UiContext,
+        _: &mut dyn MessageSink<Msg>,
+    ) -> EventStatus {
+        EventStatus::Ignored
+    }
+    fn draw(&self, _: &Tree, _: &LayoutNode, _: &mut Canvas, _: &UiContext) {}
 }
 
 struct StackTag;
@@ -276,6 +341,11 @@ impl DeclarativeWidget<Msg> for Stack<'_> {
     fn draw(&self, t: &Tree, l: &LayoutNode, c: &mut Canvas, ctx: &UiContext) {
         for ((child, tree), node) in self.children.iter().zip(t.children()).zip(&l.children) {
             child.draw(tree, node, c, ctx);
+        }
+    }
+    fn operate(&self, t: &mut Tree, l: &LayoutNode, op: &mut dyn rusty_gui::tree::WidgetOperation) {
+        for ((child, tree), node) in self.children.iter().zip(t.children_mut()).zip(&l.children) {
+            child.operate(tree, node, op);
         }
     }
 }
@@ -444,8 +514,17 @@ fn shape(node: &LayoutNode, out: &mut String) {
     use std::fmt::Write;
     let _ = write!(
         out,
-        "({} {:?} {:?} {:?} {:?} i{}",
-        node.label, node.role, node.bounds, node.content_bounds, node.padding, node.interactive
+        "({} {:?} {:?} {:?} {:?} i{} {:?} {:?} {:?} {:?}",
+        node.label,
+        node.role,
+        node.bounds,
+        node.content_bounds,
+        node.padding,
+        node.interactive,
+        node.contrast,
+        node.semantics,
+        node.overlap_policy,
+        node.clip_policy
     );
     for child in &node.children {
         shape(child, out);
@@ -486,14 +565,42 @@ fn pixels(h: &mut ApplicationHost<App>, v: View) -> Vec<u8> {
     surface.pixmap.data
 }
 
-fn both(cand: &mut ApplicationHost<App>, refr: &mut ApplicationHost<App>, event: &Event) {
+/// Reference hosts with reuse off: `full` is force-refreshed before every comparison (the
+/// ground truth for pixels), `plain` is never refreshed and so follows exactly the host's
+/// own invalidation policy (the baseline for layout data such as contrast samples).
+struct Pair {
+    full: ApplicationHost<App>,
+    plain: ApplicationHost<App>,
+}
+impl Pair {
+    fn dispatch(&mut self, event: &Event) {
+        self.full.dispatch(event);
+        self.plain.dispatch(event);
+    }
+    fn send(&mut self, msg: Msg) {
+        self.full.sender().send(msg.clone());
+        self.plain.sender().send(msg);
+        self.full.step();
+        self.plain.step();
+    }
+    fn advance_time(&mut self, d: Duration) {
+        self.full.advance_time(d);
+        self.plain.advance_time(d);
+    }
+}
+
+fn both(cand: &mut ApplicationHost<App>, refr: &mut Pair, event: &Event) {
     cand.dispatch(event);
     refr.dispatch(event);
 }
 
-fn run_seed(seed: u64, steps: usize) -> rusty_gui::tree::ReuseStats {
+fn run_seed(seed: u64, steps: usize, verify: bool) -> rusty_gui::tree::ReuseStats {
     let mut cand = host(seed, true);
-    let mut refr = host(seed, false);
+    cand.set_reuse_verification(verify);
+    let mut refr = Pair {
+        full: host(seed, false),
+        plain: host(seed, false),
+    };
     let mut rng = Rng::new(seed ^ 0xABCD_EF01);
     let mut v = View {
         w: 320,
@@ -508,7 +615,7 @@ fn run_seed(seed: u64, steps: usize) -> rusty_gui::tree::ReuseStats {
     };
     let mut log: Vec<String> = Vec::new();
     for step in 0..steps {
-        let action = rng.below(24);
+        let action = rng.below(27);
         let desc;
         match action {
             0..=3 => {
@@ -631,9 +738,8 @@ fn run_seed(seed: u64, steps: usize) -> rusty_gui::tree::ReuseStats {
                 let dark = rng.chance(50);
                 desc = format!("theme dark={dark}");
                 cand.sender().send(Msg::Dark(dark));
-                refr.sender().send(Msg::Dark(dark));
+                refr.send(Msg::Dark(dark));
                 cand.step();
-                refr.step();
             }
             17..=19 => {
                 let ms = rng.range(8, 400) as u64;
@@ -648,33 +754,54 @@ fn run_seed(seed: u64, steps: usize) -> rusty_gui::tree::ReuseStats {
                 let i = rng.below(n);
                 desc = format!("bump {i}");
                 cand.sender().send(Msg::Bump(i));
-                refr.sender().send(Msg::Bump(i));
+                refr.send(Msg::Bump(i));
                 cand.step();
-                refr.step();
             }
             22 => {
                 v.compact = !v.compact;
                 desc = format!("compact {}", v.compact);
             }
-            _ => {
+            23 => {
                 v.scale = if v.scale == 1. { 2. } else { 1. };
                 desc = format!("scale {}", v.scale);
+            }
+            _ => {
+                let i = rng.below(cand.app().gaps.len());
+                desc = format!("grow {i}");
+                cand.sender().send(Msg::Grow(i));
+                refr.send(Msg::Grow(i));
+                cand.step();
             }
         }
         log.push(format!("{step}: {desc}"));
         if rng.chance(75) {
             let a = pixels(&mut cand, v);
-            refr.refresh();
-            let b = pixels(&mut refr, v);
+            // The reference first renders under the same host policy (paint-only changes keep
+            // the previous layout, contrast samples included), exactly like the candidate.
+            let _ = pixels(&mut refr.plain, v);
+            let viewport = Rect::new(0., 0., v.w as f32, v.h as f32);
+            let audit = |h: &ApplicationHost<App>| {
+                format!(
+                    "{:?}",
+                    rusty_gui::probe::audit_tree(
+                        h.layout_node().expect("layout"),
+                        viewport,
+                        v.compact
+                    )
+                )
+            };
+            let (audit_cand, audit_refr) = (audit(&cand), audit(&refr.plain));
+            let (mut sa, mut sb) = (String::new(), String::new());
+            shape(cand.layout_node().expect("layout"), &mut sa);
+            shape(refr.plain.layout_node().expect("layout"), &mut sb);
+            refr.full.refresh();
+            let b = pixels(&mut refr.full, v);
             let context = || {
                 format!(
                     "seed {seed} step {step} ({desc}); last events: {:?}",
                     &log[log.len().saturating_sub(6)..]
                 )
             };
-            let (mut sa, mut sb) = (String::new(), String::new());
-            shape(cand.layout_node().expect("layout"), &mut sa);
-            shape(refr.layout_node().expect("layout"), &mut sb);
             if sa != sb {
                 let at = sa
                     .bytes()
@@ -689,9 +816,23 @@ fn run_seed(seed: u64, steps: usize) -> rusty_gui::tree::ReuseStats {
                     &sb[from..(at + 120).min(sb.len())]
                 );
             }
+            assert_eq!(
+                audit_cand,
+                audit_refr,
+                "probe findings differ: {}",
+                context()
+            );
+            if verify {
+                let found = cand.take_reuse_mismatches();
+                assert!(found.is_empty(), "verification: {found:#?}\n{}", context());
+            }
             let (mut fa, mut fb) = (Vec::new(), Vec::new());
             focus_order(cand.layout_node().expect("layout"), cand.focused(), &mut fa);
-            focus_order(refr.layout_node().expect("layout"), refr.focused(), &mut fb);
+            focus_order(
+                refr.full.layout_node().expect("layout"),
+                refr.full.focused(),
+                &mut fb,
+            );
             assert!(
                 fa == fb,
                 "focus order differs: {}\n{fa:?}\n{fb:?}",
@@ -701,7 +842,7 @@ fn run_seed(seed: u64, steps: usize) -> rusty_gui::tree::ReuseStats {
             assert!(a == b, "pixels differ at byte {first:?}: {}", context());
             assert_eq!(
                 cand.redraw_request() == rusty_gui::core::RedrawRequest::None,
-                refr.redraw_request() == rusty_gui::core::RedrawRequest::None,
+                refr.full.redraw_request() == rusty_gui::core::RedrawRequest::None,
                 "{}",
                 context()
             );
@@ -728,7 +869,7 @@ fn randomized_reuse_matches_full_refresh() {
     };
     let mut total = rusty_gui::tree::ReuseStats::default();
     for seed in seeds {
-        total = total.plus(run_seed(seed, steps));
+        total = total.plus(run_seed(seed, steps, false));
     }
     eprintln!("randomized reuse totals: {total:?}");
     assert!(
@@ -743,6 +884,33 @@ fn randomized_reuse_matches_full_refresh() {
         total.reconciles_skipped > 0,
         "the generator never skipped a reconcile: {total:?}"
     );
+    assert!(
+        total.paints_moved > 0,
+        "the generator never moved a reused fragment: {total:?}"
+    );
+    assert!(
+        total.registrations_spliced > 0,
+        "the generator never spliced focus registrations: {total:?}"
+    );
+}
+
+/// Same sweep with reuse verification on: every reused product is recomputed and compared.
+#[test]
+fn randomized_verification_reports_no_mismatch() {
+    let steps: usize = std::env::var("STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(40);
+    let n: u64 = std::env::var("ITERATIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10);
+    let mut total = rusty_gui::tree::ReuseStats::default();
+    for i in 1..=n {
+        total = total.plus(run_seed(i * 104_729, steps, true));
+    }
+    eprintln!("verification totals: {total:?}");
+    assert!(total.verified > 0, "nothing was verified: {total:?}");
 }
 
 // ───────────────────────────── targeted behaviour ─────────────────────────────
@@ -839,6 +1007,7 @@ impl DeclarativeWidget<Msg> for Probe {
 /// `[Text leaf reading vals[0], <probe>]` where the probe sits in a `Lazy` (and optionally in
 /// a `Component` whose closure swallows the probe's press).
 struct ProbeApp {
+    gap: u32,
     vals: [u32; 2],
     dark: bool,
     quiet: bool,
@@ -851,6 +1020,7 @@ impl ReactiveApp for ProbeApp {
         let quiet = SEED.with(Cell::get) == 2;
         (
             Self {
+                gap: 0,
                 vals: [0; 2],
                 dark: true,
                 quiet,
@@ -864,6 +1034,7 @@ impl ReactiveApp for ProbeApp {
         match msg {
             Msg::Click(i) | Msg::Bump(i) => self.vals[i] += 1,
             Msg::Dark(dark) => self.dark = dark,
+            Msg::Grow(_) => self.gap += 1,
         }
         Task::none()
     }
@@ -892,6 +1063,7 @@ impl Application for ProbeApp {
         Element::new(Stack {
             row: false,
             children: vec![
+                Element::new(Gap(self.gap as f32 * 10.)),
                 Element::new(Leaf {
                     kind: Kind::Text,
                     idx: 0,
@@ -1204,4 +1376,196 @@ fn scene_fragments_remap_clips_and_refuse_moved_contexts() {
     let mark = canvas.begin_group().expect("recording canvas");
     canvas.clear(Color::TRANSPARENT);
     assert!(canvas.end_group(mark).is_none());
+}
+
+#[test]
+fn a_moved_subtree_reuses_layout_and_translates_its_fragment() {
+    let mut h = probe_host(false);
+    let first = replay(&frame(&mut h, SIZE), SIZE);
+    assert_eq!((layouts(), paints()), (1, 1));
+    let before = probe_point(&h);
+    // A sibling above grows: the probe moves down but its description and size are unchanged.
+    h.sender().send(Msg::Grow(0));
+    h.step();
+    let moved = replay(&frame(&mut h, SIZE), SIZE);
+    assert_eq!(
+        (layouts(), paints()),
+        (1, 1),
+        "neither layout nor paint ran for the moved subtree"
+    );
+    let stats = h.last_frame_reuse_stats();
+    assert!(
+        stats.paints_moved > 0 && stats.layouts_reused > 0,
+        "{stats:?}"
+    );
+    assert!(probe_point(&h).y > before.y, "the probe really moved");
+    assert!(first != moved);
+    // Byte-identical to a reuse-free host in the same state.
+    let mut reference = probe_host(false);
+    reference.set_frame_reuse(false);
+    frame(&mut reference, SIZE);
+    reference.sender().send(Msg::Grow(0));
+    reference.step();
+    assert!(replay(&frame(&mut reference, SIZE), SIZE) == moved);
+    // A moved subtree keeps its focus registration: Tab still reaches the probe.
+    tab(&mut h);
+    tab(&mut h);
+    let mut flags = Vec::new();
+    focus_order(h.layout_node().expect("layout"), h.focused(), &mut flags);
+    assert_eq!(flags.last(), Some(&true), "{flags:?}");
+    assert!(h.reuse_stats().registrations_spliced > 0);
+}
+
+#[test]
+fn verification_flags_a_widget_that_changes_without_invalidating() {
+    use std::cell::Cell;
+    thread_local! { static SHADE: Cell<u8> = const { Cell::new(0) }; }
+    /// Paints a colour read from outside the framework: no event, tick or dirty flag.
+    struct Sneaky;
+    impl DeclarativeWidget<Msg> for Sneaky {
+        fn tag(&self) -> TypeId {
+            TypeId::of::<u16>()
+        }
+        fn size(&self) -> Size {
+            Size::new(40., 20.)
+        }
+        fn layout(
+            &self,
+            t: &mut Tree,
+            _: Constraints,
+            _: &UiContext,
+        ) -> Result<LayoutNode, LayoutError> {
+            Ok(LayoutNode::new(
+                t.id(),
+                "Sneaky",
+                WidgetRole::Container,
+                Rect::new(0., 0., 40., 20.),
+            ))
+        }
+        fn event(
+            &self,
+            _: &mut Tree,
+            _: &LayoutNode,
+            _: &Event,
+            _: &UiContext,
+            _: &mut dyn MessageSink<Msg>,
+        ) -> EventStatus {
+            EventStatus::Ignored
+        }
+        fn draw(&self, _: &Tree, l: &LayoutNode, c: &mut Canvas, _: &UiContext) {
+            let v = SHADE.with(Cell::get);
+            c.fill_rect(l.bounds, rusty_gui::color::Color::rgb(v, v, v));
+        }
+    }
+    struct SneakyApp(Lazy<u8, Msg>);
+    impl ReactiveApp for SneakyApp {
+        type Message = Msg;
+        fn new() -> (Self, Task<Msg>) {
+            (Self(Lazy::default()), Task::none())
+        }
+        fn update(&mut self, _: Msg) -> Task<Msg> {
+            Task::none()
+        }
+    }
+    impl Application for SneakyApp {
+        fn view(&self, _: WindowId) -> Element<'_, Msg> {
+            self.0.view(0, || Element::new(Sneaky))
+        }
+    }
+    let mut h = ApplicationHost::<SneakyApp>::with_driver(
+        WindowId::next(),
+        RuntimeDriver::with_fake_clock(FakeClock::new()),
+    );
+    h.set_reuse_verification(true);
+    h.scene(100, 60, 1., false).expect("scene");
+    h.scene(100, 60, 1., false).expect("scene");
+    assert!(h.take_reuse_mismatches().is_empty(), "stable frames match");
+    SHADE.with(|s| s.set(200));
+    h.scene(100, 60, 1., false).expect("scene");
+    let found = h.take_reuse_mismatches();
+    assert!(
+        found
+            .iter()
+            .any(|m| m.kind == rusty_gui::tree::reuse::MismatchKind::Paint),
+        "{found:?}"
+    );
+    // Without verification the stale recording would have been served.
+    let mut plain = ApplicationHost::<SneakyApp>::with_driver(
+        WindowId::next(),
+        RuntimeDriver::with_fake_clock(FakeClock::new()),
+    );
+    SHADE.with(|s| s.set(10));
+    plain.scene(100, 60, 1., false).expect("scene");
+    SHADE.with(|s| s.set(220));
+    plain.scene(100, 60, 1., false).expect("scene");
+    assert!(plain.last_frame_reuse_stats().paints_reused > 0);
+}
+
+struct ScopeApp {
+    lazy: Lazy<u8, Msg>,
+}
+impl ReactiveApp for ScopeApp {
+    type Message = Msg;
+    fn new() -> (Self, Task<Msg>) {
+        (
+            Self {
+                lazy: Lazy::default(),
+            },
+            Task::none(),
+        )
+    }
+    fn update(&mut self, _: Msg) -> Task<Msg> {
+        Task::none()
+    }
+}
+impl Application for ScopeApp {
+    fn view(&self, _: WindowId) -> Element<'_, Msg> {
+        use rusty_gui::input::{ActionId, KeyContext};
+        let scoped = self.lazy.view(0, || {
+            Element::new(
+                rusty_gui::widgets::KeyScope::new(Element::new(Probe { quiet: true }))
+                    .context(KeyContext::parse("Panel").expect("context"))
+                    .on(ActionId("test::go"), || Msg::Bump(0)),
+            )
+        });
+        Element::new(Stack {
+            row: false,
+            children: vec![scoped],
+        })
+    }
+}
+
+#[test]
+fn key_scope_discovery_is_replayed_from_the_subtree_cache() {
+    use rusty_gui::input::ActionId;
+    for verify in [false, true] {
+        let mut h = ApplicationHost::<ScopeApp>::with_driver(
+            WindowId::next(),
+            RuntimeDriver::with_fake_clock(FakeClock::new()),
+        );
+        h.set_reuse_verification(verify);
+        h.scene(240, 160, 1., false).expect("scene");
+        h.dispatch(&Event::KeyDown {
+            key: Key::Tab,
+            modifiers: Modifiers::default(),
+        });
+        let first = h.available_actions();
+        assert_eq!(first, vec![ActionId("test::go")]);
+        let before = h.reuse_stats();
+        let second = h.available_actions();
+        assert_eq!(first, second);
+        let delta = h.reuse_stats().since(before);
+        if verify {
+            assert!(
+                delta.verified > 0 && delta.operations_reused == 0,
+                "{delta:?}"
+            );
+            assert!(h.take_reuse_mismatches().is_empty());
+        } else {
+            assert!(
+                delta.operations_reused > 0,
+                "replayed, not re-walked: {delta:?}"
+            );
+        }
+    }
 }

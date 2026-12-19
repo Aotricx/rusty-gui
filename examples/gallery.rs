@@ -1328,7 +1328,8 @@ impl Widget for GalleryApp {
             ..*host
         };
         let t = ctx.theme;
-        c.clear(t.palette.bg);
+        // Fill rather than clear so a recorded gallery stays capturable as a reusable fragment.
+        c.fill_rect(c.current_clip(), t.palette.bg);
         self.header.paint(c, ctx);
         self.badge.paint(c, ctx);
         self.mode.paint(c, ctx);

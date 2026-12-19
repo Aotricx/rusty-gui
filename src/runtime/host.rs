@@ -1,6 +1,10 @@
 //! Window-local application bridge. Only persistent state and owned geometry
 //! cross a pass boundary, never references into the application model.
 use super::{Application, KeyHandling, MailboxSender, RuntimeDriver, Task};
+use crate::devtools::{
+    self, FrameTimes, Inspector, InspectorReport, OverlaySnapshot, inspector as inspect, overlay,
+    panel::IdPool,
+};
 use crate::{
     core::{Invalidation, RedrawRequest, WindowId},
     error::{Error, RenderError},
@@ -17,11 +21,15 @@ use crate::{
     theme::Theme,
     tree::{
         Tree, WidgetOperation,
-        reuse::{self, ModeGuard, ReuseMode, ReuseStats},
+        reuse::{self, ModeGuard, ReuseMismatch, ReuseMode, ReuseStats, SubtreeTrace},
     },
     widget::{UiContext, Widget, WidgetId},
 };
-use std::{cell::Cell, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 /// One application driver and persistent tree for a native or headless window.
 /// Connect [`Self::set_wake_hook`] to the platform event loop and honor
@@ -48,6 +56,15 @@ pub struct ApplicationHost<A: Application> {
     reuse_total: Cell<ReuseStats>,
     reuse_frame_mark: Cell<ReuseStats>,
     reuse_frame: Cell<ReuseStats>,
+    reuse_verify: bool,
+    mismatches: RefCell<Vec<ReuseMismatch>>,
+    trace_map: RefCell<HashMap<WidgetId, SubtreeTrace>>,
+    overlay_on: bool,
+    overlay_ids: IdPool,
+    frame_times: RefCell<FrameTimes>,
+    scene_counts: Cell<(Option<usize>, Option<usize>)>,
+    inspector: Inspector,
+    inspector_panel_ids: IdPool,
 }
 impl<A: Application> ApplicationHost<A> {
     /// Creates a window using the real-time executor and clock.
@@ -80,6 +97,15 @@ impl<A: Application> ApplicationHost<A> {
             reuse_total: Cell::new(ReuseStats::default()),
             reuse_frame_mark: Cell::new(ReuseStats::default()),
             reuse_frame: Cell::new(ReuseStats::default()),
+            reuse_verify: false,
+            mismatches: RefCell::new(Vec::new()),
+            trace_map: RefCell::new(HashMap::new()),
+            overlay_on: false,
+            overlay_ids: IdPool::default(),
+            frame_times: RefCell::new(FrameTimes::default()),
+            scene_counts: Cell::new((None, None)),
+            inspector: Inspector::default(),
+            inspector_panel_ids: IdPool::default(),
         }
     }
     /// Enables or disables reuse of unchanged [`Lazy`](crate::widgets::Lazy) subtrees
@@ -114,13 +140,232 @@ impl<A: Application> ApplicationHost<A> {
         let guard = ModeGuard::enter(ReuseMode {
             enabled: self.reuse_enabled,
             bypass: self.bypass_reuse.get(),
+            verify: self.reuse_verify,
+            trace: self.inspector.active || self.reuse_verify,
         });
         (guard, reuse::stats())
     }
     fn reuse_end(&self, (guard, before): (ModeGuard, ReuseStats)) {
         drop(guard);
+        let found = reuse::take_mismatches();
+        if !found.is_empty() {
+            self.mismatches.borrow_mut().extend(found);
+        }
+        let traces = reuse::take_trace();
+        if !traces.is_empty() {
+            let mut map = self.trace_map.borrow_mut();
+            for t in traces {
+                let entry = map.entry(t.id).or_insert(t);
+                if t.layout_reused.is_some() {
+                    entry.layout_reused = t.layout_reused;
+                }
+                if t.paint_reused.is_some() {
+                    entry.paint_reused = t.paint_reused;
+                    entry.moved = t.moved;
+                }
+            }
+        }
         let delta = reuse::stats().since(before);
         self.reuse_total.set(self.reuse_total.get().plus(delta));
+    }
+    /// Turns on verification of reused subtrees (debug aid, off by default). While on, a
+    /// `Lazy` subtree never skips work: layout, paint, tree operations and focus
+    /// registrations are recomputed, compared with what reuse would have served and any
+    /// difference is recorded (see [`Self::take_reuse_mismatches`]). A mismatch means a widget
+    /// changed appearance without `mark_dirty`, a tick request or a captured event.
+    pub fn set_reuse_verification(&mut self, enabled: bool) {
+        self.reuse_verify = enabled;
+        if enabled {
+            self.bypass_reuse.set(false);
+            self.tree.mark_dirty(Invalidation::ALL);
+        }
+    }
+    /// Whether reuse verification is on.
+    #[must_use]
+    pub fn reuse_verification(&self) -> bool {
+        self.reuse_verify
+    }
+    /// Drains the mismatches found by reuse verification.
+    pub fn take_reuse_mismatches(&mut self) -> Vec<ReuseMismatch> {
+        std::mem::take(&mut *self.mismatches.borrow_mut())
+    }
+    /// Shows or hides the debug overlay (frame time percentiles, scene size, reuse counters).
+    /// Painted into the scene after the frame; it never invalidates layout or reuse.
+    pub fn set_debug_overlay(&mut self, on: bool) {
+        self.overlay_on = on;
+        self.paint_pending.set(true);
+    }
+    /// Whether the debug overlay is shown.
+    #[must_use]
+    pub fn debug_overlay(&self) -> bool {
+        self.overlay_on
+    }
+    /// Flips the debug overlay.
+    pub fn toggle_debug_overlay(&mut self) {
+        self.set_debug_overlay(!self.overlay_on);
+    }
+    /// Starts or stops the inspector. While active, pointer events pick elements instead of
+    /// reaching the application, and the arrow keys / `Escape` walk and leave the inspector.
+    pub fn set_inspector(&mut self, on: bool) {
+        self.inspector.active = on;
+        if !on {
+            self.inspector.hovered = None;
+            self.inspector.selected = None;
+        }
+        self.paint_pending.set(true);
+    }
+    /// Flips the inspector.
+    pub fn toggle_inspector(&mut self) {
+        self.set_inspector(!self.inspector.active);
+    }
+    /// Inspector picking state.
+    #[must_use]
+    pub fn inspector(&self) -> &Inspector {
+        &self.inspector
+    }
+    /// Selects the inspected element programmatically.
+    pub fn inspect(&mut self, id: Option<WidgetId>) {
+        self.inspector.selected = id;
+        self.paint_pending.set(true);
+    }
+    /// Everything the inspector shows about its target (selection, else hover).
+    #[must_use]
+    pub fn inspector_report(&self) -> Option<InspectorReport> {
+        if !self.inspector.active {
+            return None;
+        }
+        let target = self.inspector.selected.or(self.inspector.hovered)?;
+        let layout = self.layout.as_ref()?;
+        let trace = self.trace_map.borrow();
+        let scope = inspect::Scope {
+            viewport: self.bounds,
+            compact: self.compact,
+            focused: self.focus.focused(),
+            tree: &self.tree,
+            trace: &trace,
+            reuse_enabled: self.reuse_enabled,
+        };
+        inspect::report(layout, target, &scope)
+    }
+    /// Rolling frame-time window feeding the overlay.
+    #[must_use]
+    pub fn frame_times(&self) -> FrameTimes {
+        self.frame_times.borrow().clone()
+    }
+    /// Installs the [`devtools::default_bindings`] next to any existing key bindings.
+    pub fn install_devtools_bindings(&mut self) {
+        let extra = devtools::default_bindings();
+        match self.keys.as_mut() {
+            Some(keys) => keys.bindings_mut().extend(&extra),
+            None => self.set_keybindings(extra),
+        }
+    }
+    fn overlay_snapshot(&self) -> OverlaySnapshot {
+        let (primitives, draw_calls) = self.scene_counts.get();
+        OverlaySnapshot::new(
+            &self.frame_times.borrow(),
+            primitives,
+            draw_calls,
+            self.reuse_frame.get(),
+        )
+    }
+    /// Layout nodes of the visible developer-tool panels (overlay, inspector), in window
+    /// coordinates, so probes and the accessibility tree can see them.
+    #[must_use]
+    pub fn devtools_layout(&self) -> Vec<LayoutNode> {
+        let mut out = Vec::new();
+        if !self.overlay_on && !self.inspector.active {
+            return out;
+        }
+        let theme = self.theme();
+        let area = Rect::new(0., 0., self.bounds.width, self.bounds.height);
+        let inspector = self.inspector.active.then(|| {
+            inspect::layout(
+                &theme,
+                area,
+                self.inspector_report().as_ref(),
+                &self.inspector_panel_ids,
+            )
+        });
+        if self.overlay_on {
+            out.push(overlay::layout(
+                &theme,
+                area,
+                &self.overlay_snapshot(),
+                inspector.as_ref().map(|n| n.bounds),
+                &self.overlay_ids,
+            ));
+        }
+        out.extend(inspector);
+        out
+    }
+    /// Paints the enabled developer tools on top of everything already on `canvas`.
+    fn draw_devtools(&self, canvas: &mut Canvas) {
+        if !self.overlay_on && !self.inspector.active {
+            return;
+        }
+        let theme = self.theme();
+        let nodes = self.devtools_layout();
+        let mut nodes = nodes.iter();
+        if self.overlay_on {
+            if let Some(node) = nodes.next() {
+                crate::devtools::panel::paint(canvas, &theme, node);
+            }
+        }
+        if self.inspector.active {
+            let report = self.inspector_report();
+            let hovered = self.inspector.hovered.and_then(|id| {
+                let rect = inspect::node_bounds(self.layout.as_ref()?, id)?;
+                Some((rect, report.as_ref().is_none_or(|r| r.id != id)))
+            });
+            if let Some(node) = nodes.next() {
+                inspect::paint(canvas, &theme, hovered, report.as_ref(), node);
+            }
+        }
+    }
+    /// Handles the inspector's pointer/keyboard capture. `None` lets the event through.
+    fn dispatch_inspector(&mut self, event: &Event) -> Option<EventResponse> {
+        if !self.inspector.active {
+            return None;
+        }
+        self.refresh_layout();
+        let root = self.layout.as_ref()?;
+        let changed = match event {
+            Event::PointerMove(p) => {
+                let hit = inspect::pick(root, *p);
+                (std::mem::replace(&mut self.inspector.hovered, hit) != hit).then_some(())
+            }
+            Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } => {
+                self.inspector.selected = inspect::pick(root, *pos);
+                Some(())
+            }
+            Event::PointerUp { .. } | Event::Scroll { .. } => return Some(HANDLED_ONLY),
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } => {
+                if self.inspector.selected.is_some() {
+                    self.inspector.selected = None;
+                } else {
+                    self.set_inspector(false);
+                }
+                Some(())
+            }
+            Event::KeyDown {
+                key: key @ (Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight),
+                modifiers,
+            } if !modifiers.ctrl && !modifiers.meta && !modifiers.alt => {
+                let current = self.inspector.selected.or(self.inspector.hovered);
+                self.inspector.selected = inspect::walk(root, current, *key);
+                Some(())
+            }
+            _ => return None,
+        };
+        self.paint_pending.set(true);
+        Some(if changed.is_some() {
+            EventResponse::HANDLED_REPAINT
+        } else {
+            HANDLED_ONLY
+        })
     }
     /// Forces a theme for previews and snapshot comparisons.
     #[must_use]
@@ -257,6 +502,7 @@ impl<A: Application> ApplicationHost<A> {
         };
         let view = self.driver.app().view(self.window);
         self.tree.reconcile(&view)?;
+        reuse::splice_clear();
         let mut layout = view.layout(&mut self.tree, Constraints::tight(bounds.size()), &ctx)?;
         let mut focus = FocusManager::new();
         let mut traps = Vec::new();
@@ -340,10 +586,12 @@ impl<A: Application> ApplicationHost<A> {
             chain = vec![layout.id];
         }
         let mut collect = ScopeCollector::default();
+        let scope = self.reuse_begin();
         self.driver
             .app()
             .view(self.window)
             .operate(&mut self.tree, layout, &mut collect);
+        self.reuse_end(scope);
         let mut path = FocusPath::new();
         for id in chain {
             if let Some(node) = collect.scopes.iter().find(|n| n.id == Some(id)) {
@@ -424,6 +672,17 @@ impl<A: Application> ApplicationHost<A> {
                     ..response
                 })
             }
+            DispatchOutcome::Matched(action)
+                if action == devtools::TOGGLE_DEBUG_OVERLAY
+                    || action == devtools::TOGGLE_INSPECTOR =>
+            {
+                if action == devtools::TOGGLE_INSPECTOR {
+                    self.toggle_inspector();
+                } else {
+                    self.toggle_debug_overlay();
+                }
+                Some(EventResponse::HANDLED_REPAINT)
+            }
             DispatchOutcome::Matched(action) => {
                 let mut messages = Vec::new();
                 let delivered = {
@@ -461,6 +720,9 @@ impl<A: Application> ApplicationHost<A> {
     /// Routes input through key bindings (when installed), subscriptions and the reconciled
     /// root, then processes one turn.
     pub fn dispatch(&mut self, event: &Event) -> EventResponse {
+        if let Some(response) = self.dispatch_inspector(event) {
+            return response;
+        }
         match event {
             Event::Touch { id, phase, pos } => return self.touch(*id, *phase, *pos),
             Event::Tick { .. } => {
@@ -668,8 +930,17 @@ impl<A: Application> ApplicationHost<A> {
     /// Snapshot of the latest layout as an accessibility tree.
     pub fn accessibility_tree(&self) -> Option<crate::AccessibilityTree> {
         let layout = self.layout.as_ref()?;
+        let panels = self.devtools_layout();
+        if panels.is_empty() {
+            return Some(crate::AccessibilityTree::from_layout(
+                layout,
+                self.focus.focused(),
+            ));
+        }
+        let mut with_tools = layout.clone();
+        with_tools.children.extend(panels);
         Some(crate::AccessibilityTree::from_layout(
-            layout,
+            &with_tools,
             self.focus.focused(),
         ))
     }
@@ -749,6 +1020,7 @@ impl<A: Application> ApplicationHost<A> {
         scale: f32,
         compact: bool,
     ) -> Result<Scene, Error> {
+        let started = Instant::now();
         self.step();
         let bounds = Rect::new(0., 0., width as f32, height as f32);
         // Fail early on unusable surface sizes exactly as the CPU render target would.
@@ -771,7 +1043,34 @@ impl<A: Application> ApplicationHost<A> {
         let total = self.reuse_total.get();
         self.reuse_frame
             .set(total.since(self.reuse_frame_mark.replace(total)));
-        Ok(scene.finish())
+        if !self.overlay_on && !self.inspector.active {
+            return Ok(scene.finish());
+        }
+        let primitives = scene.command_count();
+        if self.overlay_on {
+            self.frame_times.borrow_mut().record(started.elapsed());
+        }
+        scene.with_layer(devtools::LAYER, |scene| {
+            let mut canvas = Canvas::record(scene, width as f32, height as f32);
+            self.draw_devtools(&mut canvas);
+        });
+        let scene = scene.finish();
+        if self.overlay_on {
+            let base = Scene {
+                commands: scene
+                    .commands
+                    .iter()
+                    .filter(|c| c.layer != devtools::LAYER)
+                    .cloned()
+                    .collect(),
+                clips: Vec::new(),
+                transforms: Vec::new(),
+                background: scene.background,
+            };
+            self.scene_counts
+                .set((Some(primitives), Some(base.batches().len())));
+        }
+        Ok(scene)
     }
     /// Builds and presents an offscreen CPU frame at the requested logical dimensions.
     pub fn render(
@@ -803,8 +1102,12 @@ fn surface(bounds: Rect, scale: f32) -> Result<CpuSurface, RenderError> {
     );
     CpuSurface::from_physical(size, scale)
 }
+const HANDLED_ONLY: EventResponse = EventResponse {
+    handled: true,
+    ..EventResponse::IGNORED
+};
 /// Traversal context inherited while registering focusable controls.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct RegisterScope {
     trap: Option<WidgetId>,
     group: Option<(WidgetId, i32)>,
@@ -817,6 +1120,38 @@ fn register(
     inherited: RegisterScope,
     traps: &mut Vec<WidgetId>,
 ) {
+    // A memoized subtree handed out its cached layout: splice its recorded focusables
+    // instead of walking it (verification mode walks too and compares).
+    // Splices only outside traps and roving groups: cached ids carry no inherited scope.
+    if let Some(ids) =
+        reuse::splice_lookup(node.id).filter(|_| inherited == RegisterScope::default())
+    {
+        if reuse::mode().verify {
+            let mut walked = Vec::new();
+            reuse::interactive_ids(node, &mut walked);
+            reuse::count(|s| s.verified += 1);
+            if walked[..] != ids[..] {
+                reuse::report_mismatch(ReuseMismatch {
+                    id: node.id,
+                    label: node.label.clone(),
+                    kind: reuse::MismatchKind::Registration,
+                    detail: format!("{} cached vs {} walked focusables", ids.len(), walked.len()),
+                });
+            }
+        }
+        if x != 0. || y != 0. {
+            shift(node, x, y);
+        }
+        for id in ids.iter() {
+            focus.register(FocusableEntry {
+                id: *id,
+                enabled: true,
+                scope: None,
+            });
+        }
+        reuse::count(|s| s.registrations_spliced += 1);
+        return;
+    }
     node.bounds.x += x;
     node.bounds.y += y;
     if let Some(content) = &mut node.content_bounds {
@@ -853,6 +1188,17 @@ fn register(
         register(child, x, y, focus, scope, traps);
     }
 }
+fn shift(node: &mut LayoutNode, x: f32, y: f32) {
+    node.bounds.x += x;
+    node.bounds.y += y;
+    if let Some(content) = &mut node.content_bounds {
+        content.x += x;
+        content.y += y;
+    }
+    for child in &mut node.children {
+        shift(child, x, y);
+    }
+}
 /// Collects layout ids from the root down to `target`; false (and unchanged) when absent.
 fn ancestors(node: &LayoutNode, target: WidgetId, chain: &mut Vec<WidgetId>) -> bool {
     chain.push(node.id);
@@ -875,6 +1221,9 @@ impl WidgetOperation for ScopeCollector {
         });
     }
     fn is_read_only(&self) -> bool {
+        true
+    }
+    fn replayable(&self) -> bool {
         true
     }
 }
@@ -926,7 +1275,15 @@ impl<A: Application> Widget for ApplicationHost<A> {
         })
     }
     fn paint(&self, c: &mut Canvas, _: &UiContext) {
+        let started = Instant::now();
         self.draw(c);
+        if self.overlay_on {
+            self.frame_times.borrow_mut().record(started.elapsed());
+            if let Some(n) = c.recorded_commands() {
+                self.scene_counts.set((Some(n), self.scene_counts.get().1));
+            }
+        }
+        self.draw_devtools(c);
         self.paint_pending.set(false);
         self.bypass_reuse.set(false);
     }

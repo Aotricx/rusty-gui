@@ -122,6 +122,9 @@ impl Scene {
 pub struct SceneBuilder {
     commands: Vec<DrawCommand>,
     clips: Vec<Clip>,
+    /// Unintersected window-space rectangle of every clip entry (index-aligned with `clips`),
+    /// needed to re-derive effective bounds when a fragment is translated.
+    clip_raw: Vec<Rect>,
     transforms: Vec<Transform>,
     background: Color,
     clip_stack: Vec<ClipId>,
@@ -161,12 +164,15 @@ struct FragmentContext {
 /// Clip and transform references are stored relative to the group (`0` = the enclosing clip or
 /// transform at the insertion point, `n` = the `n`-th table entry the group created), so a
 /// fragment can be re-inserted at any later point of any [`SceneBuilder`] whose active clip
-/// rectangle, translation and layer equal those it was captured under. Fragments are
-/// **not** translated: a subtree that moved must be re-recorded (`insert_fragment` refuses).
+/// rectangle, translation and layer equal those it was captured under. A subtree that merely
+/// *moved* (same shape, new origin) can be re-inserted with
+/// [`SceneBuilder::insert_fragment_translated`], which offsets every primitive and clip.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneFragment {
     commands: Vec<DrawCommand>,
     clips: Vec<Clip>,
+    /// Unintersected window-space rectangle of each entry of `clips`.
+    clip_rects: Vec<Rect>,
     transforms: Vec<Transform>,
     context: FragmentContext,
 }
@@ -183,6 +189,168 @@ impl SceneFragment {
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
     }
+
+    /// The fragment moved by `delta` in its own capture context (`None` when inexact).
+    pub(crate) fn moved(&self, delta: Point) -> Option<Self> {
+        self.translated(delta, self.context.clip)
+    }
+
+    /// First visual difference to `other` (compared in window space, so a fragment that
+    /// positions content through a transform equals one that positions it directly).
+    pub(crate) fn difference(&self, other: &Self) -> Option<String> {
+        if self.commands.len() != other.commands.len() {
+            return Some(format!(
+                "{} commands vs {}",
+                self.commands.len(),
+                other.commands.len()
+            ));
+        }
+        for (i, (a, b)) in self.commands.iter().zip(&other.commands).enumerate() {
+            let (wa, wb) = (self.world(a), other.world(b));
+            if wa != wb || a.layer != b.layer || a.order != b.order {
+                return Some(format!(
+                    "command {i}: {:?} vs {:?}",
+                    a.primitive, b.primitive
+                ));
+            }
+        }
+        None
+    }
+
+    /// Window-space primitive and effective clip of `command`.
+    fn world(&self, command: &DrawCommand) -> (Option<Primitive>, Option<Rect>) {
+        let offset = match command.transform.0 {
+            0 => self.context.translation,
+            n => self
+                .transforms
+                .get(n as usize - 1)
+                .map_or(Point::ZERO, |t| t.translation),
+        };
+        let clip = match command.clip.0 {
+            0 => self.context.clip,
+            n => self.clips.get(n as usize - 1).and_then(|c| c.bounds),
+        };
+        (shift_primitive(&command.primitive, offset, false), clip)
+    }
+
+    /// A copy of the fragment with all geometry moved by `delta`; `None` when any coordinate
+    /// would not shift losslessly. `outer_clip` is the effective clip at the insertion point.
+    fn translated(&self, delta: Point, outer_clip: Option<Rect>) -> Option<Self> {
+        if !point_is_finite(delta) {
+            return None;
+        }
+        let mut clip_rects = Vec::with_capacity(self.clip_rects.len());
+        let mut clips: Vec<Clip> = Vec::with_capacity(self.clips.len());
+        for (clip, raw) in self.clips.iter().zip(&self.clip_rects) {
+            let moved_raw = if raw.is_empty() {
+                *raw
+            } else {
+                shift_rect(*raw, delta)?
+            };
+            let parent_bounds = match clip.parent {
+                Some(ClipId(n)) if n > 0 => clips.get(n as usize - 1).and_then(|c| c.bounds),
+                _ => outer_clip,
+            };
+            let effective = match parent_bounds {
+                Some(parent) => parent.intersection(&moved_raw).unwrap_or(Rect::ZERO),
+                None => moved_raw,
+            };
+            clips.push(Clip {
+                bounds: Some(effective),
+                parent: clip.parent,
+            });
+            clip_rects.push(moved_raw);
+        }
+        let mut commands = Vec::with_capacity(self.commands.len());
+        for command in &self.commands {
+            let primitive = shift_primitive(&command.primitive, delta, true)?;
+            let offset = match command.transform.0 {
+                0 => self.context.translation,
+                n => self.transforms.get(n as usize - 1)?.translation,
+            };
+            let clip_bounds = match command.clip.0 {
+                0 => outer_clip,
+                n => clips.get(n as usize - 1)?.bounds,
+            };
+            let world = translate_rect(primitive.visual_bounds(), offset);
+            let bounds = match clip_bounds {
+                Some(clip) => world.intersection(&clip).unwrap_or(Rect::ZERO),
+                None => world,
+            };
+            commands.push(DrawCommand {
+                primitive,
+                bounds,
+                ..command.clone()
+            });
+        }
+        Some(Self {
+            commands,
+            clips,
+            clip_rects,
+            transforms: self.transforms.clone(),
+            context: self.context,
+        })
+    }
+}
+
+/// `value + delta`, only when the sum is finite and exactly reversible.
+fn shift(value: f32, delta: f32, exact: bool) -> Option<f32> {
+    let moved = value + delta;
+    (moved.is_finite() && (!exact || moved - delta == value)).then_some(moved)
+}
+
+fn shift_point(p: Point, delta: Point, exact: bool) -> Option<Point> {
+    Some(Point::new(
+        shift(p.x, delta.x, exact)?,
+        shift(p.y, delta.y, exact)?,
+    ))
+}
+
+fn shift_rect(r: Rect, delta: Point) -> Option<Rect> {
+    shift_rect_with(r, delta, true)
+}
+
+fn shift_rect_with(r: Rect, delta: Point, exact: bool) -> Option<Rect> {
+    Some(Rect::new(
+        shift(r.x, delta.x, exact)?,
+        shift(r.y, delta.y, exact)?,
+        r.width,
+        r.height,
+    ))
+}
+
+fn shift_primitive(primitive: &Primitive, delta: Point, exact: bool) -> Option<Primitive> {
+    Some(match primitive {
+        Primitive::Quad(q) => Primitive::Quad(Quad {
+            bounds: shift_rect_with(q.bounds, delta, exact)?,
+            ..*q
+        }),
+        Primitive::Shadow(s) => Primitive::Shadow(Shadow {
+            bounds: shift_rect_with(s.bounds, delta, exact)?,
+            ..*s
+        }),
+        Primitive::TextRun(t) => Primitive::TextRun(TextRun {
+            origin: shift_point(t.origin, delta, exact)?,
+            ..t.clone()
+        }),
+        Primitive::Line(l) => Primitive::Line(LinePrim {
+            a: shift_point(l.a, delta, exact)?,
+            b: shift_point(l.b, delta, exact)?,
+            ..*l
+        }),
+        Primitive::Circle(c) => Primitive::Circle(CirclePrim {
+            center: shift_point(c.center, delta, exact)?,
+            ..*c
+        }),
+        Primitive::Image(i) => Primitive::Image(ImagePrim {
+            bounds: shift_rect_with(i.bounds, delta, exact)?,
+            mapping: match i.mapping {
+                Some(m) => Some(shift_rect_with(m, delta, exact)?),
+                None => None,
+            },
+            ..i.clone()
+        }),
+    })
 }
 
 impl Default for SceneBuilder {
@@ -204,6 +372,7 @@ impl SceneBuilder {
         Self {
             commands: Vec::new(),
             clips: vec![Clip::UNCLIPPED],
+            clip_raw: vec![Rect::ZERO],
             transforms: vec![Transform::IDENTITY],
             background,
             clip_stack: vec![ClipId(0)],
@@ -279,6 +448,7 @@ impl SceneBuilder {
             bounds: Some(effective),
             parent: Some(parent_id),
         });
+        self.clip_raw.push(world_rect);
         self.clip_stack.push(id);
     }
 
@@ -476,12 +646,50 @@ impl SceneBuilder {
                 parent: t.parent.map(rel_transform),
             })
             .collect();
+        let clip_rects = self.clip_raw[mark.clips..].to_vec();
         Some(SceneFragment {
             commands,
             clips,
+            clip_rects,
             transforms,
             context: mark.context,
         })
+    }
+
+    /// Re-inserts a captured fragment after moving everything it drew by `delta` (logical
+    /// pixels, window space). Primitive geometry, clip rectangles and the cached visual bounds
+    /// are offset exactly as if the subtree had been recorded at its new position.
+    ///
+    /// Whether `fragment` could be inserted here (same clip, translation and layer).
+    #[must_use]
+    pub fn fragment_fits(&self, fragment: &SceneFragment) -> bool {
+        fragment.context == self.fragment_context()
+    }
+
+    /// Number of commands recorded so far.
+    #[must_use]
+    pub fn command_count(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Returns `false` (recording nothing) when the capture context differs (see
+    /// [`SceneBuilder::insert_fragment`]) or when offsetting would not be exact in `f32`
+    /// arithmetic (a coordinate would round), in which case the caller must record again.
+    pub fn insert_fragment_translated(&mut self, fragment: &SceneFragment, delta: Point) -> bool {
+        if delta == Point::ZERO {
+            return self.insert_fragment(fragment);
+        }
+        if fragment.context != self.fragment_context() {
+            return false;
+        }
+        let outer_clip = self
+            .clips
+            .get(self.current_clip().0 as usize)
+            .and_then(|c| c.bounds);
+        match fragment.translated(delta, outer_clip) {
+            Some(moved) => self.insert_fragment(&moved),
+            None => false,
+        }
     }
 
     /// Re-inserts a captured fragment at the current position, remapping clip, transform and
@@ -510,11 +718,12 @@ impl SceneBuilder {
                 TransformId(transform_base + id.0 - 1)
             }
         };
-        for clip in &fragment.clips {
+        for (clip, raw) in fragment.clips.iter().zip(&fragment.clip_rects) {
             self.clips.push(Clip {
                 bounds: clip.bounds,
                 parent: clip.parent.map(map_clip),
             });
+            self.clip_raw.push(*raw);
         }
         for transform in &fragment.transforms {
             self.transforms.push(Transform {
