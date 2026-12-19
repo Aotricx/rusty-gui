@@ -37,6 +37,8 @@ use linux as imp;
 mod windows;
 #[cfg(windows)]
 use windows as imp;
+#[cfg(windows)]
+pub(crate) use windows::process_start_time_ms;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod unsupported;

@@ -5,11 +5,14 @@
 //! an unreadable field is `None` (or [`Marker::Unreadable`]) and [`capabilities`] states
 //! per platform what can and cannot be seen.
 //!
-//! | | pid/ppid | pgid | argv | cwd | env marker | listening ports |
-//! |---|---|---|---|---|---|---|
-//! | macOS (`proc_listpids`, `proc_pidinfo`, `KERN_PROCARGS2`) | all | all | own user | own user | own user | own user |
-//! | Linux (`/proc`) | all | all | all (unless `hidepid`) | own user | own user | own user |
-//! | Windows (toolhelp, iphlpapi) | all | none | none | none | none | all |
+//! | | pid/ppid | pgid | start time | argv | cwd | env marker | listening ports |
+//! |---|---|---|---|---|---|---|---|
+//! | macOS (`proc_listpids`, `proc_pidinfo`, `KERN_PROCARGS2`) | all | all | all | own user | own user | own user | own user |
+//! | Linux (`/proc`) | all | all | all | all (unless `hidepid`) | own user | own user | own user |
+//! | Windows (toolhelp, `GetProcessTimes`, iphlpapi) | all | none | own user | none | none | none | all |
+//!
+//! [`ProcessInfo::start_time_ms`] together with the pid identifies one process for good: a
+//! recycled pid has a different start time.
 //!
 //! A marker is how a host finds processes it started earlier: set a variable such as
 //! `MYAPP_TAG=abc` in the child's environment, then [`find_by_marker`] after a restart.
@@ -36,6 +39,8 @@ pub struct Capabilities {
     pub pid: Support,
     /// Process group id.
     pub pgid: Support,
+    /// Start time.
+    pub start_time: Support,
     /// Command line.
     pub argv: Support,
     /// Working directory.
@@ -68,6 +73,11 @@ pub struct ProcessInfo {
     pub ppid: u32,
     /// Process group id, where the platform has groups and it is readable.
     pub pgid: Option<u32>,
+    /// When the process started, in milliseconds since the Unix epoch, when readable. The
+    /// value never changes for a running process, so `(pid, start_time_ms)` survives pid
+    /// reuse. Linux derives it from the boot time with clock-tick resolution; compare values
+    /// for equality, not against a wall clock to the millisecond.
+    pub start_time_ms: Option<u64>,
     /// Executable name (not a path; may be truncated by the OS).
     pub name: String,
     /// Full command line, when readable.
@@ -161,6 +171,7 @@ mod sys {
         Capabilities {
             pid: Support::Unavailable,
             pgid: Support::Unavailable,
+            start_time: Support::Unavailable,
             argv: Support::Unavailable,
             cwd: Support::Unavailable,
             env: Support::Unavailable,
@@ -191,6 +202,7 @@ mod linux {
         Capabilities {
             pid: Support::Full,
             pgid: Support::Full,
+            start_time: Support::Full,
             argv: Support::Full,
             cwd: Support::SameUser,
             env: Support::SameUser,
@@ -209,8 +221,25 @@ mod linux {
             .collect())
     }
 
-    /// Parses `/proc/<pid>/stat` into (name, ppid, pgid).
-    fn stat(pid: u32) -> Option<(String, u32, u32)> {
+    unsafe extern "C" {
+        fn sysconf(name: i32) -> i64;
+    }
+    const SC_CLK_TCK: i32 = 2;
+
+    /// Boot time (Unix seconds) and clock ticks per second, the two numbers a `/proc` start
+    /// time (ticks since boot) needs to become a wall-clock instant.
+    fn clock() -> Option<(u64, u64)> {
+        let stat = fs::read_to_string("/proc/stat").ok()?;
+        let boot = stat
+            .lines()
+            .find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())?;
+        // SAFETY: `sysconf` takes an integer name and has no memory arguments.
+        let hz = u64::try_from(unsafe { sysconf(SC_CLK_TCK) }).ok()?;
+        (hz > 0).then_some((boot, hz))
+    }
+
+    /// Parses `/proc/<pid>/stat` into (name, ppid, pgid, start time in clock ticks).
+    fn stat(pid: u32) -> Option<(String, u32, u32, u64)> {
         let text = fs::read(format!("/proc/{pid}/stat")).ok()?;
         let text = String::from_utf8_lossy(&text);
         let open = text.find('(')?;
@@ -220,15 +249,19 @@ mod linux {
         rest.next()?; // state
         let ppid = rest.next()?.parse().ok()?;
         let pgid = rest.next()?.parse().ok()?;
-        Some((name, ppid, pgid))
+        // Fields 6..=21 (session .. itrealvalue) precede field 22, `starttime`.
+        let ticks = rest.nth(16)?.parse().ok()?;
+        Some((name, ppid, pgid, ticks))
     }
 
     pub fn list(marker: Option<&str>) -> io::Result<Vec<ProcessInfo>> {
         let mut out = Vec::new();
+        let clock = clock();
         for pid in pids()? {
-            let Some((name, ppid, pgid)) = stat(pid) else {
+            let Some((name, ppid, pgid, ticks)) = stat(pid) else {
                 continue; // exited while listing
             };
+            let start_time_ms = clock.map(|(boot, hz)| boot * 1000 + ticks * 1000 / hz);
             let argv = fs::read(format!("/proc/{pid}/cmdline"))
                 .ok()
                 .and_then(|raw| {
@@ -252,6 +285,7 @@ mod linux {
                 pid,
                 ppid,
                 pgid: Some(pgid),
+                start_time_ms,
                 name,
                 argv,
                 cwd,
@@ -399,6 +433,7 @@ mod macos {
         Capabilities {
             pid: Support::Full,
             pgid: Support::Full,
+            start_time: Support::Full,
             argv: Support::SameUser,
             cwd: Support::SameUser,
             env: Support::SameUser,
@@ -445,7 +480,8 @@ mod macos {
         Ok(pids)
     }
 
-    fn bsd_info(pid: i32) -> Option<(String, u32, u32)> {
+    /// (name, ppid, pgid, start time in Unix milliseconds).
+    fn bsd_info(pid: i32) -> Option<(String, u32, u32, u64)> {
         let mut buf = [0u8; BSDINFO_SIZE];
         // SAFETY: buf is writable for BSDINFO_SIZE bytes.
         let n = unsafe {
@@ -469,7 +505,14 @@ mod macos {
         let name = Some(text(64..96))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| text(48..64));
-        Some((name, u32_at(&buf, 16), u32_at(&buf, 100)))
+        // pbi_start_tvsec and pbi_start_tvusec are the two u64 at 120 and 128.
+        let u64_at = |at: usize| {
+            buf.get(at..at + 8)
+                .and_then(|s| s.try_into().ok())
+                .map_or(0, u64::from_ne_bytes)
+        };
+        let start = u64_at(120) * 1000 + u64_at(128) / 1000;
+        Some((name, u32_at(&buf, 16), u32_at(&buf, 100), start))
     }
 
     fn cwd(pid: i32) -> Option<PathBuf> {
@@ -561,7 +604,7 @@ mod macos {
         let mut scratch = vec![0u8; arg_max()];
         let mut out = Vec::new();
         for pid in pids()? {
-            let Some((name, ppid, pgid)) = bsd_info(pid) else {
+            let Some((name, ppid, pgid, start)) = bsd_info(pid) else {
                 continue;
             };
             let (argv, env) = match args_and_env(pid, &mut scratch) {
@@ -579,6 +622,7 @@ mod macos {
                 pid: pid as u32,
                 ppid,
                 pgid: Some(pgid),
+                start_time_ms: Some(start),
                 name,
                 argv,
                 cwd: cwd(pid),
@@ -715,11 +759,13 @@ mod windows_impl {
         Capabilities {
             pid: Support::Full,
             pgid: Support::Unavailable,
+            start_time: Support::SameUser,
             argv: Support::Unavailable,
             cwd: Support::Unavailable,
             env: Support::Unavailable,
             ports: Support::Full,
             notes: &[
+                "the start time needs a process handle, which protected and other users' processes refuse: it is then None",
                 "Windows has no process groups; kill a tree through its job object instead",
                 "command line, working directory and environment need reading another process's memory, which this table does not do",
                 "listing a process's marker therefore always reports Unreadable",
@@ -749,6 +795,7 @@ mod windows_impl {
                 pid: entry.pid,
                 ppid: entry.ppid,
                 pgid: None,
+                start_time_ms: crate::platform::metrics::process_start_time_ms(entry.pid),
                 name: String::from_utf16_lossy(&entry.exe[..end]),
                 argv: None,
                 cwd: None,
