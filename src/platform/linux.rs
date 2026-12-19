@@ -209,6 +209,63 @@ pub(in crate::platform) mod desktop {
         }
     }
 
+    // --- AT-SPI hook (Linux only; kept apart from the rendering code above) ---------------
+    #[cfg(target_os = "linux")]
+    impl Host {
+        /// Window title, used to name the accessibility application.
+        pub(in crate::platform) fn a11y_title(&self) -> String {
+            self.config.title.clone()
+        }
+
+        /// Services the AT-SPI adapter: applies queued assistive-technology actions, then
+        /// republishes the semantic tree when the UI changed. An error means the bus is gone
+        /// and the adapter should be dropped.
+        pub(in crate::platform) fn sync_accessibility(
+            &mut self,
+            adapter: &mut crate::platform::atspi::AtspiAdapter,
+        ) -> Result<(), crate::platform::dbus::Error> {
+            let actions = adapter.pump()?;
+            let acted = !actions.is_empty();
+            if acted {
+                let layout = self.accessibility_layout();
+                let tree = crate::AccessibilityTree::from_layout(&layout, self.focus);
+                for (target, action) in actions {
+                    let center = tree
+                        .find(target)
+                        .map_or_else(|| layout.bounds.center(), |n| n.bounds.center());
+                    let ctx = context(&self.config, self.focus, self.input.focus_visible);
+                    let (resp, focus) = self.input.perform_action(
+                        self.widget.as_mut(),
+                        target,
+                        &action,
+                        center,
+                        ctx,
+                    );
+                    self.dirty |= resp.needs_repaint || self.focus != focus;
+                    self.focus = focus;
+                    if self.input.armed {
+                        self.last_tick.get_or_insert_with(Instant::now);
+                    } else {
+                        self.last_tick = None;
+                    }
+                }
+            }
+            if self.dirty {
+                let layout = self.accessibility_layout();
+                adapter.update(&layout, self.focus)?;
+            }
+            Ok(())
+        }
+
+        fn accessibility_layout(&mut self) -> crate::LayoutNode {
+            let (w, h) = (self.pixmap.width, self.pixmap.height);
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let bounds = Rect::new(0., 0., w as f32, h as f32);
+            self.widget
+                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx)
+        }
+    }
+
     #[test]
     fn native_host_tracks_focus_capture_and_frame_requests() -> Result<(), String> {
         use crate::{Key, MouseButton, Point, TextBox, Theme, audit_tree};
@@ -706,11 +763,20 @@ mod x11 {
         fn run(&mut self, mut host: Host) -> Result<(), String> {
             let mut last = None;
             let mut cursor = CursorIcon::Default;
-            let mut fd = PollFd {
-                fd: unsafe { (self.x.XConnectionNumber)(self.display) },
-                events: 1, // POLLIN
-                revents: 0,
-            };
+            let mut fds = [
+                PollFd {
+                    fd: unsafe { (self.x.XConnectionNumber)(self.display) },
+                    events: 1, // POLLIN
+                    revents: 0,
+                },
+                // AT-SPI bus socket; a negative fd is ignored by poll().
+                PollFd {
+                    fd: -1,
+                    events: 0,
+                    revents: 0,
+                },
+            ];
+            let mut a11y = crate::platform::atspi::AtspiAdapter::connect(&host.a11y_title());
             'running: loop {
                 // Bound batches so sustained pointer traffic cannot starve frames.
                 for _ in 0..64 {
@@ -768,6 +834,11 @@ mod x11 {
                     cursor = host.input.cursor;
                     self.cursor(cursor);
                 }
+                if let Some(adapter) = a11y.as_mut() {
+                    if host.sync_accessibility(adapter).is_err() {
+                        a11y = None;
+                    }
+                }
                 if host.dirty {
                     self.present(&mut host)?;
                 }
@@ -781,7 +852,12 @@ mod x11 {
                         .as_nanos()
                         .div_ceil(1_000_000) as i32
                 });
-                if unsafe { poll((&mut fd as *mut PollFd).cast::<c_void>(), 1, timeout) } < 0 {
+                let (a11y_fd, a11y_events) = a11y.as_ref().map_or((-1, 0), |a| {
+                    (a.raw_fd(), if a.wants_write() { 1 | 4 } else { 1 })
+                });
+                fds[1].fd = a11y_fd;
+                fds[1].events = a11y_events;
+                if unsafe { poll(fds.as_mut_ptr().cast::<c_void>(), 2, timeout) } < 0 {
                     let error = std::io::Error::last_os_error();
                     if error.kind() != std::io::ErrorKind::Interrupted {
                         return Err(format!("X11 poll: {error}"));

@@ -280,6 +280,12 @@ impl HostInput {
     }
 }
 
+#[cfg(unix)]
+pub mod atspi;
+#[cfg(unix)]
+pub mod atspi_map;
+#[cfg(unix)]
+pub mod dbus;
 #[cfg(target_os = "macos")]
 pub mod macos_accessibility;
 #[cfg(target_os = "macos")]

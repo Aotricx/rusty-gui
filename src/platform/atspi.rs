@@ -1,0 +1,1277 @@
+//! Linux accessibility: exposes the [`crate::accessibility`] tree on the AT-SPI2 bus.
+//!
+//! The adapter speaks D-Bus through the in-house [`super::dbus`] client (no libdbus, no zbus).
+//! It never blocks the UI loop after start-up: register [`AtspiAdapter::raw_fd`] with `poll`,
+//! call [`AtspiAdapter::pump`] when it is readable, apply the returned actions, and call
+//! [`AtspiAdapter::update`] with each fresh layout.
+//!
+//! Object model: the application root lives at `/org/a11y/atspi/accessible/root`, its only
+//! child is the top-level window frame (`.../window`), whose child is the accessibility tree
+//! root. Every other node is `/org/a11y/atspi/accessible/<WidgetId raw>`.
+//!
+//! Implemented interfaces: `Accessible`, `Application` (root), `Component`, `Action`, `Value`,
+//! `Text`, `EditableText`, `Selection`, plus `org.freedesktop.DBus.Properties`, `Introspectable`
+//! and `Peer`. Emitted events: `Object:StateChanged`, `PropertyChange`, `ChildrenChanged`,
+//! `TextChanged`, `Announcement`, and `Window:Create/Activate`.
+use super::atspi_map::{
+    atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
+};
+use super::dbus::{
+    Connection, Error, InterfaceInfo, Message, MessageType, MethodInfo, PropertyInfo,
+    PropertySource, Result, Type, Value, errors, handle_peer, handle_properties, introspect_call,
+    introspect_xml, session_bus_address,
+};
+use crate::accessibility::{
+    AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
+    AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, diff_trees,
+};
+use crate::{LayoutNode, Point, Rect, WidgetId};
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// Path prefix of every exported object.
+pub const PATH_PREFIX: &str = "/org/a11y/atspi/accessible/";
+/// Path of the application root object.
+pub const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
+const NULL_PATH: &str = "/org/a11y/atspi/null";
+const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
+const APPLICATION: &str = "org.a11y.atspi.Application";
+const COMPONENT: &str = "org.a11y.atspi.Component";
+const ACTION: &str = "org.a11y.atspi.Action";
+const VALUE: &str = "org.a11y.atspi.Value";
+const TEXT: &str = "org.a11y.atspi.Text";
+const EDITABLE_TEXT: &str = "org.a11y.atspi.EditableText";
+const SELECTION: &str = "org.a11y.atspi.Selection";
+const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
+const EVENT_WINDOW: &str = "org.a11y.atspi.Event.Window";
+const START_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// An exported object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Obj {
+    /// The application.
+    Root,
+    /// The top-level window frame.
+    Window,
+    /// A tree node.
+    Node(WidgetId),
+}
+
+impl Obj {
+    /// Object path of this object.
+    #[must_use]
+    pub fn path(self) -> String {
+        match self {
+            Self::Root => ROOT_PATH.to_owned(),
+            Self::Window => format!("{PATH_PREFIX}window"),
+            Self::Node(id) => format!("{PATH_PREFIX}{}", id.raw()),
+        }
+    }
+
+    /// Parses an object path produced by [`Obj::path`].
+    #[must_use]
+    pub fn from_path(path: &str) -> Option<Self> {
+        match path.strip_prefix(PATH_PREFIX)? {
+            "root" => Some(Self::Root),
+            "window" => Some(Self::Window),
+            n if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                n.parse().ok().map(|r| Self::Node(WidgetId::from_raw(r)))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Loc {
+    parent: Obj,
+    index: usize,
+    path: Vec<usize>,
+}
+
+/// Everything needed to answer calls: the latest tree plus identity of this application.
+#[derive(Debug)]
+struct Model {
+    bus_name: String,
+    app_name: String,
+    title: String,
+    origin: Point,
+    parent_ref: (String, String),
+    tree: Option<AccessibilityTree>,
+    locs: HashMap<WidgetId, Loc>,
+    pending: Vec<(WidgetId, AccessAction)>,
+}
+
+fn node_at<'a>(tree: &'a AccessibilityTree, path: &[usize]) -> Option<&'a AccessibilityNode> {
+    let mut n = &tree.root;
+    for i in path {
+        n = n.children.get(*i)?;
+    }
+    Some(n)
+}
+
+fn index_tree(
+    node: &AccessibilityNode,
+    parent: Obj,
+    index: usize,
+    path: &mut Vec<usize>,
+    out: &mut HashMap<WidgetId, Loc>,
+) {
+    out.insert(
+        node.id,
+        Loc {
+            parent,
+            index,
+            path: path.clone(),
+        },
+    );
+    for (i, c) in node.children.iter().enumerate() {
+        path.push(i);
+        index_tree(c, Obj::Node(node.id), i, path, out);
+        path.pop();
+    }
+}
+
+fn null_ref() -> Value {
+    Value::object_ref("", NULL_PATH)
+}
+
+fn is_text_role(r: AccessRole) -> bool {
+    matches!(
+        r,
+        AccessRole::TextBox | AccessRole::MultilineTextBox | AccessRole::SearchBox
+    )
+}
+
+fn selectable_container(n: &AccessibilityNode) -> bool {
+    matches!(
+        n.access_role,
+        AccessRole::TabList
+            | AccessRole::ListBox
+            | AccessRole::List
+            | AccessRole::Tree
+            | AccessRole::Menu
+            | AccessRole::MenuBar
+    ) && n.children.iter().any(|c| c.states.selected.is_some())
+}
+
+/// Text exposed through `Text`: the value text when present, else the name.
+fn node_text(n: &AccessibilityNode) -> String {
+    match &n.value {
+        Some(AccessValue::Text(t)) => t.clone(),
+        _ => n.label.clone(),
+    }
+}
+
+fn number_of(n: &AccessibilityNode) -> Option<(f64, f64, f64, f64)> {
+    match n.value {
+        Some(AccessValue::Number {
+            now,
+            min,
+            max,
+            step,
+            ..
+        }) => Some((now, min, max, step)),
+        _ => None,
+    }
+}
+
+/// Flat description of one object, used to answer calls.
+struct Info<'a> {
+    node: Option<&'a AccessibilityNode>,
+    role: u32,
+    name: String,
+    description: String,
+    parent: Obj,
+    index: i32,
+    children: Vec<Obj>,
+    bounds: Rect,
+    interfaces: Vec<&'static str>,
+    states: u64,
+}
+
+impl Model {
+    fn obj_ref(&self, o: Obj) -> Value {
+        Value::object_ref(self.bus_name.clone(), o.path())
+    }
+
+    fn window_bounds(&self) -> Rect {
+        self.tree
+            .as_ref()
+            .map_or(Rect::new(0., 0., 0., 0.), |t| t.root.bounds)
+    }
+
+    fn info(&self, obj: Obj) -> Option<Info<'_>> {
+        match obj {
+            Obj::Root => Some(Info {
+                node: None,
+                role: role::APPLICATION,
+                name: self.app_name.clone(),
+                description: String::new(),
+                parent: Obj::Root,
+                index: -1,
+                children: vec![Obj::Window],
+                bounds: self.window_bounds(),
+                interfaces: vec![ACCESSIBLE, APPLICATION, COMPONENT],
+                states: (1 << state::ENABLED)
+                    | (1 << state::SENSITIVE)
+                    | (1 << state::SHOWING)
+                    | (1 << state::VISIBLE),
+            }),
+            Obj::Window => {
+                let tree = self.tree.as_ref()?;
+                Some(Info {
+                    node: None,
+                    role: role::FRAME,
+                    name: self.title.clone(),
+                    description: String::new(),
+                    parent: Obj::Root,
+                    index: 0,
+                    children: vec![Obj::Node(tree.root.id)],
+                    bounds: tree.root.bounds,
+                    interfaces: vec![ACCESSIBLE, COMPONENT],
+                    states: (1 << state::ENABLED)
+                        | (1 << state::SENSITIVE)
+                        | (1 << state::SHOWING)
+                        | (1 << state::VISIBLE)
+                        | (1 << state::ACTIVE)
+                        | (1 << state::OPAQUE)
+                        | (1 << state::FOCUSABLE),
+                })
+            }
+            Obj::Node(id) => {
+                let tree = self.tree.as_ref()?;
+                let loc = self.locs.get(&id)?;
+                let node = node_at(tree, &loc.path)?;
+                let mut interfaces = vec![ACCESSIBLE, COMPONENT];
+                if !node_actions(node).is_empty() {
+                    interfaces.push(ACTION);
+                }
+                if number_of(node).is_some() {
+                    interfaces.push(VALUE);
+                }
+                if is_text_role(node.access_role) {
+                    interfaces.push(TEXT);
+                    if !node.states.read_only {
+                        interfaces.push(EDITABLE_TEXT);
+                    }
+                }
+                if selectable_container(node) {
+                    interfaces.push(SELECTION);
+                }
+                let parent = if loc.parent == Obj::Root {
+                    Obj::Window
+                } else {
+                    loc.parent
+                };
+                Some(Info {
+                    node: Some(node),
+                    role: atspi_role(node.access_role),
+                    name: node.label.clone(),
+                    description: node.description.clone().unwrap_or_default(),
+                    parent: if id == tree.root.id {
+                        Obj::Window
+                    } else {
+                        parent
+                    },
+                    index: loc.index as i32,
+                    children: node.children.iter().map(|c| Obj::Node(c.id)).collect(),
+                    bounds: node.bounds,
+                    interfaces,
+                    states: state_bits(node),
+                })
+            }
+        }
+    }
+
+    fn extents(&self, info: &Info<'_>, coord: u32) -> (i32, i32, i32, i32) {
+        let b = info.bounds;
+        let (mut x, mut y) = (b.x, b.y);
+        match coord {
+            0 => {
+                x += self.origin.x;
+                y += self.origin.y;
+            }
+            2 => {
+                let pb = self
+                    .info(info.parent)
+                    .map_or(Rect::new(0., 0., 0., 0.), |p| p.bounds);
+                x -= pb.x;
+                y -= pb.y;
+            }
+            _ => {}
+        }
+        (
+            x.round() as i32,
+            y.round() as i32,
+            b.width.round() as i32,
+            b.height.round() as i32,
+        )
+    }
+
+    fn contains(&self, info: &Info<'_>, x: i32, y: i32, coord: u32) -> bool {
+        let (ex, ey, w, h) = self.extents(info, coord);
+        x >= ex && y >= ey && x < ex + w && y < ey + h
+    }
+
+    fn hit_test(&self, obj: Obj, x: i32, y: i32, coord: u32) -> Option<Obj> {
+        let info = self.info(obj)?;
+        if !self.contains(&info, x, y, coord) {
+            return None;
+        }
+        for c in info.children.iter().rev() {
+            if let Some(hit) = self.hit_test(*c, x, y, coord) {
+                return Some(hit);
+            }
+        }
+        Some(obj)
+    }
+
+    fn attributes(&self, info: &Info<'_>) -> Value {
+        let mut e = vec![(Value::string("toolkit"), Value::string("rusty-gui"))];
+        if let Some(n) = info.node {
+            if let AccessRole::Heading(level) = n.access_role {
+                e.push((Value::string("level"), Value::string(level.to_string())));
+            }
+            if let Some(s) = &n.shortcut {
+                e.push((Value::string("keyshortcuts"), Value::string(s.clone())));
+            }
+            if n.live != LivePoliteness::Off {
+                let live = if n.live == LivePoliteness::Assertive {
+                    "assertive"
+                } else {
+                    "polite"
+                };
+                e.push((Value::string("live"), Value::string(live)));
+            }
+        }
+        Value::dict(Type::String, Type::String, e)
+    }
+
+    // --- property tables ----------------------------------------------------------------
+
+    fn prop(&self, obj: Obj, interface: &str, name: &str) -> Option<Value> {
+        let info = self.info(obj)?;
+        if !info.interfaces.contains(&interface_static(interface)?) {
+            return None;
+        }
+        let node = info.node;
+        Some(match (interface, name) {
+            (ACCESSIBLE, "Name") => Value::string(info.name.clone()),
+            (ACCESSIBLE, "Description") => Value::string(info.description.clone()),
+            (ACCESSIBLE, "Parent") => {
+                if obj == Obj::Root {
+                    Value::object_ref(self.parent_ref.0.clone(), self.parent_ref.1.clone())
+                } else {
+                    self.obj_ref(info.parent)
+                }
+            }
+            (ACCESSIBLE, "ChildCount") => Value::Int32(info.children.len() as i32),
+            (ACCESSIBLE, "Locale") => Value::string("C"),
+            (ACCESSIBLE, "AccessibleId") => Value::string(match obj {
+                Obj::Node(id) => id.raw().to_string(),
+                _ => String::new(),
+            }),
+            (APPLICATION, "Id") => Value::Int32(0),
+            (APPLICATION, "ToolkitName") => Value::string("rusty-gui"),
+            (APPLICATION, "Version") => Value::string(env!("CARGO_PKG_VERSION")),
+            (APPLICATION, "AtspiVersion") => Value::string("2.1"),
+            (ACTION, "NActions") => Value::Int32(node_actions(node?).len() as i32),
+            (VALUE, _) => {
+                let (now, min, max, step) = number_of(node?)?;
+                match name {
+                    "MinimumValue" => Value::Double(min),
+                    "MaximumValue" => Value::Double(max),
+                    "CurrentValue" => Value::Double(now),
+                    "MinimumIncrement" => {
+                        Value::Double(if step > 0. { step } else { (max - min) / 100. })
+                    }
+                    "Text" => Value::string(
+                        node?
+                            .value
+                            .as_ref()
+                            .map(AccessValue::display)
+                            .unwrap_or_default(),
+                    ),
+                    _ => return None,
+                }
+            }
+            (TEXT, "CharacterCount") => Value::Int32(node_text(node?).chars().count() as i32),
+            (TEXT, "CaretOffset") => Value::Int32(node_text(node?).chars().count() as i32),
+            (SELECTION, "NSelectedChildren") => Value::Int32(
+                node?
+                    .children
+                    .iter()
+                    .filter(|c| c.states.selected == Some(true))
+                    .count() as i32,
+            ),
+            _ => return None,
+        })
+    }
+
+    fn prop_names(interface: &str) -> &'static [&'static str] {
+        match interface {
+            ACCESSIBLE => &[
+                "Name",
+                "Description",
+                "Parent",
+                "ChildCount",
+                "Locale",
+                "AccessibleId",
+            ],
+            APPLICATION => &["Id", "ToolkitName", "Version", "AtspiVersion"],
+            ACTION => &["NActions"],
+            VALUE => &[
+                "MinimumValue",
+                "MaximumValue",
+                "CurrentValue",
+                "MinimumIncrement",
+                "Text",
+            ],
+            TEXT => &["CharacterCount", "CaretOffset"],
+            SELECTION => &["NSelectedChildren"],
+            _ => &[],
+        }
+    }
+
+    // --- method dispatch -----------------------------------------------------------------
+
+    fn call(&self, msg: &Message, obj: Obj, queued: &mut Vec<(WidgetId, AccessAction)>) -> Message {
+        let iface = msg.interface.as_deref().unwrap_or_default().to_owned();
+        let member = msg.member.as_deref().unwrap_or_default().to_owned();
+        let args = &msg.body;
+        let ok = |body: Vec<Value>| Message::method_return(msg, body);
+        let fail = |name: &str, text: &str| Message::error(msg, name, text);
+        let int = |i: usize| args.get(i).and_then(Value::as_i32);
+        let uint = |i: usize| args.get(i).and_then(Value::as_u32).unwrap_or(0);
+        let Some(info) = self.info(obj) else {
+            return fail(errors::UNKNOWN_OBJECT, "no such accessible");
+        };
+        if !info
+            .interfaces
+            .contains(&interface_static(&iface).unwrap_or(""))
+        {
+            return fail(errors::UNKNOWN_INTERFACE, &iface);
+        }
+        let node = info.node;
+        match (iface.as_str(), member.as_str()) {
+            (ACCESSIBLE, "GetChildAtIndex") => match int(0)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| info.children.get(i))
+            {
+                Some(c) => ok(vec![self.obj_ref(*c)]),
+                None => fail(errors::INVALID_ARGS, "child index out of range"),
+            },
+            (ACCESSIBLE, "GetChildren") => ok(vec![Value::Array(
+                Type::Struct(vec![Type::String, Type::ObjectPath]),
+                info.children.iter().map(|c| self.obj_ref(*c)).collect(),
+            )]),
+            (ACCESSIBLE, "GetIndexInParent") => ok(vec![Value::Int32(info.index)]),
+            (ACCESSIBLE, "GetRole") => ok(vec![Value::UInt32(info.role)]),
+            (ACCESSIBLE, "GetRoleName" | "GetLocalizedRoleName") => {
+                ok(vec![Value::string(role_name(info.role))])
+            }
+            (ACCESSIBLE, "GetState") => ok(vec![Value::Array(
+                Type::UInt32,
+                state_words(info.states)
+                    .iter()
+                    .map(|w| Value::UInt32(*w))
+                    .collect(),
+            )]),
+            (ACCESSIBLE, "GetAttributes") => ok(vec![self.attributes(&info)]),
+            (ACCESSIBLE, "GetInterfaces") => {
+                ok(vec![Value::string_array(info.interfaces.iter().copied())])
+            }
+            (ACCESSIBLE, "GetApplication") => ok(vec![self.obj_ref(Obj::Root)]),
+            (ACCESSIBLE, "GetRelationSet") => ok(vec![Value::Array(
+                Type::Struct(vec![
+                    Type::UInt32,
+                    Type::Array(Box::new(Type::Struct(vec![Type::String, Type::ObjectPath]))),
+                ]),
+                vec![],
+            )]),
+            (APPLICATION, "GetLocale") => ok(vec![Value::string("C")]),
+            (APPLICATION, "GetApplicationBusAddress") => ok(vec![Value::string("")]),
+            (COMPONENT, "Contains") => {
+                let hit = self.contains(&info, int(0).unwrap_or(0), int(1).unwrap_or(0), uint(2));
+                ok(vec![Value::Bool(hit)])
+            }
+            (COMPONENT, "GetAccessibleAtPoint") => {
+                let hit = self.hit_test(obj, int(0).unwrap_or(0), int(1).unwrap_or(0), uint(2));
+                ok(vec![hit.map_or_else(null_ref, |o| self.obj_ref(o))])
+            }
+            (COMPONENT, "GetExtents") => {
+                let (x, y, w, h) = self.extents(&info, uint(0));
+                ok(vec![Value::Struct(vec![
+                    Value::Int32(x),
+                    Value::Int32(y),
+                    Value::Int32(w),
+                    Value::Int32(h),
+                ])])
+            }
+            (COMPONENT, "GetPosition") => {
+                let (x, y, _, _) = self.extents(&info, uint(0));
+                ok(vec![Value::Int32(x), Value::Int32(y)])
+            }
+            (COMPONENT, "GetSize") => {
+                let (_, _, w, h) = self.extents(&info, 1);
+                ok(vec![Value::Int32(w), Value::Int32(h)])
+            }
+            (COMPONENT, "GetLayer") => ok(vec![Value::UInt32(if matches!(obj, Obj::Node(_)) {
+                3
+            } else {
+                7
+            })]),
+            (COMPONENT, "GetMDIZOrder") => ok(vec![Value::Int16(0)]),
+            (COMPONENT, "GetAlpha") => ok(vec![Value::Double(1.0)]),
+            (COMPONENT, "GrabFocus") => match (obj, node) {
+                (Obj::Node(id), Some(n))
+                    if n.supports(AccessActionKind::Focus) && !n.states.disabled =>
+                {
+                    queued.push((id, AccessAction::Focus));
+                    ok(vec![Value::Bool(true)])
+                }
+                _ => ok(vec![Value::Bool(false)]),
+            },
+            (COMPONENT, "SetExtents" | "SetPosition" | "SetSize") => ok(vec![Value::Bool(false)]),
+            (ACTION, _) => self.action_call(msg, obj, node, &member, queued),
+            (VALUE, _) => fail(errors::UNKNOWN_METHOD, &member),
+            (TEXT, "GetText") => {
+                let text: Vec<char> = node.map(node_text).unwrap_or_default().chars().collect();
+                let start = int(0).unwrap_or(0).clamp(0, text.len() as i32) as usize;
+                let end = match int(1) {
+                    Some(e) if e >= 0 => (e as usize).min(text.len()),
+                    _ => text.len(),
+                };
+                ok(vec![Value::string(
+                    text[start.min(end)..end].iter().collect::<String>(),
+                )])
+            }
+            (TEXT, "GetCharacterCount") => ok(vec![Value::Int32(
+                node.map(node_text).unwrap_or_default().chars().count() as i32,
+            )]),
+            (TEXT, "GetCaretOffset") => ok(vec![Value::Int32(
+                node.map(node_text).unwrap_or_default().chars().count() as i32,
+            )]),
+            (TEXT, "GetNSelections") => ok(vec![Value::Int32(0)]),
+            (TEXT, "SetCaretOffset") => ok(vec![Value::Bool(false)]),
+            (TEXT, "GetCharacterAtOffset") => {
+                let c = node
+                    .map(node_text)
+                    .unwrap_or_default()
+                    .chars()
+                    .nth(int(0).unwrap_or(-1).max(0) as usize);
+                ok(vec![Value::Int32(c.map_or(0, |c| c as i32))])
+            }
+            (EDITABLE_TEXT, "SetTextContents") => match (obj, args.first().and_then(Value::as_str))
+            {
+                (Obj::Node(id), Some(t)) => {
+                    queued.push((id, AccessAction::SetValueText(t.to_owned())));
+                    ok(vec![Value::Bool(true)])
+                }
+                _ => fail(errors::INVALID_ARGS, "expected text"),
+            },
+            (EDITABLE_TEXT, "InsertText") => {
+                let (Obj::Node(id), Some(pos), Some(t)) =
+                    (obj, int(0), args.get(1).and_then(Value::as_str))
+                else {
+                    return fail(errors::INVALID_ARGS, "expected (position, text, length)");
+                };
+                let mut chars: Vec<char> =
+                    node.map(node_text).unwrap_or_default().chars().collect();
+                let at = pos.clamp(0, chars.len() as i32) as usize;
+                let tail = chars.split_off(at);
+                chars.extend(t.chars());
+                chars.extend(tail);
+                queued.push((id, AccessAction::SetValueText(chars.into_iter().collect())));
+                ok(vec![Value::Bool(true)])
+            }
+            (EDITABLE_TEXT, "DeleteText") => {
+                let (Obj::Node(id), Some(s), Some(e)) = (obj, int(0), int(1)) else {
+                    return fail(errors::INVALID_ARGS, "expected (start, end)");
+                };
+                let mut chars: Vec<char> =
+                    node.map(node_text).unwrap_or_default().chars().collect();
+                let (s, e) = (
+                    s.clamp(0, chars.len() as i32) as usize,
+                    e.clamp(0, chars.len() as i32) as usize,
+                );
+                if s < e {
+                    chars.drain(s..e);
+                    queued.push((id, AccessAction::SetValueText(chars.into_iter().collect())));
+                }
+                ok(vec![Value::Bool(s < e)])
+            }
+            (EDITABLE_TEXT, "CopyText" | "CutText" | "PasteText") => ok(vec![Value::Bool(false)]),
+            (SELECTION, _) => self.selection_call(msg, node, &member, queued),
+            _ => fail(errors::UNKNOWN_METHOD, &member),
+        }
+    }
+
+    fn action_call(
+        &self,
+        msg: &Message,
+        obj: Obj,
+        node: Option<&AccessibilityNode>,
+        member: &str,
+        queued: &mut Vec<(WidgetId, AccessAction)>,
+    ) -> Message {
+        let acts = node.map(node_actions).unwrap_or_default();
+        let index = msg
+            .body
+            .first()
+            .and_then(Value::as_i32)
+            .and_then(|i| usize::try_from(i).ok());
+        let at = index.and_then(|i| acts.get(i)).copied();
+        let ok = |body: Vec<Value>| Message::method_return(msg, body);
+        match member {
+            "GetNActions" => ok(vec![Value::Int32(acts.len() as i32)]),
+            "GetName" | "GetLocalizedName" => ok(vec![Value::string(at.map_or("", |a| a.0))]),
+            "GetDescription" => ok(vec![Value::string("")]),
+            "GetKeyBinding" => ok(vec![Value::string(
+                node.and_then(|n| n.shortcut.clone())
+                    .filter(|_| index == Some(0))
+                    .unwrap_or_default(),
+            )]),
+            "GetActions" => ok(vec![Value::Array(
+                Type::Struct(vec![Type::String, Type::String, Type::String]),
+                acts.iter()
+                    .map(|a| {
+                        Value::Struct(vec![
+                            Value::string(a.0),
+                            Value::string(""),
+                            Value::string(""),
+                        ])
+                    })
+                    .collect(),
+            )]),
+            "DoAction" => match (obj, at) {
+                (Obj::Node(id), Some((_, kind))) => {
+                    let action = match kind {
+                        AccessActionKind::Increment => AccessAction::Increment,
+                        AccessActionKind::Decrement => AccessAction::Decrement,
+                        AccessActionKind::Expand => AccessAction::Expand,
+                        AccessActionKind::Collapse => AccessAction::Collapse,
+                        AccessActionKind::ShowMenu => AccessAction::ShowMenu,
+                        _ => AccessAction::Press,
+                    };
+                    queued.push((id, action));
+                    ok(vec![Value::Bool(true)])
+                }
+                _ => ok(vec![Value::Bool(false)]),
+            },
+            _ => Message::error(msg, errors::UNKNOWN_METHOD, member),
+        }
+    }
+
+    fn selection_call(
+        &self,
+        msg: &Message,
+        node: Option<&AccessibilityNode>,
+        member: &str,
+        queued: &mut Vec<(WidgetId, AccessAction)>,
+    ) -> Message {
+        let Some(n) = node else {
+            return Message::error(msg, errors::UNKNOWN_METHOD, member);
+        };
+        let index = msg
+            .body
+            .first()
+            .and_then(Value::as_i32)
+            .and_then(|i| usize::try_from(i).ok());
+        let selected: Vec<&AccessibilityNode> = n
+            .children
+            .iter()
+            .filter(|c| c.states.selected == Some(true))
+            .collect();
+        let ok = |body: Vec<Value>| Message::method_return(msg, body);
+        match member {
+            "GetNSelectedChildren" => ok(vec![Value::Int32(selected.len() as i32)]),
+            "GetSelectedChild" => match index.and_then(|i| selected.get(i)) {
+                Some(c) => ok(vec![self.obj_ref(Obj::Node(c.id))]),
+                None => Message::error(msg, errors::INVALID_ARGS, "no such selected child"),
+            },
+            "IsChildSelected" => ok(vec![Value::Bool(
+                index
+                    .and_then(|i| n.children.get(i))
+                    .is_some_and(|c| c.states.selected == Some(true)),
+            )]),
+            "SelectChild" => match index.and_then(|i| n.children.get(i)) {
+                Some(c) if !c.states.disabled => {
+                    queued.push((c.id, AccessAction::Press));
+                    ok(vec![Value::Bool(true)])
+                }
+                _ => ok(vec![Value::Bool(false)]),
+            },
+            "DeselectChild" | "DeselectSelectedChild" | "SelectAll" | "ClearSelection" => {
+                ok(vec![Value::Bool(false)])
+            }
+            _ => Message::error(msg, errors::UNKNOWN_METHOD, member),
+        }
+    }
+}
+
+fn interface_static(name: &str) -> Option<&'static str> {
+    [
+        ACCESSIBLE,
+        APPLICATION,
+        COMPONENT,
+        ACTION,
+        VALUE,
+        TEXT,
+        EDITABLE_TEXT,
+        SELECTION,
+    ]
+    .into_iter()
+    .find(|i| *i == name)
+}
+
+struct Props<'a>(&'a mut Model);
+
+impl PropertySource for Props<'_> {
+    fn get_property(&self, path: &str, interface: &str, name: &str) -> Option<Value> {
+        self.0.prop(Obj::from_path(path)?, interface, name)
+    }
+    fn all_properties(&self, path: &str, interface: &str) -> Option<Vec<(String, Value)>> {
+        let obj = Obj::from_path(path)?;
+        let info = self.0.info(obj)?;
+        if !info.interfaces.contains(&interface_static(interface)?) {
+            return None;
+        }
+        Some(
+            Model::prop_names(interface)
+                .iter()
+                .filter_map(|n| self.0.prop(obj, interface, n).map(|v| ((*n).to_owned(), v)))
+                .collect(),
+        )
+    }
+    fn set_property(
+        &mut self,
+        path: &str,
+        interface: &str,
+        name: &str,
+        value: &Value,
+    ) -> std::result::Result<(), &'static str> {
+        let Some(Obj::Node(id)) = Obj::from_path(path) else {
+            return Err(errors::UNKNOWN_OBJECT);
+        };
+        match (interface, name) {
+            (VALUE, "CurrentValue") => {
+                let v = value.as_f64().ok_or(errors::INVALID_ARGS)?;
+                self.0.pending.push((id, AccessAction::SetValueNumber(v)));
+                Ok(())
+            }
+            _ => Err(errors::PROPERTY_READ_ONLY),
+        }
+    }
+}
+
+fn interface_infos() -> Vec<InterfaceInfo> {
+    let m = |name: &'static str| MethodInfo { name, args: vec![] };
+    let iface =
+        |name: &'static str, methods: &[&'static str], props: &[&'static str]| InterfaceInfo {
+            name,
+            methods: methods.iter().map(|n| m(n)).collect(),
+            signals: vec![],
+            properties: props
+                .iter()
+                .map(|p| PropertyInfo {
+                    name: p,
+                    signature: "v",
+                    access: "read",
+                })
+                .collect(),
+        };
+    vec![
+        iface(
+            ACCESSIBLE,
+            &[
+                "GetChildAtIndex",
+                "GetChildren",
+                "GetIndexInParent",
+                "GetRole",
+                "GetRoleName",
+                "GetState",
+                "GetAttributes",
+                "GetInterfaces",
+                "GetApplication",
+            ],
+            Model::prop_names(ACCESSIBLE),
+        ),
+        iface(
+            COMPONENT,
+            &[
+                "Contains",
+                "GetAccessibleAtPoint",
+                "GetExtents",
+                "GrabFocus",
+            ],
+            &[],
+        ),
+        iface(
+            ACTION,
+            &["GetName", "DoAction", "GetActions"],
+            &["NActions"],
+        ),
+        iface(VALUE, &[], Model::prop_names(VALUE)),
+        iface(TEXT, &["GetText"], Model::prop_names(TEXT)),
+        iface(
+            EDITABLE_TEXT,
+            &["SetTextContents", "InsertText", "DeleteText"],
+            &[],
+        ),
+        iface(
+            SELECTION,
+            &["GetSelectedChild", "SelectChild", "IsChildSelected"],
+            &["NSelectedChildren"],
+        ),
+    ]
+}
+
+/// Exports an accessibility tree on the AT-SPI bus.
+#[derive(Debug)]
+pub struct AtspiAdapter {
+    conn: Connection,
+    model: Model,
+    outbox: Vec<Message>,
+    embed_serial: Option<u32>,
+}
+
+/// `true` when the environment opts out of AT-SPI (`RUSTY_GUI_A11Y=0|off|false|no`).
+#[must_use]
+pub fn opted_out() -> bool {
+    std::env::var("RUSTY_GUI_A11Y")
+        .map(|v| {
+            matches!(
+                v.to_ascii_lowercase().as_str(),
+                "0" | "off" | "false" | "no"
+            )
+        })
+        .unwrap_or(false)
+}
+
+fn forced_on() -> bool {
+    std::env::var("RUSTY_GUI_A11Y")
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+/// Finds and connects to the accessibility bus. `Ok(None)` means accessibility is not wanted
+/// (no session bus, not enabled); errors mean it was wanted but unreachable. Blocks for at
+/// most a few hundred milliseconds.
+pub fn connect_a11y_bus() -> Result<Option<Connection>> {
+    let Some(session) = session_bus_address() else {
+        return Ok(None);
+    };
+    let mut bus = Connection::connect(&session, START_TIMEOUT)?;
+    bus.hello(START_TIMEOUT)?;
+    if !forced_on() {
+        let get = Message::method_call(
+            Some("org.a11y.Bus"),
+            "/org/a11y/bus",
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+        )
+        .with_body(vec![
+            Value::string("org.a11y.Status"),
+            Value::string("IsEnabled"),
+        ]);
+        let enabled = match bus.call_blocking(get, START_TIMEOUT) {
+            Ok(body) => body
+                .first()
+                .map(Value::unwrap_variant)
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            Err(Error::Remote { .. }) => false,
+            Err(e) => return Err(e),
+        };
+        if !enabled {
+            return Ok(None);
+        }
+    }
+    let call = Message::method_call(
+        Some("org.a11y.Bus"),
+        "/org/a11y/bus",
+        Some("org.a11y.Bus"),
+        "GetAddress",
+    );
+    let body = bus.call_blocking(call, START_TIMEOUT)?;
+    let Some(addr) = body.first().and_then(Value::as_str) else {
+        return Err(Error::Protocol("GetAddress returned no address".into()));
+    };
+    let mut a11y = Connection::connect(addr, START_TIMEOUT)?;
+    a11y.hello(START_TIMEOUT)?;
+    Ok(Some(a11y))
+}
+
+impl AtspiAdapter {
+    /// Connects to the accessibility bus if one is available and wanted. Returns `None`
+    /// silently otherwise (including on every error).
+    #[must_use]
+    pub fn connect(app_name: &str) -> Option<Self> {
+        if opted_out() {
+            return None;
+        }
+        let conn = connect_a11y_bus().ok().flatten()?;
+        Self::with_connection(conn, app_name).ok()
+    }
+
+    /// Wraps an already-authenticated connection and registers with the AT-SPI registry via
+    /// `Socket.Embed` (the reply is processed asynchronously).
+    pub fn with_connection(mut conn: Connection, app_name: &str) -> Result<Self> {
+        let bus_name = conn.unique_name().unwrap_or(":1.0").to_owned();
+        let embed = Message::method_call(
+            Some("org.a11y.atspi.Registry"),
+            ROOT_PATH,
+            Some("org.a11y.atspi.Socket"),
+            "Embed",
+        )
+        .with_body(vec![Value::object_ref(bus_name.clone(), ROOT_PATH)]);
+        let serial = conn.send(embed)?;
+        Ok(Self {
+            conn,
+            model: Model {
+                bus_name,
+                app_name: app_name.to_owned(),
+                title: app_name.to_owned(),
+                origin: Point::new(0., 0.),
+                parent_ref: (String::new(), NULL_PATH.to_owned()),
+                tree: None,
+                locs: HashMap::new(),
+                pending: Vec::new(),
+            },
+            outbox: Vec::new(),
+            embed_serial: Some(serial),
+        })
+    }
+
+    /// File descriptor for `poll`.
+    #[must_use]
+    pub fn raw_fd(&self) -> std::os::fd::RawFd {
+        self.conn.raw_fd()
+    }
+
+    /// Whether the fd should also be polled for writability.
+    #[must_use]
+    pub fn wants_write(&self) -> bool {
+        self.conn.wants_write()
+    }
+
+    /// Sets the window title shown on the frame object.
+    pub fn set_title(&mut self, title: &str) {
+        title.clone_into(&mut self.model.title);
+    }
+
+    /// Screen position of the window's top-left corner, used for screen-relative extents.
+    pub fn set_window_origin(&mut self, origin: Point) {
+        self.model.origin = origin;
+    }
+
+    /// Reads and answers whatever is pending on the socket. Returns the assistive-technology
+    /// actions to perform on the UI. `Err(Disconnected)` means the bus went away; drop the
+    /// adapter.
+    pub fn pump(&mut self) -> Result<Vec<(WidgetId, AccessAction)>> {
+        let read = self.conn.pump();
+        while let Some(msg) = self.conn.next_message() {
+            if let Some(reply) = self.handle_message(&msg) {
+                self.outbox.push(reply);
+            }
+        }
+        read?;
+        self.flush_outbox()?;
+        Ok(std::mem::take(&mut self.model.pending))
+    }
+
+    fn flush_outbox(&mut self) -> Result<()> {
+        for m in std::mem::take(&mut self.outbox) {
+            self.conn.send(m)?;
+        }
+        self.conn.flush()
+    }
+
+    /// Handles one incoming message, returning the reply to send (if any).
+    pub fn handle_message(&mut self, msg: &Message) -> Option<Message> {
+        match msg.kind {
+            MessageType::MethodReturn | MessageType::Error
+                if msg.reply_serial == self.embed_serial && self.embed_serial.is_some() =>
+            {
+                self.embed_serial = None;
+                if let Some(Value::Struct(f)) = msg.body.first() {
+                    if let (Some(n), Some(p)) = (
+                        f.first().and_then(Value::as_str),
+                        f.get(1).and_then(Value::as_str),
+                    ) {
+                        self.model.parent_ref = (n.to_owned(), p.to_owned());
+                    }
+                }
+                None
+            }
+            MessageType::MethodCall => Some(self.dispatch_call(msg)),
+            _ => None,
+        }
+    }
+
+    fn dispatch_call(&mut self, msg: &Message) -> Message {
+        let path = msg.path.clone().unwrap_or_default();
+        let Some(obj) = Obj::from_path(&path) else {
+            return Message::error(msg, errors::UNKNOWN_OBJECT, &path);
+        };
+        if let Some(r) = handle_peer(msg) {
+            return r;
+        }
+        if msg.interface.as_deref() == Some("org.freedesktop.DBus.Introspectable") {
+            let children: Vec<String> = self
+                .model
+                .info(obj)
+                .map(|i| {
+                    i.children
+                        .iter()
+                        .map(|c| c.path().rsplit('/').next().unwrap_or("").to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let xml = introspect_xml(&interface_infos(), &children);
+            return introspect_call(msg, &xml)
+                .unwrap_or_else(|| Message::error(msg, errors::UNKNOWN_METHOD, "Introspect"));
+        }
+        if let Some(r) = handle_properties(msg, &mut Props(&mut self.model)) {
+            return r;
+        }
+        let mut queued = Vec::new();
+        let reply = self.model.call(msg, obj, &mut queued);
+        self.model.pending.extend(queued);
+        reply
+    }
+
+    /// Installs a fresh layout snapshot and queues the resulting AT-SPI events.
+    pub fn update(&mut self, layout: &LayoutNode, focused: Option<WidgetId>) -> Result<()> {
+        let tree = AccessibilityTree::from_layout(layout, focused);
+        self.update_tree(tree)
+    }
+
+    /// Like [`AtspiAdapter::update`] for an existing snapshot.
+    pub fn update_tree(&mut self, tree: AccessibilityTree) -> Result<()> {
+        if self.model.tree.as_ref() == Some(&tree) {
+            return Ok(());
+        }
+        let old = self.model.tree.take();
+        let old_locs = std::mem::take(&mut self.model.locs);
+        let mut locs = HashMap::new();
+        index_tree(&tree.root, Obj::Window, 0, &mut Vec::new(), &mut locs);
+        self.model.locs = locs;
+        self.model.tree = Some(tree);
+        match old {
+            None => {
+                self.emit_window("Create");
+                self.emit_window("Activate");
+            }
+            Some(old) => {
+                let new = self.model.tree.clone();
+                if let Some(new) = new {
+                    self.emit_changes(&old, &new, &old_locs);
+                }
+            }
+        }
+        self.flush_outbox()
+    }
+
+    fn event(
+        &mut self,
+        (interface, member): (&str, &str),
+        obj: Obj,
+        detail: &str,
+        d1: i32,
+        d2: i32,
+        any: Value,
+    ) {
+        let mut m = Message::signal(&obj.path(), interface, member).with_body(vec![
+            Value::string(detail),
+            Value::Int32(d1),
+            Value::Int32(d2),
+            Value::variant(any),
+            Value::dict(Type::String, Type::Variant, vec![]),
+        ]);
+        m.destination = None;
+        self.outbox.push(m);
+    }
+
+    fn emit_window(&mut self, member: &str) {
+        let name = Value::string(self.model.title.clone());
+        self.event((EVENT_WINDOW, member), Obj::Window, "", 0, 0, name);
+    }
+
+    fn emit_state(&mut self, obj: Obj, bit: u32, on: bool) {
+        self.event(
+            (EVENT_OBJECT, "StateChanged"),
+            obj,
+            state_name(bit),
+            i32::from(on),
+            0,
+            Value::Int32(0),
+        );
+    }
+
+    fn emit_changes(
+        &mut self,
+        old: &AccessibilityTree,
+        new: &AccessibilityTree,
+        old_locs: &HashMap<WidgetId, Loc>,
+    ) {
+        for change in diff_trees(old, new) {
+            match change {
+                AccessibilityChange::Created { id, parent } => {
+                    let Some(p) = parent else { continue };
+                    let index = self.model.locs.get(&id).map_or(0, |l| l.index) as i32;
+                    let child = self.model.obj_ref(Obj::Node(id));
+                    self.event(
+                        (EVENT_OBJECT, "ChildrenChanged"),
+                        Obj::Node(p),
+                        "add",
+                        index,
+                        0,
+                        child,
+                    );
+                }
+                AccessibilityChange::Removed { id } => {
+                    let Some(loc) = old_locs.get(&id) else {
+                        continue;
+                    };
+                    let parent = match loc.parent {
+                        Obj::Node(p) if self.model.locs.contains_key(&p) => Obj::Node(p),
+                        Obj::Node(_) => continue,
+                        other => other,
+                    };
+                    let child = self.model.obj_ref(Obj::Node(id));
+                    self.event(
+                        (EVENT_OBJECT, "ChildrenChanged"),
+                        parent,
+                        "remove",
+                        loc.index as i32,
+                        0,
+                        child,
+                    );
+                }
+                AccessibilityChange::Changed { id, changes } => {
+                    let (Some(o), Some(n)) = (old.find(id), new.find(id)) else {
+                        continue;
+                    };
+                    let obj = Obj::Node(id);
+                    for c in changes {
+                        match c {
+                            NodeChange::Name => {
+                                self.event(
+                                    (EVENT_OBJECT, "PropertyChange"),
+                                    obj,
+                                    "accessible-name",
+                                    0,
+                                    0,
+                                    Value::string(n.label.clone()),
+                                );
+                            }
+                            NodeChange::Description => {
+                                self.event(
+                                    (EVENT_OBJECT, "PropertyChange"),
+                                    obj,
+                                    "accessible-description",
+                                    0,
+                                    0,
+                                    Value::string(n.description.clone().unwrap_or_default()),
+                                );
+                            }
+                            NodeChange::Role => {
+                                self.event(
+                                    (EVENT_OBJECT, "PropertyChange"),
+                                    obj,
+                                    "accessible-role",
+                                    0,
+                                    0,
+                                    Value::UInt32(atspi_role(n.access_role)),
+                                );
+                            }
+                            NodeChange::Value => self.emit_value(obj, o, n),
+                            NodeChange::States => {
+                                let diff =
+                                    (state_bits(o) ^ state_bits(n)) & !(1u64 << state::FOCUSED);
+                                let after = state_bits(n);
+                                for bit in 0..64u32 {
+                                    if diff & (1u64 << bit) != 0 {
+                                        self.emit_state(obj, bit, after & (1u64 << bit) != 0);
+                                    }
+                                }
+                            }
+                            NodeChange::Actions | NodeChange::Bounds | NodeChange::Children => {}
+                        }
+                    }
+                }
+                AccessibilityChange::FocusMoved { from, to } => {
+                    if let Some(f) = from.filter(|f| new.find(*f).is_some()) {
+                        self.emit_state(Obj::Node(f), state::FOCUSED, false);
+                    }
+                    if let Some(t) = to {
+                        self.emit_state(Obj::Node(t), state::FOCUSED, true);
+                    }
+                }
+                AccessibilityChange::Announcement {
+                    id,
+                    text,
+                    politeness,
+                } => {
+                    let level = if politeness == LivePoliteness::Assertive {
+                        2
+                    } else {
+                        1
+                    };
+                    self.event(
+                        (EVENT_OBJECT, "Announcement"),
+                        Obj::Node(id),
+                        "",
+                        level,
+                        0,
+                        Value::string(text),
+                    );
+                }
+            }
+        }
+    }
+
+    fn emit_value(&mut self, obj: Obj, old: &AccessibilityNode, new: &AccessibilityNode) {
+        if let Some((now, ..)) = number_of(new) {
+            self.event(
+                (EVENT_OBJECT, "PropertyChange"),
+                obj,
+                "accessible-value",
+                0,
+                0,
+                Value::Double(now),
+            );
+        } else if is_text_role(new.access_role) {
+            let (o, n) = (node_text(old), node_text(new));
+            if !o.is_empty() {
+                self.event(
+                    (EVENT_OBJECT, "TextChanged"),
+                    obj,
+                    "delete",
+                    0,
+                    o.chars().count() as i32,
+                    Value::string(o),
+                );
+            }
+            if !n.is_empty() {
+                self.event(
+                    (EVENT_OBJECT, "TextChanged"),
+                    obj,
+                    "insert",
+                    0,
+                    n.chars().count() as i32,
+                    Value::string(n),
+                );
+            }
+        }
+    }
+
+    /// Messages queued for sending (exposed for tests that drive the adapter without a socket).
+    #[must_use]
+    pub fn queued_signals(&self) -> &[Message] {
+        &self.outbox
+    }
+}
