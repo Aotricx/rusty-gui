@@ -554,11 +554,7 @@ fn a_reader_is_flowing_text_with_no_box_and_reports_its_height() {
         assert!(!node.interactive, "a reader takes no focus");
         let height = h.widget.content_height();
         assert!(height > 20.0 && height < 160.0, "{height}");
-        assert!(
-            h.audit().is_empty(),
-            "compact={compact}: {:?}",
-            h.audit()
-        );
+        assert!(h.audit().is_empty(), "compact={compact}: {:?}", h.audit());
         // No fill and no border: the corner shows the host background.
         let pm = h.render();
         let bg = Theme::default_light().palette.bg;
@@ -615,6 +611,9 @@ fn a_reader_shows_a_pointer_over_a_link_and_the_default_cursor_elsewhere() {
         x += 6.0;
     }
     assert!(saw_pointer);
-    let resp = h.dispatch(&Event::PointerMove(Point::new(node.bounds.x + 2.0, y + 60.0)));
+    let resp = h.dispatch(&Event::PointerMove(Point::new(
+        node.bounds.x + 2.0,
+        y + 60.0,
+    )));
     assert_ne!(resp.cursor, Some(rusty_gui::input::CursorIcon::Text));
 }
