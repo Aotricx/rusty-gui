@@ -7,6 +7,7 @@ use crate::error::ClipboardError;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryClipboard {
     text: Option<String>,
+    html: Option<String>,
     image: Option<Vec<u8>>,
 }
 
@@ -16,6 +17,7 @@ impl MemoryClipboard {
     pub const fn new() -> Self {
         Self {
             text: None,
+            html: None,
             image: None,
         }
     }
@@ -25,6 +27,7 @@ impl MemoryClipboard {
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
             text: Some(text.into()),
+            html: None,
             image: None,
         }
     }
@@ -32,6 +35,7 @@ impl MemoryClipboard {
     /// Clears any stored clipboard text.
     pub fn clear(&mut self) {
         self.text = None;
+        self.html = None;
         self.image = None;
     }
 
@@ -49,7 +53,18 @@ impl Clipboard for MemoryClipboard {
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         self.text = Some(text.to_string());
+        self.html = None;
         self.image = None;
+        Ok(())
+    }
+
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(self.html.clone())
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        self.write_text(text)?;
+        self.html = Some(html.to_string());
         Ok(())
     }
 
@@ -65,6 +80,7 @@ impl Clipboard for MemoryClipboard {
         }
         self.image = Some(png.to_vec());
         self.text = None;
+        self.html = None;
         Ok(())
     }
 }

@@ -20,6 +20,17 @@ pub trait Clipboard {
     /// Replaces the clipboard contents with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError>;
 
+    /// Reads the HTML flavor of the clipboard, `Ok(None)` when it has none.
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(None)
+    }
+
+    /// Replaces the clipboard with `text` and, where the backend can, an HTML flavor of it.
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        let _ = html;
+        self.write_text(text)
+    }
+
     /// Reads an image from the clipboard as PNG-encoded bytes, returning `Ok(None)` when the
     /// clipboard holds no image. Backends without image support return `Ok(None)`.
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
@@ -95,6 +106,14 @@ impl Clipboard for SystemClipboard {
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         self.inner.write_text(text)
+    }
+
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        self.inner.read_html()
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        self.inner.write_rich(text, html)
     }
 
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {

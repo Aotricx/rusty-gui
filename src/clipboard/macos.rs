@@ -237,6 +237,53 @@ impl Clipboard for MacOsClipboard {
         Ok(())
     }
 
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        let ptype = unsafe { alloc_nsstring_from_str("public.html") };
+        if ptype.is_null() {
+            return Ok(None);
+        }
+        let ns_str = unsafe { msg_id_id(pb, sel("stringForType:"), ptype) };
+        unsafe { msg_void(ptype, sel("release")) };
+        if ns_str.is_null() {
+            return Ok(None);
+        }
+        let c_ptr = unsafe { msg_cstr(ns_str, sel("UTF8String")) };
+        if c_ptr.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            unsafe { CStr::from_ptr(c_ptr) }
+                .to_string_lossy()
+                .into_owned(),
+        ))
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        self.write_text(text)?;
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        unsafe {
+            let ptype = alloc_nsstring_from_str("public.html");
+            let value = alloc_nsstring_from_str(html);
+            let ok = !ptype.is_null()
+                && !value.is_null()
+                && msg_bool_id_id(pb, sel("setString:forType:"), value, ptype) != 0;
+            for object in [ptype, value] {
+                if !object.is_null() {
+                    msg_void(object, sel("release"));
+                }
+            }
+            if !ok {
+                return Err(ClipboardError::Failed(
+                    "NSPasteboard HTML write failed".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
         let _pool = AutoreleasePool::new();
         let pb = unsafe { general_pasteboard() }?;

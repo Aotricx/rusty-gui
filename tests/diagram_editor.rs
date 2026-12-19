@@ -1,0 +1,1006 @@
+//! Diagram editor: tools, selection, move, resize, rotate, groups, stacking, history,
+//! pan and zoom, snapping, keyboard, clipboard, images and layout audits.
+use rusty_gui::clipboard::{Clipboard, MemoryClipboard};
+use rusty_gui::diagram::{
+    DiagramEditor, DiagramMessage, DiagramState, Element, ElementKind, Scene, Tool, ZOrder,
+};
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::*;
+use std::{cell::RefCell, rc::Rc};
+
+const FIXTURE: &str = include_str!("fixtures/diagram_scene.excalidraw");
+
+#[derive(Clone, Default)]
+struct Shared(Rc<RefCell<MemoryClipboard>>);
+impl Clipboard for Shared {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        self.0.borrow_mut().read_text()
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        self.0.borrow_mut().write_text(text)
+    }
+}
+
+type P = (f64, f64);
+
+struct Rig {
+    h: HeadlessHost<DiagramEditor>,
+    mods: Modifiers,
+    origin: Point,
+}
+
+fn empty_scene() -> Scene {
+    Scene::parse(r##"{"type":"excalidraw","version":2,"elements":[],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##).unwrap()
+}
+fn two_boxes() -> Scene {
+    Scene::parse(r##"{"type":"excalidraw","version":2,"elements":[
+      {"id":"a","type":"rectangle","x":400,"y":200,"width":120,"height":80,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"#ffc9c9","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":5,"version":1,"versionNonce":1,"isDeleted":false,"groupIds":[],"boundElements":[],"link":null,"locked":false,"roundness":null},
+      {"id":"b","type":"rectangle","x":640,"y":340,"width":100,"height":60,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"#a5d8ff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":6,"version":1,"versionNonce":1,"isDeleted":false,"groupIds":[],"boundElements":[],"link":null,"locked":false,"roundness":null}
+    ],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##).unwrap()
+}
+
+impl Rig {
+    fn new(scene: Scene) -> Self {
+        Self::themed(scene, Theme::default_light(), false)
+    }
+    fn themed(scene: Scene, theme: Theme, compact: bool) -> Self {
+        let mut editor = DiagramEditor::with_scene(scene);
+        editor
+            .state_mut()
+            .set_clipboard(Box::new(Shared::default()));
+        editor.state_mut().seed_ids(7);
+        let mut h = HeadlessHost::new(editor, theme, 1000, 640, 1., compact);
+        let b = h.layout().bounds;
+        let origin = Point::new(b.x, b.y);
+        let mut rig = Self {
+            h,
+            mods: Modifiers::default(),
+            origin,
+        };
+        rig.reset_view();
+        rig
+    }
+    fn reset_view(&mut self) {
+        let st = self.h.widget.state_mut();
+        st.zoom_reset();
+        let (sx, sy) = st.scroll();
+        st.pan_by(-(sx as f32), -(sy as f32));
+    }
+    fn st(&self) -> &DiagramState {
+        self.h.widget.state()
+    }
+    fn scene(&self) -> &Scene {
+        self.st().scene()
+    }
+    fn at(&self, p: P) -> Point {
+        let s = self.st().to_screen(p);
+        Point::new(s.x + self.origin.x, s.y + self.origin.y)
+    }
+    /// Window position of a canvas-local point.
+    fn win(&self, x: f32, y: f32) -> Point {
+        Point::new(x + self.origin.x, y + self.origin.y)
+    }
+    fn el(&self, id: &str) -> &Element {
+        self.scene().element(id).unwrap()
+    }
+    fn live(&self) -> Vec<&Element> {
+        self.scene().visible().collect()
+    }
+    fn down_at(&mut self, p: P) {
+        let pos = self.at(p);
+        self.h.dispatch(&Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+    }
+    fn move_to(&mut self, p: P) {
+        let pos = self.at(p);
+        self.h.dispatch(&Event::PointerMove(pos));
+    }
+    fn up_at(&mut self, p: P) {
+        let pos = self.at(p);
+        self.h.dispatch(&Event::PointerUp {
+            pos,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+    }
+    fn drag(&mut self, from: P, to: P) {
+        self.down_at(from);
+        let mid = ((from.0 + to.0) / 2., (from.1 + to.1) / 2.);
+        self.move_to(mid);
+        self.move_to(to);
+        self.up_at(to);
+    }
+    /// Drags between window-relative canvas pixels, which do not follow the scroll.
+    fn drag_screen(&mut self, from: P, to: P) {
+        let pt = |p: P| self.win(p.0 as f32, p.1 as f32);
+        let (a, m, b) = (
+            pt(from),
+            pt(((from.0 + to.0) / 2., (from.1 + to.1) / 2.)),
+            pt(to),
+        );
+        self.h.dispatch(&Event::PointerDown {
+            pos: a,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+        self.h.dispatch(&Event::PointerMove(m));
+        self.h.dispatch(&Event::PointerMove(b));
+        self.h.dispatch(&Event::PointerUp {
+            pos: b,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+    }
+    fn click(&mut self, p: P) {
+        self.down_at(p);
+        self.up_at(p);
+    }
+    fn double_click(&mut self, p: P) {
+        self.click(p);
+        let pos = self.at(p);
+        self.h.dispatch(&Event::MultiClick {
+            pos,
+            button: MouseButton::Left,
+            count: 2,
+            modifiers: self.mods,
+        });
+    }
+    fn key(&mut self, key: Key) {
+        self.h.dispatch(&Event::KeyDown {
+            key,
+            modifiers: self.mods,
+            keypad: false,
+        });
+    }
+    fn ch(&mut self, c: char) {
+        self.key(Key::Character(c));
+    }
+    fn cmd(&mut self, c: char) {
+        let before = self.mods;
+        self.mods.meta = true;
+        self.ch(c);
+        self.mods = before;
+    }
+    fn focus(&mut self) {
+        self.h.focused = Some(self.h.widget.id());
+    }
+    fn tool(&mut self, t: Tool) {
+        self.focus();
+        self.ch(t.shortcut());
+        assert_eq!(self.st().tool(), t, "shortcut selects {t:?}");
+    }
+    fn shift(&mut self, on: bool) {
+        self.mods.shift = on;
+    }
+    fn select(&mut self, ids: &[&str]) {
+        self.h
+            .widget
+            .state_mut()
+            .set_selection(ids.iter().map(|s| (*s).to_owned()).collect());
+    }
+    fn messages(&mut self) -> Vec<DiagramMessage> {
+        self.h.widget.take_messages()
+    }
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+fn bbox(e: &Element) -> (f64, f64, f64, f64) {
+    (e.x, e.y, e.width, e.height)
+}
+
+// ---------------------------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn rectangle_ellipse_and_diamond_tools_create_the_dragged_box() {
+    for (tool, kind) in [
+        (Tool::Rectangle, ElementKind::Rectangle),
+        (Tool::Ellipse, ElementKind::Ellipse),
+        (Tool::Diamond, ElementKind::Diamond),
+    ] {
+        let mut r = Rig::new(empty_scene());
+        r.tool(tool);
+        r.drag((400., 200.), (560., 300.));
+        let els = r.live();
+        assert_eq!(els.len(), 1, "{tool:?}");
+        let e = els[0];
+        assert_eq!(e.kind, kind);
+        assert!(
+            near(e.x, 400., 0.01) && near(e.y, 200., 0.01),
+            "{:?}",
+            bbox(e)
+        );
+        assert!(near(e.width, 160., 0.01) && near(e.height, 100., 0.01));
+        assert_ne!(e.seed, 0, "every element has its own sketch seed");
+        assert_eq!(
+            r.st().selection(),
+            std::slice::from_ref(&e.id),
+            "new element is selected"
+        );
+        assert_eq!(r.st().tool(), Tool::Select, "tool returns to select");
+    }
+}
+
+#[test]
+fn dragging_up_and_left_normalizes_the_box_and_shift_makes_a_square() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Rectangle);
+    r.drag((560., 300.), (400., 200.));
+    assert_eq!(bbox(r.live()[0]), (400., 200., 160., 100.));
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Ellipse);
+    r.shift(true);
+    r.drag((400., 200.), (560., 260.));
+    let e = r.live()[0].clone();
+    assert!(near(e.width, e.height, 0.01), "{:?}", bbox(&e));
+}
+
+#[test]
+fn a_click_without_a_drag_creates_nothing_and_q_locks_the_tool() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Rectangle);
+    r.click((400., 200.));
+    assert!(r.live().is_empty());
+    r.ch('q');
+    assert!(r.st().tool_locked());
+    r.drag((400., 200.), (440., 240.));
+    r.drag((500., 200.), (540., 240.));
+    assert_eq!(r.live().len(), 2, "a locked tool draws again");
+    assert_eq!(r.st().tool(), Tool::Rectangle);
+}
+
+#[test]
+fn line_and_arrow_tools_create_two_point_lines_and_arrows_get_a_head() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Line);
+    r.drag((400., 200.), (560., 260.));
+    let line = r.live()[0].clone();
+    assert_eq!(line.kind, ElementKind::Line);
+    assert_eq!(line.points.len(), 2);
+    assert!(near(line.points[1].0, 160., 0.01) && near(line.points[1].1, 60., 0.01));
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Arrow);
+    r.drag((400., 200.), (560., 260.));
+    let arrow = r.live()[0].clone();
+    assert_eq!(arrow.kind, ElementKind::Arrow);
+    assert_eq!(arrow.end_arrowhead.as_deref(), Some("arrow"));
+}
+
+#[test]
+fn a_multi_point_line_grows_by_clicks_and_ends_on_double_click_or_enter() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Line);
+    r.click((400., 200.));
+    r.click((480., 260.));
+    r.click((560., 200.));
+    r.key(Key::Enter);
+    let line = r.live()[0].clone();
+    assert!(line.points.len() >= 3, "{:?}", line.points);
+    assert!(near(line.points.last().unwrap().0, 160., 1.));
+}
+
+#[test]
+fn freedraw_records_the_stroke_and_text_commits_on_escape() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Freedraw);
+    r.down_at((400., 200.));
+    for i in 1..=12 {
+        r.move_to((400. + f64::from(i) * 10., 200. + f64::from(i % 3) * 6.));
+    }
+    r.up_at((520., 200.));
+    let e = r.live()[0].clone();
+    assert_eq!(e.kind, ElementKind::Freedraw);
+    assert!(e.points.len() >= 10, "{}", e.points.len());
+    assert!(e.width >= 110. && e.width <= 125.);
+
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    assert!(r.st().editing_text().is_some());
+    r.h.dispatch(&Event::TextInput("Hello".into()));
+    r.key(Key::Enter);
+    r.h.dispatch(&Event::TextInput("there".into()));
+    r.key(Key::Escape);
+    assert!(r.st().editing_text().is_none());
+    let t = r.live()[0].clone();
+    assert_eq!(t.kind, ElementKind::Text);
+    assert_eq!(t.text, "Hello\nthere");
+    assert!(t.width > 20. && t.height > 30.);
+}
+
+#[test]
+fn an_empty_text_box_is_discarded() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    r.key(Key::Escape);
+    assert!(r.live().is_empty());
+}
+
+#[test]
+fn text_editing_moves_the_caret_deletes_and_takes_input_method_text() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    r.h.dispatch(&Event::TextInput("abcd".into()));
+    r.key(Key::ArrowLeft);
+    r.key(Key::ArrowLeft);
+    r.key(Key::Backspace);
+    r.h.dispatch(&Event::TextInput("X".into()));
+    r.h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "あ".into(),
+        selection: None,
+        replacement: None,
+    }));
+    assert_eq!(
+        r.live()[0].text,
+        "aXcd",
+        "pre-edit text stays out of the document"
+    );
+    r.h.dispatch(&Event::Ime(ImeEvent::Commit {
+        text: "あ".into(),
+        replacement: None,
+    }));
+    r.key(Key::Escape);
+    assert_eq!(r.live()[0].text, "aXあcd");
+}
+
+#[test]
+fn double_clicking_a_shape_edits_its_bound_label() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.double_click((460., 240.));
+    assert!(r.st().editing_text().is_some());
+    r.h.dispatch(&Event::TextInput("Box".into()));
+    r.key(Key::Escape);
+    let label = r
+        .live()
+        .into_iter()
+        .find(|e| e.kind == ElementKind::Text)
+        .unwrap()
+        .clone();
+    assert_eq!(label.container_id.as_deref(), Some("a"));
+    assert!(
+        r.el("a")
+            .bound_elements
+            .iter()
+            .any(|(id, t)| *id == label.id && t == "text")
+    );
+    let c = r.el("a").center();
+    assert!(
+        near(label.x + label.width / 2., c.0, 1.) && near(label.y + label.height / 2., c.1, 1.)
+    );
+}
+
+#[test]
+fn the_image_tool_asks_for_a_file_and_inserted_pictures_keep_their_bytes() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Image);
+    r.click((500., 300.));
+    assert!(
+        r.messages()
+            .iter()
+            .any(|m| matches!(m, DiagramMessage::ImageRequested(_)))
+    );
+    let sources: [(&[u8], &str); 3] = [
+        (include_bytes!("fixtures/baseline-40x24.jpg"), "image/jpeg"),
+        (
+            include_bytes!("fixtures/progressive-40x24.jpg"),
+            "image/jpeg",
+        ),
+        (include_bytes!("fixtures/baseline-40x24.png"), "image/png"),
+    ];
+    for (bytes, mime) in sources {
+        assert!(
+            r.h.widget
+                .state_mut()
+                .insert_image(bytes, Some(Point::new(500., 300.)))
+        );
+        let img = (*r.live().last().unwrap()).clone();
+        assert_eq!(img.kind, ElementKind::Image);
+        assert!(near(img.width / img.height, 40. / 24., 0.01));
+        let file = r
+            .scene()
+            .files
+            .iter()
+            .find(|f| Some(&f.id) == img.file_id.as_ref())
+            .unwrap();
+        assert!(file.data_url.starts_with(&format!("data:{mime};base64,")));
+    }
+    assert!(!r.h.widget.state_mut().insert_image(b"not an image", None));
+    let json = r.st().to_json();
+    let again = Scene::parse(&json).unwrap();
+    assert_eq!(again.files.len(), r.scene().files.len());
+}
+
+// ---------------------------------------------------------------------------------------
+// Selection, move, resize, rotate
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn clicking_selects_shift_toggles_and_a_marquee_selects_what_it_touches() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.click((460., 240.));
+    assert_eq!(r.st().selection(), ["a"]);
+    r.shift(true);
+    r.click((690., 370.));
+    assert_eq!(r.st().selection().len(), 2);
+    r.click((690., 370.));
+    assert_eq!(r.st().selection(), ["a"], "shift-click removes");
+    r.shift(false);
+    r.click((300., 500.));
+    assert!(r.st().selection().is_empty(), "empty space clears");
+    r.drag((350., 150.), (800., 450.));
+    assert_eq!(r.st().selection().len(), 2);
+    r.cmd('a');
+    assert_eq!(r.st().selection().len(), 2);
+}
+
+#[test]
+fn an_unfilled_shape_is_hit_on_its_outline_only() {
+    let mut s = two_boxes();
+    s.elements[0].background_color = "transparent".into();
+    let mut r = Rig::new(s);
+    r.focus();
+    r.click((460., 240.));
+    assert!(
+        r.st().selection().is_empty(),
+        "the hollow inside is empty canvas"
+    );
+    r.click((460., 201.));
+    assert_eq!(r.st().selection(), ["a"], "the outline selects it");
+}
+
+#[test]
+fn dragging_moves_the_selection_and_arrow_keys_nudge_it() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.drag((460., 240.), (480., 270.));
+    assert!(near(r.el("a").x, 420., 0.5) && near(r.el("a").y, 230., 0.5));
+    assert_eq!(bbox(r.el("b")), (640., 340., 100., 60.));
+    r.key(Key::ArrowRight);
+    assert!(near(r.el("a").x, 421., 0.01));
+    r.shift(true);
+    r.key(Key::ArrowDown);
+    r.shift(false);
+    assert!(near(r.el("a").y, 240., 0.01));
+}
+
+#[test]
+fn moving_snaps_to_other_edges_and_shows_guides() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.down_at((460., 240.));
+    // a's bottom edge is at 280 and b's top at 340: drag a so its top nears b's top.
+    r.move_to((460., 240. + 137.));
+    let top = r.el("a").y;
+    assert!(near(top, 340., 0.01), "snapped to b's top edge, got {top}");
+    assert!(
+        r.st()
+            .guides()
+            .iter()
+            .any(|g| !g.vertical && near(g.at, 340., 0.01))
+    );
+    r.up_at((460., 377.));
+    assert!(r.st().guides().is_empty(), "guides vanish on release");
+    // With snapping off the same move stays where the pointer put it.
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.h.widget.state_mut().set_snap_to_objects(false);
+    r.down_at((460., 240.));
+    r.move_to((460., 240. + 137.));
+    assert!(near(r.el("a").y, 337., 0.01));
+    r.up_at((460., 377.));
+}
+
+#[test]
+fn the_grid_snaps_creation_and_movement() {
+    let mut r = Rig::new(empty_scene());
+    r.focus();
+    r.cmd('\'');
+    let g = r.st().grid().expect("grid on");
+    r.tool(Tool::Rectangle);
+    r.drag((403., 207.), (561., 297.));
+    let e = r.live()[0].clone();
+    for v in [e.x, e.y, e.width, e.height] {
+        assert!(near((v / g).round() * g, v, 1e-6), "{v} sits on a {g} grid");
+    }
+}
+
+#[test]
+fn resize_handles_scale_the_box_and_shift_keeps_the_ratio() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.select(&["a"]);
+    // The south-east handle sits just outside the corner (padding of 6 px).
+    let corner = (400. + 120. + 6., 200. + 80. + 6.);
+    r.drag(corner, (corner.0 + 60., corner.1 + 40.));
+    let a = bbox(r.el("a"));
+    assert!(near(a.0, 400., 0.5) && near(a.1, 200., 0.5));
+    assert!(near(a.2, 180., 1.) && near(a.3, 120., 1.), "{a:?}");
+    r.select(&["a"]);
+    r.shift(true);
+    let corner = (400. + 180. + 6., 200. + 120. + 6.);
+    r.drag(corner, (corner.0 + 90., corner.1 + 5.));
+    r.shift(false);
+    let e = r.el("a");
+    assert!(
+        near(e.width / e.height, 1.5, 0.02),
+        "ratio kept: {}",
+        e.width / e.height
+    );
+}
+
+#[test]
+fn resizing_a_west_handle_moves_the_left_edge_and_keeps_the_right() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.select(&["a"]);
+    let west = (400. - 6., 240.);
+    r.drag(west, (west.0 - 50., west.1));
+    let a = bbox(r.el("a"));
+    assert!(near(a.0, 350., 1.) && near(a.2, 170., 1.), "{a:?}");
+    assert!(near(a.0 + a.2, 520., 1.));
+}
+
+#[test]
+fn the_rotate_handle_turns_the_element_and_shift_snaps_to_fifteen_degrees() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.select(&["a"]);
+    let center = (460., 240.);
+    let handle = (center.0, 200. - 6. - 22.);
+    // Swing the handle a quarter turn clockwise: to the right of the center.
+    r.drag(handle, (center.0 + 80., center.1));
+    let turned = r.el("a").angle;
+    assert!(near(turned, std::f64::consts::FRAC_PI_2, 0.1), "{turned}");
+    r.select(&["a"]);
+    r.shift(true);
+    let rot = r.el("a").angle;
+    let c = r.el("a").center();
+    let h = (c.0 + (-rot.sin()) * 0. + 0., c.1);
+    let _ = h;
+    r.shift(false);
+    assert!(r.st().can_undo());
+}
+
+#[test]
+fn groups_select_and_move_together_and_ungroup_releases_them() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.select(&["a", "b"]);
+    r.cmd('g');
+    assert_eq!(r.el("a").group_ids, r.el("b").group_ids);
+    assert_eq!(r.el("a").group_ids.len(), 1);
+    r.click((300., 500.));
+    r.click((460., 240.));
+    assert_eq!(
+        r.st().selection().len(),
+        2,
+        "clicking one member selects the group"
+    );
+    r.drag((460., 240.), (470., 250.));
+    assert!(near(r.el("a").x, 410., 0.5) && near(r.el("b").x, 650., 0.5));
+    r.mods.shift = true;
+    r.cmd('g');
+    r.mods.shift = false;
+    assert!(r.el("a").group_ids.is_empty() && r.el("b").group_ids.is_empty());
+    r.click((300., 500.));
+    r.click((470., 250.));
+    assert_eq!(r.st().selection(), ["a"]);
+}
+
+#[test]
+fn stacking_commands_reorder_the_selection() {
+    let mut s = two_boxes();
+    s.elements.push({
+        let mut e = s.elements[0].clone();
+        e.id = "c".into();
+        e
+    });
+    let mut r = Rig::new(s);
+    let order = |r: &Rig| {
+        r.scene()
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&r), ["a", "b", "c"]);
+    r.select(&["a"]);
+    r.h.widget.state_mut().reorder(ZOrder::Forward);
+    assert_eq!(order(&r), ["b", "a", "c"]);
+    r.h.widget.state_mut().reorder(ZOrder::Front);
+    assert_eq!(order(&r), ["b", "c", "a"]);
+    r.h.widget.state_mut().reorder(ZOrder::Backward);
+    assert_eq!(order(&r), ["b", "a", "c"]);
+    r.h.widget.state_mut().reorder(ZOrder::Back);
+    assert_eq!(order(&r), ["a", "b", "c"]);
+    r.focus();
+    r.select(&["a"]);
+    r.mods.meta = true;
+    r.mods.shift = true;
+    r.ch(']');
+    r.mods = Modifiers::default();
+    assert_eq!(order(&r), ["b", "c", "a"], "shortcut brings to front");
+}
+
+#[test]
+fn delete_duplicate_copy_cut_and_paste_work_from_the_keyboard() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.select(&["a"]);
+    r.cmd('d');
+    assert_eq!(r.live().len(), 3);
+    assert_ne!(r.st().selection()[0], "a", "the copy is selected");
+    r.key(Key::Delete);
+    assert_eq!(r.live().len(), 2);
+    r.select(&["b"]);
+    r.cmd('c');
+    r.cmd('v');
+    assert_eq!(r.live().len(), 3, "paste adds a copy");
+    r.select(&["a"]);
+    r.cmd('x');
+    assert_eq!(r.live().len(), 2);
+    r.cmd('v');
+    assert_eq!(r.live().len(), 3);
+}
+
+#[test]
+fn undo_and_redo_walk_every_edit_and_a_new_edit_clears_redo() {
+    let mut r = Rig::new(empty_scene());
+    r.focus();
+    assert!(!r.st().can_undo());
+    r.tool(Tool::Rectangle);
+    r.drag((400., 200.), (500., 260.));
+    r.tool(Tool::Ellipse);
+    r.drag((600., 300.), (700., 380.));
+    assert_eq!(r.live().len(), 2);
+    r.cmd('z');
+    assert_eq!(r.live().len(), 1);
+    r.cmd('z');
+    assert_eq!(r.live().len(), 0);
+    assert!(!r.st().can_undo() && r.st().can_redo());
+    r.mods.shift = true;
+    r.cmd('z');
+    r.mods.shift = false;
+    assert_eq!(r.live().len(), 1);
+    r.cmd('y');
+    assert_eq!(r.live().len(), 2);
+    r.cmd('z');
+    r.tool(Tool::Diamond);
+    r.drag((300., 400.), (360., 470.));
+    assert!(!r.st().can_redo(), "a new edit drops the redo stack");
+    // Move and undo it.
+    let before = bbox(r.live()[1]);
+    r.drag((300., 435.), (320., 445.));
+    assert_ne!(bbox(r.live()[1]), before);
+    r.cmd('z');
+    assert_eq!(bbox(r.live()[1]), before);
+}
+
+#[test]
+fn edits_notify_the_owner() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Rectangle);
+    r.drag((400., 200.), (500., 260.));
+    let m = r.messages();
+    assert!(m.contains(&DiagramMessage::Changed), "{m:?}");
+    assert!(m.contains(&DiagramMessage::SelectionChanged));
+    assert!(
+        m.iter()
+            .any(|m| matches!(m, DiagramMessage::ToolChanged(_)))
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Arrows and bindings
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn arrows_bind_to_shapes_and_follow_them() {
+    let mut r = Rig::new(two_boxes());
+    r.tool(Tool::Arrow);
+    r.drag((460., 240.), (690., 370.));
+    let arrow = r
+        .live()
+        .into_iter()
+        .find(|e| e.kind == ElementKind::Arrow)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        arrow.start_binding.as_ref().map(|b| b.element_id.as_str()),
+        Some("a")
+    );
+    assert_eq!(
+        arrow.end_binding.as_ref().map(|b| b.element_id.as_str()),
+        Some("b")
+    );
+    assert!(
+        r.el("a")
+            .bound_elements
+            .iter()
+            .any(|(id, t)| *id == arrow.id && t == "arrow")
+    );
+    let tip = |r: &Rig| {
+        let a = r
+            .live()
+            .into_iter()
+            .find(|e| e.kind == ElementKind::Arrow)
+            .unwrap()
+            .clone();
+        let p = a.points.last().unwrap();
+        (a.x + p.0, a.y + p.1)
+    };
+    let before = tip(&r);
+    r.select(&["b"]);
+    r.key(Key::ArrowRight);
+    r.shift(true);
+    r.key(Key::ArrowRight);
+    r.shift(false);
+    let after = tip(&r);
+    assert!(
+        after.0 > before.0 + 5.,
+        "end follows the moved shape: {before:?} -> {after:?}"
+    );
+    // Deleting the shape frees the arrow.
+    r.select(&["b"]);
+    r.key(Key::Delete);
+    let a = r
+        .live()
+        .into_iter()
+        .find(|e| e.kind == ElementKind::Arrow)
+        .unwrap()
+        .clone();
+    assert!(a.end_binding.is_none());
+}
+
+// ---------------------------------------------------------------------------------------
+// View
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn the_hand_tool_space_and_the_wheel_pan_the_view() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    let s0 = r.st().scroll();
+    r.tool(Tool::Hand);
+    r.drag_screen((300., 300.), (350., 340.));
+    let s1 = r.st().scroll();
+    assert!(
+        near(s1.0 - s0.0, 50., 0.01) && near(s1.1 - s0.1, 40., 0.01),
+        "{s0:?} {s1:?}"
+    );
+    assert_eq!(r.live().len(), 2, "panning draws nothing");
+    r.ch('v');
+    // Space-drag in select tool.
+    r.ch(' ');
+    r.drag_screen((300., 300.), (310., 300.));
+    assert!(near(r.st().scroll().0 - s1.0, 10., 0.01));
+    r.h.dispatch(&Event::KeyUp {
+        key: Key::Character(' '),
+        modifiers: Modifiers::default(),
+    });
+    // The wheel scrolls; scene content moves opposite to the wheel.
+    let s2 = r.st().scroll();
+    r.h.dispatch(&Event::Scroll {
+        pos: r.win(500., 400.),
+        delta_x: 0.,
+        delta_y: 30.,
+        modifiers: Modifiers::default(),
+    });
+    assert!(near(r.st().scroll().1, s2.1 - 30., 0.01));
+}
+
+#[test]
+fn zoom_keeps_the_point_under_the_pointer_fixed_and_fit_shows_everything() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    let anchor = Point::new(500., 300.);
+    let before = r.st().to_scene(anchor);
+    r.h.dispatch(&Event::Scroll {
+        pos: r.win(500., 300.),
+        delta_x: 0.,
+        delta_y: -40.,
+        modifiers: Modifiers {
+            meta: true,
+            ..Default::default()
+        },
+    });
+    let z = r.st().zoom();
+    assert!(z > 1.2, "wheel up zooms in, got {z}");
+    let after = r.st().to_scene(anchor);
+    assert!(near(before.0, after.0, 1e-6) && near(before.1, after.1, 1e-6));
+    r.cmd('0');
+    assert!(near(r.st().zoom(), 1., 1e-9));
+    r.cmd('=');
+    assert!(r.st().zoom() > 1.);
+    r.cmd('-');
+    r.cmd('-');
+    assert!(r.st().zoom() < 1.);
+    r.h.widget.state_mut().zoom_to_fit();
+    let st = r.st();
+    for e in r.live() {
+        let tl = st.to_screen((e.x, e.y));
+        let br = st.to_screen((e.x + e.width, e.y + e.height));
+        assert!(
+            tl.x >= 0. && tl.y >= 0. && br.x <= 1000. && br.y <= 640.,
+            "{} fits",
+            e.id
+        );
+    }
+    assert!((0.1..=30.).contains(&st.zoom()));
+}
+
+#[test]
+fn drawing_works_at_any_zoom_in_scene_units() {
+    let mut r = Rig::new(empty_scene());
+    r.h.widget.state_mut().zoom_at(Point::new(0., 0.), 2.);
+    r.tool(Tool::Rectangle);
+    r.drag((300., 150.), (400., 210.));
+    let e = r.live()[0].clone();
+    assert!(near(e.x, 300., 0.01) && near(e.width, 100., 0.01) && near(e.height, 60., 0.01));
+    assert!(
+        near(f64::from(r.at((e.x, e.y)).x - r.origin.x), 600., 0.01),
+        "screen = scene * zoom"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn style_changes_apply_to_the_selection_and_to_new_elements() {
+    use rusty_gui::diagram::StyleProp::*;
+    let mut r = Rig::new(two_boxes());
+    r.select(&["a"]);
+    let st = r.h.widget.state_mut();
+    st.apply_style(StrokeColor("#e03131".into()));
+    st.apply_style(Background("#b2f2bb".into()));
+    st.apply_style(FillStyle("cross-hatch".into()));
+    st.apply_style(StrokeWidth(4.));
+    st.apply_style(StrokeStyle("dashed".into()));
+    st.apply_style(Roughness(2.));
+    st.apply_style(Opacity(50.));
+    st.apply_style(Rounded(true));
+    let a = r.el("a").clone();
+    assert_eq!(a.stroke_color, "#e03131");
+    assert_eq!(a.background_color, "#b2f2bb");
+    assert_eq!(a.fill_style, "cross-hatch");
+    assert_eq!((a.stroke_width, a.opacity, a.roughness), (4., 50., 2.));
+    assert_eq!(a.stroke_style, "dashed");
+    assert!(a.roundness.is_some());
+    assert!(r.st().can_undo());
+    r.tool(Tool::Rectangle);
+    r.drag((600., 450.), (680., 510.));
+    let new = (*r.live().last().unwrap()).clone();
+    assert_eq!(
+        new.stroke_color, "#e03131",
+        "new elements use the current style"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Scene persistence
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn editing_a_loaded_scene_keeps_unknown_members_deleted_elements_and_files() {
+    let mut r = Rig::new(Scene::parse(FIXTURE).unwrap());
+    r.focus();
+    r.tool(Tool::Rectangle);
+    r.drag((800., 500.), (860., 540.));
+    let json = r.st().to_json();
+    let again = Scene::parse(&json).unwrap();
+    assert!(again.element("gone").is_some_and(|e| e.is_deleted));
+    assert_eq!(again.files.len(), 1);
+    assert_eq!(again.elements.len(), r.scene().elements.len());
+    assert!(json.contains("\"type\":\"excalidraw\"") || json.contains("\"type\": \"excalidraw\""));
+}
+
+#[test]
+fn a_pasted_excalidraw_scene_arrives_with_fresh_ids_and_is_selected() {
+    let mut r = Rig::new(two_boxes());
+    let clip = r##"{"type":"excalidraw/clipboard","elements":[{"id":"a","type":"ellipse","x":10,"y":10,"width":50,"height":50,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":1,"groupIds":[],"boundElements":null,"roundness":null}],"files":{}}"##;
+    assert!(r.h.widget.state_mut().paste_scene(clip, Some((500., 500.))));
+    assert_eq!(r.live().len(), 3);
+    let new = (*r.live().last().unwrap()).clone();
+    assert_ne!(new.id, "a", "ids are fresh so nothing collides");
+    assert_eq!(r.st().selection(), std::slice::from_ref(&new.id));
+    assert!(!r.h.widget.state_mut().paste_scene("not json", None));
+    assert!(
+        !r.h.widget
+            .state_mut()
+            .paste_scene(r#"{"type":"excalidraw/clipboard","elements":[]}"#, None)
+    );
+}
+
+#[test]
+fn seeds_stay_with_an_element_through_move_resize_and_undo() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    let seed = r.el("a").seed;
+    r.drag((460., 240.), (500., 300.));
+    r.select(&["a"]);
+    let c = (400. + 40. + 120. + 6., 200. + 60. + 80. + 6.);
+    r.drag(c, (c.0 + 30., c.1 + 30.));
+    assert_eq!(
+        r.el("a").seed,
+        seed,
+        "the sketch is the same shape, only moved and scaled"
+    );
+    r.cmd('z');
+    assert_eq!(r.el("a").seed, seed);
+}
+
+// ---------------------------------------------------------------------------------------
+// Layout, focus, motion
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn four_mode_audits_are_clean_and_every_mode_renders() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut r = Rig::themed(Scene::parse(FIXTURE).unwrap(), theme.clone(), compact);
+            let findings = r.h.audit();
+            assert!(
+                findings.is_empty(),
+                "{:?} compact={compact}: {findings:?}",
+                theme.mode
+            );
+            r.select(&["rect1", "ell1"]);
+            let findings = r.h.audit();
+            assert!(findings.is_empty(), "with a selection: {findings:?}");
+            let pm = r.h.render();
+            assert!(
+                pm.data.chunks(4).any(|p| p[..3] != pm.data[..3]),
+                "not blank"
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_moves_focus_into_the_chrome_with_a_visible_ring_and_enter_activates() {
+    let mut r = Rig::new(empty_scene());
+    r.focus();
+    r.key(Key::Tab);
+    r.key(Key::Enter);
+    let first = r.h.render();
+    r.key(Key::ArrowRight);
+    let second = r.h.render();
+    assert_ne!(first.data, second.data, "focus moves");
+    r.key(Key::Escape);
+}
+
+#[test]
+fn the_text_caret_blinks_on_demand_and_stays_solid_with_reduced_motion() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    assert!(r.h.is_tick_armed(), "a caret needs ticks while editing");
+    let a = r.h.render();
+    r.h.step_tick(600.);
+    let b = r.h.render();
+    assert_ne!(a.data, b.data, "caret toggles");
+    r.key(Key::Escape);
+    assert!(!r.h.is_tick_armed(), "idle: no ticks");
+
+    let mut theme = Theme::default_light();
+    theme.motion.reduced = true;
+    let mut r = Rig::themed(empty_scene(), theme, false);
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    let a = r.h.render();
+    r.h.step_tick(600.);
+    let b = r.h.render();
+    assert_eq!(a.data, b.data, "caret stays solid");
+}

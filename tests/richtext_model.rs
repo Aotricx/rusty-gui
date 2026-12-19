@@ -1,0 +1,336 @@
+//! Rich document model: editing commands, undo, Markdown and HTML round trips.
+use rusty_gui::richtext::{
+    BlockKind, Doc, Editor, ImageSyntax, Mark, Pos, Selection, html, markdown,
+};
+
+fn md(doc: &Doc) -> String {
+    markdown::render(doc, ImageSyntax::Markdown)
+}
+fn typed(text: &str) -> Editor {
+    let mut e = Editor::new(Doc::default());
+    e.insert_text(text);
+    e
+}
+
+#[test]
+fn markdown_round_trips_every_block_and_mark() {
+    let src = "# Title\n\nSome **bold**, *italic*, ~~gone~~, `code` and a [link](https://example.com/a_b).\n\n> quoted\n\n- one\n  - nested\n- [ ] todo\n- [x] done\n\n1. first\n2. second\n\n```rust\nfn main() {}\n```\n\n---\n\n![pic](https://example.com/p.png)";
+    let doc = markdown::parse(src);
+    assert_eq!(md(&doc), src);
+    assert_eq!(markdown::parse(&md(&doc)), doc);
+}
+
+#[test]
+fn markdown_parses_marks_into_runs() {
+    let doc = markdown::parse("a **b *c*** d");
+    let runs = &doc.blocks[0].runs;
+    assert_eq!(runs.len(), 4);
+    assert!(runs[1].marks.bold && !runs[1].marks.italic);
+    assert!(runs[2].marks.bold && runs[2].marks.italic);
+    assert_eq!(doc.plain_text(), "a b c d");
+}
+
+#[test]
+fn markdown_escapes_syntax_in_plain_text() {
+    let doc = Doc::from_plain("1+1 *is* # not [bold] _x_\n- not a list\n2. nor this");
+    let out = md(&doc);
+    assert_eq!(markdown::parse(&out).plain_text(), doc.plain_text());
+    assert!(
+        markdown::parse(&out)
+            .blocks
+            .iter()
+            .all(|b| b.kind == BlockKind::Paragraph)
+    );
+}
+
+#[test]
+fn markdown_keeps_intra_word_underscores_and_unclosed_delimiters() {
+    assert_eq!(
+        markdown::parse("snake_case_name and 2 * 3 * 4").plain_text(),
+        "snake_case_name and 2 * 3 * 4"
+    );
+    assert_eq!(markdown::parse("**open").plain_text(), "**open");
+}
+
+#[test]
+fn image_tag_syntax_reads_and_writes() {
+    let doc = markdown::parse("before\n\n[IMAGE:https://example.com/a.png]\n\nafter");
+    assert!(
+        matches!(&doc.blocks[1].kind, BlockKind::Image { src, .. } if src == "https://example.com/a.png")
+    );
+    assert_eq!(
+        markdown::render(&doc, ImageSyntax::Tag),
+        "before\n\n[IMAGE:https://example.com/a.png]\n\nafter"
+    );
+}
+
+#[test]
+fn an_image_inside_a_sentence_splits_the_block_without_losing_text() {
+    let doc = markdown::parse("see ![x](u.png) here");
+    assert_eq!(doc.blocks.len(), 3);
+    assert_eq!(doc.blocks[0].text(), "see ");
+    assert_eq!(doc.blocks[2].text(), " here");
+}
+
+#[test]
+fn html_round_trips_and_reads_foreign_markup() {
+    let doc = markdown::parse(
+        "## Head\n\nA **b** [l](https://e.com) <u>u</u>\n\n- x\n  - y\n- [x] z\n\n> q\n\n```js\n1 < 2\n```",
+    );
+    assert_eq!(html::parse(&html::render(&doc)), doc);
+    let foreign = "<html><head><style>p{}</style></head><body><!--StartFragment--><p>Hi&nbsp;<b>there</b> &amp; <span style=\"font-weight:700;font-style:italic\">you</span></p><ul><li>a</li><li><input type=checkbox checked> done</li></ul><script>x()</script><h1>T</h1></body></html>";
+    let parsed = html::parse(foreign);
+    assert_eq!(parsed.blocks[0].text(), "Hi there & you");
+    assert!(
+        parsed.blocks[0]
+            .runs
+            .iter()
+            .any(|r| r.text == "you" && r.marks.bold && r.marks.italic)
+    );
+    assert_eq!(parsed.blocks[1].kind, BlockKind::Bullet);
+    assert_eq!(parsed.blocks[2].kind, BlockKind::Task { checked: true });
+    assert_eq!(parsed.blocks[3].kind, BlockKind::Heading(1));
+    assert!(!parsed.plain_text().contains("x()"));
+}
+
+#[test]
+fn html_drops_script_links() {
+    let doc = html::parse("<a href=\"javascript:alert(1)\">x</a>");
+    assert!(doc.blocks[0].runs.iter().all(|r| r.marks.link.is_none()));
+}
+
+#[test]
+fn typing_enter_and_backspace_edit_blocks() {
+    let mut e = typed("hello");
+    e.enter();
+    e.insert_text("world");
+    assert_eq!(e.doc().plain_text(), "hello\nworld");
+    e.set_selection(Selection::caret(Pos::new(1, 0)));
+    e.backspace();
+    assert_eq!(e.doc().plain_text(), "helloworld");
+    assert_eq!(e.selection().head, Pos::new(0, 5));
+}
+
+#[test]
+fn block_shortcuts_and_list_exit() {
+    let mut e = Editor::new(Doc::default());
+    e.insert_text("- ");
+    assert_eq!(e.block_kind(), &BlockKind::Bullet);
+    e.insert_text("item");
+    e.enter();
+    assert_eq!(e.doc().blocks.len(), 2);
+    assert_eq!(e.doc().blocks[1].kind, BlockKind::Bullet);
+    e.enter();
+    assert_eq!(e.doc().blocks[1].kind, BlockKind::Paragraph);
+    let mut e = Editor::new(Doc::default());
+    e.insert_text("## ");
+    assert_eq!(e.block_kind(), &BlockKind::Heading(2));
+    e.insert_text("T");
+    e.enter();
+    assert_eq!(e.block_kind(), &BlockKind::Paragraph);
+    let mut e = Editor::new(Doc::default());
+    e.insert_text("[] ");
+    assert_eq!(e.block_kind(), &BlockKind::Task { checked: false });
+    let mut e = Editor::new(Doc::default());
+    e.insert_text("1. ");
+    assert_eq!(e.block_kind(), &BlockKind::Numbered);
+}
+
+#[test]
+fn code_fence_by_typing_and_enter_inside() {
+    let mut e = Editor::new(Doc::default());
+    e.insert_text("```rust");
+    e.enter();
+    assert_eq!(
+        e.block_kind(),
+        &BlockKind::Code {
+            lang: "rust".into()
+        }
+    );
+    e.insert_text("a");
+    e.enter();
+    e.insert_text("b");
+    assert_eq!(e.doc().blocks[0].text(), "a\nb");
+    e.enter();
+    e.enter();
+    assert_eq!(e.doc().blocks.len(), 2);
+    assert_eq!(e.doc().blocks[0].text(), "a\nb");
+}
+
+#[test]
+fn marks_toggle_over_selection_and_at_caret() {
+    let mut e = typed("one two");
+    e.set_selection(Selection {
+        anchor: Pos::new(0, 0),
+        head: Pos::new(0, 3),
+    });
+    e.toggle_mark(Mark::Bold);
+    assert_eq!(md(e.doc()), "**one** two");
+    assert!(e.is_active(Mark::Bold));
+    e.toggle_mark(Mark::Bold);
+    assert_eq!(md(e.doc()), "one two");
+    e.set_selection(Selection::caret(Pos::new(0, 7)));
+    e.toggle_mark(Mark::Italic);
+    e.insert_text("!");
+    e.insert_text("!");
+    assert_eq!(md(e.doc()), "one two*!!*");
+}
+
+#[test]
+fn link_set_edit_and_clear() {
+    let mut e = typed("see docs now");
+    e.set_selection(Selection {
+        anchor: Pos::new(0, 4),
+        head: Pos::new(0, 8),
+    });
+    e.set_link(Some("https://example.com".into()));
+    assert_eq!(md(e.doc()), "see [docs](https://example.com) now");
+    e.set_selection(Selection::caret(Pos::new(0, 6)));
+    assert_eq!(e.link_at_caret().as_deref(), Some("https://example.com"));
+    e.set_link(Some("https://other.example".into()));
+    assert_eq!(md(e.doc()), "see [docs](https://other.example) now");
+    e.set_link(None);
+    assert_eq!(md(e.doc()), "see docs now");
+}
+
+#[test]
+fn typing_at_the_end_of_a_link_leaves_it() {
+    let mut e = typed("a b");
+    e.set_selection(Selection {
+        anchor: Pos::new(0, 2),
+        head: Pos::new(0, 3),
+    });
+    e.set_link(Some("https://e.com".into()));
+    e.set_selection(Selection::caret(Pos::new(0, 3)));
+    e.insert_text("c");
+    assert_eq!(md(e.doc()), "a [b](https://e.com)c");
+}
+
+#[test]
+fn undo_redo_coalesces_typing_and_restores_selection() {
+    let mut e = Editor::new(Doc::default());
+    for c in "abc".chars() {
+        e.insert_text(&c.to_string());
+    }
+    e.enter();
+    e.insert_text("d");
+    assert!(e.undo());
+    assert_eq!(e.doc().plain_text(), "abc\n");
+    assert!(e.undo());
+    assert_eq!(e.doc().plain_text(), "abc");
+    assert!(e.undo());
+    assert_eq!(e.doc().plain_text(), "");
+    assert!(!e.undo());
+    assert!(e.redo() && e.redo() && e.redo());
+    assert_eq!(e.doc().plain_text(), "abc\nd");
+    assert!(!e.redo());
+    e.undo();
+    e.insert_text("x");
+    assert!(!e.can_redo());
+}
+
+#[test]
+fn delete_across_blocks_merges_and_keeps_formatting() {
+    let mut e = Editor::new(markdown::parse("# Head\n\nbody **bold** text"));
+    e.set_selection(Selection {
+        anchor: Pos::new(0, 2),
+        head: Pos::new(1, 5),
+    });
+    e.backspace();
+    assert_eq!(md(e.doc()), "# He**bold** text");
+    assert_eq!(e.selection().head, Pos::new(0, 2));
+}
+
+#[test]
+fn indent_outdent_and_task_toggle() {
+    let mut e = Editor::new(markdown::parse("- a\n- b"));
+    e.set_selection(Selection::caret(Pos::new(1, 1)));
+    assert!(e.indent(1));
+    assert_eq!(md(e.doc()), "- a\n  - b");
+    assert!(e.indent(-1));
+    assert!(!e.indent(-1));
+    e.toggle_block(BlockKind::Task { checked: false });
+    assert_eq!(md(e.doc()), "- a\n- [ ] b");
+    e.toggle_task(1);
+    assert_eq!(md(e.doc()), "- a\n- [x] b");
+}
+
+#[test]
+fn numbered_lists_renumber_after_edits() {
+    let mut e = Editor::new(markdown::parse("1. a\n2. b\n3. c"));
+    e.set_selection(Selection::caret(Pos::new(1, 0)));
+    e.backspace();
+    assert_eq!(md(e.doc()), "1. a\n\nb\n\n1. c");
+}
+
+#[test]
+fn paste_fragments_merge_into_the_caret_block() {
+    let mut e = typed("ab");
+    e.set_selection(Selection::caret(Pos::new(0, 1)));
+    e.insert_doc(&markdown::parse("**X**"));
+    assert_eq!(md(e.doc()), "a**X**b");
+    e.insert_doc(&markdown::parse("# H\n\nlast"));
+    assert_eq!(e.doc().blocks.len(), 2);
+    assert!(e.doc().plain_text().ends_with("last") || e.doc().plain_text().contains("last"));
+    assert_eq!(e.doc().plain_text().replace('\n', "|"), "aXH|lastb");
+}
+
+#[test]
+fn copy_selection_as_fragment() {
+    let mut e = Editor::new(markdown::parse("one **two**\n\nthree"));
+    e.set_selection(Selection {
+        anchor: Pos::new(0, 4),
+        head: Pos::new(1, 3),
+    });
+    assert_eq!(md(&e.selected_doc()), "**two**\n\nthr");
+    assert_eq!(e.selected_text(), "two\nthr");
+}
+
+#[test]
+fn images_insert_on_their_own_line_and_delete_cleanly() {
+    let mut e = typed("ab");
+    e.set_selection(Selection::caret(Pos::new(0, 1)));
+    e.insert_image("https://example.com/i.png", "i");
+    assert_eq!(md(e.doc()), "a\n\n![i](https://example.com/i.png)\n\nb");
+    e.backspace();
+    assert_eq!(md(e.doc()), "a\n\nb");
+}
+
+#[test]
+fn mentions_delete_as_a_whole_and_list_in_order() {
+    let mut e = typed("hi @ad");
+    e.insert_mention(3..6, "u1", "@Ada");
+    assert_eq!(e.doc().plain_text(), "hi @Ada ");
+    assert_eq!(
+        e.doc().mentions(),
+        vec![("u1".to_string(), "@Ada".to_string())]
+    );
+    e.backspace();
+    e.backspace();
+    assert_eq!(e.doc().plain_text(), "hi ");
+    assert!(e.doc().mentions().is_empty());
+}
+
+#[test]
+fn word_and_grapheme_movement_cross_blocks() {
+    let mut e = Editor::new(Doc::from_plain("ab cd\nef"));
+    e.set_selection(Selection::caret(Pos::new(0, 5)));
+    e.step(true, false);
+    assert_eq!(e.selection().head, Pos::new(1, 0));
+    e.step_word(true, false);
+    assert_eq!(e.selection().head, Pos::new(1, 2));
+    e.step_word(false, true);
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: Pos::new(1, 2),
+            head: Pos::new(1, 0)
+        }
+    );
+    e.step(false, false);
+    assert_eq!(e.selection().head, Pos::new(1, 0));
+    let mut e = typed("e\u{301}x");
+    e.step(false, false);
+    e.step(false, false);
+    assert_eq!(e.selection().head, Pos::new(0, 0).max(Pos::new(0, 0)));
+}

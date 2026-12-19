@@ -16,6 +16,7 @@ pub mod code;
 pub mod color;
 pub mod core;
 pub mod crypto;
+pub mod diagram;
 pub mod diff;
 pub mod error;
 pub mod event;
@@ -38,6 +39,7 @@ pub mod png;
 pub mod prelude;
 pub mod probe;
 pub mod renderer;
+pub mod richtext;
 pub mod runtime;
 pub mod scene;
 pub mod syntax;
@@ -68,7 +70,9 @@ pub use font::{
 };
 pub use geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 pub use graphics::Transform2D;
-pub use image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
+pub use image::{
+    ImageError, decode as decode_image, decode_bmp, decode_jpeg, decode_png, decode_ppm,
+};
 pub use input::{PointerInfo, PointerKind, RouteItem, Router, pointer_info, with_pointer_info};
 pub use layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
 pub use offscreen::{render_to_pixmap, render_widget};
