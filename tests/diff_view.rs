@@ -225,8 +225,6 @@ fn drag_selects_and_copy_writes_exact_text() {
     };
     v.layout(R, c);
     assert_eq!(v.effective_layout(), DiffLayout::Unified);
-    let row = 20. + 4.; // metrics row height is theme dependent; sweep the whole viewport instead
-    let _ = row;
     v.handle_event(&down(Point::new(R.x + 400., R.y + 1.)), c);
     v.handle_event(&Event::PointerMove(Point::new(R.x + 400., R.y + 300.)), c);
     v.handle_event(&up(Point::new(R.x + 400., R.y + 300.)), c);
@@ -328,8 +326,6 @@ fn wrapping_makes_long_lines_taller_and_scrolls_sideways_only_when_off() {
     ))
     .with_layout(DiffLayout::Unified);
     v.layout(R, c);
-    let wrapped_h = v.scroll_offset().y;
-    let _ = wrapped_h;
     let mut px = Pixmap::new(940, 430, 1.);
     v.paint(&mut px.canvas(), c);
     v.handle_event(
