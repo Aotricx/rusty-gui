@@ -910,13 +910,6 @@ fn push_seg(g: &mut Geo, piece: &str, marks: &Marks, preedit: bool) {
 
 /// Fill of code and picture wells. Light themes share one tone between the editor and the raised
 /// surface, so they step up to the lightest surface to stay visible.
-fn inset_fill(t: &Theme) -> Color {
-    match t.mode {
-        crate::ThemeMode::Dark => t.palette.surface_raised,
-        crate::ThemeMode::Light => t.palette.surface,
-    }
-}
-
 fn ink(preferred: Color, bg: Color, t: &Theme) -> Color {
     if preferred.contrast_ratio(bg) >= 4.5 {
         preferred
@@ -1060,8 +1053,8 @@ impl Widget for RichTextEditor {
                     c.fill_rounded_rect(bar, CornerRadii::all(t.spacing.s0_5), p.border_strong);
                 }
                 BlockKind::Code { .. } => {
-                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), inset_fill(t));
-                    text_fill = inset_fill(t);
+                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), self.inset_fill(t));
+                    text_fill = self.inset_fill(t);
                 }
                 BlockKind::Rule => {
                     c.fill_rect(
@@ -1080,7 +1073,11 @@ impl Widget for RichTextEditor {
                             }
                         }
                         _ => {
-                            c.fill_rounded_rect(r, CornerRadii::all(t.radii.sm), inset_fill(t));
+                            c.fill_rounded_rect(
+                                r,
+                                CornerRadii::all(t.radii.sm),
+                                self.inset_fill(t),
+                            );
                             c.stroke_rounded_rect(r, CornerRadii::all(t.radii.sm), 1., p.border);
                             let label = if alt.is_empty() { "Image" } else { alt };
                             let m =
@@ -1093,7 +1090,7 @@ impl Widget for RichTextEditor {
                                 ),
                                 t.type_scale.label,
                                 FontWeight::Regular,
-                                ink(p.muted, inset_fill(t), t),
+                                ink(p.muted, self.inset_fill(t), t),
                             );
                         }
                     }
@@ -1228,7 +1225,7 @@ impl Widget for RichTextEditor {
                     );
                     let mut bg = text_fill;
                     if m.code {
-                        bg = inset_fill(t);
+                        bg = self.inset_fill(t);
                         c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
                     } else if m.mention.is_some() {
                         bg = p.accent_soft;
@@ -1546,6 +1543,15 @@ impl Widget for RichTextEditor {
 }
 
 impl RichTextEditor {
+    /// Fill of code blocks, inline code and picture frames: a step off the text surface, which is
+    /// the sunken well of an editor but the plain card surface of a reader.
+    fn inset_fill(&self, t: &Theme) -> Color {
+        match (t.mode, self.reader) {
+            (crate::ThemeMode::Dark, _) => t.palette.surface_raised,
+            (crate::ThemeMode::Light, true) => t.palette.surface_sunken,
+            (crate::ThemeMode::Light, false) => t.palette.surface,
+        }
+    }
     /// What a reader does with an event: a pointer over a link shows the pointer cursor, and a
     /// plain press on one activates it. Nothing else is handled.
     fn read_event(&mut self, event: &Event) -> EventResponse {
