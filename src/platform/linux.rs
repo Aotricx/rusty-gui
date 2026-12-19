@@ -109,6 +109,41 @@ pub(in crate::platform) mod desktop {
             }
         }
 
+        /// Lays out the widget tree for the Windows UI Automation provider, returning the root
+        /// node and the focused widget (`None` while the window is inactive).
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn accessibility_layout(
+            &mut self,
+        ) -> (crate::LayoutNode, Option<WidgetId>) {
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let bounds = Rect::new(0., 0., self.pixmap.width as f32, self.pixmap.height as f32);
+            let root = self
+                .widget
+                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
+            (root, self.focus.filter(|_| !self.input.blurred))
+        }
+
+        /// Performs an assistive-technology action exactly like the equivalent input.
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn perform_accessibility_action(
+            &mut self,
+            target: WidgetId,
+            action: &crate::AccessAction,
+            center: crate::Point,
+        ) {
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let (response, focus) =
+                self.input
+                    .perform_action(self.widget.as_mut(), target, action, center, ctx);
+            self.dirty |= response.needs_repaint || self.focus != focus;
+            self.focus = focus;
+            if self.input.armed {
+                self.last_tick.get_or_insert_with(Instant::now);
+            } else {
+                self.last_tick = None;
+            }
+        }
+
         pub(in crate::platform) fn paint(&mut self) -> (u32, u32, &mut [u8]) {
             let (w, h) = (self.pixmap.width, self.pixmap.height);
             let ctx = context(&self.config, self.focus, self.input.focus_visible);

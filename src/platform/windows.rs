@@ -59,6 +59,7 @@ mod win32 {
         shared::desktop::{FRAME_MS, Host, WHEEL_STEP},
         translate_virtual_key,
     };
+    use crate::platform::windows_accessibility as ax;
     use crate::{
         DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, Widget, WindowConfig,
         input::{CursorIcon, committed_text},
@@ -209,6 +210,7 @@ mod win32 {
         fn DragFinish(drop: Handle);
     }
 
+    const WM_GETOBJECT: u32 = 0x3d;
     const WM_DESTROY: u32 = 0x02;
     const WM_SIZE: u32 = 0x05;
     const WM_SETFOCUS: u32 = 0x07;
@@ -340,6 +342,23 @@ mod win32 {
             }
         }
 
+        /// Re-snapshots the UIA tree after layout; free until a UIA client first connects.
+        fn refresh_accessibility(&mut self, force: bool) {
+            if (force || ax::is_active()) && !self.hwnd.is_null() {
+                let (layout, focus) = self.host.accessibility_layout();
+                ax::update(self.hwnd, &layout, focus);
+            }
+        }
+
+        /// Performs actions queued by UIA pattern methods, then refreshes the snapshot.
+        fn perform_accessibility_actions(&mut self) {
+            for (target, action, center) in ax::take_actions() {
+                self.host
+                    .perform_accessibility_action(target, &action, center);
+            }
+            self.refresh_accessibility(false);
+        }
+
         fn sync(&mut self) {
             unsafe {
                 if self.host.input.armed != self.timer {
@@ -406,6 +425,7 @@ mod win32 {
             let mut result = Some(0);
             match id {
                 WM_DESTROY => {
+                    ax::shutdown(self.hwnd);
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
@@ -418,7 +438,15 @@ mod win32 {
                     self.hwnd = null_mut();
                     return Some(0);
                 }
-                WM_PAINT => self.paint(),
+                WM_GETOBJECT if ax::is_root_request(l) => {
+                    self.refresh_accessibility(true);
+                    return Some(ax::get_object(self.hwnd, w, l));
+                }
+                ax::WM_AX_ACTION => self.perform_accessibility_actions(),
+                WM_PAINT => {
+                    self.paint();
+                    self.refresh_accessibility(false);
+                }
                 WM_SIZE => {
                     if w != 1 {
                         // SIZE_MINIMIZED
@@ -525,6 +553,17 @@ mod win32 {
         reply.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, id, w, l) })
     }
 
+    /// Keeps the window thread in a single-threaded COM apartment while UIA may call into it.
+    struct ComApartment(bool);
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            if self.0 {
+                ax::uninitialize_thread();
+            }
+        }
+    }
+
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().filter(|u| *u != 0).chain([0]).collect()
     }
@@ -568,6 +607,7 @@ mod win32 {
             ..Default::default()
         };
         let host = Host::new(config, widget)?;
+        let _apartment = ComApartment(ax::initialize_thread());
         unsafe {
             let instance = GetModuleHandleW(null());
             let class = Class {

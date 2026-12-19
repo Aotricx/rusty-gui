@@ -17,30 +17,41 @@
 //! * [`LivePoliteness`] — live-region announcements.
 //! * [`AccessActionKind`] — the actions an element advertises.
 //!
-//! # Porting to other platforms (design notes, not implemented)
+//! # Platform adapters
 //!
-//! **Windows UI Automation.** Implement one `IRawElementProviderSimple` /
-//! `IRawElementProviderFragment` per [`AccessibilityNode`], keyed by `WidgetId`. `AccessRole`
-//! maps to `UIA_ControlTypeId` (Button, CheckBox, Slider, Tab/TabItem, DataItem, …); `value`
-//! feeds `IValueProvider` / `IRangeValueProvider`; `states.checked` feeds `IToggleProvider`;
-//! `expanded` feeds `IExpandCollapseProvider`; `actions` select which patterns are exposed
-//! (`Press` → `IInvokeProvider::Invoke`, `ScrollIntoView` → `IScrollItemProvider`).
-//! [`AccessibilityChange`] maps to `UiaRaiseAutomationEvent` / `UiaRaiseAutomationPropertyChangedEvent`
-//! and `UIA_LiveRegionChangedEventId` for live announcements.
+//! **Windows UI Automation (implemented).** The platform-independent mapping lives in [`uia`]
+//! and is unit-tested on every OS: `AccessRole` → `UIA_ControlTypeId`, node → control patterns
+//! ([`uia::patterns_for`]), node → property values ([`uia::property_value`]), tree navigation and
+//! hit testing, pattern calls → [`AccessAction`]s (`Invoke`/`Toggle`/`Select` → `Press`,
+//! `RangeValue::SetValue` → `SetValueNumber`, `Value::SetValue` → `SetValueText`,
+//! `Expand`/`Collapse`, `ScrollIntoView`, `SetFocus`), and [`diff_trees`] output → UIA events
+//! ([`uia::events_for`]: focus, property changes, structure changes, live-region notifications).
+//! `platform::windows_accessibility` (Windows only) wraps that in hand-written COM objects:
+//! `IRawElementProviderSimple`, `IRawElementProviderFragment`, `IRawElementProviderFragmentRoot`
+//! and the Invoke, Toggle, RangeValue, Value, ExpandCollapse, SelectionItem and ScrollItem
+//! patterns share one reference-counted object per element that stores only the window handle
+//! and the stable `WidgetId`. Every call re-resolves the node in the latest snapshot and fails
+//! with `UIA_E_ELEMENTNOTAVAILABLE` when it is gone. Providers declare
+//! `ServerSideProvider | UseComThreading` and the window thread joins an STA, so calls arrive on
+//! the window thread; pattern methods only queue actions and post a window message, so they
+//! never re-enter the widget tree. `WM_GETOBJECT(UiaRootObjectId)` returns the root through
+//! `UiaReturnRawElementProvider`; events are raised after each layout only while a UIA client is
+//! listening; teardown calls `UiaDisconnectAllProviders`.
 //!
-//! **Linux AT-SPI.** Export each node on the accessibility bus as an `org.a11y.atspi.Accessible`
+//! **Linux AT-SPI (design note).** Export each node on the accessibility bus as an `org.a11y.atspi.Accessible`
 //! object whose path embeds the `WidgetId`; roles map to `ATSPI_ROLE_*`, states to the
 //! `StateSet` bitfield, `value` to the `Value` / `Text` interfaces, and `actions` to the `Action`
 //! interface. Changes map to `ChildrenChanged`, `PropertyChange`, `StateChanged`,
 //! `Focus` and `Announcement` signals.
 //!
-//! Both adapters call [`AccessibilityTree::from_layout`] after each layout pass, diff with
+//! The Linux adapter and the Windows adapter both call [`AccessibilityTree::from_layout`] after each layout pass, diff with
 //! [`diff_trees`] to emit incremental notifications, and forward OS requests through the same
 //! `perform_accessibility_action(id, AccessAction)` host entry point used by macOS.
 
 mod diff;
 mod model;
 mod tree;
+pub mod uia;
 
 pub use diff::{AccessibilityChange, NodeChange, diff_trees};
 pub use model::{
