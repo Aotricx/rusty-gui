@@ -12,7 +12,7 @@ use crate::{
     font,
     input::CursorIcon,
     markdown::{Alignment, Block, Document, Inline, Language, parse, parser::safe_url},
-    text::{TextLayout, WrapMode, layout::StyleRun},
+    text::{WrapMode, layout::StyleRun},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -138,14 +138,17 @@ impl Page {
                 padding,
             });
         }
-        let layout = TextLayout::styled(
-            &text,
-            size,
-            weight,
-            WrapMode::Word,
-            Some(area.width),
-            &styles,
-        );
+        let layout = crate::text::with_shared_line_cache(|cache| {
+            cache.styled(
+                &text,
+                size,
+                weight,
+                WrapMode::Word,
+                Some(area.width),
+                ctx.scale_factor,
+                &styles,
+            )
+        });
         let mut y = area.y;
         for (i, line) in layout.lines.iter().enumerate() {
             let gap = (area.width - line.bounds.width).max(0.);
