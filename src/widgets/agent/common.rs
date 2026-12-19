@@ -391,7 +391,7 @@ impl Doc {
                 Cmd::Stop(s) => {
                     let hot = nav.hover == Some(s.key) && !s.disabled;
                     let down = hot && nav.pressed == Some(s.key);
-                    let radii = CornerRadii::all(t.radii.md);
+                    let radii = CornerRadii::all(t.radii.control());
                     match s.chrome {
                         Chrome::Row => {
                             if down {

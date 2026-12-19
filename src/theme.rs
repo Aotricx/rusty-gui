@@ -23,6 +23,8 @@ pub enum CornerStyle {
     Soft,
     /// Generous pill-leaning rounding (factor `1.5`).
     Round,
+    /// Full semicircular ends on controls, generous rounding on panels.
+    Circle,
 }
 
 impl CornerStyle {
@@ -33,7 +35,7 @@ impl CornerStyle {
             Self::Square => 0.0,
             Self::Sharp => 0.5,
             Self::Soft => 1.0,
-            Self::Round => 1.5,
+            Self::Round | Self::Circle => 1.5,
         }
     }
 }
@@ -250,9 +252,17 @@ pub struct Radii {
     pub xxl: f32,
     /// Full pill radius (`999.0`).
     pub pill: f32,
+    /// Whether individual controls use the full pill radius.
+    pub circle: bool,
 }
 
 impl Radii {
+    /// Radius for single-line controls, clamped to the control size by the painter.
+    #[must_use]
+    pub fn control(self) -> f32 {
+        if self.circle { self.pill } else { self.md }
+    }
+
     /// Computes the radius scale for a given global corner factor (`0.0..=2.0`).
     #[must_use]
     pub fn from_factor(factor: f32) -> Self {
@@ -265,6 +275,7 @@ impl Radii {
             xl: 16.0 * f,
             xxl: 20.0 * f,
             pill: 999.0,
+            circle: false,
         }
     }
 }
@@ -395,6 +406,8 @@ pub struct Motion {
     pub slow_ms: f32,
     /// Whether reduced motion is active (transitions collapse to instant).
     pub reduced: bool,
+    /// Enables additional pointer and entrance transitions.
+    pub lively: bool,
 }
 
 impl Default for Motion {
@@ -404,11 +417,18 @@ impl Default for Motion {
             normal_ms: 180.0,
             slow_ms: 240.0,
             reduced: false,
+            lively: false,
         }
     }
 }
 
 impl Motion {
+    /// Reduced motion always takes precedence over enhanced transitions.
+    #[must_use]
+    pub fn is_lively(self) -> bool {
+        self.lively && !self.reduced
+    }
+
     /// Critically damped ease-out curve with zero overshoot (y strictly within `0..=1`).
     #[must_use]
     pub fn ease_enter(t: f32) -> f32 {
@@ -567,7 +587,10 @@ impl Theme {
             name: name.into(),
             mode,
             palette,
-            radii: Radii::from_factor(corners.factor()),
+            radii: Radii {
+                circle: corners == CornerStyle::Circle,
+                ..Radii::from_factor(corners.factor())
+            },
             spacing: Spacing::for_density(density),
             type_scale: TypeScale::default(),
             control_heights: ControlHeights::default(),

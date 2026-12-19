@@ -484,7 +484,7 @@ impl Widget for ModelSelector {
         let p = &t.palette;
         let s = t.spacing;
         let r = self.trigger;
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(t.radii.control());
         let size = crate::widgets::copy_size(ctx);
         if ctx.is_focus_visible(self.id) && !self.disabled {
             c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);

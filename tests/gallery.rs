@@ -80,6 +80,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("surfaces", "Table"),
                 ("data", "ActivityRail"),
                 ("overlays", "Open dialog"),
+                ("composers", "Composer"),
+                ("files", "ArtifactCard"),
+                ("calendar", "Agenda"),
+                ("email", "EmailView"),
             ] {
                 let mut host = mount(section, mode, compact);
                 let top = bounds(&mut host, example);
@@ -352,10 +356,21 @@ fn compact_navigation_reveals_the_focused_control_and_preserves_input() {
     key(&mut h, Key::Tab);
     key(&mut h, Key::Tab);
     key(&mut h, Key::Tab);
-    for _ in 0..5 {
+    for _ in 0..6 {
         key(&mut h, Key::Tab);
     }
     assert!(bounds(&mut h, "Reset").bottom() <= 580.);
     key(&mut h, Key::Tab);
     assert!(bounds(&mut h, "Continue").bottom() <= 580.);
+}
+
+#[test]
+fn staged_files_open_previews_without_losing_the_draft() {
+    let mut h = mount("composers", ThemeMode::Dark, false);
+    press(&mut h, "Attach file");
+    press(&mut h, "coast.png");
+    bounds(&mut h, "Open coast.png");
+    press(&mut h, "Composers");
+    press(&mut h, "Remove coast.png");
+    assert!(h.audit().is_empty());
 }

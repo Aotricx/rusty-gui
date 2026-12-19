@@ -19,6 +19,8 @@ pub enum ArtifactKind {
     Table,
     /// Rendered Markdown.
     Markdown,
+    /// A local raster image.
+    Image,
     /// Plain text.
     Text,
 }
@@ -31,6 +33,7 @@ impl ArtifactKind {
             Self::Table => "Table",
             Self::Markdown => "Markdown",
             Self::Text => "Text",
+            Self::Image => "Image",
         }
     }
 }
@@ -84,7 +87,10 @@ impl ArtifactCard {
         copy_text: String,
     ) -> Self {
         let mut actions = vec![ArtifactAction::Open];
-        if !matches!(kind, ArtifactKind::Code | ArtifactKind::Text) {
+        if !matches!(
+            kind,
+            ArtifactKind::Code | ArtifactKind::Text | ArtifactKind::Image
+        ) {
             actions.push(ArtifactAction::Copy);
         }
         actions.push(ArtifactAction::Download);
@@ -106,6 +112,20 @@ impl ArtifactCard {
             pressed: None,
             requested: Vec::new(),
         }
+    }
+    /// Preview an image supplied by the host. No external content is fetched.
+    #[must_use]
+    pub fn image(title: impl Into<String>, image: crate::Image) -> Self {
+        Self::build(
+            title.into(),
+            ArtifactKind::Image,
+            Box::new(image),
+            String::new(),
+        )
+    }
+    /// Choose the preview height, keeping the preview and its selection alive.
+    pub fn set_preview_height(&mut self, height: f32) {
+        self.preview_height = height.max(0.);
     }
     /// A syntax-highlighted source file.
     #[must_use]

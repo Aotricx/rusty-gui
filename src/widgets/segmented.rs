@@ -128,7 +128,7 @@ impl SegmentedControl {
     /// Outer track corners.
     #[must_use]
     pub fn track_radii(&self, ctx: &UiContext<'_>) -> CornerRadii {
-        CornerRadii::all(ctx.theme.radii.md + Self::pad(ctx))
+        CornerRadii::all(ctx.theme.radii.control() + Self::pad(ctx))
     }
     /// Corners concentric with the track.
     #[must_use]

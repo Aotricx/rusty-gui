@@ -341,3 +341,47 @@ fn constrained_expanded_panel_still_clips_oversized_content() {
         assert_eq!(render(&panel, ctx).pixel(200, (outside.y * 2.) as u32).a, 0);
     });
 }
+
+#[test]
+fn frame_rate_independent_reversals_and_idle_lively_controls() {
+    let mut t = Theme::default_dark();
+    t.motion.lively = true;
+    let mut a = Animated::new(0f32, Pace::Normal, Easing::EaseOutCubic);
+    a.set_target(1., &t.motion);
+    let mut b = a;
+    for _ in 0..6 {
+        a.advance(1000. / 60., &t.motion);
+    }
+    for _ in 0..12 {
+        b.set_target(1., &t.motion);
+        b.advance(1000. / 120., &t.motion);
+    }
+    assert!((a.value() - b.value()).abs() < 0.00001);
+    let before = b.value();
+    b.set_target(0., &t.motion);
+    assert_eq!(b.value(), before);
+    assert!(!b.advance(500., &t.motion));
+    assert_eq!(b.value(), 0.);
+    let mut h = rusty_gui::platform::headless::HeadlessHost::new(
+        Button::new("Join"),
+        t,
+        240,
+        88,
+        2.,
+        false,
+    );
+    let target = h.layout().bounds;
+    assert!(
+        h.dispatch(&Event::PointerMove(target.center()))
+            .request_tick
+    );
+    assert!(h.dispatch(&Event::Tick { dt_ms: 40. }).request_tick);
+    assert_eq!(h.layout().bounds, target);
+    assert!(h.dispatch(&Event::PointerMove(Point::ZERO)).request_tick);
+    assert!(!h.dispatch(&Event::Tick { dt_ms: 240. }).request_tick);
+    h.theme.motion.reduced = true;
+    assert!(
+        !h.dispatch(&Event::PointerMove(target.center()))
+            .request_tick
+    );
+}
