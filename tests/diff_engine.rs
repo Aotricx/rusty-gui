@@ -10,10 +10,34 @@ fn identical_inputs_have_no_changes() {
 
 #[test]
 fn pure_insert_delete_and_replace() {
-    assert_eq!(diff_slices(&[1, 2], &[1, 9, 2]), vec![Change { old: 1..1, new: 1..2 }]);
-    assert_eq!(diff_slices(&[1, 2, 3], &[1, 3]), vec![Change { old: 1..2, new: 1..1 }]);
-    assert_eq!(diff_slices(&[1, 2, 3], &[1, 7, 3]), vec![Change { old: 1..2, new: 1..2 }]);
-    assert_eq!(diff_slices(&[], &[1, 2]), vec![Change { old: 0..0, new: 0..2 }]);
+    assert_eq!(
+        diff_slices(&[1, 2], &[1, 9, 2]),
+        vec![Change {
+            old: 1..1,
+            new: 1..2
+        }]
+    );
+    assert_eq!(
+        diff_slices(&[1, 2, 3], &[1, 3]),
+        vec![Change {
+            old: 1..2,
+            new: 1..1
+        }]
+    );
+    assert_eq!(
+        diff_slices(&[1, 2, 3], &[1, 7, 3]),
+        vec![Change {
+            old: 1..2,
+            new: 1..2
+        }]
+    );
+    assert_eq!(
+        diff_slices(&[], &[1, 2]),
+        vec![Change {
+            old: 0..0,
+            new: 0..2
+        }]
+    );
 }
 
 #[test]
@@ -80,7 +104,8 @@ fn intra_line_marks_only_changed_words() {
     assert_eq!(r, vec![23..24]);
     let (l, r) = intra_line("same", "same");
     assert!(l.is_empty() && r.is_empty());
-    assert_eq!(intra_line("alpha", "omega"), (vec![0..5], vec![0..5]));
+    let whole: Vec<std::ops::Range<usize>> = std::iter::once(0..5).collect();
+    assert_eq!(intra_line("alpha", "omega"), (whole.clone(), whole));
 }
 
 #[test]
@@ -126,7 +151,12 @@ fn folding_hides_far_context_and_expansion_reveals_it() {
     let map = m.display(DiffLayout::Unified, Some(3), &HashSet::new());
     let folds: Vec<_> = (0..map.len())
         .filter_map(|i| match map.row(&m, i) {
-            Some(Row::Fold { key, hidden, expandable, .. }) => Some((key, hidden, expandable)),
+            Some(Row::Fold {
+                key,
+                hidden,
+                expandable,
+                ..
+            }) => Some((key, hidden, expandable)),
             _ => None,
         })
         .collect();
@@ -147,7 +177,9 @@ fn whitespace_only_edits_can_be_ignored() {
     let lax = DiffModel::from_texts(
         "a\n  b\n",
         "a\nb\n",
-        DiffOptions { ignore_trim_whitespace: true },
+        DiffOptions {
+            ignore_trim_whitespace: true,
+        },
     );
     assert!(lax.is_empty());
 }
@@ -165,7 +197,12 @@ fn patch_parses_files_hunks_and_builds_a_model() {
     assert_eq!(m.stats(), (2, 1));
     let map = m.display(DiffLayout::Unified, None, &HashSet::new());
     match map.row(&m, 0) {
-        Some(Row::Fold { header: Some(h), expandable: false, hidden, .. }) => {
+        Some(Row::Fold {
+            header: Some(h),
+            expandable: false,
+            hidden,
+            ..
+        }) => {
             assert!(h.starts_with("@@ -3,4"));
             assert_eq!(hidden, 2);
         }

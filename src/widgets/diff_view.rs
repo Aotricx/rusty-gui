@@ -46,10 +46,19 @@ struct Sel {
 struct Side<'a>(&'a DiffModel, bool);
 impl LineSource for Side<'_> {
     fn line_count(&self) -> usize {
-        if self.1 { self.0.new_len() } else { self.0.old_len() }.max(1)
+        if self.1 {
+            self.0.new_len()
+        } else {
+            self.0.old_len()
+        }
+        .max(1)
     }
     fn line(&self, i: usize) -> &str {
-        if self.1 { self.0.new_line(i) } else { self.0.old_line(i) }
+        if self.1 {
+            self.0.new_line(i)
+        } else {
+            self.0.old_line(i)
+        }
     }
 }
 
@@ -118,11 +127,22 @@ impl DiffView {
             hl_old: RefCell::new(Highlighter::new(Lang::Plain)),
             hl_new: RefCell::new(Highlighter::new(Lang::Plain)),
             pane: ScrollPane::new(),
-            m: Metrics { size: 13., cw: 8., row: 20., text_h: 16. },
+            m: Metrics {
+                size: 13.,
+                cw: 8.,
+                row: 20.,
+                text_h: 16.,
+            },
             heights: Vec::new(),
             prefix: Vec::new(),
             wrap_cols: 0,
-            geom: [PaneGeom { x: 0., w: 0., gutter: 0., code_x: 0., code_w: 0. }; 2],
+            geom: [PaneGeom {
+                x: 0.,
+                w: 0.,
+                gutter: 0.,
+                code_x: 0.,
+                code_w: 0.,
+            }; 2],
             current: 0,
             hunk: None,
             sel: None,
@@ -307,8 +327,11 @@ impl DiffView {
     }
 
     fn rebuild_map(&mut self) {
-        self.map = self.model.display(self.effective, self.context, &self.expanded);
-        self.map_key.set((self.effective, self.context, self.expanded.len()));
+        self.map = self
+            .model
+            .display(self.effective, self.context, &self.expanded);
+        self.map_key
+            .set((self.effective, self.context, self.expanded.len()));
         self.needs_wrap = true;
         self.sel = None;
     }
@@ -323,7 +346,11 @@ impl DiffView {
         if self.heights.is_empty() {
             i as f32 * self.m.row
         } else {
-            self.prefix.get(i).copied().unwrap_or_else(|| self.prefix.last().copied().unwrap_or(0)) as f32 * self.m.row
+            self.prefix
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| self.prefix.last().copied().unwrap_or(0)) as f32
+                * self.m.row
         }
     }
 
@@ -340,7 +367,8 @@ impl DiffView {
         if self.heights.is_empty() {
             r.min(self.map.len().saturating_sub(1))
         } else {
-            (self.prefix.partition_point(|&p| p <= r).max(1) - 1).min(self.map.len().saturating_sub(1))
+            (self.prefix.partition_point(|&p| p <= r).max(1) - 1)
+                .min(self.map.len().saturating_sub(1))
         }
     }
 
@@ -378,26 +406,44 @@ impl DiffView {
         let pad = ctx.theme.spacing.s2;
         let num = self.digits() as f32 * self.m.cw + pad * 2.;
         let marker = self.m.cw + pad;
-        self.effective = if self.pref == DiffLayout::SideBySide && v.width >= SPLIT_MIN_WIDTH && !ctx.compact {
-            DiffLayout::SideBySide
-        } else {
-            DiffLayout::Unified
-        };
+        self.effective =
+            if self.pref == DiffLayout::SideBySide && v.width >= SPLIT_MIN_WIDTH && !ctx.compact {
+                DiffLayout::SideBySide
+            } else {
+                DiffLayout::Unified
+            };
         if self.effective == DiffLayout::SideBySide {
             let half = ((v.width - 1.) * 0.5).floor();
             for (i, x) in [v.x, v.x + half + 1.].into_iter().enumerate() {
                 let w = if i == 0 { half } else { v.width - half - 1. };
-                self.geom[i] = PaneGeom { x, w, gutter: num + marker, code_x: x + num + marker, code_w: w - num - marker };
+                self.geom[i] = PaneGeom {
+                    x,
+                    w,
+                    gutter: num + marker,
+                    code_x: x + num + marker,
+                    code_w: w - num - marker,
+                };
             }
         } else {
             let g = num * 2. + marker;
-            self.geom[0] = PaneGeom { x: v.x, w: v.width, gutter: g, code_x: v.x + g, code_w: v.width - g };
+            self.geom[0] = PaneGeom {
+                x: v.x,
+                w: v.width,
+                gutter: g,
+                code_x: v.x + g,
+                code_w: v.width - g,
+            };
         }
     }
 
     fn rebuild_wrap(&mut self) {
         self.needs_wrap = false;
-        let code_w = self.geom.iter().take(self.panes().len()).map(|g| g.code_w).fold(f32::MAX, f32::min);
+        let code_w = self
+            .geom
+            .iter()
+            .take(self.panes().len())
+            .map(|g| g.code_w)
+            .fold(f32::MAX, f32::min);
         let cols = ((code_w / self.m.cw).floor() as usize).max(8);
         self.wrap_cols = cols;
         if !self.wrap {
@@ -463,7 +509,11 @@ impl DiffView {
         }
         let pane = pane_hint.unwrap_or_else(|| {
             if self.effective == DiffLayout::SideBySide {
-                if pos.x < self.geom[1].x { Pane::Left } else { Pane::Right }
+                if pos.x < self.geom[1].x {
+                    Pane::Left
+                } else {
+                    Pane::Right
+                }
             } else {
                 Pane::Unified
             }
@@ -478,10 +528,15 @@ impl DiffView {
         } else {
             (((y - self.row_top(i)) / self.m.row).max(0.) as usize).min(self.rows_of(i) - 1)
         };
-        let col = (pos.x - g.code_x + if self.wrap { 0. } else { self.pane.offset().x }) / self.m.cw;
+        let col =
+            (pos.x - g.code_x + if self.wrap { 0. } else { self.pane.offset().x }) / self.m.cw;
         let byte = if self.wrap && self.rows_of(i) > 1 {
             let b = wrap_breaks(text, self.wrap_cols, TAB);
-            let start = if sub == 0 { 0 } else { b.get(sub - 1).copied().unwrap_or(text.len()) };
+            let start = if sub == 0 {
+                0
+            } else {
+                b.get(sub - 1).copied().unwrap_or(text.len())
+            };
             let end = b.get(sub).copied().unwrap_or(text.len());
             let base = col_of_byte(text, start, TAB) as f32;
             byte_at_col(text, base + col, TAB).clamp(start, end)
@@ -495,14 +550,22 @@ impl DiffView {
     #[must_use]
     pub fn selected_text(&self) -> Option<String> {
         let s = self.sel?;
-        let (a, b) = if s.anchor <= s.head { (s.anchor, s.head) } else { (s.head, s.anchor) };
+        let (a, b) = if s.anchor <= s.head {
+            (s.anchor, s.head)
+        } else {
+            (s.head, s.anchor)
+        };
         if a == b {
             return None;
         }
         let mut out = String::new();
         for i in a.0..=b.0.min(self.map.len().saturating_sub(1)) {
-            let Some(row) = self.map.row(&self.model, i) else { continue };
-            let Some(t) = self.text_for(&row, s.pane) else { continue };
+            let Some(row) = self.map.row(&self.model, i) else {
+                continue;
+            };
+            let Some(t) = self.text_for(&row, s.pane) else {
+                continue;
+            };
             let from = if i == a.0 { a.1.min(t.len()) } else { 0 };
             let to = if i == b.0 { b.1.min(t.len()) } else { t.len() };
             if !out.is_empty() {
@@ -522,14 +585,22 @@ impl DiffView {
     }
 
     fn select_all(&mut self) {
-        let pane = if self.effective == DiffLayout::SideBySide { Pane::Right } else { Pane::Unified };
+        let pane = if self.effective == DiffLayout::SideBySide {
+            Pane::Right
+        } else {
+            Pane::Unified
+        };
         let last = self.map.len().saturating_sub(1);
         let end = self
             .map
             .row(&self.model, last)
             .and_then(|r| self.text_for(&r, pane).map(str::len))
             .unwrap_or(0);
-        self.sel = Some(Sel { pane, anchor: (0, 0), head: (last, end) });
+        self.sel = Some(Sel {
+            pane,
+            anchor: (0, 0),
+            head: (last, end),
+        });
     }
 
     fn ensure_visible(&mut self, i: usize) {
@@ -553,7 +624,11 @@ impl DiffView {
 
     fn fold_key_at(&self, row: usize) -> Option<usize> {
         match self.map.row(&self.model, row)? {
-            Row::Fold { key, expandable: true, .. } => Some(key),
+            Row::Fold {
+                key,
+                expandable: true,
+                ..
+            } => Some(key),
             _ => None,
         }
     }
@@ -604,8 +679,16 @@ impl DiffView {
             (Row::Context { new, .. }, _) => (None, Some(new.number), 0),
             (Row::Removed { old, .. }, _) => (Some(old.number), None, -1),
             (Row::Added { new, .. }, _) => (None, Some(new.number), 1),
-            (Row::Changed { old, .. }, Pane::Left) => (old.map(|l| l.number), None, if old.is_some() { -1 } else { 2 }),
-            (Row::Changed { new, .. }, _) => (None, new.map(|l| l.number), if new.is_some() { 1 } else { 2 }),
+            (Row::Changed { old, .. }, Pane::Left) => (
+                old.map(|l| l.number),
+                None,
+                if old.is_some() { -1 } else { 2 },
+            ),
+            (Row::Changed { new, .. }, _) => (
+                None,
+                new.map(|l| l.number),
+                if new.is_some() { 1 } else { 2 },
+            ),
             (Row::Fold { .. }, _) => return,
         };
         let (bg, gutter_bg) = match kind {
@@ -625,12 +708,24 @@ impl DiffView {
         let ink_g = ink(p.muted, gutter_bg, t);
         let mut nx = g.x + pad;
         mono(|| {
-            let slots: &[Option<usize>] = if pane == Pane::Unified { &[num_old, num_new] } else if pane == Pane::Left { &[num_old] } else { &[num_new] };
+            let slots: &[Option<usize>] = if pane == Pane::Unified {
+                &[num_old, num_new]
+            } else if pane == Pane::Left {
+                &[num_old]
+            } else {
+                &[num_new]
+            };
             for n in slots {
                 if let Some(n) = n {
                     let s = n.to_string();
                     let w = font::measure_text(&s, small, FontWeight::Regular).width;
-                    c.draw_text(&s, Point::new(nx + num_w - w, top + (self.m.row - self.m.text_h) * 0.5), small, FontWeight::Regular, ink_g);
+                    c.draw_text(
+                        &s,
+                        Point::new(nx + num_w - w, top + (self.m.row - self.m.text_h) * 0.5),
+                        small,
+                        FontWeight::Regular,
+                        ink_g,
+                    );
                 }
                 nx += num_w + pad * 2.;
             }
@@ -640,13 +735,24 @@ impl DiffView {
                 _ => "",
             };
             if !glyph.is_empty() {
-                c.draw_text(glyph, Point::new(g.code_x - self.m.cw - pad * 0.5, top + (self.m.row - self.m.text_h) * 0.5), self.m.size, FontWeight::Medium, ink(p.text, gutter_bg, t));
+                c.draw_text(
+                    glyph,
+                    Point::new(
+                        g.code_x - self.m.cw - pad * 0.5,
+                        top + (self.m.row - self.m.text_h) * 0.5,
+                    ),
+                    self.m.size,
+                    FontWeight::Medium,
+                    ink(p.text, gutter_bg, t),
+                );
             }
         });
         if kind == 2 {
             return;
         }
-        let Some(text) = self.text_for(row, pane) else { return };
+        let Some(text) = self.text_for(row, pane) else {
+            return;
+        };
         let (line_index, new_side) = match (row, pane) {
             (Row::Context { old, .. }, Pane::Left) => (old.index, false),
             (Row::Context { new, .. }, _) => (new.index, true),
@@ -661,10 +767,17 @@ impl DiffView {
         let pair = match row {
             Row::Removed { old, pair: Some(n) } => Some((old.index, n.index)),
             Row::Added { new, pair: Some(o) } => Some((o.index, new.index)),
-            Row::Changed { old: Some(o), new: Some(n) } => Some((o.index, n.index)),
+            Row::Changed {
+                old: Some(o),
+                new: Some(n),
+            } => Some((o.index, n.index)),
             _ => None,
         };
-        let word_bg = if kind == -1 { col.del_text } else { col.add_text };
+        let word_bg = if kind == -1 {
+            col.del_text
+        } else {
+            col.add_text
+        };
         let ranges: Vec<Range<usize>> = pair
             .map(|(o, n)| {
                 let (l, r) = self.model.intra(o, n);
@@ -674,48 +787,101 @@ impl DiffView {
             .into_iter()
             .map(|r| char_to_byte(text, r))
             .collect();
-        let breaks = if self.rows_of(i) > 1 { wrap_breaks(text, self.wrap_cols, TAB) } else { Vec::new() };
+        let breaks = if self.rows_of(i) > 1 {
+            wrap_breaks(text, self.wrap_cols, TAB)
+        } else {
+            Vec::new()
+        };
         let scroll_x = if self.wrap { 0. } else { self.pane.offset().x };
         let sel = self.sel.filter(|s| s.pane == pane);
         let clip = Rect::new(g.code_x, top, g.code_w, height);
         c.push_clip(clip);
         for sub in 0..self.rows_of(i) {
-            let start = if sub == 0 { 0 } else { breaks.get(sub - 1).copied().unwrap_or(text.len()) };
+            let start = if sub == 0 {
+                0
+            } else {
+                breaks.get(sub - 1).copied().unwrap_or(text.len())
+            };
             let end = breaks.get(sub).copied().unwrap_or(text.len());
             let y = top + sub as f32 * self.m.row;
             let base = col_of_byte(text, start, TAB);
-            let x_of = |b: usize| g.code_x - scroll_x + (col_of_byte(text, b, TAB) - base) as f32 * self.m.cw;
+            let x_of = |b: usize| {
+                g.code_x - scroll_x + (col_of_byte(text, b, TAB) - base) as f32 * self.m.cw
+            };
             for r in &ranges {
                 let (a, b) = (r.start.max(start), r.end.min(end));
                 if a < b {
-                    c.fill_rect(Rect::new(x_of(a), y, x_of(b) - x_of(a), self.m.row), word_bg);
+                    c.fill_rect(
+                        Rect::new(x_of(a), y, x_of(b) - x_of(a), self.m.row),
+                        word_bg,
+                    );
                 }
             }
             if let Some(s) = sel {
-                let (lo, hi) = if s.anchor <= s.head { (s.anchor, s.head) } else { (s.head, s.anchor) };
+                let (lo, hi) = if s.anchor <= s.head {
+                    (s.anchor, s.head)
+                } else {
+                    (s.head, s.anchor)
+                };
                 if i >= lo.0 && i <= hi.0 {
                     let a = if i == lo.0 { lo.1 } else { 0 };
                     let b = if i == hi.0 { hi.1 } else { text.len() };
                     let (a, b) = (a.max(start), b.min(end));
                     if a < b || (a == b && text.is_empty()) {
-                        let w = if text.is_empty() { self.m.cw * 0.5 } else { x_of(b) - x_of(a) };
+                        let w = if text.is_empty() {
+                            self.m.cw * 0.5
+                        } else {
+                            x_of(b) - x_of(a)
+                        };
                         c.fill_rect(Rect::new(x_of(a), y, w, self.m.row), p.accent_soft);
                     }
                 }
             }
             let text_bg = bg;
-            paint_runs(c, ctx, &self.m, text, start..end, &tokens, g.code_x - scroll_x, y, TAB, text_bg, cache);
+            paint_runs(
+                c,
+                ctx,
+                &self.m,
+                text,
+                start..end,
+                &tokens,
+                g.code_x - scroll_x,
+                y,
+                TAB,
+                text_bg,
+                cache,
+            );
         }
         c.pop_clip();
     }
 
-    fn paint_fold(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, top: f32, row: &Row, col: &Colors, hovered: bool) {
-        let Row::Fold { hidden, expandable, header, .. } = row else { return };
+    fn paint_fold(
+        &self,
+        c: &mut Canvas<'_>,
+        ctx: &UiContext<'_>,
+        top: f32,
+        row: &Row,
+        col: &Colors,
+        hovered: bool,
+    ) {
+        let Row::Fold {
+            hidden,
+            expandable,
+            header,
+            ..
+        } = row
+        else {
+            return;
+        };
         let t = ctx.theme;
         let p = &t.palette;
         let v = self.pane.viewport;
         let area = Rect::new(v.x, top, v.width, self.m.row);
-        let bg = if hovered && *expandable { p.hover } else { col.fold };
+        let bg = if hovered && *expandable {
+            p.hover
+        } else {
+            col.fold
+        };
         c.fill_rect(area, bg);
         let text = match (header, expandable) {
             (Some(h), _) if *hidden > 0 => format!("{h}  ({hidden} lines not shown)"),
@@ -727,7 +893,13 @@ impl DiffView {
         let size = copy_size(ctx).min(small.max(12.));
         let h = font::measure_text(&text, size, FontWeight::Regular).height;
         c.push_clip(area);
-        c.draw_text(&text, Point::new(v.x + t.spacing.s3, top + (self.m.row - h) * 0.5), size, FontWeight::Regular, ink(p.muted, bg, t));
+        c.draw_text(
+            &text,
+            Point::new(v.x + t.spacing.s3, top + (self.m.row - h) * 0.5),
+            size,
+            FontWeight::Regular,
+            ink(p.muted, bg, t),
+        );
         c.pop_clip();
     }
 }
@@ -752,8 +924,11 @@ fn char_to_byte(s: &str, r: Range<usize>) -> Range<usize> {
 
 /// The plan held before the first rebuild.
 fn empty_plan() -> DisplayMap {
-    DiffModel::from_texts("", "", crate::diff::DiffOptions::default())
-        .display(DiffLayout::Unified, None, &HashSet::new())
+    DiffModel::from_texts("", "", crate::diff::DiffOptions::default()).display(
+        DiffLayout::Unified,
+        None,
+        &HashSet::new(),
+    )
 }
 
 impl Widget for DiffView {
@@ -762,8 +937,16 @@ impl Widget for DiffView {
     }
 
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        let w = if c.max_width.is_finite() { c.max_width } else { ctx.theme.control_heights.md * 20. };
-        let h = if c.max_height.is_finite() { c.max_height } else { self.content_height().max(ctx.control_height()) };
+        let w = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            ctx.theme.control_heights.md * 20.
+        };
+        let h = if c.max_height.is_finite() {
+            c.max_height
+        } else {
+            self.content_height().max(ctx.control_height())
+        };
         c.constrain(Size::new(w, h))
     }
 
@@ -778,7 +961,12 @@ impl Widget for DiffView {
             self.rebuild_map();
         }
         let cols = {
-            let code_w = self.geom.iter().take(self.panes().len()).map(|g| g.code_w).fold(f32::MAX, f32::min);
+            let code_w = self
+                .geom
+                .iter()
+                .take(self.panes().len())
+                .map(|g| g.code_w)
+                .fold(f32::MAX, f32::min);
             ((code_w / self.m.cw).floor() as usize).max(8)
         };
         if self.needs_wrap || cols != self.wrap_cols {
@@ -812,10 +1000,14 @@ impl Widget for DiffView {
         let oy = self.pane.offset().y;
         let mut cache: Vec<(Kind, Color)> = Vec::new();
         for i in range {
-            let Some(row) = self.map.row(&self.model, i) else { continue };
+            let Some(row) = self.map.row(&self.model, i) else {
+                continue;
+            };
             let top = v.y + self.row_top(i) - oy;
             match &row {
-                Row::Fold { .. } => self.paint_fold(c, ctx, top, &row, &col, self.hovered_fold == Some(i)),
+                Row::Fold { .. } => {
+                    self.paint_fold(c, ctx, top, &row, &col, self.hovered_fold == Some(i))
+                }
                 _ => {
                     for &pane in self.panes() {
                         self.paint_text_pane(c, ctx, i, top, pane, &row, &col, &mut cache);
@@ -832,7 +1024,12 @@ impl Widget for DiffView {
         }
         c.pop_clip();
         self.pane.paint(c, ctx);
-        c.stroke_rounded_rect(self.bounds, CornerRadii::all(0.), t.focus_width * 0.5, p.border);
+        c.stroke_rounded_rect(
+            self.bounds,
+            CornerRadii::all(0.),
+            t.focus_width * 0.5,
+            p.border,
+        );
         c.pop_clip();
         if ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, CornerRadii::all(t.radii.sm), t);
@@ -842,12 +1039,22 @@ impl Widget for DiffView {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
         let focused = ctx.is_focused(self.id);
-        let axes = ScrollAxes { horizontal: !self.wrap, vertical: true };
+        let axes = ScrollAxes {
+            horizontal: !self.wrap,
+            vertical: true,
+        };
         if let Some(changed) = self.pane.handle(e, axes) {
             if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse { request_focus: true, ..repaint };
+                return EventResponse {
+                    request_focus: true,
+                    ..repaint
+                };
             }
-            return EventResponse { handled: true, needs_repaint: changed, ..EventResponse::IGNORED };
+            return EventResponse {
+                handled: true,
+                needs_repaint: changed,
+                ..EventResponse::IGNORED
+            };
         }
         match *e {
             Event::PointerMove(pos) => {
@@ -855,34 +1062,65 @@ impl Widget for DiffView {
                 let v = self.pane.viewport;
                 if self.dragging {
                     let pane = self.sel.map(|s| s.pane);
-                    let outside = if pos.y < v.y { pos.y - v.y } else if pos.y >= v.bottom() { pos.y - v.bottom() } else { 0. };
+                    let outside = if pos.y < v.y {
+                        pos.y - v.y
+                    } else if pos.y >= v.bottom() {
+                        pos.y - v.bottom()
+                    } else {
+                        0.
+                    };
                     self.auto = (outside != 0.).then_some(outside);
-                    if let Some((_, row, byte)) = self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)), pane) {
+                    if let Some((_, row, byte)) =
+                        self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)), pane)
+                    {
                         if let Some(s) = &mut self.sel {
                             s.head = (row, byte);
                         }
                     }
-                    return EventResponse { request_tick: self.auto.is_some(), cursor: Some(CursorIcon::Text), ..repaint };
+                    return EventResponse {
+                        request_tick: self.auto.is_some(),
+                        cursor: Some(CursorIcon::Text),
+                        ..repaint
+                    };
                 }
-                let hover = v.contains_half_open(pos).then(|| self.row_at(pos.y - v.y + self.pane.offset().y)).filter(|&i| self.fold_key_at(i).is_some());
+                let hover = v
+                    .contains_half_open(pos)
+                    .then(|| self.row_at(pos.y - v.y + self.pane.offset().y))
+                    .filter(|&i| self.fold_key_at(i).is_some());
                 let changed = hover != self.hovered_fold;
                 self.hovered_fold = hover;
                 let cursor = if hover.is_some() {
                     Some(CursorIcon::Pointer)
-                } else if v.contains_half_open(pos) && !self.pane.vbar().is_some_and(|b| b.track.contains_half_open(pos)) {
+                } else if v.contains_half_open(pos)
+                    && !self
+                        .pane
+                        .vbar()
+                        .is_some_and(|b| b.track.contains_half_open(pos))
+                {
                     Some(CursorIcon::Text)
                 } else {
                     None
                 };
-                EventResponse { needs_repaint: changed, cursor, ..EventResponse::IGNORED }
+                EventResponse {
+                    needs_repaint: changed,
+                    cursor,
+                    ..EventResponse::IGNORED
+                }
             }
-            Event::PointerDown { pos, button: MouseButton::Left, modifiers } if self.pane.viewport.contains_half_open(pos) => {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            } if self.pane.viewport.contains_half_open(pos) => {
                 let i = self.row_at(pos.y - self.pane.viewport.y + self.pane.offset().y);
                 self.current = i;
                 self.hunk = self.map.hunk_rows().iter().position(|&r| r == i);
                 if let Some(key) = self.fold_key_at(i) {
                     self.expand(key);
-                    return EventResponse { request_focus: true, ..repaint };
+                    return EventResponse {
+                        request_focus: true,
+                        ..repaint
+                    };
                 }
                 match self.hit(pos, None) {
                     Some((pane, row, byte)) => {
@@ -890,23 +1128,52 @@ impl Widget for DiffView {
                             Some(s) if modifiers.shift && s.pane == pane => s.anchor,
                             _ => (row, byte),
                         };
-                        self.sel = Some(Sel { pane, anchor, head: (row, byte) });
+                        self.sel = Some(Sel {
+                            pane,
+                            anchor,
+                            head: (row, byte),
+                        });
                         self.dragging = true;
                     }
                     None => self.sel = None,
                 }
-                EventResponse { request_focus: true, cursor: Some(CursorIcon::Text), ..repaint }
+                EventResponse {
+                    request_focus: true,
+                    cursor: Some(CursorIcon::Text),
+                    ..repaint
+                }
             }
-            Event::MultiClick { pos, button: MouseButton::Left, count, .. } if self.pane.viewport.contains_half_open(pos) => {
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count,
+                ..
+            } if self.pane.viewport.contains_half_open(pos) => {
                 if let Some((pane, row, byte)) = self.hit(pos, None) {
-                    let line = self.map.row(&self.model, row).and_then(|r| self.text_for(&r, pane).map(str::to_owned)).unwrap_or_default();
-                    let (a, b) = if count >= 3 { (0, line.len()) } else { let w = word_range_at(&line, byte.min(line.len())); (w.start, w.end) };
-                    self.sel = Some(Sel { pane, anchor: (row, a), head: (row, b) });
+                    let line = self
+                        .map
+                        .row(&self.model, row)
+                        .and_then(|r| self.text_for(&r, pane).map(str::to_owned))
+                        .unwrap_or_default();
+                    let (a, b) = if count >= 3 {
+                        (0, line.len())
+                    } else {
+                        let w = word_range_at(&line, byte.min(line.len()));
+                        (w.start, w.end)
+                    };
+                    self.sel = Some(Sel {
+                        pane,
+                        anchor: (row, a),
+                        head: (row, b),
+                    });
                     self.dragging = false;
                 }
                 repaint
             }
-            Event::PointerUp { button: MouseButton::Left, .. } if self.dragging => {
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } if self.dragging => {
                 self.dragging = false;
                 self.auto = None;
                 repaint
@@ -914,18 +1181,31 @@ impl Widget for DiffView {
             Event::Tick { .. } if self.dragging => {
                 if let Some(d) = self.auto {
                     let o = self.pane.offset();
-                    self.pane.set_offset(o.x, o.y + d.signum() * (d.abs() * 0.5 + 4.));
+                    self.pane
+                        .set_offset(o.x, o.y + d.signum() * (d.abs() * 0.5 + 4.));
                     let v = self.pane.viewport;
                     let pane = self.sel.map(|s| s.pane);
-                    if let Some((_, row, byte)) = self.hit(Point::new(self.last_pointer.x, self.last_pointer.y.clamp(v.y, v.bottom() - 1.)), pane) {
+                    if let Some((_, row, byte)) = self.hit(
+                        Point::new(
+                            self.last_pointer.x,
+                            self.last_pointer.y.clamp(v.y, v.bottom() - 1.),
+                        ),
+                        pane,
+                    ) {
                         if let Some(s) = &mut self.sel {
                             s.head = (row, byte);
                         }
                     }
                 }
-                EventResponse { request_tick: self.auto.is_some(), ..repaint }
+                EventResponse {
+                    request_tick: self.auto.is_some(),
+                    ..repaint
+                }
             }
-            Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse { request_focus: true, ..repaint },
+            Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse {
+                request_focus: true,
+                ..repaint
+            },
             Event::KeyDown { key, modifiers } if focused => {
                 let page = ((self.pane.viewport.height / self.m.row) as usize).max(1);
                 let last = self.map.len().saturating_sub(1);
@@ -933,7 +1213,9 @@ impl Widget for DiffView {
                     Key::Character(ch) if modifiers.primary() && ch.eq_ignore_ascii_case(&'c') => {
                         self.copy_selection();
                     }
-                    Key::Character(ch) if modifiers.primary() && ch.eq_ignore_ascii_case(&'a') => self.select_all(),
+                    Key::Character(ch) if modifiers.primary() && ch.eq_ignore_ascii_case(&'a') => {
+                        self.select_all()
+                    }
                     Key::ArrowDown if modifiers.alt => {
                         self.next_hunk();
                     }
@@ -949,7 +1231,8 @@ impl Widget for DiffView {
                     Key::ArrowLeft | Key::ArrowRight if !self.wrap => {
                         let o = self.pane.offset();
                         let d = self.m.cw * 4.;
-                        self.pane.set_offset(o.x + if key == Key::ArrowRight { d } else { -d }, o.y);
+                        self.pane
+                            .set_offset(o.x + if key == Key::ArrowRight { d } else { -d }, o.y);
                     }
                     Key::Enter => {
                         if let Some(k) = self.fold_key_at(self.current) {
@@ -957,7 +1240,12 @@ impl Widget for DiffView {
                         }
                     }
                     Key::Escape if self.sel.is_some() => self.sel = None,
-                    Key::Escape => return EventResponse { release_focus: true, ..repaint },
+                    Key::Escape => {
+                        return EventResponse {
+                            release_focus: true,
+                            ..repaint
+                        };
+                    }
                     _ => return EventResponse::IGNORED,
                 }
                 repaint

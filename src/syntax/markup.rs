@@ -77,16 +77,22 @@ fn markdown(state: State, s: &str, out: &mut Out) -> State {
         out.push(0, s.len(), Kind::Heading);
         return State::Normal;
     }
-    if t.len() >= 3 && t.bytes().all(|c| matches!(c, b'-' | b'*' | b'_' | b' ')) && t.bytes().filter(|&c| c != b' ').count() >= 3 {
+    if t.len() >= 3
+        && t.bytes().all(|c| matches!(c, b'-' | b'*' | b'_' | b' '))
+        && t.bytes().filter(|&c| c != b' ').count() >= 3
+    {
         out.push(0, s.len(), Kind::Punctuation);
         return State::Normal;
     }
     let mut i = lead;
     loop {
         let r = &s[i..];
-        let marker = if r.starts_with("> ") || r == ">" {
-            1
-        } else if r.starts_with("- ") || r.starts_with("* ") || r.starts_with("+ ") {
+        let marker = if r.starts_with("> ")
+            || r == ">"
+            || r.starts_with("- ")
+            || r.starts_with("* ")
+            || r.starts_with("+ ")
+        {
             1
         } else {
             let d = r.bytes().take_while(u8::is_ascii_digit).count();
@@ -142,7 +148,13 @@ fn inline(s: &str, mut i: usize, out: &mut Out) {
             }
             b'!' | b'[' => {
                 let start = i;
-                let open = if c == b'!' && b.get(i + 1) == Some(&b'[') { i + 1 } else if c == b'[' { i } else { usize::MAX };
+                let open = if c == b'!' && b.get(i + 1) == Some(&b'[') {
+                    i + 1
+                } else if c == b'[' {
+                    i
+                } else {
+                    usize::MAX
+                };
                 if open != usize::MAX {
                     if let Some(close) = s[open..].find("](").map(|n| open + n) {
                         if let Some(end) = s[close + 2..].find(')').map(|n| close + 2 + n + 1) {
@@ -228,8 +240,16 @@ fn html(state: State, s: &str, out: &mut Out) -> State {
             None => return state,
         },
         State::Script | State::Style => {
-            let close = if state == State::Script { "</script" } else { "</style" };
-            let lang = if state == State::Script { Lang::JavaScript } else { Lang::Css };
+            let close = if state == State::Script {
+                "</script"
+            } else {
+                "</style"
+            };
+            let lang = if state == State::Script {
+                Lang::JavaScript
+            } else {
+                Lang::Css
+            };
             match s.to_ascii_lowercase().find(close) {
                 Some(n) => {
                     embed(out, lang, s, 0, n);
@@ -245,8 +265,8 @@ fn html(state: State, s: &str, out: &mut Out) -> State {
     }
     while i < s.len() {
         let rest = &s[i..];
-        if rest.starts_with("<!--") {
-            match rest[4..].find("-->") {
+        if let Some(after) = rest.strip_prefix("<!--") {
+            match after.find("-->") {
                 Some(n) => {
                     out.push(i, i + 7 + n, Kind::Comment);
                     i += 7 + n;
@@ -287,8 +307,8 @@ fn html(state: State, s: &str, out: &mut Out) -> State {
                 }
                 None => return State::HtmlTag,
             }
-        } else if rest.starts_with('&') {
-            let e = rest[1..]
+        } else if let Some(after) = rest.strip_prefix('&') {
+            let e = after
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
                 .map(|n| i + 1 + n);
             match e {

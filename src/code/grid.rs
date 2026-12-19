@@ -245,7 +245,11 @@ impl WrapMap {
             return 0..s.len();
         }
         let b = wrap_breaks(s, cols, self.tab);
-        let start = if sub == 0 { 0 } else { b.get(sub - 1).copied().unwrap_or(s.len()) };
+        let start = if sub == 0 {
+            0
+        } else {
+            b.get(sub - 1).copied().unwrap_or(s.len())
+        };
         let end = b.get(sub).copied().unwrap_or(s.len());
         start..end
     }
@@ -272,7 +276,10 @@ impl RowMap for WrapMap {
             }
         }
         let base = col_of_byte(s, row_start, self.tab);
-        (self.first_row(line) + sub, col_of_byte(s, at, self.tab) - base)
+        (
+            self.first_row(line) + sub,
+            col_of_byte(s, at, self.tab) - base,
+        )
     }
 
     fn offset_at(&self, doc: &Document, row: usize, col: usize) -> usize {
@@ -283,7 +290,11 @@ impl RowMap for WrapMap {
         let mut at = byte_at_col(s, (base + col) as f32, self.tab).clamp(span.start, span.end);
         // A wrapped row's end is the next row's start; stay on this row.
         if sub + 1 < self.rows_in(line) && at == span.end {
-            at = s[..at].char_indices().next_back().map_or(span.start, |(i, _)| i).max(span.start);
+            at = s[..at]
+                .char_indices()
+                .next_back()
+                .map_or(span.start, |(i, _)| i)
+                .max(span.start);
         }
         doc.line_start(line) + at
     }

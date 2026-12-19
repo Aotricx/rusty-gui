@@ -16,24 +16,53 @@ impl Clipboard for Shared {
     }
 }
 
-const R: Rect = Rect { x: 8., y: 8., width: 720., height: 360. };
+const R: Rect = Rect {
+    x: 8.,
+    y: 8.,
+    width: 720.,
+    height: 360.,
+};
 fn primary() -> Modifiers {
-    Modifiers { meta: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Modifiers::default() }
+    Modifiers {
+        meta: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    }
 }
 fn key(k: Key) -> Event {
-    Event::KeyDown { key: k, modifiers: Modifiers::default() }
+    Event::KeyDown {
+        key: k,
+        modifiers: Modifiers::default(),
+    }
 }
 fn chord(ch: char) -> Event {
-    Event::KeyDown { key: Key::Character(ch), modifiers: primary() }
+    Event::KeyDown {
+        key: Key::Character(ch),
+        modifiers: primary(),
+    }
 }
 fn ctx(theme: &Theme, id: Option<WidgetId>, compact: bool) -> UiContext<'_> {
-    UiContext { theme, compact, scale_factor: 2., focused: id, focus_visible: true }
+    UiContext {
+        theme,
+        compact,
+        scale_factor: 2.,
+        focused: id,
+        focus_visible: true,
+    }
 }
 fn down(p: Point, m: Modifiers) -> Event {
-    Event::PointerDown { pos: p, button: MouseButton::Left, modifiers: m }
+    Event::PointerDown {
+        pos: p,
+        button: MouseButton::Left,
+        modifiers: m,
+    }
 }
 fn up(p: Point) -> Event {
-    Event::PointerUp { pos: p, button: MouseButton::Left, modifiers: Modifiers::default() }
+    Event::PointerUp {
+        pos: p,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
 }
 fn typed(e: &mut CodeEditor, c: &UiContext<'_>, s: &str) {
     e.handle_event(&Event::TextInput(s.into()), c);
@@ -46,14 +75,24 @@ fn setup(text: &str, lang: Lang) -> (CodeEditor, Theme) {
 fn four_mode_audit_across_states() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
-            for (wrap, find, ro) in [(false, false, false), (true, true, false), (false, true, true)] {
-                let mut e = CodeEditor::new("fn main() {\n    println!(\"hi\");\n}\n", Lang::Rust).wrapped(wrap).read_only(ro);
+            for (wrap, find, ro) in [
+                (false, false, false),
+                (true, true, false),
+                (false, true, true),
+            ] {
+                let mut e = CodeEditor::new("fn main() {\n    println!(\"hi\");\n}\n", Lang::Rust)
+                    .wrapped(wrap)
+                    .read_only(ro);
                 let c = ctx(&theme, Some(e.id()), compact);
                 if find {
                     e.open_find(true);
                 }
                 let n = e.layout(R, &c);
-                assert!(audit_tree(&n, R, compact).is_empty(), "{compact} {wrap} {find} {ro}: {:?}", audit_tree(&n, R, compact));
+                assert!(
+                    audit_tree(&n, R, compact).is_empty(),
+                    "{compact} {wrap} {find} {ro}: {:?}",
+                    audit_tree(&n, R, compact)
+                );
                 let mut px = Pixmap::new(740, 380, 2.);
                 e.paint(&mut px.canvas(), &c);
             }
@@ -76,7 +115,16 @@ fn typing_enter_indent_and_undo() {
     assert!(!e.take_changed());
     e.handle_event(&chord('z'), &c);
     assert_eq!(e.text(), "fn f() {\n    \n}");
-    e.handle_event(&Event::KeyDown { key: Key::Character('z'), modifiers: Modifiers { shift: true, ..primary() } }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::Character('z'),
+            modifiers: Modifiers {
+                shift: true,
+                ..primary()
+            },
+        },
+        &c,
+    );
     assert_eq!(e.text(), "fn f() {\n    x\n}");
 }
 
@@ -86,7 +134,10 @@ fn click_places_the_caret_where_the_pixel_is() {
     let c = ctx(&theme, None, false);
     e.layout(R, &c);
     let p = e.point_of(8).expect("visible");
-    let r = e.handle_event(&down(Point::new(p.x + 1., p.y + 3.), Modifiers::default()), &c);
+    let r = e.handle_event(
+        &down(Point::new(p.x + 1., p.y + 3.), Modifiers::default()),
+        &c,
+    );
     assert!(r.request_focus);
     e.handle_event(&up(Point::new(p.x + 1., p.y + 3.)), &c);
     assert_eq!(e.model().primary().head, 8);
@@ -97,7 +148,10 @@ fn alt_click_adds_cursors_and_typing_hits_all() {
     let (mut e, theme) = setup("a\nb\nc\n", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
-    let alt = Modifiers { alt: true, ..Modifiers::default() };
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
     for off in [0, 2, 4] {
         let p = e.point_of(off).unwrap();
         e.handle_event(&down(Point::new(p.x + 1., p.y + 3.), alt), &c);
@@ -115,7 +169,16 @@ fn cmd_alt_arrows_and_cmd_d_build_multi_cursors() {
     let (mut e, theme) = setup("foo x\nfoo y\nfoo z\n", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
-    e.handle_event(&Event::KeyDown { key: Key::ArrowDown, modifiers: Modifiers { alt: true, ..primary() } }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::ArrowDown,
+            modifiers: Modifiers {
+                alt: true,
+                ..primary()
+            },
+        },
+        &c,
+    );
     assert_eq!(e.model().selections().len(), 2);
     e.handle_event(&chord('a'), &c);
     e.handle_event(&key(Key::ArrowLeft), &c);
@@ -132,14 +195,33 @@ fn drag_double_and_triple_click_select() {
     e.layout(R, &c);
     let a = e.point_of(4).unwrap();
     let b = e.point_of(9).unwrap();
-    e.handle_event(&down(Point::new(a.x + 1., a.y + 3.), Modifiers::default()), &c);
+    e.handle_event(
+        &down(Point::new(a.x + 1., a.y + 3.), Modifiers::default()),
+        &c,
+    );
     e.handle_event(&Event::PointerMove(Point::new(b.x + 1., b.y + 3.)), &c);
     e.handle_event(&up(Point::new(b.x + 1., b.y + 3.)), &c);
     assert_eq!(e.model().primary().range(), 4..9);
     let w = e.point_of(5).unwrap();
-    e.handle_event(&Event::MultiClick { pos: Point::new(w.x + 1., w.y + 3.), button: MouseButton::Left, count: 2, modifiers: Modifiers::default() }, &c);
+    e.handle_event(
+        &Event::MultiClick {
+            pos: Point::new(w.x + 1., w.y + 3.),
+            button: MouseButton::Left,
+            count: 2,
+            modifiers: Modifiers::default(),
+        },
+        &c,
+    );
     assert_eq!(e.model().primary().range(), 4..7);
-    e.handle_event(&Event::MultiClick { pos: Point::new(w.x + 1., w.y + 3.), button: MouseButton::Left, count: 3, modifiers: Modifiers::default() }, &c);
+    e.handle_event(
+        &Event::MultiClick {
+            pos: Point::new(w.x + 1., w.y + 3.),
+            button: MouseButton::Left,
+            count: 3,
+            modifiers: Modifiers::default(),
+        },
+        &c,
+    );
     assert_eq!(e.model().primary().range(), 0..14);
 }
 
@@ -152,11 +234,35 @@ fn keyboard_movement_and_selection() {
     assert_eq!(e.model().primary().head, 5);
     e.handle_event(&key(Key::ArrowDown), &c);
     assert_eq!(e.model().primary().head, 8);
-    e.handle_event(&Event::KeyDown { key: Key::ArrowLeft, modifiers: Modifiers { shift: true, ..Modifiers::default() } }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::ArrowLeft,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        },
+        &c,
+    );
     assert_eq!(e.model().primary().range(), 7..8);
-    e.handle_event(&Event::KeyDown { key: Key::Home, modifiers: primary() }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::Home,
+            modifiers: primary(),
+        },
+        &c,
+    );
     assert_eq!(e.model().primary().head, 0);
-    e.handle_event(&Event::KeyDown { key: Key::ArrowRight, modifiers: Modifiers { alt: true, ..Modifiers::default() } }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::ArrowRight,
+            modifiers: Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        },
+        &c,
+    );
     assert_eq!(e.model().primary().head, 2);
 }
 
@@ -167,8 +273,26 @@ fn clipboard_copy_cut_paste() {
     let theme = Theme::default_dark();
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
-    e.handle_event(&Event::KeyDown { key: Key::ArrowRight, modifiers: Modifiers { shift: true, ..Modifiers::default() } }, &c);
-    e.handle_event(&Event::KeyDown { key: Key::ArrowRight, modifiers: Modifiers { shift: true, ..Modifiers::default() } }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::ArrowRight,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        },
+        &c,
+    );
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::ArrowRight,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        },
+        &c,
+    );
     e.handle_event(&chord('c'), &c);
     assert_eq!(clip.0.borrow().as_deref(), Some("al"));
     e.handle_event(&chord('x'), &c);
@@ -192,7 +316,16 @@ fn find_replace_through_the_bar() {
     e.handle_event(&key(Key::Enter), &c);
     assert_eq!(e.model().primary().range(), 8..11);
     // Alt+C turns on match case.
-    e.handle_event(&Event::KeyDown { key: Key::Character('c'), modifiers: Modifiers { alt: true, ..Modifiers::default() } }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::Character('c'),
+            modifiers: Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        },
+        &c,
+    );
     assert_eq!(e.finder().matches().len(), 2);
     e.handle_event(&key(Key::Tab), &c);
     typed(&mut e, &c, "qux");
@@ -206,7 +339,9 @@ fn find_replace_through_the_bar() {
 #[test]
 fn read_only_blocks_edits_but_not_copy_or_find() {
     let clip = Shared::default();
-    let mut e = CodeEditor::new("keep me", Lang::Plain).read_only(true).with_clipboard(clip.clone());
+    let mut e = CodeEditor::new("keep me", Lang::Plain)
+        .read_only(true)
+        .with_clipboard(clip.clone());
     let theme = Theme::default_dark();
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
@@ -230,19 +365,35 @@ fn read_only_blocks_edits_but_not_copy_or_find() {
 
 #[test]
 fn large_files_paint_only_the_visible_window() {
-    let text: String = (0..300_000).map(|i| format!("let value_{i} = compute({i}); // note\n")).collect();
+    let text: String = (0..300_000)
+        .map(|i| format!("let value_{i} = compute({i}); // note\n"))
+        .collect();
     let (mut e, theme) = setup(&text, Lang::Rust);
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
     let mut px = Pixmap::new(740, 380, 1.);
     e.paint(&mut px.canvas(), &c);
     assert!(e.painted_rows() <= 40, "{}", e.painted_rows());
-    e.handle_event(&Event::Scroll { pos: Point::new(100., 100.), delta_x: 0., delta_y: 3.0e6, modifiers: Modifiers::default() }, &c);
+    e.handle_event(
+        &Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 0.,
+            delta_y: 3.0e6,
+            modifiers: Modifiers::default(),
+        },
+        &c,
+    );
     e.layout(R, &c);
     e.paint(&mut px.canvas(), &c);
     assert!(e.painted_rows() <= 40);
     assert!(e.scroll_offset().y > 2.0e6);
-    e.handle_event(&Event::KeyDown { key: Key::End, modifiers: primary() }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::End,
+            modifiers: primary(),
+        },
+        &c,
+    );
     e.layout(R, &c);
     assert!(e.scroll_offset().y > 4.0e6);
     typed(&mut e, &c, "z");
@@ -256,13 +407,33 @@ fn wrapping_scrolls_vertically_and_never_sideways() {
     let theme = Theme::default_dark();
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
-    e.handle_event(&Event::Scroll { pos: Point::new(100., 100.), delta_x: 400., delta_y: 0., modifiers: Modifiers::default() }, &c);
+    e.handle_event(
+        &Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 400.,
+            delta_y: 0.,
+            modifiers: Modifiers::default(),
+        },
+        &c,
+    );
     assert_eq!(e.scroll_offset().x, 0.);
     let end = e.text().len();
-    e.handle_event(&Event::KeyDown { key: Key::End, modifiers: primary() }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::End,
+            modifiers: primary(),
+        },
+        &c,
+    );
     assert_eq!(e.model().primary().head, end);
     // Down from inside the wrapped line moves a visual row, not a line.
-    e.handle_event(&Event::KeyDown { key: Key::Home, modifiers: primary() }, &c);
+    e.handle_event(
+        &Event::KeyDown {
+            key: Key::Home,
+            modifiers: primary(),
+        },
+        &c,
+    );
     e.handle_event(&key(Key::ArrowDown), &c);
     assert!(e.model().primary().head > 5 && e.model().primary().head < 200 * 5);
     e.set_wrap(false);
@@ -270,7 +441,15 @@ fn wrapping_scrolls_vertically_and_never_sideways() {
     let mut px = Pixmap::new(740, 380, 1.);
     e.paint(&mut px.canvas(), &c);
     e.layout(R, &c);
-    e.handle_event(&Event::Scroll { pos: Point::new(100., 100.), delta_x: 400., delta_y: 0., modifiers: Modifiers::default() }, &c);
+    e.handle_event(
+        &Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 400.,
+            delta_y: 0.,
+            modifiers: Modifiers::default(),
+        },
+        &c,
+    );
     assert!(e.scroll_offset().x > 0.);
 }
 
@@ -300,9 +479,22 @@ fn ime_commit_inserts_and_preedit_does_not() {
     let (mut e, theme) = setup("", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
-    e.handle_event(&Event::Ime(ImeEvent::Preedit { text: "にほ".into(), selection: None, replacement: None }), &c);
+    e.handle_event(
+        &Event::Ime(ImeEvent::Preedit {
+            text: "にほ".into(),
+            selection: None,
+            replacement: None,
+        }),
+        &c,
+    );
     assert_eq!(e.text(), "");
-    e.handle_event(&Event::Ime(ImeEvent::Commit { text: "日本".into(), replacement: None }), &c);
+    e.handle_event(
+        &Event::Ime(ImeEvent::Commit {
+            text: "日本".into(),
+            replacement: None,
+        }),
+        &c,
+    );
     assert_eq!(e.text(), "日本");
     assert!(e.ime_cursor_rect(&c).is_some());
 }

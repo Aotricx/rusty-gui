@@ -53,7 +53,8 @@ fn json(state: State, s: &str, out: &mut Out) -> State {
             let key = s[e..].trim_start().starts_with(':');
             out.push(i, e, if key { Kind::Property } else { Kind::String });
             i = e;
-        } else if c.is_ascii_digit() || (c == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+        } else if c.is_ascii_digit() || (c == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
             let e = number_end(s, i + 1);
             out.push(i, e, Kind::Number);
             i = e;
@@ -67,7 +68,11 @@ fn json(state: State, s: &str, out: &mut Out) -> State {
             out.push(i, e, kind);
             i = e;
         } else {
-            let kind = if b"[]{},:".contains(&c) { Kind::Punctuation } else { Kind::Plain };
+            let kind = if b"[]{},:".contains(&c) {
+                Kind::Punctuation
+            } else {
+                Kind::Plain
+            };
             out.push(i, i + 1, kind);
             i += 1;
         }
@@ -89,7 +94,12 @@ fn scalar_value(s: &str, mut i: usize, out: &mut Out, flow: bool) -> Option<u8> 
             let key = flow && s[e..].trim_start().starts_with(':');
             out.push(i, e, if key { Kind::Property } else { Kind::String });
             i = e;
-        } else if (c == b'|' || c == b'>') && s[i + 1..].trim_matches(['+', '-', ' ', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']).is_empty()
+        } else if (c == b'|' || c == b'>')
+            && s[i + 1..]
+                .trim_matches([
+                    '+', '-', ' ', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+                ])
+                .is_empty()
             || ((c == b'|' || c == b'>') && s[i + 1..].trim_start().starts_with('#'))
         {
             out.push(i, i + 1, Kind::Operator);
@@ -100,7 +110,9 @@ fn scalar_value(s: &str, mut i: usize, out: &mut Out, flow: bool) -> Option<u8> 
             }
             return Some(u8::try_from(indent).unwrap_or(u8::MAX));
         } else if c == b'&' || c == b'*' {
-            let e = s[i + 1..].find(|ch: char| ch.is_whitespace() || ",]}".contains(ch)).map_or(s.len(), |n| i + 1 + n);
+            let e = s[i + 1..]
+                .find(|ch: char| ch.is_whitespace() || ",]}".contains(ch))
+                .map_or(s.len(), |n| i + 1 + n);
             out.push(i, e, Kind::Variable);
             i = e;
         } else if c == b'!' {
@@ -117,7 +129,10 @@ fn scalar_value(s: &str, mut i: usize, out: &mut Out, flow: bool) -> Option<u8> 
             // A plain scalar ends at ` #` or, in a flow, at a separator.
             let end = s[i..end].find(" #").map_or(end, |n| i + n);
             let word = s[i..end].trim_end();
-            let kind = if matches!(word, "true" | "false" | "null" | "~" | "True" | "False" | "Null" | "yes" | "no") {
+            let kind = if matches!(
+                word,
+                "true" | "false" | "null" | "~" | "True" | "False" | "Null" | "yes" | "no"
+            ) {
                 Kind::Constant
             } else if word.parse::<f64>().is_ok() || word.starts_with("0x") {
                 Kind::Number
@@ -166,7 +181,8 @@ fn yaml(state: State, s: &str, out: &mut Out) -> State {
     // `key:` at the start of what remains.
     let rest = &s[i..];
     let key_end = if rest.starts_with('"') || rest.starts_with('\'') {
-        string_end(s, i, rest.as_bytes()[0], rest.starts_with('\'')).filter(|&e| s[e..].starts_with(':'))
+        string_end(s, i, rest.as_bytes()[0], rest.starts_with('\''))
+            .filter(|&e| s[e..].starts_with(':'))
     } else if rest.starts_with(['[', '{', '&', '*', '!', '|', '>', '#']) {
         None
     } else {
@@ -263,7 +279,12 @@ fn toml(state: State, s: &str, out: &mut Out) -> State {
             return State::Normal;
         } else if rest.starts_with("\"\"\"") || rest.starts_with("'''") {
             let q = c;
-            let d = StrDelim { quote: q, count: 3, hashes: 0, raw: q == b'\'' };
+            let d = StrDelim {
+                quote: q,
+                count: 3,
+                hashes: 0,
+                raw: q == b'\'',
+            };
             match s[i + 3..].find(&String::from(q as char).repeat(3)) {
                 Some(n) => {
                     out.push(i, i + 6 + n, Kind::String);
@@ -279,12 +300,20 @@ fn toml(state: State, s: &str, out: &mut Out) -> State {
             let key = s[e..].trim_start().starts_with('=');
             out.push(i, e, if key { Kind::Property } else { Kind::String });
             i = e;
-        } else if c.is_ascii_digit() || ((c == b'+' || c == b'-') && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
-            let e = i + 1 + s[i + 1..].find(|ch: char| !(ch.is_ascii_alphanumeric() || "_.:+-".contains(ch))).unwrap_or(s.len() - i - 1);
+        } else if c.is_ascii_digit()
+            || ((c == b'+' || c == b'-') && b.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
+            let e = i
+                + 1
+                + s[i + 1..]
+                    .find(|ch: char| !(ch.is_ascii_alphanumeric() || "_.:+-".contains(ch)))
+                    .unwrap_or(s.len() - i - 1);
             out.push(i, e, Kind::Number);
             i = e;
         } else if c.is_ascii_alphabetic() || c == b'_' {
-            let e = s[i..].find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.')).map_or(s.len(), |n| i + n);
+            let e = s[i..]
+                .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.'))
+                .map_or(s.len(), |n| i + n);
             let w = &s[i..e];
             let kind = if matches!(w, "true" | "false" | "inf" | "nan") {
                 Kind::Constant
@@ -296,7 +325,11 @@ fn toml(state: State, s: &str, out: &mut Out) -> State {
             out.push(i, e, kind);
             i = e;
         } else {
-            let kind = if b"[]{},".contains(&c) { Kind::Punctuation } else { Kind::Plain };
+            let kind = if b"[]{},".contains(&c) {
+                Kind::Punctuation
+            } else {
+                Kind::Plain
+            };
             out.push(i, i + 1, kind);
             i += 1;
         }
@@ -323,7 +356,14 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
             selector = false;
             in_decl = true;
         } else if let Some(c) = colon {
-            if brace.is_none_or(|bz| c < bz) && (t.contains(';') || t.ends_with('}') || !t.ends_with(',')) && !t.ends_with('{') && !t.starts_with('@') && !t.starts_with('&') && !t.starts_with('.') && !t.starts_with('#') {
+            if brace.is_none_or(|bz| c < bz)
+                && (t.contains(';') || t.ends_with('}') || !t.ends_with(','))
+                && !t.ends_with('{')
+                && !t.starts_with('@')
+                && !t.starts_with('&')
+                && !t.starts_with('.')
+                && !t.starts_with('#')
+            {
                 selector = false;
                 in_decl = true;
             }
@@ -363,27 +403,60 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
             i = e;
         } else if selector {
             if c == b'.' || c == b'#' {
-                let e = s[i + 1..].find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_')).map_or(s.len(), |n| i + 1 + n);
-                out.push(i, e, if c == b'.' { Kind::Type } else { Kind::Constant });
+                let e = s[i + 1..]
+                    .find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_'))
+                    .map_or(s.len(), |n| i + 1 + n);
+                out.push(
+                    i,
+                    e,
+                    if c == b'.' {
+                        Kind::Type
+                    } else {
+                        Kind::Constant
+                    },
+                );
                 i = e;
             } else if c == b':' {
-                let e = s[i..].find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == ':')).map_or(s.len(), |n| i + n).max(i + 1);
+                let e = s[i..]
+                    .find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == ':'))
+                    .map_or(s.len(), |n| i + n)
+                    .max(i + 1);
                 out.push(i, e, Kind::Attribute);
                 i = e;
             } else if c.is_ascii_alphabetic() || c == b'*' {
-                let e = s[i + 1..].find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_')).map_or(s.len(), |n| i + 1 + n);
+                let e = s[i + 1..]
+                    .find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_'))
+                    .map_or(s.len(), |n| i + 1 + n);
                 out.push(i, e, Kind::Tag);
                 i = e;
             } else {
-                out.push(i, i + 1, if b"[]()>+~,".contains(&c) { Kind::Punctuation } else { Kind::Plain });
+                out.push(
+                    i,
+                    i + 1,
+                    if b"[]()>+~,".contains(&c) {
+                        Kind::Punctuation
+                    } else {
+                        Kind::Plain
+                    },
+                );
                 i += 1;
             }
         } else if in_decl && !value {
             if c.is_ascii_alphabetic() || c == b'-' || c == b'_' {
-                let e = s[i..].find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_')).map_or(s.len(), |n| i + n);
+                let e = s[i..]
+                    .find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_'))
+                    .map_or(s.len(), |n| i + n);
                 let custom = s[i..e].starts_with("--");
                 if s[e..].trim_start().starts_with(':') {
-                    out.push(i, e, if custom { Kind::Variable } else { Kind::Property });
+                    out.push(
+                        i,
+                        e,
+                        if custom {
+                            Kind::Variable
+                        } else {
+                            Kind::Property
+                        },
+                    );
                     i = e;
                     continue;
                 }
@@ -398,10 +471,17 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
                 i += 1;
             }
         } else if c == b'#' {
-            let e = s[i + 1..].find(|ch: char| !ch.is_ascii_hexdigit()).map_or(s.len(), |n| i + 1 + n);
+            let e = s[i + 1..]
+                .find(|ch: char| !ch.is_ascii_hexdigit())
+                .map_or(s.len(), |n| i + 1 + n);
             out.push(i, e, Kind::Number);
             i = e;
-        } else if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) || (c == b'-' && b.get(i + 1).is_some_and(|x| x.is_ascii_digit() || *x == b'.')) {
+        } else if c.is_ascii_digit()
+            || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
+            || (c == b'-'
+                && b.get(i + 1)
+                    .is_some_and(|x| x.is_ascii_digit() || *x == b'.'))
+        {
             let mut e = i + 1;
             while e < b.len() && (b[e].is_ascii_digit() || b[e] == b'.') {
                 e += 1;
@@ -416,7 +496,9 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
             out.push(i, e, Kind::Keyword);
             i = e;
         } else if c.is_ascii_alphabetic() || c == b'-' || c == b'_' {
-            let e = s[i..].find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_')).map_or(s.len(), |n| i + n);
+            let e = s[i..]
+                .find(|ch: char| !(ch.is_alphanumeric() || ch == '-' || ch == '_'))
+                .map_or(s.len(), |n| i + n);
             let w = &s[i..e];
             let kind = if w.starts_with("--") {
                 Kind::Variable
@@ -428,7 +510,15 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
             out.push(i, e, kind);
             i = e;
         } else {
-            out.push(i, i + 1, if b"(),/:".contains(&c) { Kind::Punctuation } else { Kind::Operator });
+            out.push(
+                i,
+                i + 1,
+                if b"(),/:".contains(&c) {
+                    Kind::Punctuation
+                } else {
+                    Kind::Operator
+                },
+            );
             i += 1;
         }
     }

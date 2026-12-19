@@ -254,7 +254,10 @@ pub(super) fn lex(lang: Lang, mut state: State, s: &str, out: &mut Out) -> State
         // Rust raw and byte strings: r"..", r#".."#, br".."
         if cfg.rust && (c == b'r' || (c == b'b' && b.get(i + 1) == Some(&b'r'))) {
             let k = i + if c == b'b' { 2 } else { 1 };
-            let hashes = b[k.min(b.len())..].iter().take_while(|&&x| x == b'#').count();
+            let hashes = b[k.min(b.len())..]
+                .iter()
+                .take_while(|&&x| x == b'#')
+                .count();
             if b.get(k + hashes) == Some(&b'"')
                 && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
             {
@@ -385,9 +388,22 @@ pub(super) fn lex(lang: Lang, mut state: State, s: &str, out: &mut Out) -> State
             } else if matches!(
                 prev_kw,
                 Some(
-                    "struct" | "enum" | "trait" | "type" | "impl" | "class" | "interface"
-                        | "protocol" | "mod" | "union" | "typealias" | "namespace" | "record"
-                        | "object" | "extension" | "actor"
+                    "struct"
+                        | "enum"
+                        | "trait"
+                        | "type"
+                        | "impl"
+                        | "class"
+                        | "interface"
+                        | "protocol"
+                        | "mod"
+                        | "union"
+                        | "typealias"
+                        | "namespace"
+                        | "record"
+                        | "object"
+                        | "extension"
+                        | "actor"
                 )
             ) {
                 Kind::Type

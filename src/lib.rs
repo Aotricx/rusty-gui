@@ -11,17 +11,17 @@
 
 pub mod animation;
 pub mod civil;
-pub mod code;
 pub mod clipboard;
+pub mod code;
 pub mod color;
 pub mod core;
 pub mod crypto;
 pub mod diff;
-pub mod graph;
 pub mod error;
 pub mod event;
 pub mod font;
 pub mod geometry;
+pub mod graph;
 pub mod graphics;
 pub mod image;
 pub mod input;

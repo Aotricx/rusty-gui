@@ -79,7 +79,10 @@ impl ScrollPane {
             margin: 0.,
         };
         self.viewport = viewport;
-        self.state.content_size = Size::new(content.width.max(viewport.width), content.height.max(viewport.height));
+        self.state.content_size = Size::new(
+            content.width.max(viewport.width),
+            content.height.max(viewport.height),
+        );
         self.state.viewport_size = viewport.size();
         self.state.clamp();
     }
@@ -120,16 +123,33 @@ impl ScrollPane {
     /// the event belonged to the scrollbars or wheel.
     pub(super) fn handle(&mut self, e: &Event, axes: ScrollAxes) -> Option<bool> {
         match *e {
-            Event::Scroll { pos, delta_x, delta_y, modifiers } if self.viewport.contains_half_open(pos) => {
-                let (dx, dy) = if modifiers.shift { (delta_x + delta_y, 0.) } else { (delta_x, delta_y) };
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if self.viewport.contains_half_open(pos) => {
+                let (dx, dy) = if modifiers.shift {
+                    (delta_x + delta_y, 0.)
+                } else {
+                    (delta_x, delta_y)
+                };
                 let out = self.state.apply_wheel(dx, dy, axes);
                 Some(out.consumed_any())
             }
-            Event::PointerDown { pos, button: MouseButton::Left, .. } => {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
                 for (vertical, bar) in [(true, self.vbar()), (false, self.hbar())] {
                     if let Some(b) = bar.filter(|b| b.track.contains_half_open(pos)) {
                         let grab = if b.thumb.contains_half_open(pos) {
-                            if vertical { pos.y - b.thumb.y } else { pos.x - b.thumb.x }
+                            if vertical {
+                                pos.y - b.thumb.y
+                            } else {
+                                pos.x - b.thumb.x
+                            }
                         } else if vertical {
                             b.thumb.height * 0.5
                         } else {
@@ -148,7 +168,11 @@ impl ScrollPane {
                 self.move_thumb(d, pos);
                 Some(true)
             }
-            Event::PointerUp { pos, button: MouseButton::Left, .. } => {
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
                 let d = self.drag.take()?;
                 self.move_thumb(d, pos);
                 Some(true)
@@ -204,8 +228,15 @@ pub(super) fn paint_runs(
     let base = col_of_byte(line, span.start, tab);
     let clip = c.current_clip();
     mono(|| {
-        let plain = [Token { range: 0..line.len(), kind: Kind::Plain }];
-        let tokens = if tokens.is_empty() { &plain[..] } else { tokens };
+        let plain = [Token {
+            range: 0..line.len(),
+            kind: Kind::Plain,
+        }];
+        let tokens = if tokens.is_empty() {
+            &plain[..]
+        } else {
+            tokens
+        };
         for t in tokens {
             let a = t.range.start.max(span.start);
             let b = t.range.end.min(span.end);

@@ -42,7 +42,10 @@ fn clamp(t: &str, mut i: usize) -> usize {
 #[test]
 fn document_lines_ignore_terminators() {
     let d = Document::new("a\r\nb\n\nc");
-    assert_eq!((d.line(0), d.line(1), d.line(2), d.line(3)), ("a", "b", "", "c"));
+    assert_eq!(
+        (d.line(0), d.line(1), d.line(2), d.line(3)),
+        ("a", "b", "", "c")
+    );
     assert_eq!(d.line_count(), 4);
     assert_eq!(d.line_of(2), 0);
     assert_eq!(d.line_of(3), 1);
@@ -98,7 +101,10 @@ fn typing_at_every_caret_and_undo_as_one_group() {
     assert_eq!(m.selections().len(), 3);
     assert!(m.undo());
     assert_eq!(m.text(), "a\nb\nc");
-    assert_eq!(m.selections().iter().map(|s| s.head).collect::<Vec<_>>(), vec![1, 3, 5]);
+    assert_eq!(
+        m.selections().iter().map(|s| s.head).collect::<Vec<_>>(),
+        vec![1, 3, 5]
+    );
     assert!(m.redo());
     assert_eq!(m.text(), "a!?\nb!?\nc!?");
 }
@@ -295,7 +301,10 @@ fn copy_and_cut_use_the_line_when_nothing_is_selected() {
     at(&mut m, &[0, 4]);
     m.select_all();
     let mut m2 = model("ab cd");
-    m2.set_selections(vec![Selection { anchor: 0, head: 2 }, Selection { anchor: 3, head: 5 }]);
+    m2.set_selections(vec![
+        Selection { anchor: 0, head: 2 },
+        Selection { anchor: 3, head: 5 },
+    ]);
     assert_eq!(m2.copy_text().as_deref(), Some("ab\ncd"));
 }
 
@@ -334,16 +343,22 @@ fn find_matches_options_and_navigation() {
     f.set_query("foo");
     f.update(&doc, 0);
     assert_eq!(f.matches().len(), 6 - 1);
-    f.set_options(FindOptions { case_sensitive: true, whole_word: false });
+    f.set_options(FindOptions {
+        case_sensitive: true,
+        whole_word: false,
+    });
     f.update(&doc, 0);
     assert_eq!(f.matches().len(), 3);
-    f.set_options(FindOptions { case_sensitive: false, whole_word: true });
+    f.set_options(FindOptions {
+        case_sensitive: false,
+        whole_word: true,
+    });
     f.update(&doc, 0);
     assert_eq!(f.matches(), &[0..3, 4..7, 8..11]);
     assert_eq!(f.current(), Some(0));
-    assert_eq!(f.next(), Some(4..7));
-    assert_eq!(f.prev(), Some(0..3));
-    assert_eq!(f.prev(), Some(8..11));
+    assert_eq!(f.forward(), Some(4..7));
+    assert_eq!(f.backward(), Some(0..3));
+    assert_eq!(f.backward(), Some(8..11));
     f.update(&doc, 5);
     assert_eq!(f.current(), Some(2)); // unchanged document keeps the highlighted match
     let doc2 = Document::new("zz foo");

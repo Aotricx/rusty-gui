@@ -28,7 +28,9 @@ fn close(line: &str, d: StrDelim) -> Option<usize> {
     while j < b.len() {
         if b[j] == b'\\' && !d.raw {
             j += 2;
-        } else if b[j] == d.quote && b[j..].iter().take_while(|&&c| c == d.quote).count() >= usize::from(d.count) {
+        } else if b[j] == d.quote
+            && b[j..].iter().take_while(|&&c| c == d.quote).count() >= usize::from(d.count)
+        {
             return Some(j + usize::from(d.count));
         } else {
             j += 1;
@@ -111,7 +113,12 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
             let raw = c == b'\'' && matches!(lang, Lang::Shell | Lang::Sql);
             let triple = lang == Lang::Python && rest.starts_with(&s[i..i + 1].repeat(3));
             if triple {
-                let d = StrDelim { quote: c, count: 3, hashes: 0, raw: false };
+                let d = StrDelim {
+                    quote: c,
+                    count: 3,
+                    hashes: 0,
+                    raw: false,
+                };
                 match close(&s[i + 3..], d) {
                     Some(e) => {
                         out.push(i, i + 3 + e, Kind::String);
@@ -133,8 +140,15 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
                 None => {
                     out.push(i, s.len(), Kind::String);
                     // Shell and Ruby strings may span lines; Python and SQL ones may not.
-                    return if matches!(lang, Lang::Shell | Lang::Ruby) || (lang == Lang::Sql && c == b'\'') {
-                        State::Str(StrDelim { quote: c, count: 1, hashes: 0, raw })
+                    return if matches!(lang, Lang::Shell | Lang::Ruby)
+                        || (lang == Lang::Sql && c == b'\'')
+                    {
+                        State::Str(StrDelim {
+                            quote: c,
+                            count: 1,
+                            hashes: 0,
+                            raw,
+                        })
                     } else {
                         State::Normal
                     };
@@ -143,14 +157,30 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
             command_position = false;
             continue;
         }
-        if lang == Lang::Python && (c == b'r' || c == b'b' || c == b'f' || c == b'u' || c == b'R' || c == b'B' || c == b'F') {
+        if lang == Lang::Python
+            && (c == b'r'
+                || c == b'b'
+                || c == b'f'
+                || c == b'u'
+                || c == b'R'
+                || c == b'B'
+                || c == b'F')
+        {
             // String prefix such as r"..", f'..', rb"..".
-            let p = b[i..].iter().take_while(|x| x.is_ascii_alphabetic()).count();
+            let p = b[i..]
+                .iter()
+                .take_while(|x| x.is_ascii_alphabetic())
+                .count();
             if p <= 2 && matches!(b.get(i + p), Some(b'"' | b'\'')) {
                 let q = b[i + p];
                 let triple = s[i + p..].starts_with(&s[i + p..i + p + 1].repeat(3));
                 if triple {
-                    let d = StrDelim { quote: q, count: 3, hashes: 0, raw: false };
+                    let d = StrDelim {
+                        quote: q,
+                        count: 3,
+                        hashes: 0,
+                        raw: false,
+                    };
                     match close(&s[i + p + 3..], d) {
                         Some(e) => {
                             out.push(i, i + p + 3 + e, Kind::String);
@@ -183,7 +213,11 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
                 i + 2
             } else {
                 let id = ident_end(s, i + 1);
-                if id == i + 1 { (i + 2).min(s.len()) } else { id }
+                if id == i + 1 {
+                    (i + 2).min(s.len())
+                } else {
+                    id
+                }
             };
             out.push(i, e, Kind::Variable);
             i = e;
@@ -201,11 +235,23 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
             || (lang == Lang::Ruby && c == b'$')
         {
             let e = ident_end(s, i + 1 + usize::from(b.get(i + 1) == Some(&b'@')));
-            out.push(i, e, if c == b'@' && lang == Lang::Python { Kind::Attribute } else { Kind::Variable });
+            out.push(
+                i,
+                e,
+                if c == b'@' && lang == Lang::Python {
+                    Kind::Attribute
+                } else {
+                    Kind::Variable
+                },
+            );
             i = e;
             continue;
         }
-        if lang == Lang::Ruby && c == b':' && b.get(i + 1).is_some_and(|x| x.is_ascii_alphabetic() || *x == b'_') {
+        if lang == Lang::Ruby
+            && c == b':'
+            && b.get(i + 1)
+                .is_some_and(|x| x.is_ascii_alphabetic() || *x == b'_')
+        {
             let e = ident_end(s, i + 1);
             out.push(i, e, Kind::Constant);
             i = e;
@@ -245,7 +291,8 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
                 Kind::Variable
             } else if after.starts_with('(') && lang != Lang::Shell {
                 Kind::Function
-            } else if lang != Lang::Sql && w.starts_with(char::is_uppercase) && lang != Lang::Shell {
+            } else if lang != Lang::Sql && w.starts_with(char::is_uppercase) && lang != Lang::Shell
+            {
                 Kind::Type
             } else {
                 Kind::Plain
@@ -273,5 +320,6 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
 
 fn command_position_flag(b: &[u8], i: usize) -> bool {
     (i == 0 || b[i - 1].is_ascii_whitespace())
-        && b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'-')
+        && b.get(i + 1)
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'-')
 }

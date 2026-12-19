@@ -9,12 +9,12 @@ use super::{
     copy_size,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, ImeEvent, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId,
-    WidgetRole,
+    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, ImeEvent, Key,
+    LayoutNode, Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
     code::{
-        CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col,
-        col_of_byte, line_cols,
+        CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col, col_of_byte,
+        line_cols,
     },
     font,
     input::CursorIcon,
@@ -107,6 +107,9 @@ pub struct CodeEditor {
     reveal: bool,
 }
 
+/// Syntax colours resolved for one background.
+type ColorCache = Vec<(Kind, Color)>;
+
 impl CodeEditor {
     /// Creates an editor over `text`, highlighted as `lang`.
     #[must_use]
@@ -130,7 +133,9 @@ impl CodeEditor {
                 replace: false,
                 focus: FindFocus::None,
                 query: SearchField::new().with_placeholder("Find"),
-                with: TextBox::new().with_label("Replace").with_placeholder("Replace"),
+                with: TextBox::new()
+                    .with_label("Replace")
+                    .with_placeholder("Replace"),
                 toggle: IconButton::new(IconName::ChevronRight, "Toggle replace")
                     .with_variant(IconButtonVariant::Ghost),
                 prev: IconButton::new(IconName::ChevronUp, "Previous match")
@@ -149,7 +154,12 @@ impl CodeEditor {
                 with_rect: Rect::ZERO,
             },
             pane: ScrollPane::new(),
-            m: Metrics { size: 13., cw: 8., row: 20., text_h: 16. },
+            m: Metrics {
+                size: 13.,
+                cw: 8.,
+                row: 20.,
+                text_h: 16.,
+            },
             gutter: 0.,
             text_x: 0.,
             text_w: 0.,
@@ -282,6 +292,15 @@ impl CodeEditor {
         self.sync_find(false);
     }
 
+    /// Opens the find bar with `query` already entered and selects the first
+    /// match at or after the caret.
+    pub fn find_for(&mut self, query: &str) {
+        self.bar.query.set_value(query);
+        self.bar.open = true;
+        self.bar.focus = FindFocus::Query;
+        self.sync_find(true);
+    }
+
     /// Closes the find bar and returns focus to the text.
     pub fn close_find(&mut self) {
         self.bar.open = false;
@@ -291,7 +310,8 @@ impl CodeEditor {
     /// Selects and scrolls to one-based `line`.
     pub fn goto_line(&mut self, line: usize) {
         let l = line.clamp(1, self.model.doc().line_count()) - 1;
-        self.model.set_selections(vec![Selection::caret(self.model.doc().line_start(l))]);
+        self.model
+            .set_selections(vec![Selection::caret(self.model.doc().line_start(l))]);
         self.reveal = true;
     }
 
@@ -303,7 +323,8 @@ impl CodeEditor {
         let y = self.pane.viewport.y + row as f32 * self.m.row - self.pane.offset().y;
         let x = self.text_x + col as f32 * self.m.cw - self.scroll_x();
         let v = self.pane.viewport;
-        (y >= v.y - self.m.row && y <= v.bottom() && x >= v.x && x <= v.right()).then(|| Point::new(x, y))
+        (y >= v.y - self.m.row && y <= v.bottom() && x >= v.x && x <= v.right())
+            .then(|| Point::new(x, y))
     }
 
     fn scroll_x(&self) -> f32 {
@@ -322,12 +343,17 @@ impl CodeEditor {
         } else {
             self.wrap_map.rebuild(self.model.doc(), self.wrap_cols);
         }
-        let first = edits.iter().map(|e: &Edited| e.first_line).min().unwrap_or(0);
+        let first = edits
+            .iter()
+            .map(|e: &Edited| e.first_line)
+            .min()
+            .unwrap_or(0);
         self.hl.borrow_mut().invalidate_from(first);
         if user {
             self.changed = true;
         }
-        self.finder.update(self.model.doc(), self.model.primary().range().start);
+        self.finder
+            .update(self.model.doc(), self.model.primary().range().start);
         self.preedit = None;
         self.reveal = true;
         self.blink_ms = 0.;
@@ -389,8 +415,13 @@ impl CodeEditor {
     }
 
     fn find_step(&mut self, forward: bool) {
-        self.finder.update(self.model.doc(), self.model.primary().range().end);
-        let m = if forward { self.finder.next() } else { self.finder.prev() };
+        self.finder
+            .update(self.model.doc(), self.model.primary().range().end);
+        let m = if forward {
+            self.finder.forward()
+        } else {
+            self.finder.backward()
+        };
         if let Some(m) = m {
             self.reveal_range(m);
         }
@@ -413,7 +444,9 @@ impl CodeEditor {
             return;
         }
         let with = self.bar.with.value().to_owned();
-        let Some(m) = self.finder.current_match() else { return };
+        let Some(m) = self.finder.current_match() else {
+            return;
+        };
         // Replace only when the match is what is selected; otherwise select it first.
         if self.model.primary().range() != m {
             self.reveal_range(m);
@@ -445,15 +478,25 @@ impl CodeEditor {
         let col = (pos.x - self.text_x + self.scroll_x()) / self.m.cw;
         let mut b = byte_at_col(text, base + col, self.wrap_map.tab()).clamp(span.start, span.end);
         if sub + 1 < self.wrap_map.rows_in(line) && b == span.end {
-            b = text[..b].char_indices().next_back().map_or(span.start, |(i, _)| i).max(span.start);
+            b = text[..b]
+                .char_indices()
+                .next_back()
+                .map_or(span.start, |(i, _)| i)
+                .max(span.start);
         }
         doc.line_start(line) + b
     }
 
     fn drag_to(&mut self, offset: usize) {
         match self.origin.clone() {
-            Some(o) if offset < o.start => self.model.set_primary(Selection { anchor: o.end, head: offset }),
-            Some(o) => self.model.set_primary(Selection { anchor: o.start, head: offset.max(o.end) }),
+            Some(o) if offset < o.start => self.model.set_primary(Selection {
+                anchor: o.end,
+                head: offset,
+            }),
+            Some(o) => self.model.set_primary(Selection {
+                anchor: o.start,
+                head: offset.max(o.end),
+            }),
             None => self.model.place(offset, true),
         }
     }
@@ -529,8 +572,16 @@ impl Widget for CodeEditor {
     }
 
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        let w = if c.max_width.is_finite() { c.max_width } else { ctx.theme.control_heights.md * 20. };
-        let h = if c.max_height.is_finite() { c.max_height } else { self.m.row * self.model.doc().line_count().min(40) as f32 };
+        let w = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            ctx.theme.control_heights.md * 20.
+        };
+        let h = if c.max_height.is_finite() {
+            c.max_height
+        } else {
+            self.m.row * self.model.doc().line_count().min(40) as f32
+        };
         c.constrain(Size::new(w, h.max(ctx.control_height() * 2.)))
     }
 
@@ -549,7 +600,10 @@ impl Widget for CodeEditor {
             let pad = t.spacing.s2;
             let area_x = r.x + pad;
             let area_w = (r.width - pad * 2.).max(0.);
-            let btn = |label: &str| font::measure_text(label, copy_size(ctx), FontWeight::Medium).width + t.spacing.s4 * 2.;
+            let btn = |label: &str| {
+                font::measure_text(label, copy_size(ctx), FontWeight::Medium).width
+                    + t.spacing.s4 * 2.
+            };
             let mut y = r.y + pad;
             let mut x = area_x;
             let right = area_x + area_w;
@@ -567,7 +621,8 @@ impl Widget for CodeEditor {
                 let rc = place(&mut x, &mut y, h);
                 nodes.push(b.toggle.layout(rc, ctx));
             }
-            let count_w = font::measure_text("10000+ of 10000+", copy_size(ctx), FontWeight::Regular).width;
+            let count_w =
+                font::measure_text("10000+ of 10000+", copy_size(ctx), FontWeight::Regular).width;
             let fixed = h * 3. + gap * 3. + btn("Aa") + btn("Word") + count_w + gap * 4.;
             let q_w = (right - x - fixed).max(h * 4.);
             let qr = place(&mut x, &mut y, q_w);
@@ -576,7 +631,11 @@ impl Widget for CodeEditor {
             b.count = place(&mut x, &mut y, count_w);
             for (btn_w, which) in [(btn("Aa"), 0), (btn("Word"), 1)] {
                 let rc = place(&mut x, &mut y, btn_w);
-                nodes.push(if which == 0 { b.case.layout(rc, ctx) } else { b.word.layout(rc, ctx) });
+                nodes.push(if which == 0 {
+                    b.case.layout(rc, ctx)
+                } else {
+                    b.word.layout(rc, ctx)
+                });
             }
             for which in 0..3 {
                 let rc = place(&mut x, &mut y, h);
@@ -602,23 +661,44 @@ impl Widget for CodeEditor {
             b.rect = Rect::new(r.x, r.y, r.width, bottom - r.y);
             top = bottom;
             b.toggle.set_pressed(b.replace);
-            let on = |v: bool| if v { ButtonVariant::Secondary } else { ButtonVariant::Ghost };
+            let on = |v: bool| {
+                if v {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                }
+            };
             b.case.set_variant(on(self.finder.options().case_sensitive));
             b.word.set_variant(on(self.finder.options().whole_word));
             children.extend(nodes);
         }
         let digits = self.model.doc().line_count().to_string().len().max(3);
-        self.gutter = if self.numbers { digits as f32 * self.m.cw + t.spacing.s3 * 2. } else { t.spacing.s2 };
+        self.gutter = if self.numbers {
+            digits as f32 * self.m.cw + t.spacing.s3 * 2.
+        } else {
+            t.spacing.s2
+        };
         let border = t.focus_width * 0.5;
-        let viewport = Rect::new(r.x + border, top, r.width - border * 2., (r.bottom() - top - border).max(0.));
+        let viewport = Rect::new(
+            r.x + border,
+            top,
+            r.width - border * 2.,
+            (r.bottom() - top - border).max(0.),
+        );
         self.text_x = viewport.x + self.gutter + t.spacing.s2;
         self.text_w = (viewport.right() - self.text_x).max(self.m.cw);
-        let cols = self.wrap.then(|| ((self.text_w / self.m.cw).floor() as usize).max(8));
+        let cols = self
+            .wrap
+            .then(|| ((self.text_w / self.m.cw).floor() as usize).max(8));
         if cols != self.wrap_cols || self.wrap_map.cols() != cols {
             self.wrap_cols = cols;
             self.wrap_map.rebuild(self.model.doc(), cols);
         }
-        let content_w = if self.wrap { viewport.width } else { self.gutter + t.spacing.s2 + (self.max_cols.get() + 2) as f32 * self.m.cw };
+        let content_w = if self.wrap {
+            viewport.width
+        } else {
+            self.gutter + t.spacing.s2 + (self.max_cols.get() + 2) as f32 * self.m.cw
+        };
         let content = Size::new(content_w, self.wrap_map.total_rows() as f32 * self.m.row);
         self.pane.configure(viewport, content, ctx);
         if self.reveal {
@@ -642,10 +722,19 @@ impl Widget for CodeEditor {
         c.fill_rect(self.bounds, base);
         c.push_clip(v);
         c.fill_rect(Rect::new(v.x, v.y, self.gutter, v.height), p.surface);
-        c.fill_rect(Rect::new(v.x + self.gutter - t.focus_width * 0.5, v.y, t.focus_width * 0.5, v.height), p.border_subtle);
+        c.fill_rect(
+            Rect::new(
+                v.x + self.gutter - t.focus_width * 0.5,
+                v.y,
+                t.focus_width * 0.5,
+                v.height,
+            ),
+            p.border_subtle,
+        );
         let oy = self.pane.offset().y;
         let first_row = (oy / self.m.row) as usize;
-        let last_row = (((oy + v.height) / self.m.row).ceil() as usize).min(self.wrap_map.total_rows());
+        let last_row =
+            (((oy + v.height) / self.m.row).ceil() as usize).min(self.wrap_map.total_rows());
         self.painted.set(last_row.saturating_sub(first_row));
         let ox = self.scroll_x();
         let primary = self.model.primary();
@@ -653,7 +742,7 @@ impl Widget for CodeEditor {
         let sels = self.model.selections();
         let bracket = self.match_bracket();
         let current_find = self.finder.current_match();
-        let (mut cache, mut hot_cache): (Vec<(Kind, Color)>, Vec<(Kind, Color)>) = (Vec::new(), Vec::new());
+        let (mut cache, mut hot_cache): (ColorCache, ColorCache) = (Vec::new(), Vec::new());
         let small = t.type_scale.label;
         let focused = ctx.is_focused(self.id) && self.bar.focus == FindFocus::None;
         let (mut line, mut sub) = self.wrap_map.line_at_row(first_row);
@@ -668,13 +757,18 @@ impl Widget for CodeEditor {
             let y = v.y + row as f32 * self.m.row - oy;
             let span = self.wrap_map.row_span(doc, line, sub);
             let base_col = col_of_byte(text, span.start, tab);
-            let x_of = |b: usize| self.text_x - ox + (col_of_byte(text, b, tab) - base_col) as f32 * self.m.cw;
+            let x_of = |b: usize| {
+                self.text_x - ox + (col_of_byte(text, b, tab) - base_col) as f32 * self.m.cw
+            };
             let line_start = doc.line_start(line);
             let abs = span.start + line_start..span.end + line_start;
             let is_caret_line = line == caret_line && sels.iter().all(Selection::is_empty);
             let bg = if is_caret_line && focused { hot } else { base };
             if is_caret_line && focused {
-                c.fill_rect(Rect::new(v.x + self.gutter, y, v.width - self.gutter, self.m.row), hot);
+                c.fill_rect(
+                    Rect::new(v.x + self.gutter, y, v.width - self.gutter, self.m.row),
+                    hot,
+                );
             }
             if sub == 0 {
                 widest = widest.max(line_cols(text, tab));
@@ -683,31 +777,61 @@ impl Widget for CodeEditor {
                     mono(|| {
                         let w = font::measure_text(&n, small, FontWeight::Regular).width;
                         let ink = if line == caret_line { p.text } else { p.muted };
-                        c.draw_text(&n, Point::new(v.x + self.gutter - t.spacing.s3 - w, y + (self.m.row - self.m.text_h) * 0.5), small, FontWeight::Regular, ink);
+                        c.draw_text(
+                            &n,
+                            Point::new(
+                                v.x + self.gutter - t.spacing.s3 - w,
+                                y + (self.m.row - self.m.text_h) * 0.5,
+                            ),
+                            small,
+                            FontWeight::Regular,
+                            ink,
+                        );
                     });
                 }
             }
-            let band = Rect::new(self.text_x - t.spacing.s2, y, self.text_w + t.spacing.s2, self.m.row);
-            c.push_clip(Rect::new(band.x, band.y, band.width.min(v.right() - band.x), band.height));
+            let band = Rect::new(
+                self.text_x - t.spacing.s2,
+                y,
+                self.text_w + t.spacing.s2,
+                self.m.row,
+            );
+            c.push_clip(Rect::new(
+                band.x,
+                band.y,
+                band.width.min(v.right() - band.x),
+                band.height,
+            ));
             // Find matches.
             let ms = self.finder.matches();
             let from = ms.partition_point(|m| m.end <= abs.start);
             for m in ms[from..].iter().take_while(|m| m.start < abs.end) {
-                let (a, b) = (m.start.max(abs.start) - line_start, m.end.min(abs.end) - line_start);
+                let (a, b) = (
+                    m.start.max(abs.start) - line_start,
+                    m.end.min(abs.end) - line_start,
+                );
                 let cur = current_find.as_ref() == Some(m);
                 let rect = Rect::new(x_of(a), y, x_of(b) - x_of(a), self.m.row);
                 c.fill_rect(rect, base.mix(p.warning, if cur { 0.5 } else { 0.28 }));
                 if cur {
-                    c.stroke_rounded_rect(rect, CornerRadii::all(0.), t.focus_width * 0.5, p.warning);
+                    c.stroke_rounded_rect(
+                        rect,
+                        CornerRadii::all(0.),
+                        t.focus_width * 0.5,
+                        p.warning,
+                    );
                 }
             }
             // Selections.
             for s in sels {
                 let r = s.range();
-                if s.is_empty() || r.end <= abs.start || r.start >= abs.end + 1 {
+                if s.is_empty() || r.end <= abs.start || r.start > abs.end {
                     continue;
                 }
-                let (a, b) = (r.start.max(abs.start) - line_start, r.end.min(abs.end) - line_start);
+                let (a, b) = (
+                    r.start.max(abs.start) - line_start,
+                    r.end.min(abs.end) - line_start,
+                );
                 let past_end = r.end > abs.end && sub + 1 == self.wrap_map.rows_in(line);
                 let w = x_of(b) - x_of(a) + if past_end { self.m.cw * 0.5 } else { 0. };
                 c.fill_rect(Rect::new(x_of(a), y, w.max(0.), self.m.row), p.accent_soft);
@@ -716,7 +840,12 @@ impl Widget for CodeEditor {
                 for o in [a, b] {
                     if o >= abs.start && o < abs.end {
                         let x = x_of(o - line_start);
-                        c.stroke_rounded_rect(Rect::new(x, y, self.m.cw, self.m.row), CornerRadii::all(0.), t.focus_width * 0.5, p.border_strong);
+                        c.stroke_rounded_rect(
+                            Rect::new(x, y, self.m.cw, self.m.row),
+                            CornerRadii::all(0.),
+                            t.focus_width * 0.5,
+                            p.border_strong,
+                        );
                     }
                 }
             }
@@ -724,15 +853,36 @@ impl Widget for CodeEditor {
                 tokens = self.hl.borrow_mut().tokens(&Lines(&self.model), line);
                 tokens_for = line;
             }
-            let cache_ref = if bg == hot { &mut hot_cache } else { &mut cache };
-            paint_runs(c, ctx, &self.m, text, span.clone(), &tokens, self.text_x - ox, y, tab, bg, cache_ref);
+            let cache_ref = if bg == hot {
+                &mut hot_cache
+            } else {
+                &mut cache
+            };
+            paint_runs(
+                c,
+                ctx,
+                &self.m,
+                text,
+                span.clone(),
+                &tokens,
+                self.text_x - ox,
+                y,
+                tab,
+                bg,
+                cache_ref,
+            );
             // Carets.
             if self.caret_visible(ctx) {
                 for s in sels {
                     let h = s.head;
-                    if h >= abs.start && (h < abs.end || (h == abs.end && sub + 1 == self.wrap_map.rows_in(line))) {
+                    if h >= abs.start
+                        && (h < abs.end || (h == abs.end && sub + 1 == self.wrap_map.rows_in(line)))
+                    {
                         let x = x_of(h - line_start);
-                        c.fill_rect(Rect::new(x, y, (t.focus_width * 0.75).max(1.), self.m.row), p.text);
+                        c.fill_rect(
+                            Rect::new(x, y, (t.focus_width * 0.75).max(1.), self.m.row),
+                            p.text,
+                        );
                     }
                 }
             }
@@ -741,7 +891,15 @@ impl Widget for CodeEditor {
                     let x = x_of(primary.head - line_start);
                     let w = pre.chars().count() as f32 * self.m.cw;
                     c.fill_rect(Rect::new(x, y, w, self.m.row), base);
-                    mono(|| c.draw_text(pre, Point::new(x, y + (self.m.row - self.m.text_h) * 0.5), self.m.size, FontWeight::Regular, p.text));
+                    mono(|| {
+                        c.draw_text(
+                            pre,
+                            Point::new(x, y + (self.m.row - self.m.text_h) * 0.5),
+                            self.m.size,
+                            FontWeight::Regular,
+                            p.text,
+                        )
+                    });
                     c.fill_rect(Rect::new(x, y + self.m.row - 1.5, w, 1.5), p.text);
                 }
             }
@@ -758,7 +916,12 @@ impl Widget for CodeEditor {
         if self.bar.open {
             self.paint_bar(c, ctx);
         }
-        c.stroke_rounded_rect(self.bounds, CornerRadii::all(0.), t.focus_width * 0.5, p.border);
+        c.stroke_rounded_rect(
+            self.bounds,
+            CornerRadii::all(0.),
+            t.focus_width * 0.5,
+            p.border,
+        );
         c.pop_clip();
         if ctx.is_focus_visible(self.id) && self.bar.focus == FindFocus::None {
             focus(c, self.bounds, CornerRadii::all(t.radii.sm), t);
@@ -769,7 +932,14 @@ impl Widget for CodeEditor {
         let repaint = EventResponse::HANDLED_REPAINT;
         let focused = ctx.is_focused(self.id);
         let mut resp = self.dispatch(e, ctx, focused);
-        self.update_tick(&UiContext { focused: if resp.release_focus { None } else { ctx.focused }, ..*ctx });
+        self.update_tick(&UiContext {
+            focused: if resp.release_focus {
+                None
+            } else {
+                ctx.focused
+            },
+            ..*ctx
+        });
         if self.reveal && !matches!(e, Event::Tick { .. }) {
             self.reveal_caret();
         }
@@ -797,13 +967,25 @@ impl CodeEditor {
         let p = &t.palette;
         let b = &self.bar;
         c.fill_rect(b.rect, p.surface);
-        c.fill_rect(Rect::new(b.rect.x, b.rect.bottom() - t.focus_width * 0.5, b.rect.width, t.focus_width * 0.5), p.border);
-        let child = |id: WidgetId, active: bool| UiContext { focused: (ctx.is_focused(self.id) && active).then_some(id), ..*ctx };
+        c.fill_rect(
+            Rect::new(
+                b.rect.x,
+                b.rect.bottom() - t.focus_width * 0.5,
+                b.rect.width,
+                t.focus_width * 0.5,
+            ),
+            p.border,
+        );
+        let child = |id: WidgetId, active: bool| UiContext {
+            focused: (ctx.is_focused(self.id) && active).then_some(id),
+            ..*ctx
+        };
         let ro = self.read_only;
         if !ro {
             b.toggle.paint(c, &child(b.toggle.id(), false));
         }
-        b.query.paint(c, &child(b.query.id(), b.focus == FindFocus::Query));
+        b.query
+            .paint(c, &child(b.query.id(), b.focus == FindFocus::Query));
         let n = self.finder.matches().len();
         let label = if b.query.value().is_empty() {
             String::new()
@@ -811,12 +993,21 @@ impl CodeEditor {
             "No results".to_owned()
         } else {
             let plus = if self.finder.truncated() { "+" } else { "" };
-            format!("{} of {n}{plus}", self.finder.current().map_or(0, |i| i + 1))
+            format!(
+                "{} of {n}{plus}",
+                self.finder.current().map_or(0, |i| i + 1)
+            )
         };
         let size = copy_size(ctx);
         let h = font::measure_text(&label, size, FontWeight::Regular).height;
         c.push_clip(b.count);
-        c.draw_text(&label, Point::new(b.count.x, b.count.center().y - h * 0.5), size, FontWeight::Regular, p.muted);
+        c.draw_text(
+            &label,
+            Point::new(b.count.x, b.count.center().y - h * 0.5),
+            size,
+            FontWeight::Regular,
+            p.muted,
+        );
         c.pop_clip();
         for w in [&b.case, &b.word] {
             w.paint(c, &child(w.id(), false));
@@ -825,20 +1016,31 @@ impl CodeEditor {
             w.paint(c, &child(w.id(), false));
         }
         if b.replace && !ro {
-            b.with.paint(c, &child(b.with.id(), b.focus == FindFocus::Replace));
+            b.with
+                .paint(c, &child(b.with.id(), b.focus == FindFocus::Replace));
             b.replace_one.paint(c, &child(b.replace_one.id(), false));
             b.replace_all.paint(c, &child(b.replace_all.id(), false));
         }
     }
 
     /// Routes an event to the find bar's controls. `Some` when it was theirs.
-    fn bar_event(&mut self, e: &Event, ctx: &UiContext<'_>, focused: bool) -> Option<EventResponse> {
+    fn bar_event(
+        &mut self,
+        e: &Event,
+        ctx: &UiContext<'_>,
+        focused: bool,
+    ) -> Option<EventResponse> {
         if !self.bar.open {
             return None;
         }
         let pointer = e.pointer_position();
         let in_bar = pointer.is_some_and(|p| self.bar.rect.contains_half_open(p));
-        let keyboard = focused && self.bar.focus != FindFocus::None && matches!(e, Event::KeyDown { .. } | Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_));
+        let keyboard = focused
+            && self.bar.focus != FindFocus::None
+            && matches!(
+                e,
+                Event::KeyDown { .. } | Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_)
+            );
         if matches!(e, Event::PointerMove(_) | Event::PointerUp { .. }) && !in_bar {
             // Hover exits and releases still reach the controls.
             let _ = self.forward(e, ctx, focused);
@@ -852,7 +1054,11 @@ impl CodeEditor {
                 match key {
                     Key::Escape => {
                         self.close_find();
-                        return Some(EventResponse { handled: true, needs_repaint: true, ..EventResponse::IGNORED });
+                        return Some(EventResponse {
+                            handled: true,
+                            needs_repaint: true,
+                            ..EventResponse::IGNORED
+                        });
                     }
                     Key::Enter => {
                         if self.bar.focus == FindFocus::Replace {
@@ -864,22 +1070,32 @@ impl CodeEditor {
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Tab => {
-                        self.bar.focus = match (self.bar.focus, self.bar.replace && !self.read_only) {
+                        self.bar.focus = match (self.bar.focus, self.bar.replace && !self.read_only)
+                        {
                             (FindFocus::Query, true) => FindFocus::Replace,
                             (FindFocus::Replace, _) => FindFocus::Query,
                             (f, _) => f,
                         };
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
-                    Key::Character(ch) if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'c' | 'ç') => {
+                    Key::Character(ch)
+                        if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'c' | 'ç') =>
+                    {
                         self.toggle_option(true);
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
-                    Key::Character(ch) if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'w' | '∑') => {
+                    Key::Character(ch)
+                        if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'w' | '∑') =>
+                    {
                         self.toggle_option(false);
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
-                    Key::Character(ch) if modifiers.primary() && matches!(ch.to_ascii_lowercase(), 'f' | 'h' | 'g') => return None,
+                    Key::Character(ch)
+                        if modifiers.primary()
+                            && matches!(ch.to_ascii_lowercase(), 'f' | 'h' | 'g') =>
+                    {
+                        return None;
+                    }
                     _ => {}
                 }
             }
@@ -897,7 +1113,12 @@ impl CodeEditor {
             self.sync_find(true);
         }
         self.bar_actions();
-        Some(EventResponse { handled: true, needs_repaint: true, request_focus: in_bar && matches!(e, Event::PointerDown { .. }), ..resp })
+        Some(EventResponse {
+            handled: true,
+            needs_repaint: true,
+            request_focus: in_bar && matches!(e, Event::PointerDown { .. }),
+            ..resp
+        })
     }
 
     fn bar_actions(&mut self) {
@@ -929,7 +1150,10 @@ impl CodeEditor {
 
     fn forward(&mut self, e: &Event, ctx: &UiContext<'_>, focused: bool) -> EventResponse {
         let b = &mut self.bar;
-        let child = |id: WidgetId, active: bool| UiContext { focused: (focused && active).then_some(id), ..*ctx };
+        let child = |id: WidgetId, active: bool| UiContext {
+            focused: (focused && active).then_some(id),
+            ..*ctx
+        };
         let mut resp = EventResponse::IGNORED;
         let mut merge = |r: EventResponse| {
             resp.handled |= r.handled;
@@ -937,11 +1161,23 @@ impl CodeEditor {
             resp.cursor = resp.cursor.or(r.cursor);
         };
         let f = b.focus;
-        merge(b.query.handle_event(e, &child(b.query.id(), f == FindFocus::Query)));
+        merge(
+            b.query
+                .handle_event(e, &child(b.query.id(), f == FindFocus::Query)),
+        );
         if b.replace && !self.read_only {
-            merge(b.with.handle_event(e, &child(b.with.id(), f == FindFocus::Replace)));
-            merge(b.replace_one.handle_event(e, &child(b.replace_one.id(), false)));
-            merge(b.replace_all.handle_event(e, &child(b.replace_all.id(), false)));
+            merge(
+                b.with
+                    .handle_event(e, &child(b.with.id(), f == FindFocus::Replace)),
+            );
+            merge(
+                b.replace_one
+                    .handle_event(e, &child(b.replace_one.id(), false)),
+            );
+            merge(
+                b.replace_all
+                    .handle_event(e, &child(b.replace_all.id(), false)),
+            );
         }
         if !self.read_only {
             merge(b.toggle.handle_event(e, &child(b.toggle.id(), false)));
@@ -962,27 +1198,57 @@ impl CodeEditor {
         if let Some(r) = self.bar_event(e, ctx, focused) {
             return r;
         }
-        if let Some(changed) = self.pane.handle(e, ScrollAxes { horizontal: !self.wrap, vertical: true }) {
+        if let Some(changed) = self.pane.handle(
+            e,
+            ScrollAxes {
+                horizontal: !self.wrap,
+                vertical: true,
+            },
+        ) {
             if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse { request_focus: true, ..repaint };
+                return EventResponse {
+                    request_focus: true,
+                    ..repaint
+                };
             }
-            return EventResponse { handled: true, needs_repaint: changed, ..EventResponse::IGNORED };
+            return EventResponse {
+                handled: true,
+                needs_repaint: changed,
+                ..EventResponse::IGNORED
+            };
         }
         let v = self.pane.viewport;
         match e {
             Event::PointerMove(pos) => {
                 self.last_pointer = *pos;
                 if self.dragging {
-                    let outside = if pos.y < v.y { pos.y - v.y } else if pos.y >= v.bottom() { pos.y - v.bottom() } else { 0. };
+                    let outside = if pos.y < v.y {
+                        pos.y - v.y
+                    } else if pos.y >= v.bottom() {
+                        pos.y - v.bottom()
+                    } else {
+                        0.
+                    };
                     self.auto = (outside != 0.).then_some(outside);
                     let o = self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)));
                     self.drag_to(o);
-                    return EventResponse { request_tick: self.auto.is_some(), cursor: Some(CursorIcon::Text), ..repaint };
+                    return EventResponse {
+                        request_tick: self.auto.is_some(),
+                        cursor: Some(CursorIcon::Text),
+                        ..repaint
+                    };
                 }
                 let over_code = v.contains_half_open(*pos) && pos.x >= v.x + self.gutter;
-                EventResponse { cursor: over_code.then_some(CursorIcon::Text), ..EventResponse::IGNORED }
+                EventResponse {
+                    cursor: over_code.then_some(CursorIcon::Text),
+                    ..EventResponse::IGNORED
+                }
             }
-            Event::PointerDown { pos, button: MouseButton::Left, modifiers } if v.contains_half_open(*pos) => {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            } if v.contains_half_open(*pos) => {
                 self.bar.focus = FindFocus::None;
                 self.blink_ms = 0.;
                 let o = self.hit(*pos);
@@ -998,9 +1264,17 @@ impl CodeEditor {
                 }
                 self.dragging = true;
                 self.reveal = true;
-                EventResponse { request_focus: true, ..repaint }
+                EventResponse {
+                    request_focus: true,
+                    ..repaint
+                }
             }
-            Event::MultiClick { pos, button: MouseButton::Left, count, modifiers } if v.contains_half_open(*pos) && pos.x >= v.x + self.gutter => {
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count,
+                modifiers,
+            } if v.contains_half_open(*pos) && pos.x >= v.x + self.gutter => {
                 let o = self.hit(*pos);
                 if *count >= 3 {
                     self.model.select_line_at(o);
@@ -1010,7 +1284,10 @@ impl CodeEditor {
                 self.origin = Some(self.model.primary().range());
                 repaint
             }
-            Event::PointerUp { button: MouseButton::Left, .. } if self.dragging => {
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } if self.dragging => {
                 self.dragging = false;
                 self.auto = None;
                 self.origin = None;
@@ -1021,7 +1298,8 @@ impl CodeEditor {
                 if self.dragging {
                     if let Some(d) = self.auto {
                         let o = self.pane.offset();
-                        self.pane.set_offset(o.x, o.y + d.signum() * (d.abs() * 0.5 + 4.));
+                        self.pane
+                            .set_offset(o.x, o.y + d.signum() * (d.abs() * 0.5 + 4.));
                         let pos = self.last_pointer;
                         let o = self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)));
                         self.drag_to(o);
@@ -1047,10 +1325,17 @@ impl CodeEditor {
                 self.preedit = None;
                 repaint
             }
-            Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse { request_focus: true, ..repaint },
+            Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse {
+                request_focus: true,
+                ..repaint
+            },
             Event::KeyDown { key, modifiers } if focused => {
                 self.blink_ms = 0.;
-                if self.key(*key, *modifiers) { repaint } else { EventResponse::IGNORED }
+                if self.key(*key, *modifiers) {
+                    repaint
+                } else {
+                    EventResponse::IGNORED
+                }
             }
             Event::TextInput(s) if focused && !self.read_only => {
                 self.edit(|m| m.insert(s));
@@ -1058,7 +1343,9 @@ impl CodeEditor {
             }
             Event::Ime(ime) if focused => {
                 match ime {
-                    ImeEvent::Preedit { text, .. } => self.preedit = (!text.is_empty()).then(|| text.clone()),
+                    ImeEvent::Preedit { text, .. } => {
+                        self.preedit = (!text.is_empty()).then(|| text.clone())
+                    }
                     ImeEvent::Commit { text, .. } => {
                         self.preedit = None;
                         if !self.read_only {
@@ -1099,7 +1386,11 @@ impl CodeEditor {
                         self.after_edit(true);
                     }
                     'z' | 'y' if !self.read_only => {
-                        if m.shift || c == 'y' { self.model.redo() } else { self.model.undo() };
+                        if m.shift || c == 'y' {
+                            self.model.redo()
+                        } else {
+                            self.model.undo()
+                        };
                         self.after_edit(true);
                     }
                     'f' => self.open_find(false),
@@ -1164,10 +1455,7 @@ impl CodeEditor {
             Key::Home => self.model.move_by(Movement::LineStart, ext),
             Key::End => self.model.move_by(Movement::LineEnd, ext),
             Key::Escape => {
-                if self.model.selections().len() > 1 {
-                    let p = self.model.primary();
-                    self.model.set_selections(vec![Selection::caret(p.head)]);
-                } else if !self.model.primary().is_empty() {
+                if self.model.selections().len() > 1 || !self.model.primary().is_empty() {
                     let p = self.model.primary();
                     self.model.set_selections(vec![Selection::caret(p.head)]);
                 } else {

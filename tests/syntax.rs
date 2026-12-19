@@ -11,14 +11,22 @@ fn kinds(lang: Lang, line: &str) -> Vec<(String, Kind)> {
         .collect()
 }
 fn has(lang: Lang, line: &str, text: &str, kind: Kind) -> bool {
-    kinds(lang, line).iter().any(|(t, k)| t == text && *k == kind)
+    kinds(lang, line)
+        .iter()
+        .any(|(t, k)| t == text && *k == kind)
 }
 
 #[test]
 fn tokens_cover_each_line_contiguously() {
     let samples = [
-        (Lang::Rust, "fn main() { let x = 'a'; println!(\"hi\"); } // end"),
-        (Lang::Markdown, "# Title with `code` and **bold** [x](http://e.com)"),
+        (
+            Lang::Rust,
+            "fn main() { let x = 'a'; println!(\"hi\"); } // end",
+        ),
+        (
+            Lang::Markdown,
+            "# Title with `code` and **bold** [x](http://e.com)",
+        ),
         (Lang::Html, "<div class=\"a\" id=b>text &amp; more</div>"),
         (Lang::Css, "a:hover { color: #fff; margin: 0 4px; }"),
         (Lang::Yaml, "- name: \"x\" # note"),
@@ -47,7 +55,12 @@ fn rust() {
     assert!(has(l, "pub fn render(&self) {", "render", Kind::Function));
     assert!(has(l, "let v: Vec<u8> = vec![];", "vec!", Kind::Macro));
     assert!(has(l, "let v: Vec<u8> = vec![];", "u8", Kind::Type));
-    assert!(has(l, "#[derive(Debug)]", "#[derive(Debug)]", Kind::Attribute));
+    assert!(has(
+        l,
+        "#[derive(Debug)]",
+        "#[derive(Debug)]",
+        Kind::Attribute
+    ));
     assert!(has(l, "fn f<'a>(x: &'a str)", "'a", Kind::Type));
     assert!(has(l, "let c = 'x';", "'x'", Kind::String));
     assert!(has(l, "let n = 0xFF_u8 + 1.5e3;", "0xFF_u8", Kind::Number));
@@ -71,10 +84,30 @@ fn rust_multiline_block_comment_nests_and_raw_strings_span_lines() {
 
 #[test]
 fn typescript_and_javascript() {
-    assert!(has(Lang::TypeScript, "export interface Props<T> {", "interface", Kind::Keyword));
-    assert!(has(Lang::TypeScript, "const x: string = `a`;", "string", Kind::Type));
-    assert!(has(Lang::TypeScript, "@Component({})", "@Component", Kind::Attribute));
-    assert!(has(Lang::JavaScript, "const a = null;", "null", Kind::Constant));
+    assert!(has(
+        Lang::TypeScript,
+        "export interface Props<T> {",
+        "interface",
+        Kind::Keyword
+    ));
+    assert!(has(
+        Lang::TypeScript,
+        "const x: string = `a`;",
+        "string",
+        Kind::Type
+    ));
+    assert!(has(
+        Lang::TypeScript,
+        "@Component({})",
+        "@Component",
+        Kind::Attribute
+    ));
+    assert!(has(
+        Lang::JavaScript,
+        "const a = null;",
+        "null",
+        Kind::Constant
+    ));
     let (_, s) = tokenize_line(Lang::JavaScript, State::Normal, "const t = `line one");
     assert!(matches!(s, State::Str(_)));
     assert_eq!(tokenize_line(Lang::JavaScript, s, "two`;").1, State::Normal);
@@ -91,11 +124,32 @@ fn json_distinguishes_keys_from_strings() {
 
 #[test]
 fn markdown_blocks_and_fenced_code_use_the_fence_language() {
-    assert!(has(Lang::Markdown, "## Heading", "## Heading", Kind::Heading));
-    assert!(has(Lang::Markdown, "- item with `code`", "`code`", Kind::String));
-    assert!(has(Lang::Markdown, "see [docs](https://x.y)", "docs", Kind::Link));
+    assert!(has(
+        Lang::Markdown,
+        "## Heading",
+        "## Heading",
+        Kind::Heading
+    ));
+    assert!(has(
+        Lang::Markdown,
+        "- item with `code`",
+        "`code`",
+        Kind::String
+    ));
+    assert!(has(
+        Lang::Markdown,
+        "see [docs](https://x.y)",
+        "docs",
+        Kind::Link
+    ));
     let (_, s) = tokenize_line(Lang::Markdown, State::Normal, "```rust");
-    assert!(matches!(s, State::Fence { lang: Lang::Rust, .. }));
+    assert!(matches!(
+        s,
+        State::Fence {
+            lang: Lang::Rust,
+            ..
+        }
+    ));
     let (t, s) = tokenize_line(Lang::Markdown, s, "fn main() {}");
     assert!(t.iter().any(|t| t.kind == Kind::Keyword));
     assert!(matches!(s, State::Fence { .. }));
@@ -104,13 +158,28 @@ fn markdown_blocks_and_fenced_code_use_the_fence_language() {
 
 #[test]
 fn python_shell_yaml_toml() {
-    assert!(has(Lang::Python, "def go(x): return None", "go", Kind::Function));
+    assert!(has(
+        Lang::Python,
+        "def go(x): return None",
+        "go",
+        Kind::Function
+    ));
     assert!(has(Lang::Python, "class Foo(Base):", "Foo", Kind::Type));
-    assert!(has(Lang::Python, "@dataclass", "@dataclass", Kind::Attribute));
+    assert!(has(
+        Lang::Python,
+        "@dataclass",
+        "@dataclass",
+        Kind::Attribute
+    ));
     let (_, s) = tokenize_line(Lang::Python, State::Normal, "x = \"\"\"doc");
     assert!(matches!(s, State::Str(_)));
     assert_eq!(tokenize_line(Lang::Python, s, "end\"\"\"").1, State::Normal);
-    assert!(has(Lang::Python, "x = f\"a{b}\"", "f\"a{b}\"", Kind::String));
+    assert!(has(
+        Lang::Python,
+        "x = f\"a{b}\"",
+        "f\"a{b}\"",
+        Kind::String
+    ));
     assert!(has(Lang::Shell, "echo \"$HOME\" # c", "# c", Kind::Comment));
     assert!(has(Lang::Shell, "ls -la", "-la", Kind::Attribute));
     assert!(has(Lang::Shell, "ls -la", "ls", Kind::Function));
@@ -124,7 +193,12 @@ fn python_shell_yaml_toml() {
     assert_eq!(t[0].kind, Kind::String);
     assert_eq!(s2, s);
     assert_eq!(tokenize_line(Lang::Yaml, s, "next: 1").1, State::Normal);
-    assert!(has(Lang::Toml, "[dependencies]", "[dependencies]", Kind::Heading));
+    assert!(has(
+        Lang::Toml,
+        "[dependencies]",
+        "[dependencies]",
+        Kind::Heading
+    ));
     assert!(has(Lang::Toml, "name = \"x\"", "name", Kind::Property));
     assert!(has(Lang::Toml, "n = 42", "42", Kind::Number));
     assert!(has(Lang::Toml, "ok = true # c", "true", Kind::Constant));
@@ -133,7 +207,12 @@ fn python_shell_yaml_toml() {
 #[test]
 fn html_css_go_swift_sql() {
     assert!(has(Lang::Html, "<div class=\"a\">", "div", Kind::Tag));
-    assert!(has(Lang::Html, "<div class=\"a\">", "class", Kind::Attribute));
+    assert!(has(
+        Lang::Html,
+        "<div class=\"a\">",
+        "class",
+        Kind::Attribute
+    ));
     assert!(has(Lang::Html, "<div class=\"a\">", "\"a\"", Kind::String));
     assert!(has(Lang::Html, "<!-- c -->", "<!-- c -->", Kind::Comment));
     let (_, s) = tokenize_line(Lang::Html, State::Normal, "<script>");
@@ -146,14 +225,34 @@ fn html_css_go_swift_sql() {
     assert!(has(Lang::Css, "  color: #fff;", "#fff", Kind::Number));
     assert!(has(Lang::Css, "  margin: 0 4px;", "4px", Kind::Number));
     assert!(has(Lang::Css, "  width: var(--w);", "--w", Kind::Variable));
-    assert!(has(Lang::Css, "@media (min-width: 1px) {", "@media", Kind::Keyword));
-    assert!(has(Lang::Go, "func (s *S) Run() error {", "func", Kind::Keyword));
+    assert!(has(
+        Lang::Css,
+        "@media (min-width: 1px) {",
+        "@media",
+        Kind::Keyword
+    ));
+    assert!(has(
+        Lang::Go,
+        "func (s *S) Run() error {",
+        "func",
+        Kind::Keyword
+    ));
     assert!(has(Lang::Go, "x := nil", "nil", Kind::Constant));
     assert!(has(Lang::Go, "s := `raw", "`raw", Kind::String));
-    assert!(has(Lang::Swift, "guard let x = y else { return }", "guard", Kind::Keyword));
+    assert!(has(
+        Lang::Swift,
+        "guard let x = y else { return }",
+        "guard",
+        Kind::Keyword
+    ));
     assert!(has(Lang::Swift, "struct Point {", "Point", Kind::Type));
     assert!(has(Lang::Swift, "let s = \"\"\"", "\"\"\"", Kind::String));
-    assert!(has(Lang::Sql, "SELECT id FROM t WHERE x = 1", "SELECT", Kind::Keyword));
+    assert!(has(
+        Lang::Sql,
+        "SELECT id FROM t WHERE x = 1",
+        "SELECT",
+        Kind::Keyword
+    ));
     assert!(has(Lang::Sql, "-- note", "-- note", Kind::Comment));
     assert!(has(Lang::Diff, "+added", "+added", Kind::DiffAdd));
     assert!(has(Lang::Diff, "-gone", "-gone", Kind::DiffRemove));
@@ -214,16 +313,41 @@ fn very_long_lines_are_left_plain() {
 #[test]
 fn every_kind_meets_aa_on_both_code_surfaces() {
     let kinds = [
-        Kind::Plain, Kind::Keyword, Kind::Type, Kind::String, Kind::Number, Kind::Comment,
-        Kind::Function, Kind::Macro, Kind::Operator, Kind::Punctuation, Kind::Constant,
-        Kind::Property, Kind::Tag, Kind::Attribute, Kind::Variable, Kind::Heading,
-        Kind::Emphasis, Kind::Link, Kind::DiffAdd, Kind::DiffRemove,
+        Kind::Plain,
+        Kind::Keyword,
+        Kind::Type,
+        Kind::String,
+        Kind::Number,
+        Kind::Comment,
+        Kind::Function,
+        Kind::Macro,
+        Kind::Operator,
+        Kind::Punctuation,
+        Kind::Constant,
+        Kind::Property,
+        Kind::Tag,
+        Kind::Attribute,
+        Kind::Variable,
+        Kind::Heading,
+        Kind::Emphasis,
+        Kind::Link,
+        Kind::DiffAdd,
+        Kind::DiffRemove,
     ];
     for theme in [Theme::default_dark(), Theme::default_light()] {
-        let _ = UiContext { theme: &theme, focused: None, scale_factor: 1., compact: false, focus_visible: false };
+        let _ = UiContext {
+            theme: &theme,
+            focused: None,
+            scale_factor: 1.,
+            compact: false,
+            focus_visible: false,
+        };
         for k in kinds {
             let c = color(k, &theme, theme.palette.surface_sunken);
-            assert!(c.contrast_ratio(theme.palette.surface_sunken) >= 4.5, "{k:?}");
+            assert!(
+                c.contrast_ratio(theme.palette.surface_sunken) >= 4.5,
+                "{k:?}"
+            );
         }
     }
 }

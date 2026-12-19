@@ -18,7 +18,10 @@ impl Selection {
     /// A collapsed caret.
     #[must_use]
     pub const fn caret(at: usize) -> Self {
-        Self { anchor: at, head: at }
+        Self {
+            anchor: at,
+            head: at,
+        }
     }
 
     /// Covered byte range, ordered.
@@ -264,9 +267,15 @@ impl CodeModel {
                 if b.start < a.end || (b.start == a.end && (a.is_empty() || b.is_empty())) {
                     let (lo, hi) = (a.start, a.end.max(b.end));
                     *l = if l.head >= l.anchor || s.head >= s.anchor {
-                        Selection { anchor: lo, head: hi }
+                        Selection {
+                            anchor: lo,
+                            head: hi,
+                        }
                     } else {
-                        Selection { anchor: hi, head: lo }
+                        Selection {
+                            anchor: hi,
+                            head: lo,
+                        }
                     };
                     *lp |= p;
                     continue;
@@ -274,7 +283,10 @@ impl CodeModel {
             }
             out.push((s, p));
         }
-        self.primary = out.iter().position(|(_, p)| *p).unwrap_or(out.len().saturating_sub(1));
+        self.primary = out
+            .iter()
+            .position(|(_, p)| *p)
+            .unwrap_or(out.len().saturating_sub(1));
         self.sel = out.into_iter().map(|(s, _)| s).collect();
     }
 
@@ -298,35 +310,55 @@ impl CodeModel {
         match m {
             Movement::Left => {
                 if col == 0 {
-                    if line == 0 { 0 } else { doc.line_range(line - 1).end }
+                    if line == 0 {
+                        0
+                    } else {
+                        doc.line_range(line - 1).end
+                    }
                 } else {
                     r.start + prev_grapheme(text, col)
                 }
             }
             Movement::Right => {
                 if col >= text.len() {
-                    if line + 1 < doc.line_count() { doc.line_start(line + 1) } else { r.end }
+                    if line + 1 < doc.line_count() {
+                        doc.line_start(line + 1)
+                    } else {
+                        r.end
+                    }
                 } else {
                     r.start + next_grapheme(text, col)
                 }
             }
             Movement::WordLeft => {
                 if col == 0 {
-                    if line == 0 { 0 } else { doc.line_range(line - 1).end }
+                    if line == 0 {
+                        0
+                    } else {
+                        doc.line_range(line - 1).end
+                    }
                 } else {
                     r.start + prev_word(text, col)
                 }
             }
             Movement::WordRight => {
                 if col >= text.len() {
-                    if line + 1 < doc.line_count() { doc.line_start(line + 1) } else { r.end }
+                    if line + 1 < doc.line_count() {
+                        doc.line_start(line + 1)
+                    } else {
+                        r.end
+                    }
                 } else {
                     r.start + next_word(text, col)
                 }
             }
             Movement::LineStart => {
                 let first = text.len() - text.trim_start().len();
-                if col == first { r.start } else { r.start + first }
+                if col == first {
+                    r.start
+                } else {
+                    r.start + first
+                }
             }
             Movement::LineEnd => r.end,
             Movement::DocStart => 0,
@@ -342,11 +374,18 @@ impl CodeModel {
             .iter()
             .map(|s| {
                 let head = if collapse && !s.is_empty() {
-                    if m == Movement::Left { s.range().start } else { s.range().end }
+                    if m == Movement::Left {
+                        s.range().start
+                    } else {
+                        s.range().end
+                    }
                 } else {
                     self.step(s.head, m)
                 };
-                Selection { anchor: if extend { s.anchor } else { head }, head }
+                Selection {
+                    anchor: if extend { s.anchor } else { head },
+                    head,
+                }
             })
             .collect();
         let p = self.primary;
@@ -377,7 +416,10 @@ impl CodeModel {
                 } else {
                     map.offset_at(&self.doc, target as usize, col)
                 };
-                Selection { anchor: if extend { s.anchor } else { head }, head }
+                Selection {
+                    anchor: if extend { s.anchor } else { head },
+                    head,
+                }
             })
             .collect();
         self.sel = sels;
@@ -387,7 +429,10 @@ impl CodeModel {
 
     /// Replaces only the primary selection.
     pub fn set_primary(&mut self, s: Selection) {
-        let s = Selection { anchor: self.clamp(s.anchor), head: self.clamp(s.head) };
+        let s = Selection {
+            anchor: self.clamp(s.anchor),
+            head: self.clamp(s.head),
+        };
         self.sel[self.primary] = s;
         self.normalize(self.primary);
         self.goal = None;
@@ -398,7 +443,10 @@ impl CodeModel {
     pub fn place(&mut self, offset: usize, extend: bool) {
         let o = self.clamp(offset);
         let p = self.sel[self.primary];
-        let s = Selection { anchor: if extend { p.anchor } else { o }, head: o };
+        let s = Selection {
+            anchor: if extend { p.anchor } else { o },
+            head: o,
+        };
         self.sel[self.primary] = s;
         self.normalize(self.primary);
         self.goal = None;
@@ -419,7 +467,10 @@ impl CodeModel {
         let start = self.doc.line_start(line);
         let text = self.doc.line(line);
         let r = word_range_at(text, offset.saturating_sub(start).min(text.len()));
-        let s = Selection { anchor: start + r.start, head: start + r.end };
+        let s = Selection {
+            anchor: start + r.start,
+            head: start + r.end,
+        };
         if add {
             self.sel.push(s);
             self.normalize(self.sel.len() - 1);
@@ -480,7 +531,10 @@ impl CodeModel {
             if r.is_empty() {
                 return None;
             }
-            let s = Selection { anchor: start + r.start, head: start + r.end };
+            let s = Selection {
+                anchor: start + r.start,
+                head: start + r.end,
+            };
             self.sel[self.primary] = s;
             self.normalize(self.primary);
             return Some(s.range());
@@ -495,7 +549,10 @@ impl CodeModel {
             .chain(text[..from].match_indices(&needle).map(|(i, _)| i))
             .map(|i| i..i + needle.len())
             .find(|r| !taken(r))?;
-        let s = Selection { anchor: found.start, head: found.end };
+        let s = Selection {
+            anchor: found.start,
+            head: found.end,
+        };
         self.sel.push(s);
         self.normalize(self.sel.len() - 1);
         Some(found)
@@ -503,13 +560,18 @@ impl CodeModel {
 
     /// Selects every occurrence of the selected text or the word under the caret.
     pub fn select_all_occurrences(&mut self) -> usize {
-        let Some(needle) = self.needle() else { return 0 };
+        let Some(needle) = self.needle() else {
+            return 0;
+        };
         let sels: Vec<Selection> = self
             .doc
             .text()
             .match_indices(&needle)
             .take(10_000)
-            .map(|(i, m)| Selection { anchor: i, head: i + m.len() })
+            .map(|(i, m)| Selection {
+                anchor: i,
+                head: i + m.len(),
+            })
             .collect();
         let n = sels.len();
         if n > 0 {
@@ -520,7 +582,12 @@ impl CodeModel {
 
     // ---- editing --------------------------------------------------------
 
-    fn apply(&mut self, mut edits: Vec<(Range<usize>, String)>, after: After, typing: bool) -> bool {
+    fn apply(
+        &mut self,
+        mut edits: Vec<(Range<usize>, String)>,
+        after: After,
+        typing: bool,
+    ) -> bool {
         if edits.iter().all(|(r, t)| r.is_empty() && t.is_empty()) {
             return false;
         }
@@ -542,16 +609,18 @@ impl CodeModel {
             let removed = self.doc.slice(r.clone()).to_owned();
             let e = self.doc.replace(r.clone(), t);
             self.pending.push(e);
-            applied.push(Applied { offset: r.start, removed, inserted: std::mem::take(t) });
+            applied.push(Applied {
+                offset: r.start,
+                removed,
+                inserted: std::mem::take(t),
+            });
         }
         let new_sel: Vec<Selection> = match carets {
             Some(c) => edits
                 .iter()
                 .zip(&shifts)
                 .zip(&c)
-                .map(|(((r, _), sh), k)| {
-                    Selection::caret((r.start as isize + sh) as usize + k)
-                })
+                .map(|(((r, _), sh), k)| Selection::caret((r.start as isize + sh) as usize + k))
                 .collect(),
             None => {
                 let map = |off: usize, after: bool| -> usize {
@@ -576,9 +645,15 @@ impl CodeModel {
                     .map(|s| {
                         let (lo, hi) = (map(s.range().start, false), map(s.range().end, true));
                         if s.head >= s.anchor {
-                            Selection { anchor: lo, head: hi }
+                            Selection {
+                                anchor: lo,
+                                head: hi,
+                            }
                         } else {
-                            Selection { anchor: hi, head: lo }
+                            Selection {
+                                anchor: hi,
+                                head: lo,
+                            }
                         }
                     })
                     .collect()
@@ -594,8 +669,13 @@ impl CodeModel {
                 g.typing
                     && g.after == before
                     && !(g.applied.last().is_some_and(|a| {
-                        a.inserted.chars().last().is_some_and(|c| !c.is_whitespace())
-                    }) && applied.iter().any(|a| a.inserted.chars().any(char::is_whitespace)))
+                        a.inserted
+                            .chars()
+                            .last()
+                            .is_some_and(|c| !c.is_whitespace())
+                    }) && applied
+                        .iter()
+                        .any(|a| a.inserted.chars().any(char::is_whitespace)))
             });
         if merge {
             if let Some(g) = self.undo.last_mut() {
@@ -603,7 +683,12 @@ impl CodeModel {
                 g.after = self.sel.clone();
             }
         } else {
-            self.undo.push(Group { applied, before, after: self.sel.clone(), typing });
+            self.undo.push(Group {
+                applied,
+                before,
+                after: self.sel.clone(),
+                typing,
+            });
             if self.undo.len() > HISTORY_LIMIT {
                 self.undo.remove(0);
             }
@@ -612,7 +697,11 @@ impl CodeModel {
     }
 
     fn indent_unit(&self) -> String {
-        if self.spaces { " ".repeat(self.tab) } else { "\t".into() }
+        if self.spaces {
+            " ".repeat(self.tab)
+        } else {
+            "\t".into()
+        }
     }
 
     fn line_indent(&self, line: usize) -> &str {
@@ -641,7 +730,11 @@ impl CodeModel {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let t = if spread { lines[i].trim_end_matches('\r') } else { text };
+                let t = if spread {
+                    lines[i].trim_end_matches('\r')
+                } else {
+                    text
+                };
                 (s.range(), t.to_owned())
             })
             .collect();
@@ -655,14 +748,23 @@ impl CodeModel {
         let doc = &self.doc;
         // Step over a closer already present at every caret.
         if closers.contains(&c)
-            && self.sel.iter().all(|s| s.is_empty() && doc.slice(s.head..doc.len()).starts_with(c))
+            && self
+                .sel
+                .iter()
+                .all(|s| s.is_empty() && doc.slice(s.head..doc.len()).starts_with(c))
         {
-            let sels = self.sel.iter().map(|s| Selection::caret(s.head + c.len_utf8())).collect();
+            let sels = self
+                .sel
+                .iter()
+                .map(|s| Selection::caret(s.head + c.len_utf8()))
+                .collect();
             self.set_selections(sels);
             return Some(true);
         }
         let close = pair_of(c)?;
-        if self.lang == Lang::Plain || self.lang == Lang::Markdown && c != '`' && c != '(' && c != '[' {
+        if self.lang == Lang::Plain
+            || self.lang == Lang::Markdown && c != '`' && c != '(' && c != '['
+        {
             return None;
         }
         let quote = close == c;
@@ -691,7 +793,11 @@ impl CodeModel {
             .sel
             .iter()
             .map(|s| {
-                if s.is_empty() { c.len_utf8() } else { s.range().len() + 2 * c.len_utf8() }
+                if s.is_empty() {
+                    c.len_utf8()
+                } else {
+                    s.range().len() + 2 * c.len_utf8()
+                }
             })
             .collect();
         Some(self.apply(edits, After::Carets(carets), false))
@@ -710,11 +816,16 @@ impl CodeModel {
                 let line = self.doc.line_of(s.range().start);
                 let start = self.doc.line_start(line);
                 let upto = self.doc.slice(start..s.range().start);
-                let indent = self.line_indent(line)[..self.line_indent(line).len().min(upto.len())].to_owned();
+                let indent = self.line_indent(line)[..self.line_indent(line).len().min(upto.len())]
+                    .to_owned();
                 let prev = upto.trim_end().chars().next_back();
                 let next = self.doc.slice(s.range().end..self.doc.len()).chars().next();
-                let opens = matches!(prev, Some('{' | '(' | '[')) || (prev == Some(':') && matches!(self.lang, Lang::Python | Lang::Yaml));
-                let closes = matches!((prev, next), (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']')));
+                let opens = matches!(prev, Some('{' | '(' | '['))
+                    || (prev == Some(':') && matches!(self.lang, Lang::Python | Lang::Yaml));
+                let closes = matches!(
+                    (prev, next),
+                    (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
+                );
                 if closes {
                     let t = format!("{eol}{indent}{unit}{eol}{indent}");
                     carets.push(eol.len() + indent.len() + unit.len());
@@ -745,7 +856,11 @@ impl CodeModel {
                 let start = doc.line_start(line);
                 let r = if to_line_edge {
                     if back {
-                        if h == start { self.step(h, Movement::Left)..h } else { start..h }
+                        if h == start {
+                            self.step(h, Movement::Left)..h
+                        } else {
+                            start..h
+                        }
                     } else if h == doc.line_range(line).end {
                         h..self.step(h, Movement::Right)
                     } else {
@@ -753,10 +868,18 @@ impl CodeModel {
                     }
                 } else if back {
                     let before = doc.slice(start..h);
-                    let pair = doc.slice(h..doc.len()).chars().next().zip(before.chars().next_back());
+                    let pair = doc
+                        .slice(h..doc.len())
+                        .chars()
+                        .next()
+                        .zip(before.chars().next_back());
                     if word {
                         self.step(h, Movement::WordLeft)..h
-                    } else if spaces && !before.is_empty() && before.bytes().all(|b| b == b' ') && before.len() % tab == 0 {
+                    } else if spaces
+                        && !before.is_empty()
+                        && before.bytes().all(|b| b == b' ')
+                        && before.len() % tab == 0
+                    {
                         h - tab..h
                     } else if pair.is_some_and(|(n, p)| pair_of(p) == Some(n)) {
                         h - 1..h + 1
@@ -768,7 +891,11 @@ impl CodeModel {
                 } else {
                     h..self.step(h, Movement::Right)
                 };
-                let r = if r.end > doc.len() { r.start..doc.len() } else { r };
+                let r = if r.end > doc.len() {
+                    r.start..doc.len()
+                } else {
+                    r
+                };
                 (r, String::new())
             })
             .collect();
@@ -822,7 +949,11 @@ impl CodeModel {
     /// Tab key: indents every selected line, or inserts one indent unit at each caret.
     pub fn indent(&mut self) -> bool {
         let multi = self.sel.iter().any(|s| {
-            !s.is_empty() && self.doc.line_of(s.range().start) != self.doc.line_of(s.range().end.saturating_sub(1).max(s.range().start))
+            !s.is_empty()
+                && self.doc.line_of(s.range().start)
+                    != self
+                        .doc
+                        .line_of(s.range().end.saturating_sub(1).max(s.range().start))
         });
         if !multi {
             let spaces = self.spaces;
@@ -832,8 +963,16 @@ impl CodeModel {
                 .iter()
                 .map(|s| {
                     let line = self.doc.line_of(s.range().start);
-                    let col = self.doc.slice(self.doc.line_start(line)..s.range().start).chars().count();
-                    let t = if spaces { " ".repeat(tab - col % tab) } else { "\t".into() };
+                    let col = self
+                        .doc
+                        .slice(self.doc.line_start(line)..s.range().start)
+                        .chars()
+                        .count();
+                    let t = if spaces {
+                        " ".repeat(tab - col % tab)
+                    } else {
+                        "\t".into()
+                    };
                     (s.range(), t)
                 })
                 .collect();
@@ -876,7 +1015,9 @@ impl CodeModel {
     /// Comments or uncomments the selected lines with the language's line comment.
     /// Returns `false` for languages without one.
     pub fn toggle_comment(&mut self) -> bool {
-        let Some(prefix) = self.lang.line_comment() else { return false };
+        let Some(prefix) = self.lang.line_comment() else {
+            return false;
+        };
         let lines: Vec<usize> = self
             .touched_lines()
             .into_iter()
@@ -885,7 +1026,9 @@ impl CodeModel {
         if lines.is_empty() {
             return false;
         }
-        let all = lines.iter().all(|&l| self.doc.line(l).trim_start().starts_with(prefix));
+        let all = lines
+            .iter()
+            .all(|&l| self.doc.line(l).trim_start().starts_with(prefix));
         let col = lines
             .iter()
             .map(|&l| self.line_indent(l).len())
@@ -966,9 +1109,13 @@ impl CodeModel {
 
     /// Undoes the last edit group, restoring the selections it started from.
     pub fn undo(&mut self) -> bool {
-        let Some(g) = self.undo.pop() else { return false };
+        let Some(g) = self.undo.pop() else {
+            return false;
+        };
         for a in g.applied.iter().rev() {
-            let e = self.doc.replace(a.offset..a.offset + a.inserted.len(), &a.removed);
+            let e = self
+                .doc
+                .replace(a.offset..a.offset + a.inserted.len(), &a.removed);
             self.pending.push(e);
         }
         self.sel = g.before.clone();
@@ -980,9 +1127,13 @@ impl CodeModel {
 
     /// Redoes the last undone edit group.
     pub fn redo(&mut self) -> bool {
-        let Some(g) = self.redo.pop() else { return false };
+        let Some(g) = self.redo.pop() else {
+            return false;
+        };
         for a in &g.applied {
-            let e = self.doc.replace(a.offset..a.offset + a.removed.len(), &a.inserted);
+            let e = self
+                .doc
+                .replace(a.offset..a.offset + a.removed.len(), &a.inserted);
             self.pending.push(e);
         }
         self.sel = g.after.clone();
@@ -994,7 +1145,10 @@ impl CodeModel {
 
     /// Replaces each range with `with`, as one undoable edit. Ranges must be ordered and disjoint.
     pub fn replace_ranges(&mut self, ranges: &[Range<usize>], with: &str) -> bool {
-        let edits: Vec<_> = ranges.iter().map(|r| (r.clone(), with.to_owned())).collect();
+        let edits: Vec<_> = ranges
+            .iter()
+            .map(|r| (r.clone(), with.to_owned()))
+            .collect();
         let carets = edits.iter().map(|(_, t)| t.len()).collect();
         self.apply(edits, After::Carets(carets), false)
     }

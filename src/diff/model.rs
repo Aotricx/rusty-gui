@@ -127,8 +127,11 @@ pub struct DiffModel {
     old: Lines,
     new: Lines,
     segs: Vec<Seg>,
-    intra: std::cell::RefCell<HashMap<(usize, usize), (Vec<Range<usize>>, Vec<Range<usize>>)>>,
+    intra: std::cell::RefCell<HashMap<(usize, usize), IntraPair>>,
 }
+
+/// Changed character ranges of an old and a new line.
+type IntraPair = (Vec<Range<usize>>, Vec<Range<usize>>);
 
 impl DiffModel {
     /// Diffs two complete texts.
@@ -512,14 +515,18 @@ impl DisplayMap {
             }
             Block::Change { seg } => {
                 let s = &model.segs[*seg];
-                let old = |j: usize| (j < s.old.len()).then(|| LineRef {
-                    index: s.old.start + j,
-                    number: s.old_no + j,
-                });
-                let new = |j: usize| (j < s.new.len()).then(|| LineRef {
-                    index: s.new.start + j,
-                    number: s.new_no + j,
-                });
+                let old = |j: usize| {
+                    (j < s.old.len()).then(|| LineRef {
+                        index: s.old.start + j,
+                        number: s.old_no + j,
+                    })
+                };
+                let new = |j: usize| {
+                    (j < s.new.len()).then(|| LineRef {
+                        index: s.new.start + j,
+                        number: s.new_no + j,
+                    })
+                };
                 match self.layout {
                     DiffLayout::SideBySide => Row::Changed {
                         old: old(k),

@@ -103,10 +103,18 @@ impl Finder {
         if !q.is_empty() {
             let t = doc.text().as_bytes();
             let fold = !self.options.case_sensitive;
-            let first = if fold { q[0].to_ascii_lowercase() } else { q[0] };
+            let first = if fold {
+                q[0].to_ascii_lowercase()
+            } else {
+                q[0]
+            };
             let mut i = 0;
             while i + q.len() <= t.len() {
-                let head = if fold { t[i].to_ascii_lowercase() } else { t[i] };
+                let head = if fold {
+                    t[i].to_ascii_lowercase()
+                } else {
+                    t[i]
+                };
                 if head == first
                     && (if fold {
                         t[i..i + q.len()].eq_ignore_ascii_case(q)
@@ -143,12 +151,12 @@ impl Finder {
     }
 
     /// Highlights the next match (wrapping) and returns it.
-    pub fn next(&mut self) -> Option<Range<usize>> {
+    pub fn forward(&mut self) -> Option<Range<usize>> {
         self.step(1)
     }
 
     /// Highlights the previous match (wrapping) and returns it.
-    pub fn prev(&mut self) -> Option<Range<usize>> {
+    pub fn backward(&mut self) -> Option<Range<usize>> {
         self.step(-1)
     }
 
@@ -157,7 +165,11 @@ impl Finder {
         if n == 0 {
             return None;
         }
-        let i = (self.current.map_or(if d > 0 { -1 } else { 0 }, |c| c as isize) + d).rem_euclid(n);
+        let i = (self
+            .current
+            .map_or(if d > 0 { -1 } else { 0 }, |c| c as isize)
+            + d)
+            .rem_euclid(n);
         self.current = Some(i as usize);
         self.current_match()
     }

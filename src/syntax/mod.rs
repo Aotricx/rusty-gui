@@ -119,8 +119,17 @@ impl Lang {
     #[must_use]
     pub fn line_comment(self) -> Option<&'static str> {
         match self {
-            Self::Rust | Self::TypeScript | Self::JavaScript | Self::Json | Self::Go
-            | Self::Swift | Self::C | Self::Cpp | Self::Java | Self::Kotlin | Self::CSharp => Some("//"),
+            Self::Rust
+            | Self::TypeScript
+            | Self::JavaScript
+            | Self::Json
+            | Self::Go
+            | Self::Swift
+            | Self::C
+            | Self::Cpp
+            | Self::Java
+            | Self::Kotlin
+            | Self::CSharp => Some("//"),
             Self::Python | Self::Shell | Self::Yaml | Self::Toml | Self::Ruby => Some("#"),
             Self::Sql => Some("--"),
             Self::Markdown | Self::Html | Self::Css | Self::Diff | Self::Plain => None,

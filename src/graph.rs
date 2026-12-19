@@ -51,7 +51,11 @@ impl Commit {
     /// The first seven characters of the id.
     #[must_use]
     pub fn short_id(&self) -> &str {
-        let end = self.id.char_indices().nth(7).map_or(self.id.len(), |(i, _)| i);
+        let end = self
+            .id
+            .char_indices()
+            .nth(7)
+            .map_or(self.id.len(), |(i, _)| i);
         &self.id[..end]
     }
 
@@ -159,9 +163,19 @@ impl LaneBuilder {
         for (i, slot) in self.lanes.iter().enumerate() {
             let Some((_, c)) = slot else { continue };
             if incoming.contains(&i) {
-                segments.push(Segment { from: i, to: lane, color: *c, half: Half::Top });
+                segments.push(Segment {
+                    from: i,
+                    to: lane,
+                    color: *c,
+                    half: Half::Top,
+                });
             } else {
-                segments.push(Segment { from: i, to: i, color: *c, half: Half::Full });
+                segments.push(Segment {
+                    from: i,
+                    to: i,
+                    color: *c,
+                    half: Half::Full,
+                });
             }
         }
         for &i in &incoming {
@@ -170,10 +184,20 @@ impl LaneBuilder {
         for (k, parent) in commit.parents.iter().enumerate() {
             if let Some(j) = self.expecting(parent) {
                 let c = self.lanes[j].as_ref().map_or(color, |(_, c)| *c);
-                segments.push(Segment { from: lane, to: j, color: c, half: Half::Bottom });
+                segments.push(Segment {
+                    from: lane,
+                    to: j,
+                    color: c,
+                    half: Half::Bottom,
+                });
             } else if k == 0 {
                 self.lanes[lane] = Some((parent.clone(), color));
-                segments.push(Segment { from: lane, to: lane, color, half: Half::Bottom });
+                segments.push(Segment {
+                    from: lane,
+                    to: lane,
+                    color,
+                    half: Half::Bottom,
+                });
             } else {
                 let c = self.color();
                 let j = match self.lanes.iter().position(Option::is_none) {
@@ -184,7 +208,12 @@ impl LaneBuilder {
                     }
                 };
                 self.lanes[j] = Some((parent.clone(), c));
-                segments.push(Segment { from: lane, to: j, color: c, half: Half::Bottom });
+                segments.push(Segment {
+                    from: lane,
+                    to: j,
+                    color: c,
+                    half: Half::Bottom,
+                });
             }
         }
         while matches!(self.lanes.last(), Some(None)) {
@@ -196,7 +225,12 @@ impl LaneBuilder {
             .max()
             .unwrap_or(0)
             .max(lane + 1);
-        GraphRow { lane, color, width, segments }
+        GraphRow {
+            lane,
+            color,
+            width,
+            segments,
+        }
     }
 }
 

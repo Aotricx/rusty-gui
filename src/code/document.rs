@@ -85,10 +85,7 @@ impl Document {
     /// Byte offset where `line` starts.
     #[must_use]
     pub fn line_start(&self, line: usize) -> usize {
-        self.starts
-            .get(line)
-            .copied()
-            .unwrap_or_else(|| self.text.len())
+        self.starts.get(line).copied().unwrap_or(self.text.len())
     }
 
     /// Byte range of `line` excluding its terminator (`\n` or `\r\n`).

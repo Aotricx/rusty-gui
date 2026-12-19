@@ -19,18 +19,35 @@ impl Clipboard for Shared {
 fn matrix(mut f: impl FnMut(&UiContext<'_>)) {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
-            f(&UiContext { theme: &theme, compact, scale_factor: 2., focused: None, focus_visible: true });
+            f(&UiContext {
+                theme: &theme,
+                compact,
+                scale_factor: 2.,
+                focused: None,
+                focus_visible: true,
+            });
         }
     }
 }
 fn key(k: Key, m: Modifiers) -> Event {
-    Event::KeyDown { key: k, modifiers: m }
+    Event::KeyDown {
+        key: k,
+        modifiers: m,
+    }
 }
 fn down(p: Point) -> Event {
-    Event::PointerDown { pos: p, button: MouseButton::Left, modifiers: Modifiers::default() }
+    Event::PointerDown {
+        pos: p,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
 }
 fn up(p: Point) -> Event {
-    Event::PointerUp { pos: p, button: MouseButton::Left, modifiers: Modifiers::default() }
+    Event::PointerUp {
+        pos: p,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
 }
 fn sample() -> DiffModel {
     DiffModel::from_texts(
@@ -45,16 +62,29 @@ fn big() -> DiffModel {
     new = new.replace("let v90000 = 90000;", "let v90000 = 1;");
     DiffModel::from_texts(&old, &new, DiffOptions::default())
 }
-const R: Rect = Rect { x: 8., y: 8., width: 900., height: 400. };
+const R: Rect = Rect {
+    x: 8.,
+    y: 8.,
+    width: 900.,
+    height: 400.,
+};
 
 #[test]
 fn four_mode_audit_and_layout_fallback() {
     matrix(|c| {
         let mut v = DiffView::new(sample()).with_language(Lang::Rust);
         let n = v.layout(R, c);
-        assert!(audit_tree(&n, R, c.compact).is_empty(), "{:?}", audit_tree(&n, R, c.compact));
+        assert!(
+            audit_tree(&n, R, c.compact).is_empty(),
+            "{:?}",
+            audit_tree(&n, R, c.compact)
+        );
         // Compact uses touch sizing, which always shows the single-column layout.
-        let want = if c.compact { DiffLayout::Unified } else { DiffLayout::SideBySide };
+        let want = if c.compact {
+            DiffLayout::Unified
+        } else {
+            DiffLayout::SideBySide
+        };
         assert_eq!(v.effective_layout(), want);
         let mut px = Pixmap::new(940, 430, 2.);
         v.paint(&mut px.canvas(), c);
@@ -66,7 +96,13 @@ fn four_mode_audit_and_layout_fallback() {
 
 #[test]
 fn unified_and_split_row_counts() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let mut v = DiffView::new(sample());
     v.layout(R, c);
     let split = v.row_count();
@@ -79,7 +115,13 @@ fn unified_and_split_row_counts() {
 
 #[test]
 fn only_a_window_of_a_huge_diff_is_painted_and_folds_keep_it_small() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let mut v = DiffView::new(big()).with_context(Some(3));
     v.layout(R, c);
     assert!(v.row_count() < 40);
@@ -89,7 +131,15 @@ fn only_a_window_of_a_huge_diff_is_painted_and_folds_keep_it_small() {
     let mut px = Pixmap::new(940, 430, 1.);
     full.paint(&mut px.canvas(), c);
     assert!(full.painted_rows() <= 40, "{}", full.painted_rows());
-    full.handle_event(&Event::Scroll { pos: Point::new(100., 100.), delta_x: 0., delta_y: 1.0e6, modifiers: Modifiers::default() }, c);
+    full.handle_event(
+        &Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 0.,
+            delta_y: 1.0e6,
+            modifiers: Modifiers::default(),
+        },
+        c,
+    );
     full.layout(R, c);
     full.paint(&mut px.canvas(), c);
     assert!(full.painted_rows() <= 40);
@@ -98,7 +148,13 @@ fn only_a_window_of_a_huge_diff_is_painted_and_folds_keep_it_small() {
 
 #[test]
 fn clicking_a_fold_reveals_its_lines() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let mut v = DiffView::new(big()).with_context(Some(3));
     v.layout(R, c);
     let before = v.row_count();
@@ -111,12 +167,24 @@ fn clicking_a_fold_reveals_its_lines() {
 
 #[test]
 fn hunk_keys_walk_changes_and_scroll() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: true };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: true,
+    };
     let mut v = DiffView::new(big());
     let id = v.id();
-    let c = &UiContext { focused: Some(id), ..*c };
+    let c = &UiContext {
+        focused: Some(id),
+        ..*c
+    };
     v.layout(R, c);
-    let alt = Modifiers { alt: true, ..Modifiers::default() };
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
     assert_eq!(v.current_hunk(), None);
     v.handle_event(&key(Key::ArrowDown, alt), c);
     assert_eq!(v.current_hunk(), Some(0));
@@ -136,11 +204,25 @@ fn hunk_keys_walk_changes_and_scroll() {
 
 #[test]
 fn drag_selects_and_copy_writes_exact_text() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: true, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: true,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let clip = Shared::default();
-    let mut v = DiffView::new(DiffModel::from_texts("alpha\nbeta\n", "alpha\ngamma\n", DiffOptions::default())).with_clipboard(clip.clone());
+    let mut v = DiffView::new(DiffModel::from_texts(
+        "alpha\nbeta\n",
+        "alpha\ngamma\n",
+        DiffOptions::default(),
+    ))
+    .with_clipboard(clip.clone());
     let id = v.id();
-    let c = &UiContext { focused: Some(id), ..*c };
+    let c = &UiContext {
+        focused: Some(id),
+        ..*c
+    };
     v.layout(R, c);
     assert_eq!(v.effective_layout(), DiffLayout::Unified);
     let row = 20. + 4.; // metrics row height is theme dependent; sweep the whole viewport instead
@@ -151,10 +233,19 @@ fn drag_selects_and_copy_writes_exact_text() {
     let text = v.selected_text().unwrap_or_default();
     assert!(text.contains("alpha") || text.is_empty() || text.contains("beta"));
     // Select-all then copy yields every unified line (old and new sides).
-    let primary = Modifiers { meta: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Modifiers::default() };
+    let primary = Modifiers {
+        meta: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
     v.handle_event(&key(Key::Character('a'), primary), c);
     v.handle_event(&key(Key::Character('c'), primary), c);
-    let got = clip.0.borrow().as_deref().map(str::to_owned).unwrap_or_default();
+    let got = clip
+        .0
+        .borrow()
+        .as_deref()
+        .map(str::to_owned)
+        .unwrap_or_default();
     assert_eq!(got, "alpha\nbeta\ngamma");
     v.handle_event(&key(Key::Escape, Modifiers::default()), c);
     assert!(v.selected_text().is_none());
@@ -162,22 +253,54 @@ fn drag_selects_and_copy_writes_exact_text() {
 
 #[test]
 fn split_selection_stays_in_the_pane_it_started_in() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
-    let mut v = DiffView::new(DiffModel::from_texts("a1\nold\nz\n", "a1\nnew\nz\n", DiffOptions::default()));
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
+    let mut v = DiffView::new(DiffModel::from_texts(
+        "a1\nold\nz\n",
+        "a1\nnew\nz\n",
+        DiffOptions::default(),
+    ));
     v.layout(R, c);
     assert_eq!(v.effective_layout(), DiffLayout::SideBySide);
     // Triple click in the left pane selects the old line only.
     let p = Point::new(R.x + 120., R.y + 12.);
-    v.handle_event(&Event::MultiClick { pos: p, button: MouseButton::Left, count: 3, modifiers: Modifiers::default() }, c);
+    v.handle_event(
+        &Event::MultiClick {
+            pos: p,
+            button: MouseButton::Left,
+            count: 3,
+            modifiers: Modifiers::default(),
+        },
+        c,
+    );
     assert_eq!(v.selected_text().as_deref(), Some("a1"));
     let right = Point::new(R.x + 600., R.y + 12.);
-    v.handle_event(&Event::MultiClick { pos: right, button: MouseButton::Left, count: 2, modifiers: Modifiers::default() }, c);
+    v.handle_event(
+        &Event::MultiClick {
+            pos: right,
+            button: MouseButton::Left,
+            count: 2,
+            modifiers: Modifiers::default(),
+        },
+        c,
+    );
     assert_eq!(v.selected_text().as_deref(), Some("a1"));
 }
 
 #[test]
 fn patch_models_show_hunk_headers_and_cannot_expand() {
-    let c = &UiContext { theme: &Theme::default_light(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_light(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let files = parse_patch("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n");
     let mut v = DiffView::new(DiffModel::from_patch(&files[0])).with_layout(DiffLayout::Unified);
     let n = v.layout(R, c);
@@ -190,25 +313,58 @@ fn patch_models_show_hunk_headers_and_cannot_expand() {
 
 #[test]
 fn wrapping_makes_long_lines_taller_and_scrolls_sideways_only_when_off() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let long = format!("let x = \"{}\";\n", "word ".repeat(80));
-    let mut v = DiffView::new(DiffModel::from_texts("a\n", &format!("a\n{long}"), DiffOptions::default())).with_layout(DiffLayout::Unified);
+    let mut v = DiffView::new(DiffModel::from_texts(
+        "a\n",
+        &format!("a\n{long}"),
+        DiffOptions::default(),
+    ))
+    .with_layout(DiffLayout::Unified);
     v.layout(R, c);
     let wrapped_h = v.scroll_offset().y;
     let _ = wrapped_h;
     let mut px = Pixmap::new(940, 430, 1.);
     v.paint(&mut px.canvas(), c);
-    v.handle_event(&Event::Scroll { pos: Point::new(100., 100.), delta_x: 500., delta_y: 0., modifiers: Modifiers::default() }, c);
+    v.handle_event(
+        &Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 500.,
+            delta_y: 0.,
+            modifiers: Modifiers::default(),
+        },
+        c,
+    );
     assert_eq!(v.scroll_offset().x, 0.);
     v.set_wrap(false);
     v.layout(R, c);
-    v.handle_event(&Event::Scroll { pos: Point::new(100., 100.), delta_x: 500., delta_y: 0., modifiers: Modifiers::default() }, c);
+    v.handle_event(
+        &Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 500.,
+            delta_y: 0.,
+            modifiers: Modifiers::default(),
+        },
+        c,
+    );
     assert!(v.scroll_offset().x > 0.);
 }
 
 #[test]
 fn idle_view_never_asks_for_ticks() {
-    let c = &UiContext { theme: &Theme::default_dark(), compact: false, scale_factor: 1., focused: None, focus_visible: false };
+    let c = &UiContext {
+        theme: &Theme::default_dark(),
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
     let mut v = DiffView::new(sample());
     v.layout(R, c);
     assert!(!v.wants_tick());

@@ -9,8 +9,7 @@ use super::{
 };
 use crate::{
     Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
-    Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
-    font,
+    Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
     graph::{Commit, GraphRow, Half, LaneBuilder, Segment},
     input::CursorIcon,
     layout_engine::ScrollAxes,
@@ -171,7 +170,10 @@ impl CommitGraph {
     /// Ids of selected commits, newest first.
     #[must_use]
     pub fn selected_ids(&self) -> Vec<&str> {
-        self.selected.iter().map(|&i| self.commits[i].id.as_str()).collect()
+        self.selected
+            .iter()
+            .map(|&i| self.commits[i].id.as_str())
+            .collect()
     }
 
     /// Selects only the commit with `id`, scrolling it into view. Returns
@@ -188,7 +190,9 @@ impl CommitGraph {
     /// Id of the keyboard cursor row, if it is a commit.
     #[must_use]
     pub fn active_id(&self) -> Option<&str> {
-        self.visible.get(self.active?).map(|&i| self.commits[i].id.as_str())
+        self.visible
+            .get(self.active?)
+            .map(|&i| self.commits[i].id.as_str())
     }
 
     /// True once after the selection changed.
@@ -281,7 +285,9 @@ impl CommitGraph {
     }
 
     fn pick(&mut self, pos: usize, m: Modifiers) {
-        let Some(&idx) = self.visible.get(pos) else { return };
+        let Some(&idx) = self.visible.get(pos) else {
+            return;
+        };
         if m.shift {
             let a = self.anchor.unwrap_or(pos);
             let (lo, hi) = (a.min(pos), a.max(pos));
@@ -311,10 +317,18 @@ impl CommitGraph {
 
     fn key(&mut self, key: Key, m: Modifiers) -> bool {
         let last = self.row_count().saturating_sub(1);
-        let page = ((self.pane.viewport.height / self.row_h.max(1.)) as usize).saturating_sub(1).max(1);
+        let page = ((self.pane.viewport.height / self.row_h.max(1.)) as usize)
+            .saturating_sub(1)
+            .max(1);
         let from = self.active.unwrap_or(0);
         let to = match key {
-            Key::ArrowDown => if self.active.is_some() { from + 1 } else { 0 },
+            Key::ArrowDown => {
+                if self.active.is_some() {
+                    from + 1
+                } else {
+                    0
+                }
+            }
             Key::ArrowUp => from.saturating_sub(1),
             Key::PageDown => from + page,
             Key::PageUp => from.saturating_sub(page),
@@ -346,7 +360,13 @@ impl CommitGraph {
         }
         let to = to.min(last);
         if to < self.visible.len() {
-            self.pick(to, Modifiers { shift: m.shift, ..Modifiers::default() });
+            self.pick(
+                to,
+                Modifiers {
+                    shift: m.shift,
+                    ..Modifiers::default()
+                },
+            );
         } else {
             self.active = Some(to);
         }
@@ -385,15 +405,29 @@ fn smooth(t: f32) -> f32 {
 impl CommitGraph {
     fn lane_x(&self, ctx: &UiContext<'_>, lane: usize) -> f32 {
         let pad = ctx.theme.spacing.s2;
-        self.pane.viewport.x + pad + lane.min(MAX_LANES - 1) as f32 * self.lane_w(ctx) + self.lane_w(ctx) * 0.5
+        self.pane.viewport.x
+            + pad
+            + lane.min(MAX_LANES - 1) as f32 * self.lane_w(ctx)
+            + self.lane_w(ctx) * 0.5
     }
 
     fn rail_color(&self, ctx: &UiContext<'_>, index: usize, bg: Color) -> Color {
         let c = data_color(ctx.theme, index % RAIL_COLORS);
-        if c.contrast_ratio(bg) >= 3. { c } else { ctx.theme.palette.muted }
+        if c.contrast_ratio(bg) >= 3. {
+            c
+        } else {
+            ctx.theme.palette.muted
+        }
     }
 
-    fn paint_segment(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, s: Segment, top: f32, bg: Color) {
+    fn paint_segment(
+        &self,
+        c: &mut Canvas<'_>,
+        ctx: &UiContext<'_>,
+        s: Segment,
+        top: f32,
+        bg: Color,
+    ) {
         let mid = top + self.row_h * 0.5;
         let (y0, y1) = match s.half {
             Half::Top => (top, mid),
@@ -416,7 +450,15 @@ impl CommitGraph {
         }
     }
 
-    fn paint_node(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, commit: &Commit, row: &GraphRow, top: f32, bg: Color) {
+    fn paint_node(
+        &self,
+        c: &mut Canvas<'_>,
+        ctx: &UiContext<'_>,
+        commit: &Commit,
+        row: &GraphRow,
+        top: f32,
+        bg: Color,
+    ) {
         let r = (self.row_h / 14.).clamp(3.5, 5.);
         let center = Point::new(self.lane_x(ctx, row.lane), top + self.row_h * 0.5);
         let color = self.rail_color(ctx, row.color, bg);
@@ -430,22 +472,14 @@ impl CommitGraph {
         }
     }
 
-    /// Draws a pill and returns its width.
-    fn chip(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, text: &str, fg: Color, x: f32, cy: f32, bg: Color, draw: bool) -> f32 {
-        let t = ctx.theme;
-        let size = t.type_scale.meta;
-        let tw = font::measure_text(text, size, FontWeight::Medium);
-        let w = tw.width + t.spacing.s2 * 1.5;
-        if draw {
-            let tint = bg.mix(fg, 0.12);
-            let rect = Rect::new(x, cy - (tw.height + t.spacing.s1) * 0.5, w, tw.height + t.spacing.s1);
-            c.fill_rounded_rect(rect, CornerRadii::all(t.radii.sm), tint);
-            c.draw_text(text, Point::new(x + t.spacing.s2 * 0.75, cy - tw.height * 0.5), size, FontWeight::Medium, ink(fg, tint, t));
-        }
-        w
-    }
-
-    fn paint_row(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, pos: usize, top: f32, focused: bool) {
+    fn paint_row(
+        &self,
+        c: &mut Canvas<'_>,
+        ctx: &UiContext<'_>,
+        pos: usize,
+        top: f32,
+        focused: bool,
+    ) {
         let t = ctx.theme;
         let p = &t.palette;
         let v = self.pane.viewport;
@@ -459,9 +493,23 @@ impl CommitGraph {
             let label = "Load more commits";
             let m = font::measure_text(label, size, FontWeight::Medium);
             let bg = if hot { p.hover } else { p.surface_sunken };
-            c.draw_text(label, Point::new(v.x + (v.width - m.width) * 0.5, top + (self.row_h - m.height) * 0.5), size, FontWeight::Medium, ink(p.accent_ink, bg, t));
+            c.draw_text(
+                label,
+                Point::new(
+                    v.x + (v.width - m.width) * 0.5,
+                    top + (self.row_h - m.height) * 0.5,
+                ),
+                size,
+                FontWeight::Medium,
+                ink(p.accent_ink, bg, t),
+            );
             if focused && self.active == Some(pos) {
-                focus(c, area.inset(crate::Insets::all(t.focus_offset + t.focus_width)), CornerRadii::all(t.radii.sm), t);
+                focus(
+                    c,
+                    area.inset(crate::Insets::all(t.focus_offset + t.focus_width)),
+                    CornerRadii::all(t.radii.sm),
+                    t,
+                );
             }
             return;
         }
@@ -476,7 +524,10 @@ impl CommitGraph {
             p.surface_sunken
         };
         c.fill_rect(area, bg);
-        c.fill_rect(Rect::new(v.x, top + self.row_h - 1., v.width, 1.), p.border_subtle);
+        c.fill_rect(
+            Rect::new(v.x, top + self.row_h - 1., v.width, 1.),
+            p.border_subtle,
+        );
         let rails = self.rails_shown();
         if rails {
             let row = &self.rows[idx];
@@ -505,22 +556,32 @@ impl CommitGraph {
                 "perf" | "refactor" => p.info,
                 _ => p.muted,
             };
-            x += self.chip(c, ctx, kind, fg, x, cy1, bg, true) + t.spacing.s2;
-            subject = commit.subject.split_once(':').map_or(subject, |(_, rest)| rest.trim_start());
+            draw_chip(c, ctx, kind, fg, Point::new(x, cy1), bg);
+            x += chip_width(ctx, kind) + t.spacing.s2;
+            subject = commit
+                .subject
+                .split_once(':')
+                .map_or(subject, |(_, rest)| rest.trim_start());
         }
         let mut tag_x = right;
         let min_subject = (right - x) * 0.4;
         for tag in commit.tags.iter().rev() {
-            let w = self.chip(c, ctx, tag, p.accent_ink, 0., cy1, bg, false);
+            let w = chip_width(ctx, tag);
             if tag_x - w - gap < x + min_subject {
                 break;
             }
             tag_x -= w;
-            self.chip(c, ctx, tag, p.accent_ink, tag_x, cy1, bg, true);
+            draw_chip(c, ctx, tag, p.accent_ink, Point::new(tag_x, cy1), bg);
             tag_x -= t.spacing.s1;
         }
         let text = fit(subject, s1, FontWeight::Medium, tag_x - x - t.spacing.s2);
-        c.draw_text(&text, Point::new(x, y1), s1, FontWeight::Medium, ink(p.text, bg, t));
+        c.draw_text(
+            &text,
+            Point::new(x, y1),
+            s1,
+            FontWeight::Medium,
+            ink(p.text, bg, t),
+        );
         // Line 2: author and time, short id, line counts on the right.
         let mut stats_w = 0.;
         let stats: Vec<(String, Color)> = [
@@ -535,7 +596,13 @@ impl CommitGraph {
         }
         let mut sx = right - stats_w;
         for (s, col) in &stats {
-            c.draw_text(s, Point::new(sx, y2), s2, FontWeight::Regular, ink(*col, bg, t));
+            c.draw_text(
+                s,
+                Point::new(sx, y2),
+                s2,
+                FontWeight::Regular,
+                ink(*col, bg, t),
+            );
             sx += font::measure_text(s, s2, FontWeight::Regular).width + t.spacing.s2;
         }
         let sha = commit.short_id();
@@ -556,9 +623,42 @@ impl CommitGraph {
         }
         c.pop_clip();
         if focused && self.active == Some(pos) {
-            focus(c, area.inset(crate::Insets::all(t.focus_offset + t.focus_width)), CornerRadii::all(t.radii.sm), t);
+            focus(
+                c,
+                area.inset(crate::Insets::all(t.focus_offset + t.focus_width)),
+                CornerRadii::all(t.radii.sm),
+                t,
+            );
         }
     }
+}
+
+/// Width of a pill holding `text`.
+fn chip_width(ctx: &UiContext<'_>, text: &str) -> f32 {
+    let t = ctx.theme;
+    font::measure_text(text, t.type_scale.meta, FontWeight::Medium).width + t.spacing.s2 * 1.5
+}
+
+/// Draws a pill holding `text` with its left edge at `at.x` and middle at `at.y`.
+fn draw_chip(c: &mut Canvas<'_>, ctx: &UiContext<'_>, text: &str, fg: Color, at: Point, bg: Color) {
+    let t = ctx.theme;
+    let size = t.type_scale.meta;
+    let tw = font::measure_text(text, size, FontWeight::Medium);
+    let tint = bg.mix(fg, 0.12);
+    let rect = Rect::new(
+        at.x,
+        at.y - (tw.height + t.spacing.s1) * 0.5,
+        chip_width(ctx, text),
+        tw.height + t.spacing.s1,
+    );
+    c.fill_rounded_rect(rect, CornerRadii::all(t.radii.sm), tint);
+    c.draw_text(
+        text,
+        Point::new(at.x + t.spacing.s2 * 0.75, at.y - tw.height * 0.5),
+        size,
+        FontWeight::Medium,
+        ink(fg, tint, t),
+    );
 }
 
 impl Widget for CommitGraph {
@@ -568,9 +668,17 @@ impl Widget for CommitGraph {
 
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
-        let w = if c.max_width.is_finite() { c.max_width } else { t.control_heights.md * 16. };
+        let w = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            t.control_heights.md * 16.
+        };
         let row = self.row_height(ctx);
-        let h = if c.max_height.is_finite() { c.max_height } else { row * self.row_count().max(1) as f32 };
+        let h = if c.max_height.is_finite() {
+            c.max_height
+        } else {
+            row * self.row_count().max(1) as f32
+        };
         c.constrain(Size::new(w, h))
     }
 
@@ -596,10 +704,20 @@ impl Widget for CommitGraph {
         let range = self.row_range();
         self.painted.set(range.len());
         if self.row_count() == 0 {
-            let text = if self.commits.is_empty() { "No commits" } else { "No matching commits" };
+            let text = if self.commits.is_empty() {
+                "No commits"
+            } else {
+                "No matching commits"
+            };
             let size = copy_size(ctx);
             let m = font::measure_text(text, size, FontWeight::Regular);
-            c.draw_text(text, Point::new(v.x + (v.width - m.width) * 0.5, v.y + t.spacing.s6), size, FontWeight::Regular, ink(p.muted, p.surface_sunken, t));
+            c.draw_text(
+                text,
+                Point::new(v.x + (v.width - m.width) * 0.5, v.y + t.spacing.s6),
+                size,
+                FontWeight::Regular,
+                ink(p.muted, p.surface_sunken, t),
+            );
         }
         let oy = self.pane.offset().y;
         let focused = ctx.is_focus_visible(self.id);
@@ -614,11 +732,24 @@ impl Widget for CommitGraph {
 
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
-        if let Some(changed) = self.pane.handle(e, ScrollAxes { horizontal: false, vertical: true }) {
+        if let Some(changed) = self.pane.handle(
+            e,
+            ScrollAxes {
+                horizontal: false,
+                vertical: true,
+            },
+        ) {
             if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse { request_focus: true, ..repaint };
+                return EventResponse {
+                    request_focus: true,
+                    ..repaint
+                };
             }
-            return EventResponse { handled: true, needs_repaint: changed, ..EventResponse::IGNORED };
+            return EventResponse {
+                handled: true,
+                needs_repaint: changed,
+                ..EventResponse::IGNORED
+            };
         }
         match e {
             Event::PointerMove(p) => {
@@ -631,19 +762,34 @@ impl Widget for CommitGraph {
                     ..EventResponse::IGNORED
                 }
             }
-            Event::PointerDown { pos, button: MouseButton::Left, modifiers } => match self.row_at(*pos) {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            } => match self.row_at(*pos) {
                 Some(i) if i == self.visible.len() => {
                     self.active = Some(i);
                     self.load_more = true;
-                    EventResponse { request_focus: true, ..repaint }
+                    EventResponse {
+                        request_focus: true,
+                        ..repaint
+                    }
                 }
                 Some(i) => {
                     self.pick(i, *modifiers);
-                    EventResponse { request_focus: true, ..repaint }
+                    EventResponse {
+                        request_focus: true,
+                        ..repaint
+                    }
                 }
                 None => EventResponse::IGNORED,
             },
-            Event::MultiClick { pos, button: MouseButton::Left, count: 2, .. } => match self.row_at(*pos) {
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count: 2,
+                ..
+            } => match self.row_at(*pos) {
                 Some(i) => {
                     self.activate(i);
                     repaint
@@ -665,7 +811,9 @@ impl Widget for CommitGraph {
 impl CommitGraph {
     fn row_height(&self, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
-        let text = font::line_height(copy_size(ctx)) + font::line_height(t.type_scale.label) + t.spacing.s0_5;
+        let text = font::line_height(copy_size(ctx))
+            + font::line_height(t.type_scale.label)
+            + t.spacing.s0_5;
         (text + t.spacing.s3 * 2.).max(ctx.control_height())
     }
 }
