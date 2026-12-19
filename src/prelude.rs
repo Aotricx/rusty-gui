@@ -17,6 +17,7 @@ pub use crate::error::{
 };
 pub use crate::event::{
     DragPhase, DropPayload, Event, EventResponse, ImeEvent, Key, Modifiers, MouseButton,
+    ScrollPhase, TouchPhase,
 };
 pub use crate::font::{
     FontWeight, GlyphCacheStats, ShapedGlyph, ShapedRun, glyph_cache_stats, set_glyph_cache_budget,
@@ -30,15 +31,18 @@ pub use crate::graphics::{
 pub use crate::image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
 pub use crate::input::{
     ActionId, BindingTarget, CaptureManager, ContextPredicate, CursorIcon, DispatchOutcome,
-    DispatchResult, FocusManager, FocusNode, FocusPath, HitBehavior, HitTestIndex, Hitbox,
-    KeyBinding, KeyBindings, KeyChord, KeyContext, KeyDispatcher, Keymap, Keystroke, Os,
-    Resolution, format_keystrokes, parse_keystrokes, set_ime_document,
+    DispatchResult, FocusManager, FocusNode, FocusPath, GroupOrientation, HitBehavior,
+    HitTestIndex, Hitbox, KeyBinding, KeyBindings, KeyChord, KeyContext, KeyDispatcher, Keymap,
+    Keystroke, Os, Resolution, format_keystrokes, parse_keystrokes, parse_keystrokes_for,
+    set_ime_document,
 };
 pub use crate::ipc::{
     HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, RpcClient, RpcMessage,
     WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,
 };
-pub use crate::layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
+pub use crate::layout::{
+    ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole,
+};
 pub use crate::layout_engine::{Alignment, Axis, Breakpoint, Length, Limits, ScrollState, Sizing};
 pub use crate::markdown::{
     Block as MarkdownBlock, Document as MarkdownDocument, Inline as MarkdownInline, Language,

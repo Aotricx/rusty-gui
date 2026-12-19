@@ -18,6 +18,8 @@ pub enum Error {
     Window(WindowError),
     /// Underlying I/O error.
     Io(io::Error),
+    /// A key binding, key context, predicate or keystroke string was malformed.
+    KeyBinding(KeyBindingError),
 }
 
 impl fmt::Display for Error {
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Self::Clipboard(e) => write!(f, "clipboard error: {e}"),
             Self::Window(e) => write!(f, "window error: {e}"),
             Self::Io(e) => write!(f, "io error: {e}"),
+            Self::KeyBinding(e) => write!(f, "key binding error: {e}"),
         }
     }
 }
@@ -62,6 +65,12 @@ impl From<ClipboardError> for Error {
 impl From<WindowError> for Error {
     fn from(value: WindowError) -> Self {
         Self::Window(value)
+    }
+}
+
+impl From<KeyBindingError> for Error {
+    fn from(value: KeyBindingError) -> Self {
+        Self::KeyBinding(value)
     }
 }
 

@@ -40,10 +40,8 @@ const ROWS: [(ActionId, &str); 5] = [
 
 fn bindings() -> Result<KeyBindings, rusty_gui::error::KeyBindingError> {
     let mut b = KeyBindings::new();
-    b.bind("cmd-s", SAVE, Some("Workspace && os == macos"))?;
-    b.bind("ctrl-s", SAVE, Some("Workspace && os != macos"))?;
-    b.bind("cmd-k cmd-s", SAVE_AS, Some("Workspace && os == macos"))?;
-    b.bind("ctrl-k ctrl-s", SAVE_AS, Some("Workspace && os != macos"))?;
+    b.bind("secondary-s", SAVE, Some("Workspace"))?;
+    b.bind("secondary-k secondary-s", SAVE_AS, Some("Workspace"))?;
     b.bind("alt-z", WRAP, Some("Workspace > Editor"))?;
     b.bind("escape", CLOSE, Some("Workspace"))?;
     b.bind("escape", CLEAR, Some("Editor"))?;

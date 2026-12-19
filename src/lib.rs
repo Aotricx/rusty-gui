@@ -61,6 +61,7 @@ pub use core::{ClipId, ElementKey, Invalidation, LayerId, RedrawRequest, Transfo
 pub use error::{ClipboardError, Error, LayoutError, ReconcileError, RenderError, WindowError};
 pub use event::{
     DragPhase, DropPayload, Event, EventResponse, ImeEvent, Key, Modifiers, MouseButton,
+    ScrollPhase, TouchPhase,
 };
 pub use font::{
     FontWeight, GlyphCacheStats, ShapedGlyph, ShapedRun, glyph_cache_stats, set_glyph_cache_budget,
@@ -68,7 +69,7 @@ pub use font::{
 };
 pub use geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 pub use image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
-pub use layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
+pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
 pub use paint::{Canvas, Pixmap};
 pub use platform::dialogs::{
     FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,

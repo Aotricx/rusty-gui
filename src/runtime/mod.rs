@@ -30,8 +30,8 @@ pub use driver::{RuntimeDriver, TestDriver};
 pub use executor::{Executor, TaskHandle};
 pub use mailbox::{MailboxSender, RuntimeEvent, RuntimeMailbox};
 pub use subscription::{
-    Cancellation, CancelledFuture, ReconcileReport, Subscription, SubscriptionDiagnostic,
-    SubscriptionId, SubscriptionManager, SubscriptionSender,
+    Cancellation, CancelledFuture, KeyHandling, ReconcileReport, Subscription,
+    SubscriptionDiagnostic, SubscriptionId, SubscriptionManager, SubscriptionSender,
 };
 pub use task::{AbortHandle, BoxFuture, Task, TaskSender};
 pub use timer::{ReadyTimer, TimerId, TimerQueue, TimerThread};

@@ -6,7 +6,8 @@
 //! keystrokes separated by whitespace: `cmd-k cmd-s`.
 //!
 //! Modifiers (case-insensitive): `ctrl`/`control`, `alt`/`option`/`opt`, `shift`,
-//! `cmd`/`command`/`super`/`win`/`meta`. Keys: a single character (`a`, `1`, `/`), or a name:
+//! `cmd`/`command`/`super`/`win`/`meta`, and `secondary` — an OS-relative alias resolving to
+//! `cmd` on macOS and `ctrl` elsewhere (so `secondary-s` is the platform "Save" chord). Keys: a single character (`a`, `1`, `/`), or a name:
 //! `enter`/`return`, `escape`/`esc`, `tab`, `space`, `backspace`, `delete`/`del`, `home`, `end`,
 //! `pageup`, `pagedown`, `up`, `down`, `left`, `right`.
 
@@ -45,6 +46,16 @@ impl Keystroke {
     /// # Errors
     /// Returns [`KeyBindingError::InvalidKeystroke`] for unknown modifiers/keys or duplicates.
     pub fn parse(input: &str) -> Result<Self, KeyBindingError> {
+        Self::parse_for(input, Os::current())
+    }
+
+    /// Parses a keystroke resolving the `secondary` modifier alias for `os` (`cmd` on macOS,
+    /// `ctrl` elsewhere).
+    ///
+    /// # Errors
+    /// Returns [`KeyBindingError::InvalidKeystroke`] for unknown modifiers/keys or duplicates
+    /// (including `secondary-ctrl` on a non-macOS target, which names `ctrl` twice).
+    pub fn parse_for(input: &str, os: Os) -> Result<Self, KeyBindingError> {
         let fail = |reason: &str| KeyBindingError::InvalidKeystroke {
             input: input.to_owned(),
             reason: reason.to_owned(),
@@ -60,6 +71,8 @@ impl Keystroke {
                 "alt" | "option" | "opt" => &mut modifiers.alt,
                 "shift" => &mut modifiers.shift,
                 "cmd" | "command" | "super" | "win" | "meta" => &mut modifiers.meta,
+                "secondary" if os == Os::MacOs => &mut modifiers.meta,
+                "secondary" => &mut modifiers.ctrl,
                 _ => return Err(fail("unknown modifier")),
             };
             if *slot {
@@ -156,9 +169,17 @@ fn key_label(key: Key, os: Os) -> String {
 /// # Errors
 /// Fails on an empty sequence or any malformed keystroke.
 pub fn parse_keystrokes(input: &str) -> Result<Vec<Keystroke>, KeyBindingError> {
+    parse_keystrokes_for(input, Os::current())
+}
+
+/// Like [`parse_keystrokes`], resolving the `secondary` alias for `os`.
+///
+/// # Errors
+/// Fails on an empty sequence or any malformed keystroke.
+pub fn parse_keystrokes_for(input: &str, os: Os) -> Result<Vec<Keystroke>, KeyBindingError> {
     let sequence = input
         .split_whitespace()
-        .map(Keystroke::parse)
+        .map(|k| Keystroke::parse_for(k, os))
         .collect::<Result<Vec<_>, _>>()?;
     if sequence.is_empty() {
         return Err(KeyBindingError::InvalidKeystroke {
