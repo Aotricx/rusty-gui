@@ -5,8 +5,8 @@ use super::{
     list::{List, ListRowItem, ListVariant},
 };
 use crate::{
-    Button, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode, Rect,
-    Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessRole, Button, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
 };
 
 macro_rules! heading {
@@ -142,7 +142,8 @@ impl Widget for PageHeader {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
         let p = &t.palette;
-        let mut root = LayoutNode::new(self.id, "PageHeader", WidgetRole::Container, r);
+        let mut root = LayoutNode::new(self.id, "PageHeader", WidgetRole::Container, r)
+            .with_semantics(Semantics::new(AccessRole::Heading(1)).named(&self.title));
         let mut w = r.width;
         if let Some(action) = &mut self.action {
             let size = action.measure(
@@ -285,13 +286,15 @@ impl Widget for Toolbar {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let slots = self.slots(r, ctx);
-        LayoutNode::new(self.id, "Toolbar", WidgetRole::Container, r).with_children(
-            self.buttons
-                .iter_mut()
-                .zip(slots)
-                .map(|(b, r)| b.layout(r, ctx))
-                .collect(),
-        )
+        LayoutNode::new(self.id, "Toolbar", WidgetRole::Container, r)
+            .with_semantics(Semantics::new(AccessRole::Toolbar).named("Toolbar"))
+            .with_children(
+                self.buttons
+                    .iter_mut()
+                    .zip(slots)
+                    .map(|(b, r)| b.layout(r, ctx))
+                    .collect(),
+            )
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         for (i, b) in self.buttons.iter().enumerate() {

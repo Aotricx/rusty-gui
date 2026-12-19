@@ -82,6 +82,9 @@ macro_rules! display_widget {
                 if let Some(ink) = self.indicator(ctx.theme) {
                     node = node.with_contrast(ink, ctx.theme.palette.surface, true);
                 }
+                if let Some(semantics) = self.semantics() {
+                    node = node.with_semantics(semantics);
+                }
                 node
             }
             fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -106,6 +109,10 @@ pub(super) trait DisplayWidget {
         EventResponse::IGNORED
     }
     fn indicator(&self, _: &Theme) -> Option<Color> {
+        None
+    }
+    /// Accessibility semantics for the display; passive displays default to none.
+    fn semantics(&self) -> Option<crate::Semantics> {
         None
     }
 }
@@ -660,7 +667,18 @@ impl Widget for StatTile {
         let t = ctx.theme;
         let pad = Insets::all(t.spacing.s3);
         let inner = r.inset(pad);
+        let mut semantics = crate::Semantics::new(if self.plot.is_some() {
+            crate::AccessRole::Image
+        } else {
+            crate::AccessRole::Group
+        })
+        .named(self.label.clone())
+        .with_text_value(self.value.clone());
+        if !self.caption.is_empty() {
+            semantics = semantics.described(self.caption.clone());
+        }
         let mut node = LayoutNode::new(self.id(), "StatTile", WidgetRole::Surface, r)
+            .with_semantics(semantics)
             .with_contrast(t.palette.text, t.palette.surface, false)
             .with_padding(pad)
             .with_content_bounds(inner)

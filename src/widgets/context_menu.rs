@@ -1,9 +1,9 @@
 //! Anchored secondary-click commands and horizontal application menus.
 use super::{copy_size, dialog::surface, label};
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, IconName, Insets, Key,
-    LayerStack, LayoutNode, MenuButton, MenuItem, Modifiers, MouseButton, Point, Rect, Size,
-    UiContext, Widget, WidgetId, WidgetRole, font, widgets::draw_icon,
+    AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, IconName,
+    Insets, Key, LayerStack, LayoutNode, MenuButton, MenuItem, Modifiers, MouseButton, Point, Rect,
+    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, widgets::draw_icon,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -506,7 +506,8 @@ impl Widget for MenuBar {
         c.constrain(Size::new(w, ctx.control_height()))
     }
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let mut root = LayoutNode::new(self.id, "Menu bar", WidgetRole::Container, bounds);
+        let mut root = LayoutNode::new(self.id, "Menu bar", WidgetRole::Container, bounds)
+            .with_semantics(Semantics::new(AccessRole::MenuBar).named("Menu bar"));
         let gap = Self::gap(ctx);
         let mut x = bounds.x;
         let count = self.menus.len();
@@ -516,11 +517,13 @@ impl Widget for MenuBar {
                 .min((bounds.right() - x - left * (gap + ctx.control_height())).max(0.));
             h.rect = Rect::new(x, bounds.y, w, bounds.height.min(ctx.control_height()));
             root.children.push(
-                LayoutNode::new(h.id, &h.name, WidgetRole::Control, h.rect).with_contrast(
-                    ctx.theme.palette.text,
-                    ctx.theme.palette.surface,
-                    false,
-                ),
+                LayoutNode::new(h.id, &h.name, WidgetRole::Control, h.rect)
+                    .with_semantics(
+                        Semantics::new(AccessRole::MenuItem)
+                            .named(&h.name)
+                            .expanded(h.popup.menu.is_open()),
+                    )
+                    .with_contrast(ctx.theme.palette.text, ctx.theme.palette.surface, false),
             );
             x += w + gap;
             if h.popup.menu.is_open() {

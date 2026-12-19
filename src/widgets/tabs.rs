@@ -5,8 +5,10 @@ use super::{
     label,
 };
 use crate::{
-    Animated, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets,
-    Key, LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Event,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    UiContext, Widget, WidgetId, WidgetRole, font,
+    widget::{keyboard_action, pointer_action},
 };
 
 pub(super) fn navigate(
@@ -341,11 +343,17 @@ impl Widget for Tabs {
                     WidgetRole::Control,
                     self.tab_bounds(i),
                 )
+                .with_semantics(
+                    Semantics::new(AccessRole::Tab)
+                        .named(&item.label)
+                        .selected(self.active == i),
+                )
                 .with_interactive(true)
                 .with_contrast(ink, bg, false)
             })
             .collect();
         LayoutNode::new(self.id, "Tabs", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::TabList).named("Tabs"))
             .with_interactive(!self.items.is_empty())
             .with_children(nodes)
     }
@@ -389,6 +397,20 @@ impl Widget for Tabs {
                 CornerRadii::all(t.radii.pill),
                 t.palette.accent_ink,
             );
+        }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        match self.ids.iter().position(|id| *id == target) {
+            Some(i) if matches!(action, AccessAction::Press) => {
+                pointer_action(self, self.tab_bounds(i).center(), ctx)
+            }
+            Some(_) => EventResponse::IGNORED,
+            None => keyboard_action(self, target, action, ctx),
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
@@ -709,6 +731,11 @@ impl Widget for DocumentTabs {
                     WidgetRole::Control,
                     self.tab_bounds(i),
                 )
+                .with_semantics(
+                    Semantics::new(AccessRole::Tab)
+                        .named(item.title.clone())
+                        .selected(self.active == i),
+                )
                 .with_interactive(true)
                 .with_contrast(p.text, bg, false),
             );
@@ -734,6 +761,7 @@ impl Widget for DocumentTabs {
             .with_contrast(p.text, p.bg, true),
         );
         LayoutNode::new(self.id, "Documents", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::TabList).named("Documents"))
             .with_interactive(true)
             .with_children(children)
     }
@@ -835,6 +863,33 @@ impl Widget for DocumentTabs {
             s.s4,
             p.text,
         );
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if !matches!(action, AccessAction::Press) {
+            return keyboard_action(self, target, action, ctx);
+        }
+        let pos = if target == self.plus {
+            Some(self.add_bounds().center())
+        } else {
+            self.visible().find_map(|i| {
+                if self.ids[i].0 == target {
+                    Some(self.tab_bounds(i).center())
+                } else if self.ids[i].1 == target {
+                    Some(self.close_bounds(i).center())
+                } else {
+                    None
+                }
+            })
+        };
+        match pos {
+            Some(p) => pointer_action(self, p, ctx),
+            None => keyboard_action(self, target, action, ctx),
+        }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         match *e {

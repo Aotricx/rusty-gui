@@ -9,6 +9,7 @@
 //! - **Automated visual & layout probes**: every widget is audited for overlap, clipping, padding,
 //!   target size, and contrast before it ships.
 
+pub mod accessibility;
 pub mod animation;
 pub mod clipboard;
 pub mod color;
@@ -43,6 +44,10 @@ pub mod widget;
 pub mod widgets;
 pub mod window;
 
+pub use accessibility::{
+    AccessAction, AccessActionKind, AccessRole, AccessStates, AccessValue, AccessibilityChange,
+    LivePoliteness, NodeChange, Semantics, Toggled, diff_trees, keyboard_equivalent,
+};
 pub use animation::{
     Animated, AnimationTimeline, Easing, Interpolate, Keyframe, Pace, Spring, SpringlessTransition,
     stagger_delay,

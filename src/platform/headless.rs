@@ -124,6 +124,47 @@ impl<W: Widget> HeadlessHost<W> {
         resp
     }
 
+    /// Snapshot of the current layout as an accessibility tree.
+    pub fn accessibility_tree(&mut self) -> crate::AccessibilityTree {
+        let root = self.layout();
+        crate::AccessibilityTree::from_layout(&root, self.focused)
+    }
+
+    /// Performs an assistive-technology action on the node `target`, exactly as the equivalent
+    /// keyboard or pointer input would. Returns [`EventResponse::IGNORED`] for unknown ids.
+    pub fn perform_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+    ) -> EventResponse {
+        if self.closed {
+            return EventResponse::IGNORED;
+        }
+        if self.last_layout.is_none() {
+            self.layout();
+        }
+        let Some(center) = self.last_layout.as_ref().and_then(|l| {
+            crate::AccessibilityTree::from_layout(l, self.focused)
+                .find(target)
+                .map(|n| n.bounds.center())
+        }) else {
+            return EventResponse::IGNORED;
+        };
+        let ctx = UiContext {
+            theme: &self.theme,
+            focused: self.focused,
+            scale_factor: self.scale_factor,
+            compact: self.compact,
+            focus_visible: self.input.focus_visible,
+        };
+        let (resp, focused) =
+            self.input
+                .perform_action(&mut self.widget, target, action, center, ctx);
+        self.focused = focused;
+        self.layout();
+        resp
+    }
+
     /// Whether a frame has been requested since the last dispatched event.
     pub fn is_tick_armed(&self) -> bool {
         self.input.armed

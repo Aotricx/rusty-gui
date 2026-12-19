@@ -1,6 +1,7 @@
 //! Layout tree metadata emitted during layout for automated geometry, alignment,
 //! hit-target, clipping, and contrast probing.
 
+use crate::accessibility::Semantics;
 use crate::color::Color;
 use crate::geometry::{Insets, Rect};
 use crate::widget::WidgetId;
@@ -74,6 +75,8 @@ pub struct LayoutNode {
     pub clip_policy: ClipPolicy,
     /// Optional foreground/background pair for automated contrast verification.
     pub contrast: Option<ContrastSample>,
+    /// Optional accessibility semantics; defaults derive from [`Self::role`].
+    pub semantics: Option<Semantics>,
     /// Child layout nodes.
     pub children: Vec<LayoutNode>,
 }
@@ -93,6 +96,7 @@ impl LayoutNode {
             overlap_policy: OverlapPolicy::Forbid,
             clip_policy: ClipPolicy::Normal,
             contrast: None,
+            semantics: None,
             children: Vec::new(),
         }
     }
@@ -140,6 +144,13 @@ impl LayoutNode {
             bg,
             large_or_ui,
         });
+        self
+    }
+
+    /// Attaches accessibility semantics.
+    #[must_use]
+    pub fn with_semantics(mut self, semantics: Semantics) -> Self {
+        self.semantics = Some(semantics);
         self
     }
 

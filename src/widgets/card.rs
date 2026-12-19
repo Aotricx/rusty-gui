@@ -1,5 +1,6 @@
 //! Framed surfaces and keyboard-navigable groups of tiles.
 use super::{Control, badge::Badge, copy_size, label};
+use crate::{AccessRole, Semantics};
 use crate::{
     Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets, Key,
     LayoutNode, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
@@ -344,6 +345,12 @@ impl Widget for Tile {
         self.control.bounds = r;
         let (fg, bg) = self.colors(ctx.theme);
         LayoutNode::new(self.id(), &self.title, WidgetRole::Surface, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(&self.title)
+                    .pressed(self.selected)
+                    .disabled(self.is_disabled()),
+            )
             .with_interactive(!self.is_disabled())
             .with_contrast(fg, bg, false)
     }
