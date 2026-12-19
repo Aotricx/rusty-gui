@@ -7,6 +7,7 @@ pub mod daemon;
 pub mod dbus;
 pub mod dialogs;
 pub mod events;
+mod frame_stats;
 pub mod headless;
 pub mod idle;
 pub mod keystore;
