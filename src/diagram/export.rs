@@ -1,10 +1,9 @@
 //! PNG and SVG export of a scene.
 
-use super::render::{
-    ImageCache, dash_pattern, draw_element, element_bounds, parse_color, text_lines, themed,
-};
-use super::rough::{FillKind, Op, absolute_points, sketch_element};
+use super::render::{ImageCache, draw_element, element_bounds, parse_color, text_lines, themed};
+use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
+use super::shape::{Ink, freedraw_ops, shape_sets};
 use crate::graphics::{Fill, Frame, PathBuilder, Transform2D};
 use crate::{Color, Rect, Size};
 use std::fmt::Write;
@@ -67,6 +66,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
     let scale = o.scale.clamp(1., 4.);
     let images = decode_images(scene);
     let mut frame = Frame::new(size, scale);
+    let canvas = canvas_color(o);
     if let Some(bg) = &o.background {
         let c = themed(parse_color(bg), o.dark);
         let c = if o.dark && bg.eq_ignore_ascii_case("#ffffff") {
@@ -83,7 +83,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
     }
     frame.with_transform(Transform2D::translate(-(x0 as f32), -(y0 as f32)), |f| {
         for e in &items {
-            draw_element(f, e, &images, o.dark);
+            draw_element(f, e, &images, o.dark, canvas);
         }
     });
     let image = frame.into_geometry().rasterize(scale);
@@ -92,6 +92,12 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
         image.height(),
         image.rgba(),
     ))
+}
+
+/// The color outlined arrowheads are filled with: the export background, or white.
+fn canvas_color(o: &ExportOptions) -> Color {
+    let c = o.background.as_deref().map_or(Color::WHITE, parse_color);
+    themed(c, o.dark)
 }
 
 fn esc(s: &str) -> String {
@@ -110,6 +116,9 @@ fn d_of(ops: &[Op]) -> String {
         match op {
             Op::Move(p) => {
                 let _ = write!(d, "M{} {} ", n(p.0), n(p.1));
+            }
+            Op::Line(p) => {
+                let _ = write!(d, "L{} {} ", n(p.0), n(p.1));
             }
             Op::Curve(a, b, c) => {
                 let _ = write!(
@@ -132,7 +141,7 @@ fn hex(c: &str, dark: bool) -> String {
     if k.a == 0 { "none".into() } else { k.to_hex() }
 }
 
-fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool) {
+fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas: &str) {
     let (cx, cy) = if e.kind.is_linear() {
         let (a, b, c, d) = e.points_bounds();
         (e.x + (a + c) / 2., e.y + (b + d) / 2.)
@@ -157,9 +166,6 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool) {
         rot
     );
     let stroke = hex(&e.stroke_color, dark);
-    let dashes = dash_pattern(e)
-        .map(|(a, b)| format!(" stroke-dasharray=\"{} {}\"", n(a.into()), n(b.into())))
-        .unwrap_or_default();
     match e.kind {
         ElementKind::Text => {
             let size = e.font_size;
@@ -216,61 +222,64 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool) {
                 }
             }
         }
-        ElementKind::Freedraw => {
-            let pts = absolute_points(e);
-            let d: Vec<String> = pts
-                .iter()
-                .enumerate()
-                .map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, n(p.0), n(p.1)))
-                .collect();
-            let _ = write!(
-                out,
-                "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-                d.join(" "),
-                stroke,
-                n(e.stroke_width * 1.4)
-            );
-        }
         _ => {
-            let sk = sketch_element(e);
-            if let Some((kind, ops)) = &sk.fill {
-                let bg = hex(&e.background_color, dark);
-                if *kind == FillKind::Solid {
-                    let _ = write!(
-                        out,
-                        "<path d=\"{}\" fill=\"{}\" stroke=\"none\"/>",
-                        d_of(ops),
-                        bg
-                    );
-                } else {
-                    let _ = write!(
-                        out,
-                        "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\"/>",
-                        d_of(ops),
-                        bg,
-                        n((e.stroke_width / 2.).max(0.5))
-                    );
+            let origin = format!("<g transform=\"translate({} {})\">", n(e.x), n(e.y));
+            out.push_str(&origin);
+            for s in shape_sets(e) {
+                let ink = match s.ink {
+                    Ink::Stroke => stroke.clone(),
+                    Ink::Background => hex(&e.background_color, dark),
+                    Ink::Canvas => canvas.to_owned(),
+                };
+                let dashes = s
+                    .dash
+                    .map(|(a, b)| format!(" stroke-dasharray=\"{} {}\"", n(a), n(b)))
+                    .unwrap_or_default();
+                match s.kind {
+                    SetKind::Path => {
+                        let _ = write!(
+                            out,
+                            "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{}/>",
+                            d_of(&s.ops),
+                            ink,
+                            n(s.width),
+                            dashes
+                        );
+                    }
+                    SetKind::FillSketch => {
+                        let _ = write!(
+                            out,
+                            "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                            d_of(&s.ops),
+                            ink,
+                            n(s.width)
+                        );
+                    }
+                    SetKind::FillPath => {
+                        let rule = if s.even_odd {
+                            " fill-rule=\"evenodd\""
+                        } else {
+                            ""
+                        };
+                        let _ = write!(
+                            out,
+                            "<path d=\"{}\" fill=\"{}\" stroke=\"none\"{}/>",
+                            d_of(&s.ops),
+                            ink,
+                            rule
+                        );
+                    }
                 }
             }
-            let _ = write!(
-                out,
-                "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{}/>",
-                d_of(&sk.outline),
-                stroke,
-                n(e.stroke_width),
-                dashes
-            );
-            for (ops, filled) in &sk.heads {
-                let fill = if *filled { stroke.as_str() } else { "none" };
+            if e.kind == ElementKind::Freedraw {
                 let _ = write!(
                     out,
-                    "<path d=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-                    d_of(ops),
-                    fill,
-                    stroke,
-                    n(e.stroke_width)
+                    "<path d=\"{} Z\" fill=\"{}\" stroke=\"none\"/>",
+                    d_of(&freedraw_ops(e)),
+                    stroke
                 );
             }
+            out.push_str("</g>");
         }
     }
     out.push_str("</g>");
@@ -311,8 +320,9 @@ pub fn export_svg(scene: &Scene, o: &ExportOptions) -> String {
             fill
         );
     }
+    let canvas = hex(o.background.as_deref().unwrap_or("#ffffff"), o.dark);
     for e in items {
-        svg_element(&mut out, e, scene, o.dark);
+        svg_element(&mut out, e, scene, o.dark, &canvas);
     }
     out.push_str("</svg>");
     out

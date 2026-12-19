@@ -1,9 +1,11 @@
 //! Draws a scene into a [`Frame`] in the sketchy style, and measures elements.
 
-use super::rough::{self, Op, P, dash, ops_to_path, sketch_element};
+use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
+use super::shape::{Ink, ShapeSet, freedraw_ops, shape_sets};
 use crate::graphics::{
-    Fill, Frame, ImageInstance, LineCap, LineJoin, PathBuilder, Stroke, Transform2D,
+    Fill, FillRule, Frame, ImageInstance, LineCap, LineJoin, Path, PathBuilder, Polyline, Stroke,
+    Transform2D,
 };
 use crate::scene::ImageData;
 use crate::{Color, FontWeight, Point, Rect, font};
@@ -21,16 +23,24 @@ pub fn parse_color(s: &str) -> Color {
     Color::from_hex(s).unwrap_or(Color::BLACK)
 }
 
-/// Excalidraw's dark mode inverts lightness and keeps hue; this does the same in OKLCH.
+/// Excalidraw's dark mode, applied to a color: its canvas filter is `invert(93%)` followed
+/// by `hue-rotate(180deg)`, so light ink turns light-on-dark and hues are preserved.
 pub fn themed(c: Color, dark: bool) -> Color {
     if !dark || c.a == 0 {
         return c;
     }
-    let mut k = c.to_oklch();
-    k.l = (1. - k.l * 0.93).clamp(0.05, 0.98);
-    let mut out = Color::from_oklch(k);
-    out.a = c.a;
-    out
+    let inv = |v: u8| {
+        let v = f64::from(v) / 255.;
+        v * (1. - 0.93) + (1. - v) * 0.93
+    };
+    let (r, g, b) = (inv(c.r), inv(c.g), inv(c.b));
+    let out = |m: [f64; 3]| ((m[0] * r + m[1] * g + m[2] * b).clamp(0., 1.) * 255.).round() as u8;
+    Color {
+        r: out([-0.574, 1.43, 0.144]),
+        g: out([0.426, 0.43, 0.144]),
+        b: out([0.426, 1.43, -0.856]),
+        a: c.a,
+    }
 }
 
 fn tint(color: &str, opacity: f64, dark: bool) -> Color {
@@ -84,35 +94,97 @@ pub fn scene_bounds(scene: &Scene) -> Option<(f64, f64, f64, f64)> {
         .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
-fn stroke_style(e: &Element, color: Color) -> Stroke {
-    Stroke {
-        width: e.stroke_width as f32,
-        color,
-        join: LineJoin::Round,
-        cap: LineCap::Round,
+/// Converts operations to a vector path.
+pub fn ops_to_path(ops: &[Op]) -> Path {
+    let pt = |p: (f64, f64)| crate::Point::new(p.0 as f32, p.1 as f32);
+    let mut b = PathBuilder::new();
+    for op in ops {
+        match *op {
+            Op::Move(p) => {
+                b.move_to(pt(p));
+            }
+            Op::Line(p) => {
+                b.line_to(pt(p));
+            }
+            Op::Curve(a, c, d) => {
+                b.cubic_to(pt(a), pt(c), pt(d));
+            }
+        }
     }
+    b.build()
 }
 
-/// Dash pattern `(on, off)` for a stroke style, or `None` for solid.
-pub fn dash_pattern(e: &Element) -> Option<(f32, f32)> {
-    let w = e.stroke_width as f32;
-    match e.stroke_style.as_str() {
-        "dashed" => Some((8., 8. + w)),
-        "dotted" => Some((1.5, 6. + w)),
-        _ => None,
+/// Splits stroked polylines into dashes of `on`/`off` length.
+pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
+    let mut out = Vec::new();
+    for line in polylines {
+        let mut pts = line.points.clone();
+        if line.closed {
+            if let Some(&f) = pts.first() {
+                pts.push(f);
+            }
+        }
+        let (mut drawing, mut left) = (true, on);
+        let mut cur: Vec<Point> = Vec::new();
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            if len <= 0. {
+                continue;
+            }
+            let mut t = 0.;
+            if drawing && cur.is_empty() {
+                cur.push(a);
+            }
+            while len - t > left {
+                t += left;
+                let p = Point::new(a.x + (b.x - a.x) * t / len, a.y + (b.y - a.y) * t / len);
+                cur.push(p);
+                if drawing {
+                    out.push(Polyline {
+                        points: std::mem::take(&mut cur),
+                        closed: false,
+                    });
+                }
+                drawing = !drawing;
+                left = if drawing { on } else { off };
+            }
+            left -= len - t;
+            if drawing {
+                cur.push(b);
+            }
+        }
+        if cur.len() > 1 {
+            out.push(Polyline {
+                points: cur,
+                closed: false,
+            });
+        }
     }
+    out
 }
 
-fn stroke_ops(frame: &mut Frame, e: &Element, ops: &[Op], color: Color) {
+fn stroke_ops(
+    frame: &mut Frame,
+    ops: &[Op],
+    color: Color,
+    width: f64,
+    dash_to: Option<(f64, f64)>,
+) {
     if color.a == 0 || ops.is_empty() {
         return;
     }
     let path = ops_to_path(ops);
-    let stroke = stroke_style(e, color);
-    match dash_pattern(e) {
+    let stroke = Stroke {
+        width: width as f32,
+        color,
+        join: LineJoin::Round,
+        cap: LineCap::Round,
+    };
+    match dash_to {
         None => frame.stroke(&path, stroke),
         Some((on, off)) => {
-            for poly in dash(&path.flatten(0.25), on, off) {
+            for poly in dash(&path.flatten(0.25), on as f32, off as f32) {
                 let mut b = PathBuilder::new();
                 for (i, p) in poly.points.iter().enumerate() {
                     if i == 0 {
@@ -127,102 +199,41 @@ fn stroke_ops(frame: &mut Frame, e: &Element, ops: &[Op], color: Color) {
     }
 }
 
-fn draw_sketch(frame: &mut Frame, e: &Element, dark: bool) {
-    let sk = sketch_element(e);
-    let stroke = tint(&e.stroke_color, e.opacity, dark);
-    if let Some((kind, ops)) = &sk.fill {
-        let bg = tint(&e.background_color, e.opacity, dark);
-        let path = ops_to_path(ops);
-        if *kind == rough::FillKind::Solid {
-            frame.fill(&path, Fill::new(bg));
-        } else if bg.a > 0 {
-            let w = (e.stroke_width / 2.).max(0.5) as f32;
-            frame.stroke(
-                &path,
-                Stroke {
-                    width: w,
-                    color: bg,
-                    join: LineJoin::Round,
-                    cap: LineCap::Round,
-                },
-            );
+/// Paints the sets of an element's shape: hatch and outline strokes, flat fills.
+fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, dark: bool) {
+    let alpha = (e.opacity / 100.) as f32;
+    let color_of = |ink: Ink| match ink {
+        Ink::Stroke => themed(parse_color(&e.stroke_color), dark).with_alpha(alpha),
+        Ink::Background => themed(parse_color(&e.background_color), dark).with_alpha(alpha),
+        Ink::Canvas => canvas.with_alpha(alpha),
+    };
+    for s in sets {
+        let color = color_of(s.ink);
+        match s.kind {
+            SetKind::Path | SetKind::FillSketch => {
+                stroke_ops(frame, &s.ops, color, s.width, s.dash)
+            }
+            SetKind::FillPath => {
+                if color.a > 0 && !s.ops.is_empty() {
+                    let rule = if s.even_odd {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::NonZero
+                    };
+                    frame.fill(&ops_to_path(&s.ops), Fill { color, rule });
+                }
+            }
         }
-    }
-    stroke_ops(frame, e, &sk.outline, stroke);
-    for (ops, filled) in &sk.heads {
-        if *filled {
-            frame.fill(&ops_to_path(ops), Fill::new(stroke));
-        }
-        let solid = Element {
-            stroke_style: "solid".into(),
-            ..e.clone()
-        };
-        stroke_ops(frame, &solid, ops, stroke);
     }
 }
 
-fn draw_freedraw(frame: &mut Frame, e: &Element, dark: bool) {
+fn draw_freedraw(frame: &mut Frame, e: &Element, canvas: Color, dark: bool) {
+    paint_sets(frame, e, &shape_sets(e), canvas, dark);
     let color = tint(&e.stroke_color, e.opacity, dark);
-    let pts: Vec<P> = rough::absolute_points(e);
-    let Some(first) = pts.first() else { return };
-    let base = e.stroke_width * 0.9;
-    let radius = |i: usize| {
-        let p = if !e.simulate_pressure && e.pressures.len() == pts.len() {
-            e.pressures[i]
-        } else if i > 0 {
-            let d = (pts[i].0 - pts[i - 1].0).hypot(pts[i].1 - pts[i - 1].1);
-            (1.1 - d / 14.).clamp(0.45, 1.)
-        } else {
-            0.7
-        };
-        (base * (0.55 + 0.45 * p)).max(0.5)
-    };
-    if pts.len() == 1 {
-        let path = PathBuilder::new()
-            .circle(
-                Point::new(first.0 as f32, first.1 as f32),
-                (base * 0.8) as f32,
-            )
-            .build();
-        frame.fill(&path, Fill::new(color));
-        return;
+    let ops = freedraw_ops(e);
+    if color.a > 0 && !ops.is_empty() {
+        frame.fill(&ops_to_path(&ops), Fill::new(color));
     }
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    for i in 0..pts.len() {
-        let a = pts[i.saturating_sub(1)];
-        let b = pts[(i + 1).min(pts.len() - 1)];
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-9);
-        let (nx, ny) = (-dy / l, dx / l);
-        let r = radius(i);
-        left.push(Point::new(
-            (pts[i].0 + nx * r) as f32,
-            (pts[i].1 + ny * r) as f32,
-        ));
-        right.push(Point::new(
-            (pts[i].0 - nx * r) as f32,
-            (pts[i].1 - ny * r) as f32,
-        ));
-    }
-    let mut b = PathBuilder::new();
-    b.move_to(left[0]);
-    for p in &left[1..] {
-        b.line_to(*p);
-    }
-    for p in right.iter().rev() {
-        b.line_to(*p);
-    }
-    b.close();
-    let n = pts.len();
-    b.circle(
-        Point::new(pts[0].0 as f32, pts[0].1 as f32),
-        radius(0) as f32,
-    );
-    b.circle(
-        Point::new(pts[n - 1].0 as f32, pts[n - 1].1 as f32),
-        radius(n - 1) as f32,
-    );
-    frame.fill(&b.build(), Fill::new(color));
 }
 
 fn draw_text(frame: &mut Frame, e: &Element, dark: bool) {
@@ -285,7 +296,13 @@ fn fade(d: &ImageData, opacity: f64) -> ImageData {
 }
 
 /// Draws one element, rotated about the center of its box.
-pub fn draw_element(frame: &mut Frame, e: &Element, images: &ImageCache, dark: bool) {
+pub fn draw_element(
+    frame: &mut Frame,
+    e: &Element,
+    images: &ImageCache,
+    dark: bool,
+    canvas: Color,
+) {
     let center = if e.kind.is_linear() {
         let (a, b, c, d) = e.points_bounds();
         Point::new((e.x + (a + c) / 2.) as f32, (e.y + (b + d) / 2.) as f32)
@@ -296,8 +313,8 @@ pub fn draw_element(frame: &mut Frame, e: &Element, images: &ImageCache, dark: b
     let draw = |f: &mut Frame| match e.kind {
         ElementKind::Text => draw_text(f, e, dark),
         ElementKind::Image => draw_image(f, e, images, dark),
-        ElementKind::Freedraw => draw_freedraw(f, e, dark),
-        _ => draw_sketch(f, e, dark),
+        ElementKind::Freedraw => draw_freedraw(f, e, canvas, dark),
+        _ => paint_sets(f, e, &shape_sets(e), canvas, dark),
     };
     if e.angle.abs() > 1e-9 {
         frame.with_transform(Transform2D::rotate_about(e.angle as f32, center), draw);
@@ -306,9 +323,15 @@ pub fn draw_element(frame: &mut Frame, e: &Element, images: &ImageCache, dark: b
     }
 }
 
-/// Draws all visible elements bottom to top.
-pub fn draw_scene(frame: &mut Frame, scene: &Scene, images: &ImageCache, dark: bool) {
+/// Draws all visible elements bottom to top over `canvas`.
+pub fn draw_scene(
+    frame: &mut Frame,
+    scene: &Scene,
+    images: &ImageCache,
+    dark: bool,
+    canvas: Color,
+) {
     for e in scene.visible() {
-        draw_element(frame, e, images, dark);
+        draw_element(frame, e, images, dark, canvas);
     }
 }

@@ -9,11 +9,13 @@
 
 pub mod editor;
 pub mod export;
+pub mod freehand;
 mod geom;
 pub mod history;
 pub mod render;
 pub mod rough;
 pub mod scene;
+pub mod shape;
 mod widget;
 
 pub use editor::{

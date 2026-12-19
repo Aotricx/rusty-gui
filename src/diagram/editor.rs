@@ -2801,7 +2801,8 @@ impl DiagramState {
 
     fn draw(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
         let dark = theme.mode == ThemeMode::Dark;
-        frame.fill(&rect_path(bounds), Fill::new(self.canvas_color(theme)));
+        let canvas = self.canvas_color(theme);
+        frame.fill(&rect_path(bounds), Fill::new(canvas));
         self.draw_grid(frame, theme, bounds);
         let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
             .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
@@ -2832,7 +2833,7 @@ impl DiagramState {
                         }
                         e = &shown;
                     }
-                    draw_element(f, e, &self.images, dark);
+                    draw_element(f, e, &self.images, dark, canvas);
                 }
             });
             self.draw_overlay(frame, theme);
