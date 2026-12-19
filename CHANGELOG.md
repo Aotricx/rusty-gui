@@ -27,7 +27,7 @@
 - `RichText::set_selection`, `with_selection`, `Highlight` / `HighlightKind`, `plain_text`, `text_layout`; public `Tone::color`.
 - Canvas: pixmap blits with opacity, rotation and affine transforms, offscreen layers, `Pixmap::canvas_at`, backdrop blur and frosted surfaces, dashed rounded outlines, wrapped aligned text.
 - Offscreen rendering of widgets (`render_widget`) for drag previews and fades.
-- Icons: Link, Diagram, Branch, Star, Reply, Code, Maximize, Minimize and status marks.
+- Icons: ExternalLink, Columns, Archive, Link, Diagram, Branch, Star, Reply, Code, Maximize, Minimize and status marks.
 - `TextEditor` frameless mode and `set_placeholder`, `RichText` font size and scale, public `CodeBlock::height`.
 - `Router` for container event, focus and hover routing.
 - `civil`: TZif parsing, local UTC offset and date formatting.

@@ -5,7 +5,7 @@ use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::prelude::*;
 use rusty_gui::widgets::draw_icon;
 
-const NEW: [IconName; 12] = [
+const NEW: [IconName; 15] = [
     IconName::Link,
     IconName::Diagram,
     IconName::Branch,
@@ -18,6 +18,9 @@ const NEW: [IconName; 12] = [
     IconName::CrossCircle,
     IconName::Clock,
     IconName::Circle,
+    IconName::ExternalLink,
+    IconName::Columns,
+    IconName::Archive,
 ];
 
 fn ctx(theme: &Theme, compact: bool) -> UiContext<'_> {
@@ -68,6 +71,43 @@ fn every_new_icon_draws_distinct_ink_inside_its_box() {
 }
 
 #[test]
+fn work_icons_have_accessible_names_and_balanced_ink() {
+    let theme = Theme::default_light();
+    for (name, label) in [
+        (IconName::ExternalLink, "ExternalLink"),
+        (IconName::Columns, "Columns"),
+        (IconName::Archive, "Archive"),
+    ] {
+        let mut icon = Icon::new(name);
+        let node = icon.layout(Rect::new(0.0, 0.0, 24.0, 24.0), &ctx(&theme, false));
+        assert_eq!(node.label, label);
+        // Ink spans most of the 24 grid in both axes (not clipped, not tiny).
+        let mut p = Pixmap::new(48, 48, 2.0);
+        draw_icon(
+            &mut p.canvas(),
+            Rect::new(12.0, 12.0, 24.0, 24.0),
+            name,
+            1.5,
+            Color::rgb(0, 0, 0),
+        );
+        let xs: Vec<u32> = (0..96)
+            .filter(|&x| (0..96).any(|y| p.pixel(x, y).a > 0))
+            .collect();
+        let ys: Vec<u32> = (0..96)
+            .filter(|&y| (0..96).any(|x| p.pixel(x, y).a > 0))
+            .collect();
+        assert!(
+            xs.last().unwrap_or(&0) - xs.first().unwrap_or(&0) >= 30,
+            "{label} width"
+        );
+        assert!(
+            ys.last().unwrap_or(&0) - ys.first().unwrap_or(&0) >= 30,
+            "{label} height"
+        );
+    }
+}
+
+#[test]
 fn icons_pass_four_mode_probes() {
     struct Grid(Vec<Icon>);
     impl Widget for Grid {
@@ -101,7 +141,7 @@ fn icons_pass_four_mode_probes() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
             let grid = Grid(NEW.iter().map(|&n| Icon::new(n)).collect());
-            let mut host = HeadlessHost::new(grid, theme.clone(), 480, 120, 2.0, compact);
+            let mut host = HeadlessHost::new(grid, theme.clone(), 640, 120, 2.0, compact);
             assert!(host.audit().is_empty(), "compact={compact}");
         }
     }
