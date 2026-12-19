@@ -11,6 +11,7 @@
 
 pub mod animation;
 pub mod civil;
+pub mod code;
 pub mod clipboard;
 pub mod color;
 pub mod core;
