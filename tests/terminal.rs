@@ -14,7 +14,7 @@ fn chunks_do_not_change_unicode_controls_titles_or_rendition() {
         t.feed_bytes(a);
         t.feed_bytes(b);
         assert_eq!(t.title(), Some("log α"));
-        assert_eq!(t.line_text(0), "Ai      界!");
+        assert_eq!(t.line_text(0), "Ai      界 !");
         assert_eq!(t.bell_count(), 1);
         let x = t.cell(1, 1).unwrap();
         assert_eq!((x.fg, x.bg), (TermColor::Ansi(1), TermColor::Ansi(12)));

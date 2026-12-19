@@ -307,7 +307,20 @@ fn key_from_keycode(keycode: u16, first_char: Option<char>) -> Key {
         124 => Key::ArrowRight,
         125 => Key::ArrowDown,
         126 => Key::ArrowUp,
-        109 => Key::Character('\u{f70d}'), // NSF10FunctionKey
+        // F1-F12 and Insert (the Help key) as NSFunctionKey private-use characters.
+        122 => Key::Character('\u{f704}'),
+        120 => Key::Character('\u{f705}'),
+        99 => Key::Character('\u{f706}'),
+        118 => Key::Character('\u{f707}'),
+        96 => Key::Character('\u{f708}'),
+        97 => Key::Character('\u{f709}'),
+        98 => Key::Character('\u{f70a}'),
+        100 => Key::Character('\u{f70b}'),
+        101 => Key::Character('\u{f70c}'),
+        109 => Key::Character('\u{f70d}'),
+        103 => Key::Character('\u{f70e}'),
+        111 => Key::Character('\u{f70f}'),
+        114 => Key::Character('\u{f727}'),
         _ => match first_char {
             Some(c) if !c.is_control() => Key::Character(c),
             _ => Key::Unknown,

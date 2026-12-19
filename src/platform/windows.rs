@@ -19,6 +19,9 @@ pub fn translate_virtual_key(vk: u32) -> Key {
         0x27 => Key::ArrowRight,
         0x28 => Key::ArrowDown,
         0x2e => Key::Delete,
+        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
+        0x2d => Key::Character('\u{f727}'),
+        0x70..=0x7b => Key::Character(char::from_u32(0xf704 + (vk - 0x70)).unwrap_or('\u{f704}')),
         0x20 | 0x30..=0x39 | 0x41..=0x5a => Key::Character((vk as u8 as char).to_ascii_lowercase()),
         0x60..=0x69 => Key::Character((vk as u8 - 0x30) as char),
         _ => Key::Unknown,

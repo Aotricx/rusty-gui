@@ -253,6 +253,12 @@ pub(in crate::platform) mod desktop {
 #[cfg(not(target_os = "windows"))]
 use crate::{Key, Modifiers, MouseButton, Point};
 
+/// Private-use character for function key `index` (0 is F1), matching macOS `NSFunctionKey`.
+#[cfg(not(target_os = "windows"))]
+fn function_key_char(index: u32) -> char {
+    char::from_u32(0xf704 + index).unwrap_or('\u{f704}')
+}
+
 /// Converts navigation, editing, keypad, Latin-1 and Unicode X11 key symbols.
 #[cfg(not(target_os = "windows"))]
 #[must_use]
@@ -271,6 +277,9 @@ pub fn translate_keysym(keysym: u32) -> Key {
         0xff52 | 0xff97 => Key::ArrowUp,
         0xff53 | 0xff98 => Key::ArrowRight,
         0xff54 | 0xff99 => Key::ArrowDown,
+        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
+        0xffbe..=0xffc9 => Key::Character(function_key_char(keysym - 0xffbe)),
+        0xff63 => Key::Character('\u{f727}'),
         0xff80 => Key::Character(' '),
         0xffbd => Key::Character('='),
         0xffaa..=0xffb9 => Key::Character((keysym as u8 - 0x80) as char),
