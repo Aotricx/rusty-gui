@@ -594,3 +594,53 @@ fn fill_invariant_holds_after_many_splices() {
         assert_eq!(t.iter().cloned().collect::<Vec<_>>(), m);
     }
 }
+
+#[test]
+fn rope_slice_matches_model_and_is_sublinear() {
+    let mut r = Rng(11);
+    let mut s = String::new();
+    while s.len() < 200_000 {
+        s.push_str(&random_text(&mut r, 40));
+    }
+    let rope = Rope::with_max_chunk(&s, 64);
+    for _ in 0..200 {
+        let a = m_clip(&s, r.below(s.len() + 1));
+        let b = m_clip(&s, (a + r.below(5000)).min(s.len()));
+        let sl = rope.slice(a..b);
+        assert_eq!(sl.to_string(), s[a..b]);
+        assert_eq!(sl.len(), b - a);
+    }
+    // Slicing the middle of a large rope must not copy it.
+    let big = Rope::from("abcdefghij".repeat(500_000).as_str());
+    let t = std::time::Instant::now();
+    for _ in 0..1000 {
+        let sl = big.slice(1_000_000..4_000_000);
+        assert_eq!(sl.len(), 3_000_000);
+    }
+    assert!(t.elapsed().as_secs() < 5, "slice is not sublinear");
+}
+
+#[test]
+fn rope_chunk_count_stays_proportional_after_edits() {
+    let mut r = Rng(99);
+    let mut rope = Rope::with_max_chunk(&"x".repeat(40_000), 64);
+    let mut len = 40_000usize;
+    for _ in 0..5000 {
+        let at = rope.clip_offset(r.below(len + 1));
+        if r.below(2) == 0 {
+            let n = 1 + r.below(3);
+            rope.insert(at, &"y".repeat(n));
+            len += n;
+        } else {
+            let end = rope.clip_offset((at + 1 + r.below(3)).min(len));
+            rope.remove(at..end);
+            len -= end - at;
+        }
+    }
+    assert_eq!(rope.len(), len);
+    assert!(
+        rope.chunk_count() <= 4 * len / 64 + 2,
+        "{} chunks for {len} bytes",
+        rope.chunk_count()
+    );
+}
