@@ -177,6 +177,7 @@ fn copy_size(ctx: &UiContext<'_>) -> f32 {
 }
 
 pub mod activity;
+pub mod agent;
 pub mod animated;
 pub mod avatar;
 pub mod badge;
@@ -228,6 +229,12 @@ pub mod virtual_list;
 
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
+};
+pub use agent::{
+    ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, FileChange,
+    FileNode, FileTree, IndicatorSize, IndicatorStyle, Orb, OrbSize, OrbState, StackFrame,
+    StackTrace, StatusFilter, TalkMode, TestCase, TestFailure, TestResults, TestStatus, TestSuite,
+    VoiceCaption, VoiceEvent, VoiceSession,
 };
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
