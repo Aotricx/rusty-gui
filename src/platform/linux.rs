@@ -258,9 +258,9 @@ pub(in crate::platform) mod desktop {
         }
 
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
-            let (w, h) = (self.pixmap.width, self.pixmap.height);
+            let size = self.presenter.surface().physical_size();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let bounds = Rect::new(0., 0., w as f32, h as f32);
+            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
             self.widget
                 .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx)
         }

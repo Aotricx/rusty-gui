@@ -85,22 +85,22 @@ macro_rules! text_dimension {
         }
     };
 }
-text_dimension!(
+text_dimension! {
     /// Position as a UTF-8 byte offset.
     ByteOffset, bytes
-);
-text_dimension!(
+}
+text_dimension! {
     /// Position as a count of Unicode scalar values.
     CharOffset, chars
-);
-text_dimension!(
+}
+text_dimension! {
     /// Position as a count of UTF-16 code units.
     Utf16Offset, utf16
-);
-text_dimension!(
+}
+text_dimension! {
     /// Position as a count of newline characters (zero-based row).
     LineIndex, lines
-);
+}
 
 /// A zero-based row and byte column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
