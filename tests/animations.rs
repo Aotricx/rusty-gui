@@ -385,3 +385,25 @@ fn frame_rate_independent_reversals_and_idle_lively_controls() {
             .request_tick
     );
 }
+
+#[test]
+#[ignore = "Opt-in release measurement of the scalar tween engine, excluding layout and painting"]
+fn measure_tween_batch() {
+    use std::{hint::black_box, time::Instant};
+    let motion = Theme::default_dark().motion;
+    let mut batch = [Animated::new(0f32, Pace::Normal, Easing::EaseOutCubic); 1024];
+    let frames = 3000;
+    let start = Instant::now();
+    for frame in 0..frames {
+        let target = black_box(if frame / 15 % 2 == 0 { 1. } else { 0. });
+        for tween in &mut batch {
+            tween.set_target(target, &motion);
+            tween.advance(1000. / 120., &motion);
+        }
+        black_box(&batch);
+    }
+    eprintln!(
+        "Mean elapsed time per 1024 active scalar tweens {:?}",
+        start.elapsed() / frames
+    );
+}

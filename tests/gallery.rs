@@ -374,3 +374,63 @@ fn staged_files_open_previews_without_losing_the_draft() {
     press(&mut h, "Remove coast.png");
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn review_pill_exposes_each_action_and_returns_to_the_same_place() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            let mut h = mount("composers", mode, compact);
+            scroll(&mut h, 10000.);
+            let pill = bounds(&mut h, "Review request");
+            press(&mut h, "Review request");
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            for name in ["Deny", "Always allow", "Approve"] {
+                let button = bounds(&mut h, name);
+                assert!(
+                    button.bottom() < h.viewport().bottom()
+                        && button.y > bounds(&mut h, "Tabs").bottom()
+                );
+            }
+            press(&mut h, "Approve");
+            assert!(find(&h.layout(), "Approve").is_none());
+            assert_eq!(bounds(&mut h, "Review request"), pill);
+        }
+    }
+}
+#[test]
+fn lively_page_change_settles_without_idle_ticks_and_off_is_instant() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    press(&mut h, "Lively");
+    press(&mut h, "Calendar");
+    assert!(h.is_tick_armed());
+    h.step_tick(250.);
+    assert!(!h.is_tick_armed());
+    press(&mut h, "Themes");
+    press(&mut h, "Off");
+    press(&mut h, "Calendar");
+    assert!(!h.is_tick_armed());
+}
+
+#[test]
+#[ignore = "Two-times snapshots of interactive gallery states"]
+fn inspect_gallery_interactions() {
+    std::fs::create_dir_all(".private/evidence").unwrap();
+    for (mode, label) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
+        for (page, control) in [
+            ("controls", "PickList"),
+            ("composers", "Review request"),
+            ("calendar", "Field review"),
+            ("composers", "Attach file"),
+        ] {
+            let mut h = mount(page, mode, false);
+            press(&mut h, control);
+            h.step_tick(250.);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            h.render_to_png(format!(
+                ".private/evidence/{}-{label}.png",
+                control.replace(' ', "-")
+            ))
+            .unwrap();
+        }
+    }
+}

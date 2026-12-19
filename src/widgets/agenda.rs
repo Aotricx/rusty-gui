@@ -121,6 +121,16 @@ impl Agenda {
             self.expanded = None;
         }
     }
+    /// Selected date, also used as the anchor for week view.
+    #[must_use]
+    pub fn date(&self) -> SimpleDate {
+        self.date
+    }
+    /// Current meetings including local responses.
+    #[must_use]
+    pub fn meetings(&self) -> &[Meeting] {
+        &self.meetings
+    }
     /// Whether all seven days are visible.
     #[must_use]
     pub fn is_week(&self) -> bool {
@@ -235,7 +245,7 @@ impl Model for Agenda {
                     d.disclosure(Rect::new(x, y, width, m.row), key, &item.title, open, ctx);
                 d.text(title, &item.title, m.copy, p.text);
                 y += m.row + s.s1;
-                let time = |n: u16| format!("{:02}:{:02}", n / 60, n % 60);
+
                 let status = match item.response {
                     Rsvp::Pending => "Invited",
                     Rsvp::Accepted => "Accepted",
@@ -249,8 +259,8 @@ impl Model for Agenda {
                 };
                 let detail = format!(
                     "{} – {}   ·   {status}{warning}",
-                    time(item.start),
-                    time(item.end)
+                    clock(item.start),
+                    clock(item.end)
                 );
                 y += d.para(x + s.s2, y, width - s.s2, &detail, m.label, p.muted) + s.s3;
                 if open {
@@ -313,3 +323,174 @@ impl Model for Agenda {
     }
 }
 model_widget!(Agenda);
+
+/// Free/busy strip and suggested start times for one day. Supply the union of
+/// calendars for attendees whose availability matters.
+pub struct Availability {
+    shell: Shell,
+    day: SimpleDate,
+    hours: std::ops::Range<u16>,
+    duration: u16,
+    busy: Vec<std::ops::Range<u16>>,
+    selection: Option<std::ops::Range<u16>>,
+}
+impl Availability {
+    /// Show half-hour openings between 09:00 and 17:00 by default.
+    #[must_use]
+    pub fn new(day: SimpleDate, meetings: &[Meeting]) -> Self {
+        let mut result = Self {
+            shell: Shell::new(),
+            day,
+            hours: 540..1020,
+            duration: 30,
+            busy: Vec::new(),
+            selection: None,
+        };
+        result.update(day, meetings);
+        result
+    }
+    /// Update the day or attendee calendars. Overlaps are coalesced once here.
+    pub fn update(&mut self, day: SimpleDate, meetings: &[Meeting]) {
+        self.day = day;
+        self.selection = None;
+        let mut ranges: Vec<_> = meetings
+            .iter()
+            .filter(|m| m.date == day && m.response != Rsvp::Declined)
+            .map(|m| m.start..m.end)
+            .collect();
+        ranges.sort_unstable_by_key(|r| r.start);
+        self.busy.clear();
+        for r in ranges {
+            if let Some(last) = self.busy.last_mut() {
+                if last.end >= r.start {
+                    last.end = last.end.max(r.end);
+                    continue;
+                }
+            }
+            self.busy.push(r)
+        }
+    }
+    /// Override the work interval in minutes from midnight. Invalid intervals are ignored.
+    #[must_use]
+    pub fn with_hours(mut self, start: u16, end: u16) -> Self {
+        if start < end && end <= 1440 {
+            self.hours = start..end
+        }
+        self
+    }
+    /// Meeting duration in minutes, clamped to one minute through one day.
+    #[must_use]
+    pub fn with_duration(mut self, minutes: u16) -> Self {
+        self.duration = minutes.clamp(1, 1440);
+        self
+    }
+    /// Non-overlapping appointments on a grid anchored at the start of working hours.
+    #[must_use]
+    pub fn openings(&self) -> Vec<std::ops::Range<u16>> {
+        let mut busy = self.busy.iter().peekable();
+        self.hours
+            .clone()
+            .step_by(self.duration as usize)
+            .filter_map(|start| {
+                let end = start + self.duration;
+                while busy.peek().is_some_and(|r| r.end <= start) {
+                    busy.next();
+                }
+                (end <= self.hours.end && busy.peek().is_none_or(|r| end <= r.start))
+                    .then_some(start..end)
+            })
+            .collect()
+    }
+    /// Take the proposed interval for a new meeting. No invitation is sent.
+    pub fn take_selection(&mut self) -> Option<std::ops::Range<u16>> {
+        self.selection.take()
+    }
+}
+fn clock(n: u16) -> String {
+    format!("{:02}:{:02}", n / 60, n % 60)
+}
+impl Model for Availability {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+    fn shell_mut(&mut self) -> &mut Shell {
+        &mut self.shell
+    }
+    fn node_name(&self) -> &'static str {
+        "Availability"
+    }
+    fn semantics(&self) -> Semantics {
+        Semantics::new(AccessRole::Group)
+            .named(format!("Available times for {}", self.day.format_iso()))
+    }
+    fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        let m = metrics(ctx);
+        let mut d = Doc::new();
+        let x = o.x + m.pad;
+        let mut y = o.y + m.pad;
+        let width = (w - 2. * m.pad).max(0.);
+        let label = format!(
+            "{} – {}    ·    {} min slots",
+            clock(self.hours.start),
+            clock(self.hours.end),
+            self.duration
+        );
+        y += d.para(x, y, width, &label, m.copy, p.text) + s.s3;
+        let bar = Rect::new(x, y, width, s.s3);
+        d.rect(bar, t.radii.pill, Some(p.border_subtle), None);
+        let scale = width / f32::from(self.hours.end - self.hours.start);
+        for r in &self.busy {
+            let a = r.start.max(self.hours.start);
+            let b = r.end.min(self.hours.end);
+            if a < b {
+                d.rect(
+                    Rect::new(
+                        x + f32::from(a - self.hours.start) * scale,
+                        y,
+                        f32::from(b - a) * scale,
+                        s.s3,
+                    ),
+                    t.radii.pill,
+                    Some(p.muted),
+                    None,
+                )
+            }
+        }
+        y += s.s3 + s.s4;
+        let slots = self.openings();
+        let mut left = x;
+        if slots.is_empty() {
+            y += d.para(x, y, width, "No openings in working hours", m.copy, p.muted)
+        } else {
+            for r in slots.iter().take(4) {
+                let name = clock(r.start);
+                let b = (text_width(&name, m.copy) + s.s6).max(m.row).min(width);
+                if left > x && left + b > x + width {
+                    left = x;
+                    y += m.row + s.s2
+                }
+                d.stop(
+                    Stop::new(u64::from(r.start), Rect::new(left, y, b, m.row), name)
+                        .chrome(Chrome::Button(ButtonVariant::Secondary))
+                        .arrow(),
+                );
+                left += b + s.s2;
+            }
+            y += m.row;
+        }
+        d.height = y - o.y + m.pad;
+        d.card_behind(Rect::new(o.x, o.y, w, d.height), t);
+        d
+    }
+    fn activate(&mut self, key: u64, _: &UiContext<'_>) -> EventResponse {
+        self.selection = self
+            .openings()
+            .into_iter()
+            .find(|r| u64::from(r.start) == key);
+        EventResponse::HANDLED_REPAINT
+    }
+}
+model_widget!(Availability);

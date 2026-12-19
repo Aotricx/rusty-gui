@@ -244,7 +244,7 @@ impl Model for Confirmation {
             let total: f32 = widths.iter().sum::<f32>() + gap * 2.;
             let mut x = ix + (iw - total).max(0.);
             for (i, (key, label, variant, hint)) in specs.iter().enumerate() {
-                if x > ix && x + widths[i] > ix + iw + s.s0_5 * 0.01 {
+                if total > iw && x > ix && x + widths[i] > ix + iw {
                     x = ix;
                     y += m.row + gap;
                 }

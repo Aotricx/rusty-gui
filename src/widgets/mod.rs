@@ -277,7 +277,7 @@ pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
 };
 pub use adaptive_panel::AdaptivePanel;
-pub use agenda::{Agenda, AgendaAction, Meeting, Rsvp};
+pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
 pub use agent::{
     ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
     ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,

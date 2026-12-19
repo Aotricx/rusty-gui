@@ -184,6 +184,7 @@ pub struct DatePicker {
     days: [Control; 31],
     weekdays: [Rect; 7],
     header: Rect,
+    marked: Vec<SimpleDate>,
 }
 impl Default for DatePicker {
     fn default() -> Self {
@@ -213,6 +214,7 @@ impl DatePicker {
             days: std::array::from_fn(|_| Control::new()),
             weekdays: [Rect::ZERO; 7],
             header: Rect::ZERO,
+            marked: vec![],
         }
     }
     /// Sets the accessible name of the date field, normally its visible label (`"Due date"`).
@@ -668,7 +670,18 @@ impl DatePicker {
                     .with_semantics(
                         Semantics::new(AccessRole::Button)
                             .named(SimpleDate { day, ..self.cursor }.format_iso())
-                            .selected(selected),
+                            .selected(selected)
+                            .described(
+                                if self
+                                    .marked
+                                    .binary_search(&SimpleDate { day, ..self.cursor })
+                                    .is_ok()
+                                {
+                                    "Has events"
+                                } else {
+                                    ""
+                                },
+                            ),
                     )
                     .with_contrast(fg, bg, false),
             );
@@ -680,7 +693,13 @@ impl DatePicker {
         let t = ctx.theme;
         let p = &t.palette;
         let s = t.spacing;
-        surface(c, popup, CornerRadii::all(t.radii.lg), 3, ctx);
+        if self.is_open() {
+            surface(c, popup, CornerRadii::all(t.radii.lg), 3, ctx)
+        } else {
+            let corners = CornerRadii::all(t.radii.lg);
+            c.fill_rounded_rect(popup, corners, p.surface_overlay);
+            c.stroke_rounded_rect(popup, corners, t.focus_width * 0.5, p.border);
+        }
         for (button, sign) in [(&self.prev, -1.), (&self.next, 1.)] {
             Self::paint_button(c, button, ctx);
             let mid = button.bounds.center();
@@ -711,7 +730,12 @@ impl DatePicker {
             let selected = Some(date) == chosen;
             let inset = if ctx.compact { s.s2 } else { s.s1 };
             let r = day.bounds.inset(Insets::all(inset));
-            let radii = CornerRadii::all(t.radii.lg).inner(inset);
+            let radii = CornerRadii::all(if t.radii.circle {
+                t.radii.pill
+            } else {
+                t.radii.lg
+            })
+            .inner(inset);
             if date == self.cursor && ctx.is_focus_visible(self.id()) {
                 c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus)
             }
@@ -730,6 +754,9 @@ impl DatePicker {
                 c.stroke_rounded_rect(r, radii, t.focus_width, ink)
             }
             label(c, r, &date.day.to_string(), copy_size(ctx), ink, true);
+            if self.marked.binary_search(&date).is_ok() {
+                c.fill_circle(Point::new(r.center().x, r.bottom() + s.s1), s.s0_5, p.text)
+            }
         }
     }
 }
@@ -755,6 +782,14 @@ impl Calendar {
             grid,
             bounds: Rect::ZERO,
         }
+    }
+    /// Indicate days containing events without changing the selection.
+    #[must_use]
+    pub fn with_events(mut self, dates: impl IntoIterator<Item = SimpleDate>) -> Self {
+        self.grid.marked = dates.into_iter().collect();
+        self.grid.marked.sort_unstable();
+        self.grid.marked.dedup();
+        self
     }
     /// Initializes the selection and the visible month.
     #[must_use]
@@ -800,6 +835,25 @@ impl Widget for Calendar {
         if !self.bounds.is_empty() {
             self.grid.paint_month(c, self.bounds, ctx)
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if matches!(action, crate::AccessAction::Press) {
+            let grid = &self.grid;
+            let hit = [&grid.prev, &grid.next]
+                .into_iter()
+                .chain(grid.days[..grid.count()].iter())
+                .find(|control| control.id == target)
+                .map(|control| control.bounds.center());
+            if let Some(pos) = hit {
+                return crate::widget::pointer_action(self, pos, ctx);
+            }
+        }
+        crate::widget::keyboard_action(self, target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.bounds.is_empty() {

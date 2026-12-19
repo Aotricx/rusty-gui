@@ -82,9 +82,9 @@ pub use crate::tree::{
 pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use crate::widgets::{
     ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel, Agenda,
-    AgendaAction, AgentAvatar, AgentCard, ArtifactAction, ArtifactCard, ArtifactKind, Avatar,
-    AvatarSize, AvatarStatus, Badge, Bars, Button, ButtonSize, ButtonVariant, Calendar, Card,
-    CardVariant, ChainOfThought, ChainStep, Checkbox, Checkpoint, Chip, Citation, CodeBlock,
+    AgendaAction, AgentAvatar, AgentCard, ArtifactAction, ArtifactCard, ArtifactKind, Availability,
+    Avatar, AvatarSize, AvatarStatus, Badge, Bars, Button, ButtonSize, ButtonVariant, Calendar,
+    Card, CardVariant, ChainOfThought, ChainStep, Checkbox, Checkpoint, Chip, Citation, CodeBlock,
     Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Composer, ComposerAction,
     ComposerSetting, ComposerStyle, Confirmation, ConfirmationState, Container, ContentFit,
     ContextMenu, ContextUsage, Conversation, Crossfade, DataTooLong, DatePicker, Decision, Details,

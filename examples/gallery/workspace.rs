@@ -47,7 +47,7 @@ pub(super) fn cards(t: &Theme) -> [ArtifactCard; 4] {
         ArtifactCard::image(NAMES[0],coast(t)),
         ArtifactCard::markdown(NAMES[1],"## Field notes\n\nCollected **84 observations** along the north shore.\n\n- Check tide windows\n- Share the final map"),
         ArtifactCard::table(NAMES[2],vec![TableColumn::new("site","Station"),TableColumn::new("depth","Depth").with_align(ColumnAlign::End)],["North pier","Inlet","Lagoon"].into_iter().zip(["4.2 m","8.5 m","2.6 m"]).map(|(name,depth)|TableRow::new(name,vec![name.into(),depth.into()])).collect()),
-        ArtifactCard::code(NAMES[3],markdown::Language::Rust,"fn main() {\n    let tides = [4.2, 8.5, 2.6];\n    for tide in tides {\n        println!(\"{tide} m\");\n    }\n}"),
+        ArtifactCard::code(NAMES[3],markdown::Language::Rust,"fn main() {\n    for tide in [4.2, 8.5, 2.6] {\n        println!(\"{tide} m\");\n    }\n}"),
     ].map(|v|v.with_preview_height(s.s8*6.))
 }
 
@@ -142,6 +142,13 @@ pub(super) fn calendar() -> Page {
                 ],
             ),
             panel("", vec![flow(vec![linked!(today), linked!(sample_day)])]),
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Find a time")),
+                    full(linked!(availability)),
+                ],
+            ),
         ],
         vec![panel(
             "",

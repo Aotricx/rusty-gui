@@ -12,6 +12,7 @@ use std::{cell::RefCell, rc::Rc};
 #[derive(Debug)]
 pub struct PickList {
     control: Control,
+    entrance: super::dialog::Entrance,
     options: Vec<(WidgetId, String)>,
     selected: Option<usize>,
     active: usize,
@@ -38,6 +39,7 @@ impl PickList {
             .collect();
         Self {
             control: Control::new(),
+            entrance: super::dialog::Entrance::settled(),
             selected: (!options.is_empty()).then_some(0),
             options,
             active: 0,
@@ -195,6 +197,7 @@ impl PickList {
 
     /// Dismisses the listbox without committing the active row.
     pub fn close(&mut self) {
+        self.entrance = super::dialog::Entrance::settled();
         self.wheel = RowWheel::default();
         if self.menu.take().is_some() {
             self.layers.borrow_mut().remove(self.id());
@@ -430,7 +433,16 @@ impl Widget for PickList {
                 ink,
             );
         }
-        self.paint_popup(c, ctx);
+        if let Some(menu) = self.menu {
+            if t.motion.is_lively() {
+                self.entrance
+                    .paint_popup(c, self.control.bounds, menu, ctx, |c, _| {
+                        self.paint_popup(c, ctx)
+                    });
+            } else {
+                self.paint_popup(c, ctx)
+            }
+        }
     }
     fn handle_accessibility_action(
         &mut self,
@@ -463,6 +475,23 @@ impl Widget for PickList {
         }
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let open = self.is_open();
+        let response = self.input(event, ctx);
+        if !self.is_open() {
+            return response;
+        }
+        if !ctx.theme.motion.is_lively() || matches!(event, Event::KeyDown { .. }) {
+            self.entrance = super::dialog::Entrance::settled();
+            return response;
+        }
+        if !open && matches!(event, Event::PointerUp { .. }) {
+            self.entrance = super::dialog::Entrance::start(crate::Pace::Normal)
+        }
+        response.merge(self.entrance.advance(event, ctx))
+    }
+}
+impl PickList {
+    fn input(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.control.disabled || self.options.is_empty() {
             return EventResponse::IGNORED;
         }

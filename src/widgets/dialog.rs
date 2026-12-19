@@ -9,6 +9,7 @@ use crate::{
 use std::{cell::RefCell, rc::Rc};
 
 /// A settled entrance also represents a static, initially open snapshot.
+#[derive(Debug)]
 pub(super) struct Entrance(SpringlessTransition);
 impl Entrance {
     pub(super) fn settled() -> Self {

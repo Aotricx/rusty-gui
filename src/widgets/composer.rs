@@ -110,6 +110,7 @@ pub struct Composer {
     files: Vec<(String, Button, IconButton)>,
     generating: bool,
     audio: bool,
+    footer: bool,
     focus: Part,
     plan: Plan,
     action: Option<ComposerAction>,
@@ -160,6 +161,7 @@ impl Composer {
             files: vec![],
             generating: false,
             audio: true,
+            footer: true,
             focus: Part::Draft,
             plan: Plan::default(),
             action: None,
@@ -210,6 +212,12 @@ impl Composer {
     #[must_use]
     pub fn with_audio(mut self, enabled: bool) -> Self {
         self.audio = enabled;
+        self
+    }
+    /// Toggle the project, model and access row below a minimal editor.
+    #[must_use]
+    pub fn with_footer(mut self, enabled: bool) -> Self {
+        self.footer = enabled;
         self
     }
     /// Limits open menus to the visible region of the host window.
@@ -480,7 +488,7 @@ impl Composer {
         }
         y += s.s3;
         plan.frame = Rect::new(r.x, top, r.width, y - top);
-        if self.style == ComposerStyle::Minimal {
+        if self.style == ComposerStyle::Minimal && self.footer {
             y = self.row(
                 &mut plan,
                 area(y + gap),

@@ -142,6 +142,7 @@ pub(crate) struct Samples {
     today: Button,
     sample_day: Button,
     agenda: Agenda,
+    availability: Availability,
     meeting_status: Badge,
     preview: ProgressBar,
     advance: Button,
@@ -199,7 +200,9 @@ impl Samples {
         drafts[3] = Composer::new(ComposerStyle::Minimal)
             .with_placeholder("Write a reply")
             .with_layers(layers.clone())
-            .with_audio(false);
+            .with_audio(false)
+            .with_footer(false);
+        let meetings = workspace::meetings(day);
         Self {
             drafts,
             feedback: Badge::new("Local demo"),
@@ -211,10 +214,13 @@ impl Samples {
             next_file: 0,
             mail: workspace::mail(),
             mail_status: Badge::new("Local preview"),
-            month: Calendar::new().with_date(day),
+            month: Calendar::new()
+                .with_date(day)
+                .with_events(meetings.iter().map(Meeting::date)),
             today: Button::new("Today"),
             sample_day: Button::new("Sample day"),
-            agenda: Agenda::new(day, workspace::meetings(day)),
+            availability: Availability::new(day, &meetings),
+            agenda: Agenda::new(day, meetings),
             meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(ThemeSelection {
                 mode: theme.mode,
@@ -1297,8 +1303,12 @@ impl GalleryApp {
                     self.scroll = self.max_scroll;
                 }
                 if let Some(decision) = s.permission.content_mut().take_decision() {
-                    s.feedback =
-                        Badge::new(format!("{decision:?}")).with_live(LivePoliteness::Polite);
+                    s.feedback = Badge::new(match decision {
+                        Decision::Approve => "Approved",
+                        Decision::Deny => "Denied",
+                        Decision::AlwaysAllow => "Always allowed",
+                    })
+                    .with_live(LivePoliteness::Polite);
                     s.permission.close();
                     *s.permission.content_mut() = workspace::permission();
                 }
@@ -1373,8 +1383,23 @@ impl GalleryApp {
                         s.month.set_date(day)
                     }
                 }
-                s.agenda.set_date(s.month.date());
-                if let Some(action) = s.agenda.take_action() {
+                let day = s.month.date();
+                let action = s.agenda.take_action();
+                if day != s.agenda.date() || action.is_some() {
+                    s.agenda.set_date(day);
+                    s.availability.update(day, s.agenda.meetings());
+                    s.meeting_status = Badge::new("Local time");
+                }
+                if let Some(slot) = s.availability.take_selection() {
+                    s.meeting_status = Badge::new(format!(
+                        "Proposed   {:02}:{:02} – {:02}:{:02}",
+                        slot.start / 60,
+                        slot.start % 60,
+                        slot.end / 60,
+                        slot.end % 60
+                    ));
+                }
+                if let Some(action) = action {
                     s.meeting_status = Badge::new(match action {
                         AgendaAction::Join(_) => "Join requested".to_owned(),
                         AgendaAction::Respond(_, answer) => format!("{answer:?} locally"),
@@ -1843,10 +1868,16 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut section = default.to_owned();
     let mut mode = ThemeMode::Dark;
     let mut snapshot = None;
+    let mut compact = false;
+    let mut circle = false;
+    let mut lively = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(args.next().ok_or("Missing PNG path")?),
             "--light" => mode = ThemeMode::Light,
+            "--compact" => compact = true,
+            "--circle" => circle = true,
+            "--lively" => lively = true,
             "--section" => {
                 section = args
                     .next()
@@ -1856,17 +1887,27 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    let gallery = GalleryApp::new(&section, mode);
+    let mut gallery = GalleryApp::new(&section, mode);
+    if circle || lively {
+        let mut settings = gallery.samples.selector.selection().clone();
+        if circle {
+            settings.corners = CornerStyle::Circle
+        }
+        settings.lively_motion = lively;
+        gallery.active_theme = settings.build_theme();
+        gallery.samples.selector = ThemeSelector::new().with_selection(settings);
+    }
+    let width = if compact { 390 } else { WIDTH };
     let theme = gallery.active_theme.clone();
     if let Some(path) = snapshot {
-        let mut host = HeadlessHost::new(gallery, theme, WIDTH, HEIGHT, 2., false)
+        let mut host = HeadlessHost::new(gallery, theme, width, HEIGHT, 2., compact)
             .with_padding(Insets::all(0.));
         let findings = host.audit();
         assert!(findings.is_empty(), "{findings:#?}");
         host.render_to_png(path)?;
     } else {
         run_window(
-            WindowConfig::desktop("rusty-gui Gallery", WIDTH, HEIGHT, theme),
+            WindowConfig::desktop("rusty-gui Gallery", width, HEIGHT, theme),
             gallery,
         )?;
     }

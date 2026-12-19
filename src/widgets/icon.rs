@@ -570,7 +570,9 @@ impl Widget for IconButton {
             };
             c.stroke_rounded_rect(r, radii, width, color);
         }
-        symbol(c, self.icon, self.name, ink, ctx);
+        let mut icon = self.icon;
+        icon.y += r.y - self.control.bounds.y;
+        symbol(c, icon, self.name, ink, ctx);
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let (response, clicked) = self.control.interact(e, ctx);

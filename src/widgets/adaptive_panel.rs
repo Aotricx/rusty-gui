@@ -96,6 +96,7 @@ impl<W: Widget> Widget for AdaptivePanel<W> {
         }
         self.collapsed = collapse;
         if collapse {
+            self.popup.max_content_width = c.theme.spacing.s8 * 18.;
             let pill = self.popup.measure(Constraints::loose(r.size()), c);
             self.popup
                 .layout(Rect::new(r.x, r.y, pill.width, pill.height), c)
@@ -125,6 +126,22 @@ impl<W: Widget> Widget for AdaptivePanel<W> {
             let ctx = self.child_context(c);
             self.content_mut().handle_event(e, &ctx)
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id() {
+            return crate::widget::keyboard_action(self, target, action, c);
+        }
+        if self.is_collapsed() && !self.is_open() {
+            return EventResponse::IGNORED;
+        }
+        let ctx = self.child_context(c);
+        self.content_mut()
+            .handle_accessibility_action(target, action, &ctx)
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         if self.collapsed {

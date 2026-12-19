@@ -463,7 +463,7 @@ impl MarkdownView {
         children
     }
 
-    fn scroll(&mut self, to: f32, ctx: &UiContext<'_>) -> bool {
+    pub(super) fn scroll(&mut self, to: f32, ctx: &UiContext<'_>) -> bool {
         let next = to.clamp(0., self.limit);
         if next == self.offset {
             return false;

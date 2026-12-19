@@ -54,3 +54,33 @@ fn changing_range_preserves_responses_and_conflicts_exclude_adjacent_meetings() 
         }
     }
 }
+
+#[test]
+fn time_finder_combines_busy_intervals_and_offers_selectable_openings() {
+    let day = SimpleDate::new(2026, 6, 18).unwrap();
+    let meetings = [
+        Meeting::new("1", "Early", day, 480, 570).unwrap(),
+        Meeting::new("2", "Overlap", day, 540, 600).unwrap(),
+        Meeting::new("3", "Declined", day, 600, 630)
+            .unwrap()
+            .with_response(Rsvp::Declined),
+        Meeting::new("4", "Later", day, 650, 660).unwrap(),
+    ];
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [true, false] {
+            let finder = Availability::new(day, &meetings)
+                .with_hours(540, 720)
+                .with_duration(30);
+            assert_eq!(finder.openings(), vec![600..630, 660..690, 690..720]);
+            let mut h = HeadlessHost::new(finder, theme.clone(), 390, 380, 2., compact);
+            h.focused = Some(h.widget.id());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            h.dispatch(&Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            });
+            assert_eq!(h.widget.take_selection(), Some(600..630));
+            assert_eq!(h.widget.take_selection(), None);
+        }
+    }
+}

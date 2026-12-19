@@ -42,6 +42,7 @@ pub struct EmailView {
     attachments: usize,
     focus: usize,
     action: Option<EmailAction>,
+    reveal_quote: bool,
     bounds: Rect,
 }
 impl EmailView {
@@ -86,6 +87,7 @@ impl EmailView {
             attachments: 0,
             focus: 0,
             action: None,
+            reveal_quote: false,
             bounds: Rect::ZERO,
         };
         view.compose();
@@ -242,6 +244,9 @@ impl Widget for EmailView {
             ),
             &child,
         ));
+        if std::mem::take(&mut self.reveal_quote) {
+            self.reader.scroll(f32::MAX, &child);
+        }
         for ((b, _), mut rect) in self.buttons.iter_mut().zip(buttons) {
             rect.x += inner.x;
             rect.y += top;
@@ -259,6 +264,27 @@ impl Widget for EmailView {
         for (button, _) in &self.buttons {
             button.paint(c, &child)
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if let Some(index) = self
+            .buttons
+            .iter()
+            .position(|(button, _)| button.id() == target)
+        {
+            if matches!(
+                action,
+                crate::AccessAction::Press | crate::AccessAction::Focus
+            ) {
+                self.focus = index + 1;
+                return crate::widget::keyboard_action(self, self.id, action, ctx);
+            }
+        }
+        crate::widget::keyboard_action(self, target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let child = self.context(ctx);
@@ -312,6 +338,7 @@ impl Widget for EmailView {
             }
         }
         if refresh {
+            self.reveal_quote = self.quoted;
             self.compose()
         }
         result.release_focus &= !result.request_focus;
