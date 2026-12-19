@@ -246,6 +246,21 @@ fn rgba_texture(device: Id, w: u32, h: u32, bytes: &[u8]) -> Option<Owned> {
     Some(tex)
 }
 
+/// Uploads `data` as an associated-alpha texture: interpolation must never blend the hidden
+/// RGB of transparent pixels.
+fn image_texture(device: Id, data: &crate::scene::ImageData) -> Option<Owned> {
+    let mut pixels = std::borrow::Cow::Borrowed(data.rgba());
+    if pixels.chunks_exact(4).any(|p| p[3] != 255) {
+        for pixel in pixels.to_mut().chunks_exact_mut(4) {
+            let a = u16::from(pixel[3]);
+            for ch in &mut pixel[..3] {
+                *ch = ((u16::from(*ch) * a + 127) / 255) as u8;
+            }
+        }
+    }
+    rgba_texture(device, data.width(), data.height(), &pixels)
+}
+
 fn color(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.)
 }
@@ -270,7 +285,11 @@ struct Batch {
 #[derive(Default)]
 struct DrawList {
     batches: Vec<Batch>,
-    images: Vec<Owned>,
+    /// Texture ids referenced by `Kind::Image`; kept alive by `owned` or the image cache.
+    images: Vec<Id>,
+    owned: Vec<Owned>,
+    /// Number of draw instances skipped texture re-uploads for (cache hits).
+    cache_hits: usize,
 }
 impl DrawList {
     fn push(&mut self, kind: Kind, i: Instance) {
@@ -287,9 +306,19 @@ impl DrawList {
     }
     fn image(&mut self, texture: Owned, instance: Instance) {
         self.push(Kind::Image(self.images.len()), instance);
-        self.images.push(texture);
+        self.images.push(texture.0);
+        self.owned.push(texture);
     }
 }
+
+/// Immutable image textures shared by every frame slot, keyed by the image allocation. The
+/// `Arc` is held so the key address cannot be reused by a different image while cached.
+#[derive(Default)]
+struct ImageCache {
+    entries: std::collections::HashMap<usize, (std::sync::Arc<crate::scene::ImageData>, Owned)>,
+    bytes: usize,
+}
+const IMAGE_CACHE_BYTES: usize = 128 << 20;
 
 // Each slot has its own mutable textures. Wait only when reusing a slot. The
 // command buffer retains immutable resources until the GPU finishes with them.
@@ -309,9 +338,55 @@ impl Default for Frame {
 }
 
 impl Frame {
+    /// Appends atlas glyph instances for one TrueType span whose line box starts at `origin`
+    /// (physical position derived with `scale`). `None` asks the caller to use the CPU path.
+    #[allow(clippy::too_many_arguments)]
+    fn glyphs(
+        &mut self,
+        list: &mut DrawList,
+        used: &mut [Option<u64>; MAX_PAGES],
+        mut i: Instance,
+        text: &str,
+        origin: Point,
+        run: &crate::scene::TextRun,
+        scale: f32,
+    ) -> Option<()> {
+        let shaped = font::shape_truetype_line(text, run.font_size, scale, run.weight)?;
+        for (ch, sg) in text.chars().zip(shaped) {
+            let g = &sg.raster;
+            if g.width == 0 || g.height == 0 {
+                continue;
+            }
+            let key = GlyphKey {
+                face: 0,
+                glyph: ch as u32,
+                physical_size: ((run.font_size * scale).max(1.) * 10.).round() as u32,
+                weight: run.weight,
+                subpixel_bin: 0,
+            };
+            let region = self.atlas.insert(key, g.width, g.height, &g.coverage)?;
+            // A single scene larger than the budget must replay on the CPU,
+            // never draw earlier instances with a recycled page.
+            let generation = used[region.page].get_or_insert(region.generation);
+            if *generation != region.generation {
+                return None;
+            }
+            i.bounds = [
+                (origin.x * scale + sg.x_px).round() + g.offset_x as f32,
+                (origin.y * scale + sg.baseline_y_px).round() + g.offset_y as f32,
+                g.width as f32,
+                g.height as f32,
+            ];
+            i.uv = region.uv;
+            list.push(Kind::Glyph(region.page), i);
+        }
+        Some(())
+    }
+
     fn prepare(
         &mut self,
         device: Id,
+        cache: &mut ImageCache,
         scene: &Scene,
         scale: f32,
         viewport: [f32; 2],
@@ -319,7 +394,16 @@ impl Frame {
         let mut list = DrawList::default();
         let mut used = [None; MAX_PAGES];
         let mut images = std::collections::HashMap::new();
-        for cmd in &scene.commands {
+        // Evict only between frames: encoded passes retain the textures they bind.
+        if cache.bytes > IMAGE_CACHE_BYTES {
+            cache.entries.clear();
+            cache.bytes = 0;
+        }
+        // Z-order independent draw order: non-overlapping primitives of one kind end up
+        // adjacent and merge into a single instanced draw.
+        let plan = scene.render_plan();
+        for &command_index in &plan.order {
+            let cmd = &scene.commands[command_index];
             if cmd.bounds.is_empty() {
                 continue;
             }
@@ -377,31 +461,27 @@ impl Frame {
                     if data.is_empty() {
                         continue;
                     }
-                    // The same immutable image may appear hundreds of times in a scene.
-                    let key = std::sync::Arc::as_ptr(data);
+                    // The same immutable image may appear hundreds of times in a scene and
+                    // across frames: upload once, then reuse the texture.
+                    let key = std::sync::Arc::as_ptr(data) as usize;
                     let index = if let Some(&index) = images.get(&key) {
                         index
                     } else {
                         let index = list.images.len();
-                        // Interpolate associated color, never the hidden RGB of transparent pixels.
                         if data.width() > 8192 || data.height() > 8192 {
                             return None;
                         }
-                        let mut pixels = std::borrow::Cow::Borrowed(data.rgba());
-                        if pixels.chunks_exact(4).any(|p| p[3] != 255) {
-                            for pixel in pixels.to_mut().chunks_exact_mut(4) {
-                                let a = u16::from(pixel[3]);
-                                for ch in &mut pixel[..3] {
-                                    *ch = ((u16::from(*ch) * a + 127) / 255) as u8;
-                                }
-                            }
+                        if let Some((_, texture)) = cache.entries.get(&key) {
+                            list.cache_hits += 1;
+                            list.images.push(texture.0);
+                        } else {
+                            let texture = image_texture(device, data)?;
+                            list.images.push(texture.0);
+                            cache.bytes += data.rgba().len();
+                            cache
+                                .entries
+                                .insert(key, (std::sync::Arc::clone(data), texture));
                         }
-                        list.images.push(rgba_texture(
-                            device,
-                            data.width(),
-                            data.height(),
-                            &pixels,
-                        )?);
                         images.insert(key, index);
                         index
                     };
@@ -424,41 +504,66 @@ impl Frame {
                     Kind::Image(index)
                 }
                 Primitive::TextRun(run) => {
-                    if font::needs_fallback(&run.text) {
-                        return None;
-                    }
-                    let shaped =
-                        font::shape_truetype_line(&run.text, run.font_size, scale, run.weight)?;
                     i.fill = color(run.color);
-                    for (ch, sg) in run.text.chars().zip(shaped) {
-                        let g = &sg.raster;
-                        if g.width == 0 || g.height == 0 {
-                            continue;
+                    let origin = Point::new(run.origin.x + p.x, run.origin.y + p.y);
+                    if font::needs_fallback(&run.text) {
+                        // Mixed CoreText/TrueType line: color bitmaps become cached image
+                        // quads, remaining spans go through the glyph atlas.
+                        let pieces = font::fallback_pieces(
+                            &run.text,
+                            origin,
+                            run.font_size,
+                            run.weight,
+                            run.color,
+                            scale,
+                        )?;
+                        for piece in pieces {
+                            match piece {
+                                font::FallbackPiece::Text { span, x } => self.glyphs(
+                                    &mut list,
+                                    &mut used,
+                                    i,
+                                    span,
+                                    Point::new(x, origin.y),
+                                    run,
+                                    scale,
+                                )?,
+                                font::FallbackPiece::Bitmap { rect, data } => {
+                                    let key = std::sync::Arc::as_ptr(&data) as usize;
+                                    let index = if let Some(&index) = images.get(&key) {
+                                        index
+                                    } else {
+                                        let index = list.images.len();
+                                        if let Some((_, texture)) = cache.entries.get(&key) {
+                                            list.cache_hits += 1;
+                                            list.images.push(texture.0);
+                                        } else {
+                                            let texture = image_texture(device, &data)?;
+                                            list.images.push(texture.0);
+                                            cache.bytes += data.rgba().len();
+                                            cache.entries.insert(
+                                                key,
+                                                (std::sync::Arc::clone(&data), texture),
+                                            );
+                                        }
+                                        images.insert(key, index);
+                                        index
+                                    };
+                                    let mut quad = Instance {
+                                        clip,
+                                        ..Default::default()
+                                    };
+                                    quad.bounds = bounds(rect, Point::ZERO, scale);
+                                    quad.params[3] = 1.;
+                                    quad.fill = [1., 1., 1., f32::from(run.color.a) / 255.];
+                                    quad.uv = [0., 0., 1., 1.];
+                                    list.push(Kind::Image(index), quad);
+                                }
+                            }
                         }
-                        let key = GlyphKey {
-                            face: 0,
-                            glyph: ch as u32,
-                            physical_size: ((run.font_size * scale).max(1.) * 10.).round() as u32,
-                            weight: run.weight,
-                            subpixel_bin: 0,
-                        };
-                        let region = self.atlas.insert(key, g.width, g.height, &g.coverage)?;
-                        // A single scene larger than the budget must replay on the CPU,
-                        // never draw earlier instances with a recycled page.
-                        let generation = used[region.page].get_or_insert(region.generation);
-                        if *generation != region.generation {
-                            return None;
-                        }
-                        i.bounds = [
-                            ((run.origin.x + p.x) * scale + sg.x_px).round() + g.offset_x as f32,
-                            ((run.origin.y + p.y) * scale + sg.baseline_y_px).round()
-                                + g.offset_y as f32,
-                            g.width as f32,
-                            g.height as f32,
-                        ];
-                        i.uv = region.uv;
-                        list.push(Kind::Glyph(region.page), i);
+                        continue;
                     }
+                    self.glyphs(&mut list, &mut used, i, &run.text, origin, run, scale)?;
                     continue;
                 }
             };
@@ -535,7 +640,7 @@ impl Pipelines {
                     Kind::Quad => (self.quad.0, ptr::null_mut()),
                     Kind::Shadow => (self.shadow.0, ptr::null_mut()),
                     Kind::Glyph(index) => (self.glyph.0, frame.masks[index].0),
-                    Kind::Image(index) => (self.image.0, list.images[index].0),
+                    Kind::Image(index) => (self.image.0, list.images[index]),
                 };
                 msg_void_id(encoder, sel("setRenderPipelineState:"), pipeline);
                 if !tex.is_null() {
@@ -573,6 +678,7 @@ pub(super) struct MetalRenderer {
     pipelines: Pipelines,
     layer: Owned,
     frames: [Frame; 3],
+    images: ImageCache,
 }
 
 impl MetalRenderer {
@@ -603,6 +709,7 @@ impl MetalRenderer {
                 pipelines,
                 layer,
                 frames: Default::default(),
+                images: ImageCache::default(),
             })
         }
     }
@@ -637,7 +744,7 @@ impl MetalRenderer {
             }
             let (list, clear) = if let Some(scene) = scene {
                 (
-                    frame.prepare(self.device.0, scene, scale, size)?,
+                    frame.prepare(self.device.0, &mut self.images, scene, scale, size)?,
                     scene.background,
                 )
             } else {
@@ -776,7 +883,10 @@ mod tests {
             let scene = scene.finish();
             let mut frame = Frame::default();
             let size = [64., 64.];
-            let list = frame.prepare(device, &scene, 1., size).ok_or("prepare")?;
+            let mut cache = ImageCache::default();
+            let list = frame
+                .prepare(device, &mut cache, &scene, 1., size)
+                .ok_or("prepare")?;
             let command = msg_id(queue.0, sel("commandBuffer"));
             pipelines
                 .encode(
@@ -831,6 +941,50 @@ mod tests {
                 assert_eq!(frame.atlas.stats().hits, 1);
                 assert!((32..64).any(|y| (0..32).any(|x| pixel(x, y)[0] < 128)));
             }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn fallback_text_stays_on_the_gpu_and_textures_are_cached() -> Result<(), &'static str> {
+        use crate::FontWeight;
+        use crate::scene::{SceneBuilder, TextRun};
+        unsafe {
+            let _pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))).ok_or("pool")?;
+            let Some(device) = Owned::new(MTLCreateSystemDefaultDevice()) else {
+                return Ok(());
+            };
+            if !font::has_system_truetype() {
+                return Ok(());
+            }
+            let mut b = SceneBuilder::with_background(Color::WHITE);
+            b.text(TextRun::new(
+                "Rocket \u{1F680} \u{4E16}\u{754C}",
+                Point::new(4., 4.),
+                20.,
+                FontWeight::Regular,
+                Color::rgb(0, 0, 0),
+            ));
+            let scene = b.finish();
+            assert!(font::needs_fallback("\u{1F680}"));
+            let mut frame = Frame::default();
+            let mut cache = ImageCache::default();
+            let first = frame
+                .prepare(device.0, &mut cache, &scene, 2., [400., 100.])
+                .ok_or("fallback text must not decline the frame")?;
+            assert!(
+                first
+                    .batches
+                    .iter()
+                    .any(|b| matches!(b.kind, Kind::Image(_)))
+            );
+            let second = frame
+                .prepare(device.0, &mut cache, &scene, 2., [400., 100.])
+                .ok_or("second prepare")?;
+            assert!(
+                second.cache_hits > 0,
+                "unchanged bitmaps must not be re-uploaded"
+            );
             Ok(())
         }
     }

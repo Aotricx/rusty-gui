@@ -9,8 +9,8 @@ use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRende
 use crate::input::{Composition, CursorIcon, editing_shortcut};
 use crate::{
     WindowError, WindowId,
-    renderer::CpuRenderer,
-    scene::Scene,
+    renderer::{CpuRenderer, CpuSurface, Renderer},
+    scene::{Damage, DamageTracker, Scene},
     window::{WindowAction, WindowCommandExecutor, WindowSettings, WindowState},
 };
 use std::cell::RefCell;
@@ -122,6 +122,17 @@ pub enum WindowContent {
     Scene(Scene),
 }
 
+/// Frame-to-frame presentation bookkeeping used to skip identical frames and re-render only
+/// damaged regions on the CoreGraphics fallback.
+#[derive(Default)]
+struct PresentState {
+    tracker: DamageTracker,
+    /// The window currently shows the last scene (so an identical scene needs no present).
+    shown: bool,
+    /// The CPU pixmap holds the last scene (false after a Metal frame or a resize).
+    pixmap_current: bool,
+}
+
 pub(super) struct LiveState {
     pub(super) input: HostInput,
     timer: Option<(Id, Instant)>,
@@ -132,6 +143,7 @@ pub(super) struct LiveState {
     pub(super) widget: Option<Box<dyn Widget>>,
     pixmap: Pixmap,
     metal: Option<MetalRenderer>,
+    present: PresentState,
     pub(super) ax: macos_accessibility::AxState,
 }
 
@@ -524,6 +536,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     if state.window.viewport.size() != size || state.window.scale_factor != scale {
         state.window.resize(size, scale);
         state.pixmap = Pixmap::new(logical_w, logical_h, scale);
+        state.present = PresentState::default();
         drop(state);
         dispatch_live_event(this, &Event::Resize(size));
         let Ok(updated) = live.try_borrow_mut() else {
@@ -537,6 +550,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         widget,
         pixmap,
         metal,
+        present,
         ax,
         ..
     } = &mut *state;
@@ -574,13 +588,36 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     window.redraw = crate::RedrawRequest::None;
     // An explicit window scene takes precedence over the widget's recorded scene.
     let scene = window.scene.as_ref().or(recorded.as_ref());
+    let mut damage = scene.map_or(Damage::Full, |scene| present.tracker.compute(scene));
+    // Identical scene already on screen (layer contents persist): present nothing.
+    if scene.is_some() && matches!(damage, Damage::None) && present.shown {
+        return;
+    }
+    present.shown = false;
     if let Some(renderer) = metal {
         if renderer.present(scene, pixmap, bounds) {
+            present.shown = true;
+            present.pixmap_current = false;
             return;
         }
     }
     if let Some(scene) = scene {
-        CpuRenderer::replay_to_canvas(scene, &mut pixmap.canvas());
+        // The pixmap is stale after a Metal frame: repaint it completely once.
+        if !present.pixmap_current {
+            damage = Damage::Full;
+        }
+        let mut surface = CpuSurface {
+            pixmap: std::mem::replace(pixmap, Pixmap::new(1, 1, 1.)),
+        };
+        let rendered = CpuRenderer::new().render(&mut surface, scene, &damage);
+        *pixmap = surface.pixmap;
+        if rendered.is_err() {
+            // Unrenderable surface: retry in full next time.
+            present.tracker.invalidate_all();
+            present.pixmap_current = false;
+            return;
+        }
+        present.pixmap_current = true;
     }
     unsafe {
         let ns_ctx = msg_id(cls("NSGraphicsContext"), sel("currentContext"));
@@ -624,6 +661,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         if !image.is_null() {
             CGContextDrawImage(cg_ctx, bounds, image);
             CGImageRelease(image);
+            present.shown = true;
         }
         CGDataProviderRelease(provider);
         CGColorSpaceRelease(color_space);
@@ -1024,6 +1062,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
                 widget,
                 pixmap,
                 metal,
+                present: Default::default(),
                 ax: Default::default(),
             },
         );
@@ -1229,6 +1268,7 @@ mod tests {
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
                     metal: None,
+                    present: Default::default(),
                     ax: Default::default(),
                 },
             );
