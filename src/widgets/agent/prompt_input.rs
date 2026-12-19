@@ -87,7 +87,7 @@ impl PromptInput {
             id: WidgetId::next(),
             editor: TextEditor::new()
                 .with_placeholder("Message")
-                .with_label("Message"),
+                .with_label("Prompt"),
             attachments: Vec::new(),
             slots: Vec::new(),
             slot_rects: Vec::new(),
@@ -114,6 +114,14 @@ impl PromptInput {
     pub fn with_placeholder(mut self, text: impl Into<String>) -> Self {
         let e = std::mem::take(&mut self.editor);
         self.editor = e.with_placeholder(text);
+        self
+    }
+    /// Sets the editor's accessible name (default "Prompt"). It must say what the field is
+    /// for; a placeholder alone is not a name.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        let e = std::mem::take(&mut self.editor);
+        self.editor = e.with_label(label);
         self
     }
     /// Replaces the system clipboard used by the editor.
