@@ -790,6 +790,34 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Replays a captured fragment moved by `delta`; see
+    /// [`SceneBuilder::insert_fragment_translated`]. `false` on a pixmap canvas or when the
+    /// fragment cannot be moved exactly.
+    pub fn insert_fragment_translated(&mut self, fragment: &SceneFragment, delta: Point) -> bool {
+        match &mut self.target {
+            Target::Pixmap(_) => false,
+            Target::Record(r) => r.scene.insert_fragment_translated(fragment, delta),
+        }
+    }
+
+    /// Whether `fragment` could be replayed now (recording canvas, same capture context).
+    #[must_use]
+    pub fn fragment_fits(&self, fragment: &SceneFragment) -> bool {
+        match &self.target {
+            Target::Pixmap(_) => false,
+            Target::Record(r) => r.scene.fragment_fits(fragment),
+        }
+    }
+
+    /// Commands recorded so far (`None` on a pixmap canvas).
+    #[must_use]
+    pub fn recorded_commands(&self) -> Option<usize> {
+        match &self.target {
+            Target::Pixmap(_) => None,
+            Target::Record(r) => Some(r.scene.command_count()),
+        }
+    }
+
     /// Creates a new canvas bound to `pixmap`.
     pub fn new(pixmap: &'a mut Pixmap) -> Self {
         Self {

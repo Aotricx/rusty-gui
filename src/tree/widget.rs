@@ -100,6 +100,14 @@ pub trait WidgetOperation {
     fn is_read_only(&self) -> bool {
         false
     }
+
+    /// Whether the traversal's callbacks (return values of `enter_container` included) depend
+    /// only on the visited tree, never on the operation's own state, so a memoized subtree may
+    /// replay a recorded traversal instead of walking itself. Only meaningful for read-only
+    /// operations that never use [`Self::custom`]; the default is `false`.
+    fn replayable(&self) -> bool {
+        false
+    }
 }
 
 impl dyn WidgetOperation + '_ {
