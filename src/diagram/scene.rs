@@ -1,45 +1,60 @@
-//! The Excalidraw scene document: elements, app state and files, read and written losslessly.
-use crate::ipc::{JsonValue, parse_json, to_json_string};
+//! The Excalidraw scene document: `{type, version, source, elements, appState, files}`.
+//!
+//! Every field the editor does not interpret is kept verbatim in an `extras` list on the
+//! element, the app state, the file entry or the scene, so a scene that passes through the
+//! editor never loses data written by another Excalidraw build.
 
-/// What an element is. Unknown types (frames, embeds) are kept and not drawn.
+use crate::ipc::{JsonValue, parse_json, to_json_string};
+use std::fmt;
+use std::sync::Arc;
+
+use crate::scene::ImageData;
+
+/// Errors raised while reading a scene document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SceneError {
+    /// The text is not valid JSON.
+    Json,
+    /// The JSON is not an Excalidraw scene or clipboard document.
+    NotAScene,
+}
+impl fmt::Display for SceneError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Json => f.write_str("the text is not valid JSON"),
+            Self::NotAScene => f.write_str("the JSON is not an Excalidraw scene"),
+        }
+    }
+}
+impl std::error::Error for SceneError {}
+
+/// Shape of an element. Unknown types survive a round trip as [`ElementKind::Other`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Kind {
-    /// Rectangle.
+pub enum ElementKind {
+    /// Rectangle (optionally rounded).
     Rectangle,
-    /// Diamond.
+    /// Diamond (rhombus).
     Diamond,
     /// Ellipse.
     Ellipse,
-    /// Arrow.
+    /// Arrow with optional arrowheads and bindings.
     Arrow,
-    /// Line.
+    /// Open polyline.
     Line,
     /// Freehand stroke.
     Freedraw,
-    /// Text.
+    /// Text block.
     Text,
-    /// Picture.
+    /// Bitmap referencing an entry of `files`.
     Image,
-    /// Any other Excalidraw element type, by name.
+    /// Named frame.
+    Frame,
+    /// Any other type string (kept, drawn as a dashed box).
     Other(String),
 }
-
-impl Kind {
-    fn parse(name: &str) -> Self {
-        match name {
-            "rectangle" => Self::Rectangle,
-            "diamond" => Self::Diamond,
-            "ellipse" => Self::Ellipse,
-            "arrow" => Self::Arrow,
-            "line" => Self::Line,
-            "freedraw" => Self::Freedraw,
-            "text" => Self::Text,
-            "image" => Self::Image,
-            other => Self::Other(other.to_owned()),
-        }
-    }
-    /// The type name in the file format.
-    pub fn name(&self) -> &str {
+impl ElementKind {
+    /// The Excalidraw `type` string.
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Rectangle => "rectangle",
             Self::Diamond => "diamond",
@@ -49,502 +64,755 @@ impl Kind {
             Self::Freedraw => "freedraw",
             Self::Text => "text",
             Self::Image => "image",
-            Self::Other(n) => n,
+            Self::Frame => "frame",
+            Self::Other(s) => s,
         }
     }
-    /// Whether the element is a polyline: line, arrow or freehand stroke.
+    /// Parses an Excalidraw `type` string.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "rectangle" => Self::Rectangle,
+            "diamond" => Self::Diamond,
+            "ellipse" => Self::Ellipse,
+            "arrow" => Self::Arrow,
+            "line" => Self::Line,
+            "freedraw" => Self::Freedraw,
+            "text" => Self::Text,
+            "image" => Self::Image,
+            "frame" => Self::Frame,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+    /// Whether the element is defined by a `points` list.
     pub fn is_linear(&self) -> bool {
         matches!(self, Self::Arrow | Self::Line | Self::Freedraw)
     }
-    /// Whether the element is a closed shape that can hold text.
-    pub fn is_container(&self) -> bool {
-        matches!(self, Self::Rectangle | Self::Diamond | Self::Ellipse)
+    /// Whether an arrow can attach to the element.
+    pub fn is_bindable(&self) -> bool {
+        matches!(
+            self,
+            Self::Rectangle | Self::Diamond | Self::Ellipse | Self::Text | Self::Image | Self::Frame
+        )
     }
 }
 
-/// Interior fill pattern.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FillStyle {
-    /// Parallel hatching.
-    Hachure,
-    /// Hatching in two directions.
-    CrossHatch,
-    /// Opaque.
-    Solid,
-    /// Zig-zag hatching.
-    Zigzag,
+/// Corner rounding of a shape or curvature of a line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Roundness {
+    /// Excalidraw roundness type (1 legacy, 2 proportional, 3 adaptive).
+    pub kind: i64,
+    /// Optional explicit radius.
+    pub value: Option<f64>,
 }
 
-/// Line pattern.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StrokeStyle {
-    /// Continuous.
-    Solid,
-    /// Dashes.
-    Dashed,
-    /// Dots.
-    Dotted,
-}
-
-/// A connection from a linear element's end to a shape.
+/// Link between an arrow end and a shape.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
-    /// The shape's id.
+    /// Id of the bound element.
     pub element_id: String,
-    /// Position along the shape's edge, -1 to 1.
+    /// Excalidraw focus value (kept for compatibility).
     pub focus: f64,
-    /// Distance kept from the shape.
+    /// Distance kept between the arrow tip and the shape outline.
     pub gap: f64,
-    /// Exact attachment point as fractions of the shape, when stored.
-    pub fixed_point: Option<(f64, f64)>,
+    /// Unknown members.
+    pub extras: Vec<(String, JsonValue)>,
 }
 
-/// One element of a scene.
+/// One drawable object of the scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Element {
     /// Unique id.
     pub id: String,
-    /// What it is.
-    pub kind: Kind,
-    /// Left edge in scene units.
+    /// Shape type.
+    pub kind: ElementKind,
+    /// Left of the unrotated box (scene units).
     pub x: f64,
-    /// Top edge.
+    /// Top of the unrotated box.
     pub y: f64,
-    /// Width.
+    /// Width of the unrotated box.
     pub width: f64,
-    /// Height.
+    /// Height of the unrotated box.
     pub height: f64,
-    /// Rotation about the centre, radians.
+    /// Clockwise rotation about the box center, in radians.
     pub angle: f64,
-    /// Stroke colour (`#rrggbb` or `transparent`).
+    /// Stroke color (`#rrggbb`, `#rrggbbaa` or `transparent`).
     pub stroke_color: String,
-    /// Fill colour.
+    /// Fill color.
     pub background_color: String,
-    /// Fill pattern.
-    pub fill_style: FillStyle,
+    /// `hachure`, `cross-hatch`, `solid` or `zigzag`.
+    pub fill_style: String,
     /// Stroke width.
     pub stroke_width: f64,
-    /// Stroke pattern.
-    pub stroke_style: StrokeStyle,
-    /// 0 architect, 1 artist, 2 cartoonist.
+    /// `solid`, `dashed` or `dotted`.
+    pub stroke_style: String,
+    /// Sketchiness, 0 (architect) to 2 (cartoonist).
     pub roughness: f64,
-    /// Opacity, 0 to 100.
+    /// Opacity from 0 to 100.
     pub opacity: f64,
-    /// Corner rounding: `Some(type)` (1 legacy, 2 proportional, 3 adaptive) or none.
-    pub roundness: Option<(u8, Option<f64>)>,
-    /// Seed of the hand-drawn jitter.
-    pub seed: i64,
-    /// Edit counter.
-    pub version: u64,
-    /// Random edit stamp.
-    pub version_nonce: i64,
-    /// Deleted (kept for merging).
-    pub is_deleted: bool,
-    /// Groups, innermost first.
+    /// Group ids, innermost first.
     pub group_ids: Vec<String>,
-    /// Containing frame.
+    /// Owning frame.
     pub frame_id: Option<String>,
-    /// Elements attached to this one: `(id, type)`.
+    /// Corner rounding.
+    pub roundness: Option<Roundness>,
+    /// Seed of the deterministic sketch generator.
+    pub seed: u32,
+    /// Edit counter.
+    pub version: u32,
+    /// Random value bumped on every edit.
+    pub version_nonce: u32,
+    /// Fractional z-index string.
+    pub index: Option<String>,
+    /// Deleted elements stay in the document.
+    pub is_deleted: bool,
+    /// Elements attached to this one, as `(id, type)`.
     pub bound_elements: Vec<(String, String)>,
-    /// Last change, milliseconds since the epoch.
-    pub updated: f64,
     /// Hyperlink.
     pub link: Option<String>,
-    /// Locked against editing.
+    /// Locked elements cannot be selected on the canvas.
     pub locked: bool,
-    /// Fractional z-index.
-    pub index: Option<String>,
-    /// Points relative to `(x, y)` of a linear element.
+    /// Points relative to `(x, y)` for lines, arrows and freedraw.
     pub points: Vec<(f64, f64)>,
-    /// Start connection.
+    /// Freedraw pressures.
+    pub pressures: Vec<f64>,
+    /// Freedraw: derive pressure from speed.
+    pub simulate_pressure: bool,
+    /// Arrow start binding.
     pub start_binding: Option<Binding>,
-    /// End connection.
+    /// Arrow end binding.
     pub end_binding: Option<Binding>,
-    /// Arrowhead at the start.
+    /// Arrowhead at the start (`arrow`, `triangle`, `bar`, `dot`, `circle`, ...).
     pub start_arrowhead: Option<String>,
     /// Arrowhead at the end.
     pub end_arrowhead: Option<String>,
-    /// Elbow routing.
-    pub elbowed: bool,
-    /// Pen pressures of a freehand stroke.
-    pub pressures: Vec<f64>,
-    /// Whether pressure is simulated from speed.
-    pub simulate_pressure: bool,
-    /// Text content.
+    /// Text content (wrapped).
     pub text: String,
     /// Font size.
     pub font_size: f64,
-    /// Font family number.
-    pub font_family: u32,
+    /// Excalidraw font family number.
+    pub font_family: i64,
     /// `left`, `center` or `right`.
     pub text_align: String,
-    /// `top`, `middle` or `bottom`.
+    /// `top` or `middle`.
     pub vertical_align: String,
-    /// Shape the text is bound inside.
+    /// Container shape for bound text.
     pub container_id: Option<String>,
+    /// Text before wrapping.
+    pub original_text: String,
     /// Line height multiplier.
     pub line_height: f64,
-    /// Image file id.
+    /// Key into `files`.
     pub file_id: Option<String>,
-    /// Image mirroring.
+    /// `pending`, `saved` or `error`.
+    pub status: Option<String>,
+    /// Image flip factors.
     pub scale: (f64, f64),
-    /// Properties this model does not interpret, kept in order.
-    pub extra: Vec<(String, JsonValue)>,
+    /// Unknown members, written back unchanged.
+    pub extras: Vec<(String, JsonValue)>,
 }
 
 impl Element {
     /// A new element with Excalidraw's defaults.
-    pub fn new(id: String, kind: Kind, x: f64, y: f64, seed: i64) -> Self {
+    pub fn new(id: impl Into<String>, kind: ElementKind, seed: u32) -> Self {
+        let text = kind == ElementKind::Text;
         Self {
-            id,
+            id: id.into(),
             kind,
-            x,
-            y,
+            x: 0.,
+            y: 0.,
             width: 0.,
             height: 0.,
             angle: 0.,
             stroke_color: "#1e1e1e".into(),
             background_color: "transparent".into(),
-            fill_style: FillStyle::Solid,
+            fill_style: "solid".into(),
             stroke_width: 2.,
-            stroke_style: StrokeStyle::Solid,
+            stroke_style: "solid".into(),
             roughness: 1.,
             opacity: 100.,
-            roundness: None,
-            seed,
-            version: 1,
-            version_nonce: seed.wrapping_mul(31) & 0x7fff_ffff,
-            is_deleted: false,
             group_ids: Vec::new(),
             frame_id: None,
+            roundness: None,
+            seed: seed.max(1),
+            version: 1,
+            version_nonce: seed.wrapping_mul(2654435761),
+            index: None,
+            is_deleted: false,
             bound_elements: Vec::new(),
-            updated: 1.,
             link: None,
             locked: false,
-            index: None,
             points: Vec::new(),
+            pressures: Vec::new(),
+            simulate_pressure: true,
             start_binding: None,
             end_binding: None,
             start_arrowhead: None,
             end_arrowhead: None,
-            elbowed: false,
-            pressures: Vec::new(),
-            simulate_pressure: false,
             text: String::new(),
             font_size: 20.,
             font_family: 5,
             text_align: "left".into(),
-            vertical_align: "top".into(),
+            vertical_align: if text { "top" } else { "middle" }.into(),
             container_id: None,
+            original_text: String::new(),
             line_height: 1.25,
             file_id: None,
+            status: None,
             scale: (1., 1.),
-            extra: Vec::new(),
+            extras: Vec::new(),
         }
     }
-    /// Marks the element as changed.
+
+    /// Center of the unrotated box.
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2., self.y + self.height / 2.)
+    }
+
+    /// Records an edit: bumps `version` and `version_nonce`.
     pub fn touch(&mut self) {
-        self.version += 1;
-        self.version_nonce = (self.version_nonce.wrapping_mul(48271) + 7) & 0x7fff_ffff;
+        self.version = self.version.wrapping_add(1);
+        self.version_nonce = self
+            .version_nonce
+            .wrapping_mul(1664525)
+            .wrapping_add(1013904223);
     }
-    /// Sets a property this model keeps verbatim.
-    pub fn set_extra(&mut self, key: &str, value: JsonValue) {
-        match self.extra.iter_mut().find(|(k, _)| k == key) {
-            Some(slot) => slot.1 = value,
-            None => self.extra.push((key.to_owned(), value)),
+
+    /// Tight box around the points of a linear element, relative to `(x, y)`.
+    pub fn points_bounds(&self) -> (f64, f64, f64, f64) {
+        let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for &(px, py) in &self.points {
+            b = (b.0.min(px), b.1.min(py), b.2.max(px), b.3.max(py));
         }
+        if self.points.is_empty() { (0., 0., 0., 0.) } else { b }
     }
-    /// Reads a property this model keeps verbatim.
-    pub fn extra(&self, key: &str) -> Option<&JsonValue> {
-        self.extra.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+
+    /// Resets `width`/`height` to the extent of the points (linear elements).
+    pub fn fit_to_points(&mut self) {
+        let (x0, y0, x1, y1) = self.points_bounds();
+        self.width = x1 - x0;
+        self.height = y1 - y0;
     }
 }
 
-/// A whole document.
+/// The persisted part of Excalidraw's `appState`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppState {
+    /// Canvas background (`#ffffff` shows as the theme surface).
+    pub view_background_color: String,
+    /// Grid spacing when the grid is on.
+    pub grid_size: Option<f64>,
+    /// Stored horizontal scroll.
+    pub scroll_x: Option<f64>,
+    /// Stored vertical scroll.
+    pub scroll_y: Option<f64>,
+    /// Stored zoom factor (`zoom.value`).
+    pub zoom: Option<f64>,
+    /// Unknown members.
+    pub extras: Vec<(String, JsonValue)>,
+}
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            view_background_color: "#ffffff".into(),
+            grid_size: None,
+            scroll_x: None,
+            scroll_y: None,
+            zoom: None,
+            extras: Vec::new(),
+        }
+    }
+}
+
+/// One entry of `files`: an embedded bitmap as a data URL.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileEntry {
+    /// Key used by `Element::file_id`.
+    pub id: String,
+    /// MIME type, e.g. `image/png`.
+    pub mime_type: String,
+    /// `data:<mime>;base64,<payload>`.
+    pub data_url: String,
+    /// Creation time in milliseconds.
+    pub created: Option<f64>,
+    /// Unknown members.
+    pub extras: Vec<(String, JsonValue)>,
+}
+impl FileEntry {
+    /// Decodes the embedded bitmap with the library's own decoders.
+    pub fn decode(&self) -> Option<Arc<ImageData>> {
+        let (_, payload) = self.data_url.split_once(',')?;
+        let bytes = base64_decode(payload)?;
+        crate::image::decode(&bytes).ok().map(Arc::new)
+    }
+    /// Wraps encoded image bytes (PNG, JPEG, BMP or PPM) into an entry.
+    pub fn from_bytes(id: impl Into<String>, mime: &str, bytes: &[u8]) -> Self {
+        Self {
+            id: id.into(),
+            mime_type: mime.into(),
+            data_url: format!("data:{mime};base64,{}", base64_encode(bytes)),
+            created: None,
+            extras: Vec::new(),
+        }
+    }
+}
+
+/// A complete scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
-    /// Elements in z-order, back to front. Deleted ones stay.
+    /// Elements in z-order, bottom first.
     pub elements: Vec<Element>,
-    /// The app state object, kept whole.
-    pub app_state: Vec<(String, JsonValue)>,
-    /// Image files by id, kept as stored.
-    pub files: Vec<(String, JsonValue)>,
-    /// `source` of the document.
-    pub source: String,
+    /// Persisted app state.
+    pub app_state: AppState,
+    /// Embedded images.
+    pub files: Vec<FileEntry>,
+    /// The `type` member (`excalidraw`, or `excalidraw/clipboard` for copied scenes).
+    pub doc_type: String,
+    /// Unknown top-level members (`source`, `version`, ...).
+    pub extras: Vec<(String, JsonValue)>,
 }
-
 impl Default for Scene {
     fn default() -> Self {
-        Self { elements: Vec::new(), app_state: Vec::new(), files: Vec::new(), source: "https://excalidraw.com".into() }
+        Self {
+            elements: Vec::new(),
+            app_state: AppState::default(),
+            files: Vec::new(),
+            doc_type: "excalidraw".into(),
+            extras: Vec::new(),
+        }
     }
 }
 
-/// Why a scene could not be read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SceneError(pub String);
-
-impl std::fmt::Display for SceneError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid scene: {}", self.0)
+struct Fields(Vec<(String, JsonValue)>);
+impl Fields {
+    fn take(&mut self, key: &str) -> Option<JsonValue> {
+        let at = self.0.iter().position(|(k, _)| k == key)?;
+        Some(self.0.remove(at).1)
+    }
+    fn num(&mut self, key: &str, default: f64) -> f64 {
+        self.take(key)
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
+            .unwrap_or(default)
+    }
+    fn string(&mut self, key: &str, default: &str) -> String {
+        match self.take(key) {
+            Some(JsonValue::String(s)) => s,
+            _ => default.to_owned(),
+        }
+    }
+    fn opt_string(&mut self, key: &str) -> Option<String> {
+        match self.take(key) {
+            Some(JsonValue::String(s)) => Some(s),
+            _ => None,
+        }
+    }
+    fn boolean(&mut self, key: &str, default: bool) -> bool {
+        self.take(key).and_then(|v| v.as_bool()).unwrap_or(default)
     }
 }
-impl std::error::Error for SceneError {}
-
-fn num(v: &JsonValue, key: &str) -> Option<f64> {
-    v.get(key).and_then(JsonValue::as_f64)
+fn fields(v: &JsonValue) -> Option<Fields> {
+    match v {
+        JsonValue::Object(o) => Some(Fields(o.clone())),
+        _ => None,
+    }
 }
-fn text(v: &JsonValue, key: &str) -> Option<String> {
-    v.get(key).and_then(JsonValue::as_str).map(str::to_owned)
+fn num_list(v: Option<JsonValue>) -> Vec<f64> {
+    match v {
+        Some(JsonValue::Array(a)) => a.iter().filter_map(JsonValue::as_f64).collect(),
+        _ => Vec::new(),
+    }
 }
-fn flag(v: &JsonValue, key: &str) -> Option<bool> {
-    v.get(key).and_then(JsonValue::as_bool)
+fn string_list(v: Option<JsonValue>) -> Vec<String> {
+    match v {
+        Some(JsonValue::Array(a)) => a
+            .iter()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
-fn pair(v: &JsonValue) -> Option<(f64, f64)> {
-    let a = v.as_array()?;
-    Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))
-}
-fn binding(v: Option<&JsonValue>) -> Option<Binding> {
-    let v = v?;
+fn binding(v: Option<JsonValue>) -> Option<Binding> {
+    let mut f = fields(&v?)?;
     Some(Binding {
-        element_id: text(v, "elementId")?,
-        focus: num(v, "focus").unwrap_or(0.),
-        gap: num(v, "gap").unwrap_or(0.),
-        fixed_point: v.get("fixedPoint").and_then(pair),
+        element_id: f.opt_string("elementId")?,
+        focus: f.num("focus", 0.),
+        gap: f.num("gap", 0.),
+        extras: f.0,
     })
 }
-
-const KNOWN: &[&str] = &[
-    "id", "type", "x", "y", "width", "height", "angle", "strokeColor", "backgroundColor", "fillStyle", "strokeWidth", "strokeStyle", "roughness", "opacity", "roundness", "seed", "version", "versionNonce", "isDeleted", "groupIds", "frameId", "boundElements", "updated", "link", "locked", "index", "points", "startBinding", "endBinding", "startArrowhead", "endArrowhead", "elbowed", "pressures", "simulatePressure", "text", "fontSize", "fontFamily", "textAlign", "verticalAlign", "containerId", "lineHeight", "fileId", "scale",
-];
-
-fn element(v: &JsonValue) -> Option<Element> {
-    let kind = Kind::parse(v.get("type")?.as_str()?);
-    let seed = num(v, "seed").unwrap_or(1.) as i64;
-    let mut e = Element::new(text(v, "id")?, kind, num(v, "x").unwrap_or(0.), num(v, "y").unwrap_or(0.), seed);
-    e.width = num(v, "width").unwrap_or(0.);
-    e.height = num(v, "height").unwrap_or(0.);
-    e.angle = num(v, "angle").unwrap_or(0.);
-    e.stroke_color = text(v, "strokeColor").unwrap_or(e.stroke_color);
-    e.background_color = text(v, "backgroundColor").unwrap_or(e.background_color);
-    e.fill_style = match text(v, "fillStyle").as_deref() {
-        Some("hachure") => FillStyle::Hachure,
-        Some("cross-hatch") => FillStyle::CrossHatch,
-        Some("zigzag") => FillStyle::Zigzag,
-        _ => FillStyle::Solid,
-    };
-    e.stroke_width = num(v, "strokeWidth").unwrap_or(2.);
-    e.stroke_style = match text(v, "strokeStyle").as_deref() {
-        Some("dashed") => StrokeStyle::Dashed,
-        Some("dotted") => StrokeStyle::Dotted,
-        _ => StrokeStyle::Solid,
-    };
-    e.roughness = num(v, "roughness").unwrap_or(1.);
-    e.opacity = num(v, "opacity").unwrap_or(100.);
-    e.roundness = v.get("roundness").and_then(|r| Some((num(r, "type")? as u8, num(r, "value"))));
-    e.version = num(v, "version").unwrap_or(1.) as u64;
-    e.version_nonce = num(v, "versionNonce").unwrap_or(0.) as i64;
-    e.is_deleted = flag(v, "isDeleted").unwrap_or(false);
-    e.group_ids = v.get("groupIds").and_then(JsonValue::as_array).map(|a| a.iter().filter_map(|g| g.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-    e.frame_id = text(v, "frameId");
-    e.bound_elements = v.get("boundElements").and_then(JsonValue::as_array).map(|a| a.iter().filter_map(|b| Some((text(b, "id")?, text(b, "type")?))).collect()).unwrap_or_default();
-    e.updated = num(v, "updated").unwrap_or(1.);
-    e.link = text(v, "link");
-    e.locked = flag(v, "locked").unwrap_or(false);
-    e.index = text(v, "index");
-    e.points = v.get("points").and_then(JsonValue::as_array).map(|a| a.iter().filter_map(pair).collect()).unwrap_or_default();
-    e.start_binding = binding(v.get("startBinding"));
-    e.end_binding = binding(v.get("endBinding"));
-    e.start_arrowhead = text(v, "startArrowhead");
-    e.end_arrowhead = text(v, "endArrowhead");
-    e.elbowed = flag(v, "elbowed").unwrap_or(false);
-    e.pressures = v.get("pressures").and_then(JsonValue::as_array).map(|a| a.iter().filter_map(JsonValue::as_f64).collect()).unwrap_or_default();
-    e.simulate_pressure = flag(v, "simulatePressure").unwrap_or(false);
-    e.text = text(v, "text").unwrap_or_default();
-    e.font_size = num(v, "fontSize").unwrap_or(20.);
-    e.font_family = num(v, "fontFamily").unwrap_or(5.) as u32;
-    e.text_align = text(v, "textAlign").unwrap_or(e.text_align);
-    e.vertical_align = text(v, "verticalAlign").unwrap_or(e.vertical_align);
-    e.container_id = text(v, "containerId");
-    e.line_height = num(v, "lineHeight").unwrap_or(1.25);
-    e.file_id = text(v, "fileId");
-    e.scale = v.get("scale").and_then(pair).unwrap_or((1., 1.));
-    if let JsonValue::Object(members) = v {
-        e.extra = members.iter().filter(|(k, _)| !KNOWN.contains(&k.as_str())).cloned().collect();
+fn num(n: f64) -> JsonValue {
+    JsonValue::Number(n)
+}
+fn text(s: &str) -> JsonValue {
+    JsonValue::String(s.to_owned())
+}
+fn opt_text(s: &Option<String>) -> JsonValue {
+    s.as_deref().map_or(JsonValue::Null, text)
+}
+fn binding_json(b: &Option<Binding>) -> JsonValue {
+    match b {
+        None => JsonValue::Null,
+        Some(b) => {
+            let mut o = vec![
+                ("elementId".to_owned(), text(&b.element_id)),
+                ("focus".to_owned(), num(b.focus)),
+                ("gap".to_owned(), num(b.gap)),
+            ];
+            o.extend(b.extras.iter().cloned());
+            JsonValue::Object(o)
+        }
     }
-    Some(e)
-}
-
-fn n(v: f64) -> JsonValue {
-    JsonValue::Number(v)
-}
-fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
-}
-fn opt(v: &Option<String>) -> JsonValue {
-    v.as_deref().map_or(JsonValue::Null, s)
-}
-fn pt(p: (f64, f64)) -> JsonValue {
-    JsonValue::Array(vec![n(p.0), n(p.1)])
-}
-fn bind(b: &Option<Binding>) -> JsonValue {
-    let Some(b) = b else { return JsonValue::Null };
-    let mut m = vec![("elementId".to_owned(), s(&b.element_id)), ("focus".to_owned(), n(b.focus)), ("gap".to_owned(), n(b.gap))];
-    if let Some(p) = b.fixed_point {
-        m.push(("fixedPoint".to_owned(), pt(p)));
-    }
-    JsonValue::Object(m)
 }
 
 impl Element {
-    /// The element as stored in a scene file.
+    /// Reads one element object. Returns `None` for non-objects or objects without an id.
+    pub fn from_json(v: &JsonValue) -> Option<Self> {
+        let mut f = fields(v)?;
+        let id = f.opt_string("id")?;
+        let kind = ElementKind::parse(&f.string("type", "rectangle"));
+        let mut e = Element::new(id, kind, 1);
+        f.take("id");
+        f.take("type");
+        e.x = f.num("x", 0.);
+        e.y = f.num("y", 0.);
+        e.width = f.num("width", 0.);
+        e.height = f.num("height", 0.);
+        e.angle = f.num("angle", 0.);
+        e.stroke_color = f.string("strokeColor", "#1e1e1e");
+        e.background_color = f.string("backgroundColor", "transparent");
+        e.fill_style = f.string("fillStyle", "solid");
+        e.stroke_width = f.num("strokeWidth", 2.);
+        e.stroke_style = f.string("strokeStyle", "solid");
+        e.roughness = f.num("roughness", 1.);
+        e.opacity = f.num("opacity", 100.);
+        e.group_ids = string_list(f.take("groupIds"));
+        e.frame_id = f.opt_string("frameId");
+        e.roundness = f.take("roundness").and_then(|r| {
+            let mut r = fields(&r)?;
+            let kind = r.take("type")?.as_i64()?;
+            Some(Roundness {
+                kind,
+                value: r.take("value").and_then(|v| v.as_f64()),
+            })
+        });
+        e.seed = f.num("seed", 1.) as u32;
+        e.version = f.num("version", 1.) as u32;
+        e.version_nonce = f.num("versionNonce", 0.) as u32;
+        e.index = f.opt_string("index");
+        e.is_deleted = f.boolean("isDeleted", false);
+        e.bound_elements = match f.take("boundElements") {
+            Some(JsonValue::Array(a)) => a
+                .iter()
+                .filter_map(|b| Some((b.get("id")?.as_str()?.to_owned(), b.get("type")?.as_str()?.to_owned())))
+                .collect(),
+            _ => Vec::new(),
+        };
+        e.link = f.opt_string("link");
+        e.locked = f.boolean("locked", false);
+        if let Some(JsonValue::Array(a)) = f.take("points") {
+            e.points = a
+                .iter()
+                .filter_map(|p| Some((p.index(0)?.as_f64()?, p.index(1)?.as_f64()?)))
+                .collect();
+        }
+        e.pressures = num_list(f.take("pressures"));
+        e.simulate_pressure = f.boolean("simulatePressure", true);
+        e.start_binding = binding(f.take("startBinding"));
+        e.end_binding = binding(f.take("endBinding"));
+        e.start_arrowhead = f.opt_string("startArrowhead");
+        e.end_arrowhead = f.opt_string("endArrowhead");
+        e.text = f.string("text", "");
+        e.font_size = f.num("fontSize", 20.);
+        e.font_family = f.num("fontFamily", 5.) as i64;
+        e.text_align = f.string("textAlign", "left");
+        e.vertical_align = f.string("verticalAlign", "top");
+        e.container_id = f.opt_string("containerId");
+        e.original_text = f.string("originalText", &e.text);
+        e.line_height = f.num("lineHeight", 1.25);
+        e.file_id = f.opt_string("fileId");
+        e.status = f.opt_string("status");
+        if let Some(s) = f.take("scale") {
+            e.scale = (
+                s.index(0).and_then(|v| v.as_f64()).unwrap_or(1.),
+                s.index(1).and_then(|v| v.as_f64()).unwrap_or(1.),
+            );
+        }
+        e.extras = f.0;
+        Some(e)
+    }
+
+    /// Writes the element in Excalidraw's member order.
     pub fn to_json(&self) -> JsonValue {
-        let mut m: Vec<(String, JsonValue)> = Vec::new();
-        let mut put = |k: &str, v: JsonValue| m.push((k.to_owned(), v));
-        put("id", s(&self.id));
-        put("type", s(self.kind.name()));
-        put("x", n(self.x));
-        put("y", n(self.y));
-        put("width", n(self.width));
-        put("height", n(self.height));
-        put("angle", n(self.angle));
-        put("strokeColor", s(&self.stroke_color));
-        put("backgroundColor", s(&self.background_color));
-        put("fillStyle", s(match self.fill_style {
-            FillStyle::Hachure => "hachure",
-            FillStyle::CrossHatch => "cross-hatch",
-            FillStyle::Solid => "solid",
-            FillStyle::Zigzag => "zigzag",
-        }));
-        put("strokeWidth", n(self.stroke_width));
-        put("strokeStyle", s(match self.stroke_style {
-            StrokeStyle::Solid => "solid",
-            StrokeStyle::Dashed => "dashed",
-            StrokeStyle::Dotted => "dotted",
-        }));
-        put("roughness", n(self.roughness));
-        put("opacity", n(self.opacity));
-        put("groupIds", JsonValue::Array(self.group_ids.iter().map(|g| s(g)).collect()));
-        put("frameId", opt(&self.frame_id));
-        put("index", opt(&self.index));
-        put("roundness", match self.roundness {
-            None => JsonValue::Null,
-            Some((t, v)) => {
-                let mut r = vec![("type".to_owned(), n(f64::from(t)))];
-                if let Some(v) = v {
-                    r.push(("value".to_owned(), n(v)));
+        let mut o: Vec<(String, JsonValue)> = Vec::new();
+        let mut put = |k: &str, v: JsonValue| o.push((k.to_owned(), v));
+        put("id", text(&self.id));
+        put("type", text(self.kind.as_str()));
+        put("x", num(self.x));
+        put("y", num(self.y));
+        put("width", num(self.width));
+        put("height", num(self.height));
+        put("angle", num(self.angle));
+        put("strokeColor", text(&self.stroke_color));
+        put("backgroundColor", text(&self.background_color));
+        put("fillStyle", text(&self.fill_style));
+        put("strokeWidth", num(self.stroke_width));
+        put("strokeStyle", text(&self.stroke_style));
+        put("roughness", num(self.roughness));
+        put("opacity", num(self.opacity));
+        put(
+            "groupIds",
+            JsonValue::Array(self.group_ids.iter().map(|g| text(g)).collect()),
+        );
+        put("frameId", opt_text(&self.frame_id));
+        put(
+            "roundness",
+            match &self.roundness {
+                None => JsonValue::Null,
+                Some(r) => {
+                    let mut m = vec![("type".to_owned(), num(r.kind as f64))];
+                    if let Some(v) = r.value {
+                        m.push(("value".to_owned(), num(v)));
+                    }
+                    JsonValue::Object(m)
                 }
-                JsonValue::Object(r)
-            }
-        });
-        put("seed", n(self.seed as f64));
-        put("version", n(self.version as f64));
-        put("versionNonce", n(self.version_nonce as f64));
+            },
+        );
+        put("seed", num(self.seed as f64));
+        put("version", num(self.version as f64));
+        put("versionNonce", num(self.version_nonce as f64));
+        put("index", opt_text(&self.index));
         put("isDeleted", JsonValue::Bool(self.is_deleted));
-        put("boundElements", if self.bound_elements.is_empty() { JsonValue::Null } else {
-            JsonValue::Array(self.bound_elements.iter().map(|(id, t)| JsonValue::Object(vec![("id".into(), s(id)), ("type".into(), s(t))])).collect())
-        });
-        put("updated", n(self.updated));
-        put("link", opt(&self.link));
+        put(
+            "boundElements",
+            if self.bound_elements.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::Array(
+                    self.bound_elements
+                        .iter()
+                        .map(|(id, t)| {
+                            JsonValue::Object(vec![
+                                ("id".into(), text(id)),
+                                ("type".into(), text(t)),
+                            ])
+                        })
+                        .collect(),
+                )
+            },
+        );
+        put("link", opt_text(&self.link));
         put("locked", JsonValue::Bool(self.locked));
         if self.kind.is_linear() {
-            put("points", JsonValue::Array(self.points.iter().map(|p| pt(*p)).collect()));
+            put(
+                "points",
+                JsonValue::Array(
+                    self.points
+                        .iter()
+                        .map(|&(x, y)| JsonValue::Array(vec![num(x), num(y)]))
+                        .collect(),
+                ),
+            );
         }
-        if self.kind == Kind::Freedraw {
-            put("pressures", JsonValue::Array(self.pressures.iter().map(|p| n(*p)).collect()));
-            put("simulatePressure", JsonValue::Bool(self.simulate_pressure));
+        match self.kind {
+            ElementKind::Freedraw => {
+                put(
+                    "pressures",
+                    JsonValue::Array(self.pressures.iter().map(|&p| num(p)).collect()),
+                );
+                put("simulatePressure", JsonValue::Bool(self.simulate_pressure));
+            }
+            ElementKind::Arrow | ElementKind::Line => {
+                put("startBinding", binding_json(&self.start_binding));
+                put("endBinding", binding_json(&self.end_binding));
+                put("startArrowhead", opt_text(&self.start_arrowhead));
+                put("endArrowhead", opt_text(&self.end_arrowhead));
+            }
+            ElementKind::Text => {
+                put("text", text(&self.text));
+                put("fontSize", num(self.font_size));
+                put("fontFamily", num(self.font_family as f64));
+                put("textAlign", text(&self.text_align));
+                put("verticalAlign", text(&self.vertical_align));
+                put("containerId", opt_text(&self.container_id));
+                put("originalText", text(&self.original_text));
+                put("lineHeight", num(self.line_height));
+            }
+            ElementKind::Image => {
+                put("fileId", opt_text(&self.file_id));
+                put("status", opt_text(&self.status));
+                put("scale", JsonValue::Array(vec![num(self.scale.0), num(self.scale.1)]));
+            }
+            _ => {}
         }
-        if matches!(self.kind, Kind::Arrow | Kind::Line) {
-            put("startBinding", bind(&self.start_binding));
-            put("endBinding", bind(&self.end_binding));
-            put("startArrowhead", opt(&self.start_arrowhead));
-            put("endArrowhead", opt(&self.end_arrowhead));
+        // Unknown members that shadow a known one would duplicate it; skip those.
+        let known: Vec<String> = o.iter().map(|(k, _)| k.clone()).collect();
+        for (k, v) in &self.extras {
+            if !known.contains(k) {
+                o.push((k.clone(), v.clone()));
+            }
         }
-        if self.kind == Kind::Arrow {
-            put("elbowed", JsonValue::Bool(self.elbowed));
-        }
-        if self.kind == Kind::Text {
-            put("text", s(&self.text));
-            put("fontSize", n(self.font_size));
-            put("fontFamily", n(f64::from(self.font_family)));
-            put("textAlign", s(&self.text_align));
-            put("verticalAlign", s(&self.vertical_align));
-            put("containerId", opt(&self.container_id));
-            put("lineHeight", n(self.line_height));
-        }
-        if self.kind == Kind::Image {
-            put("fileId", opt(&self.file_id));
-            put("scale", pt(self.scale));
-        }
-        m.extend(self.extra.iter().cloned());
-        JsonValue::Object(m)
+        JsonValue::Object(o)
     }
 }
 
 impl Scene {
-    /// Reads a scene file, or the clipboard flavor `excalidraw/clipboard`.
+    /// Parses scene or clipboard JSON text.
     pub fn parse(source: &str) -> Result<Self, SceneError> {
-        let root = parse_json(source).map_err(|e| SceneError(e.to_string()))?;
-        let kind = root.get("type").and_then(JsonValue::as_str).unwrap_or("excalidraw");
-        if !kind.starts_with("excalidraw") {
-            return Err(SceneError(format!("type `{kind}`")));
+        let v = parse_json(source).map_err(|_| SceneError::Json)?;
+        Self::from_json(&v)
+    }
+
+    /// Reads a scene from a parsed document.
+    pub fn from_json(v: &JsonValue) -> Result<Self, SceneError> {
+        let mut f = fields(v).ok_or(SceneError::NotAScene)?;
+        let doc_type = f.string("type", "excalidraw");
+        if !doc_type.starts_with("excalidraw") {
+            return Err(SceneError::NotAScene);
         }
-        let elements = root.get("elements").and_then(JsonValue::as_array).ok_or_else(|| SceneError("no elements".into()))?;
-        let object = |key: &str| match root.get(key) {
-            Some(JsonValue::Object(m)) => m.clone(),
-            _ => Vec::new(),
+        let Some(JsonValue::Array(items)) = f.take("elements") else {
+            return Err(SceneError::NotAScene);
         };
+        let elements = items.iter().filter_map(Element::from_json).collect();
+        let mut app = AppState::default();
+        if let Some(mut a) = f.take("appState").as_ref().and_then(fields) {
+            app.view_background_color = a.string("viewBackgroundColor", "#ffffff");
+            app.grid_size = a.take("gridSize").and_then(|v| v.as_f64());
+            app.scroll_x = a.take("scrollX").and_then(|v| v.as_f64());
+            app.scroll_y = a.take("scrollY").and_then(|v| v.as_f64());
+            app.zoom = a
+                .take("zoom")
+                .and_then(|z| z.get("value").and_then(JsonValue::as_f64));
+            app.extras = a.0;
+        }
+        let mut files = Vec::new();
+        if let Some(JsonValue::Object(entries)) = f.take("files") {
+            for (key, value) in entries {
+                let Some(mut e) = fields(&value) else { continue };
+                files.push(FileEntry {
+                    id: e.opt_string("id").unwrap_or(key),
+                    mime_type: e.string("mimeType", "application/octet-stream"),
+                    data_url: e.string("dataURL", ""),
+                    created: e.take("created").and_then(|v| v.as_f64()),
+                    extras: e.0,
+                });
+            }
+        }
         Ok(Self {
-            elements: elements.iter().filter_map(element).collect(),
-            app_state: object("appState"),
-            files: object("files"),
-            source: text(&root, "source").unwrap_or_else(|| "https://excalidraw.com".into()),
+            elements,
+            app_state: app,
+            files,
+            doc_type,
+            extras: f.0,
         })
     }
-    /// The scene file contents.
-    pub fn to_json(&self) -> String {
-        let root = JsonValue::Object(vec![
-            ("type".into(), s("excalidraw")),
-            ("version".into(), n(2.)),
-            ("source".into(), s(&self.source)),
-            ("elements".into(), JsonValue::Array(self.elements.iter().map(Element::to_json).collect())),
-            ("appState".into(), JsonValue::Object(self.app_state.clone())),
-            ("files".into(), JsonValue::Object(self.files.clone())),
-        ]);
-        to_json_string(&root)
+
+    /// Builds the scene document.
+    pub fn to_json(&self) -> JsonValue {
+        let mut doc = vec![("type".to_owned(), text(&self.doc_type))];
+        if !self.extras.iter().any(|(k, _)| k == "version") {
+            doc.push(("version".into(), num(2.)));
+        }
+        doc.extend(self.extras.iter().cloned());
+        doc.push((
+            "elements".into(),
+            JsonValue::Array(self.elements.iter().map(Element::to_json).collect()),
+        ));
+        let a = &self.app_state;
+        let mut app = vec![("viewBackgroundColor".to_owned(), text(&a.view_background_color))];
+        app.push(("gridSize".into(), a.grid_size.map_or(JsonValue::Null, num)));
+        if let Some(x) = a.scroll_x {
+            app.push(("scrollX".into(), num(x)));
+        }
+        if let Some(y) = a.scroll_y {
+            app.push(("scrollY".into(), num(y)));
+        }
+        if let Some(z) = a.zoom {
+            app.push(("zoom".into(), JsonValue::Object(vec![("value".into(), num(z))])));
+        }
+        app.extend(a.extras.iter().cloned());
+        doc.push(("appState".into(), JsonValue::Object(app)));
+        let files = self
+            .files
+            .iter()
+            .map(|f| {
+                let mut e = vec![
+                    ("mimeType".to_owned(), text(&f.mime_type)),
+                    ("id".into(), text(&f.id)),
+                    ("dataURL".into(), text(&f.data_url)),
+                ];
+                if let Some(c) = f.created {
+                    e.push(("created".into(), num(c)));
+                }
+                e.extend(f.extras.iter().cloned());
+                (f.id.clone(), JsonValue::Object(e))
+            })
+            .collect();
+        doc.push(("files".into(), JsonValue::Object(files)));
+        JsonValue::Object(doc)
     }
-    /// The elements that are not deleted.
+
+    /// Serializes the scene as compact JSON text.
+    pub fn to_json_string(&self) -> String {
+        to_json_string(&self.to_json())
+    }
+
+    /// Finds an element by id.
+    pub fn element(&self, id: &str) -> Option<&Element> {
+        self.elements.iter().find(|e| e.id == id)
+    }
+
+    /// Finds an element by id for editing.
+    pub fn element_mut(&mut self, id: &str) -> Option<&mut Element> {
+        self.elements.iter_mut().find(|e| e.id == id)
+    }
+
+    /// Elements that are not deleted, in z-order.
     pub fn visible(&self) -> impl Iterator<Item = &Element> {
         self.elements.iter().filter(|e| !e.is_deleted)
     }
-    /// The element with `id`.
-    pub fn get(&self, id: &str) -> Option<&Element> {
-        self.elements.iter().find(|e| e.id == id)
-    }
-    /// The canvas background (`viewBackgroundColor`), white when unset.
-    pub fn background(&self) -> String {
-        self.app_state.iter().find(|(k, _)| k == "viewBackgroundColor").and_then(|(_, v)| v.as_str()).unwrap_or("#ffffff").to_owned()
-    }
-    /// Sets the canvas background.
-    pub fn set_background(&mut self, color: &str) {
-        match self.app_state.iter_mut().find(|(k, _)| k == "viewBackgroundColor") {
-            Some(slot) => slot.1 = s(color),
-            None => self.app_state.push(("viewBackgroundColor".into(), s(color))),
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Standard base64 with padding.
+pub fn base64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
         }
     }
-    /// Grid spacing when the scene stores one.
-    pub fn grid_size(&self) -> Option<f64> {
-        self.app_state.iter().find(|(k, _)| k == "gridSize").and_then(|(_, v)| v.as_f64()).filter(|g| *g > 0.)
-    }
-    /// The `data:` URL of an image file.
-    pub fn file_data_url(&self, id: &str) -> Option<&str> {
-        self.files.iter().find(|(k, _)| k == id).and_then(|(_, v)| v.get("dataURL")).and_then(JsonValue::as_str)
-    }
-    /// Adds an image file.
-    pub fn add_file(&mut self, id: &str, mime: &str, data_url: &str) {
-        let v = JsonValue::Object(vec![("mimeType".into(), s(mime)), ("id".into(), s(id)), ("dataURL".into(), s(data_url)), ("created".into(), n(1.)), ("lastRetrieved".into(), n(1.))]);
-        match self.files.iter_mut().find(|(k, _)| k == id) {
-            Some(slot) => slot.1 = v,
-            None => self.files.push((id.to_owned(), v)),
+    out
+}
+
+/// Decodes standard (or URL-safe) base64, ignoring whitespace and padding.
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
         }
     }
+    Some(out)
 }

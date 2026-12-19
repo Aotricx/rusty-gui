@@ -1,6 +1,24 @@
-//! Excalidraw-compatible diagrams: scene document, hand-drawn rendering, editor and export.
-pub mod geom;
+//! A hand-drawn diagram editor compatible with Excalidraw scenes.
+//!
+//! * [`Scene`] reads and writes Excalidraw's JSON (`elements`, `appState`, `files`) and
+//!   keeps every member it does not understand.
+//! * [`rough`] generates rough.js-style geometry from each element's `seed`.
+//! * [`DiagramEditor`] is the widget: a [`crate::graphics::VectorCanvas`] running
+//!   [`DiagramProgram`], plus a toolbar, a property panel and view controls.
+//! * [`export_png`] and [`export_svg`] export the drawing.
+
+pub mod editor;
+pub mod export;
+mod geom;
+pub mod history;
+pub mod render;
 pub mod rough;
 pub mod scene;
+mod widget;
 
-pub use scene::{Binding, Element, FillStyle, Kind, Scene, SceneError, StrokeStyle};
+pub use editor::{DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style, StyleProp, Tool, ZOrder};
+pub use export::{ExportOptions, decode_images, export_png, export_svg};
+pub use history::{History, Snapshot};
+pub use render::{ImageCache, draw_element, draw_scene, element_bounds, scene_bounds};
+pub use widget::{BACKGROUND_COLORS, DiagramEditor, STROKE_COLORS};
+pub use scene::{AppState, Binding, Element, ElementKind, FileEntry, Roundness, Scene, SceneError};
