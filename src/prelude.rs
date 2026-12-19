@@ -5,6 +5,9 @@ pub use crate::animation::{
     stagger_delay,
 };
 pub use crate::clipboard::{Clipboard, MemoryClipboard, SystemClipboard};
+pub use crate::collections::{
+    Bias, Cursor, Dimension, Item, Rope, SumTree, Summary, TextPoint, TextSummary,
+};
 pub use crate::color::{Color, Oklab, Oklch};
 pub use crate::core::{
     ClipId, ElementKey, Invalidation, LayerId, RedrawRequest, TransformId, WindowId,

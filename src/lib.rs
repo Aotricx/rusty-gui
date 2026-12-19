@@ -11,6 +11,7 @@
 
 pub mod animation;
 pub mod clipboard;
+pub mod collections;
 pub mod color;
 pub mod core;
 pub mod error;
@@ -46,6 +47,9 @@ pub mod window;
 pub use animation::{
     Animated, AnimationTimeline, Easing, Interpolate, Keyframe, Pace, Spring, SpringlessTransition,
     stagger_delay,
+};
+pub use collections::{
+    Bias, Cursor, Dimension, Item, Rope, SumTree, Summary, TextPoint, TextSummary,
 };
 pub use color::{Color, Oklab, Oklch};
 pub use core::{ClipId, ElementKey, Invalidation, LayerId, RedrawRequest, TransformId, WindowId};

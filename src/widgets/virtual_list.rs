@@ -7,6 +7,7 @@ use super::{
 use crate::{
     Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
     MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    collections::{Bias, Dimension, Item, SumTree, Summary},
     layout_engine::{ScrollAxes, ScrollState},
 };
 use std::{cell::Cell, collections::HashMap, ops::Range};
@@ -16,16 +17,63 @@ struct Row {
     text: String,
 }
 
+/// One row's vertical extent (height plus the gap below it) in the height index.
+#[derive(Clone)]
+struct Extent(f32);
+/// Row count and total extent of a run of rows.
+#[derive(Clone, Default)]
+struct Extents {
+    rows: usize,
+    height: f32,
+}
+impl Summary for Extents {
+    fn add_summary(&mut self, other: &Self) {
+        self.rows += other.rows;
+        self.height += other.height;
+    }
+}
+impl Item for Extent {
+    type Summary = Extents;
+    fn summary(&self) -> Extents {
+        Extents {
+            rows: 1,
+            height: self.0,
+        }
+    }
+}
+/// Row index dimension.
+#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
+struct RowIndex(usize);
+impl Dimension<Extents> for RowIndex {
+    fn add_summary(&mut self, s: &Extents) {
+        self.0 += s.rows;
+    }
+}
+/// Cumulative vertical offset dimension.
+#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
+struct Offset(f32);
+impl Dimension<Extents> for Offset {
+    fn add_summary(&mut self, s: &Extents) {
+        self.0 += s.height;
+    }
+}
+
+/// Above this many pending single-row updates a full rebuild is cheaper.
+const INCREMENTAL_LIMIT: usize = 256;
+
 /// Single-selection list with stable numeric keys and lazy labels. Uniform lists
-/// need no per-item metadata. Measured lists index cumulative heights once per
-/// geometry change and binary-search the first and last intersecting rows.
+/// need no per-item metadata. Measured lists keep row extents in a [`SumTree`]
+/// (row count + total height), so offset → row and row → offset are `O(log n)`
+/// and re-measuring one row is an `O(log n)` splice rather than a full reindex.
 pub struct VirtualList {
     control: Control,
     len: usize,
     keys: Option<Vec<usize>>,
     render: Box<dyn Fn(usize) -> String>,
     heights: HashMap<usize, f32>,
-    starts: Vec<f32>,
+    index: Option<SumTree<Extent>>,
+    positions: HashMap<usize, usize>,
+    pending: Vec<usize>,
     dirty: bool,
     height: f32,
     gap: f32,
@@ -47,7 +95,9 @@ impl VirtualList {
             keys: None,
             render: Box::new(label),
             heights: HashMap::new(),
-            starts: Vec::new(),
+            index: None,
+            positions: HashMap::new(),
+            pending: Vec::new(),
             dirty: true,
             height: 0.,
             gap: 0.,
@@ -74,7 +124,26 @@ impl VirtualList {
         } else {
             self.heights.remove(&key);
         }
-        self.dirty = true;
+        if self.index.is_some() && !self.dirty {
+            self.pending.push(key);
+        } else {
+            self.dirty = true;
+        }
+    }
+    /// Row position of a key in the current ordering.
+    fn position(&self, key: usize) -> Option<usize> {
+        match &self.keys {
+            Some(_) => self.positions.get(&key).copied(),
+            None => (key < self.len).then_some(key),
+        }
+    }
+    fn extent_of(&self, key: usize) -> f32 {
+        self.heights
+            .get(&key)
+            .copied()
+            .unwrap_or_default()
+            .max(self.height)
+            + self.gap
     }
     fn key(&self, i: usize) -> usize {
         self.keys.as_ref().map_or(i, |v| v[i])
@@ -87,18 +156,21 @@ impl VirtualList {
         let first = self.visible_range().start;
         let anchor =
             (first < self.len).then(|| (self.key(first), self.scroll.offset_y - self.start(first)));
+        let positions: HashMap<usize, usize> =
+            keys.iter().enumerate().map(|(i, &k)| (k, i)).collect();
         self.selected = self
             .selected
             .map(|i| self.key(i))
-            .and_then(|k| keys.iter().position(|&id| id == k));
+            .and_then(|k| positions.get(&k).copied());
         self.len = keys.len();
         self.keys = Some(keys);
+        self.positions = positions;
         self.hovered = None;
         self.pressed = None;
         self.heights.retain(|k, _| seen.contains(k));
         self.reindex();
         if let Some((key, dy)) = anchor {
-            if let Some(i) = (0..self.len).find(|&i| self.key(i) == key) {
+            if let Some(i) = self.position(key) {
                 self.scroll.offset_y = self.start(i) + dy;
             }
         }
@@ -113,42 +185,83 @@ impl VirtualList {
         self.rows.clear();
         self.refresh();
     }
+    /// Top of row `i` (the total content extent for `i == len`). `O(log n)`.
     fn start(&self, i: usize) -> f32 {
-        self.starts
-            .get(i)
-            .copied()
-            .unwrap_or(i as f32 * (self.height + self.gap))
+        match &self.index {
+            Some(tree) => {
+                let mut cursor = tree.cursor();
+                cursor.seek(&RowIndex(i), Bias::Right);
+                cursor.start::<Offset>().0
+            }
+            None => i as f32 * (self.height + self.gap),
+        }
     }
     fn reindex(&mut self) {
         self.smooth.cancel();
-        self.starts.clear();
-        if !self.heights.is_empty() {
-            let mut y = 0.;
-            for i in 0..self.len {
-                self.starts.push(y);
-                y += self
-                    .heights
-                    .get(&self.key(i))
-                    .copied()
-                    .unwrap_or_default()
-                    .max(self.height)
-                    + self.gap;
-            }
-            self.starts.push(y);
+        self.pending.clear();
+        self.index = (!self.heights.is_empty()).then(|| {
+            (0..self.len)
+                .map(|i| Extent(self.extent_of(self.key(i))))
+                .collect()
+        });
+        self.update_content_size();
+        self.dirty = false;
+    }
+    /// Re-measures changed rows as `O(log n)` splices (or rebuilds when many changed).
+    fn apply_pending(&mut self) {
+        let pending = std::mem::take(&mut self.pending);
+        if pending.len() > INCREMENTAL_LIMIT {
+            self.reindex();
+            return;
         }
+        self.smooth.cancel();
+        for key in pending {
+            let Some(i) = self.position(key) else {
+                continue;
+            };
+            let extent = Extent(self.extent_of(key));
+            if let Some(tree) = &mut self.index {
+                tree.splice(RowIndex(i)..RowIndex(i + 1), [extent]);
+            }
+        }
+        self.update_content_size();
+    }
+    fn update_content_size(&mut self) {
         self.scroll.content_size = Size::new(
             self.control.bounds.width,
             (self.start(self.len) - self.gap).max(0.),
         );
-        self.dirty = false;
     }
-    fn lower_bound(&self, mut before: impl FnMut(usize) -> bool) -> usize {
-        let (mut lo, mut hi) = (0, self.len);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if before(mid) { lo = mid + 1 } else { hi = mid }
+    /// Number of rows whose top is strictly above `y`.
+    fn rows_starting_before(&self, y: f32) -> usize {
+        if y <= 0. || self.len == 0 {
+            return 0;
         }
-        lo
+        match &self.index {
+            Some(tree) => {
+                // Row i starts before y iff row i-1 ends before y, so the answer
+                // is the index of the first row ending at or after y, plus one.
+                let mut cursor = tree.cursor();
+                if cursor.seek(&Offset(y), Bias::Left) {
+                    (cursor.start::<RowIndex>().0 + 1).min(self.len)
+                } else {
+                    self.len
+                }
+            }
+            None => ((y / (self.height + self.gap)).ceil() as usize).min(self.len),
+        }
+    }
+    /// First row whose bottom edge (excluding the gap) lies below `y`.
+    fn first_row_ending_after(&self, y: f32) -> usize {
+        let pitch_y = y + self.gap;
+        match &self.index {
+            Some(tree) => {
+                let mut cursor = tree.cursor();
+                cursor.seek(&Offset(pitch_y), Bias::Right);
+                cursor.start::<RowIndex>().0.min(self.len)
+            }
+            None => ((pitch_y / (self.height + self.gap)).floor().max(0.) as usize).min(self.len),
+        }
     }
     /// Indices intersecting the viewport, excluding inter-row gaps.
     pub fn visible_range(&self) -> Range<usize> {
@@ -156,8 +269,7 @@ impl VirtualList {
             return 0..0;
         }
         let y = self.scroll.offset_y;
-        self.lower_bound(|i| self.start(i + 1) - self.gap <= y)
-            ..self.lower_bound(|i| self.start(i) < y + self.control.bounds.height)
+        self.first_row_ending_after(y)..self.rows_starting_before(y + self.control.bounds.height)
     }
     /// Indices kept in memory, including overscan.
     pub fn materialized_range(&self) -> Range<usize> {
@@ -262,6 +374,8 @@ impl Widget for VirtualList {
             self.height = c.control_height();
             self.gap = row_gap(c);
             self.reindex();
+        } else if !self.pending.is_empty() {
+            self.apply_pending();
         }
         self.scroll.content_size.width = r.width;
         self.smooth.advance(&mut self.scroll, 0., c);
@@ -331,10 +445,10 @@ impl VirtualList {
                     Key::ArrowDown => self.selected.map_or(0, |i| (i + 1).min(last)),
                     Key::ArrowUp => self.selected.map_or(last, |i| i.saturating_sub(1)),
                     Key::PageUp => self
-                        .lower_bound(|j| self.start(j) < self.start(i) - self.control.bounds.height)
+                        .rows_starting_before(self.start(i) - self.control.bounds.height)
                         .min(i.saturating_sub(1)),
                     Key::PageDown => self
-                        .lower_bound(|j| self.start(j) < self.start(i) + self.control.bounds.height)
+                        .rows_starting_before(self.start(i) + self.control.bounds.height)
                         .max(i + 1)
                         .min(last),
                     _ => return EventResponse::IGNORED,
