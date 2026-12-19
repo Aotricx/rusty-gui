@@ -53,6 +53,9 @@ fn x11_keys_and_modifiers() {
         (0xff52, Key::ArrowUp),
         (0xff53, Key::ArrowRight),
         (0xff54, Key::ArrowDown),
+        (0xffbe, Key::Character('\u{f704}')),
+        (0xffc9, Key::Character('\u{f70f}')),
+        (0xff63, Key::Character('\u{f727}')),
         (0xe9, Key::Character('é')),
         (0x0101f642, Key::Character('🙂')),
         (0x0100d800, Key::Unknown),
@@ -118,7 +121,10 @@ fn win32_virtual_keys_are_logical_keys() {
         (65, Key::Character('a')),
         (90, Key::Character('z')),
         (55, Key::Character('7')),
-        (0x70, Key::Unknown),
+        (0x70, Key::Character('\u{f704}')),
+        (0x7b, Key::Character('\u{f70f}')),
+        (0x2d, Key::Character('\u{f727}')),
+        (0x7c, Key::Unknown),
     ] {
         assert_eq!(windows::translate_virtual_key(vk), key);
     }
