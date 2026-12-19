@@ -423,7 +423,12 @@ fn inspect_gallery_interactions() {
             ("composers", "Attach file"),
         ] {
             let mut h = mount(page, mode, false);
+            h.scale_factor = 2.;
             press(&mut h, control);
+            if page == "controls" {
+                let row = bounds(&mut h, "Research");
+                h.dispatch(&Event::PointerMove(row.center()));
+            }
             h.step_tick(250.);
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             h.render_to_png(format!(
