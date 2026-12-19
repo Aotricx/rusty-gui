@@ -423,7 +423,7 @@ thread_local! {
 
 /// Starts the scripted input run when `RUSTY_GUI_FRAME_DRIVE=1` (with `RUSTY_GUI_FRAME_STATS`).
 ///
-/// A measurement aid: it feeds the window synthetic events at 60 Hz through the same
+/// A measurement aid: it feeds the window synthetic events at 60 Hz (hover and resize at 120 Hz) through the same
 /// dispatch path as native ones (4 s each of idle, hover, scroll, typing and live resize,
 /// printing a `drive:` marker per phase) and exits the process at the end. It posts nothing
 /// to the system, so it never touches other windows.
@@ -439,7 +439,7 @@ fn start_drive(view: Id) {
         let timer = schedule(
             cls("NSTimer"),
             sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
-            1. / 60.,
+            1. / 120.,
             view,
             sel("rustyDrive:"),
             ptr::null_mut(),
@@ -460,16 +460,89 @@ unsafe extern "C" {
     fn _exit(code: i32) -> !;
 }
 
+/// Where the typing phase clicks first (`RUSTY_GUI_FRAME_DRIVE_CLICK=x,y`, default the search
+/// field).
+fn drive_click_point() -> Point {
+    std::env::var("RUSTY_GUI_FRAME_DRIVE_CLICK")
+        .ok()
+        .and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .unwrap_or_else(|| Point::new(300.0, 64.0))
+}
+
+/// Where the press lands (`RUSTY_GUI_FRAME_DRIVE_PRESS=x,y`), by default where the pointer
+/// went first. A composer that opens on hover has moved by then.
+fn drive_press_point() -> Point {
+    std::env::var("RUSTY_GUI_FRAME_DRIVE_PRESS")
+        .ok()
+        .and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .unwrap_or_else(drive_click_point)
+}
+
+/// Whether `window`'s edge is being dragged (or the scripted drive is resizing it), unless
+/// `RUSTY_GUI_LIVE_RESIZE=full` asks for sharp frames throughout.
+fn live_resize(window: Id) -> bool {
+    static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *FULL.get_or_init(|| std::env::var("RUSTY_GUI_LIVE_RESIZE").is_ok_and(|v| v == "full")) {
+        return false;
+    }
+    if DRIVE_RESIZING.get() {
+        return true;
+    }
+    if window.is_null() {
+        return false;
+    }
+    unsafe {
+        let flag: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        flag(window, sel("inLiveResize")) != NO
+    }
+}
+
+/// A float from the environment, for the drive script's knobs.
+fn drive_env_f32(name: &str, default: f32) -> f32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
 extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
     let Some(start) = DRIVE.with_borrow(|d| *d) else {
         return;
     };
     let t = start.elapsed().as_secs_f32();
-    let (phase, local) = ((t / 4.0) as u32, t % 4.0);
+    // Phases: idle, hover, scroll (4 s each), typing (`RUSTY_GUI_FRAME_DRIVE_TYPE_SECS`, default
+    // 4 s), live resize (4 s).
+    let type_secs = drive_env_f32("RUSTY_GUI_FRAME_DRIVE_TYPE_SECS", 4.0).max(1.0);
+    let (phase, local) = if t < 12.0 {
+        ((t / 4.0) as u32, t % 4.0)
+    } else if t < 12.0 + type_secs {
+        (3, t - 12.0)
+    } else if t < 16.0 + type_secs {
+        (4, t - 12.0 - type_secs)
+    } else {
+        (5, 0.0)
+    };
     let step = (local * 60.0) as i32;
     let mods = Modifiers::default();
     let pos = |x: f32, y: f32| Point::new(x, y);
-    if step == 0 || DRIVE_PHASE.with(|p| p.replace(phase)) != phase {
+    DRIVE_RESIZING.set(phase == 4);
+    let new_phase = DRIVE_PHASE.with(|p| p.replace(phase)) != phase;
+    if new_phase && phase == 4 {
+        // `RUSTY_GUI_FRAME_DRIVE_SHOT=path` saves the window as it stands after the typing phase.
+        if let (Ok(path), Some(live)) = (std::env::var("RUSTY_GUI_FRAME_DRIVE_SHOT"), live(view)) {
+            if let Ok(state) = live.try_borrow() {
+                let _ = crate::png::write_png(path, &state.pixmap);
+            }
+        }
+    }
+    if step == 0 || new_phase {
         eprintln!(
             "drive: {}",
             ["idle", "hover", "scroll", "typing", "resize"]
@@ -478,9 +551,15 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
                 .unwrap_or("done")
         );
     }
+    // The timer runs at 120 Hz so the resize can run at a ProMotion rate; hover moves at that rate too and the
+    // other phases keep their 60 Hz script.
+    if DRIVE_CALLS.with(|c| c.replace(c.get() + 1)) % 2 == 1 && !matches!(phase, 1 | 4) {
+        return;
+    }
     match phase {
         1 => {
-            let a = step as f32 * 0.05;
+            // 120 events a second, sweeping the window at about 2000 px/s.
+            let a = local * 120.0 * 0.05;
             dispatch_live_event(
                 view,
                 &Event::PointerMove(pos(
@@ -501,17 +580,18 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
             );
         }
         3 => {
-            if step == 0 {
+            if local < 0.05 {
+                // The pointer arrives first and a frame lays out before the press, as it does for
+                // a person: the composer opens on hover.
+                let at = drive_click_point();
+                dispatch_live_event(view, &Event::PointerMove(at));
+            }
+            if local >= 0.3 && DRIVE_CLICKED.with(|c| !c.replace(true)) {
                 // `RUSTY_GUI_FRAME_DRIVE_CLICK=x,y` picks the field to type into (default: the
                 // search field).
-                let at = std::env::var("RUSTY_GUI_FRAME_DRIVE_CLICK")
-                    .ok()
-                    .and_then(|v| {
-                        let (x, y) = v.split_once(',')?;
-                        Some(pos(x.trim().parse().ok()?, y.trim().parse().ok()?))
-                    })
-                    .unwrap_or_else(|| pos(300.0, 64.0));
-                dispatch_live_event(
+                let at = drive_press_point();
+                let moved = false;
+                let down = dispatch_live_event(
                     view,
                     &Event::PointerDown {
                         pos: at,
@@ -519,7 +599,7 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
                         modifiers: mods,
                     },
                 );
-                dispatch_live_event(
+                let up = dispatch_live_event(
                     view,
                     &Event::PointerUp {
                         pos: at,
@@ -527,19 +607,32 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
                         modifiers: mods,
                     },
                 );
+                let focus = live(view).and_then(|l| l.try_borrow().ok().map(|s| s.window.focused));
+                eprintln!("drive: click {at:?} moved {moved} down {down} up {up} focus {focus:?}");
             }
-            // Type 40 characters, then delete them, so the composer never fills up.
-            if step % 80 < 40 {
-                dispatch_live_event(view, &Event::TextInput("a".to_string()));
-            } else {
-                dispatch_live_event(
+            // Keystrokes at `RUSTY_GUI_FRAME_DRIVE_KEY_HZ` (default 10, a fast human), as text
+            // that wraps; the composer keeps growing so growth costs show up.
+            let hz = drive_env_f32("RUSTY_GUI_FRAME_DRIVE_KEY_HZ", 10.0).max(0.5);
+            let n = (local * hz) as u32;
+            if DRIVE_KEYS.with(|k| k.replace(n)) != n && local > 0.6 {
+                const TEXT: &[u8] = b"the quick brown fox jumps over a lazy dog ";
+                let c = TEXT[(n as usize) % TEXT.len()] as char;
+                let kd = dispatch_live_event(
                     view,
                     &Event::KeyDown {
-                        key: Key::Backspace,
+                        key: Key::Character(c),
                         modifiers: mods,
                         keypad: false,
                     },
                 );
+                let handled = dispatch_live_event(view, &Event::TextInput(c.to_string())) || kd;
+                eprintln!("drive: kd {kd}");
+                let focus = live(view).and_then(|l| {
+                    l.try_borrow()
+                        .ok()
+                        .map(|s| (s.window.focused, s.input.blurred))
+                });
+                eprintln!("drive: key {n} {c:?} handled {handled} focus/blurred {focus:?}");
             }
         }
         4 => unsafe {
@@ -564,6 +657,15 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
 }
 
 thread_local! {
+    /// A repaint was requested by a non-tick event since the last frame (stats level 2).
+    static ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last pointer move that asked for no repaint since the last frame (stats level 2).
+    static QUIET_MOVE: std::cell::Cell<Option<Point>> = const { std::cell::Cell::new(None) };
+    /// The scripted drive is in its resize phase, which counts as a live resize.
+    static DRIVE_RESIZING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRIVE_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DRIVE_CLICKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRIVE_KEYS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static DRIVE_PHASE: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
 }
 
@@ -641,14 +743,29 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
             msg_void_bool(view, sel("setNeedsDisplay:"), YES);
         }
     }
+    if (resp.needs_repaint || focus_changed) && !matches!(event, Event::Tick { .. }) {
+        with_stats(FrameStats::repaint_requested);
+    }
+    if frame_stats::level() >= 2 && !matches!(event, Event::Tick { .. }) {
+        // Instrumentation: a pointer move that asked for no repaint, and the pointer.
+        if resp.needs_repaint || focus_changed {
+            ASKED.set(true);
+        } else if let Event::PointerMove(p) = event {
+            QUIET_MOVE.set(Some(*p));
+        }
+    }
     resp.handled
 }
 
 extern "C" fn window_resigned(view: Id, _cmd: Sel, _notice: Id) {
+    with_stats(|_| {
+        eprintln!("frame-stats: window lost key status (input is ignored until it returns)")
+    });
     macos_input::cancel(view);
     dispatch_live_event(view, &Event::FocusLost);
 }
 extern "C" fn window_became_key(view: Id, _cmd: Sel, _notice: Id) {
+    with_stats(|_| eprintln!("frame-stats: window became key"));
     window_resized(view, _cmd, _notice);
     dispatch_live_event(view, &Event::FocusGained);
 }
@@ -666,10 +783,18 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     start_drive(this);
     let bounds = unsafe { msg_rect(this, sel("bounds")) };
     let window = unsafe { msg_id(this, sel("window")) };
-    let scale = if !window.is_null() {
+    let backing = if !window.is_null() {
         (unsafe { msg_f64(window, sel("backingScaleFactor")) } as f32).clamp(1.0, 4.0)
     } else {
         1.0
+    };
+    // While the edge is being dragged every frame is a whole-window repaint, so the window
+    // draws at one pixel per point (a quarter of the pixels at 2x) and Core Animation scales
+    // it. The sharp frame follows the moment the drag ends.
+    let scale = if backing > 1.0 && live_resize(window) {
+        1.0
+    } else {
+        backing
     };
     let logical_w = bounds.size.width.round().max(1.0) as u32;
     let logical_h = bounds.size.height.round().max(1.0) as u32;
@@ -786,6 +911,17 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     window.redraw = crate::RedrawRequest::None;
     let panel = matches!(window.kind, WindowKind::Panel(_));
     let paint_ms = paint_start.elapsed().as_secs_f32() * 1000.0;
+    let report = painter.last_report();
+    if frame_stats::level() >= 2 {
+        eprintln!("frame-stats damage {damage:?}");
+        let asked = ASKED.replace(false);
+        let quiet = QUIET_MOVE.take();
+        if let (false, Some(p), true) = (asked, quiet, damage != crate::paint::FrameDamage::None) {
+            eprintln!(
+                "frame-stats late damage: pointer {p:?} moved without a repaint request, shown by a later frame: {damage:?}"
+            );
+        }
+    }
     let present_start = Instant::now();
     let record = |presenter: Presenter| {
         let now = Instant::now();
@@ -796,8 +932,15 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
                 paint_ms,
                 present_ms: now.duration_since(present_start).as_secs_f32() * 1000.0,
                 presenter,
+                track_ms: report.track_ms,
+                repaint_ms: report.repaint_ms,
+                damage_share: report.damage_share,
+                full: report.full,
                 latency_ms,
             });
+            if let Some(at) = report.opaque_at {
+                eprintln!("frame-stats full repaint: pixel-reading call at {at}");
+            }
             if let Some(line) = s.report(now) {
                 eprintln!("{line}");
             }
@@ -1162,7 +1305,7 @@ pub(super) fn register_objc_classes() {
                 ("windowDidChangeBackingProperties:", backing_changed),
                 ("windowWillClose:", window_will_close),
                 ("windowDidResize:", window_resized),
-                ("windowDidEndLiveResize:", window_resized),
+                ("windowDidEndLiveResize:", live_resize_ended),
                 ("windowDidExitFullScreen:", window_resized),
                 ("windowDidEnterFullScreen:", window_resized),
             ] {
@@ -1323,6 +1466,13 @@ extern "C" fn window_resized(view: Id, _cmd: Sel, _notice: Id) {
         if chrome.is_custom() {
             unsafe { super::macos_chrome::layout_controls(window, &chrome) };
         }
+    }
+}
+
+extern "C" fn live_resize_ended(view: Id, cmd: Sel, notice: Id) {
+    window_resized(view, cmd, notice);
+    unsafe {
+        msg_void_bool(view, sel("setNeedsDisplay:"), YES);
     }
 }
 

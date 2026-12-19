@@ -365,6 +365,7 @@ impl Canvas<'_> {
     /// Cost is linear in the area and independent of `radius`; call it every frame for
     /// scrims and frosted surfaces. Draw the surface tint afterwards (or use
     /// [`Canvas::draw_frosted`]).
+    #[track_caller]
     pub fn blur_backdrop(&mut self, rect: Rect, radii: CornerRadii, radius: f32) {
         if !radius.is_finite() || radius <= 0.0 || rect.is_empty() {
             return;

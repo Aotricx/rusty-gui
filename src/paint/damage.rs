@@ -70,6 +70,8 @@ pub struct Tracker {
     rows: usize,
     cells: Vec<u64>,
     opaque_call: bool,
+    /// The first call that read pixels, for instrumentation.
+    opaque_at: Option<&'static std::panic::Location<'static>>,
     /// Between `begin_backdrop` and `begin_foreground`: calls go to the sink, not the cells.
     pub(crate) in_backdrop: bool,
     saw_backdrop: bool,
@@ -116,6 +118,7 @@ impl Tracker {
             rows,
             cells: vec![0; cols * rows],
             opaque_call: false,
+            opaque_at: None,
             in_backdrop: false,
             saw_backdrop: false,
             backdrop_unsupported: false,
@@ -149,8 +152,9 @@ impl Tracker {
     }
 
     /// Notes a call whose result depends on pixels this tracker cannot see.
-    pub(crate) fn mark_opaque(&mut self) {
+    pub(crate) fn mark_opaque(&mut self, at: &'static std::panic::Location<'static>) {
         self.opaque_call = true;
+        self.opaque_at.get_or_insert(at);
     }
 
     /// Enters (`true`) or leaves the backdrop section of the frame.
@@ -214,6 +218,23 @@ pub struct FramePainter {
     /// Whether the last frame was layered (its pixmap holds the foreground only).
     layered: bool,
     backdrop_hash: u64,
+    /// Timings of the last frame, for instrumentation.
+    last: PaintReport,
+}
+
+/// What the last frame cost, split by pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PaintReport {
+    /// Milliseconds in the recording pass (the whole widget tree painted onto the tracker).
+    pub track_ms: f32,
+    /// Milliseconds repainting the damaged cells (or the whole window).
+    pub repaint_ms: f32,
+    /// Share of the window repainted, `0.0..=1.0`.
+    pub damage_share: f32,
+    /// Whether the frame repainted in full.
+    pub full: bool,
+    /// The drawing call that forced a full repaint by reading pixels, as `file:line`.
+    pub opaque_at: Option<&'static std::panic::Location<'static>>,
 }
 
 /// The result of a layered frame.
@@ -291,6 +312,12 @@ impl FramePainter {
             .get_or_insert_with(|| std::env::var("RUSTY_GUI_DAMAGE").is_ok_and(|v| v == "0"))
     }
 
+    /// Timings of the last frame.
+    #[must_use]
+    pub fn last_report(&self) -> PaintReport {
+        self.last
+    }
+
     /// Forgets the last frame, so the next one is full.
     pub fn invalidate(&mut self) {
         self.previous.clear();
@@ -310,9 +337,15 @@ impl FramePainter {
         }
         if !self.enabled() {
             Self::full(pixmap, bg, None, &mut paint);
+            self.last = PaintReport {
+                full: true,
+                damage_share: 1.0,
+                ..PaintReport::default()
+            };
             return FrameDamage::Full;
         }
         let (lw, lh) = Self::logical(pixmap);
+        let started = std::time::Instant::now();
         let mut tracker = Tracker::new(lw, lh);
         tracker.record(Rect::new(0.0, 0.0, lw, lh), Rect::new(0.0, 0.0, lw, lh), {
             let mut h = Hash64::new(1);
@@ -323,6 +356,7 @@ impl FramePainter {
             let mut canvas = Canvas::tracking(pixmap, &mut tracker);
             paint(&mut canvas);
         }
+        self.last.track_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.settle(pixmap, tracker, bg, None, &mut paint)
     }
 
@@ -343,14 +377,17 @@ impl FramePainter {
         }
         let (lw, lh) = Self::logical(pixmap);
         sink.begin();
+        let started = std::time::Instant::now();
         let mut tracker = Tracker::new(lw, lh);
         {
             let mut canvas = Canvas::tracking(pixmap, &mut tracker).with_sink(sink);
             paint(&mut canvas);
         }
+        self.last.track_ms = started.elapsed().as_secs_f32() * 1000.0;
         if !tracker.saw_backdrop || tracker.backdrop_unsupported || tracker.opaque_call {
-            self.layered = false;
-            self.previous.clear();
+            // The caller paints this frame plainly, which drops a layered frame's hashes (they
+            // describe the foreground only). A window that never layers keeps its own, so its
+            // plain frames stay incremental.
             return None;
         }
         let hash = tracker.backdrop_hash.finish();
@@ -392,8 +429,32 @@ impl FramePainter {
         paint(&mut canvas);
     }
 
-    /// Diffs `tracker` against the previous frame and repaints what changed.
+    /// Diffs `tracker` against the previous frame and repaints what changed, timing the repaint.
     fn settle(
+        &mut self,
+        pixmap: &mut Pixmap,
+        tracker: Tracker,
+        bg: Color,
+        layered: Option<bool>,
+        paint: &mut dyn FnMut(&mut Canvas<'_>),
+    ) -> FrameDamage {
+        let started = std::time::Instant::now();
+        let (lw, lh) = Self::logical(pixmap);
+        self.last.opaque_at = tracker.opaque_at;
+        let damage = self.settle_inner(pixmap, tracker, bg, layered, paint);
+        self.last.repaint_ms = started.elapsed().as_secs_f32() * 1000.0;
+        self.last.full = damage == FrameDamage::Full;
+        self.last.damage_share = match &damage {
+            FrameDamage::None => 0.0,
+            FrameDamage::Full => 1.0,
+            FrameDamage::Regions(rs) => {
+                rs.iter().map(|r| r.width * r.height).sum::<f32>() / (lw * lh).max(1.0)
+            }
+        };
+        damage
+    }
+
+    fn settle_inner(
         &mut self,
         pixmap: &mut Pixmap,
         tracker: Tracker,
@@ -666,5 +727,26 @@ mod tests {
                 .paint_layered(&mut pixmap, &mut sink, |c| scene(c, false, "x"))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn plain_frames_stay_incremental_when_the_host_tries_layering_first() {
+        // A host asks `paint_layered` every frame; a window without a backdrop section gets
+        // `None` and paints plainly. That must not cost the plain frames their hashes.
+        let mut painter = FramePainter::new();
+        let mut sink = Recorder::default();
+        let mut pixmap = Pixmap::new(400, 300, 2.0);
+        let bg = Color::rgb(0, 0, 0);
+        let mut frame = |painter: &mut FramePainter, hover: bool| {
+            assert!(
+                painter
+                    .paint_layered(&mut pixmap, &mut sink, |c| scene(c, hover, "x"))
+                    .is_none()
+            );
+            painter.paint(&mut pixmap, bg, |c| scene(c, hover, "x"))
+        };
+        assert_eq!(frame(&mut painter, false), FrameDamage::Full);
+        assert_eq!(frame(&mut painter, false), FrameDamage::None);
+        assert!(matches!(frame(&mut painter, true), FrameDamage::Regions(_)));
     }
 }

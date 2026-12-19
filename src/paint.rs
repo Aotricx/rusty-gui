@@ -20,7 +20,7 @@ mod dashed;
 mod text_wrap;
 
 pub(crate) use damage::Hash64;
-pub use damage::{BackdropSink, FrameDamage, FramePainter, LayeredFrame, Tracker};
+pub use damage::{BackdropSink, FrameDamage, FramePainter, LayeredFrame, PaintReport, Tracker};
 pub use text_wrap::{TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 
 /// An RGBA8 pixel buffer rendered in physical pixels.
@@ -315,13 +315,14 @@ impl<'a> Canvas<'a> {
 
     /// Tracking only: notes a call that reads the pixels beneath it, so the frame is repainted
     /// in full. `true` means the caller must not rasterise.
+    #[track_caller]
     fn track_opaque(&mut self) -> bool {
         if self.skip {
             return true;
         }
         match self.tracker.as_deref_mut() {
             Some(t) => {
-                t.mark_opaque();
+                t.mark_opaque(std::panic::Location::caller());
                 true
             }
             None => false,
@@ -423,6 +424,7 @@ impl<'a> Canvas<'a> {
         (b.x1 > b.x0 && b.y1 > b.y0).then_some(b)
     }
 
+    #[track_caller]
     pub(crate) fn clear_clip(&mut self, color: Color) {
         if self.track_opaque() {
             return;
@@ -734,30 +736,37 @@ impl<'a> Canvas<'a> {
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
 
-        // Fast interior band where pixels are guaranteed 100% inside the rounded rect.
-        let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
-        let inner_x0 = (cx - hx + r_max + 1.0).ceil().max(x0 as f32) as u32;
-        let inner_x1 = (cx + hx - r_max - 1.0)
-            .floor()
-            .min(x1 as f32)
-            .max(inner_x0 as f32) as u32;
+        // Fast interior: per row, the run of pixels guaranteed 100% inside the rounded rect. A row
+        // in a corner's band starts where the corner circle (shrunk by 1.5 device pixels, so
+        // every pixel of the run is at least a pixel inside the edge) has its left or right
+        // end; only the few anti-aliased pixels beside the run pay for the distance field.
         let inner_y0 = (cy - hy + 1.0).ceil().max(y0 as f32) as u32;
         let inner_y1 = (cy + hy - 1.0).floor().min(y1 as f32).max(inner_y0 as f32) as u32;
-
-        let mid_y0 = (cy - hy + r_max + 1.0).ceil().max(y0 as f32) as u32;
-        let mid_y1 = (cy + hy - r_max - 1.0)
-            .floor()
-            .min(y1 as f32)
-            .max(mid_y0 as f32) as u32;
         let full_x0 = (cx - hx + 1.0).ceil().max(x0 as f32) as u32;
         let full_x1 = (cx + hx - 1.0).floor().min(x1 as f32).max(full_x0 as f32) as u32;
+        // How far in from a straight side the circle of a corner of radius `r` reaches on a row
+        // `dy` from the middle: `None` where the row is on the corner's antialiased rim.
+        let reach = |dy: f32, r: f32| -> Option<f32> {
+            let dv = dy.abs() - (hy - r);
+            if r <= 0.0 || dv <= 0.0 {
+                return Some(0.0);
+            }
+            let inner = r - 1.5;
+            (dv <= inner).then(|| r - (inner * inner - dv * dv).sqrt())
+        };
 
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
-            let (fast_x0, fast_x1) = if py >= mid_y0 && py < mid_y1 {
-                (full_x0, full_x1)
-            } else if py >= inner_y0 && py < inner_y1 {
-                (inner_x0, inner_x1)
+            let (fast_x0, fast_x1) = if py >= inner_y0 && py < inner_y1 {
+                let (rl, rr) = if dy < 0.0 { (r_tl, r_tr) } else { (r_bl, r_br) };
+                match (reach(dy, rl), reach(dy, rr)) {
+                    (Some(l), Some(r)) => {
+                        let start = ((cx - hx + l - 0.5).ceil().max(full_x0 as f32)) as u32;
+                        let end = (((cx + hx - r - 0.5).floor() + 1.0).min(full_x1 as f32)) as u32;
+                        (start, end.max(start))
+                    }
+                    _ => (x1, x1),
+                }
             } else {
                 (x1, x1)
             };
@@ -1318,24 +1327,107 @@ impl<'a> Canvas<'a> {
             // Over empty pixels the source is the result; over translucent ones a flat area of
             // equal pixels (a panel over a panel) repeats the previous answer.
             let empty = [color.r, color.g, color.b, color.a];
+            let src_rb = src[0] | (src[2] << 16);
+            let src_g = src[1];
             let mut last: Option<([u8; 4], [u8; 4])> = None;
-            for chunk in self.pixmap.data[start..end].chunks_exact_mut(4) {
-                if chunk[3] == 255 {
-                    for c in 0..3 {
-                        let t = src[c] + u32::from(chunk[c]) * inv;
-                        chunk[c] = ((t + (t >> 8)) >> 8) as u8;
-                    }
-                } else if chunk[3] == 0 {
-                    chunk.copy_from_slice(&empty);
-                } else if let Some((_, to)) = last.filter(|(from, _)| from[..] == chunk[..]) {
-                    chunk.copy_from_slice(&to);
-                } else {
-                    let from = [chunk[0], chunk[1], chunk[2], chunk[3]];
+            let mut blocks = self.pixmap.data[start..end].chunks_exact_mut(BLOCK * 4);
+            for block in blocks.by_ref() {
+                Self::blend_block(block, color, &empty, &mut last, inv, src_rb, src_g);
+            }
+            Self::blend_block(
+                blocks.into_remainder(),
+                color,
+                &empty,
+                &mut last,
+                inv,
+                src_rb,
+                src_g,
+            );
+        }
+    }
+
+    /// Source-over of `color` onto a run of pixels. Opaque pixels (the common case: a panel over
+    /// the window) take the packed arithmetic of `over_opaque`, which the compiler turns into
+    /// vector code; any other mix goes pixel by pixel.
+    fn blend_block(
+        block: &mut [u8],
+        color: Color,
+        empty: &[u8; 4],
+        last: &mut Option<([u8; 4], [u8; 4])>,
+        inv: u32,
+        src_rb: u32,
+        src_g: u32,
+    ) {
+        if block.chunks_exact(4).fold(255u8, |acc, p| acc & p[3]) == 255 {
+            for chunk in block.chunks_exact_mut(4) {
+                let Ok(px) = <[u8; 4]>::try_from(&*chunk) else {
+                    continue;
+                };
+                let out = over_opaque(u32::from_le_bytes(px), inv, src_rb, src_g);
+                chunk.copy_from_slice(&out.to_le_bytes());
+            }
+        } else if let Some(flat) = Self::flat_pixel(block) {
+            // A flat area (a panel over a panel, or over nothing) is one blend, stored `n` times.
+            let from = flat;
+            let to = match last.filter(|(f, _)| *f == from) {
+                Some((_, to)) => to,
+                None if from[3] == 0 => *empty,
+                None => {
                     let out = color.blend_over(Color::rgba(from[0], from[1], from[2], from[3]));
-                    let to = [out.r, out.g, out.b, out.a];
-                    chunk.copy_from_slice(&to);
-                    last = Some((from, to));
+                    [out.r, out.g, out.b, out.a]
                 }
+            };
+            *last = Some((from, to));
+            for chunk in block.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&to);
+            }
+        } else {
+            Self::blend_run(block, color, empty, last);
+        }
+    }
+
+    /// The pixel every pixel of `block` equals, when there is one.
+    fn flat_pixel(block: &[u8]) -> Option<[u8; 4]> {
+        let first = <[u8; 4]>::try_from(block.get(..4)?).ok()?;
+        block
+            .chunks_exact(4)
+            .fold(0u8, |diff, p| {
+                diff | (p[0] ^ first[0]) | (p[1] ^ first[1]) | (p[2] ^ first[2]) | (p[3] ^ first[3])
+            })
+            .eq(&0)
+            .then_some(first)
+    }
+
+    /// Source-over of `color` onto `run` (4 bytes per pixel) of any mix of pixels.
+    fn blend_run(
+        run: &mut [u8],
+        color: Color,
+        empty: &[u8; 4],
+        last: &mut Option<([u8; 4], [u8; 4])>,
+    ) {
+        let a = u32::from(color.a);
+        let inv = 255 - a;
+        let src = [
+            u32::from(color.r) * a + 128,
+            u32::from(color.g) * a + 128,
+            u32::from(color.b) * a + 128,
+        ];
+        for chunk in run.chunks_exact_mut(4) {
+            if chunk[3] == 255 {
+                for c in 0..3 {
+                    let t = src[c] + u32::from(chunk[c]) * inv;
+                    chunk[c] = ((t + (t >> 8)) >> 8) as u8;
+                }
+            } else if chunk[3] == 0 {
+                chunk.copy_from_slice(empty);
+            } else if let Some((_, to)) = last.filter(|(from, _)| from[..] == chunk[..]) {
+                chunk.copy_from_slice(&to);
+            } else {
+                let from = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                let out = color.blend_over(Color::rgba(from[0], from[1], from[2], from[3]));
+                let to = [out.r, out.g, out.b, out.a];
+                chunk.copy_from_slice(&to);
+                *last = Some((from, to));
             }
         }
     }
@@ -1347,8 +1439,25 @@ impl<'a> Canvas<'a> {
     }
 }
 
+/// Pixels per block of [`Canvas::fill_span`] that are tested for opacity together.
+const BLOCK: usize = 32;
+
+/// Source-over onto one opaque pixel packed as little-endian RGBA, exactly as
+/// [`Color::blend_over`] does (`round(n / 255)` per channel, no divisions). `src_rb` and `src_g`
+/// are the source channels times its alpha plus 128 (red and blue share one word, a lane
+/// each), `inv` is `255 - alpha`. Every lane stays under 65536, so the lanes never carry.
+#[inline(always)]
+fn over_opaque(px: u32, inv: u32, src_rb: u32, src_g: u32) -> u32 {
+    const LANES: u32 = 0x00ff_00ff;
+    let rb = (px & LANES) * inv + src_rb;
+    let rb = ((rb + ((rb >> 8) & LANES)) >> 8) & LANES;
+    let g = ((px >> 8) & 0xff) * inv + src_g;
+    let g = ((g + (g >> 8)) >> 8) & 0xff;
+    rb | (g << 8) | 0xff00_0000
+}
+
 /// Source-over blends `color` (scaled by `coverage`) onto one non-premultiplied RGBA pixel.
-#[inline]
+#[inline(always)]
 pub(crate) fn blend_rgba(px: &mut [u8], color: Color, coverage: f32) {
     let src_a = (f32::from(color.a) / 255.0) * coverage;
     if src_a <= 0.0 {
@@ -1361,14 +1470,19 @@ pub(crate) fn blend_rgba(px: &mut [u8], color: Color, coverage: f32) {
         px[3] = 255;
         return;
     }
-    let dst = Color::rgba(px[0], px[1], px[2], px[3]);
-    let src = Color::rgba(
-        color.r,
-        color.g,
-        color.b,
-        (src_a * 255.0).round().clamp(0.0, 255.0) as u8,
-    );
-    let out = src.blend_over(dst);
+    let a = (src_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    if px[3] == 255 && a != 0 {
+        // Over an opaque pixel (the window): the exact integer source-over of
+        // `Color::blend_over`, inline.
+        let (a, inv) = (u32::from(a), 255 - u32::from(a));
+        for (d, s) in px[..3].iter_mut().zip([color.r, color.g, color.b]) {
+            let t = u32::from(s) * a + u32::from(*d) * inv + 128;
+            *d = ((t + (t >> 8)) >> 8) as u8;
+        }
+        return;
+    }
+    let out = Color::rgba(color.r, color.g, color.b, a)
+        .blend_over(Color::rgba(px[0], px[1], px[2], px[3]));
     px.copy_from_slice(&[out.r, out.g, out.b, out.a]);
 }
 
@@ -1445,7 +1559,14 @@ impl OpaqueBlit<'_> {
 fn sd_rounded_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
     let qx = px.abs() - hx + r;
     let qy = py.abs() - hy + r;
-    let outside = qx.max(0.0).hypot(qy.max(0.0));
+    // Away from a corner one of the two is zero and the length is the other (exactly what
+    // `hypot` returns for it), so only corner pixels pay for the square root.
+    let (ox, oy) = (qx.max(0.0), qy.max(0.0));
+    let outside = if ox > 0.0 && oy > 0.0 {
+        ox.hypot(oy)
+    } else {
+        ox + oy
+    };
     let inside = qx.max(qy).min(0.0);
     outside + inside - r
 }

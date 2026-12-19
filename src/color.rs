@@ -121,6 +121,7 @@ impl Color {
 
     /// Composites `self` (source) over `dst` using standard Porter-Duff source-over blending.
     #[must_use]
+    #[inline]
     pub fn blend_over(self, dst: Self) -> Self {
         if self.a == 255 {
             return self;
