@@ -268,6 +268,12 @@ impl<const M: bool> TextField<M> {
         self.scroll_x
     }
 
+    /// Height of the wrapped text content from the last layout, excluding padding.
+    #[must_use]
+    pub fn content_height(&self) -> f32 {
+        self.layout.as_ref().map_or(0., |l| l.size.height)
+    }
+
     /// Returns the last laid-out outer border-box rectangle.
     #[must_use]
     pub fn bounds(&self) -> Rect {

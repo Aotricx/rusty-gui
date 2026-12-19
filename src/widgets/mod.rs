@@ -233,12 +233,15 @@ pub use activity::{
 };
 pub use agent::{
     ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
-    ChainStep, Checkpoint, Confirmation, ConfirmationState, Decision, FileChange, FileNode,
-    FileTree, IndicatorSize, IndicatorStyle, Orb, OrbSize, OrbState, Plan, PlanStep, Queue,
-    QueueItem, QueueMove, QueueSection, Reasoning, RiskLevel, StackFrame, StackTrace, StatusFilter,
-    Subagent, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, ThinkingKind, ThinkingState, ToolCall, ToolState, VoiceCaption, VoiceEvent,
-    VoiceSession,
+    ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,
+    Decision, EffortLevel, FileChange, FileNode, FileTree, IndicatorSize, IndicatorStyle,
+    InlineCitation, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole,
+    ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan, PlanStep, PromptInput, Queue,
+    QueueItem, QueueMove, QueueSection, Rating, Reasoning, ReasoningEffort, RiskLevel, SecureInput,
+    Sources, StackFrame, StackTrace, StatusFilter, StreamingText, Subagent, Submission,
+    Suggestions, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
+    TestSuite, TextResponse, ThinkingKind, ThinkingState, ToolCall, ToolState, UsageLevel,
+    VoiceCaption, VoiceEvent, VoiceSession,
 };
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
