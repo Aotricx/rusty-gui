@@ -754,3 +754,115 @@ fn scrollable_exposes_scroll_area_and_scrolls_descendants_into_view() {
     let after = h.accessibility_tree().find(target).expect("node").bounds.y;
     assert!(after < before && after < 200., "{before} -> {after}");
 }
+
+#[test]
+fn actions_work_while_the_window_is_inactive() {
+    // Assistive technology (Voice Control, Switch Control, automation) targets background
+    // windows too, as native AppKit controls allow. A blurred window must still act.
+    let mut h = host(Button::new("Go"), false);
+    let id = h.widget.id();
+    h.layout();
+    h.dispatch(&Event::FocusLost);
+    assert!(
+        h.perform_accessibility_action(id, &AccessAction::Press)
+            .handled
+    );
+    assert!(h.widget.was_clicked());
+    // Ordinary input stays ignored while blurred.
+    h.focused = Some(id);
+    assert!(!h.dispatch(&key(Key::Enter)).handled);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_elements_only_expose_declared_actions() {
+    use rusty_gui::platform::macos_accessibility::{selector_action, selector_allowed};
+    let text: &[AccessActionKind] = &[];
+    let button = [AccessActionKind::Focus, AccessActionKind::Press];
+    let slider = [
+        AccessActionKind::Focus,
+        AccessActionKind::Increment,
+        AccessActionKind::Decrement,
+        AccessActionKind::SetValue,
+    ];
+    for sel in [
+        "accessibilityPerformPress",
+        "accessibilityPerformIncrement",
+        "accessibilityPerformDecrement",
+        "accessibilityPerformShowMenu",
+    ] {
+        assert!(selector_action(sel).is_some());
+        assert!(
+            !selector_allowed(sel, text),
+            "static text must not expose {sel}"
+        );
+    }
+    assert!(selector_allowed("accessibilityPerformPress", &button));
+    assert!(!selector_allowed("accessibilityPerformIncrement", &button));
+    assert!(selector_allowed("accessibilityPerformIncrement", &slider));
+    assert!(selector_allowed("setAccessibilityValue:", &slider));
+    assert!(!selector_allowed("setAccessibilityValue:", &button));
+    // Attributes are never gated.
+    assert!(selector_allowed("accessibilityLabel", text));
+    assert!(selector_action("accessibilityFrame").is_none());
+}
+
+fn gallery_host() -> HeadlessHost<GalleryApp> {
+    let app = GalleryApp::new("themes", ThemeMode::Dark);
+    let theme = app.active_theme.clone();
+    HeadlessHost::new(app, theme, 1200, 840, 1., false).with_padding(Insets::all(0.))
+}
+
+fn press_first_unselected_tab(h: &mut HeadlessHost<GalleryApp>) {
+    let tree = h.accessibility_tree();
+    let id = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::Tab && n.states.selected == Some(false))
+        .map(|n| n.id);
+    let Some(id) = id else {
+        panic!("gallery has an unselected tab");
+    };
+    h.perform_accessibility_action(id, &AccessAction::Press);
+}
+
+fn settle(h: &mut HeadlessHost<GalleryApp>) -> usize {
+    let mut ticks = 0;
+    while h.step_tick(16.).is_some() && ticks < 600 {
+        ticks += 1;
+    }
+    ticks
+}
+
+#[test]
+fn actions_in_an_inactive_window_finish_their_animations() {
+    // The press starts the tab indicator slide; it must run to completion even though the
+    // window is in the background, exactly like the same press in an active window.
+    let mut active = gallery_host();
+    press_first_unselected_tab(&mut active);
+    assert!(settle(&mut active) > 0, "tab switch animates");
+
+    let mut inactive = gallery_host();
+    inactive.dispatch(&Event::FocusLost);
+    press_first_unselected_tab(&mut inactive);
+    assert!(settle(&mut inactive) > 0, "background window still ticks");
+    assert!(!inactive.is_tick_armed(), "ticks stop once settled");
+    assert!(
+        active.render().data == inactive.render().data,
+        "inactive window must end in the same state as the active one"
+    );
+}
+
+#[test]
+fn press_action_leaves_no_hover_behind() {
+    // Assistive technology has no pointer: the synthesized click must not leave hover state.
+    let mut h = gallery_host();
+    press_first_unselected_tab(&mut h);
+    settle(&mut h);
+    let after_press = h.render();
+    h.dispatch(&Event::PointerMove(Point::new(-1., -1.)));
+    settle(&mut h);
+    assert!(
+        after_press.data == h.render().data,
+        "press left a hover highlight"
+    );
+}

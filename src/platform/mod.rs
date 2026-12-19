@@ -113,11 +113,24 @@ impl HostInput {
         target: WidgetId,
         action: &crate::AccessAction,
         center: crate::Point,
+        ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        // Assistive technology may act on inactive windows (native AppKit controls allow it),
+        // so lift the blur gate for this action only and restore it afterwards.
+        let blurred = std::mem::replace(&mut self.blurred, false);
+        let result = self.perform_action_unblurred(widget, target, action, center, ctx);
+        self.blurred = blurred;
+        result
+    }
+
+    fn perform_action_unblurred(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        center: crate::Point,
         mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
-        if self.blurred {
-            return (EventResponse::IGNORED, ctx.focused);
-        }
         if matches!(action, crate::AccessAction::Focus) {
             self.focus_visible = true;
         }
@@ -146,6 +159,16 @@ impl HostInput {
                 resp = resp.merge(r);
             }
         }
+        if matches!(action, crate::AccessAction::Press) {
+            // Assistive technology has no pointer. A press may be realized as a synthesized
+            // click (here or inside the widget); move the virtual pointer away so no hover
+            // highlight is left behind. The next real pointer move restores true hover.
+            ctx.focus_visible = self.focus_visible;
+            let exit = widget.handle_event(&Event::PointerMove(crate::Point::new(-1., -1.)), &ctx);
+            resp.needs_repaint |= exit.needs_repaint;
+            resp.request_tick |= exit.request_tick;
+            self.armed |= exit.request_tick;
+        }
         (resp, ctx.focused)
     }
 
@@ -155,7 +178,14 @@ impl HostInput {
         event: &Event,
         mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
-        if self.blurred && !matches!(event, Event::FocusGained | Event::Resize(_)) {
+        // Inactive windows ignore input but keep animating: running transitions (including
+        // ones an assistive-technology action started) finish, as in native background windows.
+        if self.blurred
+            && !matches!(
+                event,
+                Event::FocusGained | Event::Resize(_) | Event::Tick { .. }
+            )
+        {
             return (EventResponse::IGNORED, None);
         }
         if matches!(event, Event::FocusGained) && self.blurred {
@@ -233,7 +263,9 @@ impl HostInput {
                 self.cursor = CursorIcon::Default;
             }
         }
-        self.armed = if self.blurred {
+        // Blurring cancels in-flight interaction animations; anything started afterwards (an
+        // assistive-technology action on the inactive window) still ticks to completion.
+        self.armed = if matches!(event, Event::FocusLost) {
             false
         } else if resp.request_tick {
             true

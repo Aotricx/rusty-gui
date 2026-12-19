@@ -12,8 +12,8 @@
 //! session.
 use super::{macos::*, macos_input::screen_rect};
 use crate::accessibility::{
-    AccessAction, AccessRole, AccessValue, AccessibilityChange, AccessibilityNode,
-    AccessibilityTree, LivePoliteness, NodeChange, Toggled, diff_trees,
+    AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
+    AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, Toggled, diff_trees,
 };
 use crate::{LayoutNode, WidgetId};
 use std::collections::HashMap;
@@ -233,6 +233,32 @@ unsafe extern "C" {
 }
 
 static ELEMENT_CLASS: Once = Once::new();
+/// The model action a gated NSAccessibility selector performs, or `None` for selectors that are
+/// always allowed (attributes and other non-action methods).
+///
+/// Elements only advertise an action (for example `AXIncrement`) when their node declares the
+/// matching [`AccessActionKind`], so assistive technology never offers a no-op.
+pub fn selector_action(selector: &str) -> Option<AccessActionKind> {
+    match selector {
+        "accessibilityPerformPress" => Some(AccessActionKind::Press),
+        "accessibilityPerformIncrement" => Some(AccessActionKind::Increment),
+        "accessibilityPerformDecrement" => Some(AccessActionKind::Decrement),
+        "accessibilityPerformShowMenu" => Some(AccessActionKind::ShowMenu),
+        "setAccessibilityValue:" => Some(AccessActionKind::SetValue),
+        "setAccessibilityFocused:" => Some(AccessActionKind::Focus),
+        _ => None,
+    }
+}
+
+/// Whether an element whose node declares `actions` may expose `selector`.
+pub fn selector_allowed(selector: &str, actions: &[AccessActionKind]) -> bool {
+    selector_action(selector).is_none_or(|kind| actions.contains(&kind))
+}
+
+unsafe extern "C" {
+    fn sel_getName(sel: Sel) -> *const c_char;
+}
+
 const VIEW_IVAR: &CStr = c"rustyView";
 const SLOT_IVAR: &CStr = c"rustySlot";
 
@@ -245,6 +271,12 @@ const BOOL_SETTER: &CStr = if cfg!(target_arch = "aarch64") {
     c"v@:B"
 } else {
     c"v@:c"
+};
+
+const SELECTOR_ALLOWED: &CStr = if cfg!(target_arch = "aarch64") {
+    c"B@::"
+} else {
+    c"c@::"
 };
 
 fn to_bool(value: bool) -> Bool {
@@ -510,6 +542,20 @@ extern "C" fn el_set_value(this: Id, _: Sel, value: Id) {
     perform(this, action);
 }
 
+extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
+    if selector.is_null() {
+        return NO;
+    }
+    let name = unsafe { CStr::from_ptr(sel_getName(selector)) };
+    let Ok(name) = name.to_str() else {
+        return YES;
+    };
+    if selector_action(name).is_none() {
+        return YES;
+    }
+    to_bool(with_node(this, |_, n, _| selector_allowed(name, &n.actions)).unwrap_or(false))
+}
+
 fn register_element_class() {
     ELEMENT_CLASS.call_once(|| unsafe {
         let class = objc_allocateClassPair(
@@ -588,6 +634,11 @@ fn register_element_class() {
                 "setAccessibilityValue:",
                 el_set_value as *const c_void,
                 c"v@:@",
+            ),
+            (
+                "isAccessibilitySelectorAllowed:",
+                el_selector_allowed as *const c_void,
+                SELECTOR_ALLOWED,
             ),
         ] {
             class_addMethod(class, sel(name), imp, types.as_ptr());

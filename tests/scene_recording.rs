@@ -221,3 +221,41 @@ fn cropped_cover_image_keeps_its_mapping() {
         Primitive::Image(i) if i.mapping.is_some()
     )));
 }
+
+#[test]
+fn color_picker_records_gradients_as_images_not_per_pixel_quads() {
+    let mut host = HeadlessHost::new(
+        ColorPicker::new(Color::rgb(0x2b, 0xb3, 0xa8)),
+        Theme::default_dark(),
+        420,
+        360,
+        2.,
+        false,
+    );
+    let first = host.record_scene();
+    let images = |s: &rusty_gui::scene::Scene| {
+        s.commands
+            .iter()
+            .filter(|c| matches!(c.primitive, Primitive::Image(_)))
+            .count()
+    };
+    // Shade field + hue bar, each one textured quad (previously ~70k one-pixel quads).
+    assert_eq!(images(&first), 2);
+    assert!(
+        first.commands.len() < 200,
+        "picker recorded {} commands",
+        first.commands.len()
+    );
+    // An unchanged picker reuses the cached rasters (same texture identity).
+    let second = host.record_scene();
+    let ids = |s: &rusty_gui::scene::Scene| {
+        s.commands
+            .iter()
+            .filter_map(|c| match &c.primitive {
+                Primitive::Image(i) => Some(std::sync::Arc::as_ptr(&i.data)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&first), ids(&second));
+}
