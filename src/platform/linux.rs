@@ -84,6 +84,7 @@ pub(in crate::platform) mod desktop {
 
         /// Forces the next [`Host::render`] to repaint and report the whole surface
         /// (window exposure, lost contents).
+        #[cfg_attr(target_os = "windows", allow(dead_code))]
         pub(in crate::platform) fn invalidate_all(&mut self) {
             self.presenter.invalidate();
             self.dirty = true;

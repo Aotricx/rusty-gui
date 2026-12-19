@@ -329,8 +329,8 @@ impl Widget for Demo {
             &mut y,
             &mut labels,
         );
-        for i in 0..3 {
-            let sz = self.usage[i].measure(loose(right.width), ctx);
+        for (i, usage) in self.usage.iter().enumerate() {
+            let sz = usage.measure(loose(right.width), ctx);
             plan.push((Slot::Usage(i), Rect::new(right.x, y, sz.width, sz.height)));
             y += sz.height + s.s1;
         }
@@ -338,8 +338,8 @@ impl Widget for Demo {
         section("Inline citations and sources", &mut y, &mut labels);
         let mut x = right.x;
         let mut row_h: f32 = 0.;
-        for i in 0..3 {
-            let sz = self.citations[i].measure(loose(right.width), ctx);
+        for (i, citation) in self.citations.iter().enumerate() {
+            let sz = citation.measure(loose(right.width), ctx);
             plan.push((Slot::Citation(i), Rect::new(x, y, sz.width, sz.height)));
             x += sz.width + s.s2;
             row_h = row_h.max(sz.height);

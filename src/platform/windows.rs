@@ -636,12 +636,8 @@ mod win32 {
                     }
                 }
                 WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
-                    match self.touch(id, w) {
-                        Some(event) => {
-                            self.host.dispatch(event);
-                        }
-                        None => return None,
-                    }
+                    let event = self.touch(id, w)?;
+                    self.host.dispatch(event);
                 }
                 WM_DROPFILES => {
                     self.host.dispatch(file_drop(w as Handle));
