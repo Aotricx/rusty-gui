@@ -336,6 +336,16 @@ impl MarkdownView {
         self.offset
     }
 
+    /// Total document height when laid out `width` logical pixels wide, including padding.
+    ///
+    /// The next [`Widget::layout`] call restores the real bounds; this only measures.
+    pub fn content_height(&mut self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        self.bounds = Rect::new(0., 0., width, 0.);
+        self.offset = 0.;
+        self.compose(ctx);
+        self.limit + ctx.theme.spacing.s2 * 2.
+    }
+
     fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
         let t = ctx.theme;
         let s = t.spacing;
