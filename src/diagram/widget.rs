@@ -15,6 +15,9 @@ use crate::{
     MouseButton, OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
 
+/// A line from one unit-square point to another.
+type Segment = ((f32, f32), (f32, f32));
+
 /// Stroke colors offered by the panel.
 pub const STROKE_COLORS: [&str; 5] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00"];
 /// Fill colors offered by the panel.
@@ -1100,7 +1103,7 @@ fn draw_item(f: &mut Frame, it: &Item, r: Rect, t: &crate::Theme, hover: bool, p
             },
         ),
         Glyph::Dash(k) => {
-            let pts: &[((f32, f32), (f32, f32))] = match k {
+            let pts: &[Segment] = match k {
                 0 => &[((0., 0.5), (1., 0.5))],
                 1 => &[
                     ((0., 0.5), (0.3, 0.5)),
@@ -1144,7 +1147,7 @@ fn draw_item(f: &mut Frame, it: &Item, r: Rect, t: &crate::Theme, hover: bool, p
                 f.fill(&path, Fill::new(ink));
             } else {
                 f.stroke(&path, Stroke::new(1.2, ink));
-                let lines: &[((f32, f32), (f32, f32))] = &[
+                let lines: &[Segment] = &[
                     ((0.1, 0.9), (0.9, 0.1)),
                     ((0.1, 0.55), (0.55, 0.1)),
                     ((0.45, 0.9), (0.9, 0.45)),

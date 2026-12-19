@@ -36,12 +36,7 @@ pub fn parse(source: &str) -> Doc {
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix("```") {
             flush(&mut para, &mut blocks, BlockKind::Paragraph, 0);
-            let lang = rest
-                .trim()
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_owned();
+            let lang = rest.split_whitespace().next().unwrap_or("").to_owned();
             let mut body = Vec::new();
             i += 1;
             while i < lines.len() && !lines[i].trim_start().starts_with("```") {
@@ -205,8 +200,8 @@ fn find_close(text: &str, from: usize, delim: &str) -> Option<usize> {
     let mut i = from;
     while i < text.len() {
         let rest = &text[i..];
-        if rest.starts_with('\\') {
-            i += 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+        if let Some(escaped) = rest.strip_prefix('\\') {
+            i += 1 + escaped.chars().next().map_or(0, char::len_utf8);
             continue;
         }
         if delim != "`" && rest.starts_with('`') {
@@ -406,7 +401,7 @@ fn link_parts(s: &str) -> Option<(String, String, usize)> {
         match c {
             '(' => depth += 1,
             ')' if depth == 0 => {
-                let url = after[..i].trim().split_whitespace().next().unwrap_or("");
+                let url = after[..i].split_whitespace().next().unwrap_or("");
                 return Some((s[1..close].to_owned(), url.to_owned(), close + 2 + i + 1));
             }
             ')' => depth -= 1,

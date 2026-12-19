@@ -220,7 +220,7 @@ fn rectangle_ellipse_and_diamond_tools_create_the_dragged_box() {
         assert_ne!(e.seed, 0, "every element has its own sketch seed");
         assert_eq!(
             r.st().selection(),
-            [e.id.clone()],
+            std::slice::from_ref(&e.id),
             "new element is selected"
         );
         assert_eq!(r.st().tool(), Tool::Select, "tool returns to select");
@@ -402,7 +402,7 @@ fn the_image_tool_asks_for_a_file_and_inserted_pictures_keep_their_bytes() {
                 .state_mut()
                 .insert_image(bytes, Some(Point::new(500., 300.)))
         );
-        let img = r.live().last().unwrap().clone();
+        let img = (*r.live().last().unwrap()).clone();
         assert_eq!(img.kind, ElementKind::Image);
         assert!(near(img.width / img.height, 40. / 24., 0.01));
         let file = r
@@ -881,7 +881,7 @@ fn style_changes_apply_to_the_selection_and_to_new_elements() {
     assert!(r.st().can_undo());
     r.tool(Tool::Rectangle);
     r.drag((600., 450.), (680., 510.));
-    let new = r.live().last().unwrap().clone();
+    let new = (*r.live().last().unwrap()).clone();
     assert_eq!(
         new.stroke_color, "#e03131",
         "new elements use the current style"
@@ -912,9 +912,9 @@ fn a_pasted_excalidraw_scene_arrives_with_fresh_ids_and_is_selected() {
     let clip = r##"{"type":"excalidraw/clipboard","elements":[{"id":"a","type":"ellipse","x":10,"y":10,"width":50,"height":50,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":1,"groupIds":[],"boundElements":null,"roundness":null}],"files":{}}"##;
     assert!(r.h.widget.state_mut().paste_scene(clip, Some((500., 500.))));
     assert_eq!(r.live().len(), 3);
-    let new = r.live().last().unwrap().clone();
+    let new = (*r.live().last().unwrap()).clone();
     assert_ne!(new.id, "a", "ids are fresh so nothing collides");
-    assert_eq!(r.st().selection(), [new.id.clone()]);
+    assert_eq!(r.st().selection(), std::slice::from_ref(&new.id));
     assert!(!r.h.widget.state_mut().paste_scene("not json", None));
     assert!(
         !r.h.widget

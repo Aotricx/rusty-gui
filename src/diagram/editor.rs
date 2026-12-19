@@ -1662,7 +1662,8 @@ impl DiagramState {
             return p;
         }
         let thr = SNAP_PX / self.zoom;
-        let (mut bx, mut by): (Option<(f64, f64)>, Option<(f64, f64)>) = (None, None);
+        let mut bx: Option<(f64, f64)> = None;
+        let mut by: Option<(f64, f64)> = None;
         for e in self.scene.visible().filter(|e| !skip.contains(&e.id)) {
             let b = raw_bounds(e);
             for x in [b.0, (b.0 + b.2) / 2., b.2] {

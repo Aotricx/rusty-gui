@@ -526,10 +526,8 @@ pub fn parse(html: &str) -> Doc {
                             }));
                         }
                     }
-                    "td" | "th" => {
-                        if b.cur.as_ref().is_some_and(|c| !c.is_empty()) {
-                            b.text("\t");
-                        }
+                    "td" | "th" if b.cur.as_ref().is_some_and(|c| !c.is_empty()) => {
+                        b.text("\t");
                     }
                     _ => {}
                 }

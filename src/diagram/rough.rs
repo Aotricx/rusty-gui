@@ -21,7 +21,7 @@ impl Rng {
         Self(if seed == 0 { 1 } else { seed as i32 })
     }
     /// Next value in `[0, 1)`.
-    pub fn next(&mut self) -> f64 {
+    pub fn next_f64(&mut self) -> f64 {
         self.0 = self.0.wrapping_mul(48271);
         f64::from(self.0 & 0x7fff_ffff) / 2_147_483_648.0
     }
@@ -179,7 +179,7 @@ impl Rough {
     }
 
     fn offset(&mut self, min: f64, max: f64, gain: f64) -> f64 {
-        self.o.roughness * gain * (self.rng.next() * (max - min) + min)
+        self.o.roughness * gain * (self.rng.next_f64() * (max - min) + min)
     }
     fn jitter(&mut self, x: f64, gain: f64) -> f64 {
         self.offset(-x, x, gain)
@@ -200,7 +200,7 @@ impl Rough {
             offset = len / 10.;
         }
         let half = offset / 2.;
-        let diverge = 0.2 + 0.2 * self.rng.next();
+        let diverge = 0.2 + 0.2 * self.rng.next_f64();
         let bow = self.o.bowing * self.o.max_randomness_offset;
         let mid_x = self.jitter(bow * (b.1 - a.1) / 200., gain);
         let mid_y = self.jitter(bow * (a.0 - b.0) / 200., gain);
@@ -415,7 +415,7 @@ impl Rough {
         }
         gap = gap.max(0.1);
         let mut skip = 1.;
-        if self.o.roughness >= 1. && self.rng.next() > 0.7 {
+        if self.o.roughness >= 1. && self.rng.next_f64() > 0.7 {
             skip = gap;
         }
         scan_lines(polys, gap, angle, skip)

@@ -179,8 +179,14 @@ impl Editor {
             return Doc::from_blocks(Vec::new());
         }
         let mut blocks = Vec::new();
-        for i in a.block..=b.block {
-            let src = &self.doc.blocks[i];
+        for (i, src) in self
+            .doc
+            .blocks
+            .iter()
+            .enumerate()
+            .take(b.block + 1)
+            .skip(a.block)
+        {
             let from = if i == a.block { a.offset } else { 0 };
             let to = if i == b.block { b.offset } else { src.len() };
             let mut block = Block {

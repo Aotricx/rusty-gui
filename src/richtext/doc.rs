@@ -199,11 +199,8 @@ impl Block {
     }
     /// Inserts runs at byte `offset`.
     pub fn insert_runs(&mut self, offset: usize, runs: Vec<Run>) {
-        let mut i = self.cut(offset.min(self.len()));
-        for run in runs {
-            self.runs.insert(i, run);
-            i += 1;
-        }
+        let i = self.cut(offset.min(self.len()));
+        self.runs.splice(i..i, runs);
         self.normalize();
     }
     /// Removes a byte range.
