@@ -180,7 +180,7 @@ fn overlays_capture_dismissal_and_guard_unsaved_changes() {
 #[test]
 fn opening_frame_has_complete_headings_and_balanced_status_rows() {
     let mut h = mount("surfaces", ThemeMode::Dark, false);
-    for label in ["Card styles", "Split view"] {
+    for label in ["Card styles", "Project browser"] {
         let r = bounds(&mut h, label);
         assert!(r.y >= 840. || r.bottom() <= 840., "Clipped {label} {r:?}");
     }

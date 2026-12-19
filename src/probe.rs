@@ -21,6 +21,17 @@ pub enum FindingKind {
     SiblingOverlap,
     /// Foreground/background pair fails WCAG 2.2 AA contrast (`4.5:1` text, `3.0:1` UI).
     LowContrast,
+    /// Interactive control has no accessible name (empty label and no semantics name).
+    MissingAccessibleName,
+    /// Focusable node resolves to a structural role (container, plain text) instead of a control role.
+    FocusableContainer,
+    /// Slider-like node has no numeric value range (`min < max`).
+    SliderWithoutRange,
+    /// Accessible name is a widget type or layout role name (`"Slider"`, `"Panel"`, `"Tabs"`)
+    /// instead of the control's purpose.
+    GenericAccessibleName,
+    /// Accessible name is only the placeholder or an input format hint (`"YYYY-MM-DD"`).
+    PlaceholderOnlyName,
 }
 
 /// A single actionable violation returned by `audit_tree`.
@@ -120,6 +131,9 @@ fn audit_node(
         }
     }
 
+    // 3b. Accessibility semantics lint.
+    audit_semantics(node, findings);
+
     // 4. Content overflow / squeezed padding check.
     if let Some(content) = node.content_bounds {
         let inner = node.bounds.inset(node.padding);
@@ -190,5 +204,69 @@ fn audit_node(
             compact,
             findings,
         );
+    }
+}
+
+fn audit_semantics(node: &LayoutNode, findings: &mut Vec<ProbeFinding>) {
+    use crate::accessibility::{AccessRole, AccessValue};
+    let sem = node.semantics.as_ref();
+    let role = sem
+        .and_then(|s| s.role)
+        .unwrap_or_else(|| AccessRole::from_widget_role(node.role));
+    let name = sem
+        .and_then(|s| s.name.as_deref())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or(node.label.as_str());
+    let hidden = sem.is_some_and(|s| s.states.hidden);
+    if node.interactive && !hidden && name.trim().is_empty() {
+        findings.push(ProbeFinding {
+            kind: FindingKind::MissingAccessibleName,
+            node: node.label.clone(),
+            detail: format!(
+                "interactive {role:?} at {:?} has no accessible name",
+                node.bounds
+            ),
+        });
+    }
+    if !hidden && !crate::accessibility::is_layout_only(node) {
+        let placeholder = sem.and_then(|s| s.placeholder.as_deref());
+        match crate::accessibility::name_issue(name, placeholder, role) {
+            Some(crate::accessibility::NameIssue::Generic) => findings.push(ProbeFinding {
+                kind: FindingKind::GenericAccessibleName,
+                node: node.label.clone(),
+                detail: format!(
+                    "{role:?} is named {name:?}, a widget type name; use its visible label or heading"
+                ),
+            }),
+            Some(crate::accessibility::NameIssue::PlaceholderOnly) => findings.push(ProbeFinding {
+                kind: FindingKind::PlaceholderOnlyName,
+                node: node.label.clone(),
+                detail: format!(
+                    "{role:?} is named {name:?}, only its placeholder or format hint; add a label"
+                ),
+            }),
+            None => {}
+        }
+    }
+    if node.interactive && !hidden && role.is_structural() {
+        findings.push(ProbeFinding {
+            kind: FindingKind::FocusableContainer,
+            node: node.label.clone(),
+            detail: format!("focusable node has structural role {role:?}; declare a control role"),
+        });
+    }
+    if role.is_range() {
+        let ok = matches!(
+            sem.and_then(|s| s.value.as_ref()),
+            Some(AccessValue::Number { now, min, max, .. })
+                if min.is_finite() && max.is_finite() && now.is_finite() && min < max
+        );
+        if !ok {
+            findings.push(ProbeFinding {
+                kind: FindingKind::SliderWithoutRange,
+                node: node.label.clone(),
+                detail: "slider must expose a finite numeric value with min < max".to_string(),
+            });
+        }
     }
 }

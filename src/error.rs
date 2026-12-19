@@ -18,6 +18,8 @@ pub enum Error {
     Window(WindowError),
     /// Underlying I/O error.
     Io(io::Error),
+    /// A key binding, key context, predicate or keystroke string was malformed.
+    KeyBinding(KeyBindingError),
 }
 
 impl fmt::Display for Error {
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Self::Clipboard(e) => write!(f, "clipboard error: {e}"),
             Self::Window(e) => write!(f, "window error: {e}"),
             Self::Io(e) => write!(f, "io error: {e}"),
+            Self::KeyBinding(e) => write!(f, "key binding error: {e}"),
         }
     }
 }
@@ -62,6 +65,12 @@ impl From<ClipboardError> for Error {
 impl From<WindowError> for Error {
     fn from(value: WindowError) -> Self {
         Self::Window(value)
+    }
+}
+
+impl From<KeyBindingError> for Error {
+    fn from(value: KeyBindingError) -> Self {
+        Self::KeyBinding(value)
     }
 }
 
@@ -183,3 +192,47 @@ impl fmt::Display for WindowError {
 }
 
 impl std::error::Error for WindowError {}
+
+/// Errors from parsing key contexts, context predicates, and keystroke strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyBindingError {
+    /// A key context string such as `"Editor mode=full"` was malformed.
+    InvalidContext {
+        /// Offending input.
+        input: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+    /// A context predicate such as `"Workspace > Editor && !readonly"` was malformed.
+    InvalidPredicate {
+        /// Offending input.
+        input: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+    /// A keystroke sequence such as `"cmd-k cmd-s"` was malformed.
+    InvalidKeystroke {
+        /// Offending input.
+        input: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+}
+
+impl fmt::Display for KeyBindingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidContext { input, reason } => {
+                write!(f, "invalid key context {input:?}: {reason}")
+            }
+            Self::InvalidPredicate { input, reason } => {
+                write!(f, "invalid context predicate {input:?}: {reason}")
+            }
+            Self::InvalidKeystroke { input, reason } => {
+                write!(f, "invalid keystroke {input:?}: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for KeyBindingError {}

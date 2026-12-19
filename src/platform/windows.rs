@@ -59,9 +59,12 @@ mod win32 {
         shared::desktop::{FRAME_MS, Host, WHEEL_STEP},
         translate_virtual_key,
     };
+    use crate::platform::windows_accessibility as ax;
     use crate::{
-        DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, Widget, WindowConfig,
+        DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, TouchPhase, Widget,
+        WindowConfig,
         input::{CursorIcon, committed_text},
+        renderer::{PixelRect, crop_rect},
     };
     use std::cell::RefCell;
     use std::ffi::{OsString, c_void};
@@ -98,6 +101,29 @@ mod win32 {
         background: Handle,
         menu: *const u16,
         name: *const u16,
+    }
+
+    /// `POINTER_INFO` from `winuser.h` (the leading fields of every pointer record). Fields
+    /// the code does not read exist only to keep the C layout.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct PointerInfo {
+        kind: u32,
+        id: u32,
+        frame: u32,
+        flags: u32,
+        source: Handle,
+        target: Handle,
+        pixel: WinPoint,
+        himetric: WinPoint,
+        pixel_raw: WinPoint,
+        himetric_raw: WinPoint,
+        time: u32,
+        history: u32,
+        input_data: i32,
+        key_states: u32,
+        performance: u64,
+        button_change: u32,
     }
 
     #[repr(C)]
@@ -175,6 +201,7 @@ mod win32 {
         fn KillTimer(hwnd: Handle, id: usize) -> i32;
         fn ScreenToClient(hwnd: Handle, point: *mut WinPoint) -> i32;
         fn GetKeyState(key: i32) -> i16;
+        fn GetPointerInfo(id: u32, info: *mut PointerInfo) -> i32;
         fn GetCapture() -> Handle;
         fn SetCapture(hwnd: Handle) -> Handle;
         fn ReleaseCapture() -> i32;
@@ -209,6 +236,7 @@ mod win32 {
         fn DragFinish(drop: Handle);
     }
 
+    const WM_GETOBJECT: u32 = 0x3d;
     const WM_DESTROY: u32 = 0x02;
     const WM_SIZE: u32 = 0x05;
     const WM_SETFOCUS: u32 = 0x07;
@@ -234,6 +262,12 @@ mod win32 {
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
     const WM_DROPFILES: u32 = 0x233;
+    const WM_POINTERUPDATE: u32 = 0x245;
+    const WM_POINTERDOWN: u32 = 0x246;
+    const WM_POINTERUP: u32 = 0x247;
+    const WM_POINTERCAPTURECHANGED: u32 = 0x24c;
+    /// `POINTER_INPUT_TYPE` value of a finger contact.
+    const PT_TOUCH: u32 = 2;
     const TIMER: usize = 1;
 
     fn modifiers() -> Modifiers {
@@ -295,6 +329,8 @@ mod win32 {
         text: Utf16Input,
         timer: bool,
         error: Option<String>,
+        /// Reused staging buffer for the damaged sub-rectangle handed to GDI.
+        scratch: Vec<u8>,
     }
 
     // One blocking message pump per calling thread. Never hold an exclusive
@@ -309,35 +345,78 @@ mod win32 {
                 let mut paint: Paint = std::mem::zeroed();
                 let dc = BeginPaint(self.hwnd, &mut paint);
                 if !dc.is_null() {
-                    let (w, h, data) = self.host.paint();
-                    let (w, h) = (w as i32, h as i32);
-                    let info = BitmapInfoHeader {
-                        size: size_of::<BitmapInfoHeader>() as u32,
-                        width: w,
-                        height: -h,
-                        planes: 1,
-                        bits: 32,
-                        ..Default::default()
-                    };
-                    // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
-                    StretchDIBits(
-                        dc,
-                        0,
-                        0,
-                        w,
-                        h,
-                        0,
-                        0,
-                        w,
-                        h,
-                        data.as_ptr().cast(),
-                        &info,
-                        0,
-                        0x00cc0020,
-                    );
+                    // Normally rendered in `sync`; this only covers state changed since.
+                    if self.host.dirty {
+                        if let Err(error) = self.host.render() {
+                            self.error = Some(error);
+                        }
+                    }
+                    let (w, h, data) = self.host.pixels();
+                    // GDI reports the invalid region's bounding box: present only that part.
+                    let x0 = paint.rect.left.clamp(0, w as i32) as u32;
+                    let y0 = paint.rect.top.clamp(0, h as i32) as u32;
+                    let x1 = paint.rect.right.clamp(0, w as i32) as u32;
+                    let y1 = paint.rect.bottom.clamp(0, h as i32) as u32;
+                    if x0 < x1 && y0 < y1 {
+                        let area = PixelRect {
+                            x: x0,
+                            y: y0,
+                            width: x1 - x0,
+                            height: y1 - y0,
+                        };
+                        let full = area.width == w && area.height == h;
+                        let pixels: *const c_void = if full {
+                            data.as_ptr().cast()
+                        } else {
+                            // Tightly packed copy: no ambiguity about DIB source origin.
+                            crop_rect(data, w, &area, &mut self.scratch);
+                            self.scratch.as_ptr().cast()
+                        };
+                        let info = BitmapInfoHeader {
+                            size: size_of::<BitmapInfoHeader>() as u32,
+                            width: area.width as i32,
+                            height: -(area.height as i32),
+                            planes: 1,
+                            bits: 32,
+                            ..Default::default()
+                        };
+                        // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
+                        StretchDIBits(
+                            dc,
+                            area.x as i32,
+                            area.y as i32,
+                            area.width as i32,
+                            area.height as i32,
+                            0,
+                            0,
+                            area.width as i32,
+                            area.height as i32,
+                            pixels,
+                            &info,
+                            0,
+                            0x00cc0020,
+                        );
+                    }
                 }
                 EndPaint(self.hwnd, &paint);
             }
+        }
+
+        /// Re-snapshots the UIA tree after layout; free until a UIA client first connects.
+        fn refresh_accessibility(&mut self, force: bool) {
+            if (force || ax::is_active()) && !self.hwnd.is_null() {
+                let (layout, focus) = self.host.accessibility_layout();
+                ax::update(self.hwnd, &layout, focus);
+            }
+        }
+
+        /// Performs actions queued by UIA pattern methods, then refreshes the snapshot.
+        fn perform_accessibility_actions(&mut self) {
+            for (target, action, center) in ax::take_actions() {
+                self.host
+                    .perform_accessibility_action(target, &action, center);
+            }
+            self.refresh_accessibility(false);
         }
 
         fn sync(&mut self) {
@@ -354,7 +433,22 @@ mod win32 {
                     }
                 }
                 if self.host.dirty {
-                    InvalidateRect(self.hwnd, null(), 0);
+                    // Re-render only damaged tiles now, then invalidate just those rectangles
+                    // so WM_PAINT blits sub-rectangles instead of the whole client area.
+                    match self.host.render() {
+                        Ok(()) => {
+                            for r in self.host.damage_rects() {
+                                let rect = Rect {
+                                    left: r.x as i32,
+                                    top: r.y as i32,
+                                    right: (r.x + r.width) as i32,
+                                    bottom: (r.y + r.height) as i32,
+                                };
+                                InvalidateRect(self.hwnd, &rect, 0);
+                            }
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
                 }
                 let captured = GetCapture() == self.hwnd;
                 if self.host.input.capture.captured().is_some() {
@@ -401,11 +495,51 @@ mod win32 {
             }
         }
 
+        /// Translates a `WM_POINTER*` message into a touch event. Only finger contacts are
+        /// handled: mouse and pen pointers return `None`, so `DefWindowProc` keeps promoting
+        /// them to the legacy `WM_MOUSE*` messages handled elsewhere. (`EnableMouseInPointer`
+        /// is deliberately not called: it would route the mouse through this path too and
+        /// change established mouse behavior.)
+        fn touch(&self, id: u32, w: usize) -> Option<Event> {
+            let pointer = u64::from((w & 0xffff) as u16);
+            if id == WM_POINTERCAPTURECHANGED {
+                // The pointer is already gone, so there is no position to query. Unknown
+                // identifiers (mouse, pen) are ignored by the gesture recognizer.
+                return Some(Event::Touch {
+                    id: pointer,
+                    phase: TouchPhase::Cancelled,
+                    pos: Point::new(0., 0.),
+                });
+            }
+            let mut info: PointerInfo = unsafe { std::mem::zeroed() };
+            if unsafe { GetPointerInfo(pointer as u32, &mut info) } == 0 || info.kind != PT_TOUCH {
+                return None;
+            }
+            let mut p = WinPoint {
+                x: info.pixel.x,
+                y: info.pixel.y,
+            };
+            unsafe {
+                ScreenToClient(self.hwnd, &mut p);
+            }
+            let phase = match id {
+                WM_POINTERDOWN => TouchPhase::Started,
+                WM_POINTERUP => TouchPhase::Ended,
+                _ => TouchPhase::Moved,
+            };
+            Some(Event::Touch {
+                id: pointer,
+                phase,
+                pos: Point::new(p.x as f32, p.y as f32),
+            })
+        }
+
         fn message(&mut self, id: u32, w: usize, l: isize) -> Option<isize> {
             let prev = self.host.input.cursor;
             let mut result = Some(0);
             match id {
                 WM_DESTROY => {
+                    ax::shutdown(self.hwnd);
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
@@ -418,7 +552,15 @@ mod win32 {
                     self.hwnd = null_mut();
                     return Some(0);
                 }
-                WM_PAINT => self.paint(),
+                WM_GETOBJECT if ax::is_root_request(l) => {
+                    self.refresh_accessibility(true);
+                    return Some(ax::get_object(self.hwnd, w, l));
+                }
+                ax::WM_AX_ACTION => self.perform_accessibility_actions(),
+                WM_PAINT => {
+                    self.paint();
+                    self.refresh_accessibility(false);
+                }
                 WM_SIZE => {
                     if w != 1 {
                         // SIZE_MINIMIZED
@@ -493,6 +635,10 @@ mod win32 {
                         }
                     }
                 }
+                WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                    let event = self.touch(id, w)?;
+                    self.host.dispatch(event);
+                }
                 WM_DROPFILES => {
                     self.host.dispatch(file_drop(w as Handle));
                 }
@@ -523,6 +669,17 @@ mod win32 {
             }
         });
         reply.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, id, w, l) })
+    }
+
+    /// Keeps the window thread in a single-threaded COM apartment while UIA may call into it.
+    struct ComApartment(bool);
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            if self.0 {
+                ax::uninitialize_thread();
+            }
+        }
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -568,6 +725,7 @@ mod win32 {
             ..Default::default()
         };
         let host = Host::new(config, widget)?;
+        let _apartment = ComApartment(ax::initialize_thread());
         unsafe {
             let instance = GetModuleHandleW(null());
             let class = Class {
@@ -618,6 +776,7 @@ mod win32 {
                 timer: false,
                 text: Utf16Input::default(),
                 error: None,
+                scratch: Vec::new(),
             };
             window.sync();
             WINDOW.set(Some(window));

@@ -1,8 +1,9 @@
 //! Searchable, keyboard-accessible combo box widget.
 use super::{PickList, SearchField};
 use crate::{
-    Canvas, Constraints, Event, EventResponse, Key, LayerStack, LayoutNode, MouseButton, Rect,
-    Size, UiContext, Widget, WidgetId,
+    AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, Event, EventResponse, Key,
+    LayerStack, LayoutNode, MouseButton, Rect, Semantics, Size, UiContext, Widget, WidgetId,
+    widget::keyboard_action,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -16,6 +17,7 @@ pub struct ComboBox {
     matches: Vec<usize>,
     selected: Option<usize>,
     disabled: bool,
+    label: Option<String>,
 }
 impl ComboBox {
     /// Creates an empty query with no committed selection.
@@ -35,7 +37,14 @@ impl ComboBox {
             options,
             selected: None,
             disabled: false,
+            label: None,
         }
+    }
+    /// Sets the accessible name, normally the visible field label (`"Assignee"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Shares the host's dismissal stack.
     #[must_use]
@@ -111,6 +120,19 @@ impl Widget for ComboBox {
         self.bounds = r;
         let mut node = self.field.layout(r, c);
         node.label = "ComboBox".into();
+        node.semantics = Some(
+            Semantics::new(AccessRole::ComboBox)
+                .named(self.label.as_deref().unwrap_or("Search and select"))
+                .with_text_value(self.query())
+                .expanded(self.is_open())
+                .disabled(self.disabled)
+                .with_actions(&[
+                    AccessActionKind::Focus,
+                    AccessActionKind::SetValue,
+                    AccessActionKind::Expand,
+                    AccessActionKind::Collapse,
+                ]),
+        );
         if self.is_open() {
             if let Some(popup) = self.popup.layout(r, c).children.pop() {
                 node.children.push(popup);
@@ -124,6 +146,48 @@ impl Widget for ComboBox {
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.field.ime_cursor_rect(c)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        if self.disabled {
+            return EventResponse::IGNORED;
+        }
+        if target == self.id() {
+            if let AccessAction::SetValueText(text) = action {
+                self.field.set_value(text.clone());
+                self.selected = None;
+                self.filter();
+                self.show(c);
+                return EventResponse::HANDLED_REPAINT;
+            }
+        }
+        let key = match action {
+            AccessAction::Expand if !self.is_open() => Some(Key::ArrowDown),
+            AccessAction::Collapse if self.is_open() => Some(Key::Escape),
+            _ => None,
+        };
+        match key {
+            Some(key) if target == self.id() => {
+                let focused = UiContext {
+                    focused: Some(target),
+                    ..*c
+                };
+                let mut response = self.handle_event(
+                    &Event::KeyDown {
+                        key,
+                        modifiers: crate::Modifiers::default(),
+                    },
+                    &focused,
+                );
+                response.request_focus |= response.handled;
+                response
+            }
+            _ => keyboard_action(self, target, action, c),
+        }
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         if self.disabled || self.is_open() && !self.popup.top() {

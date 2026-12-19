@@ -288,6 +288,13 @@ impl TrueTypeFont {
         }
     }
 
+    /// `true` when `glyph_id` has `glyf` outline data (empty glyphs such as spaces,
+    /// and bitmap-only emoji glyphs, have none).
+    #[must_use]
+    pub fn has_outline(&self, glyph_id: u16) -> bool {
+        self.glyph_data_range(glyph_id).is_some()
+    }
+
     fn glyph_data_range(&self, glyph_id: u16) -> Option<(usize, usize)> {
         if glyph_id >= self.num_glyphs {
             return None;

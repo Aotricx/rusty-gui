@@ -1,0 +1,737 @@
+//! Expandable file and folder tree with the WAI-ARIA tree keyboard model.
+use super::kit::{RowList, chevron, focus_ring, ink_on, panel, row_focus};
+use crate::{
+    AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    Theme, UiContext, Widget, WidgetId, WidgetRole, font,
+    widgets::{IconName, draw_icon, label},
+};
+
+/// How a file differs from its baseline. Each change has a distinct letter and shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChange {
+    /// Newly created (`A`, plus sign).
+    Added,
+    /// Edited in place (`M`, dot).
+    Modified,
+    /// Removed (`D`, strike-through name).
+    Deleted,
+}
+impl FileChange {
+    /// Human-readable word used in accessible names.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Modified => "modified",
+            Self::Deleted => "deleted",
+        }
+    }
+    /// One-letter badge.
+    #[must_use]
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::Added => "A",
+            Self::Modified => "M",
+            Self::Deleted => "D",
+        }
+    }
+    fn ink(self, t: &Theme) -> Color {
+        match self {
+            Self::Added => t.palette.success,
+            Self::Modified => t.palette.warning,
+            Self::Deleted => t.palette.danger,
+        }
+    }
+}
+
+/// One file or folder.
+#[derive(Debug, Clone)]
+pub struct FileNode {
+    name: String,
+    folder: bool,
+    change: Option<FileChange>,
+    children: Vec<FileNode>,
+    expanded: bool,
+    loaded: bool,
+}
+impl FileNode {
+    /// A leaf file.
+    #[must_use]
+    pub fn file(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            folder: false,
+            change: None,
+            children: Vec::new(),
+            expanded: false,
+            loaded: true,
+        }
+    }
+    /// A folder with known children.
+    #[must_use]
+    pub fn folder(name: impl Into<String>, children: Vec<FileNode>) -> Self {
+        Self {
+            name: name.into(),
+            folder: true,
+            change: None,
+            children,
+            expanded: false,
+            loaded: true,
+        }
+    }
+    /// A folder whose children load on first expansion.
+    #[must_use]
+    pub fn lazy_folder(name: impl Into<String>) -> Self {
+        Self {
+            loaded: false,
+            ..Self::folder(name, Vec::new())
+        }
+    }
+    /// Marks the node as changed.
+    #[must_use]
+    pub fn with_change(mut self, change: FileChange) -> Self {
+        self.change = Some(change);
+        self
+    }
+    /// Initially expands a folder.
+    #[must_use]
+    pub fn with_expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded && self.folder;
+        self
+    }
+    /// Entry name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Flat {
+    path: Vec<usize>,
+    depth: usize,
+}
+
+/// A keyboard- and pointer-navigable tree of files.
+#[derive(Debug)]
+pub struct FileTree {
+    id: WidgetId,
+    name: String,
+    roots: Vec<FileNode>,
+    flat: Vec<Flat>,
+    selected: usize,
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    list: RowList,
+    bounds: Rect,
+    activated: Option<String>,
+    load: Option<String>,
+}
+impl FileTree {
+    /// Creates a tree from top-level nodes.
+    #[must_use]
+    pub fn new(roots: Vec<FileNode>) -> Self {
+        let mut tree = Self {
+            id: WidgetId::next(),
+            name: "Files".into(),
+            roots,
+            flat: Vec::new(),
+            selected: 0,
+            hover: None,
+            pressed: None,
+            list: RowList::default(),
+            bounds: Rect::ZERO,
+            activated: None,
+            load: None,
+        };
+        tree.rebuild();
+        tree
+    }
+    /// Sets the accessible name of the tree.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+    fn node(&self, path: &[usize]) -> Option<&FileNode> {
+        let (first, rest) = path.split_first()?;
+        let mut node = self.roots.get(*first)?;
+        for i in rest {
+            node = node.children.get(*i)?;
+        }
+        Some(node)
+    }
+    fn node_mut(&mut self, path: &[usize]) -> Option<&mut FileNode> {
+        let (first, rest) = path.split_first()?;
+        let mut node = self.roots.get_mut(*first)?;
+        for i in rest {
+            node = node.children.get_mut(*i)?;
+        }
+        Some(node)
+    }
+    fn rebuild(&mut self) {
+        let keep = self.flat.get(self.selected).map(|f| f.path.clone());
+        let mut flat = Vec::new();
+        fn walk(nodes: &[FileNode], prefix: &mut Vec<usize>, out: &mut Vec<Flat>) {
+            for (i, n) in nodes.iter().enumerate() {
+                prefix.push(i);
+                out.push(Flat {
+                    path: prefix.clone(),
+                    depth: prefix.len() - 1,
+                });
+                if n.folder && n.expanded {
+                    walk(&n.children, prefix, out);
+                }
+                prefix.pop();
+            }
+        }
+        walk(&self.roots, &mut Vec::new(), &mut flat);
+        self.flat = flat;
+        self.selected = keep
+            .and_then(|p| self.flat.iter().position(|f| f.path == p))
+            .unwrap_or(0)
+            .min(self.flat.len().saturating_sub(1));
+    }
+    fn path_string(&self, path: &[usize]) -> String {
+        let mut names = Vec::new();
+        let Some((first, rest)) = path.split_first() else {
+            return String::new();
+        };
+        let Some(mut node) = self.roots.get(*first) else {
+            return String::new();
+        };
+        names.push(node.name.as_str());
+        for i in rest {
+            let Some(next) = node.children.get(*i) else {
+                break;
+            };
+            node = next;
+            names.push(node.name.as_str());
+        }
+        names.join("/")
+    }
+    /// Number of currently visible rows.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.flat.len()
+    }
+    /// Slash-joined path of every visible row, top to bottom.
+    #[must_use]
+    pub fn visible_paths(&self) -> Vec<String> {
+        self.flat
+            .iter()
+            .map(|f| self.path_string(&f.path))
+            .collect()
+    }
+    /// Path of the selected row.
+    #[must_use]
+    pub fn selected_path(&self) -> Option<String> {
+        self.flat
+            .get(self.selected)
+            .map(|f| self.path_string(&f.path))
+    }
+    /// Index of the selected visible row.
+    #[must_use]
+    pub fn selected_index(&self) -> usize {
+        self.selected
+    }
+    /// Whether the folder at `path` is expanded.
+    #[must_use]
+    pub fn is_expanded(&self, path: &str) -> bool {
+        self.flat
+            .iter()
+            .position(|f| self.path_string(&f.path) == path)
+            .and_then(|i| self.node(&self.flat[i].path))
+            .is_some_and(|n| n.folder && n.expanded)
+    }
+    /// Hit rectangle of a visible row after layout.
+    #[must_use]
+    pub fn row_bounds(&self, index: usize, ctx: &UiContext<'_>) -> Rect {
+        self.list.row(index, ctx.control_height())
+    }
+    /// Takes the path of a file the user opened.
+    pub fn take_activated(&mut self) -> Option<String> {
+        self.activated.take()
+    }
+    /// Takes the path of a lazy folder that needs its children via [`Self::set_children`].
+    pub fn take_load_requested(&mut self) -> Option<String> {
+        self.load.take()
+    }
+    /// Supplies children for a lazy folder and shows them.
+    pub fn set_children(&mut self, path: &str, children: Vec<FileNode>) {
+        let target = self
+            .flat
+            .iter()
+            .map(|f| f.path.clone())
+            .find(|p| self.path_string(p) == path)
+            .or_else(|| self.find_path(path));
+        if let Some(p) = target {
+            if let Some(node) = self.node_mut(&p) {
+                node.children = children;
+                node.loaded = true;
+            }
+            self.rebuild();
+        }
+    }
+    fn find_path(&self, path: &str) -> Option<Vec<usize>> {
+        let mut parts = path.split('/');
+        let first = parts.next()?;
+        let mut idx = vec![self.roots.iter().position(|n| n.name == first)?];
+        let mut node = self.roots.get(idx[0])?;
+        for part in parts {
+            let i = node.children.iter().position(|n| n.name == part)?;
+            idx.push(i);
+            node = &node.children[i];
+        }
+        Some(idx)
+    }
+    fn set_expanded(&mut self, row: usize, open: bool) -> bool {
+        let Some(path) = self.flat.get(row).map(|f| f.path.clone()) else {
+            return false;
+        };
+        let name = self.path_string(&path);
+        let Some(node) = self.node_mut(&path) else {
+            return false;
+        };
+        if !node.folder || node.expanded == open {
+            return false;
+        }
+        node.expanded = open;
+        let lazy = open && !node.loaded;
+        if lazy {
+            self.load = Some(name);
+        }
+        self.rebuild();
+        true
+    }
+    fn expanded_at(&self, row: usize) -> Option<bool> {
+        let n = self.node(&self.flat.get(row)?.path)?;
+        n.folder.then_some(n.expanded)
+    }
+    fn activate(&mut self, row: usize) {
+        self.selected = row;
+        match self.expanded_at(row) {
+            Some(open) => {
+                self.set_expanded(row, !open);
+            }
+            None => self.activated = self.selected_path(),
+        }
+    }
+    fn parent_row(&self, row: usize) -> Option<usize> {
+        let f = self.flat.get(row)?;
+        let parent = &f.path[..f.path.len().checked_sub(1)?];
+        if parent.is_empty() {
+            return None;
+        }
+        self.flat.iter().position(|g| g.path == parent)
+    }
+    fn expand_siblings(&mut self) {
+        let Some(f) = self.flat.get(self.selected).cloned() else {
+            return;
+        };
+        let parent = f.path[..f.path.len() - 1].to_vec();
+        let rows: Vec<usize> = (0..self.flat.len())
+            .filter(|&i| {
+                let g = &self.flat[i];
+                g.path.len() == f.path.len() && g.path[..g.path.len() - 1] == parent[..]
+            })
+            .collect();
+        let keep = f.path.clone();
+        for row in rows.into_iter().rev() {
+            self.set_expanded(row, true);
+        }
+        if let Some(i) = self.flat.iter().position(|g| g.path == keep) {
+            self.selected = i;
+        }
+    }
+    fn metrics(&self, ctx: &UiContext<'_>) -> (f32, f32) {
+        (ctx.control_height(), ctx.theme.spacing.s1)
+    }
+    fn body(&self, r: Rect, ctx: &UiContext<'_>) -> Rect {
+        let (_, inset) = self.metrics(ctx);
+        r.inset(Insets::all(inset))
+    }
+    fn reveal(&mut self, ctx: &UiContext<'_>) {
+        let (h, _) = self.metrics(ctx);
+        self.list.reveal(self.selected, self.flat.len(), h);
+    }
+    fn hit(&self, p: Point, ctx: &UiContext<'_>) -> Option<usize> {
+        self.list.hit(p, self.flat.len(), ctx.control_height())
+    }
+    fn indent(&self, depth: usize, t: &Theme) -> f32 {
+        depth as f32 * t.spacing.s4
+    }
+    fn chevron_zone(&self, row: Rect, depth: usize, t: &Theme) -> Rect {
+        Rect::new(
+            row.x + t.spacing.s2 + self.indent(depth, t),
+            row.y,
+            t.spacing.s6,
+            row.height,
+        )
+    }
+    fn row_name(&self, i: usize) -> String {
+        let Some(node) = self.flat.get(i).and_then(|f| self.node(&f.path)) else {
+            return String::new();
+        };
+        match node.change {
+            Some(c) => format!("{}, {}", node.name, c.label()),
+            None => node.name.clone(),
+        }
+    }
+    fn row_fill(&self, i: usize, t: &Theme) -> Color {
+        let p = &t.palette;
+        if self.pressed == Some(i) && self.hover == Some(i) {
+            p.press
+        } else if self.selected == i {
+            p.selected
+        } else if self.hover == Some(i) {
+            p.hover
+        } else {
+            p.surface
+        }
+    }
+    fn draw_row(&self, c: &mut Canvas<'_>, i: usize, radii: CornerRadii, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        let Some(flat) = self.flat.get(i) else {
+            return;
+        };
+        let Some(node) = self.node(&flat.path) else {
+            return;
+        };
+        let row = self.list.row(i, ctx.control_height());
+        let fill = self.row_fill(i, t);
+        let focused = self.selected == i && ctx.is_focus_visible(self.id);
+        if fill != p.surface {
+            c.fill_rounded_rect(row, radii, fill);
+        }
+        if focused {
+            row_focus(c, row, radii, t);
+        }
+        let zone = self.chevron_zone(row, flat.depth, t);
+        if node.folder {
+            chevron(c, zone.center(), node.expanded, p.muted, t);
+        }
+        let icon_d = s.s4;
+        let icon_x = zone.right();
+        let icon = if node.folder {
+            IconName::Folder
+        } else {
+            IconName::File
+        };
+        draw_icon(
+            c,
+            Rect::new(icon_x, row.center().y - icon_d * 0.5, icon_d, icon_d),
+            icon,
+            t.focus_width * 0.75,
+            if node.folder { p.text } else { p.muted },
+        );
+        let badge_w = s.s4 + s.s1;
+        let right = row.right() - s.s2;
+        let text_x = icon_x + icon_d + s.s2;
+        let text_w = (right
+            - text_x
+            - if node.change.is_some() {
+                badge_w + s.s2
+            } else {
+                0.
+            })
+        .max(0.);
+        let deleted = node.change == Some(FileChange::Deleted);
+        let ink = if deleted { p.muted } else { p.text };
+        let size = t.type_scale.copy;
+        label(
+            c,
+            Rect::new(text_x, row.y, text_w, row.height),
+            &node.name,
+            size,
+            ink,
+            false,
+        );
+        if deleted {
+            let w = font::measure_text(&node.name, size, FontWeight::Medium)
+                .width
+                .min(text_w);
+            c.draw_line(
+                Point::new(text_x, row.center().y),
+                Point::new(text_x + w, row.center().y),
+                t.focus_width * 0.5,
+                ink,
+            );
+        }
+        if let Some(change) = node.change {
+            let b = Rect::new(
+                right - badge_w,
+                row.center().y - badge_w * 0.5,
+                badge_w,
+                badge_w,
+            );
+            let ink = change.ink(t);
+            let br = CornerRadii::all(t.radii.sm);
+            c.fill_rounded_rect(b, br, p.surface.mix(ink, 0.12));
+            c.stroke_rounded_rect(b, br, t.focus_width * 0.5, ink);
+            label(
+                c,
+                b,
+                change.letter(),
+                t.type_scale.label,
+                ink_or(ink, b, t),
+                true,
+            );
+            // Shape cue beside the letter keeps the state legible without color.
+            let m = Point::new(b.x - s.s2, b.center().y);
+            match change {
+                FileChange::Added => {
+                    c.draw_line(
+                        Point::new(m.x - s.s1, m.y),
+                        Point::new(m.x + s.s1, m.y),
+                        t.focus_width * 0.75,
+                        ink,
+                    );
+                    c.draw_line(
+                        Point::new(m.x, m.y - s.s1),
+                        Point::new(m.x, m.y + s.s1),
+                        t.focus_width * 0.75,
+                        ink,
+                    );
+                }
+                FileChange::Modified => c.fill_circle(m, s.s1, ink),
+                FileChange::Deleted => {
+                    c.draw_line(
+                        Point::new(m.x - s.s1, m.y),
+                        Point::new(m.x + s.s1, m.y),
+                        t.focus_width * 0.75,
+                        ink,
+                    );
+                }
+            }
+        }
+    }
+}
+fn ink_or(ink: Color, bg_rect: Rect, t: &Theme) -> Color {
+    let _ = bg_rect;
+    let bg = t.palette.surface.mix(ink, 0.12);
+    if ink.contrast_ratio(bg) >= 4.5 {
+        ink
+    } else {
+        ink_on(bg, t)
+    }
+}
+
+impl Widget for FileTree {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let (h, inset) = self.metrics(ctx);
+        c.constrain(Size::new(
+            ctx.theme.spacing.s8 * 10.,
+            self.flat.len() as f32 * h + inset * 2.,
+        ))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        self.list.bounds = self.body(r, ctx);
+        let (h, _) = self.metrics(ctx);
+        self.list.clamp(self.flat.len(), h);
+        let p = &ctx.theme.palette;
+        let mut node = LayoutNode::new(self.id, "FileTree", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::Tree).named(self.name.clone()))
+            .with_clip_policy(crate::ClipPolicy::ScrollViewport)
+            .with_contrast(p.text, p.surface, false);
+        for i in self.list.range(self.flat.len(), h) {
+            let open = self.expanded_at(i);
+            let mut sem = Semantics::new(AccessRole::TreeItem)
+                .named(self.row_name(i))
+                .selected(self.selected == i);
+            if let Some(open) = open {
+                sem = sem.expanded(open).with_actions(&[
+                    AccessActionKind::Press,
+                    AccessActionKind::Focus,
+                    AccessActionKind::Expand,
+                    AccessActionKind::Collapse,
+                ]);
+            }
+            node.children.push(
+                LayoutNode::new(
+                    self.id.derived(i as u32),
+                    self.row_name(i),
+                    WidgetRole::Control,
+                    self.list.row(i, h),
+                )
+                .with_semantics(sem)
+                .with_contrast(p.text, self.row_fill(i, ctx.theme), false),
+            );
+        }
+        node
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        focus_ring(c, self.bounds, t.radii.lg, ctx, self.id);
+        let inner = panel(c, self.bounds, t);
+        let h = ctx.control_height();
+        c.push_clip(self.list.bounds);
+        for i in self.list.range(self.flat.len(), h) {
+            self.draw_row(c, i, inner, ctx);
+        }
+        c.pop_clip();
+        self.list.thumb(c, self.flat.len(), h, t);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let old = self.hover;
+        let h = ctx.control_height();
+        match e {
+            Event::PointerMove(pos) => self.hover = self.hit(*pos, ctx),
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.hover = self.hit(*pos, ctx);
+                self.pressed = self.hover;
+                if let Some(i) = self.hover {
+                    self.selected = i;
+                    let flat_depth = self.flat.get(i).map_or(0, |f| f.depth);
+                    let zone = self.chevron_zone(self.list.row(i, h), flat_depth, ctx.theme);
+                    if zone.contains_half_open(*pos) && self.expanded_at(i).is_some() {
+                        let open = self.expanded_at(i).unwrap_or(false);
+                        self.set_expanded(i, !open);
+                        self.pressed = None;
+                    }
+                    return EventResponse {
+                        request_focus: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    };
+                }
+                return EventResponse {
+                    release_focus: ctx.is_focused(self.id),
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.hover = self.hit(*pos, ctx);
+                if let Some(i) = self.pressed.take() {
+                    if self.hover == Some(i) {
+                        self.activate(i);
+                    }
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+            Event::Scroll { pos, delta_y, .. } if self.list.bounds.contains(*pos) => {
+                if self.list.scroll_by(*delta_y, self.flat.len(), h) {
+                    self.hover = self.hit(*pos, ctx);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                return EventResponse::IGNORED;
+            }
+            Event::FocusLost => {
+                self.pressed = None;
+                self.hover = None;
+                return EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+                let last = self.flat.len().saturating_sub(1);
+                match key {
+                    Key::ArrowDown => self.selected = (self.selected + 1).min(last),
+                    Key::ArrowUp => self.selected = self.selected.saturating_sub(1),
+                    Key::Home => self.selected = 0,
+                    Key::End => self.selected = last,
+                    Key::PageDown | Key::PageUp => {
+                        let page = ((self.list.bounds.height / h).floor() as usize).max(1);
+                        self.selected = if *key == Key::PageDown {
+                            (self.selected + page).min(last)
+                        } else {
+                            self.selected.saturating_sub(page)
+                        };
+                    }
+                    Key::ArrowRight => match self.expanded_at(self.selected) {
+                        Some(false) => {
+                            self.set_expanded(self.selected, true);
+                        }
+                        Some(true) if self.selected < last => self.selected += 1,
+                        _ => {}
+                    },
+                    Key::ArrowLeft => {
+                        if self.expanded_at(self.selected) == Some(true) {
+                            self.set_expanded(self.selected, false);
+                        } else if let Some(parent) = self.parent_row(self.selected) {
+                            self.selected = parent;
+                        }
+                    }
+                    Key::Enter | Key::Character(' ') => self.activate(self.selected),
+                    Key::Character('*') => self.expand_siblings(),
+                    Key::Character(ch) if !modifiers.primary() && !modifiers.alt => {
+                        let ch = ch.to_ascii_lowercase();
+                        let n = self.flat.len();
+                        let hit = (1..=n).map(|k| (self.selected + k) % n).find(|&i| {
+                            self.flat
+                                .get(i)
+                                .and_then(|f| self.node(&f.path))
+                                .and_then(|node| node.name.chars().next())
+                                .is_some_and(|first| first.to_ascii_lowercase() == ch)
+                        });
+                        match hit {
+                            Some(i) => self.selected = i,
+                            None => return EventResponse::IGNORED,
+                        }
+                    }
+                    _ => return EventResponse::IGNORED,
+                }
+                self.pressed = None;
+                self.reveal(ctx);
+                return EventResponse::HANDLED_REPAINT;
+            }
+            _ => {}
+        }
+        EventResponse {
+            needs_repaint: old != self.hover,
+            ..EventResponse::IGNORED
+        }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let Some(row) = (0..self.flat.len()).find(|&i| self.id.derived(i as u32) == target) else {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        };
+        let response = match action {
+            AccessAction::Press => {
+                self.activate(row);
+                EventResponse::HANDLED_REPAINT
+            }
+            AccessAction::Expand => {
+                self.selected = row;
+                self.set_expanded(row, true);
+                EventResponse::HANDLED_REPAINT
+            }
+            AccessAction::Collapse => {
+                self.selected = row;
+                self.set_expanded(row, false);
+                EventResponse::HANDLED_REPAINT
+            }
+            AccessAction::Focus => {
+                self.selected = row;
+                EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                }
+            }
+            _ => EventResponse::IGNORED,
+        };
+        self.reveal(ctx);
+        response
+    }
+}

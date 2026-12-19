@@ -182,10 +182,9 @@ impl TextLayout {
                         ..self.lines[last]
                             .end_with_newline
                             .saturating_add_signed(delta);
-                    self.text.replace_range(
-                        removed.clone(),
-                        &buffer.text()[removed.start..removed.end.saturating_add_signed(delta)],
-                    );
+                    let inserted =
+                        buffer.slice(removed.start..removed.end.saturating_add_signed(delta));
+                    self.text.replace_range(removed.clone(), &inserted);
                     self.version = Some(buffer.version);
                     return self.splice(first..last + 1, affected, delta, &[]);
                 }

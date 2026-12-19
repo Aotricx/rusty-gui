@@ -289,7 +289,10 @@ impl EditorState {
     /// Returns the currently selected text slice (empty if selection is collapsed).
     #[must_use]
     pub fn selected_text(&self) -> &str {
-        self.buffer.slice(self.selection.range())
+        let r = self.selection.range();
+        let start = self.buffer.clamp_offset(r.start);
+        let end = self.buffer.clamp_offset(r.end).max(start);
+        &self.buffer.as_str()[start..end]
     }
 
     /// Returns the active caret's [`TextPosition`] (`head` + `affinity`).
@@ -355,7 +358,7 @@ impl EditorState {
             Edit::SelectWordAt(offset) => {
                 self.history.break_coalescing();
                 self.preferred_x = None;
-                let range = word_range_at(self.buffer.as_str(), offset);
+                let range = self.local_range(offset, word_range_at);
                 let next = Selection::new(range.start, range.end);
                 let changed = self.selection != next;
                 self.selection = next;
@@ -366,7 +369,7 @@ impl EditorState {
                 self.history.break_coalescing();
                 self.preferred_x = None;
                 let range = if self.multiline {
-                    line_range_at(self.buffer.as_str(), offset)
+                    self.local_range(offset, line_range_at)
                 } else {
                     0..self.buffer.len()
                 };
@@ -430,7 +433,7 @@ impl EditorState {
                 self.drag_mode = Some(DragMode::Char);
             }
             2 => {
-                let word = word_range_at(self.buffer.as_str(), pos.byte);
+                let word = self.local_range(pos.byte, word_range_at);
                 self.selection = Selection::new(word.start, word.end);
                 self.affinity = Affinity::Downstream;
                 self.drag_mode = Some(DragMode::Word {
@@ -440,7 +443,7 @@ impl EditorState {
             }
             _ => {
                 let line = if self.multiline {
-                    line_range_at(self.buffer.as_str(), pos.byte)
+                    self.local_range(pos.byte, line_range_at)
                 } else {
                     0..self.buffer.len()
                 };
@@ -470,7 +473,7 @@ impl EditorState {
                 anchor_start,
                 anchor_end,
             } => {
-                let word = word_range_at(self.buffer.as_str(), pos.byte);
+                let word = self.local_range(pos.byte, word_range_at);
                 if word.start < anchor_start {
                     self.selection = Selection::new(anchor_end, word.start);
                 } else {
@@ -483,7 +486,7 @@ impl EditorState {
                 anchor_end,
             } => {
                 let line = if self.multiline {
-                    line_range_at(self.buffer.as_str(), pos.byte)
+                    self.local_range(pos.byte, line_range_at)
                 } else {
                     0..self.buffer.len()
                 };
@@ -599,11 +602,13 @@ impl EditorState {
         }
         // Stage the replacement without first deleting the original bytes. The
         // following preedit or commit then advances the buffer by a single revision.
-        let start = clamp_to_grapheme_boundary(self.text(), r.start);
-        let end = clamp_to_grapheme_boundary(self.text(), r.end).max(start);
+        let start = self.local_point(r.start, clamp_to_grapheme_boundary);
+        let end = self
+            .local_point(r.end, clamp_to_grapheme_boundary)
+            .max(start);
         self.composition_origin = Some(CompositionOrigin {
             selection_before: self.selection,
-            replaced_text: self.text()[start..end].to_owned(),
+            replaced_text: self.buffer.slice(start..end).into_owned(),
             offset: start,
         });
         self.composition = Some(Composition {
@@ -616,7 +621,7 @@ impl EditorState {
     // stable and close the IME transaction before computing any new edit range.
     pub(crate) fn finish_preedit(&mut self) {
         if let Some(mark) = &self.composition {
-            let text = self.buffer.slice(mark.range.clone()).to_owned();
+            let text = self.buffer.slice(mark.range.clone()).into_owned();
             let selection = self.selection;
             self.commit_composition(&text);
             self.selection = selection;
@@ -738,8 +743,10 @@ impl EditorState {
 
     fn apply_replace(&mut self, range: Range<usize>, replacement: &str, kind: EditKind) -> bool {
         let sanitized = sanitize_for_mode(replacement, self.multiline);
-        let start = clamp_to_grapheme_boundary(self.buffer.as_str(), range.start);
-        let end = clamp_to_grapheme_boundary(self.buffer.as_str(), range.end).max(start);
+        let start = self.local_point(range.start, clamp_to_grapheme_boundary);
+        let end = self
+            .local_point(range.end, clamp_to_grapheme_boundary)
+            .max(start);
 
         let sel_before = self.selection;
         let removed = self.buffer.replace_range(start..end, &sanitized);
@@ -840,14 +847,14 @@ impl EditorState {
         movement: Movement,
         layout: Option<&TextLayout>,
     ) -> TextPosition {
-        let text = self.buffer.as_str();
+        let len = self.buffer.len();
         match movement {
-            Movement::Left => TextPosition::at(prev_grapheme(text, origin)),
-            Movement::Right => TextPosition::at(next_grapheme(text, origin)),
-            Movement::WordLeft => TextPosition::at(prev_word(text, origin)),
-            Movement::WordRight => TextPosition::at(next_word(text, origin)),
+            Movement::Left => TextPosition::at(self.local_point(origin, prev_grapheme)),
+            Movement::Right => TextPosition::at(self.local_point(origin, next_grapheme)),
+            Movement::WordLeft => TextPosition::at(self.local_point(origin, prev_word)),
+            Movement::WordRight => TextPosition::at(self.local_point(origin, next_word)),
             Movement::DocStart => TextPosition::at(0),
-            Movement::DocEnd => TextPosition::at(text.len()),
+            Movement::DocEnd => TextPosition::at(len),
             Movement::LineStart => {
                 if let Some(layout) = layout {
                     let line_idx =
@@ -855,7 +862,7 @@ impl EditorState {
                     let start = layout.lines.get(line_idx).map_or(0, |l| l.range.start);
                     TextPosition::new(start, Affinity::Downstream)
                 } else {
-                    TextPosition::at(line_range_at(text, origin).start)
+                    TextPosition::at(self.local_range(origin, line_range_at).start)
                 }
             }
             Movement::LineEnd => {
@@ -870,10 +877,10 @@ impl EditorState {
                         };
                         TextPosition::new(line.range.end, aff)
                     } else {
-                        TextPosition::at(text.len())
+                        TextPosition::at(len)
                     }
                 } else {
-                    TextPosition::at(line_range_at(text, origin).end)
+                    TextPosition::at(self.local_range(origin, line_range_at).end)
                 }
             }
             Movement::Up => self.move_vertical(origin, -1, layout),
@@ -928,7 +935,14 @@ impl EditorState {
         }
 
         // Fallback vertical movement over logical lines when no `TextLayout` is supplied.
-        let text = self.buffer.as_str();
+        // Work on a window of rows around `origin`, wide enough to reach the target line.
+        let reach = delta_lines.unsigned_abs() + 1;
+        let row = self.buffer.row_of(origin);
+        let base = self.buffer.line_start(row.saturating_sub(reach));
+        let window_end = self.buffer.line_end(row.saturating_add(reach));
+        let window = self.buffer.slice(base..window_end);
+        let text: &str = &window;
+        let origin = origin.clamp(base, window_end) - base;
         let cur_range = line_range_at(text, origin);
         let target_col = grapheme_count(&text[cur_range.start..origin]);
 
@@ -959,7 +973,7 @@ impl EditorState {
             return TextPosition::at(0);
         }
         if delta_lines > 0 && cur_idx >= last_idx {
-            return TextPosition::at(text.len());
+            return TextPosition::at(base + text.len());
         }
 
         let target_idx = if delta_lines < 0 {
@@ -975,13 +989,52 @@ impl EditorState {
             }
             byte = next_grapheme(text, byte).min(target_range.end);
         }
-        TextPosition::at(byte)
+        TextPosition::at(base + byte)
     }
 
     fn clamp_selection(&mut self) {
-        let text = self.buffer.as_str();
-        self.selection.anchor = clamp_to_grapheme_boundary(text, self.selection.anchor);
-        self.selection.head = clamp_to_grapheme_boundary(text, self.selection.head);
+        self.selection.anchor = self.local_point(self.selection.anchor, clamp_to_grapheme_boundary);
+        self.selection.head = self.local_point(self.selection.head, clamp_to_grapheme_boundary);
+    }
+
+    /// Runs a segmentation function over a contiguous window of whole lines around
+    /// `offset`, widening the window until the result no longer touches a window edge
+    /// that is not a document edge. Cost is proportional to the surrounding lines,
+    /// not to the document.
+    fn local_range(&self, offset: usize, f: fn(&str, usize) -> Range<usize>) -> Range<usize> {
+        let len = self.buffer.len();
+        let offset = offset.min(len);
+        let row = self.buffer.row_of(offset);
+        let mut reach = 1;
+        loop {
+            let start = self.buffer.line_start(row.saturating_sub(reach));
+            let end = self.buffer.line_end(row.saturating_add(reach)).max(offset);
+            let window = self.buffer.slice(start..end);
+            let r = f(&window, offset - start);
+            let touches = (r.start == 0 && start > 0) || (r.end >= window.len() && end < len);
+            if !touches || (start == 0 && end >= len) {
+                return start + r.start..start + r.end;
+            }
+            reach *= 4;
+        }
+    }
+
+    fn local_point(&self, offset: usize, f: fn(&str, usize) -> usize) -> usize {
+        let len = self.buffer.len();
+        let offset = offset.min(len);
+        let row = self.buffer.row_of(offset);
+        let mut reach = 1;
+        loop {
+            let start = self.buffer.line_start(row.saturating_sub(reach));
+            let end = self.buffer.line_end(row.saturating_add(reach)).max(offset);
+            let window = self.buffer.slice(start..end);
+            let p = f(&window, offset - start);
+            let touches = (p == 0 && start > 0) || (p >= window.len() && end < len);
+            if !touches || (start == 0 && end >= len) {
+                return start + p;
+            }
+            reach *= 4;
+        }
     }
 }
 

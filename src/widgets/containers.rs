@@ -1,8 +1,8 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
 use super::mouse_area::position;
 use crate::{
-    Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode, OverlapPolicy, Rect, Size,
-    UiContext, Widget, WidgetId, WidgetRole, layout_engine::*,
+    AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
+    OverlapPolicy, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, layout_engine::*,
 };
 
 struct Item {
@@ -177,6 +177,26 @@ impl Widget for Group {
             .child
             .ime_cursor_rect(&self.context(c))
     }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let ctx = self.context(c);
+        for i in (0..self.items.len()).rev() {
+            let response = self.items[i]
+                .child
+                .handle_accessibility_action(target, action, &ctx);
+            if response.handled || response.needs_repaint || response.request_focus {
+                if response.request_focus {
+                    self.focus = Some(i);
+                }
+                return response;
+            }
+        }
+        EventResponse::IGNORED
+    }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let ctx = self.context(c);
         let mut result = EventResponse::IGNORED;
@@ -297,6 +317,14 @@ macro_rules! group {
             fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
                 self.0.handle_event(e, c)
             }
+            fn handle_accessibility_action(
+                &mut self,
+                t: WidgetId,
+                a: &AccessAction,
+                c: &UiContext<'_>,
+            ) -> EventResponse {
+                self.0.handle_accessibility_action(t, a, c)
+            }
             fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
                 self.0.ime_cursor_rect(c)
             }
@@ -389,6 +417,14 @@ impl<W: Widget> Widget for Container<W> {
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         self.child.handle_event(e, c)
     }
+    fn handle_accessibility_action(
+        &mut self,
+        t: WidgetId,
+        a: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        self.child.handle_accessibility_action(t, a, c)
+    }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.child.ime_cursor_rect(c)
     }
@@ -446,6 +482,15 @@ impl Widget for Responsive {
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let ctx = self.context(c);
         self.views[self.active].handle_event(e, &ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        t: WidgetId,
+        a: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let ctx = self.context(c);
+        self.views[self.active].handle_accessibility_action(t, a, &ctx)
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.views[self.active].ime_cursor_rect(&self.context(c))

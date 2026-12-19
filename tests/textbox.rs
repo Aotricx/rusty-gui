@@ -599,7 +599,7 @@ fn selection_pixels_and_geometry_in_both_modes_and_densities() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
             let mut h = HeadlessHost::new(
-                TextBox::new().with_value("    "),
+                TextBox::new().with_label("Spaces").with_value("    "),
                 theme.clone(),
                 320,
                 96,

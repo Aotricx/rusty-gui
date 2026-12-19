@@ -1,8 +1,9 @@
 //! Stepped slider and passive progress indicator.
 use super::{Control, data_viz::Fill};
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
-    MouseButton, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessRole, AccessValue, Canvas, Color, Constraints, CornerRadii, Event,
+    EventResponse, Insets, Key, LayoutNode, MouseButton, Rect, Semantics, Size, UiContext, Widget,
+    WidgetId, WidgetRole, widget::keyboard_action,
 };
 
 fn track<const VERTICAL: bool>(
@@ -55,6 +56,7 @@ pub struct OrientedSlider<const VERTICAL: bool> {
     max: f32,
     value: f32,
     step: f32,
+    label: Option<String>,
 }
 
 impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
@@ -73,7 +75,14 @@ impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
             max,
             value: value.max(min).min(max),
             step: 1.,
+            label: None,
         }
+    }
+    /// Sets the accessible name announced by assistive technology.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Sets the step size for pointer snapping and arrow navigation.
     #[must_use]
@@ -139,14 +148,21 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.control.bounds = r;
         let p = &ctx.theme.palette;
-        LayoutNode::new(
-            self.id(),
-            if VERTICAL { "VerticalSlider" } else { "Slider" },
-            WidgetRole::Control,
-            r,
-        )
-        .with_interactive(!self.is_disabled())
-        .with_contrast(p.muted, p.surface, true)
+        let default = if VERTICAL { "VerticalSlider" } else { "Slider" };
+        LayoutNode::new(self.id(), default, WidgetRole::Control, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Slider)
+                    .named(self.label.as_deref().unwrap_or(default))
+                    .with_range(
+                        f64::from(self.value),
+                        f64::from(self.min),
+                        f64::from(self.max),
+                        f64::from(self.step),
+                    )
+                    .disabled(self.is_disabled()),
+            )
+            .with_interactive(!self.is_disabled())
+            .with_contrast(p.muted, p.surface, true)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
@@ -202,6 +218,23 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
             weight,
             if self.is_disabled() { p.muted } else { p.text },
         );
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target != self.id() || self.is_disabled() {
+            return EventResponse::IGNORED;
+        }
+        match action {
+            AccessAction::SetValueNumber(v) if v.is_finite() => {
+                self.set_value(*v as f32);
+                EventResponse::HANDLED_REPAINT
+            }
+            _ => keyboard_action(self, target, action, ctx),
+        }
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.is_disabled() {
@@ -278,6 +311,7 @@ pub struct ProgressBar {
     value: Fill,
     max: f32,
     tone: ProgressTone,
+    label: Option<String>,
 }
 impl ProgressBar {
     /// Creates a bar. Zero or invalid maximum displays an empty track.
@@ -290,7 +324,14 @@ impl ProgressBar {
             value: Fill::new(value.max(0.).min(max)),
             max,
             tone: ProgressTone::default(),
+            label: None,
         }
+    }
+    /// Sets the accessible name describing what is progressing (`"Upload"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Chooses a semantic fill.
     #[must_use]
@@ -329,11 +370,22 @@ impl Widget for ProgressBar {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
-        LayoutNode::new(self.id, "Progress", WidgetRole::Surface, r).with_contrast(
-            self.color(ctx),
-            ctx.theme.palette.surface_sunken,
-            true,
-        )
+        LayoutNode::new(self.id, "Progress", WidgetRole::Surface, r)
+            .with_semantics(
+                Semantics::new(AccessRole::ProgressBar)
+                    .named(self.label.as_deref().unwrap_or("Task progress"))
+                    .with_value(AccessValue::Number {
+                        now: f64::from(self.value.target),
+                        min: 0.,
+                        max: f64::from(self.max.max(f32::EPSILON)),
+                        step: 0.,
+                        text: Some(format!(
+                            "{:.0}%",
+                            self.value.target / self.max.max(f32::EPSILON) * 100.
+                        )),
+                    }),
+            )
+            .with_contrast(self.color(ctx), ctx.theme.palette.surface_sunken, true)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let fraction = if self.max > 0. {

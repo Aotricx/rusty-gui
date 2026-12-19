@@ -177,6 +177,7 @@ fn copy_size(ctx: &UiContext<'_>) -> f32 {
 }
 
 pub mod activity;
+pub mod agent;
 pub mod animated;
 pub mod avatar;
 pub mod badge;
@@ -194,6 +195,7 @@ pub mod dialog;
 pub mod drag_list;
 pub mod icon;
 pub mod image;
+pub mod key_scope;
 pub mod lazy;
 pub mod list;
 pub mod markdown;
@@ -211,6 +213,7 @@ pub mod search_field;
 pub mod segmented;
 pub mod sensor;
 pub mod slider;
+pub mod svg;
 pub mod table;
 pub mod tabs;
 pub mod terminal;
@@ -227,6 +230,18 @@ pub mod virtual_list;
 
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
+};
+pub use agent::{
+    ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
+    ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,
+    Decision, EffortLevel, FileChange, FileNode, FileTree, IndicatorSize, IndicatorStyle,
+    InlineCitation, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole,
+    ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan, PlanStep, PromptInput, Queue,
+    QueueItem, QueueMove, QueueSection, Rating, Reasoning, ReasoningEffort, RiskLevel, SecureInput,
+    Sources, StackFrame, StackTrace, StatusFilter, StreamingText, Subagent, Submission,
+    Suggestions, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
+    TestSuite, TextResponse, ThinkingKind, ThinkingState, ToolCall, ToolState, UsageLevel,
+    VoiceCaption, VoiceEvent, VoiceSession,
 };
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
@@ -250,6 +265,7 @@ pub use dialog::{
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
 pub use image::{ContentFit, Image};
+pub use key_scope::KeyScope;
 pub use lazy::Lazy;
 pub use list::{List, ListRow, ListRowItem, ListVariant};
 pub use markdown::MarkdownView;
@@ -269,6 +285,7 @@ pub use search_field::SearchField;
 pub use segmented::{SegmentOption, SegmentedControl};
 pub use sensor::{Observation, Sensor};
 pub use slider::{ProgressBar, ProgressTone, Slider};
+pub use svg::{Svg, SvgTint};
 pub use table::{
     ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
 };

@@ -14,9 +14,10 @@ pub fn rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(in crate::platform) mod desktop {
     use crate::{
-        Event, Insets, Pixmap, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
+        Canvas, Event, Insets, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
         platform::HostInput,
-        renderer::{CpuSurface, PhysicalSize},
+        renderer::{DamagePresenter, PhysicalSize, PixelRect, rgba_to_bgra_rects},
+        scene::SceneBuilder,
     };
     use std::time::Instant;
 
@@ -30,14 +31,15 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) input: HostInput,
         pub(in crate::platform) last_tick: Option<Instant>,
         pub(in crate::platform) dirty: bool,
-        pixmap: Pixmap,
+        /// Scene-diffing CPU renderer: only damaged tiles are re-rasterized.
+        presenter: DamagePresenter,
         bgra: Vec<u8>,
+        /// Physical rectangles changed by the most recent [`Host::render`].
+        rects: Vec<PixelRect>,
     }
 
-    fn surface(width: u32, height: u32) -> Result<Pixmap, String> {
-        CpuSurface::from_physical(PhysicalSize::new(width, height), 1.)
-            .map(|s| s.pixmap)
-            .map_err(|e| e.to_string())
+    fn surface(width: u32, height: u32) -> Result<DamagePresenter, String> {
+        DamagePresenter::new(PhysicalSize::new(width, height), 1.).map_err(|e| e.to_string())
     }
 
     fn context(
@@ -59,13 +61,14 @@ pub(in crate::platform) mod desktop {
             config: WindowConfig,
             widget: impl Widget + 'static,
         ) -> Result<Self, String> {
-            let pixmap = surface(config.width, config.height)?;
+            let presenter = surface(config.width, config.height)?;
             let mut host = Self {
                 focus: Some(widget.id()),
                 widget: Box::new(widget),
                 config,
-                pixmap,
+                presenter,
                 bgra: Vec::new(),
+                rects: Vec::new(),
                 input: HostInput::default(),
                 last_tick: None,
                 dirty: true,
@@ -75,12 +78,28 @@ pub(in crate::platform) mod desktop {
         }
 
         fn size(&self) -> Size {
-            Size::new(self.pixmap.width as f32, self.pixmap.height as f32)
+            let size = self.presenter.surface().physical_size();
+            Size::new(size.width as f32, size.height as f32)
+        }
+
+        /// Forces the next [`Host::render`] to repaint and report the whole surface
+        /// (window exposure, lost contents).
+        #[cfg_attr(target_os = "windows", allow(dead_code))]
+        pub(in crate::platform) fn invalidate_all(&mut self) {
+            self.presenter.invalidate();
+            self.dirty = true;
+        }
+
+        /// Physical rectangles changed by the most recent [`Host::render`]. Empty means the
+        /// frame is identical to the previous one and nothing needs presenting.
+        pub(in crate::platform) fn damage_rects(&self) -> &[PixelRect] {
+            &self.rects
         }
 
         pub(in crate::platform) fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
-            if w > 0 && h > 0 && (w, h) != (self.pixmap.width, self.pixmap.height) {
-                self.pixmap = surface(w, h)?;
+            let current = self.presenter.surface().physical_size();
+            if w > 0 && h > 0 && (w, h) != (current.width, current.height) {
+                self.presenter = surface(w, h)?;
                 self.dirty = true;
                 self.dispatch(Event::Resize(self.size()));
             }
@@ -109,19 +128,142 @@ pub(in crate::platform) mod desktop {
             }
         }
 
-        pub(in crate::platform) fn paint(&mut self) -> (u32, u32, &mut [u8]) {
-            let (w, h) = (self.pixmap.width, self.pixmap.height);
+        /// Lays out the widget tree for the Windows UI Automation provider, returning the root
+        /// node and the focused widget (`None` while the window is inactive).
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn accessibility_layout(
+            &mut self,
+        ) -> (crate::LayoutNode, Option<WidgetId>) {
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let bounds = Rect::new(0., 0., w as f32, h as f32);
+            let size = self.presenter.surface().physical_size();
+            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
+            let root = self
+                .widget
+                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
+            (root, self.focus.filter(|_| !self.input.blurred))
+        }
+
+        /// Performs an assistive-technology action exactly like the equivalent input.
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn perform_accessibility_action(
+            &mut self,
+            target: WidgetId,
+            action: &crate::AccessAction,
+            center: crate::Point,
+        ) {
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let (response, focus) =
+                self.input
+                    .perform_action(self.widget.as_mut(), target, action, center, ctx);
+            self.dirty |= response.needs_repaint || self.focus != focus;
+            self.focus = focus;
+            if self.input.armed {
+                self.last_tick.get_or_insert_with(Instant::now);
+            } else {
+                self.last_tick = None;
+            }
+        }
+
+        /// Lays out, records the widget as a scene, re-renders only the damaged tiles and
+        /// converts only the damaged rectangles to BGRA. See [`Host::damage_rects`].
+        pub(in crate::platform) fn render(&mut self) -> Result<(), String> {
+            let size = self.presenter.surface().physical_size();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
             self.widget
                 .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
-            let mut canvas = self.pixmap.canvas();
-            canvas.clear(ctx.theme.palette.bg);
-            self.widget.paint(&mut canvas, &ctx);
-            self.bgra.resize(self.pixmap.data.len(), 0);
-            super::rgba_to_bgra(&self.pixmap.data, &mut self.bgra);
+            let mut recorder = SceneBuilder::with_background(ctx.theme.palette.bg);
+            {
+                let mut canvas = Canvas::record(&mut recorder, bounds.width, bounds.height);
+                self.widget.paint(&mut canvas, &ctx);
+            }
+            let scene = recorder.finish();
+            let frame = self.presenter.render(&scene).map_err(|e| e.to_string())?;
+            let pixmap = &self.presenter.surface().pixmap;
+            if self.bgra.len() != pixmap.data.len() {
+                self.bgra.resize(pixmap.data.len(), 0);
+                self.rects = vec![PixelRect {
+                    x: 0,
+                    y: 0,
+                    width: size.width,
+                    height: size.height,
+                }];
+            } else {
+                self.rects = frame.rects;
+            }
+            rgba_to_bgra_rects(&pixmap.data, &mut self.bgra, size.width, &self.rects);
             self.dirty = false;
-            (w, h, &mut self.bgra)
+            Ok(())
+        }
+
+        /// BGRA pixels of the whole surface (valid after [`Host::render`]).
+        pub(in crate::platform) fn pixels(&mut self) -> (u32, u32, &mut [u8]) {
+            let size = self.presenter.surface().physical_size();
+            (size.width, size.height, &mut self.bgra)
+        }
+
+        /// Renders and returns the full BGRA surface.
+        #[cfg(test)]
+        pub(in crate::platform) fn paint(&mut self) -> Result<(u32, u32, &mut [u8]), String> {
+            self.render()?;
+            Ok(self.pixels())
+        }
+    }
+
+    // --- AT-SPI hook (Linux only; kept apart from the rendering code above) ---------------
+    #[cfg(target_os = "linux")]
+    impl Host {
+        /// Window title, used to name the accessibility application.
+        pub(in crate::platform) fn a11y_title(&self) -> String {
+            self.config.title.clone()
+        }
+
+        /// Services the AT-SPI adapter: applies queued assistive-technology actions, then
+        /// republishes the semantic tree when the UI changed. An error means the bus is gone
+        /// and the adapter should be dropped.
+        pub(in crate::platform) fn sync_accessibility(
+            &mut self,
+            adapter: &mut crate::platform::atspi::AtspiAdapter,
+        ) -> Result<(), crate::platform::dbus::Error> {
+            let actions = adapter.pump()?;
+            let acted = !actions.is_empty();
+            if acted {
+                let layout = self.accessibility_layout();
+                let tree = crate::AccessibilityTree::from_layout(&layout, self.focus);
+                for (target, action) in actions {
+                    let center = tree
+                        .find(target)
+                        .map_or_else(|| layout.bounds.center(), |n| n.bounds.center());
+                    let ctx = context(&self.config, self.focus, self.input.focus_visible);
+                    let (resp, focus) = self.input.perform_action(
+                        self.widget.as_mut(),
+                        target,
+                        &action,
+                        center,
+                        ctx,
+                    );
+                    self.dirty |= resp.needs_repaint || self.focus != focus;
+                    self.focus = focus;
+                    if self.input.armed {
+                        self.last_tick.get_or_insert_with(Instant::now);
+                    } else {
+                        self.last_tick = None;
+                    }
+                }
+            }
+            if self.dirty {
+                let layout = self.accessibility_layout();
+                adapter.update(&layout, self.focus)?;
+            }
+            Ok(())
+        }
+
+        fn accessibility_layout(&mut self) -> crate::LayoutNode {
+            let size = self.presenter.surface().physical_size();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
+            self.widget
+                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx)
         }
     }
 
@@ -133,7 +275,7 @@ pub(in crate::platform) mod desktop {
             for compact in [false, true] {
                 let mut config = WindowConfig::desktop("Example", 320, 120, theme.clone());
                 config.compact = compact;
-                let field = TextBox::new();
+                let field = TextBox::new().with_label("Project name");
                 let id = field.id();
                 let mut host = Host::new(config, field)?;
                 assert_eq!(host.focus, Some(id));
@@ -144,7 +286,10 @@ pub(in crate::platform) mod desktop {
                     .widget
                     .layout(viewport.inset(Insets::all(theme.spacing.s6)), &ctx);
                 assert!(audit_tree(&node, viewport, compact).is_empty());
-                assert_eq!(host.paint().2.len(), 320 * 120 * 4);
+                assert_eq!(host.paint()?.2.len(), 320 * 120 * 4);
+                // An unchanged frame reports no damage.
+                host.render()?;
+                assert!(host.damage_rects().is_empty());
                 assert!(!host.dirty);
                 host.dispatch(Event::KeyDown {
                     key: Key::Tab,
@@ -169,7 +314,7 @@ pub(in crate::platform) mod desktop {
                 host.dispatch(Event::FocusGained);
                 assert_eq!(host.focus, Some(id));
                 host.resize(400, 150)?;
-                assert_eq!(host.paint().2.len(), 400 * 150 * 4);
+                assert_eq!(host.paint()?.2.len(), 400 * 150 * 4);
             }
         }
         Ok(())
@@ -505,7 +650,13 @@ mod x11 {
         }
 
         fn present(&self, host: &mut Host) -> Result<(), String> {
-            let (w, h, pixels) = host.paint();
+            host.render()?;
+            // Identical frame: nothing to send to the server.
+            let rects = host.damage_rects().to_vec();
+            if rects.is_empty() {
+                return Ok(());
+            }
+            let (w, h, pixels) = host.pixels();
             unsafe {
                 // ZPixmap, 32-bit scanline padding. Ask Xlib for the native
                 // layout before attaching Rust storage to the image.
@@ -535,7 +686,21 @@ mod x11 {
                 }
                 (*image).order = 0; // BGRA bytes encode 0xAARRGGBB least significant byte first.
                 (*image).data = pixels.as_mut_ptr().cast();
-                (self.x.XPutImage)(self.display, self.id, self.gc, image, 0, 0, 0, 0, w, h);
+                // Send only the damaged sub-rectangles of the full-size source image.
+                for r in &rects {
+                    (self.x.XPutImage)(
+                        self.display,
+                        self.id,
+                        self.gc,
+                        image,
+                        r.x as i32,
+                        r.y as i32,
+                        r.x as i32,
+                        r.y as i32,
+                        r.width,
+                        r.height,
+                    );
+                }
                 (*image).data = null_mut();
                 (self.x.XDestroyImage)(image);
                 (self.x.XFlush)(self.display);
@@ -599,11 +764,20 @@ mod x11 {
         fn run(&mut self, mut host: Host) -> Result<(), String> {
             let mut last = None;
             let mut cursor = CursorIcon::Default;
-            let mut fd = PollFd {
-                fd: unsafe { (self.x.XConnectionNumber)(self.display) },
-                events: 1, // POLLIN
-                revents: 0,
-            };
+            let mut fds = [
+                PollFd {
+                    fd: unsafe { (self.x.XConnectionNumber)(self.display) },
+                    events: 1, // POLLIN
+                    revents: 0,
+                },
+                // AT-SPI bus socket; a negative fd is ignored by poll().
+                PollFd {
+                    fd: -1,
+                    events: 0,
+                    revents: 0,
+                },
+            ];
+            let mut a11y = crate::platform::atspi::AtspiAdapter::connect(&host.a11y_title());
             'running: loop {
                 // Bound batches so sustained pointer traffic cannot starve frames.
                 for _ in 0..64 {
@@ -615,7 +789,7 @@ mod x11 {
                         }
                         (self.x.XNextEvent)(self.display, &mut event);
                         match event.kind {
-                            EXPOSE => host.dirty = true,
+                            EXPOSE => host.invalidate_all(),
                             CONFIGURE => {
                                 let e = event.configure;
                                 if e.width > 0 && e.height > 0 {
@@ -661,6 +835,11 @@ mod x11 {
                     cursor = host.input.cursor;
                     self.cursor(cursor);
                 }
+                if let Some(adapter) = a11y.as_mut() {
+                    if host.sync_accessibility(adapter).is_err() {
+                        a11y = None;
+                    }
+                }
                 if host.dirty {
                     self.present(&mut host)?;
                 }
@@ -674,7 +853,12 @@ mod x11 {
                         .as_nanos()
                         .div_ceil(1_000_000) as i32
                 });
-                if unsafe { poll((&mut fd as *mut PollFd).cast::<c_void>(), 1, timeout) } < 0 {
+                let (a11y_fd, a11y_events) = a11y.as_ref().map_or((-1, 0), |a| {
+                    (a.raw_fd(), if a.wants_write() { 1 | 4 } else { 1 })
+                });
+                fds[1].fd = a11y_fd;
+                fds[1].events = a11y_events;
+                if unsafe { poll(fds.as_mut_ptr().cast::<c_void>(), 2, timeout) } < 0 {
                     let error = std::io::Error::last_os_error();
                     if error.kind() != std::io::ErrorKind::Interrupted {
                         return Err(format!("X11 poll: {error}"));

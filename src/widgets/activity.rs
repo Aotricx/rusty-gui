@@ -5,8 +5,9 @@ use super::{
     label,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
+    WidgetRole,
 };
 use std::ops::Range;
 
@@ -39,7 +40,7 @@ impl ActivityState {
             Self::Failed => "Failed",
         }
     }
-    fn ink(self, t: &Theme) -> Color {
+    pub(super) fn ink(self, t: &Theme) -> Color {
         let p = t.palette;
         match self {
             Self::Idle | Self::Queued => p.muted,
@@ -130,6 +131,9 @@ impl StatusDot {
     }
 }
 impl DisplayWidget for StatusDot {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        Some(Semantics::new(AccessRole::Image).named(format!("Status: {}", self.state.label())))
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         let d = ctx.theme.spacing.s4;
         Size::new(d, d)
@@ -164,6 +168,13 @@ impl StatusPill {
     }
 }
 impl DisplayWidget for StatusPill {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        Some(
+            Semantics::new(AccessRole::Status)
+                .named(self.state.label())
+                .live(crate::LivePoliteness::Polite),
+        )
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
         Size::new(
@@ -208,6 +219,7 @@ pub struct ProgressRing {
     frame: Frame,
     percent: Option<u8>,
     phase: f32,
+    label: String,
 }
 impl ProgressRing {
     /// Accepts 0–100, or no percentage for an unknown total.
@@ -217,7 +229,14 @@ impl ProgressRing {
             frame: Frame::new(),
             percent: percent.map(|n| n.min(100)),
             phase: 0.,
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name describing the work in progress (`"Exporting"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
     /// Updates progress, clamping at completion.
     pub fn set_progress(&mut self, percent: Option<u8>) {
@@ -231,6 +250,24 @@ impl DisplayWidget for ProgressRing {
     }
     fn indicator(&self, t: &Theme) -> Option<Color> {
         Some(t.palette.accent_ink)
+    }
+    fn semantics(&self) -> Option<crate::Semantics> {
+        let base =
+            crate::Semantics::new(crate::AccessRole::ProgressBar).named(if self.label.is_empty() {
+                "Task progress"
+            } else {
+                &self.label
+            });
+        Some(match self.percent {
+            Some(n) => base.with_value(crate::AccessValue::Number {
+                now: f64::from(n),
+                min: 0.,
+                max: 100.,
+                step: 0.,
+                text: Some(format!("{n}%")),
+            }),
+            None => base.with_text_value("In progress"),
+        })
     }
     fn tick(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.percent.is_none() {
@@ -649,6 +686,7 @@ impl Widget for ActivityRail {
         let t = ctx.theme;
         let p = t.palette;
         let mut node = LayoutNode::new(self.id(), "ActivityRail", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::List).named("Activity"))
             .with_contrast(p.text, p.surface, false);
         let body = self.body(ctx);
         for i in self.visible(ctx) {
@@ -660,6 +698,10 @@ impl Widget for ActivityRail {
                         self.row_label(i).unwrap_or_default(),
                         WidgetRole::Control,
                         bounds,
+                    )
+                    .with_semantics(
+                        Semantics::new(AccessRole::ListItem)
+                            .named(self.row_label(i).unwrap_or_else(|| "Activity".to_owned())),
                     )
                     .with_contrast(p.text, self.fill(i, ctx), false),
                 );
@@ -831,11 +873,12 @@ impl AgentCard {
     /// Creates a card. Running work without a percentage uses an indeterminate ring.
     #[must_use]
     pub fn new(title: impl Into<String>, state: ActivityState) -> Self {
+        let title = title.into();
         Self {
             control: Control::new(),
-            title: title.into(),
+            progress: ProgressRing::new(None).with_label(format!("{title} progress")),
+            title,
             pill: StatusPill::new(state),
-            progress: ProgressRing::new(None),
             activity: String::new(),
             elapsed: String::new(),
             open: false,
@@ -859,6 +902,27 @@ impl AgentCard {
     pub fn with_elapsed(mut self, text: impl Into<String>) -> Self {
         self.elapsed = text.into();
         self
+    }
+    /// Changes the lifecycle state shown by the status pill.
+    pub fn set_state(&mut self, state: ActivityState) {
+        self.pill.set_state(state);
+    }
+    /// Updates the completion percentage, or `None` for indeterminate work.
+    pub fn set_progress(&mut self, percent: Option<u8>) {
+        self.progress.set_progress(percent);
+    }
+    /// Replaces the last activity line.
+    pub fn set_activity(&mut self, text: impl Into<String>) {
+        self.activity = text.into();
+    }
+    /// Replaces the formatted elapsed clock.
+    pub fn set_elapsed(&mut self, text: impl Into<String>) {
+        self.elapsed = text.into();
+    }
+    /// Current lifecycle state.
+    #[must_use]
+    pub fn state(&self) -> ActivityState {
+        self.pill.state
     }
     /// Consumes an activation request.
     pub fn take_open_requested(&mut self) -> bool {
@@ -916,6 +980,12 @@ impl Widget for AgentCard {
         let t = ctx.theme;
         let (_, pill, _, ring) = self.slots(ctx);
         LayoutNode::new(self.id(), "AgentCard", WidgetRole::Control, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(self.title.clone())
+                    .with_text_value(self.pill.state.label())
+                    .described(self.activity.clone()),
+            )
             .with_interactive(!self.is_disabled())
             .with_padding(Insets::all(t.spacing.s4))
             .with_content_bounds(r.inset(Insets::all(t.spacing.s4)))

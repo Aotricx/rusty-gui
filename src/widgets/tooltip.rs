@@ -4,9 +4,9 @@ use super::{
     label,
 };
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets, LayerKind,
-    LayerStack, LayoutNode, Pace, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
-    overlay::AnchorPlacement,
+    AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets,
+    LayerKind, LayerStack, LayoutNode, Pace, Rect, Semantics, Size, UiContext, Widget, WidgetId,
+    WidgetRole, font, overlay::AnchorPlacement,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -107,6 +107,7 @@ impl Widget for Tooltip {
             WidgetRole::Overlay,
             self.popup.unwrap_or(Rect::new(r.x, r.y, 0., 0.)),
         )
+        .with_semantics(Semantics::new(AccessRole::Tooltip).named(&self.text))
         .with_contrast(p.text, p.surface_overlay, false)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {

@@ -7,9 +7,11 @@ use std::path::Path;
 use crate::event::{Event, EventResponse};
 use crate::geometry::{Insets, Rect};
 use crate::layout::LayoutNode;
-use crate::paint::Pixmap;
+use crate::paint::{Canvas, Pixmap};
 use crate::png;
 use crate::probe::{self, ProbeFinding};
+use crate::renderer::CpuRenderer;
+use crate::scene::{Scene, SceneBuilder};
 use crate::theme::Theme;
 use crate::widget::{UiContext, Widget, WidgetId};
 
@@ -124,6 +126,47 @@ impl<W: Widget> HeadlessHost<W> {
         resp
     }
 
+    /// Snapshot of the current layout as an accessibility tree.
+    pub fn accessibility_tree(&mut self) -> crate::AccessibilityTree {
+        let root = self.layout();
+        crate::AccessibilityTree::from_layout(&root, self.focused)
+    }
+
+    /// Performs an assistive-technology action on the node `target`, exactly as the equivalent
+    /// keyboard or pointer input would. Returns [`EventResponse::IGNORED`] for unknown ids.
+    pub fn perform_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+    ) -> EventResponse {
+        if self.closed {
+            return EventResponse::IGNORED;
+        }
+        if self.last_layout.is_none() {
+            self.layout();
+        }
+        let Some(center) = self.last_layout.as_ref().and_then(|l| {
+            crate::AccessibilityTree::from_layout(l, self.focused)
+                .find(target)
+                .map(|n| n.bounds.center())
+        }) else {
+            return EventResponse::IGNORED;
+        };
+        let ctx = UiContext {
+            theme: &self.theme,
+            focused: self.focused,
+            scale_factor: self.scale_factor,
+            compact: self.compact,
+            focus_visible: self.input.focus_visible,
+        };
+        let (resp, focused) =
+            self.input
+                .perform_action(&mut self.widget, target, action, center, ctx);
+        self.focused = focused;
+        self.layout();
+        resp
+    }
+
     /// Whether a frame has been requested since the last dispatched event.
     pub fn is_tick_armed(&self) -> bool {
         self.input.armed
@@ -165,6 +208,28 @@ impl<W: Widget> HeadlessHost<W> {
             canvas.clear(self.theme.palette.bg);
             self.widget.paint(&mut canvas, &ctx);
         }
+        pixmap
+    }
+
+    /// Lays out the widget and records its paint pass as a primitive [`Scene`]
+    /// (no CPU rasterization), exactly as the native GPU path consumes it.
+    pub fn record_scene(&mut self) -> Scene {
+        self.layout();
+        let mut builder = SceneBuilder::with_background(self.theme.palette.bg);
+        {
+            let ctx = self.context();
+            let mut canvas = Canvas::record(&mut builder, self.width as f32, self.height as f32);
+            self.widget.paint(&mut canvas, &ctx);
+        }
+        builder.finish()
+    }
+
+    /// Records the widget into a scene and rasterizes that scene with the CPU renderer.
+    /// Pixel-identical to [`HeadlessHost::render`].
+    pub fn render_via_scene(&mut self) -> Pixmap {
+        let scene = self.record_scene();
+        let mut pixmap = Pixmap::new(self.width, self.height, self.scale_factor);
+        CpuRenderer::replay_to_canvas(&scene, &mut pixmap.canvas());
         pixmap
     }
 

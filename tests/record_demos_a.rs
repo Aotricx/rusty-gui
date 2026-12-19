@@ -72,14 +72,23 @@ struct Recorder<W: Widget> {
 
 impl<W: Widget> Recorder<W> {
     fn new(name: &str, widget: W, width: u32, height: u32) -> Self {
-        let dir = PathBuf::from(".private/evidence/gif-frames").join(name);
+        // Keep full-resolution film takes separate from the README recordings.
+        let film = std::env::var("RUSTY_GUI_FILM").as_deref() == Ok("1");
+        let root = if film { "film-frames" } else { "gif-frames" };
+        let dir = PathBuf::from(".private/evidence").join(root).join(name);
         clear_frames(&dir).unwrap_or_else(|e| panic!("Cannot prepare {}: {e}", dir.display()));
         let mut host = HeadlessHost::new(
             widget,
             Theme::default_dark(),
             width,
             height,
-            if width < 900 { 1.5 } else { 1. },
+            if film {
+                2.
+            } else if width < 900 {
+                1.5
+            } else {
+                1.
+            },
             false,
         );
         let findings = host.audit();
@@ -333,8 +342,13 @@ fn animations() {
                 .find(|n| find(n, "Replay").is_some())
                 .and_then(|n| find(n, "Progress"))
                 .unwrap_or_else(|| panic!("Missing keyframe track"));
-            let sample =
-                |image: &Pixmap| image.pixel(rect.center().x as u32, rect.center().y as u32);
+            let sample = |image: &Pixmap| {
+                let center = rect.center();
+                image.pixel(
+                    (center.x * image.scale_factor) as u32,
+                    (center.y * image.scale_factor) as u32,
+                )
+            };
             let filled = sample(&r.host.render());
             r.wait(1);
             assert_ne!(

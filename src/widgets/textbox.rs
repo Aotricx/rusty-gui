@@ -6,7 +6,8 @@ use crate::font::{self, FontWeight};
 use crate::geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 use crate::layout::{LayoutNode, WidgetRole};
 use crate::paint::Canvas;
-use crate::widget::{UiContext, Widget, WidgetId};
+use crate::widget::{UiContext, Widget, WidgetId, keyboard_action};
+use crate::{AccessAction, AccessRole, Semantics};
 
 use crate::Modifiers;
 use crate::clipboard::{Clipboard, SystemClipboard};
@@ -265,6 +266,12 @@ impl<const M: bool> TextField<M> {
     #[must_use]
     pub fn scroll_x(&self) -> f32 {
         self.scroll_x
+    }
+
+    /// Height of the wrapped text content from the last layout, excluding padding.
+    #[must_use]
+    pub fn content_height(&self) -> f32 {
+        self.layout.as_ref().map_or(0., |l| l.size.height)
     }
 
     /// Returns the last laid-out outer border-box rectangle.
@@ -543,6 +550,28 @@ impl<const M: bool> Widget for TextField<M> {
         self.id
     }
 
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target != self.id || self.disabled {
+            return EventResponse::IGNORED;
+        }
+        match action {
+            AccessAction::SetValueText(text) => {
+                self.set_value(text.clone());
+                self.set_caret(self.value().chars().count());
+                EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                }
+            }
+            _ => keyboard_action(self, target, action, ctx),
+        }
+    }
+
     fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
         let desired_w = ctx.theme.spacing.s8 * 8.0;
         let desired_h = if M {
@@ -576,7 +605,23 @@ impl<const M: bool> Widget for TextField<M> {
             .as_ref()
             .map_or_else(|| kind.to_owned(), |name| format!("{kind}({name})"));
 
+        let name = self
+            .label
+            .clone()
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or_else(|| (if M { "Text editor" } else { "Text field" }).to_owned());
+        let semantics = Semantics::new(if M {
+            AccessRole::MultilineTextBox
+        } else {
+            AccessRole::TextBox
+        })
+        .named(name)
+        .with_text_value(self.value())
+        .disabled(self.disabled)
+        .invalid(self.error);
+        let semantics = semantics.with_placeholder(self.placeholder.clone());
         LayoutNode::new(self.id, node_label, WidgetRole::Control, bounds)
+            .with_semantics(semantics)
             .with_padding(padding)
             .with_content_bounds(self.text_rect)
             .with_interactive(!self.disabled)

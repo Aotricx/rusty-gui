@@ -4,9 +4,9 @@ use super::{
     copy_size, label,
 };
 use crate::{
-    Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
-    LayoutNode, MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
-    font,
+    AccessRole, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
+    Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
+    WidgetRole, font,
 };
 
 /// The data for a selectable list row.
@@ -272,6 +272,7 @@ pub struct List {
     selected: Option<usize>,
     activated: bool,
     descriptions: bool,
+    label: Option<String>,
 }
 impl List {
     /// Uses the first enabled row marked selected, if any.
@@ -286,7 +287,14 @@ impl List {
             selected,
             activated: false,
             descriptions,
+            label: None,
         }
+    }
+    /// Sets the accessible name of the list (`"Collections"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Changes row chrome and density.
     #[must_use]
@@ -415,7 +423,9 @@ impl Widget for List {
         let (h, g, pad) = self.metrics(ctx);
         self.rows
             .layout(r.inset(Insets::all(pad)), self.items.len(), h, g);
-        let mut root = self.rows.node(self.id, "List");
+        let mut root = self.rows.node(self.id, "List").with_semantics(
+            Semantics::new(AccessRole::ListBox).named(self.label.as_deref().unwrap_or("Items")),
+        );
         root.bounds = r;
         let t = ctx.theme;
         let p = &t.palette;
@@ -425,6 +435,12 @@ impl Widget for List {
             let bg = self.style(i, ctx, cursor).fill;
             let muted = ink(p.muted, bg, t);
             let mut row = LayoutNode::new(self.id, &item.id, WidgetRole::Control, self.rows.row(i))
+                .with_semantics(
+                    Semantics::new(AccessRole::ListBoxOption)
+                        .named(&item.title)
+                        .selected(self.selected == Some(i))
+                        .disabled(item.disabled),
+                )
                 .with_interactive(!item.disabled);
             let [title, desc, meta, badge] = self.slots(i, ctx);
             row.children.push(text_node(

@@ -1,0 +1,18 @@
+{
+  "title": "rusty-gui",
+  "subtitle": "Sound studio in Rust",
+  "url": "github.com/Aotricx/rusty-gui",
+  "transpose": 3,
+  "shots": [
+    {"beats":6, "source":"composable-workspace", "take":[18,81], "color":"#5ce7d2",
+     "caption":"100,000 samples", "label":"VirtualList  /  PaneGrid",
+     "layers":[{"crop":[0,78,920,546],"camera":[[0,931,678,1430,0],[26,927,679,1490,0],[42,540,635,997,0],[59,540,645,1032,0]]}]},
+    {"beats":5, "source":"composable-workspace", "take":[91,140], "color":"#a7baff",
+     "caption":"Find a preset", "label":"ComboBox  /  Type to filter",
+     "layers":[{"crop":[478,0,912,347],"camera":[[0,830,682,813,-3],[9,540,656,853,0],[48,540,673,900,0]]}]},
+    {"beats":5, "source":"composable-workspace", "take":[141,187], "color":"#f9b89a",
+     "caption":"Loop playback", "label":"Popover  /  Checkbox",
+     "layers":[{"crop":[478,0,912,347],"camera":[[0,540,673,900,0],[28,540,655,810,0],[49,540,662,840,0]]}]},
+    {"kind":"close","beats":4}
+  ]
+}

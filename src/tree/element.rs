@@ -143,6 +143,18 @@ impl<'a, M> Element<'a, M> {
         self.widget.draw(tree, layout, canvas, ctx);
     }
 
+    /// Runs the action handler declared by the widget `target`; see
+    /// [`DeclarativeWidget::invoke_action`].
+    pub fn invoke_action(
+        &self,
+        tree: &mut Tree,
+        target: crate::widget::WidgetId,
+        action: crate::input::ActionId,
+        messages: &mut dyn MessageSink<M>,
+    ) -> bool {
+        self.widget.invoke_action(tree, target, action, messages)
+    }
+
     /// Executes an imperative [`WidgetOperation`] against this element and its [`Tree`].
     pub fn operate(
         &self,
@@ -214,6 +226,14 @@ where
         self.inner.validate_keys()
     }
 
+    fn reuses_subtree(&self, tree: &Tree) -> bool {
+        self.inner.reuses_subtree(tree)
+    }
+
+    fn reconciled(&self, tree: &mut Tree) {
+        self.inner.reconciled(tree);
+    }
+
     fn size(&self) -> Size {
         self.inner.size()
     }
@@ -253,5 +273,24 @@ where
 
     fn operate(&self, tree: &mut Tree, layout: &LayoutNode, operation: &mut dyn WidgetOperation) {
         self.inner.operate(tree, layout, operation);
+    }
+
+    fn invoke_action(
+        &self,
+        tree: &mut Tree,
+        target: crate::widget::WidgetId,
+        action: crate::input::ActionId,
+        messages: &mut dyn MessageSink<N>,
+    ) -> bool {
+        let mut mapped = MappedSink {
+            sink: messages,
+            mapper: &self.mapper,
+            local_change: false,
+        };
+        let handled = self.inner.invoke_action(tree, target, action, &mut mapped);
+        if mapped.local_change {
+            tree.mark_dirty(crate::core::Invalidation::ALL);
+        }
+        handled
     }
 }

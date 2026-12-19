@@ -5,6 +5,9 @@ pub use crate::animation::{
     stagger_delay,
 };
 pub use crate::clipboard::{Clipboard, MemoryClipboard, SystemClipboard};
+pub use crate::collections::{
+    Bias, Cursor, Dimension, Item, Rope, SumTree, Summary, TextPoint, TextSummary,
+};
 pub use crate::color::{Color, Oklab, Oklch};
 pub use crate::core::{
     ClipId, ElementKey, Invalidation, LayerId, RedrawRequest, TransformId, WindowId,
@@ -14,6 +17,7 @@ pub use crate::error::{
 };
 pub use crate::event::{
     DragPhase, DropPayload, Event, EventResponse, ImeEvent, Key, Modifiers, MouseButton,
+    ScrollPhase, TouchPhase,
 };
 pub use crate::font::{
     FontWeight, GlyphCacheStats, ShapedGlyph, ShapedRun, glyph_cache_stats, set_glyph_cache_budget,
@@ -26,14 +30,19 @@ pub use crate::graphics::{
 };
 pub use crate::image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
 pub use crate::input::{
-    ActionId, CaptureManager, CursorIcon, FocusManager, HitBehavior, HitTestIndex, Hitbox,
-    KeyChord, Keymap, set_ime_document,
+    ActionId, BindingTarget, CaptureManager, ContextPredicate, CursorIcon, DispatchOutcome,
+    DispatchResult, FocusManager, FocusNode, FocusPath, GroupOrientation, HitBehavior,
+    HitTestIndex, Hitbox, KeyBinding, KeyBindings, KeyChord, KeyContext, KeyDispatcher, Keymap,
+    Keystroke, Os, Resolution, format_keystrokes, parse_keystrokes, parse_keystrokes_for,
+    set_ime_document,
 };
 pub use crate::ipc::{
     HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, RpcClient, RpcMessage,
     WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,
 };
-pub use crate::layout::{ClipPolicy, ContrastSample, LayoutNode, OverlapPolicy, WidgetRole};
+pub use crate::layout::{
+    ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole,
+};
 pub use crate::layout_engine::{Alignment, Axis, Breakpoint, Length, Limits, ScrollState, Sizing};
 pub use crate::markdown::{
     Block as MarkdownBlock, Document as MarkdownDocument, Inline as MarkdownInline, Language,
@@ -52,9 +61,10 @@ pub use crate::probe::{FindingKind, ProbeFinding, audit_tree};
 pub use crate::renderer::{CpuRenderer, CpuSurface, FrameStats, GlyphAtlas, Renderer};
 pub use crate::runtime::{
     AbortHandle, Application, ApplicationHost, Clock, FakeClock, ReactiveApp, RuntimeDriver,
-    Subscription, SubscriptionId, Task, TaskSender,
+    Subscription, SubscriptionId, Task, TaskSender, TestScheduler,
 };
 pub use crate::scene::{Damage, DamageTracker, DrawCommand, Primitive, Quad, Scene, SceneBuilder};
+pub use crate::svg::{SvgDocument, SvgError};
 pub use crate::terminal::{
     Cell, CellFlags, CursorStyle, MemoryPty, Pty, TermColor, TerminalGrid, TerminalState,
     encode_key,
@@ -71,23 +81,32 @@ pub use crate::tree::{
 };
 pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use crate::widgets::{
-    ActivityRail, ActivityState, ActivityStep, AgentCard, Avatar, AvatarSize, AvatarStatus, Badge,
-    Bars, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, Chip, CodeBlock,
-    Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Container, ContentFit,
-    ContextMenu, Crossfade, DataTooLong, DatePicker, Details, Dialog, DialogResult, DialogSize,
-    DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EmptyState,
-    ErrorCorrection, Eyebrow, Fade, Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize,
-    IconButtonVariant, IconName, Image, KeyValue, KeyValueItem, Lazy, List, ListRow, ListRowItem,
-    ListVariant, MarkdownView, Menu, MenuBar, MenuButton, MenuItem, Meter, MeterPart, MouseAction,
-    MouseArea, Notice, Observation, Opaque, Overlay, OverlayTone, PageHeader, PaneGrid, PickList,
-    Popover, ProgressBar, ProgressRing, ProgressTone, PromptCard, QrCode, Radio, Responsive,
-    RichText, RingGauge, Row, Rule, Scrollable, SearchField, SectionTitle, SegmentOption,
+    ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AgentAvatar, AgentCard,
+    ArtifactAction, ArtifactCard, ArtifactKind, Avatar, AvatarSize, AvatarStatus, Badge, Bars,
+    Button, ButtonSize, ButtonVariant, Card, CardVariant, ChainOfThought, ChainStep, Checkbox,
+    Checkpoint, Chip, Citation, CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox,
+    Component, Confirmation, ConfirmationState, Container, ContentFit, ContextMenu, ContextUsage,
+    Conversation, Crossfade, DataTooLong, DatePicker, Decision, Details, Dialog, DialogResult,
+    DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing,
+    EffortLevel, EmptyState, ErrorCorrection, Eyebrow, Fade, FileChange, FileNode, FileTree, Grid,
+    Heatmap, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, Image,
+    IndicatorSize, IndicatorStyle, InlineCitation, KeyValue, KeyValueItem, Lazy, List, ListRow,
+    ListRowItem, ListVariant, MarkdownView, Menu, MenuBar, MenuButton, MenuItem, Message,
+    MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter, MeterPart, ModelOption,
+    ModelSelector, MouseAction, MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState,
+    Overlay, OverlayTone, PageHeader, PaneGrid, PickList, Plan, PlanStep, Popover, ProgressBar,
+    ProgressRing, ProgressTone, PromptCard, PromptInput, QrCode, Queue, QueueItem, QueueMove,
+    QueueSection, Radio, Rating, Reasoning, ReasoningEffort, Responsive, RichText, RingGauge,
+    RiskLevel, Row, Rule, Scrollable, SearchField, SectionTitle, SecureInput, SegmentOption,
     SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText, Slide,
-    SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack, StatTile, StatusDot,
-    StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile, TileStrip,
-    Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip,
-    VerticalSlider, VirtualList,
+    SlideDirection, Slider, SortDirection, Sources, Space, Sparkline, SplitView, Stack, StackFrame,
+    StackTrace, StatTile, StatusDot, StatusFilter, StatusPill, StreamingText, Subagent, Submission,
+    Suggestions, Svg, SvgTint, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs,
+    TabsVariant, TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure, TestResults,
+    TestStatus, TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan, ThemeSelector,
+    Themer, ThinkingKind, ThinkingState, Tile, TileStrip, Timeline, TimelineEvent, Tone, ToolCall,
+    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
+    VirtualList, VoiceCaption, VoiceEvent, VoiceSession,
 };
 pub use crate::window::{
     AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor,

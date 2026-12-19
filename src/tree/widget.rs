@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use crate::error::{LayoutError, ReconcileError};
 use crate::event::Event;
 use crate::geometry::{Constraints, Rect, Size};
+use crate::input::{ActionId, KeyContext};
 use crate::layout::LayoutNode;
 use crate::paint::Canvas;
 use crate::tree::element::Element;
@@ -80,9 +81,32 @@ pub trait WidgetOperation {
         let _ = (id, bounds, focused);
     }
 
+    /// Visits a key scope: a node contributing a [`KeyContext`] and declaring handled actions.
+    /// Called between `enter_container` and the scope's children.
+    fn key_scope(&mut self, id: WidgetId, context: &KeyContext, actions: &[ActionId]) {
+        let _ = (id, context, actions);
+    }
+
     /// Visits a widget's mutable type-erased state payload for custom operations.
     fn custom(&mut self, id: WidgetId, bounds: Rect, state: &mut dyn Any) {
         let _ = (id, bounds, state);
+    }
+
+    /// Whether this operation only reads the tree.
+    ///
+    /// Read-only operations (for example key-scope discovery) must not mutate widget state
+    /// through [`Self::custom`], so cached `Lazy` subtrees stay valid after they run. The default
+    /// is `false`, which conservatively invalidates cached subtrees the operation visits.
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
+    /// Whether the traversal's callbacks (return values of `enter_container` included) depend
+    /// only on the visited tree, never on the operation's own state, so a memoized subtree may
+    /// replay a recorded traversal instead of walking itself. Only meaningful for read-only
+    /// operations that never use [`Self::custom`]; the default is `false`.
+    fn replayable(&self) -> bool {
+        false
     }
 }
 
@@ -146,6 +170,17 @@ pub trait DeclarativeWidget<M> {
         validate_sibling_keys(self.children())
     }
 
+    /// Whether reconciliation may skip this node's whole subtree because its description is
+    /// known to be identical to the one the subtree was last reconciled against. Only
+    /// memoizing wrappers such as [`Lazy`](crate::widgets::Lazy) return `true`.
+    fn reuses_subtree(&self, _tree: &Tree) -> bool {
+        false
+    }
+
+    /// Called after this widget's description was mounted or reconciled into `tree`, so a
+    /// memoizing wrapper can record which description the subtree now reflects.
+    fn reconciled(&self, _tree: &mut Tree) {}
+
     /// Returns the intrinsic preferred size hint of this widget in logical pixels.
     fn size(&self) -> Size;
 
@@ -172,11 +207,49 @@ pub trait DeclarativeWidget<M> {
     fn draw(&self, tree: &Tree, layout: &LayoutNode, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>);
 
     /// Applies an imperative [`WidgetOperation`] to this widget and its children.
-    fn operate(
-        &self,
-        _tree: &mut Tree,
-        _layout: &LayoutNode,
-        _operation: &mut dyn WidgetOperation,
-    ) {
+    ///
+    /// The default traverses [`Self::children`], pairing each child with its persistent
+    /// [`Tree`] and with the layout node carrying the same [`WidgetId`] (searched among the
+    /// descendants of `layout`; the parent's layout is used when a child produced no node of
+    /// its own). Custom containers therefore stay discoverable by operations such as
+    /// [`KeyScope`](crate::widgets::KeyScope) discovery without forwarding anything. Widgets
+    /// that override this must visit their children themselves, exactly once.
+    fn operate(&self, tree: &mut Tree, layout: &LayoutNode, operation: &mut dyn WidgetOperation) {
+        let children = self.children();
+        if children.is_empty() {
+            return;
+        }
+        let id = tree.id();
+        operation.traverse_container(id, layout.bounds, |op| {
+            for (child, subtree) in children.iter().zip(tree.children_mut()) {
+                let node = find_layout(layout, subtree.id()).unwrap_or(layout);
+                child.operate(subtree, node, op);
+            }
+        });
     }
+
+    /// Runs the handler `target` declared for `action`, emitting its messages.
+    ///
+    /// Returns `true` when `target` (this widget or a descendant) handled the action. The default
+    /// searches the declarative children; [`KeyScope`](crate::widgets::KeyScope) overrides it.
+    fn invoke_action(
+        &self,
+        tree: &mut Tree,
+        target: WidgetId,
+        action: ActionId,
+        messages: &mut dyn MessageSink<M>,
+    ) -> bool {
+        let children = self.children();
+        children
+            .iter()
+            .zip(tree.children_mut())
+            .any(|(child, t)| child.invoke_action(t, target, action, messages))
+    }
+}
+
+/// Finds the layout node with `id` strictly below `node`.
+fn find_layout(node: &LayoutNode, id: WidgetId) -> Option<&LayoutNode> {
+    node.children
+        .iter()
+        .find_map(|c| (c.id == id).then_some(c).or_else(|| find_layout(c, id)))
 }

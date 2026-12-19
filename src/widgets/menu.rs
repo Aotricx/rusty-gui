@@ -6,9 +6,9 @@ use super::{
     pick_list::RowWheel,
 };
 use crate::{
-    Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets, Key,
-    LayerKind, LayerStack, LayoutNode, MouseButton, Pace, Point, Rect, Size, UiContext, Widget,
-    WidgetId, WidgetRole, font, overlay::AnchorPlacement,
+    AccessRole, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
+    Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton, Pace, Point, Rect, Semantics,
+    Size, UiContext, Widget, WidgetId, WidgetRole, font, overlay::AnchorPlacement,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -310,24 +310,38 @@ impl Widget for MenuButton {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.anchor = r;
         let mut root = self.trigger.layout(r, ctx);
+        root.semantics = Some(
+            Semantics::new(AccessRole::Button)
+                .named(root.label.clone())
+                .expanded(self.is_open())
+                .adding_action(crate::AccessActionKind::ShowMenu, root.interactive),
+        );
         if self.is_open() {
             self.entrance.prepare(ctx);
             self.position(ctx, false)
         }
         if let Some(popup) = self.popup {
-            let mut menu = LayoutNode::new(self.popup_id, "Menu", WidgetRole::Overlay, popup);
+            let mut menu = LayoutNode::new(self.popup_id, "Menu", WidgetRole::Overlay, popup)
+                .with_semantics(Semantics::new(AccessRole::Menu).named("Actions menu"));
             for &(i, row) in &self.rows {
                 let (id, item) = &self.items[i];
                 if let MenuItem::Action { label, .. } = item {
                     let (fg, bg) = self.colors(i, ctx);
                     menu.children.push(
                         LayoutNode::new(*id, label, WidgetRole::Control, row)
+                            .with_semantics(
+                                Semantics::new(AccessRole::MenuItem)
+                                    .named(label)
+                                    .disabled(!item.enabled()),
+                            )
                             .with_interactive(item.enabled())
                             .with_contrast(fg, bg, false),
                     );
                 } else {
-                    menu.children
-                        .push(LayoutNode::new(*id, "Separator", WidgetRole::Surface, row));
+                    menu.children.push(
+                        LayoutNode::new(*id, "Separator", WidgetRole::Surface, row)
+                            .with_semantics(Semantics::new(AccessRole::Separator)),
+                    );
                 }
             }
             root.children.push(menu)
@@ -341,6 +355,20 @@ impl Widget for MenuButton {
             .paint_popup(c, self.anchor, popup, ctx, |c, delta| {
                 self.paint_menu(c, popup, delta, ctx);
             });
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        // ShowMenu opens the popup exactly like activating the trigger.
+        let action = match action {
+            crate::AccessAction::ShowMenu if !self.is_open() => &crate::AccessAction::Press,
+            crate::AccessAction::ShowMenu => return EventResponse::IGNORED,
+            other => other,
+        };
+        crate::widget::keyboard_action(self, target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let response = self.input(e, ctx);

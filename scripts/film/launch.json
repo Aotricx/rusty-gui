@@ -1,0 +1,32 @@
+{
+  "title": "rusty-gui",
+  "subtitle": "Native desktop UI in Rust",
+  "url": "github.com/Aotricx/rusty-gui",
+  "shots": [
+    {"kind":"hero", "beats":4, "source":"animations", "take":[[0,12],[18,26],[19,52],[39,65]],
+     "caption":"65+ widgets", "cards":[[24,108,317,316],[643,108,936,316],[333,108,627,316]]},
+    {"beats":8, "source":"dashboard", "take":[17,96], "color":"#66c5ff",
+     "clicks":[[74,257,490]], "caption":"Scrub the chart", "label":"Sparkline  /  Meter  /  RingGauge",
+     "layers":[{"crop":[24,182,490,575],"camera":[[0,520,700,760,-5],[10,540,663,825,0],[38,540,667,888,0],[59,540,665,813,0],[79,540,666,865,0]]}]},
+    {"beats":6, "source":"gallery-themes", "take":[19,95], "color":"#c4a1ff",
+     "accents":[[0,"#5be5cf"],[29,"#ff9e66"],[50,"#c4a1ff"],[70,"#ff8cc6"],[89,"#7bc0ff"]],
+     "clicks":[[29,95,279],[50,405,207],[70,198,351],[89,301,207]],
+     "caption":"11 theme presets", "label":"OKLCH  /  Live preview",
+     "layers":[
+       {"crop":[32,126,468,389],"camera":[[0,540,628,800,4],[10,540,539,775,0],[59,540,550,802,0]]},
+       {"crop":[32,717,468,858],"camera":[[0,540,1320,800,0],[13,540,923,775,0],[59,540,933,802,0]]}]},
+    {"beats":6, "source":"gallery-themes", "take":[[0,97],[31,131],[32,182],[59,209]], "color":"#7bc0ff",
+     "caption":"Mix your own", "label":"ColorPicker  /  Dark + light",
+     "layers":[
+       {"crop":[492,126,928,443],"camera":[[0,1190,665,765,-5],[9,540,595,799,0],[27,540,600,820,0],[43,540,581,762,0],[59,540,582,771,0]]},
+       {"crop":[495,604,925,689],"camera":[[0,1210,985,754,0],[12,540,994,788,0],[27,540,1000,809,0],[43,540,958,751,0],[59,540,959,760,0]]}]},
+    {"beats":6, "source":"composable-workspace", "take":[18,83], "color":"#59ead3",
+     "caption":"100,000 rows", "label":"VirtualList  /  Resizable panes",
+     "layers":[{"crop":[0,78,920,546],"camera":[[0,886,724,1420,2],[9,936,679,1490,0],[29,940,678,1490,0],[44,570,645,1040,0],[59,540,634,1000,0]]}]},
+    {"beats":3, "source":"composable-workspace", "take":[188,218], "color":"#52e1c7",
+     "caption":"Turn it down", "label":"VerticalSlider",
+     "layers":[{"crop":[768,98,896,522],"camera":[[0,920,600,180,6],[7,785,580,252,0],[29,775,580,265,0]]}], "side":true},
+    {"kind":"number","beats":3, "caption":"third-party crates", "number":"0"},
+    {"kind":"close","beats":4}
+  ]
+}
