@@ -14,17 +14,11 @@
 //! multi-byte character is rounded **down** to the character start
 //! ([`Rope::clip_offset`]), so no operation can split a `char`.
 //!
-//! # Migrating `TextBuffer`
+//! `TextBuffer` (in `crate::text`) stores its text in a `Rope`; undo history
+//! could also keep `Rope` snapshots because clones are `O(1)`.
 //!
-//! `TextBuffer` still stores a `String` because much of its API hands out
-//! `&str`. To migrate, keep the rope as the source of truth and replace the
-//! borrowed accessors incrementally: `text()` → `Rope::to_string()` (or iterate
-//! [`Rope::chunks`] when the caller can stream), `line(i)` →
-//! [`Rope::line_text`], char/byte index conversions →
-//! [`Rope::offset_to_point`] / [`Rope::point_to_offset`] /
-//! [`Rope::offset_to_utf16`], and `String::replace_range` →
-//! [`Rope::replace`]. Undo history can store `Rope` snapshots directly because
-//! clones are `O(1)`.
+//! Edits merge undersized neighbouring chunks, so the chunk count stays
+//! `O(len / chunk)`, and [`Rope::slice`] shares whole chunks with the source.
 use super::sum_tree::{Bias, Cursor, Dimension, Item, SumTree, Summary};
 use std::{fmt, ops::Range, sync::Arc};
 
@@ -174,7 +168,30 @@ impl From<&str> for Rope {
 }
 impl PartialEq for Rope {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.to_string() == other.to_string()
+        if self.len() != other.len() {
+            return false;
+        }
+        // Compare chunk-wise without materializing either side.
+        let mut theirs = other.chunks();
+        let mut pending: &str = "";
+        for mine in self.chunks() {
+            let mut mine = mine;
+            while !mine.is_empty() {
+                if pending.is_empty() {
+                    pending = theirs.next().unwrap_or("");
+                    if pending.is_empty() {
+                        return false;
+                    }
+                }
+                let n = mine.len().min(pending.len());
+                if mine.as_bytes()[..n] != pending.as_bytes()[..n] {
+                    return false;
+                }
+                mine = &mine[n..];
+                pending = &pending[n..];
+            }
+        }
+        true
     }
 }
 

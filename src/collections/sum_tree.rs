@@ -674,10 +674,10 @@ impl<'a, T: Item> Cursor<'a, T> {
         let mut climbing = false;
         while let Some(frame) = self.stack.last_mut() {
             let (len, passed) = match frame.node {
-                Node::Leaf { items, summaries, .. } => (items.len(), &summaries[frame.idx]),
-                Node::Internal { children, .. } => {
-                    (children.len(), children[frame.idx].summary())
-                }
+                Node::Leaf {
+                    items, summaries, ..
+                } => (items.len(), &summaries[frame.idx]),
+                Node::Internal { children, .. } => (children.len(), children[frame.idx].summary()),
             };
             Summary::add_summary(&mut frame.before, passed);
             if frame.idx + 1 < len {

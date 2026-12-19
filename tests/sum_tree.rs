@@ -515,7 +515,11 @@ fn cursor_seek_advance_retreat_match_model_from_any_position() {
             match r.below(4) {
                 0 => {
                     let target = r.below(total as usize + 3) as u64;
-                    let bias = if r.below(2) == 0 { Bias::Left } else { Bias::Right };
+                    let bias = if r.below(2) == 0 {
+                        Bias::Left
+                    } else {
+                        Bias::Right
+                    };
                     let found = c.seek(&Weight(target), bias);
                     let want = model_seek(&m, target, bias);
                     assert_eq!(found, want < m.len(), "seed {seed} target {target}");
