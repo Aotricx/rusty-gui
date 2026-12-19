@@ -5,12 +5,12 @@ use crate::{
     core::{Invalidation, RedrawRequest, WindowId},
     error::{Error, RenderError},
     event::{Event, EventResponse, Key},
-    geometry::{Constraints, CornerRadii, Point, Rect, Size},
+    geometry::{Constraints, Point, Rect, Size},
     input::{FocusManager, FocusableEntry},
     layout::{LayoutNode, WidgetRole},
     paint::{Canvas, Pixmap},
     renderer::{CpuRenderer, CpuSurface, PhysicalSize, Renderer},
-    scene::{Damage, ImageData, ImagePrim, Scene, SceneBuilder},
+    scene::{Damage, Scene, SceneBuilder},
     theme::Theme,
     tree::Tree,
     widget::{UiContext, Widget, WidgetId},
@@ -269,7 +269,8 @@ impl<A: Application> ApplicationHost<A> {
                 .draw(&self.tree, layout, canvas, &self.context(&theme));
         }
     }
-    /// Records the canvas-based declarative view as a full-resolution owned scene layer.
+    /// Records the canvas-based declarative view as an owned scene of real primitives
+    /// (quads, shadows, text runs, lines, circles and images).
     pub fn scene(
         &mut self,
         width: u32,
@@ -279,22 +280,21 @@ impl<A: Application> ApplicationHost<A> {
     ) -> Result<Scene, Error> {
         self.step();
         let bounds = Rect::new(0., 0., width as f32, height as f32);
-        let mut source = surface(bounds, scale)?;
+        // Fail early on unusable surface sizes exactly as the CPU render target would.
+        let size = PhysicalSize::new(
+            (bounds.width * scale).round() as u32,
+            (bounds.height * scale).round() as u32,
+        );
+        if size.is_empty() {
+            return Err(RenderError::InvalidSurfaceSize.into());
+        }
         self.prepare(bounds, scale, compact)?;
         let bg = self.theme().palette.bg;
-        let mut canvas = source.pixmap.canvas();
-        canvas.clear(bg);
-        self.draw(&mut canvas);
-        let p = source.pixmap;
-        let image =
-            ImageData::new(p.width, p.height, p.data).ok_or(RenderError::InvalidSurfaceSize)?;
         let mut scene = SceneBuilder::with_background(bg);
-        scene.image(ImagePrim::new(
-            bounds,
-            CornerRadii::all(0.),
-            1.,
-            image.into(),
-        ));
+        {
+            let mut canvas = Canvas::record(&mut scene, width as f32, height as f32);
+            self.draw(&mut canvas);
+        }
         self.paint_pending.set(false);
         Ok(scene.finish())
     }

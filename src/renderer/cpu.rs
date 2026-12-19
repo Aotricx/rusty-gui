@@ -165,7 +165,8 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
         }
         Primitive::Image(img) => {
             let rect = translate_rect(img.bounds, offset);
-            canvas.draw_image(&img.data, rect, rect, img.radii, img.opacity);
+            let mapping = translate_rect(img.mapped_rect(), offset);
+            canvas.draw_image(&img.data, mapping, rect, img.radii, img.opacity);
         }
     }
 
