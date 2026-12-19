@@ -802,7 +802,15 @@ fn event_text(event: Id, name: &str) -> String {
     }
 }
 
-fn keystroke(event: Id) -> (Key, Modifiers) {
+/// Whether a macOS key code is on the numeric keypad.
+fn is_keypad_keycode(code: u16) -> bool {
+    matches!(
+        code,
+        65 | 67 | 69 | 71 | 75 | 76 | 78 | 81 | 82..=89 | 91 | 92
+    )
+}
+
+fn keystroke(event: Id) -> (Key, Modifiers, bool) {
     let code = unsafe { msg_u16(event, sel("keyCode")) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     (
@@ -813,11 +821,12 @@ fn keystroke(event: Id) -> (Key, Modifiers) {
                 .next(),
         ),
         mods,
+        is_keypad_keycode(code),
     )
 }
 
 extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, keypad) = keystroke(event);
     let marked = macos_input::has_mark(this);
     if marked && key == Key::Escape {
         macos_input::cancel(this);
@@ -825,7 +834,14 @@ extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
     }
     // Candidate navigation and confirmation belong to the input method first.
     if (!marked || modifiers.meta || modifiers.ctrl)
-        && dispatch_live_event(this, &Event::KeyDown { key, modifiers })
+        && dispatch_live_event(
+            this,
+            &Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            },
+        )
     {
         return;
     }
@@ -834,7 +850,7 @@ extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
     }
 }
 extern "C" fn view_key_up(this: Id, _cmd: Sel, event: Id) {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, _) = keystroke(event);
     dispatch_live_event(this, &Event::KeyUp { key, modifiers });
 }
 
@@ -845,9 +861,16 @@ extern "C" fn app_should_terminate_after_last_window(_self: Id, _cmd: Sel, _app:
 // AppKit offers Command shortcuts to performKeyEquivalent: before keyDown:.
 // Consume only editing shortcuts so other application/menu commands still work.
 extern "C" fn view_key_equivalent(this: Id, _cmd: Sel, event: Id) -> Bool {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, keypad) = keystroke(event);
     (editing_shortcut(key, modifiers)
-        && dispatch_live_event(this, &Event::KeyDown { key, modifiers })) as Bool
+        && dispatch_live_event(
+            this,
+            &Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            },
+        )) as Bool
 }
 
 pub(super) fn register_objc_classes() {
@@ -1391,6 +1414,20 @@ impl WindowCommandExecutor for MacWindowExecutor {
 mod tests {
     use super::*;
     use crate::input::committed_text;
+
+    #[test]
+    fn keypad_keys_are_recognised_by_key_code() {
+        // 0-9, decimal, multiply, plus, divide, minus, equals and Enter.
+        for code in [
+            82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 65, 67, 69, 75, 78, 81, 76,
+        ] {
+            assert!(is_keypad_keycode(code), "keycode {code}");
+        }
+        // The main-block digits, Return, arrows and F-keys are not keypad keys.
+        for code in [18, 19, 29, 36, 24, 27, 123, 126, 122] {
+            assert!(!is_keypad_keycode(code), "keycode {code}");
+        }
+    }
 
     #[test]
     fn shortcuts_use_unmodified_characters_and_option_commits_text() {

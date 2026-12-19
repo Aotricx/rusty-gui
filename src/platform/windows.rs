@@ -24,8 +24,21 @@ pub fn translate_virtual_key(vk: u32) -> Key {
         0x70..=0x7b => Key::Character(char::from_u32(0xf704 + (vk - 0x70)).unwrap_or('\u{f704}')),
         0x20 | 0x30..=0x39 | 0x41..=0x5a => Key::Character((vk as u8 as char).to_ascii_lowercase()),
         0x60..=0x69 => Key::Character((vk as u8 - 0x30) as char),
+        0x6a => Key::Character('*'),
+        0x6b => Key::Character('+'),
+        0x6c => Key::Character(','),
+        0x6d => Key::Character('-'),
+        0x6e => Key::Character('.'),
+        0x6f => Key::Character('/'),
         _ => Key::Unknown,
     }
+}
+
+/// Whether a key message came from the numeric keypad: `VK_NUMPAD0`..`VK_DIVIDE`, or Enter
+/// with the extended-key bit (bit 24 of `lParam`) set.
+#[must_use]
+pub fn is_keypad_virtual_key(vk: u32, extended: bool) -> bool {
+    matches!(vk, 0x60..=0x6f) || (vk == 0x0d && extended)
 }
 
 /// Per-window decoder for UTF-16 WM_CHAR messages.
@@ -64,7 +77,7 @@ pub(in crate::platform) use dialogs_impl::blocking_dialog;
 #[allow(clashing_extern_declarations)] // the shared `platform::win32` helpers declare some of these with integer handles
 mod win32 {
     use super::{
-        Utf16Input,
+        Utf16Input, is_keypad_virtual_key,
         shared::desktop::{FRAME_MS, Host, WHEEL_STEP},
         translate_virtual_key,
     };
@@ -833,9 +846,14 @@ mod win32 {
                 }
                 WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
                     let key = translate_virtual_key(w as u32);
+                    let keypad = is_keypad_virtual_key(w as u32, l & (1 << 24) != 0);
                     let modifiers = modifiers();
                     let event = if matches!(id, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                        Event::KeyDown { key, modifiers }
+                        Event::KeyDown {
+                            key,
+                            modifiers,
+                            keypad,
+                        }
                     } else {
                         Event::KeyUp { key, modifiers }
                     };

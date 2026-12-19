@@ -163,3 +163,40 @@ fn headless_x11_explains_the_fallback() {
         "{result:?}"
     );
 }
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn x11_keypad_keysyms_are_flagged() {
+    use linux::is_keypad_keysym;
+    // KP_Space, KP_Enter, KP_Home..KP_Delete, KP_Multiply..KP_9 and KP_Equal.
+    for symbol in [
+        0xff80, 0xff8d, 0xff95, 0xff9f, 0xffaa, 0xffb0, 0xffb9, 0xffbd,
+    ] {
+        assert!(is_keypad_keysym(symbol), "{symbol:#x}");
+    }
+    // Main-block characters, Return, arrows, Delete and F1 are not keypad keys.
+    for symbol in [0x35, 0xff0d, 0xff51, 0xffff, 0xffbe, 0xff7f] {
+        assert!(!is_keypad_keysym(symbol), "{symbol:#x}");
+    }
+}
+
+#[test]
+fn win32_keypad_virtual_keys_and_extended_enter() {
+    for vk in 0x60..=0x6f {
+        assert!(windows::is_keypad_virtual_key(vk, false), "{vk:#x}");
+    }
+    assert!(windows::is_keypad_virtual_key(0x0d, true));
+    assert!(!windows::is_keypad_virtual_key(0x0d, false));
+    for vk in [0x30, 0x39, 0x24, 0x26, 0x2e, 0x70] {
+        assert!(!windows::is_keypad_virtual_key(vk, true), "{vk:#x}");
+    }
+    for (vk, c) in [
+        (0x6a, '*'),
+        (0x6b, '+'),
+        (0x6d, '-'),
+        (0x6e, '.'),
+        (0x6f, '/'),
+    ] {
+        assert_eq!(windows::translate_virtual_key(vk), Key::Character(c));
+    }
+}

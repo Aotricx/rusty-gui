@@ -407,6 +407,7 @@ fn subscriptions_reconcile_dynamically_with_updates_and_events() {
 
     // Dispatch a keyboard event -> routed through Subscription::events.
     let emitted = driver.dispatch_event(&Event::KeyDown {
+        keypad: false,
         key: Key::Character('+'),
         modifiers: Modifiers::default(),
     });

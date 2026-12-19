@@ -97,6 +97,7 @@ impl Application for App {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }

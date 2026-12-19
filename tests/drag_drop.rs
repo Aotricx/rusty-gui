@@ -10,6 +10,7 @@ fn list() -> DragList {
 }
 fn key(key: Key, alt: bool) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers {
             alt,

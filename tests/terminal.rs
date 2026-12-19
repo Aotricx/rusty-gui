@@ -258,6 +258,7 @@ mod unix {
 
 fn key(c: char, meta: bool) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: Key::Character(c),
         modifiers: Modifiers {
             meta,
@@ -380,6 +381,7 @@ fn focus_pixels_and_adjacent_backgrounds_are_solid() {
     let ring_x = ((bounds.x - theme.focus_offset - theme.focus_width / 2.) * 2.) as u32;
     let y = (bounds.center().y * 2.) as u32;
     let tab = Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers::default(),
     };
@@ -412,6 +414,7 @@ fn keyboard_selection_history_and_loopback() {
     h.layout();
     h.focused = Some(h.widget.id());
     let shifted = |key| Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers {
             shift: true,

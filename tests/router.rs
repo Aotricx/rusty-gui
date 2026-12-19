@@ -91,6 +91,7 @@ fn up(x: f32, y: f32) -> Event {
 }
 fn tab(shift: bool) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers {
             shift,
@@ -281,6 +282,7 @@ fn focus_follows_requests_and_gates_keyboard_delivery() {
     assert_eq!(f.router.focused(), Some(&1));
     // Container not focused: keys are not delivered.
     let key = Event::KeyDown {
+        keypad: false,
         key: Key::Character('x'),
         modifiers: Modifiers::default(),
     };

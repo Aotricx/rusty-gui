@@ -352,7 +352,7 @@ impl Widget for Cells {
             Some(i) => self.cells[i].child.handle_event(e, &ctx),
             None => EventResponse::IGNORED,
         };
-        if let Event::KeyDown { key, modifiers } = *e {
+        if let Event::KeyDown { key, modifiers, .. } = *e {
             let plain = !(modifiers.ctrl || modifiers.alt || modifiers.meta);
             let arrow = matches!(
                 key,

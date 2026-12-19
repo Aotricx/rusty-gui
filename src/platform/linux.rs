@@ -364,6 +364,7 @@ pub(in crate::platform) mod desktop {
                 assert_eq!(host.paint().2.len(), 320 * 120 * 4);
                 assert!(!host.dirty);
                 host.dispatch(Event::KeyDown {
+                    keypad: false,
                     key: Key::Tab,
                     modifiers: Default::default(),
                 });
@@ -395,6 +396,14 @@ pub(in crate::platform) mod desktop {
 
 #[cfg(not(target_os = "windows"))]
 use crate::{Key, Modifiers, MouseButton, Point};
+
+/// Whether an X11 keysym is a keypad key (`KP_Space` through `KP_Equal`, including the
+/// `KP_Home`..`KP_Delete` navigation keys and `KP_Enter`).
+#[cfg(not(target_os = "windows"))]
+#[must_use]
+pub fn is_keypad_keysym(keysym: u32) -> bool {
+    (0xff80..=0xffbd).contains(&keysym)
+}
 
 /// Private-use character for function key `index` (0 is F1), matching macOS `NSFunctionKey`.
 #[cfg(not(target_os = "windows"))]
@@ -477,7 +486,7 @@ pub use x11::{X11WindowExecutor, run_window, run_windows};
 mod x11 {
     use super::{
         desktop::{FRAME_MS, Host, WHEEL_STEP},
-        detect_multiclick, translate_keysym, translate_modifiers,
+        detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
     };
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
@@ -1238,10 +1247,15 @@ mod x11 {
                 )
             };
             let key = translate_keysym(symbol as u32);
+            let keypad = is_keypad_keysym(symbol as u32);
             let modifiers = translate_modifiers(input.state);
             if input.header.kind == KEY_RELEASE {
                 host.dispatch(Event::KeyUp { key, modifiers });
-            } else if !host.dispatch(Event::KeyDown { key, modifiers }) {
+            } else if !host.dispatch(Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            }) {
                 // Core XLookupString can return Latin-1 or no bytes for a Unicode keysym.
                 let mut scalar = [0; 4];
                 let text = match std::str::from_utf8(&bytes[..n as usize]) {

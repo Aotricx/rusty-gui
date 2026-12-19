@@ -500,6 +500,7 @@ impl Widget for ChatsScreen {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = *e
         {
             if !result.handled {

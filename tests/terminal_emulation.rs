@@ -793,3 +793,108 @@ fn platform_function_and_insert_characters_encode_for_the_pty() {
         b"\x1b[15;2~"
     );
 }
+
+#[test]
+fn application_keypad_mode_changes_only_keypad_keys() {
+    let mut t = term(20, 5, "");
+    let pad = |t: &TerminalState, c: char| t.encode_key_at(Key::Character(c), NONE, true).unwrap();
+    // Numeric keypad (DECKPNM, the default) sends what the keys print.
+    assert_eq!(pad(&t, '5'), b"5");
+    assert_eq!(t.encode_key_at(Key::Enter, NONE, true).unwrap(), b"\r");
+    t.feed_bytes(b"\x1b=");
+    for (c, f) in [
+        ('0', 'p'),
+        ('1', 'q'),
+        ('5', 'u'),
+        ('9', 'y'),
+        ('.', 'n'),
+        (',', 'l'),
+        ('+', 'k'),
+        ('-', 'm'),
+        ('*', 'j'),
+        ('/', 'o'),
+        ('=', 'X'),
+    ] {
+        assert_eq!(pad(&t, c), format!("\x1bO{f}").into_bytes(), "keypad {c}");
+        // The same character from the main block is still text.
+        assert_eq!(
+            t.encode_key_at(Key::Character(c), NONE, false).unwrap(),
+            c.to_string().into_bytes()
+        );
+    }
+    assert_eq!(t.encode_key_at(Key::Enter, NONE, true).unwrap(), b"\x1bOM");
+    assert_eq!(t.encode_key_at(Key::Enter, NONE, false).unwrap(), b"\r");
+    assert_eq!(
+        t.encode_key_at(Key::Enter, mods(true, false, false, false), true)
+            .unwrap(),
+        b"\x1bO2M"
+    );
+    assert_eq!(
+        t.encode_key_at(Key::Character('5'), mods(false, true, false, false), true)
+            .unwrap(),
+        b"\x1bO5u"
+    );
+    // Navigation keys from the keypad keep their cursor sequences.
+    assert_eq!(
+        t.encode_key_at(Key::ArrowUp, NONE, true).unwrap(),
+        b"\x1b[A"
+    );
+    // DECSET 66 and DECKPNM switch it off again; the plain API is the main block.
+    t.feed_bytes(b"\x1b>");
+    assert_eq!(pad(&t, '5'), b"5");
+    t.feed_bytes(b"\x1b[?66h");
+    assert_eq!(pad(&t, '5'), b"\x1bOu");
+    assert_eq!(t.encode_key(Key::Character('5'), NONE).unwrap(), b"5");
+}
+
+#[test]
+fn mouse_utf8_1005_and_urxvt_1015_encodings() {
+    let rep = |col, row, release| MouseReport {
+        button: Some(0),
+        col,
+        row,
+        modifiers: NONE,
+        motion: false,
+        release,
+    };
+    let mut t = term(300, 24, "\x1b[?1000h\x1b[?1005h");
+    // Small coordinates are identical to the legacy bytes.
+    assert_eq!(
+        t.encode_mouse(rep(4, 2, false)).unwrap(),
+        [27, b'[', b'M', 32, 37, 35]
+    );
+    // Past 222 the fields become two-byte UTF-8 characters instead of being dropped.
+    let far = t.encode_mouse(rep(299, 2, false)).unwrap();
+    let mut want = b"\x1b[M ".to_vec();
+    want.extend_from_slice(char::from_u32(299 + 33).unwrap().to_string().as_bytes());
+    want.push(35);
+    assert_eq!(far, want);
+    assert_eq!(
+        t.encode_mouse(rep(4, 2, true)).unwrap(),
+        [27, b'[', b'M', 35, 37, 35]
+    );
+    assert!(t.encode_mouse(rep(3000, 2, false)).is_none());
+    t.feed_bytes(b"\x1b[?1015h");
+    // Setting urxvt replaces UTF-8; the report is decimal and releases are button 3.
+    assert_eq!(
+        t.encode_mouse(rep(299, 2, false)).unwrap(),
+        b"\x1b[32;300;3M"
+    );
+    assert_eq!(
+        t.encode_mouse(rep(299, 2, true)).unwrap(),
+        b"\x1b[35;300;3M"
+    );
+    t.feed_bytes(b"\x1b[?1006h");
+    assert_eq!(
+        t.encode_mouse(rep(299, 2, false)).unwrap(),
+        b"\x1b[<0;300;3M"
+    );
+    // DECRQM tracks whichever encoding is active.
+    t.feed_bytes(b"\x1b[?1005$p\x1b[?1015$p\x1b[?1006$p");
+    assert_eq!(reply(&mut t), "\x1b[?1005;2$y\x1b[?1015;2$y\x1b[?1006;1$y");
+    t.feed_bytes(b"\x1b[?1006l\x1b[?1005h");
+    t.feed_bytes(b"\x1b[?1005$p");
+    assert_eq!(reply(&mut t), "\x1b[?1005;1$y");
+    t.feed_bytes(b"\x1b[?1005l\x1b[?1005$p");
+    assert_eq!(reply(&mut t), "\x1b[?1005;2$y");
+}

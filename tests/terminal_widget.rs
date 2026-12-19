@@ -277,6 +277,7 @@ fn double_triple_alt_click_selection_and_link_activation() {
     assert_eq!(h.widget.selected_text(), "hello\nsecon");
     // Copy puts the selection on the clipboard.
     h.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Character('c'),
         modifiers: Modifiers { meta: true, ..NONE },
     });
@@ -474,6 +475,7 @@ fn layout_resizes_the_transport_and_reflows() {
 fn keys_use_the_programs_modes() {
     let (mut h, pty, _) = host(Theme::default_dark(), false);
     let key = |k, m| Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: m,
     };
@@ -554,4 +556,26 @@ fn reduced_motion_and_disabled_state() {
     );
     output(&mut h, &pty, b"still shows output");
     assert_eq!(h.widget.state().line_text(0), "still shows output");
+}
+
+#[test]
+fn keypad_keys_follow_application_keypad_mode() {
+    let (mut h, pty, _) = host(Theme::default_dark(), false);
+    let key = |k, keypad| Event::KeyDown {
+        key: k,
+        modifiers: NONE,
+        keypad,
+    };
+    h.dispatch(&key(Key::Character('5'), true));
+    h.dispatch(&key(Key::Enter, true));
+    assert_eq!(pty.take(), "5\r");
+    output(&mut h, &pty, b"\x1b=");
+    h.dispatch(&key(Key::Character('5'), true));
+    h.dispatch(&key(Key::Enter, true));
+    h.dispatch(&key(Key::Character('5'), false));
+    h.dispatch(&key(Key::Enter, false));
+    assert_eq!(pty.take(), "\x1bOu\x1bOM5\r");
+    output(&mut h, &pty, b"\x1b>");
+    h.dispatch(&key(Key::Enter, true));
+    assert_eq!(pty.take(), "\r");
 }

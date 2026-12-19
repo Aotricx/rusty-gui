@@ -506,7 +506,7 @@ impl Terminal {
         }
     }
 
-    fn key(&mut self, key: Key, m: Modifiers) -> bool {
+    fn key(&mut self, key: Key, m: Modifiers, keypad: bool) -> bool {
         if let Key::Character(c) = key {
             if m.meta || m.ctrl {
                 match c.to_ascii_lowercase() {
@@ -554,14 +554,14 @@ impl Terminal {
                     );
                     self.selection = Some(Selection { head: b, ..sel });
                 }
-                _ => return self.send_key(key, m),
+                _ => return self.send_key(key, m, keypad),
             }
             return true;
         }
-        self.send_key(key, m)
+        self.send_key(key, m, keypad)
     }
-    fn send_key(&mut self, key: Key, m: Modifiers) -> bool {
-        if let Some(bytes) = self.state.encode_key(key, m) {
+    fn send_key(&mut self, key: Key, m: Modifiers, keypad: bool) -> bool {
+        if let Some(bytes) = self.state.encode_key_at(key, m, keypad) {
             self.send(&bytes);
             true
         } else {
@@ -756,8 +756,12 @@ impl Terminal {
                 }
             }
             Event::KeyDown { key: Key::Tab, .. } if !focused => r.request_focus = true,
-            Event::KeyDown { key, modifiers } if focused => {
-                if !self.key(*key, *modifiers) {
+            Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            } if focused => {
+                if !self.key(*key, *modifiers, *keypad) {
                     return EventResponse::IGNORED;
                 }
             }

@@ -196,15 +196,23 @@ impl Screen {
 
 /// Lines in an active frozen frame while synchronized output (mode 2026) is pending.
 #[derive(Clone, Debug)]
-struct Frozen {
-    rows: Vec<Row>,
-    cursor: Position,
-    visible: bool,
+pub(crate) struct Frozen {
+    /// Active screen as it was when the update began.
+    pub(crate) screen: Screen,
+    /// The primary screen behind an alternate one, as it was.
+    pub(crate) primary: Option<Screen>,
+    pub(crate) modes: Modes,
+    pub(crate) style: CursorStyle,
+    /// Scrollback length and `scrolled` counter at that moment, to rebuild the history.
+    pub(crate) history_len: usize,
+    pub(crate) scrolled: u64,
 }
 
 const MAX_RESPONSES: usize = 1 << 16;
 const MAX_TABLE: usize = 1 << 16;
 const SYNC_TIMEOUT_MS: f32 = 1000.;
+/// Output kept to replay a held synchronized update; beyond this the frame is released.
+const SYNC_LOG_LIMIT: usize = 1 << 20;
 
 /// Complete emulator state: the active screen, scrollback, modes and host-facing queues.
 pub struct TerminalState {
@@ -231,8 +239,14 @@ pub struct TerminalState {
     pub(crate) theme_fg: (u8, u8, u8),
     pub(crate) theme_bg: (u8, u8, u8),
     pub(crate) clipboard: ClipboardAccess,
-    frozen: Option<Box<Frozen>>,
+    pub(crate) frozen: Option<Box<Frozen>>,
     sync_ms: f32,
+    /// Bytes fed since the held frame began (the pending update), for replay.
+    pub(crate) sync_log: Vec<u8>,
+    /// Offset in the current chunk where the held frame began.
+    sync_from: Option<usize>,
+    /// Offset of the byte being decoded in the current chunk.
+    pub(crate) feed_pos: usize,
     join_next: bool,
     pub(crate) kitty: Vec<u8>,
 }
@@ -270,6 +284,9 @@ impl TerminalState {
             clipboard: ClipboardAccess::Deny,
             frozen: None,
             sync_ms: 0.,
+            sync_log: Vec::new(),
+            sync_from: None,
+            feed_pos: 0,
             join_next: false,
             kitty: Vec::new(),
         }
@@ -289,8 +306,33 @@ impl TerminalState {
     /// Decode and apply a chunk of program output. Sequences may be split anywhere.
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
         let mut parser = std::mem::take(&mut self.parser);
+        self.feed_pos = 0;
+        self.sync_from = None;
+        let held_before = self.frozen.is_some();
         parser.feed(bytes, self);
         self.parser = parser;
+        if self.frozen.is_some() {
+            let start = if held_before {
+                0
+            } else {
+                self.sync_from.unwrap_or(0)
+            };
+            self.sync_log
+                .extend_from_slice(&bytes[start.min(bytes.len())..]);
+            if self.sync_log.len() > SYNC_LOG_LIMIT {
+                // Too much pending output to replay: show it rather than hold it.
+                self.release_sync();
+            }
+        } else {
+            self.sync_log.clear();
+        }
+    }
+    /// Stop holding the frame and show the live screen.
+    fn release_sync(&mut self) {
+        self.modes.sync_output = false;
+        self.frozen = None;
+        self.sync_log.clear();
+        self.mark_all();
     }
     /// Resize the grid. Primary-screen content reflows to the new width; the alternate screen
     /// is cropped or padded.
@@ -311,6 +353,7 @@ impl TerminalState {
             self.screen = screen;
         }
         self.frozen = None;
+        self.sync_log.clear();
         self.mark_all();
     }
 
@@ -584,9 +627,7 @@ impl TerminalState {
         }
         self.sync_ms += dt_ms;
         if self.sync_ms >= SYNC_TIMEOUT_MS {
-            self.modes.sync_output = false;
-            self.frozen = None;
-            self.mark_all();
+            self.release_sync();
             return true;
         }
         false
@@ -706,8 +747,8 @@ impl TerminalState {
         if let Some(f) = &self.frozen {
             let h = self.scrollback_len();
             if y >= h {
-                let i = (y - h).min(f.rows.len() - 1);
-                return &f.rows[i].cells;
+                let i = (y - h).min(f.screen.rows.len() - 1);
+                return &f.screen.rows[i].cells;
             }
         }
         &self.line(y).cells
@@ -719,7 +760,7 @@ impl TerminalState {
     /// Cursor position and visibility as last painted (the frozen frame during sync).
     pub fn view_cursor(&self) -> (Position, bool) {
         match &self.frozen {
-            Some(f) => (f.cursor, f.visible),
+            Some(f) => ((f.screen.x, f.screen.y), f.modes.cursor_visible),
             None => (self.cursor(), self.modes.cursor_visible),
         }
     }
@@ -1161,14 +1202,23 @@ impl TerminalState {
         if on {
             if self.frozen.is_none() {
                 self.frozen = Some(Box::new(Frozen {
-                    rows: self.screen.rows.iter().cloned().collect(),
-                    cursor: self.cursor(),
-                    visible: self.modes.cursor_visible,
+                    screen: self.screen.clone(),
+                    primary: self.primary.clone(),
+                    modes: Modes {
+                        sync_output: false,
+                        ..self.modes
+                    },
+                    style: self.style,
+                    history_len: self.history.len(),
+                    scrolled: self.scrolled,
                 }));
+                self.sync_log.clear();
+                self.sync_from = Some(self.feed_pos + 1);
             }
             self.sync_ms = 0.;
         } else {
             self.frozen = None;
+            self.sync_log.clear();
             self.mark_all();
         }
     }

@@ -22,6 +22,7 @@ impl Clipboard for Capture {
 }
 fn key(key: Key, meta: bool) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers {
             meta,

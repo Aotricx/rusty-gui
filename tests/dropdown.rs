@@ -41,6 +41,7 @@ fn ctx(theme: &Theme, compact: bool, focused: Option<WidgetId>) -> UiContext<'_>
 }
 fn key_ev(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -132,6 +133,7 @@ fn type_ahead_on_the_closed_trigger_selects_directly() {
     // Shortcuts with a command modifier are never type-ahead.
     let r = p.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Character('b'),
             modifiers: Modifiers {
                 meta: true,

@@ -76,6 +76,31 @@ pub fn encode_key(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
     encode(key, modifiers, false, 0)
 }
 
+/// SS3 final byte for a keypad key in application mode.
+fn keypad_sequence(key: Key, mods: Modifiers) -> Option<Vec<u8>> {
+    let final_byte = match key {
+        Key::Enter => 'M',
+        Key::Character(c) => match c {
+            '0'..='9' => char::from(b'p' + (c as u8 - b'0')),
+            '.' => 'n',
+            ',' => 'l',
+            '+' => 'k',
+            '-' => 'm',
+            '*' => 'j',
+            '/' => 'o',
+            '=' => 'X',
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let m = modifier_param(mods);
+    Some(if m == 0 {
+        format!("\x1bO{final_byte}").into_bytes()
+    } else {
+        format!("\x1bO{m}{final_byte}").into_bytes()
+    })
+}
+
 fn encode(key: Key, mods: Modifiers, app_cursor: bool, kitty: u8) -> Option<Vec<u8>> {
     let m = modifier_param(mods);
     let disambiguate = kitty & 1 != 0;
@@ -160,6 +185,19 @@ impl TerminalState {
     /// Encode a key using the program's cursor-key mode and kitty keyboard flags.
     #[must_use]
     pub fn encode_key(&self, key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
+        self.encode_key_at(key, modifiers, false)
+    }
+
+    /// Like [`Self::encode_key`], with `keypad` set when the key is on the numeric keypad.
+    /// In application keypad mode (DECKPAM) keypad digits, operators and Enter send
+    /// `SS3` sequences (`ESC O p` ...) instead of their characters.
+    #[must_use]
+    pub fn encode_key_at(&self, key: Key, modifiers: Modifiers, keypad: bool) -> Option<Vec<u8>> {
+        if keypad && self.modes.app_keypad && self.kitty_flags() & 1 == 0 {
+            if let Some(bytes) = keypad_sequence(key, modifiers) {
+                return Some(bytes);
+            }
+        }
         encode(key, modifiers, self.modes.app_cursor, self.kitty_flags())
     }
 
@@ -193,6 +231,24 @@ impl TerminalState {
                 )
                 .into_bytes(),
             ),
+            MouseEncoding::Urxvt => {
+                if r.release && !wheel {
+                    cb = (cb & !3) | 3;
+                }
+                Some(format!("\x1b[{};{};{}M", cb + 32, r.col + 1, r.row + 1).into_bytes())
+            }
+            MouseEncoding::Utf8 => {
+                if r.release && !wheel {
+                    cb = (cb & !3) | 3;
+                }
+                let mut out = b"\x1b[M".to_vec();
+                for v in [cb + 32, r.col as u32 + 33, r.row as u32 + 33] {
+                    // Two-byte UTF-8 reaches 2047; larger coordinates cannot be reported.
+                    let c = char::from_u32(v).filter(|_| v <= 0x7ff)?;
+                    out.extend_from_slice(c.to_string().as_bytes());
+                }
+                Some(out)
+            }
             MouseEncoding::Legacy => {
                 if r.release && !wheel {
                     cb = (cb & !3) | 3;

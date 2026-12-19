@@ -22,6 +22,10 @@ pub enum MouseEncoding {
     Legacy,
     /// SGR extended (1006): `CSI < b ; x ; y M/m`.
     Sgr,
+    /// UTF-8 extended (1005): the legacy layout with each field as a UTF-8 character.
+    Utf8,
+    /// urxvt extended (1015): decimal `CSI b ; x ; y M`, releases reported as button 3.
+    Urxvt,
 }
 
 /// Which OSC 52 clipboard operations a program may perform.

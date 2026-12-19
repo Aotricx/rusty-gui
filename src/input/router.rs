@@ -227,6 +227,7 @@ impl<K: Clone + PartialEq> Router<K> {
                 ..*ctx
             };
             let tab = Event::KeyDown {
+                keypad: false,
                 key: Key::Tab,
                 modifiers: Modifiers {
                     shift: back,
@@ -338,6 +339,7 @@ impl<K: Clone + PartialEq> Router<K> {
             Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } if !modifiers.alt && !modifiers.ctrl && !modifiers.meta => {
                 if !own && ctx.focused.is_some() {
                     return EventResponse::IGNORED;

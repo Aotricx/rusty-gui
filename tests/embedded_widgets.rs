@@ -239,6 +239,7 @@ fn rich_text_font_size_and_scale_apply_to_layout_and_selection() {
     let node = host.layout();
     host.dispatch(&click(node.bounds.center()));
     host.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Character('a'),
         modifiers: Modifiers {
             meta: true,
