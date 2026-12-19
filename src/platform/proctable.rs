@@ -1,0 +1,847 @@
+//! Process table: every process with its parent, group, command line, working directory
+//! and the value of one environment *marker* variable, plus listening TCP ports per process.
+//!
+//! Nothing here needs elevated rights; what the OS hides is reported, never guessed:
+//! an unreadable field is `None` (or [`Marker::Unreadable`]) and [`capabilities`] states
+//! per platform what can and cannot be seen.
+//!
+//! | | pid/ppid | pgid | argv | cwd | env marker | listening ports |
+//! |---|---|---|---|---|---|---|
+//! | macOS (`proc_listpids`, `proc_pidinfo`, `KERN_PROCARGS2`) | all | all | own user | own user | own user | own user |
+//! | Linux (`/proc`) | all | all | all (unless `hidepid`) | own user | own user | own user |
+//! | Windows (toolhelp, iphlpapi) | all | none | none | none | none | all |
+//!
+//! A marker is how a host finds processes it started earlier: set a variable such as
+//! `MYAPP_TAG=abc` in the child's environment, then [`find_by_marker`] after a restart.
+
+use std::io;
+use std::net::IpAddr;
+use std::path::PathBuf;
+
+/// What a platform can see of a process field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    /// Visible for every process.
+    Full,
+    /// Visible only for processes of the current user.
+    SameUser,
+    /// Not available on this platform.
+    Unavailable,
+}
+
+/// What this platform's table can report. See [`capabilities`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Process id and parent id.
+    pub pid: Support,
+    /// Process group id.
+    pub pgid: Support,
+    /// Command line.
+    pub argv: Support,
+    /// Working directory.
+    pub cwd: Support,
+    /// Environment marker values.
+    pub env: Support,
+    /// Listening TCP ports per process.
+    pub ports: Support,
+    /// Plain-language limits of this platform.
+    pub notes: &'static [&'static str],
+}
+
+/// The value of the marker variable in a process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Marker {
+    /// The environment was read and the variable is not set (or no marker was asked for).
+    Unset,
+    /// The variable's value.
+    Value(String),
+    /// The environment could not be read (other user, protected or unsupported).
+    Unreadable,
+}
+
+/// One process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessInfo {
+    /// Process id.
+    pub pid: u32,
+    /// Parent process id.
+    pub ppid: u32,
+    /// Process group id, where the platform has groups and it is readable.
+    pub pgid: Option<u32>,
+    /// Executable name (not a path; may be truncated by the OS).
+    pub name: String,
+    /// Full command line, when readable.
+    pub argv: Option<Vec<String>>,
+    /// Working directory, when readable.
+    pub cwd: Option<PathBuf>,
+    /// Value of the requested marker variable.
+    pub marker: Marker,
+}
+
+/// A TCP socket in the listening state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListeningPort {
+    /// Owning process.
+    pub pid: u32,
+    /// Local port.
+    pub port: u16,
+    /// Local address (`0.0.0.0` / `::` when bound to every interface).
+    pub address: IpAddr,
+}
+
+/// What the current platform can and cannot see.
+#[must_use]
+pub fn capabilities() -> Capabilities {
+    sys::capabilities()
+}
+
+/// Lists every process. When `marker` names an environment variable, each readable process
+/// reports its value in [`ProcessInfo::marker`]; with `None` no environment is read.
+///
+/// # Errors
+/// Only when the process list itself cannot be read.
+pub fn list(marker: Option<&str>) -> io::Result<Vec<ProcessInfo>> {
+    sys::list(marker)
+}
+
+/// Processes whose environment sets `name` to exactly `value`.
+///
+/// # Errors
+/// Only when the process list itself cannot be read.
+pub fn find_by_marker(name: &str, value: &str) -> io::Result<Vec<ProcessInfo>> {
+    Ok(list(Some(name))?
+        .into_iter()
+        .filter(|p| matches!(&p.marker, Marker::Value(v) if v == value))
+        .collect())
+}
+
+/// Every listening TCP socket the platform lets this user see.
+///
+/// # Errors
+/// Only when the socket tables cannot be read at all.
+pub fn listening_ports() -> io::Result<Vec<ListeningPort>> {
+    sys::listening_ports()
+}
+
+/// Ports `pid` is listening on, sorted and de-duplicated; empty when none or not visible.
+///
+/// # Errors
+/// Only when the socket tables cannot be read at all.
+pub fn listening_ports_of(pid: u32) -> io::Result<Vec<u16>> {
+    let mut ports: Vec<u16> = sys::listening_ports_of(pid)?;
+    ports.sort_unstable();
+    ports.dedup();
+    Ok(ports)
+}
+
+/// Finds `name=value` in a NUL-separated `KEY=VALUE` block.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn marker_in_env<'a>(entries: impl Iterator<Item = &'a [u8]>, name: &str) -> Marker {
+    for entry in entries {
+        if let Some(rest) = entry.strip_prefix(name.as_bytes()) {
+            if let Some(value) = rest.strip_prefix(b"=") {
+                return Marker::Value(String::from_utf8_lossy(value).into_owned());
+            }
+        }
+    }
+    Marker::Unset
+}
+
+#[cfg(target_os = "linux")]
+use linux as sys;
+#[cfg(target_os = "macos")]
+use macos as sys;
+#[cfg(windows)]
+use windows_impl as sys;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod sys {
+    use super::*;
+    pub fn capabilities() -> Capabilities {
+        Capabilities {
+            pid: Support::Unavailable,
+            pgid: Support::Unavailable,
+            argv: Support::Unavailable,
+            cwd: Support::Unavailable,
+            env: Support::Unavailable,
+            ports: Support::Unavailable,
+            notes: &["this platform has no process table backend"],
+        }
+    }
+    pub fn list(_: Option<&str>) -> io::Result<Vec<ProcessInfo>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn listening_ports() -> io::Result<Vec<ListeningPort>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn listening_ports_of(_: u32) -> io::Result<Vec<u16>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+    use std::fs;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::path::Path;
+
+    pub fn capabilities() -> Capabilities {
+        Capabilities {
+            pid: Support::Full,
+            pgid: Support::Full,
+            argv: Support::Full,
+            cwd: Support::SameUser,
+            env: Support::SameUser,
+            ports: Support::SameUser,
+            notes: &[
+                "/proc/<pid>/environ, cwd and fd are readable only for your own processes",
+                "a /proc mounted with hidepid hides other users' processes and command lines",
+                "listening ports are those of this network namespace",
+            ],
+        }
+    }
+
+    fn pids() -> io::Result<Vec<u32>> {
+        Ok(fs::read_dir("/proc")?
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+            .collect())
+    }
+
+    /// Parses `/proc/<pid>/stat` into (name, ppid, pgid).
+    fn stat(pid: u32) -> Option<(String, u32, u32)> {
+        let text = fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let text = String::from_utf8_lossy(&text);
+        let open = text.find('(')?;
+        let close = text.rfind(')')?;
+        let name = text[open + 1..close].to_string();
+        let mut rest = text[close + 1..].split_whitespace();
+        rest.next()?; // state
+        let ppid = rest.next()?.parse().ok()?;
+        let pgid = rest.next()?.parse().ok()?;
+        Some((name, ppid, pgid))
+    }
+
+    pub fn list(marker: Option<&str>) -> io::Result<Vec<ProcessInfo>> {
+        let mut out = Vec::new();
+        for pid in pids()? {
+            let Some((name, ppid, pgid)) = stat(pid) else {
+                continue; // exited while listing
+            };
+            let argv = fs::read(format!("/proc/{pid}/cmdline"))
+                .ok()
+                .and_then(|raw| {
+                    // Kernel threads and zombies have an empty command line.
+                    (!raw.is_empty()).then(|| {
+                        raw.split(|&b| b == 0)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| String::from_utf8_lossy(s).into_owned())
+                            .collect()
+                    })
+                });
+            let cwd = fs::read_link(format!("/proc/{pid}/cwd")).ok();
+            let marker = match marker {
+                None => Marker::Unset,
+                Some(name) => match fs::read(format!("/proc/{pid}/environ")) {
+                    Ok(raw) => marker_in_env(raw.split(|&b| b == 0), name),
+                    Err(_) => Marker::Unreadable,
+                },
+            };
+            out.push(ProcessInfo {
+                pid,
+                ppid,
+                pgid: Some(pgid),
+                name,
+                argv,
+                cwd,
+                marker,
+            });
+        }
+        Ok(out)
+    }
+
+    fn hex_u32_le(s: &str) -> Option<[u8; 4]> {
+        Some(u32::from_str_radix(s, 16).ok()?.to_le_bytes())
+    }
+
+    /// Listening rows of one `/proc/net/tcp*` file: (address, port, inode).
+    fn listeners(path: &str, v6: bool) -> Vec<(IpAddr, u16, u64)> {
+        let Ok(text) = fs::read_to_string(path) else {
+            return Vec::new();
+        };
+        text.lines()
+            .skip(1)
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                if f.get(3) != Some(&"0A") {
+                    return None;
+                }
+                let (addr, port) = f.get(1)?.split_once(':')?;
+                let port = u16::from_str_radix(port, 16).ok()?;
+                let ip = if v6 {
+                    let mut bytes = [0u8; 16];
+                    for i in 0..4 {
+                        bytes[i * 4..i * 4 + 4]
+                            .copy_from_slice(&hex_u32_le(addr.get(i * 8..i * 8 + 8)?)?);
+                    }
+                    IpAddr::V6(Ipv6Addr::from(bytes))
+                } else {
+                    IpAddr::V4(Ipv4Addr::from(hex_u32_le(addr)?))
+                };
+                Some((ip, port, f.get(9)?.parse().ok()?))
+            })
+            .collect()
+    }
+
+    fn all_listeners() -> Vec<(IpAddr, u16, u64)> {
+        let mut rows = listeners("/proc/net/tcp", false);
+        rows.extend(listeners("/proc/net/tcp6", true));
+        rows
+    }
+
+    /// Socket inodes held by `pid` (empty when its fds are not readable).
+    fn socket_inodes(pid: u32) -> HashSet<u64> {
+        let Ok(dir) = fs::read_dir(Path::new("/proc").join(pid.to_string()).join("fd")) else {
+            return HashSet::new();
+        };
+        dir.filter_map(|e| {
+            let target = fs::read_link(e.ok()?.path()).ok()?;
+            let target = target.to_str()?;
+            target
+                .strip_prefix("socket:[")?
+                .strip_suffix(']')?
+                .parse()
+                .ok()
+        })
+        .collect()
+    }
+
+    pub fn listening_ports() -> io::Result<Vec<ListeningPort>> {
+        let rows = all_listeners();
+        let mut owner: HashMap<u64, u32> = HashMap::new();
+        for pid in pids()? {
+            for inode in socket_inodes(pid) {
+                owner.entry(inode).or_insert(pid);
+            }
+        }
+        Ok(rows
+            .into_iter()
+            .filter_map(|(address, port, inode)| {
+                Some(ListeningPort {
+                    pid: *owner.get(&inode)?,
+                    port,
+                    address,
+                })
+            })
+            .collect())
+    }
+
+    pub fn listening_ports_of(pid: u32) -> io::Result<Vec<u16>> {
+        let inodes = socket_inodes(pid);
+        Ok(all_listeners()
+            .into_iter()
+            .filter(|(_, _, inode)| inodes.contains(inode))
+            .map(|(_, port, _)| port)
+            .collect())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use std::ffi::{c_int, c_void};
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    unsafe extern "C" {
+        fn proc_listpids(kind: u32, info: u32, buffer: *mut c_void, size: c_int) -> c_int;
+        fn proc_pidinfo(
+            pid: c_int,
+            flavor: c_int,
+            arg: u64,
+            buffer: *mut c_void,
+            size: c_int,
+        ) -> c_int;
+        fn proc_pidfdinfo(
+            pid: c_int,
+            fd: c_int,
+            flavor: c_int,
+            buffer: *mut c_void,
+            size: c_int,
+        ) -> c_int;
+        fn sysctl(
+            name: *mut c_int,
+            len: u32,
+            old: *mut c_void,
+            old_len: *mut usize,
+            new: *mut c_void,
+            new_len: usize,
+        ) -> c_int;
+    }
+
+    const PROC_ALL_PIDS: u32 = 1;
+    const PROC_PIDLISTFDS: c_int = 1;
+    const PROC_PIDTBSDINFO: c_int = 3;
+    const PROC_PIDVNODEPATHINFO: c_int = 9;
+    const PROC_PIDFDSOCKETINFO: c_int = 3;
+    const PROX_FDTYPE_SOCKET: u32 = 2;
+    const BSDINFO_SIZE: usize = 136;
+    const VNODEPATH_SIZE: usize = 2352;
+    const CDIR_PATH_OFFSET: usize = 152;
+    const PATH_MAX: usize = 1024;
+    /// `struct proc_fileinfo` precedes `struct socket_info` in `socket_fdinfo`.
+    const SOCKET_INFO: usize = 24;
+    const SOCKET_FDINFO_BUF: usize = 1024;
+    const SOCKINFO_TCP: i32 = 2;
+    const TCPS_LISTEN: i32 = 1;
+
+    pub fn capabilities() -> Capabilities {
+        Capabilities {
+            pid: Support::Full,
+            pgid: Support::Full,
+            argv: Support::SameUser,
+            cwd: Support::SameUser,
+            env: Support::SameUser,
+            ports: Support::SameUser,
+            notes: &[
+                "KERN_PROCARGS2, the working directory and the fd table are readable only for your own processes",
+                "system processes owned by root report no command line, directory or environment",
+                "SIP-protected Apple binaries (such as /bin/sh) hide their environment: their marker is Unreadable",
+            ],
+        }
+    }
+
+    fn u32_at(b: &[u8], at: usize) -> u32 {
+        b.get(at..at + 4)
+            .and_then(|s| s.try_into().ok())
+            .map_or(0, u32::from_ne_bytes)
+    }
+    fn i32_at(b: &[u8], at: usize) -> i32 {
+        u32_at(b, at) as i32
+    }
+
+    fn pids() -> io::Result<Vec<i32>> {
+        // SAFETY: a null buffer asks for the byte count only.
+        let bytes = unsafe { proc_listpids(PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
+        if bytes <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Processes may appear between the calls: leave headroom.
+        let mut pids = vec![0i32; bytes as usize / 4 + 64];
+        // SAFETY: the buffer is writable for the given byte length.
+        let got = unsafe {
+            proc_listpids(
+                PROC_ALL_PIDS,
+                0,
+                pids.as_mut_ptr().cast(),
+                (pids.len() * 4) as c_int,
+            )
+        };
+        if got <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        pids.truncate(got as usize / 4);
+        pids.retain(|&p| p > 0);
+        Ok(pids)
+    }
+
+    fn bsd_info(pid: i32) -> Option<(String, u32, u32)> {
+        let mut buf = [0u8; BSDINFO_SIZE];
+        // SAFETY: buf is writable for BSDINFO_SIZE bytes.
+        let n = unsafe {
+            proc_pidinfo(
+                pid,
+                PROC_PIDTBSDINFO,
+                0,
+                buf.as_mut_ptr().cast(),
+                BSDINFO_SIZE as c_int,
+            )
+        };
+        if n < BSDINFO_SIZE as c_int {
+            return None;
+        }
+        // pbi_comm at 48 (16 bytes) and pbi_name at 64 (32 bytes: the longer name).
+        let text = |range: std::ops::Range<usize>| {
+            let raw = &buf[range];
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+            String::from_utf8_lossy(&raw[..end]).into_owned()
+        };
+        let name = Some(text(64..96))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| text(48..64));
+        Some((name, u32_at(&buf, 16), u32_at(&buf, 100)))
+    }
+
+    fn cwd(pid: i32) -> Option<PathBuf> {
+        let mut buf = vec![0u8; VNODEPATH_SIZE];
+        // SAFETY: buf is writable for VNODEPATH_SIZE bytes.
+        let n = unsafe {
+            proc_pidinfo(
+                pid,
+                PROC_PIDVNODEPATHINFO,
+                0,
+                buf.as_mut_ptr().cast(),
+                VNODEPATH_SIZE as c_int,
+            )
+        };
+        if n < VNODEPATH_SIZE as c_int {
+            return None;
+        }
+        let raw = &buf[CDIR_PATH_OFFSET..CDIR_PATH_OFFSET + PATH_MAX];
+        let end = raw.iter().position(|&b| b == 0)?;
+        (end > 0).then(|| {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(&raw[..end]))
+        })
+    }
+
+    fn arg_max() -> usize {
+        let mut mib = [1, 8]; // CTL_KERN, KERN_ARGMAX
+        let mut value = 0 as c_int;
+        let mut len = std::mem::size_of::<c_int>();
+        // SAFETY: value is a writable c_int and len matches it.
+        let rc = unsafe {
+            sysctl(
+                mib.as_mut_ptr(),
+                2,
+                (&raw mut value).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && value > 4096 {
+            value as usize
+        } else {
+            1 << 20
+        }
+    }
+
+    /// Reads `KERN_PROCARGS2`: (argv, environment entries), or `None` when unreadable.
+    fn args_and_env(pid: i32, buf: &mut Vec<u8>) -> Option<(Vec<String>, Vec<Vec<u8>>)> {
+        let mut mib = [1, 49, pid]; // CTL_KERN, KERN_PROCARGS2
+        let mut len = buf.len();
+        // SAFETY: buf is writable for `len` bytes.
+        let rc = unsafe {
+            sysctl(
+                mib.as_mut_ptr(),
+                3,
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 || len < 4 {
+            return None;
+        }
+        let data = &buf[..len];
+        let argc = u32_at(data, 0) as usize;
+        let mut at = 4;
+        // Skip the executable path, then the NUL padding before argv[0].
+        while at < data.len() && data[at] != 0 {
+            at += 1;
+        }
+        while at < data.len() && data[at] == 0 {
+            at += 1;
+        }
+        let mut strings = data[at..].split(|&b| b == 0);
+        let mut argv = Vec::with_capacity(argc);
+        for _ in 0..argc {
+            argv.push(String::from_utf8_lossy(strings.next()?).into_owned());
+        }
+        let env = strings
+            .take_while(|s| !s.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect();
+        Some((argv, env))
+    }
+
+    pub fn list(marker: Option<&str>) -> io::Result<Vec<ProcessInfo>> {
+        let mut scratch = vec![0u8; arg_max()];
+        let mut out = Vec::new();
+        for pid in pids()? {
+            let Some((name, ppid, pgid)) = bsd_info(pid) else {
+                continue;
+            };
+            let (argv, env) = match args_and_env(pid, &mut scratch) {
+                // The kernel hands SIP-protected binaries (such as /bin/sh) their command
+                // line but an empty environment, which must not read as "marker unset".
+                Some((a, e)) => (Some(a), Some(e).filter(|e| !e.is_empty())),
+                None => (None, None),
+            };
+            let marker = match (marker, env) {
+                (None, _) => Marker::Unset,
+                (Some(_), None) => Marker::Unreadable,
+                (Some(name), Some(env)) => marker_in_env(env.iter().map(Vec::as_slice), name),
+            };
+            out.push(ProcessInfo {
+                pid: pid as u32,
+                ppid,
+                pgid: Some(pgid),
+                name,
+                argv,
+                cwd: cwd(pid),
+                marker,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Listening TCP sockets of one process.
+    fn sockets_of(pid: i32) -> Vec<(IpAddr, u16)> {
+        // SAFETY: a null buffer asks for the byte count only.
+        let bytes = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if bytes <= 0 {
+            return Vec::new();
+        }
+        let mut fds = vec![0u8; bytes as usize + 8 * 16];
+        // SAFETY: fds is writable for its length.
+        let got = unsafe {
+            proc_pidinfo(
+                pid,
+                PROC_PIDLISTFDS,
+                0,
+                fds.as_mut_ptr().cast(),
+                fds.len() as c_int,
+            )
+        };
+        let mut out = Vec::new();
+        for entry in fds[..got.max(0) as usize].chunks_exact(8) {
+            if u32_at(entry, 4) != PROX_FDTYPE_SOCKET {
+                continue;
+            }
+            let mut buf = [0u8; SOCKET_FDINFO_BUF];
+            // SAFETY: buf is writable for its length.
+            let n = unsafe {
+                proc_pidfdinfo(
+                    pid,
+                    i32_at(entry, 0),
+                    PROC_PIDFDSOCKETINFO,
+                    buf.as_mut_ptr().cast(),
+                    SOCKET_FDINFO_BUF as c_int,
+                )
+            };
+            let si = &buf[SOCKET_INFO..];
+            if n <= 0 || i32_at(si, 232) != SOCKINFO_TCP {
+                continue;
+            }
+            let proto = &si[240..];
+            if i32_at(proto, 80) != TCPS_LISTEN {
+                continue;
+            }
+            let port = u16::from_be(u32_at(proto, 4) as u16);
+            let local = &proto[48..64];
+            let address = if proto[24] & 2 != 0 {
+                let mut v6 = [0u8; 16];
+                v6.copy_from_slice(local);
+                IpAddr::V6(Ipv6Addr::from(v6))
+            } else {
+                IpAddr::V4(Ipv4Addr::new(local[12], local[13], local[14], local[15]))
+            };
+            out.push((address, port));
+        }
+        out
+    }
+
+    pub fn listening_ports() -> io::Result<Vec<ListeningPort>> {
+        let mut out = Vec::new();
+        for pid in pids()? {
+            for (address, port) in sockets_of(pid) {
+                out.push(ListeningPort {
+                    pid: pid as u32,
+                    port,
+                    address,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn listening_ports_of(pid: u32) -> io::Result<Vec<u16>> {
+        let pid = i32::try_from(pid).map_err(|_| io::ErrorKind::InvalidInput)?;
+        Ok(sockets_of(pid).into_iter().map(|(_, p)| p).collect())
+    }
+}
+
+#[cfg(windows)]
+mod windows_impl {
+    use super::*;
+    use std::ffi::c_void;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        ppid: u32,
+        priority: i32,
+        flags: u32,
+        exe: [u16; 260],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn GetExtendedTcpTable(
+            table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            family: u32,
+            class: i32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    const TH32CS_SNAPPROCESS: u32 = 2;
+    const TCP_TABLE_OWNER_PID_LISTENER: i32 = 3;
+    const AF_INET: u32 = 2;
+    const AF_INET6: u32 = 23;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    pub fn capabilities() -> Capabilities {
+        Capabilities {
+            pid: Support::Full,
+            pgid: Support::Unavailable,
+            argv: Support::Unavailable,
+            cwd: Support::Unavailable,
+            env: Support::Unavailable,
+            ports: Support::Full,
+            notes: &[
+                "Windows has no process groups; kill a tree through its job object instead",
+                "command line, working directory and environment need reading another process's memory, which this table does not do",
+                "listing a process's marker therefore always reports Unreadable",
+            ],
+        }
+    }
+
+    pub fn list(marker: Option<&str>) -> io::Result<Vec<ProcessInfo>> {
+        // SAFETY: plain snapshot of the process list.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap.is_null() || snap as isize == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: all-zero is a valid ProcessEntry before `size` is set.
+        let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+        entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+        let mut out = Vec::new();
+        // SAFETY: snap is a valid snapshot and entry has its size set.
+        let mut more = unsafe { Process32FirstW(snap, &mut entry) } != 0;
+        while more {
+            let end = entry
+                .exe
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.exe.len());
+            out.push(ProcessInfo {
+                pid: entry.pid,
+                ppid: entry.ppid,
+                pgid: None,
+                name: String::from_utf16_lossy(&entry.exe[..end]),
+                argv: None,
+                cwd: None,
+                marker: if marker.is_some() {
+                    Marker::Unreadable
+                } else {
+                    Marker::Unset
+                },
+            });
+            // SAFETY: as above.
+            more = unsafe { Process32NextW(snap, &mut entry) } != 0;
+        }
+        // SAFETY: snap is owned and closed once.
+        unsafe { CloseHandle(snap) };
+        Ok(out)
+    }
+
+    fn table(family: u32) -> io::Result<Vec<u8>> {
+        let mut size = 0u32;
+        for _ in 0..4 {
+            let mut buf = vec![0u8; size as usize];
+            // SAFETY: buf is writable for `size` bytes (null when zero asks for the size).
+            let rc = unsafe {
+                GetExtendedTcpTable(
+                    if size == 0 {
+                        std::ptr::null_mut()
+                    } else {
+                        buf.as_mut_ptr().cast()
+                    },
+                    &mut size,
+                    0,
+                    family,
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            match rc {
+                0 => return Ok(buf),
+                ERROR_INSUFFICIENT_BUFFER => size += 4096, // the table grew meanwhile
+                other => return Err(io::Error::from_raw_os_error(other as i32)),
+            }
+        }
+        Err(io::Error::other("TCP table kept changing size"))
+    }
+
+    fn u32_at(b: &[u8], at: usize) -> u32 {
+        b.get(at..at + 4)
+            .and_then(|s| s.try_into().ok())
+            .map_or(0, u32::from_ne_bytes)
+    }
+
+    pub fn listening_ports() -> io::Result<Vec<ListeningPort>> {
+        let mut out = Vec::new();
+        let v4 = table(AF_INET)?;
+        // MIB_TCPROW_OWNER_PID: state, local addr, local port, remote addr, remote port, pid.
+        for row in v4
+            .get(4..)
+            .unwrap_or(&[])
+            .chunks_exact(24)
+            .take(u32_at(&v4, 0) as usize)
+        {
+            out.push(ListeningPort {
+                pid: u32_at(row, 20),
+                port: u16::from_be(u32_at(row, 8) as u16),
+                address: IpAddr::V4(Ipv4Addr::from(u32_at(row, 4).to_ne_bytes())),
+            });
+        }
+        // IPv6 may be disabled; that is not an error for the table as a whole.
+        if let Ok(v6) = table(AF_INET6) {
+            // MIB_TCP6ROW_OWNER_PID: addr[16], scope, port, remote addr[16], scope, port, state, pid.
+            for row in v6
+                .get(4..)
+                .unwrap_or(&[])
+                .chunks_exact(56)
+                .take(u32_at(&v6, 0) as usize)
+            {
+                let mut addr = [0u8; 16];
+                addr.copy_from_slice(&row[..16]);
+                out.push(ListeningPort {
+                    pid: u32_at(row, 52),
+                    port: u16::from_be(u32_at(row, 20) as u16),
+                    address: IpAddr::V6(Ipv6Addr::from(addr)),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn listening_ports_of(pid: u32) -> io::Result<Vec<u16>> {
+        Ok(listening_ports()?
+            .into_iter()
+            .filter(|l| l.pid == pid)
+            .map(|l| l.port)
+            .collect())
+    }
+}
