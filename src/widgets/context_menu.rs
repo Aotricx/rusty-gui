@@ -64,6 +64,7 @@ impl Popup {
         };
         self.menu.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key,
                 modifiers: Modifiers::default(),
             },
@@ -111,6 +112,7 @@ impl Popup {
         let Event::KeyDown {
             key: Key::Character(key),
             modifiers,
+            ..
         } = event
         else {
             return false;
@@ -386,6 +388,7 @@ impl<W: Widget> Widget for ContextMenu<W> {
             Event::KeyDown {
                 key: Key::Character('\u{f70d}'),
                 modifiers,
+                ..
             } if modifiers.shift && ctx.is_focused(self.id()) => Some(self.bounds.center()),
             _ => None,
         };

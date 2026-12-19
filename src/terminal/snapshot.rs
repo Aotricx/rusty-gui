@@ -4,7 +4,7 @@
 //! (ours, or any xterm-compatible one such as a web view) reproduces scrollback, both screens,
 //! cursor, rendition and modes.
 use super::grid::{Cell, CursorStyle, Row, Screen, TermColor, TerminalState};
-use super::modes::{MouseEncoding, MouseMode};
+use super::modes::{Modes, MouseEncoding, MouseMode};
 use std::fmt::Write as _;
 
 /// A serialized terminal and the size it must be restored at.
@@ -120,15 +120,13 @@ impl TerminalState {
         }
     }
 
-    fn emit_screen(&self, out: &mut String, screen: &Screen, with_history: bool) {
+    fn emit_screen(&self, out: &mut String, screen: &Screen, history: &[&Row]) {
         let mut pen = Cell::default();
         let mut link = 0;
-        if with_history {
-            for row in &self.history {
-                self.emit_row(out, row, &mut pen, &mut link);
-                if !row.wrapped {
-                    out.push_str("\r\n");
-                }
+        for row in history {
+            self.emit_row(out, row, &mut pen, &mut link);
+            if !row.wrapped {
+                out.push_str("\r\n");
             }
         }
         let n = screen.rows.len();
@@ -140,7 +138,7 @@ impl TerminalState {
         }
     }
 
-    fn emit_state(&self, out: &mut String, screen: &Screen) {
+    fn emit_state(&self, out: &mut String, screen: &Screen, modes: &Modes) {
         let (cols, rows) = (screen.cols, screen.rows.len());
         if screen.top != 0 || screen.bottom + 1 != rows {
             let _ = write!(out, "\x1b[{};{}r", screen.top + 1, screen.bottom + 1);
@@ -158,10 +156,10 @@ impl TerminalState {
                 }
             }
         }
-        if self.modes.origin {
+        if modes.origin {
             out.push_str("\x1b[?6h");
         }
-        let origin_top = if self.modes.origin { screen.top } else { 0 };
+        let origin_top = if modes.origin { screen.top } else { 0 };
         let pending = screen.pending;
         let x = if pending { cols - 1 } else { screen.x };
         let head = if pending && screen.rows[screen.y].cells[x].width == 0 {
@@ -197,13 +195,31 @@ impl TerminalState {
     #[must_use]
     pub fn serialize(&self) -> Snapshot {
         let mut out = String::from("\x1bc");
-        let primary = self.primary.as_ref().unwrap_or(&self.screen);
-        self.emit_screen(&mut out, primary, true);
-        self.emit_state(&mut out, primary);
-        if self.primary.is_some() {
+        // While a synchronized update is held, replay the held frame and then the output
+        // that arrived since, so the restored terminal is mid-update in the same way.
+        let held = self.frozen.as_deref();
+        let (screen, behind, modes, style) = match held {
+            Some(f) => (&f.screen, f.primary.as_ref(), &f.modes, f.style),
+            None => (&self.screen, self.primary.as_ref(), &self.modes, self.style),
+        };
+        let kept = match held {
+            Some(f) => {
+                let added = self.scrolled.wrapping_sub(f.scrolled) as usize;
+                let evicted = (f.history_len + added).saturating_sub(self.scrollback_limit());
+                f.history_len
+                    .saturating_sub(evicted)
+                    .min(self.history.len())
+            }
+            None => self.history.len(),
+        };
+        let history: Vec<&Row> = self.history.iter().take(kept).collect();
+        let primary = behind.unwrap_or(screen);
+        self.emit_screen(&mut out, primary, &history);
+        self.emit_state(&mut out, primary, modes);
+        if behind.is_some() {
             out.push_str("\x1b[?1049h");
-            self.emit_screen(&mut out, &self.screen, false);
-            self.emit_state(&mut out, &self.screen);
+            self.emit_screen(&mut out, screen, &[]);
+            self.emit_state(&mut out, screen, modes);
         }
         if let Some(title) = self.title() {
             let _ = write!(out, "\x1b]2;{title}\x1b\\");
@@ -216,7 +232,7 @@ impl TerminalState {
                 let _ = write!(out, "\x1b]4;{i};rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\");
             }
         }
-        let m = &self.modes;
+        let m = modes;
         let mut set = |code: u32, on: bool| {
             let _ = write!(out, "\x1b[?{code}{}", if on { 'h' } else { 'l' });
         };
@@ -238,8 +254,11 @@ impl TerminalState {
             MouseMode::Drag => set(1002, true),
             MouseMode::Motion => set(1003, true),
         }
-        if m.mouse_encoding == MouseEncoding::Sgr {
-            set(1006, true);
+        match m.mouse_encoding {
+            MouseEncoding::Legacy => (),
+            MouseEncoding::Utf8 => set(1005, true),
+            MouseEncoding::Sgr => set(1006, true),
+            MouseEncoding::Urxvt => set(1015, true),
         }
         if m.focus_events {
             set(1004, true);
@@ -259,7 +278,7 @@ impl TerminalState {
         if m.newline {
             out.push_str("\x1b[20h");
         }
-        let style = match (self.style, m.cursor_blink) {
+        let style = match (style, m.cursor_blink) {
             (CursorStyle::Block, true) => 1,
             (CursorStyle::Block, false) => 2,
             (CursorStyle::Underline, true) => 3,
@@ -271,10 +290,15 @@ impl TerminalState {
         for &flags in &self.kitty {
             let _ = write!(out, "\x1b[>{flags}u");
         }
+        let mut data = out.into_bytes();
+        if held.is_some() {
+            data.extend_from_slice(b"\x1b[?2026h");
+            data.extend_from_slice(&self.sync_log);
+        }
         Snapshot {
             cols: self.cols(),
             rows: self.rows(),
-            data: out.into_bytes(),
+            data,
         }
     }
 

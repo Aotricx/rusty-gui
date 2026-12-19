@@ -489,11 +489,18 @@ impl TerminalState {
                 }
             }
             1004 => self.modes.focus_events = on,
-            1006 => {
-                self.modes.mouse_encoding = if on {
-                    MouseEncoding::Sgr
-                } else {
-                    MouseEncoding::Legacy
+            1005 | 1006 | 1015 => {
+                let wanted = match code {
+                    1005 => MouseEncoding::Utf8,
+                    1006 => MouseEncoding::Sgr,
+                    _ => MouseEncoding::Urxvt,
+                };
+                // The encodings are mutually exclusive: resetting one the program is not
+                // using leaves the active one alone.
+                if on {
+                    self.modes.mouse_encoding = wanted;
+                } else if self.modes.mouse_encoding == wanted {
+                    self.modes.mouse_encoding = MouseEncoding::Legacy;
                 }
             }
             1007 => self.modes.alt_scroll = on,
@@ -520,7 +527,9 @@ impl TerminalState {
             1002 => flag(m.mouse == MouseMode::Drag),
             1003 => flag(m.mouse == MouseMode::Motion),
             1004 => flag(m.focus_events),
+            1005 => flag(m.mouse_encoding == MouseEncoding::Utf8),
             1006 => flag(m.mouse_encoding == MouseEncoding::Sgr),
+            1015 => flag(m.mouse_encoding == MouseEncoding::Urxvt),
             1007 => flag(m.alt_scroll),
             2004 => flag(m.bracketed_paste),
             2026 => flag(m.sync_output),

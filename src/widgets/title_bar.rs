@@ -332,7 +332,7 @@ impl Widget for TitleBar {
                     ..EventResponse::IGNORED
                 };
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 let last = self.buttons.len().checked_sub(1);
                 let Some(last) = last else {
                     return EventResponse::IGNORED;

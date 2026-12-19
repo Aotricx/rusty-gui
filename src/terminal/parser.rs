@@ -87,6 +87,7 @@ impl Parser {
                     continue;
                 }
             }
+            t.feed_pos = i;
             self.byte(bytes[i], t);
             i += 1;
         }

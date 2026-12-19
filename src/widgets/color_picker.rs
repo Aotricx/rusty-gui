@@ -625,7 +625,7 @@ impl Widget for ColorPicker {
                 }
                 EventResponse::HANDLED_REPAINT
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 if self.part == Part::Hex && !matches!(key, Key::Escape | Key::Tab) {
                     if key == Key::Enter {
                         if !self.field.is_error() {

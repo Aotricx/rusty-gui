@@ -66,6 +66,7 @@ fn click(w: &mut dyn Widget, pos: Point, c: &UiContext<'_>) -> EventResponse {
 fn escape(w: &mut dyn Widget, c: &UiContext<'_>) -> EventResponse {
     w.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Escape,
             modifiers: Modifiers::default(),
         },
@@ -322,6 +323,7 @@ fn instant_reveal_and_keyboard_selection_interrupt_motion() {
         list.scroll_to_row_smooth(80, &focused);
         tick(&mut list, 90., &focused);
         let key = Event::KeyDown {
+            keypad: false,
             key: Key::End,
             modifiers: Modifiers::default(),
         };

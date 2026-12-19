@@ -262,6 +262,7 @@ impl Widget for HelloApp {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = event
         {
             let stops = self.focus_stops();

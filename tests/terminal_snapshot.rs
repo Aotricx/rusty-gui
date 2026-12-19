@@ -118,3 +118,58 @@ fn snapshot_text_is_replayable_in_any_xterm_compatible_terminal() {
     wide.feed_bytes(&snap.data);
     assert_eq!(wide.all_text(), "one\ntwo\nthree\nfour");
 }
+
+#[test]
+fn mouse_encodings_survive() {
+    for enc in ["\x1b[?1005h", "\x1b[?1015h", "\x1b[?1006h"] {
+        roundtrip(format!("hi\x1b[?1002h{enc}").as_bytes(), 20, 4);
+    }
+}
+
+#[test]
+fn a_held_synchronized_frame_replays_with_its_pending_output() {
+    let setup = "old one\r\nold two\r\n\x1b[?1049h\x1b[H\x1b[2Jframe A\x1b[1;31m";
+    let pending = "\x1b[2J\x1b[Hframe B\r\nmore\x1b[?25l";
+    let mut a = TerminalState::new(20, 5);
+    a.feed_bytes(setup.as_bytes());
+    // The synchronized update begins mid-chunk: only what follows it is pending.
+    a.feed_bytes(format!("\x1b[?2026h{pending}").as_bytes());
+    assert!(a.is_synchronized());
+    assert!(a.line_text(0).starts_with("frame B"));
+    let held = a.view_row(0).to_vec();
+    assert_eq!(
+        held.iter().map(|c| c.ch).collect::<String>().trim(),
+        "frame A"
+    );
+
+    let mut b = TerminalState::restore(&a.serialize(), 2000);
+    assert!(b.is_synchronized(), "sync state is replayed");
+    assert_eq!(view(&a), view(&b), "the held frame is the same");
+    assert_eq!(a.view_cursor(), b.view_cursor());
+    assert_eq!(a.cursor(), b.cursor());
+    // Committing shows identical live content, and the restored copy keeps behaving the same.
+    for t in [&mut a, &mut b] {
+        t.feed_bytes(b"!\x1b[?2026lz");
+    }
+    assert!(!a.is_synchronized() && !b.is_synchronized());
+    assert_eq!(view(&a), view(&b));
+    assert_eq!(a.modes(), b.modes());
+    assert!(a.line_text(0).starts_with("frame B"));
+}
+
+#[test]
+fn replay_log_is_bounded_and_scrollback_is_the_pre_sync_history() {
+    let mut a = TerminalState::new(10, 3);
+    a.feed_bytes(b"l1\r\nl2\r\nl3\r\nl4\r\n");
+    let before = a.scrollback_len();
+    a.feed_bytes(b"\x1b[?2026hn1\r\nn2\r\nn3\r\n");
+    assert!(a.is_synchronized() && a.scrollback_len() > before);
+    let b = TerminalState::restore(&a.serialize(), 2000);
+    assert!(b.is_synchronized());
+    assert_eq!(view(&a), view(&b));
+    // A pending update larger than the cap gives up holding the frame instead of growing.
+    let mut c = TerminalState::new(10, 3);
+    c.feed_bytes(b"\x1b[?2026h");
+    c.feed_bytes(&vec![b'x'; 2 << 20]);
+    assert!(!c.is_synchronized());
+}

@@ -173,6 +173,7 @@ impl PickList {
             Event::KeyDown {
                 key: Key::Character(ch),
                 modifiers,
+                ..
             } if !ch.is_control() && !modifiers.ctrl && !modifiers.meta && !modifiers.alt => {
                 Some(*ch)
             }

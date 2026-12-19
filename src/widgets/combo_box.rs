@@ -183,6 +183,7 @@ impl Widget for ComboBox {
             ) {
                 self.popup.handle_event(
                     &Event::KeyDown {
+                        keypad: false,
                         key: Key::End,
                         modifiers: Default::default(),
                     },

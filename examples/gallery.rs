@@ -1436,6 +1436,7 @@ impl Widget for GalleryApp {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !response.handled {

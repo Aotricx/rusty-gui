@@ -208,6 +208,7 @@ impl<A: Application> ApplicationHost<A> {
             Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } => {
                 self.focus_visible = true;
                 tab = if modifiers.shift {

@@ -54,6 +54,7 @@ fn press(host: &mut Host, label: &str) {
 
 fn key(host: &mut Host, key: Key) {
     host.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     });
