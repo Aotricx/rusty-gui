@@ -80,6 +80,7 @@ pub struct VirtualList {
     overscan: usize,
     rows: HashMap<usize, Row>,
     painted: Cell<usize>,
+    label: Option<String>,
     smooth: SmoothScroll,
     scroll: ScrollState,
     selected: Option<usize>,
@@ -87,6 +88,12 @@ pub struct VirtualList {
     pressed: Option<usize>,
 }
 impl VirtualList {
+    /// Sets the accessible name of the list (`"Messages"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
     /// Starts with keys in the range 0..count. The label factory receives a key.
     pub fn new(count: usize, label: impl Fn(usize) -> String + 'static) -> Self {
         Self {
@@ -104,6 +111,7 @@ impl VirtualList {
             overscan: 2,
             rows: HashMap::new(),
             painted: Cell::new(0),
+            label: None,
             smooth: SmoothScroll::default(),
             scroll: ScrollState::default(),
             selected: None,
@@ -394,7 +402,9 @@ impl Widget for VirtualList {
             })
             .collect();
         LayoutNode::new(self.id(), "VirtualList", WidgetRole::Container, r)
-            .with_semantics(Semantics::new(AccessRole::ListBox).named("VirtualList"))
+            .with_semantics(
+                Semantics::new(AccessRole::ListBox).named(self.label.as_deref().unwrap_or("Items")),
+            )
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_children(nodes)
     }

@@ -272,6 +272,7 @@ pub struct List {
     selected: Option<usize>,
     activated: bool,
     descriptions: bool,
+    label: Option<String>,
 }
 impl List {
     /// Uses the first enabled row marked selected, if any.
@@ -286,7 +287,14 @@ impl List {
             selected,
             activated: false,
             descriptions,
+            label: None,
         }
+    }
+    /// Sets the accessible name of the list (`"Collections"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Changes row chrome and density.
     #[must_use]
@@ -415,10 +423,9 @@ impl Widget for List {
         let (h, g, pad) = self.metrics(ctx);
         self.rows
             .layout(r.inset(Insets::all(pad)), self.items.len(), h, g);
-        let mut root = self
-            .rows
-            .node(self.id, "List")
-            .with_semantics(Semantics::new(AccessRole::ListBox).named("List"));
+        let mut root = self.rows.node(self.id, "List").with_semantics(
+            Semantics::new(AccessRole::ListBox).named(self.label.as_deref().unwrap_or("Items")),
+        );
         root.bounds = r;
         let t = ctx.theme;
         let p = &t.palette;

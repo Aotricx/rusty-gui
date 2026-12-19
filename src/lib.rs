@@ -47,8 +47,9 @@ pub mod widgets;
 pub mod window;
 
 pub use accessibility::{
-    AccessAction, AccessActionKind, AccessRole, AccessStates, AccessValue, AccessibilityChange,
-    LivePoliteness, NodeChange, Semantics, Toggled, diff_trees, keyboard_equivalent,
+    AccessAction, AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue,
+    AccessibilityChange, LivePoliteness, NameIssue, NodeChange, Semantics, Toggled, diff_trees,
+    keyboard_equivalent, looks_like_format_hint, name_issue,
 };
 pub use animation::{
     Animated, AnimationTimeline, Easing, Interpolate, Keyframe, Pace, Spring, SpringlessTransition,

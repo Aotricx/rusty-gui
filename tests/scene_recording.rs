@@ -120,8 +120,9 @@ fn button_parity() {
 fn focused_textbox_parity() {
     matrix("textbox", (320, 96), true, || {
         TextBox::new()
+            .with_label("Name")
             .with_value("Ada Lovelace")
-            .with_placeholder("Name")
+            .with_placeholder("Full name")
     });
 }
 

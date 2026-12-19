@@ -313,7 +313,8 @@ impl Widget for MenuButton {
         root.semantics = Some(
             Semantics::new(AccessRole::Button)
                 .named(root.label.clone())
-                .expanded(self.is_open()),
+                .expanded(self.is_open())
+                .adding_action(crate::AccessActionKind::ShowMenu, root.interactive),
         );
         if self.is_open() {
             self.entrance.prepare(ctx);
@@ -321,7 +322,7 @@ impl Widget for MenuButton {
         }
         if let Some(popup) = self.popup {
             let mut menu = LayoutNode::new(self.popup_id, "Menu", WidgetRole::Overlay, popup)
-                .with_semantics(Semantics::new(AccessRole::Menu).named("Menu"));
+                .with_semantics(Semantics::new(AccessRole::Menu).named("Actions menu"));
             for &(i, row) in &self.rows {
                 let (id, item) = &self.items[i];
                 if let MenuItem::Action { label, .. } = item {
@@ -354,6 +355,20 @@ impl Widget for MenuButton {
             .paint_popup(c, self.anchor, popup, ctx, |c, delta| {
                 self.paint_menu(c, popup, delta, ctx);
             });
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        // ShowMenu opens the popup exactly like activating the trigger.
+        let action = match action {
+            crate::AccessAction::ShowMenu if !self.is_open() => &crate::AccessAction::Press,
+            crate::AccessAction::ShowMenu => return EventResponse::IGNORED,
+            other => other,
+        };
+        crate::widget::keyboard_action(self, target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let response = self.input(e, ctx);

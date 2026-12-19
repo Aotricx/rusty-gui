@@ -127,7 +127,7 @@ pub fn diff_trees(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<Acces
         if before.value != node.value {
             changes.push(NodeChange::Value);
         }
-        if before.states != node.states {
+        if before.states != node.states || before.sort != node.sort {
             changes.push(NodeChange::States);
         }
         if before.actions != node.actions {

@@ -12,7 +12,7 @@
 //! session.
 use super::{macos::*, macos_input::screen_rect};
 use crate::accessibility::{
-    AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
+    AccessAction, AccessActionKind, AccessRole, AccessSort, AccessValue, AccessibilityChange,
     AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, Toggled, diff_trees,
 };
 use crate::{LayoutNode, WidgetId};
@@ -76,6 +76,95 @@ pub fn native_subrole(role: AccessRole) -> Option<&'static str> {
         AccessRole::TreeItem => Some("AXOutlineRow"),
         _ => None,
     }
+}
+
+/// Heading level exposed to VoiceOver, or `None` for non-headings.
+///
+/// Convention (matches Safari's `AXHeading`): the element's `AXValue` is the level as a number,
+/// which VoiceOver speaks as "heading level N"; `accessibilityLevel` repeats it for clients that
+/// query the level directly.
+#[must_use]
+pub fn heading_level(role: AccessRole) -> Option<u8> {
+    match role {
+        AccessRole::Heading(level) => Some(level.clamp(1, 6)),
+        _ => None,
+    }
+}
+
+/// `NSAccessibilitySortDirection` raw value (`Unknown` 0, `Ascending` 1, `Descending` 2).
+#[must_use]
+pub const fn native_sort_direction(sort: AccessSort) -> i64 {
+    match sort {
+        AccessSort::Ascending => 1,
+        AccessSort::Descending => 2,
+        AccessSort::None | AccessSort::Other => 0,
+    }
+}
+
+/// Role description for custom roles, from the node's own text or a standard fallback.
+#[must_use]
+pub fn role_description(role: AccessRole, custom: Option<&str>) -> Option<String> {
+    if let Some(text) = custom.filter(|t| !t.trim().is_empty()) {
+        return Some(text.to_owned());
+    }
+    match role {
+        AccessRole::Switch => Some("switch".to_owned()),
+        AccessRole::Terminal => Some("terminal".to_owned()),
+        AccessRole::Heading(_) => Some("heading".to_owned()),
+        AccessRole::Tab => Some("tab".to_owned()),
+        AccessRole::Alert => Some("alert".to_owned()),
+        AccessRole::Status => Some("status".to_owned()),
+        AccessRole::ListBoxOption => Some("list item".to_owned()),
+        _ => None,
+    }
+}
+
+/// Selected descendants of a selection container (tab list, list box, table), in order.
+#[must_use]
+pub fn selected_children(node: &AccessibilityNode) -> Vec<WidgetId> {
+    if !matches!(
+        node.access_role,
+        AccessRole::TabList | AccessRole::ListBox | AccessRole::List | AccessRole::Table
+    ) {
+        return Vec::new();
+    }
+    node.children
+        .iter()
+        .filter(|c| c.states.selected == Some(true))
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Generation-checked registry mapping per-window tokens to native view pointers.
+///
+/// Elements store a token, never the view pointer. Tokens are never reused, so an element that
+/// outlives its window resolves to `None` instead of a dangling (or recycled) view.
+#[derive(Debug, Default)]
+pub struct ViewTokens {
+    next: u64,
+    views: HashMap<u64, usize>,
+}
+
+impl ViewTokens {
+    /// Registers `view`, returning a fresh token.
+    pub fn register(&mut self, view: usize) -> u64 {
+        self.next += 1;
+        self.views.insert(self.next, view);
+        self.next
+    }
+    /// The view for `token` while its window is alive.
+    #[must_use]
+    pub fn resolve(&self, token: u64) -> Option<usize> {
+        self.views.get(&token).copied()
+    }
+    /// Invalidates `token` forever.
+    pub fn unregister(&mut self, token: u64) {
+        self.views.remove(&token);
+    }
+}
+
+thread_local! {
+    static TOKENS: std::cell::RefCell<ViewTokens> = std::cell::RefCell::new(ViewTokens::default());
 }
 
 /// Maps stable native element slots to node identities.
@@ -142,10 +231,14 @@ pub(super) struct AxState {
     elements: Vec<Id>,
     pending: Vec<AccessibilityChange>,
     scheduled: bool,
+    token: u64,
 }
 
 impl Drop for AxState {
     fn drop(&mut self) {
+        if self.token != 0 {
+            TOKENS.with_borrow_mut(|t| t.unregister(self.token));
+        }
         for element in self.elements.drain(..) {
             if !element.is_null() {
                 unsafe { msg_void(element, sel("release")) };
@@ -185,6 +278,9 @@ impl AxState {
     }
 
     fn element(&mut self, view: Id, id: WidgetId) -> Id {
+        if self.token == 0 {
+            self.token = TOKENS.with_borrow_mut(|t| t.register(view as usize));
+        }
         let Some(slot) = self.registry.slot(id) else {
             return std::ptr::null_mut();
         };
@@ -193,7 +289,7 @@ impl AxState {
                 .resize(self.registry.capacity(), std::ptr::null_mut());
         }
         if self.elements[slot].is_null() {
-            self.elements[slot] = new_element(view, slot);
+            self.elements[slot] = new_element(self.token, slot);
         }
         self.elements[slot]
     }
@@ -259,7 +355,7 @@ unsafe extern "C" {
     fn sel_getName(sel: Sel) -> *const c_char;
 }
 
-const VIEW_IVAR: &CStr = c"rustyView";
+const VIEW_IVAR: &CStr = c"rustyToken";
 const SLOT_IVAR: &CStr = c"rustySlot";
 
 const BOOL_GETTER: &CStr = if cfg!(target_arch = "aarch64") {
@@ -310,15 +406,21 @@ fn ivar(cls: Id, name: &CStr) -> *mut c_void {
 }
 
 fn element_parts(this: Id) -> Option<(Id, usize)> {
-    unsafe {
+    let (token, slot) = unsafe {
         let class = object_getClass(this);
-        let view = object_getIvar(this, ivar(class, VIEW_IVAR));
-        let slot = object_getIvar(this, ivar(class, SLOT_IVAR)) as usize;
-        (!view.is_null()).then_some((view, slot))
-    }
+        (
+            object_getIvar(this, ivar(class, VIEW_IVAR)) as u64,
+            object_getIvar(this, ivar(class, SLOT_IVAR)) as usize,
+        )
+    };
+    // A closed window's token no longer resolves, so a stale element can never reach a view.
+    let view = TOKENS.with_borrow(|t| t.resolve(token))? as Id;
+    // Defense in depth: the view's current state must still own this token.
+    let owned = live(view).is_some_and(|l| l.try_borrow().map_or(true, |s| s.ax.token == token));
+    (owned && !view.is_null()).then_some((view, slot))
 }
 
-fn new_element(view: Id, slot: usize) -> Id {
+fn new_element(token: u64, slot: usize) -> Id {
     register_element_class();
     unsafe {
         let class = cls("RustyGuiAXElement");
@@ -329,7 +431,7 @@ fn new_element(view: Id, slot: usize) -> Id {
         if element.is_null() {
             return element;
         }
-        object_setIvar(element, ivar(class, VIEW_IVAR), view);
+        object_setIvar(element, ivar(class, VIEW_IVAR), token as usize as Id);
         object_setIvar(element, ivar(class, SLOT_IVAR), slot as Id);
         element
     }
@@ -411,6 +513,9 @@ extern "C" fn el_value(this: Id, _: Sel) -> Id {
         None,
     }
     let value = with_node(this, |_, n, _| {
+        if let Some(level) = heading_level(n.access_role) {
+            return V::Num(f64::from(level));
+        }
         if let Some(checked) = n.states.checked {
             return V::Num(match checked {
                 Toggled::False => 0.,
@@ -435,6 +540,43 @@ extern "C" fn el_value(this: Id, _: Sel) -> Id {
             V::None => std::ptr::null_mut(),
         }
     }
+}
+extern "C" fn el_level(this: Id, _: Sel) -> Id {
+    match with_node(this, |_, n, _| heading_level(n.access_role)).flatten() {
+        Some(level) => unsafe { number(f64::from(level)) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_sort_direction(this: Id, _: Sel) -> i64 {
+    with_node(this, |_, n, _| n.sort.map_or(0, native_sort_direction)).unwrap_or(0)
+}
+extern "C" fn el_role_description(this: Id, _: Sel) -> Id {
+    let text = with_node(this, |_, n, _| {
+        role_description(n.access_role, n.role_description.as_deref())
+    })
+    .flatten();
+    match text {
+        Some(t) => unsafe { nsstring(&t.replace('\0', "")) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_identifier(this: Id, _: Sel) -> Id {
+    match with_node(this, |_, n, _| n.identifier.clone()).flatten() {
+        Some(t) => unsafe { nsstring(&t.replace('\0', "")) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_placeholder(this: Id, _: Sel) -> Id {
+    match with_node(this, |_, n, _| n.placeholder.clone()).flatten() {
+        Some(t) => unsafe { nsstring(&t.replace('\0', "")) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_selected_children(this: Id, _: Sel) -> Id {
+    let Some((view, ids)) = with_node(this, |view, n, _| (view, selected_children(n))) else {
+        return ns_array([]);
+    };
+    ns_array(ids.into_iter().map(|id| element_for(view, id)))
 }
 fn range_value(this: Id, max: bool) -> Id {
     let bound = with_node(this, |_, n, _| match n.value {
@@ -575,6 +717,32 @@ fn register_element_class() {
             ("accessibilitySubrole", el_subrole as *const c_void, c"@@:"),
             ("accessibilityLabel", el_label as *const c_void, c"@@:"),
             ("accessibilityHelp", el_help as *const c_void, c"@@:"),
+            ("accessibilityLevel", el_level as *const c_void, c"@@:"),
+            (
+                "accessibilitySortDirection",
+                el_sort_direction as *const c_void,
+                c"q@:",
+            ),
+            (
+                "accessibilityRoleDescription",
+                el_role_description as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityIdentifier",
+                el_identifier as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityPlaceholderValue",
+                el_placeholder as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilitySelectedChildren",
+                el_selected_children as *const c_void,
+                c"@@:",
+            ),
             ("accessibilityValue", el_value as *const c_void, c"@@:"),
             ("accessibilityMinValue", el_min as *const c_void, c"@@:"),
             ("accessibilityMaxValue", el_max as *const c_void, c"@@:"),

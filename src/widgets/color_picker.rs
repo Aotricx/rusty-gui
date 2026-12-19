@@ -6,9 +6,9 @@ use super::{
     tabs::{FOCUS, focus, target},
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
-    MouseButton, Pixmap, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
-    scene::ImageData,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Pixmap, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId,
+    WidgetRole, scene::ImageData,
 };
 use std::{cell::RefCell, sync::Arc};
 
@@ -112,6 +112,7 @@ pub struct ColorPicker {
     changed: bool,
     presets: [Color; COUNT],
     field: TextBox,
+    label: Option<String>,
     shade: Rect,
     slider: Rect,
     dots: [Rect; COUNT],
@@ -141,6 +142,7 @@ impl ColorPicker {
             field: TextBox::new()
                 .with_label("Hex color")
                 .with_value(value.to_hex()),
+            label: None,
             shade: Rect::ZERO,
             slider: Rect::ZERO,
             dots: [Rect::ZERO; COUNT],
@@ -150,6 +152,12 @@ impl ColorPicker {
             hover: None,
             gradients: RefCell::new([None, None]),
         }
+    }
+    /// Sets the accessible name of the picker, normally its visible heading (`"Accent color"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Current opaque color.
     #[must_use]
@@ -546,6 +554,10 @@ impl Widget for ColorPicker {
                     WidgetRole::Control,
                     *dot,
                 )
+                .with_semantics(
+                    Semantics::new(AccessRole::Button)
+                        .named(format!("Preset {}", self.presets[i].to_hex())),
+                )
                 .with_interactive(true),
             );
         }
@@ -556,7 +568,9 @@ impl Widget for ColorPicker {
             self.preview,
         ));
         children.push(self.field.layout(hex, &self.child(ctx)));
+        let name = self.label.as_deref().unwrap_or("Choose color");
         LayoutNode::new(self.id, "Color picker", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::Button).named(name))
             .with_interactive(true)
             .with_children(children)
     }

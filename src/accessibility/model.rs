@@ -211,6 +211,19 @@ pub enum LivePoliteness {
     Assertive,
 }
 
+/// Sort order of a table column header (`aria-sort`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AccessSort {
+    /// Column is not the sort key.
+    None,
+    /// Rows run from low to high.
+    Ascending,
+    /// Rows run from high to low.
+    Descending,
+    /// Sorted by some other, custom order.
+    Other,
+}
+
 /// Kind of action an element supports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessActionKind {
@@ -312,6 +325,18 @@ pub struct Semantics {
     pub states: AccessStates,
     /// Live-region politeness.
     pub live: LivePoliteness,
+    /// Placeholder / format hint shown inside an empty input (`"YYYY-MM-DD"`).
+    ///
+    /// Placeholders are *not* names: assistive technology exposes them as a hint, and the
+    /// probe reports [`FindingKind::PlaceholderOnlyName`](crate::FindingKind) when a control's
+    /// name is nothing but its placeholder.
+    pub placeholder: Option<String>,
+    /// Stable, non-localized identifier for automation (`AXIdentifier`).
+    pub identifier: Option<String>,
+    /// Localized description of a custom role (`AXRoleDescription`), e.g. `"color well"`.
+    pub role_description: Option<String>,
+    /// Sort state for column headers.
+    pub sort: Option<AccessSort>,
     /// Supported actions. `None` derives them from the role.
     pub actions: Option<Vec<AccessActionKind>>,
 }
@@ -411,6 +436,44 @@ impl Semantics {
     #[must_use]
     pub fn live(mut self, politeness: LivePoliteness) -> Self {
         self.live = politeness;
+        self
+    }
+    /// Sets the placeholder / format hint (never the name).
+    #[must_use]
+    pub fn with_placeholder(mut self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        self.placeholder = Some(text).filter(|t| !t.trim().is_empty());
+        self
+    }
+    /// Sets the automation identifier.
+    #[must_use]
+    pub fn with_identifier(mut self, id: impl Into<String>) -> Self {
+        self.identifier = Some(id.into());
+        self
+    }
+    /// Sets the custom role description.
+    #[must_use]
+    pub fn with_role_description(mut self, text: impl Into<String>) -> Self {
+        self.role_description = Some(text.into());
+        self
+    }
+    /// Sets the column sort state.
+    #[must_use]
+    pub fn sorted(mut self, sort: AccessSort) -> Self {
+        self.sort = Some(sort);
+        self
+    }
+    /// Adds `kind` to the declared actions, deriving the role defaults first when none were
+    /// declared. `interactive` selects the derivation, as in [`Semantics::default_actions`].
+    #[must_use]
+    pub fn adding_action(mut self, kind: AccessActionKind, interactive: bool) -> Self {
+        let mut actions = self.actions.take().unwrap_or_else(|| {
+            Self::default_actions(self.role.unwrap_or(AccessRole::Group), interactive)
+        });
+        if !actions.contains(&kind) {
+            actions.push(kind);
+        }
+        self.actions = Some(actions);
         self
     }
     /// Declares the supported actions explicitly.

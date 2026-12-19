@@ -384,7 +384,7 @@ fn audit_all_modes_targets_and_tones() {
                 Tone::Danger,
                 Tone::Info,
             ] {
-                all.push(Box::new(Notice::new("Notice", "Message").with_tone(tone)));
+                all.push(Box::new(Notice::new("Heads up", "Message").with_tone(tone)));
                 all.push(Box::new(Badge::new("Label").with_tone(tone).with_dot(true)));
                 all.push(Box::new(Dot::new(tone)));
             }

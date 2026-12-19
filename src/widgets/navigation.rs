@@ -222,6 +222,7 @@ pub struct Toolbar {
     spacer: Option<usize>,
     cursor: usize,
     action: Option<usize>,
+    label: Option<String>,
 }
 impl Toolbar {
     /// Creates actions in left-to-right order.
@@ -232,7 +233,14 @@ impl Toolbar {
             spacer: None,
             cursor: 0,
             action: None,
+            label: None,
         }
+    }
+    /// Sets the accessible name of the toolbar (`"Document actions"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Inserts flexible space before this zero-based action.
     #[must_use]
@@ -287,7 +295,10 @@ impl Widget for Toolbar {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let slots = self.slots(r, ctx);
         LayoutNode::new(self.id, "Toolbar", WidgetRole::Container, r)
-            .with_semantics(Semantics::new(AccessRole::Toolbar).named("Toolbar"))
+            .with_semantics(
+                Semantics::new(AccessRole::Toolbar)
+                    .named(self.label.as_deref().unwrap_or("Actions")),
+            )
             .with_children(
                 self.buttons
                     .iter_mut()
@@ -480,6 +491,12 @@ impl SplitView {
             bounds: Rect::ZERO,
             pane: Rect::ZERO,
         }
+    }
+    /// Sets the accessible name of the sidebar list (`"Projects"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.list = self.list.with_label(label);
+        self
     }
     /// Whether the compact detail page is open.
     pub fn showing_detail(&self) -> bool {

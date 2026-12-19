@@ -17,6 +17,7 @@ pub struct ComboBox {
     matches: Vec<usize>,
     selected: Option<usize>,
     disabled: bool,
+    label: Option<String>,
 }
 impl ComboBox {
     /// Creates an empty query with no committed selection.
@@ -36,7 +37,14 @@ impl ComboBox {
             options,
             selected: None,
             disabled: false,
+            label: None,
         }
+    }
+    /// Sets the accessible name, normally the visible field label (`"Assignee"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Shares the host's dismissal stack.
     #[must_use]
@@ -114,7 +122,7 @@ impl Widget for ComboBox {
         node.label = "ComboBox".into();
         node.semantics = Some(
             Semantics::new(AccessRole::ComboBox)
-                .named("ComboBox")
+                .named(self.label.as_deref().unwrap_or("Search and select"))
                 .with_text_value(self.query())
                 .expanded(self.is_open())
                 .disabled(self.disabled)

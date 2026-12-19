@@ -17,6 +17,15 @@
 //! * [`LivePoliteness`] — live-region announcements.
 //! * [`AccessActionKind`] — the actions an element advertises.
 //!
+//! # Name quality
+//!
+//! A name must say what the control is *for*. Widget type names (`"Slider"`, `"Panel"`) and
+//! placeholders / format hints (`"YYYY-MM-DD"`) are not names: give widgets `with_label(..)`,
+//! keep the hint in [`Semantics::placeholder`], and let titled panels declare a [`AccessRole::Group`]
+//! named after their heading. [`name_issue`] powers the probe findings
+//! `GenericAccessibleName` and `PlaceholderOnlyName`. Layout-only wrappers (non-interactive
+//! containers without semantics) are omitted from the tree; see [`is_layout_only`].
+//!
 //! # Platform adapters
 //!
 //! **Windows UI Automation (implemented).** The platform-independent mapping lives in [`uia`]
@@ -51,12 +60,14 @@
 
 mod diff;
 mod model;
+mod quality;
 mod tree;
 pub mod uia;
 
 pub use diff::{AccessibilityChange, NodeChange, diff_trees};
 pub use model::{
-    AccessAction, AccessActionKind, AccessRole, AccessStates, AccessValue, LivePoliteness,
-    Semantics, Toggled, keyboard_equivalent,
+    AccessAction, AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue,
+    LivePoliteness, Semantics, Toggled, keyboard_equivalent,
 };
-pub use tree::{AccessibilityNode, AccessibilityTree, Role};
+pub use quality::{NameIssue, looks_like_format_hint, name_issue};
+pub use tree::{AccessibilityNode, AccessibilityTree, Role, is_layout_only};

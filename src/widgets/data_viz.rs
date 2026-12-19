@@ -207,6 +207,33 @@ impl Meter {
     }
 }
 impl DisplayWidget for Meter {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        let now = if self.parts.is_empty() {
+            self.fraction.target
+        } else {
+            unit(self.parts.iter().map(|p| p.fraction).sum())
+        };
+        Some(
+            crate::Semantics::new(crate::AccessRole::ProgressBar)
+                .named(if self.label.is_empty() {
+                    "Usage"
+                } else {
+                    &self.label
+                })
+                .with_role_description("meter")
+                .with_value(crate::AccessValue::Number {
+                    now: f64::from(now),
+                    min: 0.,
+                    max: 1.,
+                    step: 0.,
+                    text: Some(if self.value.is_empty() {
+                        format!("{:.0}%", now * 100.)
+                    } else {
+                        self.value.clone()
+                    }),
+                }),
+        )
+    }
     fn tick(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.parts.is_empty() {
             self.fraction.tick(event, ctx)
@@ -319,6 +346,7 @@ pub struct Bars {
     values: Vec<f32>,
     warn: f32,
     danger: f32,
+    label: String,
 }
 impl Bars {
     /// Uses 75% warning and 90% danger by default.
@@ -329,7 +357,14 @@ impl Bars {
             values,
             warn: 0.75,
             danger: 0.9,
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name of the chart (`"Requests per hour"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
     /// Sets inclusive warning and danger thresholds.
     #[must_use]
@@ -340,6 +375,21 @@ impl Bars {
     }
 }
 impl DisplayWidget for Bars {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        let latest = self
+            .values
+            .last()
+            .map_or_else(String::new, |v| format!(", latest {:.0}%", unit(*v) * 100.));
+        Some(
+            crate::Semantics::new(crate::AccessRole::Image)
+                .named(if self.label.is_empty() {
+                    "Bar chart"
+                } else {
+                    &self.label
+                })
+                .with_text_value(format!("{} bars{latest}", self.values.len())),
+        )
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         chart_size(ctx.theme, ctx.theme.spacing.s8 * 2.)
     }
@@ -374,6 +424,7 @@ pub enum UptimeStatus {
 pub struct UptimeStrip {
     frame: Frame,
     periods: Vec<UptimeStatus>,
+    label: String,
 }
 impl UptimeStrip {
     /// Creates a strip in chronological order.
@@ -382,10 +433,34 @@ impl UptimeStrip {
         Self {
             frame: Frame::new(),
             periods,
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name of the strip (`"API uptime"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
 }
 impl DisplayWidget for UptimeStrip {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        let count = |s| self.periods.iter().filter(|p| **p == s).count();
+        Some(
+            crate::Semantics::new(crate::AccessRole::Image)
+                .named(if self.label.is_empty() {
+                    "Uptime history"
+                } else {
+                    &self.label
+                })
+                .with_text_value(format!(
+                    "{} up, {} degraded, {} down",
+                    count(UptimeStatus::Up),
+                    count(UptimeStatus::Degraded),
+                    count(UptimeStatus::Down)
+                )),
+        )
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         chart_size(ctx.theme, ctx.theme.spacing.s8)
     }
@@ -410,8 +485,15 @@ pub struct Sparkline {
     values: Vec<Option<f32>>,
     goal: Option<f32>,
     active: Option<usize>,
+    label: Option<String>,
 }
 impl Sparkline {
+    /// Sets the accessible name of the plot (`"Weekly signups"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
     /// Creates a plot. Non-finite values are treated as gaps.
     #[must_use]
     pub fn new(mut values: Vec<Option<f32>>) -> Self {
@@ -423,6 +505,7 @@ impl Sparkline {
             values,
             goal: None,
             active: None,
+            label: None,
         }
     }
     /// Includes a dashed reference in the vertical scale.
@@ -503,11 +586,20 @@ impl Widget for Sparkline {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.control.bounds = r;
-        LayoutNode::new(self.id(), "Sparkline", WidgetRole::Control, r).with_contrast(
-            ctx.theme.palette.info,
-            ctx.theme.palette.surface,
-            true,
-        )
+        let finite: Vec<f32> = self.values.iter().flatten().copied().collect();
+        let summary = match (finite.first(), finite.last()) {
+            (Some(first), Some(last)) => {
+                format!("{} points, from {first:.0} to {last:.0}", finite.len())
+            }
+            _ => "No data".to_owned(),
+        };
+        LayoutNode::new(self.id(), "Sparkline", WidgetRole::Control, r)
+            .with_semantics(
+                crate::Semantics::new(crate::AccessRole::Image)
+                    .named(self.label.as_deref().unwrap_or("Trend"))
+                    .with_text_value(summary),
+            )
+            .with_contrast(ctx.theme.palette.info, ctx.theme.palette.surface, true)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         self.control.focus(c, ctx);
@@ -831,11 +923,29 @@ impl Quota {
     }
 }
 
+fn quota_semantics(label: &str, quota: &Quota, inner: Option<f32>) -> crate::Semantics {
+    let semantics = crate::Semantics::new(crate::AccessRole::ProgressBar)
+        .named(if label.is_empty() { "Gauge" } else { label })
+        .with_role_description("gauge")
+        .with_value(crate::AccessValue::Number {
+            now: f64::from(quota.fill.target),
+            min: 0.,
+            max: 1.,
+            step: 0.,
+            text: Some(quota.readout.clone()),
+        });
+    match inner {
+        Some(inner) => semantics.described(format!("Inner ring {:.0}%", unit(inner) * 100.)),
+        None => semantics,
+    }
+}
+
 /// Single quota ring with centered value.
 #[derive(Debug)]
 pub struct RingGauge {
     frame: Frame,
     quota: Quota,
+    label: String,
 }
 impl RingGauge {
     /// Creates a ring labeled with its rounded percentage.
@@ -844,7 +954,14 @@ impl RingGauge {
         Self {
             frame: Frame::new(),
             quota: Quota::new(fraction),
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name of the gauge (`"Disk usage"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
     /// Updates the quota and default percentage, preserving a custom readout.
     pub fn set_fraction(&mut self, fraction: f32) {
@@ -858,6 +975,9 @@ impl RingGauge {
     }
 }
 impl DisplayWidget for RingGauge {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        Some(quota_semantics(&self.label, &self.quota, None))
+    }
     fn tick(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         self.quota.fill.tick(event, ctx)
     }
@@ -901,6 +1021,7 @@ pub struct DualRing {
     frame: Frame,
     outer: Quota,
     inner: Fill,
+    label: String,
 }
 impl DualRing {
     /// Creates outer and inner quotas with the outer percentage centered.
@@ -910,7 +1031,14 @@ impl DualRing {
             frame: Frame::new(),
             outer: Quota::new(outer),
             inner: Fill::new(unit(inner)),
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name of the gauge (`"CPU and memory"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
     /// Updates both quotas and the default outer percentage, preserving a custom readout.
     pub fn set_values(&mut self, outer: f32, inner: f32) {
@@ -925,6 +1053,13 @@ impl DualRing {
     }
 }
 impl DisplayWidget for DualRing {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        Some(quota_semantics(
+            &self.label,
+            &self.outer,
+            Some(self.inner.target),
+        ))
+    }
     fn tick(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         self.outer
             .fill
@@ -963,8 +1098,15 @@ pub struct Heatmap {
     cols: usize,
     active: Option<(usize, usize)>,
     offset: (usize, usize),
+    label: Option<String>,
 }
 impl Heatmap {
+    /// Sets the accessible name of the grid (`"Observation density"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
     /// Creates a grid, treating missing cells in ragged rows as unobserved.
     #[must_use]
     pub fn new(rows: Vec<Vec<Option<f32>>>) -> Self {
@@ -975,6 +1117,7 @@ impl Heatmap {
             cols,
             active: None,
             offset: (0, 0),
+            label: None,
         }
     }
     /// Returns one of four intensity levels (1 through 4), or no reading.
@@ -1044,11 +1187,13 @@ impl Widget for Heatmap {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.control.bounds = r;
         self.reveal(ctx.theme);
-        LayoutNode::new(self.id(), "Heatmap", WidgetRole::Control, r).with_contrast(
-            ctx.theme.palette.info,
-            ctx.theme.palette.surface,
-            true,
-        )
+        LayoutNode::new(self.id(), "Heatmap", WidgetRole::Control, r)
+            .with_semantics(
+                crate::Semantics::new(crate::AccessRole::Image)
+                    .named(self.label.as_deref().unwrap_or("Density grid"))
+                    .with_text_value(format!("{} rows by {} columns", self.rows.len(), self.cols)),
+            )
+            .with_contrast(ctx.theme.palette.info, ctx.theme.palette.surface, true)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
@@ -1163,6 +1308,7 @@ pub struct Timeline {
     frame: Frame,
     entries: Vec<TimelineEvent>,
     now: Option<usize>,
+    label: String,
 }
 impl Timeline {
     /// Preserves input order.
@@ -1172,7 +1318,14 @@ impl Timeline {
             frame: Frame::new(),
             entries,
             now: None,
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name of the timeline (`"Release history"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
     /// Inserts a labeled divider before the given entry, or at the end.
     #[must_use]
@@ -1182,6 +1335,23 @@ impl Timeline {
     }
 }
 impl DisplayWidget for Timeline {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        let events: Vec<String> = self
+            .entries
+            .iter()
+            .map(|e| format!("{}: {}", e.label, e.state.label()))
+            .collect();
+        Some(
+            crate::Semantics::new(crate::AccessRole::List)
+                .named(if self.label.is_empty() {
+                    "Event history"
+                } else {
+                    &self.label
+                })
+                .with_text_value(events.join("; "))
+                .with_actions(&[]),
+        )
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         chart_size(
             ctx.theme,

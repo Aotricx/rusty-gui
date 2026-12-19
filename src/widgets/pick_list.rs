@@ -24,6 +24,7 @@ pub struct PickList {
     viewport: Option<Rect>,
     menu: Option<Rect>,
     menu_id: WidgetId,
+    label: Option<String>,
 }
 impl PickList {
     /// Creates a list with its first item selected. Empty lists cannot open.
@@ -47,7 +48,14 @@ impl PickList {
             viewport: None,
             menu: None,
             menu_id: WidgetId::next(),
+            label: None,
         }
+    }
+    /// Sets the accessible name, normally the visible label of the field (`"Team"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Connects the list to a shared stack before opening.
     #[must_use]
@@ -292,7 +300,7 @@ impl Widget for PickList {
         }
         let (fg, bg) = self.trigger_colors(ctx);
         let mut trigger = Semantics::new(AccessRole::ComboBox)
-            .named("PickList")
+            .named(self.label.as_deref().unwrap_or("Select an option"))
             .expanded(self.is_open())
             .disabled(self.control.disabled)
             .read_only(true);

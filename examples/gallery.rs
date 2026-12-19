@@ -22,6 +22,7 @@ fn navigation(section: &str, short: bool) -> Tabs {
             .collect(),
     )
     .with_selected(section)
+    .with_label("Gallery sections")
 }
 
 fn primary(name: &str) -> Button {
@@ -59,6 +60,7 @@ fn project_table() -> Table {
         })
         .collect(),
     )
+    .with_label("Projects")
 }
 
 fn rail(running: bool) -> ActivityRail {
@@ -159,7 +161,9 @@ impl Samples {
     fn new(theme: &Theme, layers: &Layers) -> Self {
         let hint = Button::new("Hover for help").with_variant(ButtonVariant::Ghost);
         let saved="Collect the latest survey notes.\nMark each observation on the coastal map.\n\nNext step: review the draft.".to_owned();
-        let mut date = DatePicker::new().with_layers(layers.clone());
+        let mut date = DatePicker::new()
+            .with_label("Due date")
+            .with_layers(layers.clone());
         if let Some(d) = SimpleDate::new(2026, 6, 18) {
             date.set_date(d);
         }
@@ -170,12 +174,13 @@ impl Samples {
             }),
             picker: ColorPicker::new(
                 Color::from_hex(BUILTIN_PRESETS[0].accent_hex).unwrap_or(theme.palette.accent),
-            ),
-            preview: ProgressBar::new(60., 100.),
+            )
+            .with_label("Accent color"),
+            preview: ProgressBar::new(60., 100.).with_label("Preview progress"),
             advance: primary("Continue"),
             restart: Button::new("Start over"),
-            slider: Slider::new(0., 100., 65.),
-            progress: ProgressBar::new(65., 100.),
+            slider: Slider::new(0., 100., 65.).with_label("Zoom"),
+            progress: ProgressBar::new(65., 100.).with_label("Zoom level"),
             private: Radio::new("Private").with_selected(true),
             shared: Radio::new("Shared"),
             docs: DocumentTabs::new(vec![
@@ -184,10 +189,13 @@ impl Samples {
                 DocumentTab::new("notes", "Notes"),
             ]),
             next_doc: 1,
-            pick: PickList::new(["Design", "Research", "Engineering"]).with_layers(layers.clone()),
+            pick: PickList::new(["Design", "Research", "Engineering"])
+                .with_label("Team")
+                .with_layers(layers.clone()),
             date,
             editor: TextEditor::new()
                 .with_value(&saved)
+                .with_label("Note")
                 .with_placeholder("Write a note"),
             saved,
             save: primary("Save"),
@@ -196,7 +204,8 @@ impl Samples {
             clear: Button::new("Clear").with_variant(ButtonVariant::Danger),
             add: IconButton::new(IconName::Plus, "New document"),
             toolbar: Toolbar::new(vec!["New".into(), "Select text".into(), "Revert".into()])
-                .with_spacer(2),
+                .with_spacer(2)
+                .with_label("Document actions"),
             table: project_table(),
             rail: rail(true),
             agent: agent(true),
@@ -219,7 +228,7 @@ impl Samples {
             open_sheet: Button::new("Open sheet"),
             ask: Button::new("Request access"),
             covered: host_card(),
-            outcome: Badge::new("No decision yet"),
+            outcome: Badge::new("No decision yet").with_live(LivePoliteness::Polite),
             cover: cover(theme, layers),
         }
     }
@@ -310,6 +319,7 @@ fn flow(items: Vec<Item>) -> Row {
 struct Panel {
     id: WidgetId,
     title: Option<SectionTitle>,
+    title_text: Option<String>,
     rows: Vec<Row>,
     rect: Rect,
 }
@@ -317,6 +327,7 @@ fn panel(title: &str, rows: Vec<Row>) -> Panel {
     Panel {
         id: WidgetId::next(),
         title: (!title.is_empty()).then(|| SectionTitle::new(title)),
+        title_text: (!title.is_empty()).then(|| title.to_owned()),
         rows,
         rect: Rect::ZERO,
     }
@@ -337,6 +348,7 @@ fn themes() -> Page {
                         sample(
                             Badge::new("In sync")
                                 .with_dot(true)
+                                .with_live(LivePoliteness::Polite)
                                 .with_tone(Tone::Success),
                         ),
                     ]),
@@ -393,7 +405,11 @@ fn controls() -> Page {
             panel(
                 "Text input",
                 vec![
-                    single(SearchField::new().with_placeholder("Search projects")),
+                    single(
+                        SearchField::new()
+                            .with_label("Search projects")
+                            .with_placeholder("Search projects"),
+                    ),
                     single(
                         TextBox::new()
                             .with_label("Title")
@@ -436,16 +452,14 @@ fn controls() -> Page {
                                 .map(|v| TabItem::new(v, v))
                                 .to_vec(),
                         )
-                        .with_variant(TabsVariant::Pill),
+                        .with_variant(TabsVariant::Pill)
+                        .with_label("Detail views"),
                     ),
                     full(linked!(docs)),
                     full(linked!(toolbar)),
                 ],
             ),
-            panel(
-                "Progress",
-                vec![full(linked!(slider)), full(linked!(progress))],
-            ),
+            panel("Zoom", vec![full(linked!(slider)), full(linked!(progress))]),
             panel(
                 "Team and date",
                 vec![full(linked!(pick)), full(linked!(date))],
@@ -489,7 +503,11 @@ fn surfaces() -> Page {
                             .into_iter()
                             .collect(),
                     )),
-                    single(List::new(projects()).with_variant(ListVariant::Inset)),
+                    single(
+                        List::new(projects())
+                            .with_label("Collections")
+                            .with_variant(ListVariant::Inset),
+                    ),
                 ],
             ),
             panel(
@@ -566,7 +584,12 @@ fn surfaces() -> Page {
                     )),
                 ],
             ),
-            panel("Split view", vec![single(SplitView::new(projects()))]),
+            panel(
+                "Project browser",
+                vec![single(
+                    SplitView::new(projects()).with_label("Project browser"),
+                )],
+            ),
         ],
     ]
 }
@@ -601,6 +624,7 @@ fn data() -> Page {
                         .with_delta(16.4)
                         .with_sparkline(
                             Sparkline::new(series.iter().copied().map(Some).collect())
+                                .with_label("Survey coverage trend")
                                 .with_goal(60.),
                         ),
                 )],
@@ -622,19 +646,31 @@ fn data() -> Page {
                     ),
                     full(linked!(parts)),
                     flow(vec![
-                        sample(RingGauge::new(0.72).with_readout("72%")),
-                        sample(DualRing::new(0.88, 0.54).with_readout("88 / 54")),
-                        sample(ProgressRing::new(Some(68))),
+                        sample(
+                            RingGauge::new(0.72)
+                                .with_label("Storage quota")
+                                .with_readout("72%"),
+                        ),
+                        sample(
+                            DualRing::new(0.88, 0.54)
+                                .with_label("Read and write load")
+                                .with_readout("88 / 54"),
+                        ),
+                        sample(ProgressRing::new(Some(68)).with_label("Export progress")),
                     ]),
                 ],
             ),
             panel(
                 "Traffic",
-                vec![single(Bars::new(
-                    series.into_iter().map(|n| n / 90.).collect(),
-                ))],
+                vec![single(
+                    Bars::new(series.into_iter().map(|n| n / 90.).collect())
+                        .with_label("Weekly traffic"),
+                )],
             ),
-            panel("Observation density", vec![single(Heatmap::new(heat))]),
+            panel(
+                "Observation density",
+                vec![single(Heatmap::new(heat).with_label("Observation density"))],
+            ),
             panel(
                 "Loading",
                 vec![single(Skeleton::new()), single(SkeletonText::new(3))],
@@ -666,9 +702,14 @@ fn data() -> Page {
                     ),
                 ],
             ),
-            panel("Service uptime", vec![single(UptimeStrip::new(uptime))]),
             panel(
-                "Timeline",
+                "Service uptime",
+                vec![single(
+                    UptimeStrip::new(uptime).with_label("Service uptime"),
+                )],
+            ),
+            panel(
+                "Recent events",
                 vec![single(
                     Timeline::new(vec![
                         TimelineEvent::new("Survey imported", Done),
@@ -922,9 +963,13 @@ impl Panel {
             }
         }
         self.rect = Rect::new(origin.x, origin.y, width, y + pad - origin.y);
-        LayoutNode::new(self.id, "Panel", WidgetRole::Surface, self.rect)
-            .with_padding(Insets::all(pad))
-            .with_children(nodes)
+        let node = LayoutNode::new(self.id, "Panel", WidgetRole::Surface, self.rect)
+            .with_padding(Insets::all(pad));
+        let node = match &self.title_text {
+            Some(title) => node.with_semantics(Semantics::new(AccessRole::Group).named(title)),
+            None => node,
+        };
+        node.with_children(nodes)
     }
     fn paint(
         &self,
@@ -1132,9 +1177,11 @@ impl GalleryApp {
                 }
                 if let Some(allowed) = self.prompt.take_response() {
                     s.outcome = if allowed {
-                        Badge::new("Allowed").with_tone(Tone::Success)
+                        Badge::new("Allowed")
+                            .with_live(LivePoliteness::Polite)
+                            .with_tone(Tone::Success)
                     } else {
-                        Badge::new("Declined")
+                        Badge::new("Declined").with_live(LivePoliteness::Polite)
                     };
                     self.focus = Some(s.ask.id());
                 }
