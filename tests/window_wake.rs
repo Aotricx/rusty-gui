@@ -11,6 +11,8 @@ use std::time::Duration;
 struct Probe {
     id: WidgetId,
     animating: bool,
+    /// The cadence an animation needs, when slower than a display frame.
+    slow_ms: Option<f32>,
     events: Vec<Event>,
     layouts: usize,
 }
@@ -20,6 +22,7 @@ impl Probe {
         Self {
             id: WidgetId::next(),
             animating: false,
+            slow_ms: None,
             events: Vec::new(),
             layouts: 0,
         }
@@ -49,6 +52,9 @@ impl Widget for Probe {
     fn wants_tick(&self) -> bool {
         self.animating
     }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.slow_ms
+    }
 }
 
 fn host() -> HeadlessHost<Probe> {
@@ -74,6 +80,21 @@ fn wants_tick_defaults_to_false() {
         }
     }
     assert!(!Plain(WidgetId::next()).wants_tick());
+}
+
+#[test]
+fn a_slow_animation_asks_the_host_for_a_slower_tick() {
+    let mut host = host();
+    host.layout();
+    assert_eq!(host.tick_interval_ms(), None);
+    host.widget.animating = true;
+    host.widget.slow_ms = Some(83.0);
+    host.layout();
+    assert_eq!(host.tick_interval_ms(), Some(83.0));
+    // A faster animation joins in: the widget reports a display-rate tick again.
+    host.widget.slow_ms = None;
+    host.layout();
+    assert_eq!(host.tick_interval_ms(), None);
 }
 
 #[test]

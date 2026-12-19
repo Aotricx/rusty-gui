@@ -207,6 +207,11 @@ impl<W: Widget> HeadlessHost<W> {
     pub fn is_tick_armed(&self) -> bool {
         self.input.armed
     }
+    /// The tick period the widget asked for at the last layout, in milliseconds: `None` is every
+    /// frame, `Some` a slower cadence (see [`Widget::tick_interval_ms`]).
+    pub fn tick_interval_ms(&self) -> Option<f32> {
+        self.input.tick_ms
+    }
     /// Deliver one elapsed interval only when requested. No frames accrue during idle time.
     pub fn step_tick(&mut self, dt_ms: f32) -> Option<EventResponse> {
         self.is_tick_armed()

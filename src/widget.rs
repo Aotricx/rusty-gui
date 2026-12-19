@@ -108,6 +108,17 @@ pub trait Widget {
     fn wants_tick(&self) -> bool {
         false
     }
+
+    /// How often, in milliseconds, the ticks `wants_tick` asks for must arrive, when that is
+    /// slower than a display frame. `None` (the default) means every frame.
+    ///
+    /// A window whose only animation is slow (a 12 fps backdrop) returns its period here so the
+    /// host wakes at that rate instead of 60 times a second. Hosts read it from the root widget
+    /// after each layout, so a root that also hosts faster animations must return `None` while
+    /// any of them runs.
+    fn tick_interval_ms(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// Kind of dismissable overlay registered on `LayerStack`.

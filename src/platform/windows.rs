@@ -78,7 +78,7 @@ pub(in crate::platform) use dialogs_impl::blocking_dialog;
 mod win32 {
     use super::{
         Utf16Input, is_keypad_virtual_key,
-        shared::desktop::{FRAME_MS, Host, WHEEL_STEP},
+        shared::desktop::{Host, WHEEL_STEP},
         translate_virtual_key,
     };
     use crate::{
@@ -197,7 +197,8 @@ mod win32 {
         fn GetMessageTime() -> i32;
         fn GetMessageExtraInfo() -> isize;
         fn PostMessageW(hwnd: Handle, id: u32, w: usize, l: isize) -> i32;
-        fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
+        fn GetDC(hwnd: Handle) -> Handle;
+        fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
         fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;
         fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
         fn SetTimer(hwnd: Handle, id: usize, interval: u32, proc: *const c_void) -> usize;
@@ -513,12 +514,55 @@ mod win32 {
         }
     }
 
+    /// Copies the `rects` `(x, y, width, height)` of a `w` by `h` top-down BGRA frame to `dc`.
+    ///
+    /// # Safety
+    /// `dc` must be a live device context and `data` a full `w * h * 4` frame.
+    unsafe fn blit(dc: Handle, w: u32, h: u32, data: &[u8], rects: &[(u32, u32, u32, u32)]) {
+        if data.len() != w as usize * h as usize * 4 {
+            return;
+        }
+        let info = BitmapInfoHeader {
+            size: size_of::<BitmapInfoHeader>() as u32,
+            width: w as i32,
+            height: -(h as i32),
+            planes: 1,
+            bits: 32,
+            ..Default::default()
+        };
+        for &(x, y, rw, rh) in rects {
+            if rw == 0 || rh == 0 {
+                continue;
+            }
+            // BI_RGB, DIB_RGB_COLORS, SRCCOPY. The DIB is top-down, so source rows count from the
+            // top like the destination's.
+            unsafe {
+                StretchDIBits(
+                    dc,
+                    x as i32,
+                    y as i32,
+                    rw as i32,
+                    rh as i32,
+                    x as i32,
+                    y as i32,
+                    rw as i32,
+                    rh as i32,
+                    data.as_ptr().cast(),
+                    &info,
+                    0,
+                    0x00cc0020,
+                );
+            }
+        }
+    }
+
     struct Window {
         id: WindowId,
         hwnd: Handle,
         host: Host,
         text: Utf16Input,
-        timer: bool,
+        /// Period of the running frame timer in milliseconds; zero when none runs.
+        timer: u32,
         error: Option<String>,
         /// Present only for panels, which are layered windows updated with per-pixel alpha.
         layered: Option<Surface>,
@@ -540,39 +584,39 @@ mod win32 {
     static NOTIFY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     impl Window {
+        /// Answers `WM_PAINT`: the system lost part of the window, so the exposed rectangle is
+        /// sent again from the host's current frame.
         fn paint(&mut self) {
             unsafe {
                 let mut paint: Paint = std::mem::zeroed();
                 let dc = BeginPaint(self.hwnd, &mut paint);
                 if !dc.is_null() {
-                    let (w, h, data) = self.host.paint();
-                    let (w, h) = (w as i32, h as i32);
-                    let info = BitmapInfoHeader {
-                        size: size_of::<BitmapInfoHeader>() as u32,
-                        width: w,
-                        height: -h,
-                        planes: 1,
-                        bits: 32,
-                        ..Default::default()
-                    };
-                    // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
-                    StretchDIBits(
-                        dc,
-                        0,
-                        0,
-                        w,
-                        h,
-                        0,
-                        0,
-                        w,
-                        h,
-                        data.as_ptr().cast(),
-                        &info,
-                        0,
-                        0x00cc0020,
+                    let (w, h, _, data) = self.host.paint_damage();
+                    let r = &paint.rect;
+                    let rect = (
+                        r.left.clamp(0, w as i32) as u32,
+                        r.top.clamp(0, h as i32) as u32,
+                        (r.right - r.left).clamp(0, w as i32) as u32,
+                        (r.bottom - r.top).clamp(0, h as i32) as u32,
                     );
+                    blit(dc, w, h, data, &[rect]);
                 }
                 EndPaint(self.hwnd, &paint);
+            }
+        }
+
+        /// Paints a pending frame and sends only the rectangles it changed to the window.
+        fn present(&mut self) {
+            unsafe {
+                let (w, h, rects, data) = self.host.paint_damage();
+                if rects.is_empty() {
+                    return;
+                }
+                let dc = GetDC(self.hwnd);
+                if !dc.is_null() {
+                    blit(dc, w, h, data, &rects);
+                    ReleaseDC(self.hwnd, dc);
+                }
             }
         }
 
@@ -683,13 +727,21 @@ mod win32 {
 
         fn sync(&mut self) {
             unsafe {
-                if self.host.input.armed != self.timer {
-                    if self.timer {
+                let wanted = if self.host.input.armed {
+                    self.host.tick_period().as_millis().max(1) as u32
+                } else {
+                    0
+                };
+                if wanted != self.timer {
+                    if self.timer != 0 {
                         KillTimer(self.hwnd, TIMER);
-                        self.timer = false;
-                    } else {
-                        self.timer = SetTimer(self.hwnd, TIMER, FRAME_MS, null()) != 0;
-                        if !self.timer {
+                        self.timer = 0;
+                    }
+                    if wanted != 0 {
+                        // SetTimer replaces an existing timer with the same id.
+                        if SetTimer(self.hwnd, TIMER, wanted, null()) != 0 {
+                            self.timer = wanted;
+                        } else {
                             self.error = Some("Could not start Win32 frame timer".into());
                         }
                     }
@@ -698,7 +750,7 @@ mod win32 {
                     if matches!(self.host.kind(), WindowKind::Panel(_)) {
                         self.present_layered();
                     } else {
-                        InvalidateRect(self.hwnd, null(), 0);
+                        self.present();
                     }
                 }
                 let captured = GetCapture() == self.hwnd;
@@ -769,7 +821,7 @@ mod win32 {
                         self.host.dispatch(Event::FocusLost);
                     }
                     unsafe {
-                        if self.timer {
+                        if self.timer != 0 {
                             KillTimer(self.hwnd, TIMER);
                         }
                     }
@@ -811,7 +863,7 @@ mod win32 {
                     cursor(prev);
                     return Some(1);
                 }
-                WM_TIMER if w == TIMER && self.timer => self.host.tick(),
+                WM_TIMER if w == TIMER && self.timer != 0 => self.host.tick(),
                 WM_SETFOCUS => {
                     self.host.dispatch(Event::FocusGained);
                 }
@@ -1084,7 +1136,7 @@ mod win32 {
                 id,
                 hwnd,
                 host,
-                timer: false,
+                timer: 0,
                 text: Utf16Input::default(),
                 error: None,
                 layered: None,

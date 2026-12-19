@@ -10,6 +10,10 @@ use crate::theme::ThemeMode;
 
 mod blit;
 pub(crate) use blit::render_layer;
+mod gpu_scene;
+pub use gpu_scene::GpuScene;
+mod layers;
+pub use layers::{CpuBackdrop, composite_bgra};
 mod blur;
 mod damage;
 mod dashed;
@@ -127,6 +131,8 @@ pub struct Canvas<'a> {
     layered: bool,
     /// Currently inside the skipped backdrop section.
     skip: bool,
+    /// Painting the foreground of a layered frame whose backdrop scene the host took.
+    scene_taken: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -153,7 +159,15 @@ impl<'a> Canvas<'a> {
             sink: None,
             layered: false,
             skip: false,
+            scene_taken: false,
         }
+    }
+
+    /// Makes this canvas paint the foreground of a layered frame (`Some`, with whether the host
+    /// took the backdrop scene) or a plain frame (`None`).
+    pub(crate) fn set_layered(&mut self, layered: Option<bool>) {
+        self.layered = layered.is_some();
+        self.scene_taken = layered == Some(true);
     }
 
     /// Sends the backdrop section of a tracked layered frame to `sink`.
@@ -172,6 +186,32 @@ impl<'a> Canvas<'a> {
         }
         if self.layered {
             self.skip = true;
+        }
+    }
+
+    /// Offers the host a shader scene as the window backdrop: `scene` over `rect` at `time`
+    /// seconds, between [`Self::begin_backdrop`] and [`Self::begin_foreground`].
+    ///
+    /// Returns whether the host draws it on the GPU. When it returns `false` (a plain canvas, a
+    /// host without GPU scenes, a shader the GPU rejected) the window must paint its own picture
+    /// of the scene instead, as fills and images. The answer is the same on every pass of one
+    /// frame, so a window can skip its fallback work whenever it is `true`.
+    pub fn backdrop_scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
+        if self.skip {
+            return self.scene_taken;
+        }
+        let mut h = Hash64::new(15);
+        h.str(scene.id).rect(rect).f32(time);
+        match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
+            (Some(sink), Some(t)) if t.in_backdrop => {
+                let taken = sink.scene(scene, rect, time);
+                if taken {
+                    t.backdrop_op(h);
+                    t.scene_taken = true;
+                }
+                taken
+            }
+            _ => false,
         }
     }
 
@@ -1275,16 +1315,26 @@ impl<'a> Canvas<'a> {
                 u32::from(color.g) * a + 128,
                 u32::from(color.b) * a + 128,
             ];
+            // Over empty pixels the source is the result; over translucent ones a flat area of
+            // equal pixels (a panel over a panel) repeats the previous answer.
+            let empty = [color.r, color.g, color.b, color.a];
+            let mut last: Option<([u8; 4], [u8; 4])> = None;
             for chunk in self.pixmap.data[start..end].chunks_exact_mut(4) {
                 if chunk[3] == 255 {
                     for c in 0..3 {
                         let t = src[c] + u32::from(chunk[c]) * inv;
                         chunk[c] = ((t + (t >> 8)) >> 8) as u8;
                     }
+                } else if chunk[3] == 0 {
+                    chunk.copy_from_slice(&empty);
+                } else if let Some((_, to)) = last.filter(|(from, _)| from[..] == chunk[..]) {
+                    chunk.copy_from_slice(&to);
                 } else {
-                    let dst = Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]);
-                    let out = color.blend_over(dst);
-                    chunk.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+                    let from = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                    let out = color.blend_over(Color::rgba(from[0], from[1], from[2], from[3]));
+                    let to = [out.r, out.g, out.b, out.a];
+                    chunk.copy_from_slice(&to);
+                    last = Some((from, to));
                 }
             }
         }

@@ -166,6 +166,8 @@ pub fn run_windows(
 #[cfg(target_os = "macos")]
 mod macos_metal;
 #[cfg(target_os = "macos")]
+pub(crate) use macos_metal::render_scene_rgba as render_gpu_scene;
+#[cfg(target_os = "macos")]
 mod macos_panel;
 
 use crate::{
@@ -181,6 +183,8 @@ struct HostInput {
     capture: CaptureManager,
     cursor: CursorIcon,
     armed: bool,
+    /// The tick period the widget asked for after the last layout; `None` is every frame.
+    tick_ms: Option<f32>,
     composing: bool,
     pointer_seen: bool,
     focus_visible: bool,
@@ -203,6 +207,13 @@ impl HostInput {
         if !self.blurred && widget.wants_tick() {
             self.armed = true;
         }
+        self.tick_ms = widget.tick_interval_ms().filter(|ms| *ms > 0.0);
+    }
+
+    /// The period between ticks while armed.
+    fn tick_period(&self) -> std::time::Duration {
+        const FRAME_MS: f32 = 1000.0 / 60.0;
+        std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(FRAME_MS).max(FRAME_MS) / 1000.0)
     }
 
     fn dispatch(

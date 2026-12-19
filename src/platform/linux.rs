@@ -21,8 +21,10 @@ pub(in crate::platform) mod desktop {
     };
     use std::time::Instant;
 
-    pub(in crate::platform) const FRAME_MS: u32 = 16;
     pub(in crate::platform) const WHEEL_STEP: f32 = 40.;
+
+    /// A painted frame: its size, the physical rectangles to present and the BGRA pixels.
+    pub(in crate::platform) type Painted<'a> = (u32, u32, Vec<(u32, u32, u32, u32)>, &'a mut [u8]);
 
     pub(in crate::platform) struct Host {
         widget: Box<dyn Widget>,
@@ -35,6 +37,12 @@ pub(in crate::platform) mod desktop {
         bgra: Vec<u8>,
         /// Repaints only what changed between widget frames.
         painter: crate::paint::FramePainter,
+        /// The backdrop of layered frames, drawn on the CPU when it changes.
+        backdrop: crate::paint::CpuBackdrop,
+        /// The drawn backdrop; `pixmap` then holds only the foreground over it.
+        backdrop_pixmap: Option<Pixmap>,
+        /// The whole frame must be presented (first frame, resize, exposure).
+        expose: bool,
         handle: Option<WindowHandle>,
         native_pointer: Option<PointerInfo>,
         updates: crate::platform::WindowUpdates,
@@ -107,6 +115,9 @@ pub(in crate::platform) mod desktop {
                 pixmap,
                 bgra: Vec::new(),
                 painter: crate::paint::FramePainter::new(),
+                backdrop: crate::paint::CpuBackdrop::new(),
+                backdrop_pixmap: None,
+                expose: true,
                 input: HostInput::default(),
                 last_tick: None,
                 dirty: true,
@@ -174,9 +185,10 @@ pub(in crate::platform) mod desktop {
             self.dirty = true;
         }
 
-        /// Asks for a repaint.
+        /// Asks for a repaint and a full present (the window was exposed).
         pub(in crate::platform) fn invalidate(&mut self) {
             self.dirty = true;
+            self.expose = true;
         }
 
         /// Whether the window is a transparent overlay panel.
@@ -193,6 +205,7 @@ pub(in crate::platform) mod desktop {
                 self.pixmap = surface(w, h)?;
                 self.painter.invalidate();
                 self.dirty = true;
+                self.expose = true;
                 self.dispatch(Event::Resize(self.size()));
             }
             Ok(())
@@ -263,6 +276,11 @@ pub(in crate::platform) mod desktop {
                 .in_title_bar(pos, self.pixmap.width as f32)
         }
 
+        /// The time between ticks while frames are armed.
+        pub(in crate::platform) fn tick_period(&self) -> std::time::Duration {
+            self.input.tick_period()
+        }
+
         pub(in crate::platform) fn tick(&mut self) {
             if let Some(last) = self.last_tick {
                 let now = Instant::now();
@@ -273,6 +291,13 @@ pub(in crate::platform) mod desktop {
         }
 
         pub(in crate::platform) fn paint(&mut self) -> (u32, u32, &mut [u8]) {
+            let (w, h, _, pixels) = self.paint_damage();
+            (w, h, pixels)
+        }
+
+        /// Paints the frame and returns its size, the physical rectangles that changed since
+        /// the last paint (the whole window after an exposure) and the BGRA pixels.
+        pub(in crate::platform) fn paint_damage(&mut self) -> Painted<'_> {
             let (w, h) = (self.pixmap.width, self.pixmap.height);
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
             let bounds = Rect::new(0., 0., w as f32, h as f32);
@@ -290,6 +315,7 @@ pub(in crate::platform) mod desktop {
                 ctx.theme.palette.bg
             };
             let mut damage = crate::paint::FrameDamage::Full;
+            let mut layered = false;
             if panel || self.scene.is_some() {
                 self.painter.invalidate();
                 let mut canvas = self.pixmap.canvas();
@@ -300,11 +326,41 @@ pub(in crate::platform) mod desktop {
                 self.widget.paint(&mut canvas, &ctx);
             } else {
                 let widget = &self.widget;
-                damage = self
-                    .painter
-                    .paint(&mut self.pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+                // A window with a backdrop section is split, so a new backdrop picture costs a
+                // composite, not a repaint of the widgets over it. Frame capture needs whole
+                // pixels, so it paints plain.
+                let capturing = self.handle.as_ref().is_some_and(|h| h.frame_capture());
+                let split = if capturing {
+                    None
+                } else {
+                    self.painter
+                        .paint_layered(&mut self.pixmap, &mut self.backdrop, |canvas| {
+                            widget.paint(canvas, &ctx)
+                        })
+                };
+                if let Some(frame) = split {
+                    layered = true;
+                    damage = frame.damage;
+                    let current = self
+                        .backdrop_pixmap
+                        .as_ref()
+                        .is_some_and(|b| (b.width, b.height) == (w, h));
+                    if !current {
+                        self.backdrop_pixmap = Some(Pixmap::new(w, h, self.pixmap.scale_factor));
+                    }
+                    if frame.backdrop_changed || !current {
+                        if let Some(target) = self.backdrop_pixmap.as_mut() {
+                            self.backdrop.render(target);
+                        }
+                        damage = crate::paint::FrameDamage::Full;
+                    }
+                } else {
+                    damage = self
+                        .painter
+                        .paint(&mut self.pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+                }
             }
-            if damage != crate::paint::FrameDamage::None {
+            if damage != crate::paint::FrameDamage::None && !layered {
                 if let Some(handle) = &self.handle {
                     handle.publish_frame(&self.pixmap);
                 }
@@ -315,30 +371,157 @@ pub(in crate::platform) mod desktop {
                 self.last_tick.get_or_insert_with(Instant::now);
             }
             if self.bgra.len() != self.pixmap.data.len() {
+                // The presentable copy is new: it takes the whole pixmap this frame.
                 self.bgra.resize(self.pixmap.data.len(), 0);
-                self.painter.invalidate();
                 damage = crate::paint::FrameDamage::Full;
             }
-            let stride = w as usize * 4;
-            for (x, y, rw, rh) in damage.pixel_rects(w, h, self.pixmap.scale_factor) {
-                for row in y as usize..(y + rh) as usize {
-                    let range = row * stride + x as usize * 4..row * stride + (x + rw) as usize * 4;
-                    let (Some(src), Some(dst)) = (
-                        self.pixmap.data.get(range.clone()),
-                        self.bgra.get_mut(range),
-                    ) else {
-                        continue;
-                    };
-                    if panel {
-                        rgba_to_premultiplied_bgra(src, dst);
-                    } else {
-                        super::rgba_to_bgra(src, dst);
+            let rects = damage.pixel_rects(w, h, self.pixmap.scale_factor);
+            if let (true, Some(backdrop)) = (layered, self.backdrop_pixmap.as_ref()) {
+                crate::paint::composite_bgra(backdrop, &self.pixmap, &rects, &mut self.bgra);
+            } else {
+                let stride = w as usize * 4;
+                for &(x, y, rw, rh) in &rects {
+                    for row in y as usize..(y + rh) as usize {
+                        let range =
+                            row * stride + x as usize * 4..row * stride + (x + rw) as usize * 4;
+                        let (Some(src), Some(dst)) = (
+                            self.pixmap.data.get(range.clone()),
+                            self.bgra.get_mut(range),
+                        ) else {
+                            continue;
+                        };
+                        if panel {
+                            rgba_to_premultiplied_bgra(src, dst);
+                        } else {
+                            super::rgba_to_bgra(src, dst);
+                        }
                     }
                 }
             }
+            // Only what changed goes to the screen, unless the window was exposed.
+            let present = if std::mem::take(&mut self.expose) {
+                vec![(0, 0, w, h)]
+            } else {
+                rects
+            };
             self.dirty = false;
-            (w, h, &mut self.bgra)
+            (w, h, present, &mut self.bgra)
         }
+    }
+
+    /// A window with a backdrop section whose picture follows `shade` and whose foreground
+    /// follows `hover`.
+    #[cfg(test)]
+    struct Layered {
+        id: WidgetId,
+        shade: std::rc::Rc<std::cell::Cell<u8>>,
+        hover: std::rc::Rc<std::cell::Cell<bool>>,
+        /// The picture for the shade it was made for (a new picture is a new backdrop).
+        picture: std::cell::RefCell<Option<(u8, crate::scene::ImageData)>>,
+    }
+
+    #[cfg(test)]
+    impl Widget for Layered {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn measure(&self, c: crate::Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::new(200., 100.))
+        }
+        fn layout(&mut self, b: Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+            crate::LayoutNode::new(self.id, "Layered", crate::WidgetRole::Container, b)
+        }
+        fn paint(&self, c: &mut crate::Canvas<'_>, _: &UiContext<'_>) {
+            let all = Rect::new(0., 0., 400., 300.);
+            let mut kept = self.picture.borrow_mut();
+            if kept.as_ref().is_none_or(|(s, _)| *s != self.shade.get()) {
+                let color = crate::Color::rgb(self.shade.get(), 80, 120);
+                *kept = Some((
+                    self.shade.get(),
+                    crate::scene::ImageData::from_solid(2, 2, color),
+                ));
+            }
+            let Some((_, image)) = kept.as_ref() else {
+                return;
+            };
+            c.begin_backdrop();
+            c.fill_rect(all, crate::Color::rgb(5, 5, 5));
+            c.draw_image(image, all, all, crate::CornerRadii::ZERO, 1.);
+            c.begin_foreground();
+            c.fill_rect(
+                Rect::new(10., 10., 40., 20.),
+                if self.hover.get() {
+                    crate::Color::rgba(250, 60, 60, 200)
+                } else {
+                    crate::Color::rgba(60, 60, 250, 120)
+                },
+            );
+        }
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+            crate::EventResponse::IGNORED
+        }
+    }
+
+    #[test]
+    fn a_layered_host_presents_only_what_changed() -> Result<(), String> {
+        use std::{cell::Cell, rc::Rc};
+        let (shade, hover) = (Rc::new(Cell::new(40)), Rc::new(Cell::new(false)));
+        let widget = Layered {
+            id: WidgetId::next(),
+            shade: shade.clone(),
+            hover: hover.clone(),
+            picture: Default::default(),
+        };
+        let config = WindowConfig::desktop("Layered", 200, 100, crate::Theme::default_dark());
+        let mut host = Host::new(config, widget)?;
+        let (w, h, rects, _) = host.paint_damage();
+        assert_eq!(
+            rects,
+            vec![(0, 0, w, h)],
+            "the first frame is presented whole"
+        );
+
+        hover.set(true);
+        let (_, _, rects, pixels) = host.paint_damage();
+        let touched: u32 = rects.iter().map(|r| r.2 * r.3).sum();
+        assert!(
+            touched > 0 && touched < w * h / 2,
+            "hover is local: {rects:?}"
+        );
+        // The hovered square is composited over the backdrop picture, not over black.
+        let at = (20 * w as usize + 20) * 4;
+        assert!(
+            pixels[at + 2] > 150,
+            "red foreground: {:?}",
+            &pixels[at..at + 4]
+        );
+        assert_eq!(pixels[at + 3], 255);
+        let far = (80 * w as usize + 150) * 4;
+        assert_eq!(
+            &pixels[far..far + 3],
+            &[120, 80, 40],
+            "backdrop picture (BGR)"
+        );
+
+        shade.set(200);
+        let (_, _, rects, pixels) = host.paint_damage();
+        assert_eq!(
+            rects,
+            vec![(0, 0, w, h)],
+            "a new backdrop recomposites everything"
+        );
+        assert_eq!(&pixels[far..far + 3], &[120, 80, 200]);
+
+        host.invalidate();
+        let (_, _, rects, _) = host.paint_damage();
+        assert_eq!(
+            rects,
+            vec![(0, 0, w, h)],
+            "an exposure presents the whole window"
+        );
+        let (_, _, rects, _) = host.paint_damage();
+        assert!(rects.is_empty(), "nothing changed, nothing presented");
+        Ok(())
     }
 
     #[test]
@@ -516,7 +699,7 @@ pub use x11::{X11WindowExecutor, run_window, run_windows};
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{
-        desktop::{FRAME_MS, Host, WHEEL_STEP},
+        desktop::{Host, WHEEL_STEP},
         detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
     };
     use crate::{
@@ -530,7 +713,6 @@ mod x11 {
     use std::ptr::{null, null_mut};
     use std::rc::Rc;
     use std::sync::Arc;
-    use std::time::Duration;
 
     type Handle = *mut c_void;
     type Xid = c_ulong;
@@ -1206,7 +1388,10 @@ mod x11 {
         }
 
         fn present(&self, host: &mut Host) -> Result<(), String> {
-            let (w, h, pixels) = host.paint();
+            let (w, h, rects, pixels) = host.paint_damage();
+            if rects.is_empty() {
+                return Ok(());
+            }
             unsafe {
                 // ZPixmap, 32-bit scanline padding. Ask Xlib for the native
                 // layout before attaching Rust storage to the image.
@@ -1236,7 +1421,21 @@ mod x11 {
                 }
                 (*image).order = 0; // BGRA bytes encode 0xAARRGGBB least significant byte first.
                 (*image).data = pixels.as_mut_ptr().cast();
-                (self.c.x.XPutImage)(self.c.display, self.id, self.gc, image, 0, 0, 0, 0, w, h);
+                // Only the changed rectangles cross to the server.
+                for (x, y, rw, rh) in rects {
+                    (self.c.x.XPutImage)(
+                        self.c.display,
+                        self.id,
+                        self.gc,
+                        image,
+                        x as i32,
+                        y as i32,
+                        x as i32,
+                        y as i32,
+                        rw,
+                        rh,
+                    );
+                }
                 (*image).data = null_mut();
                 (self.c.x.XDestroyImage)(image);
                 (self.c.x.XFlush)(self.c.display);
@@ -1319,8 +1518,6 @@ mod x11 {
     fn server_ms(time: c_ulong) -> u64 {
         time as u64
     }
-
-    const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
 
     /// Dispatches a button event. Returns the root-window pointer position when an unhandled
     /// left press landed in a custom title bar and the window should start moving.
@@ -1558,7 +1755,11 @@ mod x11 {
                 if !updates.is_empty() && slot.window.apply(updates) {
                     slot.closing = true;
                 }
-                if slot.host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
+                if slot
+                    .host
+                    .last_tick
+                    .is_some_and(|t| t.elapsed() >= slot.host.tick_period())
+                {
                     slot.host.tick();
                 }
                 if slot.cursor != slot.host.input.cursor {
@@ -1624,9 +1825,9 @@ mod x11 {
                 let timeout = self
                     .slots
                     .iter()
-                    .filter_map(|s| s.host.last_tick)
-                    .map(|last| {
-                        FRAME
+                    .filter_map(|s| s.host.last_tick.map(|last| (last, s.host.tick_period())))
+                    .map(|(last, period)| {
+                        period
                             .saturating_sub(last.elapsed())
                             .as_nanos()
                             .div_ceil(1_000_000) as i32
