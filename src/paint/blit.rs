@@ -86,6 +86,7 @@ impl Canvas<'_> {
     /// Sampling is inverse-mapped per destination pixel with premultiplied bilinear
     /// filtering. When the image is minified, each destination pixel averages up to 4x4
     /// taps so shrunken previews stay smooth. Pixmap edges anti-alias under rotation.
+    #[track_caller]
     pub fn draw_pixmap_transformed(
         &mut self,
         src: &Pixmap,
@@ -225,6 +226,7 @@ impl Canvas<'_> {
     /// `bounds` (snapped outward to whole device pixels). Use it for entrance fades, drag
     /// previews and rotated or scaled content. The layer is composited as one unit, so
     /// overlapping children never double-blend under partial opacity.
+    #[track_caller]
     pub fn draw_layer(
         &mut self,
         bounds: Rect,

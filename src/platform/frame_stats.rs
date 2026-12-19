@@ -3,7 +3,7 @@
 //! Set `RUSTY_GUI_FRAME_STATS=1` and a window prints one line per second to stderr:
 //! frames drawn, `Tick` events delivered, input events, the time spent in layout, paint and
 //! present, which presenter ran, and the input-to-frame latency (from the native event
-//! arriving to the end of the draw that shows it). Nothing is collected without the variable.
+//! arriving to the end of the draw that shows it, counting only inputs that asked for a repaint). Nothing is collected without the variable.
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
@@ -12,6 +12,17 @@ use std::time::{Duration, Instant};
 /// Whether `RUSTY_GUI_FRAME_STATS` is set to something other than `0` or empty.
 pub(crate) fn enabled() -> bool {
     std::env::var("RUSTY_GUI_FRAME_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The `RUSTY_GUI_FRAME_STATS` level: 0 off, 1 the per-second line, 2 also late-damage notes.
+pub(crate) fn level() -> u8 {
+    static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        std::env::var("RUSTY_GUI_FRAME_STATS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
 }
 
 /// Which presenter put a frame on screen.
@@ -34,7 +45,15 @@ pub(crate) struct Frame {
     pub present_ms: f32,
     /// Presenter used.
     pub presenter: Presenter,
-    /// Milliseconds from the oldest unshown input event to the end of this frame.
+    /// Milliseconds in the recording pass of the damage tracker.
+    pub track_ms: f32,
+    /// Milliseconds repainting the damaged cells.
+    pub repaint_ms: f32,
+    /// Share of the window repainted.
+    pub damage_share: f32,
+    /// Whether the frame repainted in full.
+    pub full: bool,
+    /// Milliseconds from the oldest input that asked for a repaint to the end of the frame that shows it.
     pub latency_ms: Option<f32>,
 }
 
@@ -46,6 +65,8 @@ pub(crate) struct FrameStats {
     ticks: u32,
     inputs: u32,
     pending_input: Option<Instant>,
+    /// The latest input not yet known to need a frame.
+    last_input: Option<Instant>,
 }
 
 fn percentile(values: &mut [f32], p: f32) -> f32 {
@@ -65,6 +86,7 @@ impl FrameStats {
             ticks: 0,
             inputs: 0,
             pending_input: None,
+            last_input: None,
         }
     }
 
@@ -76,7 +98,16 @@ impl FrameStats {
     /// Notes a native input event (pointer, scroll, key, text) at `now`.
     pub(crate) fn input(&mut self, now: Instant) {
         self.inputs += 1;
-        self.pending_input.get_or_insert(now);
+        self.last_input = Some(now);
+    }
+
+    /// The input just noted asked for a repaint, so its latency runs until the frame that shows
+    /// it. An input that changes nothing (a pointer move over empty space) is not waiting for
+    /// any frame and must not be charged the wait for the next unrelated one.
+    pub(crate) fn repaint_requested(&mut self) {
+        if let Some(t) = self.last_input.take() {
+            self.pending_input.get_or_insert(t);
+        }
     }
 
     /// The latency of the frame finishing at `now`, consuming the pending input.
@@ -126,7 +157,7 @@ impl FrameStats {
         };
         let mut latency: Vec<f32> = self.frames.iter().filter_map(|f| f.latency_ms).collect();
         format!(
-            "frame-stats fps {:.1} ticks {} inputs {} presenter metal {}/cpu {} | ms layout {:.2} paint {:.2} present {:.2} | frame p50 {:.2} p95 {:.2} max {:.2} | input-to-frame p50 {:.2} max {:.2}",
+            "frame-stats fps {:.1} ticks {} inputs {} presenter metal {}/cpu {} | ms layout {:.2} paint {:.2} (track {:.2} repaint {:.2} damage {:.0}% full {}) present {:.2} | frame p50 {:.2} p95 {:.2} max {:.2} | input-to-frame p50 {:.2} max {:.2}",
             n as f32 / secs,
             self.ticks,
             self.inputs,
@@ -134,6 +165,10 @@ impl FrameStats {
             n - metal,
             mean(|f| f.layout_ms),
             mean(|f| f.paint_ms),
+            mean(|f| f.track_ms),
+            mean(|f| f.repaint_ms),
+            mean(|f| f.damage_share) * 100.0,
+            self.frames.iter().filter(|f| f.full).count(),
             mean(|f| f.present_ms),
             percentile(&mut total.clone(), 0.5),
             percentile(&mut total.clone(), 0.95),
@@ -154,6 +189,10 @@ mod tests {
             paint_ms: ms,
             present_ms: 1.0,
             presenter: Presenter::Metal,
+            track_ms: 0.0,
+            repaint_ms: 0.0,
+            damage_share: 0.0,
+            full: false,
             latency_ms: latency,
         }
     }
@@ -164,6 +203,7 @@ mod tests {
         let mut stats = FrameStats::new();
         stats.tick();
         stats.input(t0);
+        stats.repaint_requested();
         let latency = stats.take_latency(t0 + Duration::from_millis(9));
         assert!(latency.is_some_and(|l| (l - 9.0).abs() < 0.5));
         stats.frame(frame(4.0, latency));
@@ -186,9 +226,19 @@ mod tests {
         let t0 = Instant::now();
         let mut stats = FrameStats::new();
         stats.input(t0);
+        stats.repaint_requested();
         stats.input(t0 + Duration::from_millis(5));
+        stats.repaint_requested();
         let l = stats.take_latency(t0 + Duration::from_millis(12));
         assert!(l.is_some_and(|l| (l - 12.0).abs() < 0.5));
         assert!(stats.take_latency(t0 + Duration::from_millis(20)).is_none());
+    }
+
+    #[test]
+    fn an_input_that_asks_for_no_repaint_is_not_waiting_for_a_frame() {
+        let t0 = Instant::now();
+        let mut stats = FrameStats::new();
+        stats.input(t0);
+        assert!(stats.take_latency(t0 + Duration::from_millis(70)).is_none());
     }
 }
