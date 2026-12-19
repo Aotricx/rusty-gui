@@ -1548,7 +1548,7 @@ pub fn run_windows(
         msg_void_id(app, sel("setDelegate:"), delegate);
         let result = windows
             .into_iter()
-            .try_for_each(|(config, content)| open_window(config, content).map(|_| ()));
+            .try_for_each(|(config, content)| open_window(config, content, true).map(|_| ()));
         if result.is_ok() {
             if activates {
                 msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
@@ -1660,7 +1660,11 @@ extern "C" fn live_resize_ended(view: Id, cmd: Sel, notice: Id) {
     }
 }
 
-fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowId, String> {
+fn open_window(
+    config: WindowSettings,
+    content: WindowContent,
+    focus: bool,
+) -> Result<WindowId, String> {
     let config_handle = config.handle.clone();
     let theme_mode = config.theme.mode;
     let bg_color = config.theme.palette.bg;
@@ -1823,7 +1827,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         first(window, sel("makeFirstResponder:"), view);
         dispatch_live_event(view, &Event::Resize(size));
         match kind {
-            WindowKind::Panel(style) if !style.focusable => {
+            WindowKind::Panel(style) if !focus || !style.focusable => {
                 msg_void(window, sel("orderFrontRegardless"));
             }
             _ => msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut()),
@@ -1876,12 +1880,34 @@ impl MacWindowExecutor {
         settings: WindowSettings,
         content: WindowContent,
     ) -> Result<WindowId, WindowError> {
+        self.open_with_focus(settings, content, true)
+    }
+
+    /// Show a panel without making it the key window. A focusable panel
+    /// still accepts a later [`WindowAction::Focus`], for instance once
+    /// the drag that opened a preview has actually dropped its payload.
+    pub fn open_inactive_panel(
+        &mut self,
+        settings: WindowSettings,
+        content: WindowContent,
+    ) -> Result<WindowId, WindowError> {
+        if !matches!(settings.kind, WindowKind::Panel(_)) {
+            return Err(WindowError::CreationFailed("Expected a panel".into()));
+        }
+        self.open_with_focus(settings, content, false)
+    }
+    fn open_with_focus(
+        &mut self,
+        settings: WindowSettings,
+        content: WindowContent,
+        focus: bool,
+    ) -> Result<WindowId, WindowError> {
         if self.ids().is_empty() {
             return Err(WindowError::CreationFailed(
                 "No active AppKit host on this thread".into(),
             ));
         }
-        open_window(settings, content).map_err(WindowError::CreationFailed)
+        open_window(settings, content, focus).map_err(WindowError::CreationFailed)
     }
 
     pub(super) fn view(id: WindowId) -> Result<Id, WindowError> {
