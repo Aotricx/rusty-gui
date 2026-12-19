@@ -17,7 +17,7 @@ use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::prelude::*;
 use rusty_gui::{WindowConfig, data_color, run_window};
 
-const NEW_ICONS: [(IconName, &str); 12] = [
+const NEW_ICONS: [(IconName, &str); 15] = [
     (IconName::Link, "Link"),
     (IconName::Diagram, "Diagram"),
     (IconName::Branch, "Branch"),
@@ -30,6 +30,9 @@ const NEW_ICONS: [(IconName, &str); 12] = [
     (IconName::CrossCircle, "Failed"),
     (IconName::Clock, "Pending"),
     (IconName::Circle, "Idle"),
+    (IconName::ExternalLink, "External link"),
+    (IconName::Columns, "Columns"),
+    (IconName::Archive, "Archive"),
 ];
 
 const SNIPPET: &str = "canvas.draw_frosted(rect, radii, 12.0, scrim);\ncanvas.stroke_dashed_rounded_rect(rect, radii, 1.5, ink, 6.0, 4.0);\ncanvas.draw_rotated(bounds, pivot, 0.12, 0.8, |c| card.paint(c, ctx));";
@@ -148,7 +151,8 @@ impl Widget for Showcase {
         // Icons: four columns of 24px symbols with labels underneath.
         let body = Self::body(self.panels[3], ctx);
         let cell_w = body.width / 4.0;
-        let cell_h = (body.height / 3.0).min(96.0);
+        let rows = self.icons.len().div_ceil(4).max(1) as f32;
+        let cell_h = (body.height / rows).min(96.0);
         let icon = t.control_heights.xs;
         for (i, (rect, _, widget)) in self.icons.iter_mut().enumerate() {
             let (cx, cy) = ((i % 4) as f32, (i / 4) as f32);

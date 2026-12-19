@@ -538,3 +538,82 @@ fn scrolling_clamps_and_keeps_the_caret_in_view() {
     h.render();
     assert!(h.widget.doc().plain_text().starts_with("!line 0"));
 }
+
+const LINKED: &str = "Read the [docs](https://example.com/docs) first.\n\n- one\n- two";
+
+#[test]
+fn a_reader_is_flowing_text_with_no_box_and_reports_its_height() {
+    for compact in [false, true] {
+        let mut h = host(
+            RichTextEditor::new().with_markdown(LINKED).with_reader(),
+            Theme::default_light(),
+            compact,
+        );
+        let node = h.layout();
+        assert_eq!(node.padding, Insets::ZERO, "no padding");
+        assert!(!node.interactive, "a reader takes no focus");
+        let height = h.widget.content_height();
+        assert!(height > 20.0 && height < 160.0, "{height}");
+        assert!(h.audit().is_empty(), "compact={compact}: {:?}", h.audit());
+        // No fill and no border: the corner shows the host background.
+        let pm = h.render();
+        let bg = Theme::default_light().palette.bg;
+        let corner = h.read_pixel(Point::new(24.5, 24.5)).expect("pixel");
+        assert_eq!(corner, bg, "corner is the surrounding surface");
+        assert!(pm.data.chunks(4).any(|p| p[..3] != pm.data[..3]));
+    }
+}
+
+#[test]
+fn a_plain_click_on_a_link_activates_it_and_never_takes_focus() {
+    let mut h = host(
+        RichTextEditor::new().with_markdown(LINKED).with_reader(),
+        Theme::default_light(),
+        false,
+    );
+    let node = h.layout();
+    // The link text starts a few characters in on the first line.
+    let y = node.bounds.y + 8.0;
+    let mut hit = None;
+    let mut x = node.bounds.x + 2.0;
+    while x < node.bounds.x + 200.0 {
+        let resp = h.dispatch(&down(Point::new(x, y)));
+        assert!(!resp.request_focus);
+        if let Some(url) = h.widget.take_activated_link() {
+            hit = Some(url);
+            break;
+        }
+        x += 6.0;
+    }
+    assert_eq!(hit.as_deref(), Some("https://example.com/docs"));
+    let before = md(&h);
+    h.dispatch(&Event::TextInput("typed".into()));
+    assert_eq!(md(&h), before, "a reader ignores typing");
+}
+
+#[test]
+fn a_reader_shows_a_pointer_over_a_link_and_the_default_cursor_elsewhere() {
+    let mut h = host(
+        RichTextEditor::new().with_markdown(LINKED).with_reader(),
+        Theme::default_light(),
+        false,
+    );
+    let node = h.layout();
+    let y = node.bounds.y + 8.0;
+    let mut saw_pointer = false;
+    let mut x = node.bounds.x + 2.0;
+    while x < node.bounds.x + 200.0 {
+        if h.dispatch(&Event::PointerMove(Point::new(x, y))).cursor
+            == Some(rusty_gui::input::CursorIcon::Pointer)
+        {
+            saw_pointer = true;
+        }
+        x += 6.0;
+    }
+    assert!(saw_pointer);
+    let resp = h.dispatch(&Event::PointerMove(Point::new(
+        node.bounds.x + 2.0,
+        y + 60.0,
+    )));
+    assert_ne!(resp.cursor, Some(rusty_gui::input::CursorIcon::Text));
+}

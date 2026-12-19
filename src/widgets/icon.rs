@@ -96,6 +96,12 @@ pub enum IconName {
     Clock,
     /// Status mark: empty circle (idle, not started).
     Circle,
+    /// Open box with an arrow leaving its top-right corner (open externally).
+    ExternalLink,
+    /// Rounded rectangle split into three equal vertical columns (board view).
+    Columns,
+    /// Lid bar over a box with a handle slot (archive).
+    Archive,
 }
 
 pub(super) fn square(r: Rect, side: f32) -> Rect {
@@ -388,6 +394,22 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             path(c, &[(12, 6), (12, 12), (16, 14)]);
         }
         Circle => ring(c, 12., 12., 9.),
+        ExternalLink => {
+            path(c, &[(11, 5), (4, 5), (4, 20), (19, 20), (19, 13)]);
+            path(c, &[(14, 3), (21, 3), (21, 10)]);
+            path(c, &[(10, 14), (21, 3)]);
+        }
+        Columns => {
+            outline(c, 3., 3., 18., 18., 2.);
+            for x in [9, 15] {
+                path(c, &[(x, 3), (x, 21)]);
+            }
+        }
+        Archive => {
+            outline(c, 2., 3., 20., 5., 1.5);
+            path(c, &[(4, 8), (4, 21), (20, 21), (20, 8)]);
+            path(c, &[(10, 12), (14, 12)]);
+        }
     }
 }
 

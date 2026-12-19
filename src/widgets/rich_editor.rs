@@ -74,6 +74,7 @@ pub struct RichTextEditor {
     layers: Rc<RefCell<LayerStack>>,
     placeholder: String,
     disabled: bool,
+    reader: bool,
     people: Vec<Mention>,
     images: HashMap<String, Arc<ImageData>>,
     bounds: Rect,
@@ -114,6 +115,7 @@ impl RichTextEditor {
             layers: Rc::default(),
             placeholder: String::new(),
             disabled: false,
+            reader: false,
             people: Vec::new(),
             images: HashMap::new(),
             bounds: Rect::ZERO,
@@ -172,6 +174,21 @@ impl RichTextEditor {
     pub fn with_people(mut self, people: Vec<Mention>) -> Self {
         self.people = people;
         self
+    }
+    /// Shows the document as flowing text only, for reading a stored description or comment: no
+    /// box, border or padding, no caret or selection, no focus, and a plain click on a link
+    /// activates it ([`Self::take_activated_link`]). Text is drawn on the surrounding `surface`.
+    #[must_use]
+    pub fn with_reader(mut self) -> Self {
+        self.reader = true;
+        self.disabled = true;
+        self
+    }
+    /// Height of the laid-out document in logical pixels, valid after a layout at the current
+    /// width. A reader is exactly this tall.
+    #[must_use]
+    pub fn content_height(&self) -> f32 {
+        self.content_h
     }
     /// Enables or disables editing.
     pub fn set_disabled(&mut self, disabled: bool) {
@@ -281,6 +298,13 @@ impl RichTextEditor {
             ctx.theme.control_heights.touch
         } else {
             ctx.theme.control_heights.xs
+        }
+    }
+    fn pad_of(&self, ctx: &UiContext<'_>) -> Insets {
+        if self.reader {
+            Insets::ZERO
+        } else {
+            Self::pad(ctx)
         }
     }
     fn pad(ctx: &UiContext<'_>) -> Insets {
@@ -886,13 +910,6 @@ fn push_seg(g: &mut Geo, piece: &str, marks: &Marks, preedit: bool) {
 
 /// Fill of code and picture wells. Light themes share one tone between the editor and the raised
 /// surface, so they step up to the lightest surface to stay visible.
-fn inset_fill(t: &Theme) -> Color {
-    match t.mode {
-        crate::ThemeMode::Dark => t.palette.surface_raised,
-        crate::ThemeMode::Light => t.palette.surface,
-    }
-}
-
 fn ink(preferred: Color, bg: Color, t: &Theme) -> Color {
     if preferred.contrast_ratio(bg) >= 4.5 {
         preferred
@@ -912,6 +929,9 @@ impl Widget for RichTextEditor {
         } else {
             ctx.theme.spacing.s8 * 10.
         };
+        if self.reader {
+            return c.constrain(Size::new(w, self.content_h.max(Self::copy(ctx) * 1.5)));
+        }
         let rows = if ctx.compact { 4. } else { 5. };
         let want = (Self::copy(ctx) * 1.5 * rows).max(ctx.control_height() * 3.);
         let mut h = want;
@@ -924,7 +944,7 @@ impl Widget for RichTextEditor {
 
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = bounds;
-        self.content = bounds.inset(Self::pad(ctx));
+        self.content = bounds.inset(self.pad_of(ctx));
         let key = (
             self.editor.revision(),
             self.content.width.round() as u32,
@@ -940,18 +960,22 @@ impl Widget for RichTextEditor {
             self.geo_key = Some(key6);
             self.clamp_scroll();
         }
-        let fill = if self.disabled {
+        let fill = if self.reader {
+            ctx.theme.palette.surface
+        } else if self.disabled {
             ctx.theme.palette.bg
         } else {
             ctx.theme.palette.surface_sunken
         };
-        let fg = if self.disabled || self.editor.doc().is_blank() {
+        let fg = if self.reader && !self.editor.doc().is_blank() {
+            ctx.theme.palette.text
+        } else if self.disabled || self.editor.doc().is_blank() {
             ctx.theme.palette.muted
         } else {
             ctx.theme.palette.text
         };
         LayoutNode::new(self.id, "Rich text editor", WidgetRole::Control, bounds)
-            .with_padding(Self::pad(ctx))
+            .with_padding(self.pad_of(ctx))
             .with_content_bounds(self.content)
             .with_interactive(!self.disabled)
             .with_contrast(fg, fill, false)
@@ -968,12 +992,16 @@ impl Widget for RichTextEditor {
         if ctx.is_focus_visible(self.id) && !self.disabled {
             c.draw_focus_ring(self.bounds, radii, t.focus_width, t.focus_offset, p.focus);
         }
-        let fill = if self.disabled {
+        let fill = if self.reader {
+            p.surface
+        } else if self.disabled {
             p.bg
         } else {
             p.surface_sunken
         };
-        c.fill_rounded_rect(self.bounds, radii, fill);
+        if !self.reader {
+            c.fill_rounded_rect(self.bounds, radii, fill);
+        }
         let (border, bw) = if self.disabled {
             (p.border_subtle, 1.)
         } else if focused {
@@ -981,12 +1009,18 @@ impl Widget for RichTextEditor {
         } else {
             (p.border, 1.)
         };
-        c.stroke_rounded_rect(self.bounds, radii, bw, border);
+        if !self.reader {
+            c.stroke_rounded_rect(self.bounds, radii, bw, border);
+        }
         c.push_clip(self.content);
         let o = self.origin();
         let sel = self.editor.selection();
         let (sa, sb) = (sel.start(), sel.end());
-        if self.editor.doc().is_blank() && !self.placeholder.is_empty() && self.preedit.is_none() {
+        if self.editor.doc().is_blank()
+            && !self.placeholder.is_empty()
+            && self.preedit.is_none()
+            && !self.reader
+        {
             c.draw_text(
                 &self.placeholder,
                 o,
@@ -1019,8 +1053,8 @@ impl Widget for RichTextEditor {
                     c.fill_rounded_rect(bar, CornerRadii::all(t.spacing.s0_5), p.border_strong);
                 }
                 BlockKind::Code { .. } => {
-                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), inset_fill(t));
-                    text_fill = inset_fill(t);
+                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), self.inset_fill(t));
+                    text_fill = self.inset_fill(t);
                 }
                 BlockKind::Rule => {
                     c.fill_rect(
@@ -1039,7 +1073,11 @@ impl Widget for RichTextEditor {
                             }
                         }
                         _ => {
-                            c.fill_rounded_rect(r, CornerRadii::all(t.radii.sm), inset_fill(t));
+                            c.fill_rounded_rect(
+                                r,
+                                CornerRadii::all(t.radii.sm),
+                                self.inset_fill(t),
+                            );
                             c.stroke_rounded_rect(r, CornerRadii::all(t.radii.sm), 1., p.border);
                             let label = if alt.is_empty() { "Image" } else { alt };
                             let m =
@@ -1052,7 +1090,7 @@ impl Widget for RichTextEditor {
                                 ),
                                 t.type_scale.label,
                                 FontWeight::Regular,
-                                ink(p.muted, inset_fill(t), t),
+                                ink(p.muted, self.inset_fill(t), t),
                             );
                         }
                     }
@@ -1187,7 +1225,7 @@ impl Widget for RichTextEditor {
                     );
                     let mut bg = text_fill;
                     if m.code {
-                        bg = inset_fill(t);
+                        bg = self.inset_fill(t);
                         c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
                     } else if m.mention.is_some() {
                         bg = p.accent_soft;
@@ -1281,6 +1319,9 @@ impl Widget for RichTextEditor {
     }
 
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.reader {
+            return self.read_event(event);
+        }
         if self.disabled {
             return EventResponse::IGNORED;
         }
@@ -1502,6 +1543,50 @@ impl Widget for RichTextEditor {
 }
 
 impl RichTextEditor {
+    /// Fill of code blocks, inline code and picture frames: a step off the text surface, which is
+    /// the sunken well of an editor but the plain card surface of a reader.
+    fn inset_fill(&self, t: &Theme) -> Color {
+        match (t.mode, self.reader) {
+            (crate::ThemeMode::Dark, _) => t.palette.surface_raised,
+            (crate::ThemeMode::Light, true) => t.palette.surface_sunken,
+            (crate::ThemeMode::Light, false) => t.palette.surface,
+        }
+    }
+    /// What a reader does with an event: a pointer over a link shows the pointer cursor, and a
+    /// plain press on one activates it. Nothing else is handled.
+    fn read_event(&mut self, event: &Event) -> EventResponse {
+        let at = |s: &Self, pos: &Point| {
+            if !s.bounds.contains_half_open(*pos) || s.geo.is_empty() {
+                return None;
+            }
+            let local = Point::new(pos.x - s.origin().x, pos.y - s.origin().y);
+            s.link_at(s.pos_at(local))
+        };
+        match event {
+            Event::PointerMove(pos) => {
+                let link = at(self, pos).is_some();
+                let changed = link != self.hovered_link;
+                self.hovered_link = link;
+                EventResponse {
+                    cursor: link.then_some(CursorIcon::Pointer),
+                    needs_repaint: changed,
+                    ..EventResponse::IGNORED
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => match at(self, pos) {
+                Some(url) => {
+                    self.activated = Some(url);
+                    EventResponse::HANDLED_REPAINT
+                }
+                None => EventResponse::IGNORED,
+            },
+            _ => EventResponse::IGNORED,
+        }
+    }
     fn caret_visible(&self, ctx: &UiContext<'_>) -> bool {
         ctx.theme.motion.reduced || self.blink_ms < BLINK_MS
     }
