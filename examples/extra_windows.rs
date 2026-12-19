@@ -178,15 +178,8 @@ fn snapshot_panel(path: &str, theme: Theme, compact: bool) -> std::io::Result<()
     rusty_gui::png::write_png(path, &frame)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn live(_: Theme, _: bool, _: bool) {
-    eprintln!("The multi-window live demo runs on macOS; use --snapshot elsewhere.");
-    process::exit(2);
-}
-
-#[cfg(target_os = "macos")]
 fn live(theme: Theme, compact: bool, selftest: bool) {
-    use rusty_gui::platform::macos::{WindowContent, run_windows};
+    use rusty_gui::platform::{WindowContent, run_windows};
     use rusty_gui::window::{PanelStyle, WindowKind, WindowSettings};
     let mut main = WindowSettings::from(WindowConfig::desktop("Main", 420, 240, theme.clone()));
     main.compact = compact;
@@ -197,8 +190,14 @@ fn live(theme: Theme, compact: bool, selftest: bool) {
     let mut panel = WindowSettings::from(WindowConfig::desktop("Overlay", PANEL.0, PANEL.1, theme));
     panel.kind = WindowKind::Panel(PanelStyle::overlay());
     panel.position = Some(Point::new(120., 420.));
+    #[cfg(target_os = "macos")]
     if selftest {
         std::thread::spawn(selftest_thread);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if selftest {
+        eprintln!("--selftest inspects AppKit windows and only runs on macOS.");
+        process::exit(2);
     }
     let result = run_windows([
         (main, WindowContent::Widget(Box::new(Mini::new()))),

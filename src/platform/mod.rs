@@ -92,6 +92,14 @@ impl WindowConfig {
     }
 }
 
+/// What a native window shows.
+pub enum WindowContent {
+    /// Interactive widget with a software canvas.
+    Widget(Box<dyn Widget>),
+    /// Immutable display list rendered at the window's backing scale.
+    Scene(crate::scene::Scene),
+}
+
 /// Runs a live native window on supported desktop platforms (macOS AppKit/Metal,
 /// Linux X11, and Windows Win32 via zero-dependency system FFI).
 ///
@@ -117,6 +125,32 @@ pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Resul
             "Live native windowing is not yet implemented for this target OS; use `platform::headless::HeadlessHost` to render PNG snapshots and run probes."
                 .to_string(),
         )
+    }
+}
+
+/// Opens several native windows (normal windows and overlay panels, see
+/// [`WindowKind`](crate::window::WindowKind)) in one event loop and returns when the last one
+/// closes. Windows opened later go through the platform's executor
+/// (`MacWindowExecutor`, `X11WindowExecutor` or `Win32WindowExecutor`).
+pub fn run_windows(
+    windows: impl IntoIterator<Item = (crate::window::WindowSettings, WindowContent)>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::run_windows(windows)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::run_windows(windows)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::run_windows(windows)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = windows;
+        Err("Live native windowing is not implemented for this target OS.".to_string())
     }
 }
 

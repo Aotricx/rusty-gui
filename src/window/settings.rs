@@ -22,7 +22,8 @@ pub struct PanelStyle {
     /// The panel can become the key window and take the keyboard. Non-focusable panels
     /// never activate the application when clicked.
     pub focusable: bool,
-    /// Show on every Space and over full-screen apps.
+    /// Show on every Space and over full-screen apps. Windows has no public API to pin a
+    /// window to every virtual desktop, so there the panel stays on the desktop it opened on.
     pub all_spaces: bool,
     /// Draw the system window shadow around the opaque shape.
     pub shadow: bool,

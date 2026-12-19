@@ -115,13 +115,7 @@ unsafe extern "C" {
     fn CGContextClearRect(ctx: *mut c_void, rect: NSRect);
 }
 
-/// Native window contents. Recorded scenes bypass legacy CPU widget painting.
-pub enum WindowContent {
-    /// Interactive widget with a software canvas.
-    Widget(Box<dyn Widget>),
-    /// Immutable display list rendered at the window's backing scale.
-    Scene(Scene),
-}
+pub use super::WindowContent;
 
 pub(super) struct LiveState {
     pub(super) input: HostInput,
