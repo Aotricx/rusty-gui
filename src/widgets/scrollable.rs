@@ -104,7 +104,29 @@ pub struct Scrollable<W> {
     captured: bool,
     inside: bool,
     child_focus: bool,
+    /// Union of the child's open overlay layers (dropdown popups), which escape the viewport.
+    overlay: Option<Rect>,
 }
+
+/// Union of every `Overlay` node's bounds below `node`.
+fn overlay_union(node: &LayoutNode) -> Option<Rect> {
+    let own = (node.role == WidgetRole::Overlay).then_some(node.bounds);
+    node.children
+        .iter()
+        .filter_map(overlay_union)
+        .chain(own)
+        .reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            Rect::new(
+                x,
+                y,
+                a.right().max(b.right()) - x,
+                a.bottom().max(b.bottom()) - y,
+            )
+        })
+}
+
 impl<W: Widget> Scrollable<W> {
     /// Creates a vertical viewport sized from the child's measurement.
     pub fn new(child: W) -> Self {
@@ -121,6 +143,7 @@ impl<W: Widget> Scrollable<W> {
             captured: false,
             inside: false,
             child_focus: false,
+            overlay: None,
         }
     }
     /// Sets the permitted directions.
@@ -202,7 +225,13 @@ impl<W: Widget> Scrollable<W> {
             Point::new(self.bounds.x, self.bounds.y),
             Rect::from_origin_size(Point::ZERO, self.state.content_size),
         );
-        self.child.layout(r, &self.context(c))
+        let node = self.child.layout(r, &self.context(c));
+        self.overlay = overlay_union(&node);
+        node
+    }
+    /// Whether `pos` is inside an open overlay that extends beyond the viewport.
+    fn in_overlay(&self, pos: Point) -> bool {
+        self.overlay.is_some_and(|o| o.contains_half_open(pos))
     }
     fn move_thumb(&mut self, d: Drag, pos: Point, c: &UiContext<'_>) {
         if d.vertical {
@@ -326,6 +355,35 @@ impl<W: Widget> Widget for Scrollable<W> {
             }
         }
         canvas.pop_clip();
+        // Open overlays sit above the scrollbars and are not clipped to the viewport: repaint
+        // the child through the overlay's rectangle, so the trigger itself stays clipped.
+        if let Some(o) = self.overlay {
+            let v = self.bounds;
+            let strips = [
+                Rect::new(o.x, o.y, o.width, (v.y - o.y).min(o.height)),
+                Rect::new(
+                    o.x,
+                    v.bottom().max(o.y),
+                    o.width,
+                    o.bottom() - v.bottom().max(o.y),
+                ),
+                Rect::new(o.x, o.y, (v.x - o.x).min(o.width), o.height),
+                Rect::new(
+                    v.right().max(o.x),
+                    o.y,
+                    o.right() - v.right().max(o.x),
+                    o.height,
+                ),
+            ];
+            let inside = o.intersection(&v);
+            for region in inside.into_iter().chain(strips) {
+                if region.width > 0. && region.height > 0. {
+                    canvas.push_clip(region);
+                    self.child.paint(canvas, &self.context(c));
+                    canvas.pop_clip();
+                }
+            }
+        }
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.child
@@ -355,6 +413,9 @@ impl<W: Widget> Scrollable<W> {
                 delta_y,
                 ..
             } => {
+                if self.in_overlay(pos) {
+                    return self.child.handle_event(e, &child_ctx);
+                }
                 if !self.bounds.contains_half_open(pos) {
                     return EventResponse::IGNORED;
                 }
@@ -373,7 +434,30 @@ impl<W: Widget> Scrollable<W> {
                     response
                 };
             }
-            Event::PointerDown { pos, button, .. } => {
+            Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            } => {
+                if self.overlay.is_some()
+                    && !self.in_overlay(pos)
+                    && !self.bounds.contains_half_open(pos)
+                {
+                    // An open dropdown still sees outside presses (to dismiss) but nothing
+                    // scrolled out of view may be hit through them.
+                    return self.child.handle_event(
+                        &Event::PointerDown {
+                            pos: Point::new(f32::MIN, f32::MIN),
+                            button,
+                            modifiers,
+                        },
+                        &child_ctx,
+                    );
+                }
+                if self.in_overlay(pos) && !self.bounds.contains_half_open(pos) {
+                    self.captured = true;
+                    return self.child.handle_event(e, &child_ctx);
+                }
                 if !self.bounds.contains_half_open(pos) {
                     return EventResponse::IGNORED;
                 }
@@ -415,6 +499,9 @@ impl<W: Widget> Scrollable<W> {
                 }
                 let was = self.inside;
                 self.inside = self.bounds.contains_half_open(pos);
+                if !self.inside && self.in_overlay(pos) {
+                    return self.child.handle_event(e, &child_ctx);
+                }
                 if !self.inside && !self.captured {
                     if was {
                         return self.child.handle_event(
@@ -439,7 +526,7 @@ impl<W: Widget> Scrollable<W> {
                 if !std::mem::take(&mut self.captured) {
                     return EventResponse::IGNORED;
                 }
-                if !self.bounds.contains_half_open(pos) {
+                if !self.bounds.contains_half_open(pos) && !self.in_overlay(pos) {
                     return self.child.handle_event(
                         &Event::PointerUp {
                             pos: Point::new(f32::MIN, f32::MIN),

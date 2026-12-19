@@ -1,0 +1,299 @@
+//! Window chrome configuration, runtime setters through `WindowHandle`, and the `TitleBar`
+//! widget that draws a custom title bar and window controls.
+use rusty_gui::platform::chrome::{
+    ControlsSide, ControlsStyle, WindowChrome, WindowControl, WindowUpdates,
+};
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::prelude::*;
+use rusty_gui::window::WindowSettings;
+
+fn find(node: &LayoutNode, name: &str) -> Option<Rect> {
+    if node.label == name {
+        Some(node.bounds)
+    } else {
+        node.children.iter().find_map(|n| find(n, name))
+    }
+}
+fn down(pos: Point) -> Event {
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+fn up(pos: Point) -> Event {
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+
+#[test]
+fn chrome_defaults_are_the_native_title_bar() {
+    let c = WindowChrome::default();
+    assert!(!c.is_custom());
+    assert_eq!(c.title_bar_height, 0.);
+    assert!(c.show_title);
+    assert_eq!(c.controls_style, ControlsStyle::Native);
+    assert_eq!(c.title_bar_color, None);
+    // The platform default side: left on macOS, right elsewhere.
+    assert_eq!(
+        c.controls_side,
+        if cfg!(target_os = "macos") {
+            ControlsSide::Left
+        } else {
+            ControlsSide::Right
+        }
+    );
+}
+
+#[test]
+fn chrome_builders_sanitize_height_and_expose_geometry() {
+    for bad in [-4., f32::NAN, f32::INFINITY] {
+        assert_eq!(WindowChrome::custom(bad).title_bar_height, 0.);
+    }
+    let c = WindowChrome::custom(40.).with_controls_side(ControlsSide::Right);
+    assert!(c.is_custom());
+    assert_eq!(c.title_bar_rect(800.), Rect::new(0., 0., 800., 40.));
+    assert_eq!(WindowChrome::default().title_bar_rect(800.), Rect::ZERO);
+    let controls = c
+        .with_controls_style(ControlsStyle::Circles)
+        .controls_rect(800.);
+    assert_eq!(controls.right(), 800.);
+    assert_eq!(controls.height, 40.);
+    let left = WindowChrome::custom(40.)
+        .with_controls_side(ControlsSide::Left)
+        .with_controls_style(ControlsStyle::Circles)
+        .controls_rect(800.);
+    assert_eq!(left.x, 0.);
+    assert_eq!(left.width, controls.width);
+    let hidden = WindowChrome::custom(40.).with_controls_style(ControlsStyle::Hidden);
+    assert_eq!(hidden.controls_rect(800.).width, 0.);
+    assert_eq!(hidden.reserved_width(), 0.);
+    // Glyph controls are three 46px caption buttons.
+    let glyphs = WindowChrome::custom(40.).with_controls_style(ControlsStyle::Glyphs);
+    assert_eq!(glyphs.reserved_width(), 138.);
+}
+
+#[test]
+fn window_config_and_settings_carry_chrome() {
+    let chrome = WindowChrome::custom(36.)
+        .with_title_bar_color(Some(Color::rgb(10, 20, 30)))
+        .with_show_title(false);
+    let config =
+        WindowConfig::desktop("Chrome", 400, 300, Theme::default_dark()).with_chrome(chrome);
+    assert_eq!(config.chrome, chrome);
+    let settings = WindowSettings::from(config);
+    assert_eq!(settings.chrome, chrome);
+    assert_eq!(WindowSettings::default().chrome, WindowChrome::default());
+}
+
+#[test]
+fn handle_setters_apply_on_the_ui_thread_and_coalesce() {
+    let handle = WindowHandle::new();
+    assert_eq!(handle.title(), None);
+    assert!(handle.set_title("First"));
+    assert!(handle.set_title("Second"));
+    let chrome = WindowChrome::custom(32.);
+    assert!(handle.set_chrome(chrome));
+    assert_eq!(handle.title().as_deref(), Some("Second"));
+    assert_eq!(handle.chrome(), Some(chrome));
+    assert!(handle.request_control(WindowControl::Minimize));
+    assert!(handle.request_control(WindowControl::ToggleMaximize));
+    let updates = handle.take_updates();
+    assert_eq!(
+        updates,
+        WindowUpdates {
+            title: Some("Second".into()),
+            chrome: Some(chrome),
+            controls: vec![WindowControl::Minimize, WindowControl::ToggleMaximize],
+        }
+    );
+    assert!(handle.take_updates().is_empty());
+    // Interior NULs would truncate a native title.
+    handle.set_title("a\0b");
+    assert_eq!(handle.take_updates().title.as_deref(), Some("ab"));
+    handle.close();
+    assert!(!handle.set_title("late"));
+    assert!(!handle.set_chrome(chrome));
+    assert!(!handle.request_control(WindowControl::Close));
+}
+
+#[test]
+fn headless_host_applies_updates_when_it_pumps_wakes() {
+    let mut host = HeadlessHost::new(Button::new("x"), Theme::default_dark(), 200, 100, 1., false);
+    assert_eq!(host.title(), None);
+    let handle = host.handle();
+    handle.set_title("Live title");
+    handle.set_chrome(WindowChrome::custom(30.));
+    handle.request_control(WindowControl::Close);
+    let response = host.pump_wakes();
+    assert!(response.is_some_and(|r| r.needs_repaint));
+    assert_eq!(host.title().as_deref(), Some("Live title"));
+    assert_eq!(host.chrome(), WindowChrome::custom(30.));
+    assert_eq!(host.take_control_requests(), vec![WindowControl::Close]);
+    assert!(host.take_control_requests().is_empty());
+    assert!(host.pump_wakes().is_none());
+}
+
+fn bar(chrome: WindowChrome, handle: &WindowHandle) -> HeadlessHost<TitleBar> {
+    let widget = TitleBar::new("Symbiotes", chrome, handle.clone());
+    let mut host = HeadlessHost::new(widget, Theme::default_dark(), 480, 160, 2., false);
+    host.padding = Insets::all(0.);
+    host.layout();
+    host
+}
+
+#[test]
+fn title_bar_buttons_request_window_controls() {
+    for style in [ControlsStyle::Circles, ControlsStyle::Glyphs] {
+        for side in [ControlsSide::Left, ControlsSide::Right] {
+            let handle = WindowHandle::new();
+            let chrome = WindowChrome::custom(40.)
+                .with_controls_style(style)
+                .with_controls_side(side);
+            let mut host = bar(chrome, &handle);
+            let node = host.layout();
+            let close = find(&node, "Close window").unwrap_or_default();
+            let min = find(&node, "Minimize window").unwrap_or_default();
+            let max = find(&node, "Maximize window").unwrap_or_default();
+            assert!(close.width > 0. && min.width > 0. && max.width > 0.);
+            // Controls stay on the configured side and clear of the title.
+            let region = chrome.controls_rect(480.);
+            for r in [close, min, max] {
+                assert!(region.contains_half_open(r.center()), "{style:?} {side:?}");
+            }
+            for (rect, control) in [
+                (close, WindowControl::Close),
+                (min, WindowControl::Minimize),
+                (max, WindowControl::ToggleMaximize),
+            ] {
+                host.dispatch(&down(rect.center()));
+                host.dispatch(&up(rect.center()));
+                assert_eq!(handle.take_updates().controls, vec![control]);
+            }
+            // Press and release on different targets does not activate.
+            host.dispatch(&down(close.center()));
+            host.dispatch(&up(min.center()));
+            assert!(handle.take_updates().controls.is_empty());
+        }
+    }
+}
+
+#[test]
+fn title_bar_edges_are_half_open_and_empty_band_is_left_for_dragging() {
+    let handle = WindowHandle::new();
+    let chrome = WindowChrome::custom(40.)
+        .with_controls_style(ControlsStyle::Glyphs)
+        .with_controls_side(ControlsSide::Right);
+    let mut host = bar(chrome, &handle);
+    let node = host.layout();
+    let close = find(&node, "Close window").unwrap_or_default();
+    let min = find(&node, "Minimize window").unwrap_or_default();
+    // The shared edge belongs to the next button, never to both.
+    let edge = Point::new(min.right(), min.center().y);
+    host.dispatch(&down(edge));
+    host.dispatch(&up(edge));
+    let got = handle.take_updates().controls;
+    assert_eq!(got.len(), 1);
+    assert_ne!(got[0], WindowControl::Minimize);
+    let _ = close;
+    // A press on empty band is not handled, so the native host starts a window drag.
+    let empty = Point::new(240., 20.);
+    assert!(!host.dispatch(&down(empty)).handled);
+    // Below the band is not the title bar at all.
+    assert!(!host.dispatch(&down(Point::new(10., 100.))).handled);
+    // Double-clicking the band toggles maximize.
+    host.dispatch(&Event::MultiClick {
+        pos: empty,
+        button: MouseButton::Left,
+        count: 2,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(
+        handle.take_updates().controls,
+        vec![WindowControl::ToggleMaximize]
+    );
+}
+
+#[test]
+fn title_bar_keyboard_focus_and_activation() {
+    let handle = WindowHandle::new();
+    let chrome = WindowChrome::custom(40.).with_controls_style(ControlsStyle::Glyphs);
+    let mut host = bar(chrome, &handle);
+    let key = |key| Event::KeyDown {
+        key,
+        modifiers: Modifiers::default(),
+    };
+    // Not focused: keys are ignored.
+    assert!(!host.dispatch(&key(Key::Tab)).handled);
+    host.focused = Some(host.widget.id());
+    assert!(host.dispatch(&key(Key::Tab)).handled); // minimize
+    assert!(host.dispatch(&key(Key::Tab)).handled); // maximize
+    host.dispatch(&key(Key::Enter));
+    assert_eq!(
+        handle.take_updates().controls,
+        vec![WindowControl::ToggleMaximize]
+    );
+    assert!(host.dispatch(&key(Key::ArrowLeft)).handled);
+    host.dispatch(&key(Key::Character(' ')));
+    assert_eq!(
+        handle.take_updates().controls,
+        vec![WindowControl::Minimize]
+    );
+    host.dispatch(&key(Key::Tab));
+    host.dispatch(&key(Key::Tab)); // close
+    let leave = host.dispatch(&key(Key::Tab));
+    assert!(
+        !leave.handled && leave.release_focus,
+        "Tab leaves after the last control"
+    );
+}
+
+#[test]
+fn hidden_controls_draw_nothing_and_title_can_be_hidden() {
+    let handle = WindowHandle::new();
+    let chrome = WindowChrome::custom(40.)
+        .with_controls_style(ControlsStyle::Hidden)
+        .with_show_title(false);
+    let mut host = bar(chrome, &handle);
+    let node = host.layout();
+    assert!(find(&node, "Close window").is_none());
+    assert!(find(&node, "Title").is_none());
+    let plain = bar(WindowChrome::custom(40.), &handle).layout();
+    assert!(find(&plain, "Title").is_some());
+}
+
+#[test]
+fn title_bar_four_mode_audit_and_colour() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for style in [ControlsStyle::Circles, ControlsStyle::Glyphs] {
+                for side in [ControlsSide::Left, ControlsSide::Right] {
+                    let handle = WindowHandle::new();
+                    let chrome = WindowChrome::custom(if compact { 48. } else { 40. })
+                        .with_controls_style(style)
+                        .with_controls_side(side);
+                    let widget = TitleBar::new("Symbiotes", chrome, handle);
+                    let mut host = HeadlessHost::new(widget, theme.clone(), 480, 120, 2., compact);
+                    host.padding = Insets::all(0.);
+                    let findings = host.audit();
+                    assert!(
+                        findings.is_empty(),
+                        "{:?} {compact} {style:?} {side:?}: {findings:?}",
+                        theme.mode
+                    );
+                }
+            }
+        }
+    }
+    // A custom title bar colour is painted into the band, and ink is chosen to stay readable.
+    let handle = WindowHandle::new();
+    let tint = Color::rgb(200, 40, 60);
+    let chrome = WindowChrome::custom(40.).with_title_bar_color(Some(tint));
+    let mut host = bar(chrome, &handle);
+    let shot = host.render();
+    assert_eq!(shot.pixel(40, 40), tint);
+    assert!(host.audit().is_empty());
+}

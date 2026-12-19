@@ -38,7 +38,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, live filtering, keyboard + pointer popup |
-| Dropdown select | `PickList` | `PickList::new(options).with_selected(idx)`, `selected()`, `take_changed()` |
+| Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
 | Radio option | `Radio` | `Radio::new("Private", selected)`, `was_selected()` |
@@ -116,6 +116,9 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Heading as selectable text | `RichText::new(spans).with_font_size(theme.type_scale.heading)` / `.with_scale(f)` |
 | Container event routing | `Router<K>::route(container_id, &mut [RouteItem], event, ctx)` |
 | Local time and dates | `civil::local_utc_offset(unix)`, `civil::TimeZone::parse_tzif`, `CivilDateTime::from_unix(..)`, `format_relative_day`, `format_age` |
+| Installed fonts and a user-chosen family | `font::installed_families()` (names + faces), `font::set_family(FontRole::Ui, Some("Inter"))`, `FontRole::Mono` for `Terminal` / `CodeBlock`, `None` restores defaults, `font::apply_settings(&FontSettings { ui, mono })`; then `handle.request_redraw()`. Missing glyphs fall back to the built-in faces; `FontWeight::Bold`, `font::with_text_style(role, FontStyle::Italic, ..)`, `Canvas::draw_text_styled` |
+| Custom title bar | `WindowConfig::desktop(..).with_chrome(WindowChrome::custom(40.).with_controls_side(ControlsSide::Left).with_controls_style(ControlsStyle::Circles).with_title_bar_color(Some(c)))` (a custom bar gets the whole window, no outer padding), draw it with `TitleBar::new(title, chrome, handle.clone())`, change it live with `handle.set_chrome(..)`, `handle.set_title(..)`, `handle.request_control(WindowControl::Minimize)`. Per-platform behaviour: `platform::chrome` module docs. Headless: `host.title()`, `host.chrome()`, `host.take_control_requests()` after `pump_wakes()` |
+| Read pixels of the presented frame (eyedropper) | `handle.set_frame_capture(true)`, then `handle.read_pixel(pos)` / `handle.last_frame()`; `HeadlessHost::read_pixel` / `last_frame`; `Canvas::read_pixel`, `Pixmap::read_logical` |
 | Wake a window from any thread | `let h = WindowHandle::new(); run_window(config.with_handle(h.clone()), w)`; then `h.wake()`, `h.request_redraw()`, `h.post_user_event(tag, data)`, `h.post_event(ev)`, `h.waker()` (an `Arc<dyn Fn() + Send + Sync>`); widgets receive `Event::Wake` / `Event::User`. Headless: `host.handle()` + `host.pump_wakes()` |
 | Non-blocking file dialogs | `FileDialog::new().pick_file_async(&handle)` -> `DialogRequestId`; result arrives as `Event::FileDialog(FileDialogEvent { request, outcome })`; `pick_*_channel(Some(&handle))` returns a `Receiver` instead |
 | Animation discovered in layout | `fn wants_tick(&self) -> bool` on `Widget` (default `false`); hosts poll it after every layout pass; containers forward to children |

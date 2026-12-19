@@ -73,7 +73,10 @@ pub use platform::dialogs::{
     DialogKind, FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
     install_menu_bar, install_tray, remove_tray, show_context_menu,
 };
-pub use platform::{Waker, WindowConfig, WindowHandle, run_window};
+pub use platform::{
+    ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,
+    WindowUpdates, run_window,
+};
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};
 pub use theme::{
@@ -100,7 +103,7 @@ pub use widgets::{
     SkeletonText, Slide, SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack,
     StatTile, StatusDot, StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort,
     Tabs, TabsVariant, Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile,
-    TileStrip, Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
+    TileStrip, Timeline, TimelineEvent, TitleBar, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
     UptimeStrip, VerticalSlider, VirtualList,
 };
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

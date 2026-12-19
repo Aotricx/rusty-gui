@@ -40,6 +40,8 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// Current title bar text.
     pub title: String,
+    /// Current window chrome.
+    pub chrome: crate::platform::WindowChrome,
 }
 
 impl WindowState {
@@ -68,6 +70,7 @@ impl WindowState {
             maximized: false,
             fullscreen: false,
             title: settings.title,
+            chrome: settings.chrome,
         }
     }
 
@@ -213,6 +216,10 @@ impl WindowCommandExecutor for WindowRegistry {
                 self.active = Some(id);
             }
             SetFullscreen(value) => state.fullscreen = value,
+            SetChrome(chrome) => {
+                state.chrome = chrome;
+                state.invalidate(Invalidation::ALL);
+            }
             Maximize => {
                 state.minimized = false;
                 state.maximized = true;

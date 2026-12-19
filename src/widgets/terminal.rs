@@ -489,52 +489,58 @@ impl Widget for Terminal {
         self.id
     }
     fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
-        let size = font::measure_text("M", super::copy_size(ctx), FontWeight::Regular);
-        let pad = ctx.theme.spacing.s4 * 2.;
-        constraints.constrain(Size::new(size.width * 80. + pad, size.height * 24. + pad))
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            let size = font::measure_text("M", super::copy_size(ctx), FontWeight::Regular);
+            let pad = ctx.theme.spacing.s4 * 2.;
+            constraints.constrain(Size::new(size.width * 80. + pad, size.height * 24. + pad))
+        })
     }
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let t = ctx.theme;
-        let padding = Insets::all(t.spacing.s4);
-        self.bounds = bounds;
-        self.content = bounds.inset(padding);
-        self.font_size = super::copy_size(ctx);
-        self.cell = font::measure_text("M", self.font_size, FontWeight::Regular);
-        let cols = ((self.content.width / self.cell.width) as usize).max(1);
-        let rows = ((self.content.height / self.cell.height) as usize).max(1);
-        if (cols, rows) != (self.state.cols(), self.state.rows()) {
-            self.selection = None;
-            self.drag = None;
-            self.state.resize(cols, rows);
-            self.sync_size();
-        }
-        LayoutNode::new(self.id, "Terminal", WidgetRole::Control, bounds)
-            .with_padding(padding)
-            .with_content_bounds(self.content)
-            .with_interactive(!self.disabled)
-            .with_contrast(t.palette.text, t.palette.surface_sunken, false)
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            let t = ctx.theme;
+            let padding = Insets::all(t.spacing.s4);
+            self.bounds = bounds;
+            self.content = bounds.inset(padding);
+            self.font_size = super::copy_size(ctx);
+            self.cell = font::measure_text("M", self.font_size, FontWeight::Regular);
+            let cols = ((self.content.width / self.cell.width) as usize).max(1);
+            let rows = ((self.content.height / self.cell.height) as usize).max(1);
+            if (cols, rows) != (self.state.cols(), self.state.rows()) {
+                self.selection = None;
+                self.drag = None;
+                self.state.resize(cols, rows);
+                self.sync_size();
+            }
+            LayoutNode::new(self.id, "Terminal", WidgetRole::Control, bounds)
+                .with_padding(padding)
+                .with_content_bounds(self.content)
+                .with_interactive(!self.disabled)
+                .with_contrast(t.palette.text, t.palette.surface_sunken, false)
+        })
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let p = &t.palette;
-        let radii = CornerRadii::all(t.radii.md);
-        let active = ctx.is_focused(self.id) && !self.disabled;
-        let keyboard = active && ctx.is_focus_visible(self.id);
-        if keyboard {
-            c.draw_focus_ring(self.bounds, radii, t.focus_width, t.focus_offset, p.focus);
-        }
-        let (border, width) = if self.disabled {
-            (p.border_subtle, t.focus_width / 2.)
-        } else if active && !keyboard {
-            (p.focus, t.focus_width * 0.75)
-        } else if self.hovered {
-            (p.border_strong, t.focus_width * 0.75)
-        } else {
-            (p.border, t.focus_width / 2.)
-        };
-        c.fill_rounded_rect(self.bounds, radii, p.surface_sunken);
-        c.stroke_rounded_rect(self.bounds, radii, width, border);
-        self.paint_grid(c, ctx);
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            let t = ctx.theme;
+            let p = &t.palette;
+            let radii = CornerRadii::all(t.radii.md);
+            let active = ctx.is_focused(self.id) && !self.disabled;
+            let keyboard = active && ctx.is_focus_visible(self.id);
+            if keyboard {
+                c.draw_focus_ring(self.bounds, radii, t.focus_width, t.focus_offset, p.focus);
+            }
+            let (border, width) = if self.disabled {
+                (p.border_subtle, t.focus_width / 2.)
+            } else if active && !keyboard {
+                (p.focus, t.focus_width * 0.75)
+            } else if self.hovered {
+                (p.border_strong, t.focus_width * 0.75)
+            } else {
+                (p.border, t.focus_width / 2.)
+            };
+            c.fill_rounded_rect(self.bounds, radii, p.surface_sunken);
+            c.stroke_rounded_rect(self.bounds, radii, width, border);
+            self.paint_grid(c, ctx);
+        });
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focused = ctx.is_focused(self.id);

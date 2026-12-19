@@ -655,7 +655,7 @@ pub(crate) fn rasterize(
         let name = Owned::text(match weight {
             FontWeight::Regular => "HelveticaNeue",
             FontWeight::Medium => "HelveticaNeue-Medium",
-            FontWeight::SemiBold => "HelveticaNeue-Bold",
+            FontWeight::SemiBold | FontWeight::Bold => "HelveticaNeue-Bold",
         })?;
         let font = Owned::new(CTFontCreateWithName(name.0, px.into(), null))?;
         let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;

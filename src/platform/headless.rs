@@ -39,6 +39,10 @@ pub struct HeadlessHost<W: Widget> {
     closed: bool,
     handle: WindowHandle,
     last_layout: Option<LayoutNode>,
+    last_frame: Option<Pixmap>,
+    title: Option<String>,
+    chrome: super::WindowChrome,
+    controls: Vec<super::WindowControl>,
 }
 
 impl<W: Widget> HeadlessHost<W> {
@@ -70,7 +74,43 @@ impl<W: Widget> HeadlessHost<W> {
                 handle
             },
             last_layout: None,
+            last_frame: None,
+            title: None,
+            chrome: super::WindowChrome::default(),
+            controls: Vec::new(),
         }
+    }
+
+    /// The title most recently applied through [`WindowHandle::set_title`] (after
+    /// [`Self::pump_wakes`]).
+    #[must_use]
+    pub fn title(&self) -> Option<String> {
+        self.title.clone()
+    }
+
+    /// The chrome in effect: the default until [`WindowHandle::set_chrome`] is pumped.
+    #[must_use]
+    pub fn chrome(&self) -> super::WindowChrome {
+        self.chrome
+    }
+
+    /// Takes the window-control requests (close, minimize, maximize) pumped so far. A real
+    /// backend would perform them; the headless host just records them.
+    pub fn take_control_requests(&mut self) -> Vec<super::WindowControl> {
+        std::mem::take(&mut self.controls)
+    }
+
+    /// The most recently rendered frame (see [`Self::render`]).
+    #[must_use]
+    pub fn last_frame(&self) -> Option<&Pixmap> {
+        self.last_frame.as_ref()
+    }
+
+    /// Reads a colour from the last rendered frame at logical window coordinate `pos`.
+    /// `None` before the first render or outside the frame.
+    #[must_use]
+    pub fn read_pixel(&self, pos: crate::Point) -> Option<crate::Color> {
+        self.last_frame.as_ref()?.read_logical(pos)
     }
 
     /// The cross-thread handle for this host. Wake requests are recorded
@@ -88,6 +128,15 @@ impl<W: Widget> HeadlessHost<W> {
         let redraw = handle.drain(|event| {
             merged = merged.merge(self.dispatch(event));
         })?;
+        let updates = handle.take_updates();
+        if let Some(title) = updates.title {
+            self.title = Some(title);
+        }
+        if let Some(chrome) = updates.chrome {
+            self.chrome = chrome;
+            merged.needs_repaint = true;
+        }
+        self.controls.extend(updates.controls);
         merged.needs_repaint |= redraw;
         Some(merged)
     }
@@ -204,6 +253,8 @@ impl<W: Widget> HeadlessHost<W> {
             canvas.clear(self.theme.palette.bg);
             self.widget.paint(&mut canvas, &ctx);
         }
+        self.handle.publish_frame(&pixmap);
+        self.last_frame = Some(pixmap.clone());
         pixmap
     }
 

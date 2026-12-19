@@ -75,6 +75,18 @@ impl Pixmap {
         )
     }
 
+    /// Reads the colour at logical coordinate `pos` (`physical = logical * scale_factor`).
+    /// `None` outside the pixmap or for non-finite coordinates.
+    #[must_use]
+    pub fn read_logical(&self, pos: Point) -> Option<Color> {
+        if !pos.x.is_finite() || !pos.y.is_finite() || pos.x < 0. || pos.y < 0. {
+            return None;
+        }
+        let x = (pos.x * self.scale_factor).floor();
+        let y = (pos.y * self.scale_factor).floor();
+        (x < self.width as f32 && y < self.height as f32).then(|| self.pixel(x as u32, y as u32))
+    }
+
     /// Returns a drawing canvas targeting this pixmap.
     pub fn canvas(&mut self) -> Canvas<'_> {
         Canvas::new(self)
@@ -127,6 +139,14 @@ impl<'a> Canvas<'a> {
             clip_stack: vec![full],
             origin,
         }
+    }
+
+    /// Reads back what has been painted at user-space coordinate `pos` (the canvas origin is
+    /// honoured). `None` outside the pixmap. Useful for eyedroppers and tests.
+    #[must_use]
+    pub fn read_pixel(&self, pos: Point) -> Option<Color> {
+        self.pixmap
+            .read_logical(Point::new(pos.x - self.origin.x, pos.y - self.origin.y))
     }
 
     /// Logical coordinate of the underlying pixmap's top-left corner.
@@ -711,6 +731,21 @@ impl<'a> Canvas<'a> {
                 }
             }
         }
+    }
+
+    /// [`Self::draw_text`] using the text system's `role` family and `style` slant.
+    pub fn draw_text_styled(
+        &mut self,
+        text: &str,
+        origin: Point,
+        font_size: f32,
+        weight: FontWeight,
+        color: Color,
+        (role, style): (font::FontRole, font::FontStyle),
+    ) {
+        font::with_text_style(role, style, || {
+            self.draw_text(text, origin, font_size, weight, color);
+        });
     }
 
     /// Renders a single line of anti-aliased text starting at top-left `origin`.

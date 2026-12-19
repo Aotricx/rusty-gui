@@ -20,6 +20,8 @@ pub struct WindowSettings {
     pub compact: bool,
     /// Optional cross-thread wake handle bound when the window opens.
     pub handle: Option<crate::platform::WindowHandle>,
+    /// Title bar, window controls and title visibility.
+    pub chrome: crate::platform::WindowChrome,
 }
 
 impl Default for WindowSettings {
@@ -37,6 +39,7 @@ impl From<WindowConfig> for WindowSettings {
             theme: config.theme,
             compact: config.compact,
             handle: config.handle,
+            chrome: config.chrome,
             min_size: None,
             resizable: true,
         }

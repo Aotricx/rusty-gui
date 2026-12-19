@@ -1,6 +1,7 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+pub mod chrome;
 pub mod dbus;
 pub mod dialogs;
 pub mod events;
@@ -15,6 +16,7 @@ pub mod wake;
 #[cfg(windows)]
 pub(crate) mod win32;
 
+pub use chrome::{ControlsSide, ControlsStyle, WindowChrome, WindowControl, WindowUpdates};
 pub use wake::{Waker, WindowHandle};
 
 #[cfg(target_os = "macos")]
@@ -44,6 +46,8 @@ pub struct WindowConfig {
     pub compact: bool,
     /// Optional handle that other threads use to wake this window (see [`WindowHandle`]).
     pub handle: Option<WindowHandle>,
+    /// Title bar, window controls and title visibility (see [`WindowChrome`]).
+    pub chrome: WindowChrome,
 }
 
 impl WindowConfig {
@@ -57,7 +61,15 @@ impl WindowConfig {
             theme,
             compact: false,
             handle: None,
+            chrome: WindowChrome::default(),
         }
+    }
+
+    /// Sets the window chrome (custom title bar height, controls side/style, colour).
+    #[must_use]
+    pub fn with_chrome(mut self, chrome: WindowChrome) -> Self {
+        self.chrome = chrome;
+        self
     }
 
     /// Attaches a [`WindowHandle`] that the backend binds when the window opens.
@@ -255,6 +267,8 @@ impl HostInput {
 
 #[cfg(target_os = "macos")]
 pub mod macos_accessibility;
+#[cfg(target_os = "macos")]
+mod macos_chrome;
 #[cfg(target_os = "macos")]
 mod macos_input;
 #[cfg(target_os = "macos")]

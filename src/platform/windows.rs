@@ -68,6 +68,7 @@ mod win32 {
     use crate::{
         DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, Widget, WindowConfig,
         input::{CursorIcon, PointerKind, committed_text},
+        platform::{WindowChrome, WindowControl, WindowUpdates},
     };
     use std::cell::RefCell;
     use std::ffi::{OsString, c_void};
@@ -189,6 +190,30 @@ mod win32 {
         fn ReleaseCapture() -> i32;
         fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
         fn SetCursor(cursor: Handle) -> Handle;
+        fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
+        fn SetWindowLongPtrW(hwnd: Handle, index: i32, value: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: Handle,
+            after: Handle,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
+        fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
+        fn IsZoomed(hwnd: Handle) -> i32;
+        fn SendMessageW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: Handle,
+            attribute: u32,
+            value: *const c_void,
+            size: u32,
+        ) -> i32;
     }
 
     #[link(name = "gdi32")]
@@ -222,7 +247,11 @@ mod win32 {
     const WM_SIZE: u32 = 0x05;
     const WM_SETFOCUS: u32 = 0x07;
     const WM_KILLFOCUS: u32 = 0x08;
+    const WM_CLOSE: u32 = 0x10;
     const WM_PAINT: u32 = 0x0f;
+    const WM_NCCALCSIZE: u32 = 0x83;
+    const WM_NCHITTEST: u32 = 0x84;
+    const WM_NCLBUTTONDOWN: u32 = 0xa1;
     const WM_SETCURSOR: u32 = 0x20;
     const WM_KEYDOWN: u32 = 0x100;
     const WM_KEYUP: u32 = 0x101;
@@ -246,6 +275,36 @@ mod win32 {
     /// Posted from any thread by `WindowHandle` notifiers (`WM_APP + 1`).
     const WM_WAKE: u32 = 0x8001;
     const TIMER: usize = 1;
+    /// `WS_OVERLAPPEDWINDOW`: the system frame and caption.
+    const STYLE_NATIVE: u32 = 0x00cf0000;
+    /// `WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`: frameless
+    /// (the client area is the whole window, see `WM_NCCALCSIZE`) but still resizable,
+    /// snappable and minimizable.
+    const STYLE_CUSTOM: u32 = 0x800f0000;
+    /// Width of the invisible resize border of a frameless window, in pixels.
+    const RESIZE_BORDER: i32 = 6;
+
+    fn style_for(chrome: &WindowChrome) -> u32 {
+        if chrome.is_custom() {
+            STYLE_CUSTOM
+        } else {
+            STYLE_NATIVE
+        }
+    }
+
+    /// Tints the system caption (`DWMWA_CAPTION_COLOR`, Windows 11). Older systems ignore it.
+    fn tint_caption(hwnd: Handle, chrome: &WindowChrome) {
+        // COLORREF is 0x00BBGGRR; 0xFFFFFFFF is DWMWA_COLOR_DEFAULT.
+        let colorref: u32 = match chrome.title_bar_color {
+            Some(c) if !chrome.is_custom() => {
+                u32::from(c.b) << 16 | u32::from(c.g) << 8 | u32::from(c.r)
+            }
+            _ => 0xffff_ffff,
+        };
+        unsafe {
+            DwmSetWindowAttribute(hwnd, 35, (&raw const colorref).cast(), 4);
+        }
+    }
 
     /// Message timestamp (ms since boot) and device kind of the mouse message being handled.
     /// Touch and pen input synthesize mouse messages tagged with the `0xFF515700` signature
@@ -368,6 +427,66 @@ mod win32 {
             }
         }
 
+        /// Applies title, chrome and control requests posted through the window handle.
+        fn apply(&mut self, updates: WindowUpdates) {
+            unsafe {
+                if let Some(title) = updates.title {
+                    SetWindowTextW(self.hwnd, wide(&title).as_ptr());
+                }
+                if let Some(chrome) = updates.chrome {
+                    // GWL_STYLE = -16; SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
+                    SetWindowLongPtrW(self.hwnd, -16, (style_for(&chrome) | 0x10000000) as isize);
+                    SetWindowPos(self.hwnd, null_mut(), 0, 0, 0, 0, 0x37);
+                    tint_caption(self.hwnd, &chrome);
+                }
+                for control in updates.controls {
+                    match control {
+                        WindowControl::Close => {
+                            PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+                        }
+                        WindowControl::Minimize => {
+                            ShowWindow(self.hwnd, 6); // SW_MINIMIZE
+                        }
+                        WindowControl::ToggleMaximize => {
+                            // SW_RESTORE when zoomed, SW_MAXIMIZE otherwise.
+                            let command = if IsZoomed(self.hwnd) != 0 { 9 } else { 3 };
+                            ShowWindow(self.hwnd, command);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Hit-test of the invisible resize border of a frameless window.
+        fn border_hit(&self, l: isize) -> isize {
+            const HTCLIENT: isize = 1;
+            unsafe {
+                if IsZoomed(self.hwnd) != 0 {
+                    return HTCLIENT;
+                }
+                let mut r = Rect::default();
+                if GetWindowRect(self.hwnd, &mut r) == 0 {
+                    return HTCLIENT;
+                }
+                let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+                let left = x < r.left + RESIZE_BORDER;
+                let right = x >= r.right - RESIZE_BORDER;
+                let top = y < r.top + RESIZE_BORDER;
+                let bottom = y >= r.bottom - RESIZE_BORDER;
+                match (left, right, top, bottom) {
+                    (true, _, true, _) => 13,
+                    (_, true, true, _) => 14,
+                    (true, _, _, true) => 16,
+                    (_, true, _, true) => 17,
+                    (true, ..) => 10,
+                    (_, true, ..) => 11,
+                    (_, _, true, _) => 12,
+                    (.., true) => 15,
+                    _ => HTCLIENT,
+                }
+            }
+        }
+
         fn sync(&mut self) {
             unsafe {
                 if self.host.input.armed != self.timer {
@@ -411,13 +530,13 @@ mod win32 {
                 });
                 return;
             }
-            self.host.dispatch(Event::PointerDown {
+            let mut handled = self.host.dispatch(Event::PointerDown {
                 pos,
                 button,
                 modifiers,
             });
             if matches!(id, WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK | WM_MBUTTONDBLCLK) {
-                self.host.dispatch(Event::MultiClick {
+                handled |= self.host.dispatch(Event::MultiClick {
                     pos,
                     button,
                     modifiers,
@@ -426,6 +545,13 @@ mod win32 {
             }
             if button == MouseButton::Right {
                 self.host.dispatch(Event::ContextMenu { pos });
+            }
+            // An unhandled press in a custom title bar band moves the window (HTCAPTION).
+            if !handled && id == WM_LBUTTONDOWN && self.host.is_title_bar(pos) {
+                unsafe {
+                    ReleaseCapture();
+                    SendMessageW(self.hwnd, WM_NCLBUTTONDOWN, 2, 0);
+                }
             }
         }
 
@@ -455,6 +581,17 @@ mod win32 {
                 }
                 WM_WAKE => {
                     self.host.pump_wakes();
+                    let updates = self.host.take_updates();
+                    if !updates.is_empty() {
+                        self.apply(updates);
+                    }
+                }
+                WM_NCCALCSIZE if w != 0 && self.host.chrome().is_custom() => {
+                    // The client area is the whole window: no system caption or border.
+                    return Some(0);
+                }
+                WM_NCHITTEST if self.host.chrome().is_custom() => {
+                    return Some(self.border_hit(l));
                 }
                 WM_PAINT => self.paint(),
                 WM_SIZE => {
@@ -597,7 +734,8 @@ mod win32 {
         if WINDOW.with(|slot| slot.try_borrow().map_or(true, |state| state.is_some())) {
             return Err("A Win32 window is already running on this thread".into());
         }
-        const STYLE: u32 = 0x00cf0000; // WS_OVERLAPPEDWINDOW
+        let chrome = config.chrome;
+        let style = style_for(&chrome);
         let name = wide("RustyGuiWindow");
         let title = wide(&config.title);
         let mut rect = Rect {
@@ -627,14 +765,15 @@ mod win32 {
                     return Err(error.to_string());
                 }
             }
-            if AdjustWindowRect(&mut rect, STYLE, 0) == 0 {
+            // A frameless window's client area is the whole window.
+            if !chrome.is_custom() && AdjustWindowRect(&mut rect, style, 0) == 0 {
                 return Err(std::io::Error::last_os_error().to_string());
             }
             let hwnd = CreateWindowExW(
                 0,
                 name.as_ptr(),
                 title.as_ptr(),
-                STYLE,
+                style,
                 i32::MIN,
                 i32::MIN,
                 rect.right - rect.left,
@@ -664,6 +803,7 @@ mod win32 {
                     PostMessageW(address as Handle, WM_WAKE, 0, 0);
                 }));
             }
+            tint_caption(hwnd, &chrome);
             window.sync();
             WINDOW.set(Some(window));
             DragAcceptFiles(hwnd, 1);

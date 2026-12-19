@@ -55,7 +55,10 @@ pub use crate::platform::dialogs::{
     DialogKind, FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
     install_menu_bar, install_tray, remove_tray, show_context_menu,
 };
-pub use crate::platform::{Waker, WindowConfig, WindowHandle, run_window};
+pub use crate::platform::{
+    ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,
+    WindowUpdates, run_window,
+};
 pub use crate::probe::{FindingKind, ProbeFinding, audit_tree};
 pub use crate::renderer::{CpuRenderer, CpuSurface, FrameStats, GlyphAtlas, Renderer};
 pub use crate::runtime::{
@@ -94,7 +97,7 @@ pub use crate::widgets::{
     SkeletonText, Slide, SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack,
     StatTile, StatusDot, StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort,
     Tabs, TabsVariant, Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile,
-    TileStrip, Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
+    TileStrip, Timeline, TimelineEvent, TitleBar, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
     UptimeStrip, VerticalSlider, VirtualList,
 };
 pub use crate::window::{

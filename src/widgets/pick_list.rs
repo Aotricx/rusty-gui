@@ -24,7 +24,15 @@ pub struct PickList {
     viewport: Option<Rect>,
     menu: Option<Rect>,
     menu_id: WidgetId,
+    placeholder: Option<String>,
+    changed: Option<usize>,
+    typeahead: String,
+    typeahead_age_ms: f32,
 }
+
+/// How long a type-ahead prefix survives without another keystroke.
+const TYPEAHEAD_MS: f32 = 1000.;
+
 impl PickList {
     /// Creates a list with its first item selected. Empty lists cannot open.
     #[must_use]
@@ -47,7 +55,43 @@ impl PickList {
             viewport: None,
             menu: None,
             menu_id: WidgetId::next(),
+            placeholder: None,
+            changed: None,
+            typeahead: String::new(),
+            typeahead_age_ms: 0.,
         }
+    }
+    /// Starts with nothing chosen and shows `text` (muted) in the trigger until a row is picked.
+    #[must_use]
+    pub fn with_placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = Some(text.into());
+        self.selected = None;
+        self
+    }
+    /// Replaces every option, clearing the selection and any open popup.
+    pub fn set_options(&mut self, options: impl IntoIterator<Item = impl Into<String>>) {
+        self.close();
+        self.options = options
+            .into_iter()
+            .map(|s| (WidgetId::next(), s.into()))
+            .collect();
+        self.selected = None;
+        self.changed = None;
+        self.active = 0;
+        self.first = 0;
+        self.empty_feedback = false;
+        self.typeahead.clear();
+    }
+    /// Takes the row the user committed since the last call (pointer, Enter/Space or
+    /// type-ahead). Programmatic [`Self::set_selected`] and re-picking the current row
+    /// do not count.
+    pub fn take_changed(&mut self) -> Option<usize> {
+        self.changed.take()
+    }
+    /// The keyboard-highlighted row while the popup is open.
+    #[must_use]
+    pub fn active_index(&self) -> Option<usize> {
+        (!self.options.is_empty()).then_some(self.active)
     }
     /// Connects the list to a shared stack before opening.
     #[must_use]
@@ -96,6 +140,44 @@ impl PickList {
     #[must_use]
     pub fn overlay_bounds(&self) -> Option<Rect> {
         self.menu
+    }
+
+    /// Chooses `index` as a user action, recording a change only when it differs.
+    fn commit(&mut self, index: usize) {
+        if self.selected != Some(index) {
+            self.selected = Some(index);
+            self.changed = Some(index);
+        }
+    }
+
+    /// Extends the type-ahead prefix and returns the row it selects. A single (or repeated)
+    /// letter cycles through rows starting with it; longer prefixes search from the current row.
+    fn type_ahead(&mut self, ch: char, from: usize) -> Option<usize> {
+        self.typeahead.extend(ch.to_lowercase());
+        self.typeahead_age_ms = 0.;
+        let first = self.typeahead.chars().next()?;
+        let cycle = self.typeahead.chars().all(|c| c == first);
+        let (needle, start) = if cycle {
+            (first.to_string(), from + 1)
+        } else {
+            (self.typeahead.clone(), from)
+        };
+        let n = self.options.len();
+        (0..n)
+            .map(|k| (start + k) % n)
+            .find(|&i| self.options[i].1.to_lowercase().starts_with(&needle))
+    }
+
+    fn typeahead_char(event: &Event) -> Option<char> {
+        match event {
+            Event::KeyDown {
+                key: Key::Character(ch),
+                modifiers,
+            } if !ch.is_control() && !modifiers.ctrl && !modifiers.meta && !modifiers.alt => {
+                Some(*ch)
+            }
+            _ => None,
+        }
     }
 
     fn reveal(&mut self) {
@@ -218,6 +300,17 @@ impl PickList {
 }
 
 impl PickList {
+    /// Type-ahead while the popup is open moves the highlighted row.
+    fn type_ahead_open(&mut self, ch: char) -> EventResponse {
+        if let Some(i) = self.type_ahead(ch, self.active) {
+            self.active = i;
+            self.reveal();
+        }
+        EventResponse {
+            request_tick: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
+    }
     pub(super) fn show_results(
         &mut self,
         id: WidgetId,
@@ -281,6 +374,9 @@ impl Drop for PickList {
 impl Widget for PickList {
     fn id(&self) -> WidgetId {
         self.control.id
+    }
+    fn wants_tick(&self) -> bool {
+        !self.typeahead.is_empty()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         c.constrain(Size::new(ctx.theme.spacing.s8 * 6., ctx.control_height()))
@@ -347,6 +443,10 @@ impl Widget for PickList {
             let mut text = r.inset(Insets::symmetric(s.s3, 0.));
             text.width = (text.width - s.s5).max(0.);
             label(c, text, &self.options[i].1, size, ink, false);
+        } else if let Some(hint) = &self.placeholder {
+            let mut text = r.inset(Insets::symmetric(s.s3, 0.));
+            text.width = (text.width - s.s5).max(0.);
+            label(c, text, hint, size, p.muted, false);
         }
         let x = r.right() - s.s4;
         let y = r.center().y;
@@ -364,6 +464,22 @@ impl Widget for PickList {
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.control.disabled || self.options.is_empty() {
             return EventResponse::IGNORED;
+        }
+        if let Event::Tick { dt_ms } = event {
+            if self.typeahead.is_empty() {
+                return EventResponse::IGNORED;
+            }
+            self.typeahead_age_ms += dt_ms;
+            if self.typeahead_age_ms >= TYPEAHEAD_MS {
+                self.typeahead.clear();
+            }
+            return EventResponse {
+                request_tick: !self.typeahead.is_empty(),
+                ..EventResponse::IGNORED
+            };
+        }
+        if matches!(event, Event::KeyDown { key, .. } if !matches!(key, Key::Character(_))) {
+            self.typeahead.clear();
         }
         if let Some(menu) = self.menu {
             if !self.top() {
@@ -395,12 +511,21 @@ impl Widget for PickList {
                         Key::ArrowDown => self.active = (self.active + 1).min(last),
                         Key::Home => self.active = 0,
                         Key::End => self.active = last,
+                        Key::Character(' ') if !self.typeahead.is_empty() => {
+                            return self.type_ahead_open(' ');
+                        }
                         Key::Enter | Key::Character(' ') => {
                             if self.empty_feedback {
                                 return EventResponse::HANDLED_REPAINT;
                             }
-                            self.selected = Some(self.active);
+                            self.commit(self.active);
                             self.close();
+                        }
+                        Key::Character(ch) if !self.empty_feedback => {
+                            if let Some(ch) = Self::typeahead_char(event).filter(|c| c == ch) {
+                                return self.type_ahead_open(ch);
+                            }
+                            return EventResponse::IGNORED;
                         }
                         _ => return EventResponse::IGNORED,
                     }
@@ -438,7 +563,9 @@ impl Widget for PickList {
                     ..
                 } if self.pressed_row.is_some() => {
                     if self.pressed_row == self.row_at(*pos, ctx) {
-                        self.selected = self.pressed_row;
+                        if let Some(row) = self.pressed_row {
+                            self.commit(row);
+                        }
                         self.close();
                     }
                     self.pressed_row = None;
@@ -480,6 +607,25 @@ impl Widget for PickList {
         {
             self.open(ctx);
             return EventResponse::HANDLED_REPAINT;
+        } else if let Some(ch) = Self::typeahead_char(event)
+            .filter(|&c| ctx.is_focused(self.id()) && (c != ' ' || !self.typeahead.is_empty()))
+        {
+            let from = self.selected.unwrap_or(self.options.len() - 1);
+            return match self.type_ahead(ch, from) {
+                Some(i) => {
+                    self.commit(i);
+                    self.active = i;
+                    EventResponse {
+                        request_tick: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    }
+                }
+                None => EventResponse {
+                    request_tick: true,
+                    handled: true,
+                    ..EventResponse::IGNORED
+                },
+            };
         }
         let (resp, activated) = self.control.handle(event, ctx);
         if activated {

@@ -16,7 +16,9 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::chrome::{WindowChrome, WindowControl, WindowUpdates};
 use crate::event::{Event, UserEvent};
+use crate::{Color, Pixmap, Point};
 
 /// A thread-safe callback that wakes a window's event loop.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -29,6 +31,13 @@ struct State {
     notified: bool,
     notify: Option<Waker>,
     closed: bool,
+    /// Latest title / chrome ever requested (readable at any time).
+    title: Option<String>,
+    chrome: Option<WindowChrome>,
+    /// Title / chrome / control requests not yet applied by the backend.
+    pending: WindowUpdates,
+    capture: bool,
+    frame: Option<Arc<Pixmap>>,
 }
 
 #[derive(Default)]
@@ -132,6 +141,104 @@ impl WindowHandle {
         Arc::new(move || {
             handle.wake();
         })
+    }
+
+    /// Sets the native window title. Applied on the UI thread; the latest value wins.
+    /// NUL characters are dropped. Returns `false` when the window has closed.
+    pub fn set_title(&self, title: impl Into<String>) -> bool {
+        let title = title.into().replace('\0', "");
+        self.request(|s| {
+            s.redraw = true;
+            s.title = Some(title.clone());
+            s.pending.title = Some(title);
+        })
+    }
+
+    /// Replaces the window chrome (title bar height, controls side and style, colour, title
+    /// visibility). Applied on the UI thread; the latest value wins. Returns `false` when the
+    /// window has closed.
+    pub fn set_chrome(&self, chrome: WindowChrome) -> bool {
+        self.request(|s| {
+            s.redraw = true;
+            s.chrome = Some(chrome);
+            s.pending.chrome = Some(chrome);
+        })
+    }
+
+    /// Asks the window to close, minimize or toggle maximize, as a custom title bar's
+    /// buttons do. Requests are applied in order. Returns `false` when the window has closed.
+    pub fn request_control(&self, control: WindowControl) -> bool {
+        self.request(|s| {
+            s.redraw = true;
+            s.pending.controls.push(control);
+        })
+    }
+
+    /// The most recent title set through [`Self::set_title`], if any.
+    #[must_use]
+    pub fn title(&self) -> Option<String> {
+        self.lock().title.clone()
+    }
+
+    /// The most recent chrome set through [`Self::set_chrome`], if any.
+    #[must_use]
+    pub fn chrome(&self) -> Option<WindowChrome> {
+        self.lock().chrome
+    }
+
+    /// Takes the title, chrome and control requests pending since the last call. Backends
+    /// call this on the UI thread after [`Self::drain`] and apply the result natively.
+    pub fn take_updates(&self) -> WindowUpdates {
+        std::mem::take(&mut self.lock().pending)
+    }
+
+    /// Turns frame capture on or off. While on, the backend keeps a copy of each presented
+    /// frame for [`Self::last_frame`] (an eyedropper, screenshots). Enabling also requests a
+    /// redraw so the first frame arrives promptly; disabling drops the retained frame.
+    /// Capture is off by default because copying a frame costs memory bandwidth.
+    pub fn set_frame_capture(&self, on: bool) -> bool {
+        self.request(|s| {
+            s.capture = on;
+            if on {
+                s.redraw = true;
+            } else {
+                s.frame = None;
+            }
+        })
+    }
+
+    /// Whether frame capture is on.
+    #[must_use]
+    pub fn frame_capture(&self) -> bool {
+        self.lock().capture
+    }
+
+    /// A snapshot of the last presented frame in physical pixels, or `None` when capture is
+    /// off or no frame has been presented since it was enabled.
+    #[must_use]
+    pub fn last_frame(&self) -> Option<Pixmap> {
+        self.last_frame_shared().map(|frame| (*frame).clone())
+    }
+
+    /// Like [`Self::last_frame`] without copying the pixels.
+    #[must_use]
+    pub fn last_frame_shared(&self) -> Option<Arc<Pixmap>> {
+        self.lock().frame.clone()
+    }
+
+    /// Reads the colour at logical window coordinate `pos` from the last presented frame.
+    /// `None` when there is no frame or `pos` is outside it.
+    #[must_use]
+    pub fn read_pixel(&self, pos: Point) -> Option<Color> {
+        self.last_frame_shared()?.read_logical(pos)
+    }
+
+    /// Called by backends after presenting a frame. Copies the pixels only when capture is on.
+    pub fn publish_frame(&self, frame: &Pixmap) {
+        let mut state = self.lock();
+        if state.capture && !state.closed {
+            state.frame = Some(Arc::new(frame.clone()));
+        }
     }
 
     /// Total accepted wake, redraw and post requests since creation.

@@ -173,6 +173,13 @@ extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
             }
         }
     }
+    // The notification's object is the closing window (null for synthetic calls).
+    if !_notice.is_null() {
+        let window = unsafe { msg_id(_notice, sel("object")) };
+        if !window.is_null() {
+            super::macos_chrome::forget(window);
+        }
+    }
     let removed = HOST.with_borrow_mut(|host| {
         let id = host.views.remove(&(view as usize))?;
         host.windows.remove(&id)
@@ -452,6 +459,7 @@ extern "C" fn window_resigned(view: Id, _cmd: Sel, _notice: Id) {
     dispatch_live_event(view, &Event::FocusLost);
 }
 extern "C" fn window_became_key(view: Id, _cmd: Sel, _notice: Id) {
+    window_resized(view, _cmd, _notice);
     dispatch_live_event(view, &Event::FocusGained);
 }
 extern "C" fn backing_changed(view: Id, _cmd: Sel, _notice: Id) {
@@ -482,6 +490,11 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         return;
     };
     let size = Size::new(logical_w as f32, logical_h as f32);
+    if state.window.chrome.is_custom() && !window.is_null() {
+        // AppKit re-lays out its title bar during display; restore the traffic lights.
+        let chrome = state.window.chrome;
+        unsafe { super::macos_chrome::layout_controls(window, &chrome) };
+    }
     if state.window.viewport.size() != size || state.window.scale_factor != scale {
         state.window.resize(size, scale);
         state.pixmap = Pixmap::new(logical_w, logical_h, scale);
@@ -507,10 +520,13 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
                 compact: window.compact,
                 focus_visible: input.focus_visible,
             };
-            window.layout = Some(widget.layout(
-                window.viewport.inset(Insets::all(window.theme.spacing.s6)),
-                &ctx,
-            ));
+            // A custom title bar owns the window edge, so the app lays out the full viewport.
+            let content = if window.chrome.is_custom() {
+                window.viewport
+            } else {
+                window.viewport.inset(Insets::all(window.theme.spacing.s6))
+            };
+            window.layout = Some(widget.layout(content, &ctx));
             // Animations discovered during layout arm frames without another event.
             input.poll_wants_tick(widget.as_ref());
         }
@@ -522,6 +538,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         widget,
         pixmap,
         metal,
+        handle,
         ..
     } = &mut *state;
     if let Some(widget) = widget {
@@ -535,6 +552,10 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         let mut canvas = pixmap.canvas();
         canvas.clear(window.theme.palette.bg);
         widget.paint(&mut canvas, &ctx);
+        drop(canvas);
+        if let Some(handle) = handle {
+            handle.publish_frame(pixmap);
+        }
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
@@ -664,8 +685,23 @@ fn view_mouse_down_inner(this: Id, event: Id) {
             std::mem::transmute(objc_msgSend as *const c_void);
         f(event, sel("clickCount"))
     };
+    let mut handled = false;
     for e in press_events(pos, mods, count).into_iter().flatten() {
-        dispatch_live_event(this, &e);
+        handled |= dispatch_live_event(this, &e);
+    }
+    // Unhandled presses in a custom title bar band move the window.
+    if !handled && count == 1 {
+        let in_band = live(this)
+            .and_then(|s| {
+                s.try_borrow()
+                    .ok()
+                    .map(|s| s.window.chrome.in_title_bar(pos, s.window.viewport.width))
+            })
+            .unwrap_or(false);
+        let window = unsafe { msg_id(this, sel("window")) };
+        if in_band && !window.is_null() {
+            unsafe { super::macos_chrome::start_drag(window, event) };
+        }
     }
 }
 
@@ -848,6 +884,10 @@ pub(super) fn register_objc_classes() {
                 ("windowDidResignKey:", window_resigned),
                 ("windowDidChangeBackingProperties:", backing_changed),
                 ("windowWillClose:", window_will_close),
+                ("windowDidResize:", window_resized),
+                ("windowDidEndLiveResize:", window_resized),
+                ("windowDidExitFullScreen:", window_resized),
+                ("windowDidEnterFullScreen:", window_resized),
             ] {
                 class_addMethod(view, sel(name), method as *const c_void, c"v@:@".as_ptr());
             }
@@ -941,8 +981,63 @@ fn drain_wake(id: WindowId) {
     let redraw = handle.drain(|event| {
         dispatch_live_event(address as Id, event);
     });
+    let updates = handle.take_updates();
+    if !updates.is_empty() {
+        apply_updates(view, updates);
+    }
     if redraw == Some(true) {
         unsafe { msg_void_bool(view, sel("setNeedsDisplay:"), YES) };
+    }
+}
+
+/// Applies title, chrome and control requests posted through the window's `WindowHandle`.
+fn apply_updates(view: Id, updates: crate::platform::WindowUpdates) {
+    let Some(state) = live(view) else { return };
+    let window = unsafe { msg_id(view, sel("window")) };
+    if window.is_null() {
+        return;
+    }
+    if let Some(title) = updates.title {
+        if let Ok(mut s) = state.try_borrow_mut() {
+            s.window.title.clone_from(&title);
+        }
+        unsafe { msg_void_id(window, sel("setTitle:"), nsstring(&title)) };
+    }
+    if let Some(chrome) = updates.chrome {
+        set_chrome(view, window, &state, chrome);
+    }
+    for control in updates.controls {
+        unsafe { super::macos_chrome::perform(window, control) };
+    }
+}
+
+fn set_chrome(
+    view: Id,
+    window: Id,
+    state: &Rc<RefCell<LiveState>>,
+    chrome: crate::platform::WindowChrome,
+) {
+    let bg = {
+        let Ok(mut s) = state.try_borrow_mut() else {
+            return;
+        };
+        s.window.chrome = chrome;
+        s.window.theme.palette.bg
+    };
+    unsafe {
+        super::macos_chrome::apply(window, &chrome, bg);
+        msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+    }
+}
+
+extern "C" fn window_resized(view: Id, _cmd: Sel, _notice: Id) {
+    let Some(state) = live(view) else { return };
+    let window = unsafe { msg_id(view, sel("window")) };
+    let chrome = state.try_borrow().map(|s| s.window.chrome);
+    if let (false, Ok(chrome)) = (window.is_null(), chrome) {
+        if chrome.is_custom() {
+            unsafe { super::macos_chrome::layout_controls(window, &chrome) };
+        }
     }
 }
 
@@ -952,6 +1047,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
     let bg_color = config.theme.palette.bg;
     let min = config.min_size;
     let resizable = config.resizable;
+    let chrome = config.chrome;
     let mut state = WindowState::new(config);
     let id = state.id;
     let size = state.viewport.size();
@@ -1040,6 +1136,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
             msg_void_id(window, sel("setBackgroundColor:"), ns_bg);
         }
         msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
+        super::macos_chrome::apply(window, &chrome, bg_color);
 
         msg_void(window, sel("center"));
         msg_void_bool(window, sel("setAcceptsMouseMovedEvents:"), YES);
@@ -1088,6 +1185,8 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         dispatch_live_event(view, &Event::Resize(size));
         msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut());
         msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+        // AppKit lays the traffic lights out once the window is on screen; move them after.
+        super::macos_chrome::layout_controls(window, &chrome);
     }
     Ok(id)
 }
@@ -1207,6 +1306,7 @@ impl WindowCommandExecutor for MacWindowExecutor {
                 WindowAction::Focus => {
                     msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut())
                 }
+                WindowAction::SetChrome(chrome) => set_chrome(view, window, &state, chrome),
                 WindowAction::Minimize => msg_void_id(window, sel("miniaturize:"), ptr::null_mut()),
                 WindowAction::Maximize => {
                     if flag(window, sel("isZoomed")) == NO {

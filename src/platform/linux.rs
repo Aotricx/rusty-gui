@@ -14,7 +14,7 @@ pub fn rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(in crate::platform) mod desktop {
     use crate::{
-        Event, Insets, Pixmap, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
+        Event, Insets, Pixmap, Point, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
         input::{PointerInfo, PointerKind},
         platform::{HostInput, WindowHandle},
         renderer::{CpuSurface, PhysicalSize},
@@ -35,6 +35,7 @@ pub(in crate::platform) mod desktop {
         bgra: Vec<u8>,
         handle: Option<WindowHandle>,
         native_pointer: Option<PointerInfo>,
+        updates: crate::platform::WindowUpdates,
     }
 
     fn surface(width: u32, height: u32) -> Result<Pixmap, String> {
@@ -75,6 +76,7 @@ pub(in crate::platform) mod desktop {
                 input: HostInput::default(),
                 last_tick: None,
                 dirty: true,
+                updates: Default::default(),
             };
             host.dispatch(Event::Resize(host.size()));
             Ok(host)
@@ -130,7 +132,32 @@ pub(in crate::platform) mod desktop {
                 return false;
             };
             self.dirty |= redraw;
+            let updates = handle.take_updates();
+            if let Some(chrome) = updates.chrome {
+                self.config.chrome = chrome;
+                self.dirty = true;
+            }
+            self.updates.absorb(updates);
             true
+        }
+
+        /// Title, chrome and control requests posted through the window handle that the
+        /// native window has not applied yet.
+        pub(in crate::platform) fn take_updates(&mut self) -> crate::platform::WindowUpdates {
+            std::mem::take(&mut self.updates)
+        }
+
+        /// The chrome currently in effect.
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn chrome(&self) -> crate::platform::WindowChrome {
+            self.config.chrome
+        }
+
+        /// Whether an unhandled press at `pos` should start a window move.
+        pub(in crate::platform) fn is_title_bar(&self, pos: Point) -> bool {
+            self.config
+                .chrome
+                .in_title_bar(pos, self.pixmap.width as f32)
         }
 
         pub(in crate::platform) fn tick(&mut self) {
@@ -146,12 +173,20 @@ pub(in crate::platform) mod desktop {
             let (w, h) = (self.pixmap.width, self.pixmap.height);
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
             let bounds = Rect::new(0., 0., w as f32, h as f32);
-            self.widget
-                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
+            // A custom title bar owns the window edge, so the app lays out the full surface.
+            let content = if self.config.chrome.is_custom() {
+                bounds
+            } else {
+                bounds.inset(Insets::all(ctx.theme.spacing.s6))
+            };
+            self.widget.layout(content, &ctx);
             let mut canvas = self.pixmap.canvas();
             canvas.clear(ctx.theme.palette.bg);
             self.widget.paint(&mut canvas, &ctx);
             drop(canvas);
+            if let Some(handle) = &self.handle {
+                handle.publish_frame(&self.pixmap);
+            }
             // Animations discovered during layout arm frames without another event.
             self.input.poll_wants_tick(self.widget.as_ref());
             if self.input.armed {
@@ -295,6 +330,7 @@ mod x11 {
     use crate::{
         Event, Key, MouseButton, Point, Widget, WindowConfig,
         input::{CursorIcon, PointerKind, committed_text},
+        platform::WindowControl,
     };
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
@@ -513,6 +549,10 @@ mod x11 {
         XCreateFontCursor(Handle, u32) -> Xid;
         XDefineCursor(Handle, Xid, Xid) -> i32;
         XFreeCursor(Handle, Xid) -> i32;
+        XChangeProperty(Handle, Xid, Xid, Xid, i32, i32, *const u8, i32) -> i32;
+        XSendEvent(Handle, Xid, i32, c_long, *mut XEvent) -> i32;
+        XUngrabPointer(Handle, c_ulong) -> i32;
+        XIconifyWindow(Handle, Xid, i32) -> i32;
     }
 
     struct Window {
@@ -524,6 +564,8 @@ mod x11 {
         depth: u32,
         protocols: Xid,
         delete: Xid,
+        screen: i32,
+        root: Xid,
     }
 
     impl Drop for Window {
@@ -559,10 +601,14 @@ mod x11 {
                     depth: (x.XDefaultDepth)(display, screen) as u32,
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
+                    screen,
+                    root: 0,
                     x,
                 };
                 let x = &window.x;
                 let root = (x.XRootWindow)(display, screen);
+                window.root = root;
+                let x = &window.x;
                 let id = (x.XCreateSimpleWindow)(
                     display,
                     root,
@@ -587,9 +633,104 @@ mod x11 {
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
                 }
-                (x.XMapWindow)(display, id);
+                window.decorate(config.chrome.is_custom());
+                (window.x.XMapWindow)(display, id);
                 Ok(window)
             }
+        }
+
+        fn atom(&self, name: &std::ffi::CStr) -> Xid {
+            unsafe { (self.x.XInternAtom)(self.display, name.as_ptr(), 0) }
+        }
+
+        /// Shows or removes the window manager's decorations through `_MOTIF_WM_HINTS`
+        /// (honoured by essentially every X11 window manager).
+        fn decorate(&self, custom: bool) {
+            // flags = MWM_HINTS_DECORATIONS, then functions, decorations, input mode, status.
+            let hints: [c_long; 5] = [2, 0, if custom { 0 } else { 1 }, 0, 0];
+            let property = self.atom(c"_MOTIF_WM_HINTS");
+            unsafe {
+                (self.x.XChangeProperty)(
+                    self.display,
+                    self.id,
+                    property,
+                    property,
+                    32,
+                    0, // PropModeReplace
+                    hints.as_ptr().cast(),
+                    5,
+                );
+            }
+        }
+
+        fn client_message(&self, target: Xid, kind: &std::ffi::CStr, data: [c_long; 5]) {
+            let mut event = XEvent {
+                client: Client {
+                    header: Header {
+                        kind: CLIENT_MESSAGE,
+                        serial: 0,
+                        sent: 1,
+                        display: self.display,
+                        window: self.id,
+                    },
+                    message_type: self.atom(kind),
+                    format: 32,
+                    data,
+                },
+            };
+            // SubstructureNotify | SubstructureRedirect so the window manager receives it.
+            const MASK: c_long = (1 << 19) | (1 << 20);
+            unsafe {
+                (self.x.XSendEvent)(self.display, target, 0, MASK, &mut event);
+                (self.x.XFlush)(self.display);
+            }
+        }
+
+        /// Starts a window-manager move that follows the pointer (`_NET_WM_MOVERESIZE`).
+        fn begin_move(&self, root_x: i32, root_y: i32) {
+            unsafe {
+                (self.x.XUngrabPointer)(self.display, 0);
+            }
+            // Direction 8 = move, button 1, source indication 1 = normal application.
+            self.client_message(
+                self.root,
+                c"_NET_WM_MOVERESIZE",
+                [root_x as c_long, root_y as c_long, 8, 1, 1],
+            );
+        }
+
+        /// Applies pending title, chrome and control requests. Returns `true` when the window
+        /// should close.
+        fn apply(&self, updates: crate::platform::WindowUpdates) -> bool {
+            if let Some(title) = updates.title {
+                if let Ok(title) = CString::new(title.replace('\0', "")) {
+                    unsafe { (self.x.XStoreName)(self.display, self.id, title.as_ptr()) };
+                }
+            }
+            if let Some(chrome) = updates.chrome {
+                self.decorate(chrome.is_custom());
+            }
+            let mut close = false;
+            for control in updates.controls {
+                match control {
+                    WindowControl::Close => close = true,
+                    WindowControl::Minimize => unsafe {
+                        (self.x.XIconifyWindow)(self.display, self.id, self.screen);
+                    },
+                    WindowControl::ToggleMaximize => {
+                        let vertical = self.atom(c"_NET_WM_STATE_MAXIMIZED_VERT");
+                        let horizontal = self.atom(c"_NET_WM_STATE_MAXIMIZED_HORZ");
+                        // _NET_WM_STATE_TOGGLE = 2.
+                        self.client_message(
+                            self.root,
+                            c"_NET_WM_STATE",
+                            [2, vertical as c_long, horizontal as c_long, 1, 0],
+                        );
+                    }
+                }
+            }
+            unsafe { (self.x.XFlush)(self.display) };
+            close
         }
 
         fn present(&self, host: &mut Host) -> Result<(), String> {
@@ -737,7 +878,9 @@ mod x11 {
                                 )));
                             }
                             BUTTON_PRESS | BUTTON_RELEASE => {
-                                button(&mut host, event.input, &mut last)
+                                if let Some((x, y)) = button(&mut host, event.input, &mut last) {
+                                    self.begin_move(x, y);
+                                }
                             }
                             KEY_PRESS | KEY_RELEASE => self.key(&mut host, event.input),
                             CLIENT_MESSAGE
@@ -756,6 +899,10 @@ mod x11 {
                     }
                 }
                 host.pump_wakes();
+                let updates = host.take_updates();
+                if !updates.is_empty() && self.apply(updates) {
+                    break 'running;
+                }
                 if host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
                     host.tick();
                 }
@@ -819,7 +966,13 @@ mod x11 {
 
     const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
 
-    fn button(host: &mut Host, input: Input, last: &mut Option<(u32, Point, MouseButton, u8)>) {
+    /// Dispatches a button event. Returns the root-window pointer position when an unhandled
+    /// left press landed in a custom title bar and the window should start moving.
+    fn button(
+        host: &mut Host,
+        input: Input,
+        last: &mut Option<(u32, Point, MouseButton, u8)>,
+    ) -> Option<(i32, i32)> {
         let pos = Point::new(input.x as f32, input.y as f32);
         let modifiers = translate_modifiers(input.state);
         host.set_pointer(server_ms(input.time), PointerKind::Mouse);
@@ -841,19 +994,19 @@ mod x11 {
                     delta_x,
                     delta_y,
                 });
-                return;
+                return None;
             }
-            _ => return,
+            _ => return None,
         };
         if pressed {
             let count = detect_multiclick(last, input.time as u32, pos, button);
-            host.dispatch(Event::PointerDown {
+            let mut handled = host.dispatch(Event::PointerDown {
                 pos,
                 button,
                 modifiers,
             });
             if count > 1 {
-                host.dispatch(Event::MultiClick {
+                handled |= host.dispatch(Event::MultiClick {
                     pos,
                     button,
                     modifiers,
@@ -863,6 +1016,9 @@ mod x11 {
             if button == MouseButton::Right {
                 host.dispatch(Event::ContextMenu { pos });
             }
+            if !handled && button == MouseButton::Left && count == 1 && host.is_title_bar(pos) {
+                return Some((input.root_x, input.root_y));
+            }
         } else {
             host.dispatch(Event::PointerUp {
                 pos,
@@ -870,6 +1026,7 @@ mod x11 {
                 modifiers,
             });
         }
+        None
     }
 
     /// Opens an X11 window, blocking until closed. Requires the X11 runtime and a display.

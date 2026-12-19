@@ -1,5 +1,6 @@
 //! Typed requests for the native window host.
 use super::WindowSettings;
+use crate::platform::WindowChrome;
 use crate::{Pixmap, Size, WindowError, WindowId};
 
 /// A window operation with an application-level completion message for opening.
@@ -36,6 +37,8 @@ pub enum WindowCommand<M> {
     RequestRedraw(WindowId),
     /// Enter or leave fullscreen.
     SetFullscreen(WindowId, bool),
+    /// Replace the title bar, window controls and title visibility.
+    SetChrome(WindowId, WindowChrome),
 }
 
 impl<M: 'static> WindowCommand<M> {
@@ -57,6 +60,7 @@ impl<M: 'static> WindowCommand<M> {
             Self::Focus(id) => WindowCommand::Focus(id),
             Self::RequestRedraw(id) => WindowCommand::RequestRedraw(id),
             Self::SetFullscreen(id, value) => WindowCommand::SetFullscreen(id, value),
+            Self::SetChrome(id, chrome) => WindowCommand::SetChrome(id, chrome),
         }
     }
 }
@@ -75,6 +79,8 @@ pub enum WindowAction {
     RequestRedraw,
     /// Change fullscreen state.
     SetFullscreen(bool),
+    /// Replace the window chrome.
+    SetChrome(WindowChrome),
     /// Minimize this window.
     Minimize,
     /// Zoom this window.
@@ -112,6 +118,7 @@ pub trait WindowCommandExecutor {
             C::Focus(id) => (id, A::Focus),
             C::RequestRedraw(id) => (id, A::RequestRedraw),
             C::SetFullscreen(id, value) => (id, A::SetFullscreen(value)),
+            C::SetChrome(id, chrome) => (id, A::SetChrome(chrome)),
             C::Minimize(id) => (id, A::Minimize),
             C::Maximize(id) => (id, A::Maximize),
         };
