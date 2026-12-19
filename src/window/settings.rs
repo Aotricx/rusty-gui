@@ -1,5 +1,45 @@
 //! Initial native window configuration.
-use crate::{Size, Theme, WindowConfig};
+use crate::{Point, Size, Theme, WindowConfig, WindowId};
+
+/// What kind of native window to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WindowKind {
+    /// An ordinary titled window that appears in the window list.
+    #[default]
+    Normal,
+    /// A borderless, transparent, always-on-top panel for desktop overlays such as the
+    /// desktop symbiote's shelf and the idle screen. It never shows chrome and stays out of
+    /// the window list.
+    Panel(PanelStyle),
+}
+
+/// How a [`WindowKind::Panel`] behaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelStyle {
+    /// Pointer events pass through the panel to the windows below (change at runtime with
+    /// [`WindowAction::SetClickThrough`](super::WindowAction::SetClickThrough)).
+    pub click_through: bool,
+    /// The panel can become the key window and take the keyboard. Non-focusable panels
+    /// never activate the application when clicked.
+    pub focusable: bool,
+    /// Show on every Space and over full-screen apps.
+    pub all_spaces: bool,
+    /// Draw the system window shadow around the opaque shape.
+    pub shadow: bool,
+}
+
+impl PanelStyle {
+    /// A passive overlay: click-through, never focused, on every Space, no shadow.
+    #[must_use]
+    pub const fn overlay() -> Self {
+        Self {
+            click_through: true,
+            focusable: false,
+            all_spaces: true,
+            shadow: false,
+        }
+    }
+}
 
 /// Requested content dimensions and appearance, in logical pixels.
 #[derive(Clone, Debug)]
@@ -22,6 +62,15 @@ pub struct WindowSettings {
     pub handle: Option<crate::platform::WindowHandle>,
     /// Title bar, window controls and title visibility.
     pub chrome: crate::platform::WindowChrome,
+    /// Normal window or overlay panel.
+    pub kind: WindowKind,
+    /// Screen position of the content's top-left corner in logical points, with the origin
+    /// at the top-left of the primary display. `None` centers the window.
+    pub position: Option<Point>,
+    /// Identity to use, reserved earlier with [`WindowId::next`] so an
+    /// [`ApplicationHost`](crate::ApplicationHost) can be built before its window opens.
+    /// `None` allocates one.
+    pub id: Option<WindowId>,
 }
 
 impl Default for WindowSettings {
@@ -42,6 +91,9 @@ impl From<WindowConfig> for WindowSettings {
             chrome: config.chrome,
             min_size: None,
             resizable: true,
+            kind: WindowKind::Normal,
+            position: None,
+            id: None,
         }
     }
 }

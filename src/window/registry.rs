@@ -42,6 +42,10 @@ pub struct WindowState {
     pub title: String,
     /// Current window chrome.
     pub chrome: crate::platform::WindowChrome,
+    /// Normal window or overlay panel.
+    pub kind: super::WindowKind,
+    /// Screen position of the content's top-left corner, when set.
+    pub position: Option<crate::Point>,
 }
 
 impl WindowState {
@@ -49,7 +53,7 @@ impl WindowState {
     pub fn new(settings: WindowSettings) -> Self {
         let min = settings.min_size.unwrap_or(Size::ZERO);
         Self {
-            id: WindowId::next(),
+            id: settings.id.unwrap_or_else(WindowId::next),
             theme: settings.theme,
             scale_factor: 1.,
             viewport: Rect::new(
@@ -71,6 +75,8 @@ impl WindowState {
             fullscreen: false,
             title: settings.title,
             chrome: settings.chrome,
+            kind: settings.kind,
+            position: settings.position,
         }
     }
 
@@ -219,6 +225,16 @@ impl WindowCommandExecutor for WindowRegistry {
             SetChrome(chrome) => {
                 state.chrome = chrome;
                 state.invalidate(Invalidation::ALL);
+            }
+            MoveTo(point) => state.position = Some(point),
+            SetClickThrough(value) => {
+                if let super::WindowKind::Panel(style) = &mut state.kind {
+                    style.click_through = value;
+                } else {
+                    return Err(WindowError::CreationFailed(
+                        "Only panel windows can be click-through".into(),
+                    ));
+                }
             }
             Maximize => {
                 state.minimized = false;

@@ -1,16 +1,19 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+pub mod capture;
 pub mod chrome;
 pub mod dbus;
 pub mod dialogs;
 pub mod events;
 pub mod headless;
 pub mod keystore;
+pub mod mic;
 pub mod notify;
 pub mod process;
 pub mod safe_open;
 pub mod single_instance;
+pub mod synth;
 pub mod tray;
 pub mod wake;
 #[cfg(windows)]
@@ -119,6 +122,8 @@ pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Resul
 
 #[cfg(target_os = "macos")]
 mod macos_metal;
+#[cfg(target_os = "macos")]
+mod macos_panel;
 
 use crate::{
     Event, EventResponse, UiContext, WidgetId,

@@ -6,7 +6,7 @@ pub mod settings;
 
 pub use command::WindowCommand;
 pub use registry::{WindowRegistry, WindowState};
-pub use settings::WindowSettings;
+pub use settings::{PanelStyle, WindowKind, WindowSettings};
 
 mod accessibility;
 pub use accessibility::{AccessibilityNode, AccessibilityTree, Role};

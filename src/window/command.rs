@@ -20,6 +20,10 @@ pub enum WindowCommand<M> {
     Minimize(WindowId),
     /// Zoom to the available display area.
     Maximize(WindowId),
+    /// Move the content's top-left corner to a screen point.
+    MoveTo(WindowId, crate::Point),
+    /// Let pointer events pass through a panel, or take them again.
+    SetClickThrough(WindowId, bool),
     /// Capture content pixels at backing scale and report success or failure once.
     Screenshot(
         WindowId,
@@ -54,6 +58,8 @@ impl<M: 'static> WindowCommand<M> {
             }
             Self::Minimize(id) => WindowCommand::Minimize(id),
             Self::Maximize(id) => WindowCommand::Maximize(id),
+            Self::MoveTo(id, point) => WindowCommand::MoveTo(id, point),
+            Self::SetClickThrough(id, value) => WindowCommand::SetClickThrough(id, value),
             Self::Close(id) => WindowCommand::Close(id),
             Self::Resize(id, size) => WindowCommand::Resize(id, size),
             Self::SetTitle(id, title) => WindowCommand::SetTitle(id, title),
@@ -85,6 +91,11 @@ pub enum WindowAction {
     Minimize,
     /// Zoom this window.
     Maximize,
+    /// Move the content's top-left corner to a screen point (origin at the primary
+    /// display's top-left).
+    MoveTo(crate::Point),
+    /// Let pointer events pass through a panel (or take them again). Fails on a normal window.
+    SetClickThrough(bool),
 }
 
 /// Synchronous host interface. Completion-bearing commands return their message even on failure.
@@ -121,6 +132,8 @@ pub trait WindowCommandExecutor {
             C::SetChrome(id, chrome) => (id, A::SetChrome(chrome)),
             C::Minimize(id) => (id, A::Minimize),
             C::Maximize(id) => (id, A::Maximize),
+            C::MoveTo(id, point) => (id, A::MoveTo(point)),
+            C::SetClickThrough(id, value) => (id, A::SetClickThrough(value)),
         };
         self.apply(id, action)?;
         Ok(None)

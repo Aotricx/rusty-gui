@@ -11,7 +11,7 @@ use crate::{
     WindowError, WindowId,
     renderer::CpuRenderer,
     scene::Scene,
-    window::{WindowAction, WindowCommandExecutor, WindowSettings, WindowState},
+    window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings, WindowState},
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -112,6 +112,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn CGImageRelease(image: *mut c_void);
     fn CGContextDrawImage(ctx: *mut c_void, rect: NSRect, image: *mut c_void);
+    fn CGContextClearRect(ctx: *mut c_void, rect: NSRect);
 }
 
 /// Native window contents. Recorded scenes bypass legacy CPU widget painting.
@@ -550,7 +551,11 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             focus_visible: input.focus_visible,
         };
         let mut canvas = pixmap.canvas();
-        canvas.clear(window.theme.palette.bg);
+        canvas.clear(if matches!(window.kind, WindowKind::Panel(_)) {
+            crate::Color::TRANSPARENT
+        } else {
+            window.theme.palette.bg
+        });
         widget.paint(&mut canvas, &ctx);
         drop(canvas);
         if let Some(handle) = handle {
@@ -559,6 +564,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
+    let panel = matches!(window.kind, WindowKind::Panel(_));
     if let Some(renderer) = metal {
         if renderer.present(window.scene.as_ref(), pixmap, bounds) {
             return;
@@ -607,6 +613,10 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             0,
         );
         if !image.is_null() {
+            if panel {
+                // Translucent panel pixels must replace, not accumulate over, the last frame.
+                CGContextClearRect(cg_ctx, bounds);
+            }
             CGContextDrawImage(cg_ctx, bounds, image);
             CGImageRelease(image);
         }
@@ -922,10 +932,15 @@ pub fn run_windows(
     if unsafe { pthread_main_np() } == 0 {
         return Err("AppKit requires the main thread".into());
     }
-    let mut windows = windows.into_iter().peekable();
-    if windows.peek().is_none() {
+    let windows: Vec<_> = windows.into_iter().collect();
+    if windows.is_empty() {
         return Ok(());
     }
+    // An app made only of passive panels never takes the focus from what the person is using.
+    let activates = windows.iter().any(|(settings, _)| match settings.kind {
+        WindowKind::Normal => true,
+        WindowKind::Panel(style) => style.focusable,
+    });
     register_objc_classes();
     unsafe {
         let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
@@ -937,10 +952,13 @@ pub fn run_windows(
         let _ = msg_bool_isize(app, sel("setActivationPolicy:"), 0);
         let delegate = msg_id(cls("RustyGuiAppDelegate"), sel("new"));
         msg_void_id(app, sel("setDelegate:"), delegate);
-        let result =
-            windows.try_for_each(|(config, content)| open_window(config, content).map(|_| ()));
+        let result = windows
+            .into_iter()
+            .try_for_each(|(config, content)| open_window(config, content).map(|_| ()));
         if result.is_ok() {
-            msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+            if activates {
+                msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+            }
             msg_void(app, sel("run"));
         }
         let views = HOST.with_borrow(|host| host.views.keys().copied().collect::<Vec<_>>());
@@ -1048,6 +1066,8 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
     let min = config.min_size;
     let resizable = config.resizable;
     let chrome = config.chrome;
+    let kind = config.kind;
+    let position = config.position;
     let mut state = WindowState::new(config);
     let id = state.id;
     let size = state.viewport.size();
@@ -1068,16 +1088,25 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         }
     };
     unsafe {
+        let origin = position.map_or(NSPoint { x: 120.0, y: 120.0 }, |at| {
+            super::macos_panel::cocoa_origin(at, f64::from(size.height))
+        });
         let rect = NSRect {
-            origin: NSPoint { x: 120.0, y: 120.0 },
+            origin,
             size: NSSize {
                 width: f64::from(size.width),
                 height: f64::from(size.height),
             },
         };
         // Titled (1) | Closable (2) | Miniaturizable (4) | Resizable (8) = 15
-        let style_mask: usize = 1 | 2 | 4 | if resizable { 8 } else { 0 };
-        let window_alloc = msg_id(cls("NSWindow"), sel("alloc"));
+        let (class, style_mask) = match kind {
+            WindowKind::Normal => (cls("NSWindow"), 1 | 2 | 4 | if resizable { 8 } else { 0 }),
+            WindowKind::Panel(style) => (
+                super::macos_panel::class(style.focusable),
+                super::macos_panel::style_mask(&style),
+            ),
+        };
+        let window_alloc = msg_id(class, sel("alloc"));
         let init_win: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, Bool) -> Id =
             std::mem::transmute(objc_msgSend as *const c_void);
         let window = init_win(
@@ -1135,10 +1164,16 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         if !ns_bg.is_null() {
             msg_void_id(window, sel("setBackgroundColor:"), ns_bg);
         }
-        msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
-        super::macos_chrome::apply(window, &chrome, bg_color);
-
-        msg_void(window, sel("center"));
+        match kind {
+            WindowKind::Normal => {
+                msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
+                super::macos_chrome::apply(window, &chrome, bg_color);
+            }
+            WindowKind::Panel(style) => super::macos_panel::configure(window, &style),
+        }
+        if position.is_none() {
+            msg_void(window, sel("center"));
+        }
         msg_void_bool(window, sel("setAcceptsMouseMovedEvents:"), YES);
 
         let view_alloc = msg_id(cls("RustyGuiView"), sel("alloc"));
@@ -1183,10 +1218,17 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
             std::mem::transmute(objc_msgSend as *const c_void);
         first(window, sel("makeFirstResponder:"), view);
         dispatch_live_event(view, &Event::Resize(size));
-        msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut());
+        match kind {
+            WindowKind::Panel(style) if !style.focusable => {
+                msg_void(window, sel("orderFrontRegardless"));
+            }
+            _ => msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut()),
+        }
         msg_void_bool(view, sel("setNeedsDisplay:"), YES);
         // AppKit lays the traffic lights out once the window is on screen; move them after.
-        super::macos_chrome::layout_controls(window, &chrome);
+        if kind == WindowKind::Normal {
+            super::macos_chrome::layout_controls(window, &chrome);
+        }
     }
     Ok(id)
 }
@@ -1307,6 +1349,19 @@ impl WindowCommandExecutor for MacWindowExecutor {
                     msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut())
                 }
                 WindowAction::SetChrome(chrome) => set_chrome(view, window, &state, chrome),
+                WindowAction::MoveTo(point) => super::macos_panel::move_to(window, point),
+                WindowAction::SetClickThrough(value) => {
+                    let mut s = state.try_borrow_mut().map_err(|_| {
+                        WindowError::CreationFailed("Window is dispatching an event".into())
+                    })?;
+                    let WindowKind::Panel(style) = &mut s.window.kind else {
+                        return Err(WindowError::CreationFailed(
+                            "Only panel windows can be click-through".into(),
+                        ));
+                    };
+                    style.click_through = value;
+                    super::macos_panel::set_click_through(window, value);
+                }
                 WindowAction::Minimize => msg_void_id(window, sel("miniaturize:"), ptr::null_mut()),
                 WindowAction::Maximize => {
                     if flag(window, sel("isZoomed")) == NO {
