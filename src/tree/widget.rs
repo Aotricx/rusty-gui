@@ -146,6 +146,17 @@ pub trait DeclarativeWidget<M> {
         validate_sibling_keys(self.children())
     }
 
+    /// Whether reconciliation may skip this node's whole subtree because its description is
+    /// known to be identical to the one the subtree was last reconciled against. Only
+    /// memoizing wrappers such as [`Lazy`](crate::widgets::Lazy) return `true`.
+    fn reuses_subtree(&self, _tree: &Tree) -> bool {
+        false
+    }
+
+    /// Called after this widget's description was mounted or reconciled into `tree`, so a
+    /// memoizing wrapper can record which description the subtree now reflects.
+    fn reconciled(&self, _tree: &mut Tree) {}
+
     /// Returns the intrinsic preferred size hint of this widget in logical pixels.
     fn size(&self) -> Size;
 

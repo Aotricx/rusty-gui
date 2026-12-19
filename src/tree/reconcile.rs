@@ -111,10 +111,15 @@ impl Tree {
             return Ok(report);
         }
 
+        if element.as_widget().reuses_subtree(self) {
+            crate::tree::reuse::count(|s| s.reconciles_skipped += 1);
+            return Ok(ReconcileReport::unchanged());
+        }
         let child_report = element.as_widget().diff_children(&mut self.children)?;
         if child_report.changed {
-            self.dirty = self.dirty.merge(STRUCTURAL_INVALIDATION);
+            self.mark_dirty(STRUCTURAL_INVALIDATION);
         }
+        element.as_widget().reconciled(self);
         Ok(child_report)
     }
 }

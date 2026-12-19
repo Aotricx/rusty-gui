@@ -12,7 +12,10 @@ use crate::{
     renderer::{CpuRenderer, CpuSurface, PhysicalSize, Renderer},
     scene::{Damage, Scene, SceneBuilder},
     theme::Theme,
-    tree::Tree,
+    tree::{
+        Tree,
+        reuse::{self, ModeGuard, ReuseMode, ReuseStats},
+    },
     widget::{UiContext, Widget, WidgetId},
 };
 use std::{cell::Cell, time::Duration};
@@ -33,6 +36,11 @@ pub struct ApplicationHost<A: Application> {
     compact: bool,
     paint_pending: Cell<bool>,
     theme_override: Option<Theme>,
+    reuse_enabled: bool,
+    bypass_reuse: Cell<bool>,
+    reuse_total: Cell<ReuseStats>,
+    reuse_frame_mark: Cell<ReuseStats>,
+    reuse_frame: Cell<ReuseStats>,
 }
 impl<A: Application> ApplicationHost<A> {
     /// Creates a window using the real-time executor and clock.
@@ -56,7 +64,52 @@ impl<A: Application> ApplicationHost<A> {
             compact: false,
             paint_pending: Cell::new(true),
             theme_override: None,
+            reuse_enabled: true,
+            bypass_reuse: Cell::new(false),
+            reuse_total: Cell::new(ReuseStats::default()),
+            reuse_frame_mark: Cell::new(ReuseStats::default()),
+            reuse_frame: Cell::new(ReuseStats::default()),
         }
+    }
+    /// Enables or disables reuse of unchanged [`Lazy`](crate::widgets::Lazy) subtrees
+    /// (enabled by default). Disabled hosts reconcile, lay out and paint everything every
+    /// frame; this is the reference behaviour the randomized differential tests compare to.
+    pub fn set_frame_reuse(&mut self, enabled: bool) {
+        self.reuse_enabled = enabled;
+    }
+    /// Whether unchanged subtrees are reused.
+    #[must_use]
+    pub fn frame_reuse(&self) -> bool {
+        self.reuse_enabled
+    }
+    /// Forces a full redraw: the next reconcile/layout/paint ignores every subtree cache
+    /// (and refreshes it). Use after external changes the framework cannot observe.
+    pub fn refresh(&mut self) {
+        self.bypass_reuse.set(true);
+        self.tree.mark_dirty(Invalidation::ALL);
+    }
+    /// Cumulative reuse counters of this window.
+    #[must_use]
+    pub fn reuse_stats(&self) -> ReuseStats {
+        self.reuse_total.get()
+    }
+    /// Reuse counters accumulated between the two most recent [`Self::scene`] calls
+    /// (reconcile and layout work done by events in between is included).
+    #[must_use]
+    pub fn last_frame_reuse_stats(&self) -> ReuseStats {
+        self.reuse_frame.get()
+    }
+    fn reuse_begin(&self) -> (ModeGuard, ReuseStats) {
+        let guard = ModeGuard::enter(ReuseMode {
+            enabled: self.reuse_enabled,
+            bypass: self.bypass_reuse.get(),
+        });
+        (guard, reuse::stats())
+    }
+    fn reuse_end(&self, (guard, before): (ModeGuard, ReuseStats)) {
+        drop(guard);
+        let delta = reuse::stats().since(before);
+        self.reuse_total.set(self.reuse_total.get().plus(delta));
     }
     /// Forces a theme for previews and snapshot comparisons.
     #[must_use]
@@ -82,6 +135,11 @@ impl<A: Application> ApplicationHost<A> {
     /// Reconciled interaction state.
     pub fn tree(&self) -> &Tree {
         &self.tree
+    }
+    /// Widget currently holding keyboard focus.
+    #[must_use]
+    pub fn focused(&self) -> Option<WidgetId> {
+        self.focus.focused()
     }
     /// Latest successful layout.
     pub fn layout_node(&self) -> Option<&LayoutNode> {
@@ -152,6 +210,12 @@ impl<A: Application> ApplicationHost<A> {
         }
     }
     fn prepare(&mut self, bounds: Rect, scale: f32, compact: bool) -> Result<(), Error> {
+        let scope = self.reuse_begin();
+        let result = self.prepare_pass(bounds, scale, compact);
+        self.reuse_end(scope);
+        result
+    }
+    fn prepare_pass(&mut self, bounds: Rect, scale: f32, compact: bool) -> Result<(), Error> {
         let dirty = self.tree.invalidation();
         if self.layout.is_some()
             && bounds == self.bounds
@@ -262,6 +326,11 @@ impl<A: Application> ApplicationHost<A> {
         }
     }
     fn draw(&self, canvas: &mut Canvas) {
+        let scope = self.reuse_begin();
+        self.draw_pass(canvas);
+        self.reuse_end(scope);
+    }
+    fn draw_pass(&self, canvas: &mut Canvas) {
         if let Some(layout) = &self.layout {
             let theme = self.theme();
             self.app()
@@ -296,6 +365,10 @@ impl<A: Application> ApplicationHost<A> {
             self.draw(&mut canvas);
         }
         self.paint_pending.set(false);
+        self.bypass_reuse.set(false);
+        let total = self.reuse_total.get();
+        self.reuse_frame
+            .set(total.since(self.reuse_frame_mark.replace(total)));
         Ok(scene.finish())
     }
     /// Builds and presents an offscreen CPU frame at the requested logical dimensions.
@@ -369,6 +442,7 @@ impl<A: Application> Widget for ApplicationHost<A> {
     fn paint(&self, c: &mut Canvas, _: &UiContext) {
         self.draw(c);
         self.paint_pending.set(false);
+        self.bypass_reuse.set(false);
     }
     fn handle_event(&mut self, e: &Event, _: &UiContext) -> EventResponse {
         self.dispatch(e)

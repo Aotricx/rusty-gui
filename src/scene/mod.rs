@@ -11,4 +11,4 @@ pub use primitive::{
     CirclePrim, ImageData, ImagePrim, LinePrim, MAX_IMAGE_BYTES, Primitive, Quad, Shadow, TextRun,
     TextureId,
 };
-pub use recorder::{Clip, DrawCommand, Scene, SceneBuilder, Transform};
+pub use recorder::{Clip, DrawCommand, GroupMark, Scene, SceneBuilder, SceneFragment, Transform};

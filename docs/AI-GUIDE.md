@@ -212,6 +212,32 @@ Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_
 
 ---
 
+### Recipe 5: Where state lives — `Component` vs app state vs `Lazy`
+
+| Need | Use | Why |
+| --- | --- | --- |
+| Data the rest of the app, other windows, tasks, persistence or tests care about | **App-level state** (`ReactiveApp` model, changed only in `update`) | Single source of truth; every change flows through a message. |
+| State owned by one piece of UI and invisible to the app: expanded/collapsed, draft text, selected tab, hover preview | **`Component<S>`** (`widgets::Component`) | The child emits *local* messages `L`; `Component::view(child, \|s, l\| ..)` applies them to `S` and returns `Some(parent_msg)` to notify the app or `None` to stay local. Local updates repaint the child and bump `component.revision()`. |
+| An expensive, *pure* subtree whose inputs are cheap to compare | **`Lazy<K, M>`** (`widgets::Lazy`) | Key hit ⇒ shared description **and** skipped reconcile, layout and paint (the recorded scene fragment is re-inserted). |
+
+Rules of thumb:
+
+- Start with app state. Reach for `Component` only when promoting the state to the model would add messages nobody else reads.
+- `Lazy` is an optimization, never a state container. The key must contain *everything the subtree reads* (model fields, `Component::revision()` of local state it displays, theme-independent data). Theme, scale, compact mode, constraints, focus and pending animation are tracked by the framework and need not be in the key.
+- Combine them as `component.view(lazy.view(key, build), update)`: a local update dirties the cached subtree so it repaints even though the key did not change. If the *description* shows component state, put `component.revision()` in the key instead.
+- Stateful widgets inside a `Lazy` must keep the existing declarative contract: report visual change with `tree.mark_dirty(..)` (or by returning `EventStatus::Captured`) and animation with `tree.request_tick(..)`. Anything that does not is considered clean and will be reused.
+- `ApplicationHost::refresh()` forces one frame that ignores all caches; `ApplicationHost::set_frame_reuse(false)` disables reuse; `reuse_stats()` / `last_frame_reuse_stats()` report reused vs recomputed subtrees (`tree::ReuseStats`).
+
+```rust
+let expanded = Component::new(false);          // lives beside the model
+// in Application::view:
+let body = self.lazy.view((self.doc_rev, expanded.revision()), || build_body());
+let body = expanded.view(body, |open, local| match local {
+    Local::Toggle => { *open = !*open; None }     // purely local
+    Local::Save(text) => Some(Msg::Save(text)),   // forwarded to the app
+});
+```
+
 ## 5. Golden Rules & Common AI Anti-Patterns
 
 | Do This | Never Do This |

@@ -214,6 +214,14 @@ where
         self.inner.validate_keys()
     }
 
+    fn reuses_subtree(&self, tree: &Tree) -> bool {
+        self.inner.reuses_subtree(tree)
+    }
+
+    fn reconciled(&self, tree: &mut Tree) {
+        self.inner.reconciled(tree);
+    }
+
     fn size(&self) -> Size {
         self.inner.size()
     }
