@@ -345,10 +345,10 @@ impl StatesSheet {
     fn indicators(_reduced: bool) -> Self {
         let mut s = Self::base(Sheet::Indicators);
         for (style, label) in [
-            (IndicatorStyle::Dots, "Dots"),
-            (IndicatorStyle::Bars, "Bars"),
-            (IndicatorStyle::Pulse, "Pulse"),
-            (IndicatorStyle::Ring, "Ring"),
+            (IndicatorStyle::Dots, "Thinking"),
+            (IndicatorStyle::Bars, "Indexing"),
+            (IndicatorStyle::Pulse, "Listening"),
+            (IndicatorStyle::Ring, "Building"),
         ] {
             s.indicators.push((
                 ActivityIndicator::new(style)
