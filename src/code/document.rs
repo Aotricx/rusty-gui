@@ -2,6 +2,11 @@
 
 use std::ops::Range;
 
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How an edit changed the line structure, for incremental caches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Edited {
@@ -43,7 +48,7 @@ impl Document {
         Self {
             text,
             starts,
-            revision: 0,
+            revision: next_revision(),
         }
     }
 
@@ -65,7 +70,7 @@ impl Document {
         self.text.is_empty()
     }
 
-    /// Increments on every change.
+    /// Changes on every edit and differs between documents.
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
@@ -146,7 +151,7 @@ impl Document {
             *s = (*s as isize + delta) as usize;
         }
         self.starts.splice(first + 1..=last, added);
-        self.revision += 1;
+        self.revision = next_revision();
         Edited {
             first_line: first,
             old_lines: last - first + 1,
