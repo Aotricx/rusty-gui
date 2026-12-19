@@ -43,7 +43,7 @@ fn up(pos: Point) -> Event {
     Event::PointerUp { pos, button: MouseButton::Left, modifiers: Modifiers::default() }
 }
 fn key(key: Key, m: Modifiers) -> Event {
-    Event::KeyDown { key, modifiers: m }
+    Event::KeyDown { key, modifiers: m, keypad: false }
 }
 fn primary() -> Modifiers {
     Modifiers { meta: true, ..Default::default() }

@@ -213,6 +213,30 @@ fn bezier_to(from: (f64, f64), c1: (f64, f64), c2: (f64, f64), to: (f64, f64), o
     }
 }
 
+/// A smooth stroke through `points`, drawn twice, the way Excalidraw draws rounded lines.
+pub fn curve_through(points: &[(f64, f64)], o: &Opts, rng: &mut Rng) -> Vec<Seg> {
+    let pass = |offset: f64, rng: &mut Rng| {
+        let mut ps = Vec::with_capacity(points.len() + 2);
+        let first = points[0];
+        ps.push((first.0 + offset_opt(offset, o, rng, 1.), first.1 + offset_opt(offset, o, rng, 1.)));
+        for (i, p) in points.iter().enumerate() {
+            ps.push((p.0 + offset_opt(offset, o, rng, 1.), p.1 + offset_opt(offset, o, rng, 1.)));
+            if i == points.len() - 1 {
+                ps.push((p.0 + offset_opt(offset, o, rng, 1.), p.1 + offset_opt(offset, o, rng, 1.)));
+            }
+        }
+        curve(&ps, o, rng)
+    };
+    if points.len() < 2 {
+        return Vec::new();
+    }
+    let mut out = pass(1. * (1. + o.roughness * 0.2), rng);
+    if !o.single {
+        out.extend(pass(1.5 * (1. + 0.22 * o.roughness), rng));
+    }
+    out
+}
+
 /// A closed polygon with its corners rounded by `radius` (clamped to half of each edge).
 pub fn rounded_polygon(points: &[(f64, f64)], radius: f64, o: &Opts, rng: &mut Rng) -> (Vec<Seg>, Vec<(f64, f64)>) {
     let n = points.len();

@@ -1,4 +1,5 @@
 //! Excalidraw-compatible diagrams: scene document, hand-drawn rendering, editor and export.
+pub mod geom;
 pub mod rough;
 pub mod scene;
 

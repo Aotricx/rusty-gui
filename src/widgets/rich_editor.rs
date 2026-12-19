@@ -1357,7 +1357,7 @@ impl Widget for RichTextEditor {
                     ..EventResponse::IGNORED
                 };
             }
-            Event::KeyDown { key, modifiers } if focused => {
+            Event::KeyDown { key, modifiers, .. } if focused => {
                 if !self.key(*key, *modifiers, ctx) {
                     return EventResponse::IGNORED;
                 }
