@@ -61,7 +61,8 @@ mod win32 {
     };
     use crate::platform::windows_accessibility as ax;
     use crate::{
-        DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, Widget, WindowConfig,
+        DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, TouchPhase, Widget,
+        WindowConfig,
         input::{CursorIcon, committed_text},
         renderer::{PixelRect, crop_rect},
     };
@@ -100,6 +101,29 @@ mod win32 {
         background: Handle,
         menu: *const u16,
         name: *const u16,
+    }
+
+    /// `POINTER_INFO` from `winuser.h` (the leading fields of every pointer record). Fields
+    /// the code does not read exist only to keep the C layout.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct PointerInfo {
+        kind: u32,
+        id: u32,
+        frame: u32,
+        flags: u32,
+        source: Handle,
+        target: Handle,
+        pixel: WinPoint,
+        himetric: WinPoint,
+        pixel_raw: WinPoint,
+        himetric_raw: WinPoint,
+        time: u32,
+        history: u32,
+        input_data: i32,
+        key_states: u32,
+        performance: u64,
+        button_change: u32,
     }
 
     #[repr(C)]
@@ -177,6 +201,7 @@ mod win32 {
         fn KillTimer(hwnd: Handle, id: usize) -> i32;
         fn ScreenToClient(hwnd: Handle, point: *mut WinPoint) -> i32;
         fn GetKeyState(key: i32) -> i16;
+        fn GetPointerInfo(id: u32, info: *mut PointerInfo) -> i32;
         fn GetCapture() -> Handle;
         fn SetCapture(hwnd: Handle) -> Handle;
         fn ReleaseCapture() -> i32;
@@ -237,6 +262,12 @@ mod win32 {
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
     const WM_DROPFILES: u32 = 0x233;
+    const WM_POINTERUPDATE: u32 = 0x245;
+    const WM_POINTERDOWN: u32 = 0x246;
+    const WM_POINTERUP: u32 = 0x247;
+    const WM_POINTERCAPTURECHANGED: u32 = 0x24c;
+    /// `POINTER_INPUT_TYPE` value of a finger contact.
+    const PT_TOUCH: u32 = 2;
     const TIMER: usize = 1;
 
     fn modifiers() -> Modifiers {
@@ -464,6 +495,45 @@ mod win32 {
             }
         }
 
+        /// Translates a `WM_POINTER*` message into a touch event. Only finger contacts are
+        /// handled: mouse and pen pointers return `None`, so `DefWindowProc` keeps promoting
+        /// them to the legacy `WM_MOUSE*` messages handled elsewhere. (`EnableMouseInPointer`
+        /// is deliberately not called: it would route the mouse through this path too and
+        /// change established mouse behavior.)
+        fn touch(&self, id: u32, w: usize) -> Option<Event> {
+            let pointer = u64::from((w & 0xffff) as u16);
+            if id == WM_POINTERCAPTURECHANGED {
+                // The pointer is already gone, so there is no position to query. Unknown
+                // identifiers (mouse, pen) are ignored by the gesture recognizer.
+                return Some(Event::Touch {
+                    id: pointer,
+                    phase: TouchPhase::Cancelled,
+                    pos: Point::new(0., 0.),
+                });
+            }
+            let mut info: PointerInfo = unsafe { std::mem::zeroed() };
+            if unsafe { GetPointerInfo(pointer as u32, &mut info) } == 0 || info.kind != PT_TOUCH {
+                return None;
+            }
+            let mut p = WinPoint {
+                x: info.pixel.x,
+                y: info.pixel.y,
+            };
+            unsafe {
+                ScreenToClient(self.hwnd, &mut p);
+            }
+            let phase = match id {
+                WM_POINTERDOWN => TouchPhase::Started,
+                WM_POINTERUP => TouchPhase::Ended,
+                _ => TouchPhase::Moved,
+            };
+            Some(Event::Touch {
+                id: pointer,
+                phase,
+                pos: Point::new(p.x as f32, p.y as f32),
+            })
+        }
+
         fn message(&mut self, id: u32, w: usize, l: isize) -> Option<isize> {
             let prev = self.host.input.cursor;
             let mut result = Some(0);
@@ -563,6 +633,14 @@ mod win32 {
                         if let Some(text) = committed_text(mods, c.encode_utf8(&mut [0; 4])) {
                             self.host.dispatch(Event::TextInput(text));
                         }
+                    }
+                }
+                WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                    match self.touch(id, w) {
+                        Some(event) => {
+                            self.host.dispatch(event);
+                        }
+                        None => return None,
                     }
                 }
                 WM_DROPFILES => {

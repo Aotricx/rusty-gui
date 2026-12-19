@@ -1,14 +1,14 @@
 //! Window-local application bridge. Only persistent state and owned geometry
 //! cross a pass boundary, never references into the application model.
-use super::{Application, MailboxSender, RuntimeDriver, Task};
+use super::{Application, KeyHandling, MailboxSender, RuntimeDriver, Task};
 use crate::{
     core::{Invalidation, RedrawRequest, WindowId},
     error::{Error, RenderError},
     event::{Event, EventResponse, Key},
     geometry::{Constraints, Point, Rect, Size},
     input::{
-        ActionId, DispatchOutcome, FocusManager, FocusNode, FocusPath, FocusableEntry, KeyBindings,
-        KeyContext, KeyDispatcher, Keystroke,
+        ActionId, DispatchOutcome, FocusManager, FocusNode, FocusPath, FocusableEntry,
+        GestureConfig, GestureRecognizer, KeyBindings, KeyContext, KeyDispatcher, Keystroke,
     },
     layout::{LayoutNode, WidgetRole},
     paint::{Canvas, Pixmap},
@@ -40,6 +40,9 @@ pub struct ApplicationHost<A: Application> {
     paint_pending: Cell<bool>,
     theme_override: Option<Theme>,
     keys: Option<KeyDispatcher>,
+    swallow_text: Option<char>,
+    gestures: GestureRecognizer,
+    trap_return: Option<WidgetId>,
     reuse_enabled: bool,
     bypass_reuse: Cell<bool>,
     reuse_total: Cell<ReuseStats>,
@@ -69,6 +72,9 @@ impl<A: Application> ApplicationHost<A> {
             paint_pending: Cell::new(true),
             theme_override: None,
             keys: None,
+            swallow_text: None,
+            gestures: GestureRecognizer::default(),
+            trap_return: None,
             reuse_enabled: true,
             bypass_reuse: Cell::new(false),
             reuse_total: Cell::new(ReuseStats::default()),
@@ -168,6 +174,7 @@ impl<A: Application> ApplicationHost<A> {
             || self.paint_pending.get()
             || self.tree.invalidation().any()
             || self.tree.needs_tick()
+            || self.gestures.needs_tick()
         {
             RedrawRequest::NextFrame
         } else {
@@ -203,6 +210,7 @@ impl<A: Application> ApplicationHost<A> {
         let n = self.driver.advance_time(delta);
         self.updated(n);
         self.flush_expired_keys();
+        self.gesture_tick();
         let elapsed = self.driver.now().saturating_duration_since(before);
         if self.tree.needs_tick() && !elapsed.is_zero() {
             self.dispatch(&Event::Tick {
@@ -251,9 +259,34 @@ impl<A: Application> ApplicationHost<A> {
         self.tree.reconcile(&view)?;
         let mut layout = view.layout(&mut self.tree, Constraints::tight(bounds.size()), &ctx)?;
         let mut focus = FocusManager::new();
-        register(&mut layout, bounds.x, bounds.y, &mut focus);
+        let mut traps = Vec::new();
+        register(
+            &mut layout,
+            bounds.x,
+            bounds.y,
+            &mut focus,
+            RegisterScope::default(),
+            &mut traps,
+        );
+        for trap in &traps {
+            focus.enter_scope_quiet(*trap);
+        }
         if let Some(id) = ctx.focused {
             focus.focus(id);
+        }
+        if traps.is_empty() {
+            // A closed trap returns focus to the control that was focused before it opened.
+            if let Some(id) = self.trap_return.take() {
+                if focus.focused().is_none() {
+                    focus.focus(id);
+                }
+            }
+        } else if focus.focused().is_none() {
+            // A newly opened trap takes focus.
+            if let Some(previous) = ctx.focused {
+                self.trap_return.get_or_insert(previous);
+            }
+            focus.tab_next();
         }
         self.focus = focus;
         self.bounds = bounds;
@@ -341,10 +374,14 @@ impl<A: Application> ApplicationHost<A> {
             return;
         };
         for k in keys.poll() {
-            self.dispatch_inner(&Event::KeyDown {
-                key: k.key,
-                modifiers: k.modifiers,
-            });
+            // Subscriptions already saw this press when it was first consumed as pending.
+            self.dispatch_inner(
+                &Event::KeyDown {
+                    key: k.key,
+                    modifiers: k.modifiers,
+                },
+                false,
+            );
         }
     }
     /// Resolves a key press through the keymap. `None` means keys are not installed or the
@@ -364,20 +401,29 @@ impl<A: Application> ApplicationHost<A> {
         let stack = path.contexts();
         let result = self.keys.as_mut()?.dispatch(keystroke, &stack);
         let mut response = EventResponse::IGNORED;
-        for k in &result.replay {
-            // The current key of an unhandled result is the final replay entry.
+        let unhandled = result.outcome == DispatchOutcome::Unhandled;
+        for (i, k) in result.replay.iter().enumerate() {
+            // The current key of an unhandled result is the final replay entry; earlier
+            // entries were already shown to subscriptions as consumed pending keys.
             let replayed = Event::KeyDown {
                 key: k.key,
                 modifiers: k.modifiers,
             };
-            response = response.merge(self.dispatch_inner(&replayed));
+            let current = unhandled && i + 1 == result.replay.len();
+            response = response.merge(self.dispatch_inner(&replayed, current));
         }
         match result.outcome {
             DispatchOutcome::Unhandled => Some(response),
-            DispatchOutcome::Pending => Some(EventResponse {
-                handled: true,
-                ..response
-            }),
+            DispatchOutcome::Pending => {
+                self.driver
+                    .dispatch_event_with(event, KeyHandling::ConsumedByBinding);
+                self.step();
+                self.suppress_text(*key);
+                Some(EventResponse {
+                    handled: true,
+                    ..response
+                })
+            }
             DispatchOutcome::Matched(action) => {
                 let mut messages = Vec::new();
                 let delivered = {
@@ -387,8 +433,11 @@ impl<A: Application> ApplicationHost<A> {
                     })
                 };
                 if !delivered {
-                    return Some(response.merge(self.dispatch_inner(event)));
+                    return Some(response.merge(self.dispatch_inner(event, true)));
                 }
+                self.driver
+                    .dispatch_event_with(event, KeyHandling::ConsumedByBinding);
+                self.suppress_text(*key);
                 for msg in messages {
                     self.driver.send(msg);
                 }
@@ -404,16 +453,145 @@ impl<A: Application> ApplicationHost<A> {
             }
         }
     }
+    /// After a binding consumed `key`, drops the `TextInput` the platform delivers for the
+    /// same physical press, so a bound printable key never also types its character.
+    fn suppress_text(&mut self, key: Key) {
+        self.swallow_text = printable(key);
+    }
     /// Routes input through key bindings (when installed), subscriptions and the reconciled
     /// root, then processes one turn.
     pub fn dispatch(&mut self, event: &Event) -> EventResponse {
+        match event {
+            Event::Touch { id, phase, pos } => return self.touch(*id, *phase, *pos),
+            Event::Tick { .. } => {
+                let gestures = self.gesture_tick();
+                let mut response = self.dispatch_inner(event, true).merge(gestures);
+                response.request_tick |= self.gestures.needs_tick();
+                return response;
+            }
+            Event::FocusLost => self.gestures.cancel(),
+            _ => {}
+        }
+        match event {
+            Event::TextInput(text) => {
+                if let Some(c) = self.swallow_text.take() {
+                    let mut chars = text.chars();
+                    let same = matches!((chars.next(), chars.next()),
+                        (Some(t), None) if t.to_lowercase().eq(c.to_lowercase()));
+                    if same {
+                        return EventResponse {
+                            handled: true,
+                            ..EventResponse::IGNORED
+                        };
+                    }
+                }
+            }
+            Event::KeyDown { .. }
+            | Event::KeyUp { .. }
+            | Event::PointerDown { .. }
+            | Event::FocusLost => self.swallow_text = None,
+            _ => {}
+        }
         match self.dispatch_key(event) {
             Some(response) => response,
-            None => self.dispatch_inner(event),
+            None => self.dispatch_inner(event, true),
         }
     }
-    fn dispatch_inner(&mut self, event: &Event) -> EventResponse {
-        self.driver.dispatch_event(event);
+    /// Feeds one raw touch contact through the gesture recognizer and dispatches whatever it
+    /// recognizes (clicks, multi-clicks, scrolls, long presses, magnify, rotate).
+    fn touch(&mut self, id: u64, phase: crate::event::TouchPhase, pos: Point) -> EventResponse {
+        self.gestures.set_config(GestureConfig::new(self.compact));
+        self.gestures
+            .set_reduced_motion(self.theme().motion.reduced);
+        let events = self.gestures.touch(id, phase, pos, self.driver.now());
+        let mut response = self.dispatch_gestures(events);
+        response.request_tick |= self.gestures.needs_tick();
+        response
+    }
+    /// Advances long-press and inertia timers. Reports `handled` when events were produced.
+    fn gesture_tick(&mut self) -> EventResponse {
+        if !self.gestures.needs_tick() {
+            return EventResponse::IGNORED;
+        }
+        let events = self.gestures.tick(self.driver.now());
+        let mut response = self.dispatch_gestures(events);
+        response.request_tick |= self.gestures.needs_tick();
+        response
+    }
+    fn dispatch_gestures(&mut self, events: Vec<Event>) -> EventResponse {
+        let mut response = EventResponse::IGNORED;
+        for event in events {
+            let event = self.snap_to_touch_target(event);
+            let result = self.dispatch(&event);
+            let claimed = result.handled;
+            response = response.merge(result);
+            // An unclaimed long press is the touch spelling of a secondary click.
+            if let (Event::LongPress { pos }, false) = (&event, claimed) {
+                response = response.merge(self.dispatch(&Event::ContextMenu { pos: *pos }));
+            }
+        }
+        response
+    }
+    /// In compact (touch-first) layouts a press that misses every control but lands inside the
+    /// 44px touch zone around one is aimed at that control's center.
+    fn snap_to_touch_target(&mut self, event: Event) -> Event {
+        let pos = match &event {
+            Event::PointerDown { pos, .. }
+            | Event::PointerUp { pos, .. }
+            | Event::MultiClick { pos, .. }
+            | Event::LongPress { pos } => *pos,
+            _ => return event,
+        };
+        let snapped = self.touch_target_center(pos);
+        match event {
+            Event::PointerDown {
+                button, modifiers, ..
+            } => Event::PointerDown {
+                pos: snapped,
+                button,
+                modifiers,
+            },
+            Event::PointerUp {
+                button, modifiers, ..
+            } => Event::PointerUp {
+                pos: snapped,
+                button,
+                modifiers,
+            },
+            Event::MultiClick {
+                button,
+                count,
+                modifiers,
+                ..
+            } => Event::MultiClick {
+                pos: snapped,
+                button,
+                count,
+                modifiers,
+            },
+            _ => Event::LongPress { pos: snapped },
+        }
+    }
+    fn touch_target_center(&mut self, pos: Point) -> Point {
+        if !self.compact {
+            return pos;
+        }
+        self.refresh_layout();
+        let Some(layout) = self.layout.as_ref() else {
+            return pos;
+        };
+        if hit(layout, pos).is_some() {
+            return pos;
+        }
+        let min = self.theme().control_heights.touch;
+        let mut best: Option<(f32, Point)> = None;
+        nearest_target(layout, pos, min, &mut best);
+        best.map_or(pos, |(_, center)| center)
+    }
+    fn dispatch_inner(&mut self, event: &Event, notify: bool) -> EventResponse {
+        if notify {
+            self.driver.dispatch_event(event);
+        }
         self.refresh_layout();
         let before = self.focus.focused();
         let mut tab = false;
@@ -453,6 +631,19 @@ impl<A: Application> ApplicationHost<A> {
                     .view(self.window)
                     .event(&mut self.tree, layout, event, &ctx, &mut messages)
                     .is_captured();
+            }
+            // Roving focus: arrows / Home / End the focused widget left alone move within its group.
+            if !captured {
+                if let Event::KeyDown { key, modifiers } = event {
+                    if !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.meta
+                        && self.focus.group_key(*key).is_some()
+                    {
+                        self.focus_visible = true;
+                        captured = true;
+                    }
+                }
             }
         }
         for msg in messages {
@@ -598,6 +789,13 @@ impl<A: Application> ApplicationHost<A> {
         Ok(target.pixmap)
     }
 }
+/// The character a key press would type, if any.
+fn printable(key: Key) -> Option<char> {
+    match key {
+        Key::Character(c) => Some(c),
+        _ => None,
+    }
+}
 fn surface(bounds: Rect, scale: f32) -> Result<CpuSurface, RenderError> {
     let size = PhysicalSize::new(
         (bounds.width * scale).round() as u32,
@@ -605,22 +803,54 @@ fn surface(bounds: Rect, scale: f32) -> Result<CpuSurface, RenderError> {
     );
     CpuSurface::from_physical(size, scale)
 }
-fn register(node: &mut LayoutNode, x: f32, y: f32, focus: &mut FocusManager) {
+/// Traversal context inherited while registering focusable controls.
+#[derive(Clone, Copy, Default)]
+struct RegisterScope {
+    trap: Option<WidgetId>,
+    group: Option<(WidgetId, i32)>,
+}
+fn register(
+    node: &mut LayoutNode,
+    x: f32,
+    y: f32,
+    focus: &mut FocusManager,
+    inherited: RegisterScope,
+    traps: &mut Vec<WidgetId>,
+) {
     node.bounds.x += x;
     node.bounds.y += y;
     if let Some(content) = &mut node.content_bounds {
         content.x += x;
         content.y += y;
     }
+    let mut scope = inherited;
+    if node.focus.trap {
+        scope.trap = Some(node.id);
+        traps.push(node.id);
+    }
+    if let Some(orientation) = node.focus.group {
+        focus.define_group(node.id, orientation);
+        scope.group = Some((node.id, node.focus.tab_index));
+    }
     if node.interactive {
         focus.register(FocusableEntry {
             id: node.id,
             enabled: true,
-            scope: None,
+            scope: scope.trap,
         });
+        let tab = match (node.focus.tab_index, scope.group) {
+            (0, Some((_, inherited))) => inherited,
+            (own, _) => own,
+        };
+        if tab != 0 {
+            focus.set_tab_index(node.id, tab);
+        }
+        if let Some((group, _)) = scope.group {
+            focus.add_to_group(node.id, group);
+        }
     }
     for child in &mut node.children {
-        register(child, x, y, focus);
+        register(child, x, y, focus, scope, traps);
     }
 }
 /// Collects layout ids from the root down to `target`; false (and unchanged) when absent.
@@ -646,6 +876,26 @@ impl WidgetOperation for ScopeCollector {
     }
     fn is_read_only(&self) -> bool {
         true
+    }
+}
+/// Finds the interactive node whose bounds, grown to at least `min`×`min` around their
+/// center, contain `pos`, preferring the closest center.
+fn nearest_target(node: &LayoutNode, pos: Point, min: f32, best: &mut Option<(f32, Point)>) {
+    if node.interactive {
+        let center = node.bounds.center();
+        let (half_w, half_h) = (
+            node.bounds.width.max(min) / 2.,
+            node.bounds.height.max(min) / 2.,
+        );
+        if (pos.x - center.x).abs() < half_w && (pos.y - center.y).abs() < half_h {
+            let d = (pos.x - center.x).hypot(pos.y - center.y);
+            if best.is_none_or(|(b, _)| d < b) {
+                *best = Some((d, center));
+            }
+        }
+    }
+    for child in &node.children {
+        nearest_target(child, pos, min, best);
     }
 }
 fn hit(node: &LayoutNode, pos: Point) -> Option<WidgetId> {

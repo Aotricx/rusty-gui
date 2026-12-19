@@ -6,8 +6,9 @@
 //! keystroke, the scopes that are ancestors of the focused widget form the context stack, and
 //! the matched action is delivered to the deepest scope that declared a handler for it.
 //!
-//! Container widgets between scopes must forward `DeclarativeWidget::operate` to their
-//! children for the scopes below them to be discovered.
+//! Containers between scopes need no special support: the default
+//! `DeclarativeWidget::operate` traverses `children()`, so scopes below custom containers are
+//! discovered. Widgets that override `operate` must visit their children themselves.
 
 use crate::{
     error::LayoutError,

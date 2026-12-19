@@ -12,7 +12,7 @@ use crate::runtime::clock::{Clock, FakeClock, SystemClock};
 use crate::runtime::deterministic::TestScheduler;
 use crate::runtime::executor::Executor;
 use crate::runtime::mailbox::{MailboxSender, RuntimeEvent, RuntimeMailbox};
-use crate::runtime::subscription::{ReconcileReport, SubscriptionManager};
+use crate::runtime::subscription::{KeyHandling, ReconcileReport, SubscriptionManager};
 use crate::runtime::task::{Scheduler, Task};
 use crate::runtime::timer::{TimerBackend, TimerQueue, TimerThread};
 use crate::runtime::worker::BlockingPool;
@@ -262,6 +262,11 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     /// Returns the number of messages emitted.
     pub fn dispatch_event(&mut self, event: &Event) -> usize {
         self.subscriptions.dispatch_event(event)
+    }
+
+    /// Like [`Self::dispatch_event`], reporting whether a key binding consumed the event.
+    pub fn dispatch_event_with(&mut self, event: &Event, handling: KeyHandling) -> usize {
+        self.subscriptions.dispatch_event_with(event, handling)
     }
 
     /// Enqueues [`RuntimeEvent::ExitRequested`] into the mailbox.

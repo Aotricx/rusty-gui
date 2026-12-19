@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{
-    ActionId, ContextPredicate, KeyContext, Keystroke, Os, format_keystrokes, parse_keystrokes,
+    ActionId, ContextPredicate, KeyContext, Keystroke, Os, format_keystrokes, parse_keystrokes_for,
 };
 use crate::WidgetId;
 use crate::error::KeyBindingError;
@@ -111,7 +111,7 @@ impl KeyBindings {
         target: BindingTarget,
         context: Option<&str>,
     ) -> Result<&mut Self, KeyBindingError> {
-        let keystrokes = parse_keystrokes(keys)?;
+        let keystrokes = parse_keystrokes_for(keys, self.os)?;
         let predicate = context.map(ContextPredicate::parse).transpose()?;
         self.bindings.push(KeyBinding {
             keystrokes,

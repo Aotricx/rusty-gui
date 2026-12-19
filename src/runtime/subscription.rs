@@ -273,7 +273,23 @@ impl<M: Send + 'static> SubscriptionSender<M> {
     }
 }
 
-type EventFilter<M> = Box<dyn Fn(&Event) -> Option<M> + Send + Sync>;
+/// How the window's key bindings treated a key event delivered to subscriptions.
+///
+/// Subscriptions are raw event taps: they see every key press, including presses that an
+/// installed key binding consumed (a matched action or a pending multi-key sequence). Use
+/// [`Subscription::keyboard_with_handling`] to learn which, and skip presses the bindings
+/// already acted on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyHandling {
+    /// No binding consumed the event (also used for every non-key event).
+    #[default]
+    Unhandled,
+    /// A key binding matched the press or is waiting for the rest of its sequence, so the
+    /// focused widget does not receive it.
+    ConsumedByBinding,
+}
+
+type EventFilter<M> = Box<dyn Fn(&Event, KeyHandling) -> Option<M> + Send + Sync>;
 type WorkerFactory<M> =
     Box<dyn FnOnce(SubscriptionSender<M>, Cancellation) -> BoxFuture<()> + Send>;
 
@@ -425,7 +441,7 @@ impl<M: Send + 'static> Subscription<M> {
             recipes: vec![Recipe::Events {
                 id,
                 config_fingerprint,
-                filter: Box::new(filter),
+                filter: Box::new(move |event, _| filter(event)),
             }],
         }
     }
@@ -441,9 +457,31 @@ impl<M: Send + 'static> Subscription<M> {
             recipes: vec![Recipe::Events {
                 id,
                 config_fingerprint,
-                filter: Box::new(move |event| match event {
+                filter: Box::new(move |event, _| match event {
                     Event::KeyDown { .. } | Event::KeyUp { .. } | Event::TextInput(_) => {
                         filter(event)
+                    }
+                    _ => None,
+                }),
+            }],
+        }
+    }
+
+    /// Like [`Self::keyboard`], additionally telling the filter whether a key binding consumed
+    /// the press ([`KeyHandling::ConsumedByBinding`]).
+    #[must_use]
+    pub fn keyboard_with_handling(
+        id: SubscriptionId,
+        filter: impl Fn(&Event, KeyHandling) -> Option<M> + Send + Sync + 'static,
+    ) -> Self {
+        let config_fingerprint = fingerprint_of(KIND_KEYBOARD, &1u64);
+        Self {
+            recipes: vec![Recipe::Events {
+                id,
+                config_fingerprint,
+                filter: Box::new(move |event, handling| match event {
+                    Event::KeyDown { .. } | Event::KeyUp { .. } | Event::TextInput(_) => {
+                        filter(event, handling)
                     }
                     _ => None,
                 }),
@@ -462,7 +500,7 @@ impl<M: Send + 'static> Subscription<M> {
             recipes: vec![Recipe::Events {
                 id,
                 config_fingerprint,
-                filter: Box::new(move |event| match event {
+                filter: Box::new(move |event, _| match event {
                     Event::PointerMove(_) | Event::PointerDown { .. } | Event::PointerUp { .. } => {
                         filter(event)
                     }
@@ -480,7 +518,7 @@ impl<M: Send + 'static> Subscription<M> {
             recipes: vec![Recipe::Events {
                 id,
                 config_fingerprint,
-                filter: Box::new(move |event| match event {
+                filter: Box::new(move |event, _| match event {
                     Event::Tick { dt_ms } => Some(emit(*dt_ms)),
                     _ => None,
                 }),
@@ -560,7 +598,7 @@ impl<M: Send + 'static> Subscription<M> {
                     } => Recipe::Events {
                         id,
                         config_fingerprint,
-                        filter: Box::new(move |event| filter(event).map(|m| mapper(m))),
+                        filter: Box::new(move |event, h| filter(event, h).map(|m| mapper(m))),
                     },
                     Recipe::Worker {
                         id,
@@ -807,6 +845,11 @@ impl<M: Send + 'static> SubscriptionManager<M> {
     ///
     /// Returns the number of messages emitted.
     pub fn dispatch_event(&self, event: &Event) -> usize {
+        self.dispatch_event_with(event, KeyHandling::Unhandled)
+    }
+
+    /// Like [`Self::dispatch_event`], reporting how key bindings treated `event`.
+    pub fn dispatch_event_with(&self, event: &Event, handling: KeyHandling) -> usize {
         let mut emitted = 0usize;
         for id in &self.order {
             if let Some(entry) = self.active.get(id) {
@@ -814,7 +857,7 @@ impl<M: Send + 'static> SubscriptionManager<M> {
                     continue;
                 }
                 if let Some(filter) = &entry.event_filter {
-                    if let Some(msg) = filter(event) {
+                    if let Some(msg) = filter(event, handling) {
                         self.mailbox.send(msg);
                         emitted += 1;
                     }

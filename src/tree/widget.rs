@@ -199,12 +199,25 @@ pub trait DeclarativeWidget<M> {
     fn draw(&self, tree: &Tree, layout: &LayoutNode, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>);
 
     /// Applies an imperative [`WidgetOperation`] to this widget and its children.
-    fn operate(
-        &self,
-        _tree: &mut Tree,
-        _layout: &LayoutNode,
-        _operation: &mut dyn WidgetOperation,
-    ) {
+    ///
+    /// The default traverses [`Self::children`], pairing each child with its persistent
+    /// [`Tree`] and with the layout node carrying the same [`WidgetId`] (searched among the
+    /// descendants of `layout`; the parent's layout is used when a child produced no node of
+    /// its own). Custom containers therefore stay discoverable by operations such as
+    /// [`KeyScope`](crate::widgets::KeyScope) discovery without forwarding anything. Widgets
+    /// that override this must visit their children themselves, exactly once.
+    fn operate(&self, tree: &mut Tree, layout: &LayoutNode, operation: &mut dyn WidgetOperation) {
+        let children = self.children();
+        if children.is_empty() {
+            return;
+        }
+        let id = tree.id();
+        operation.traverse_container(id, layout.bounds, |op| {
+            for (child, subtree) in children.iter().zip(tree.children_mut()) {
+                let node = find_layout(layout, subtree.id()).unwrap_or(layout);
+                child.operate(subtree, node, op);
+            }
+        });
     }
 
     /// Runs the handler `target` declared for `action`, emitting its messages.
@@ -224,4 +237,11 @@ pub trait DeclarativeWidget<M> {
             .zip(tree.children_mut())
             .any(|(child, t)| child.invoke_action(t, target, action, messages))
     }
+}
+
+/// Finds the layout node with `id` strictly below `node`.
+fn find_layout(node: &LayoutNode, id: WidgetId) -> Option<&LayoutNode> {
+    node.children
+        .iter()
+        .find_map(|c| (c.id == id).then_some(c).or_else(|| find_layout(c, id)))
 }

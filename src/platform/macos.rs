@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::sync::Once;
 use std::time::Instant;
 
-use crate::event::{Event, Key, Modifiers, MouseButton};
+use crate::event::{Event, Key, Modifiers, MouseButton, ScrollPhase};
 use crate::geometry::{Insets, Point, Size};
 use crate::paint::Pixmap;
 use crate::platform::WindowConfig;
@@ -715,18 +715,91 @@ fn scroll_event(pos: Point, dx: f64, dy: f64, modifiers: Modifiers) -> Event {
     }
 }
 
+/// Maps an `NSEvent` scroll phase (`phase`, `momentumPhase`) to the edge event to send
+/// `(before, after)` the matching [`Event::Scroll`] deltas.
+fn scroll_phase_edges(phase: usize, momentum: usize) -> (Option<ScrollPhase>, Option<ScrollPhase>) {
+    // NSEventPhaseBegan = 1, Changed = 4, Ended = 8, Cancelled = 16, MayBegin = 32.
+    const BEGAN: usize = 1;
+    const ENDED: usize = 8;
+    const CANCELLED: usize = 16;
+    if momentum & BEGAN != 0 {
+        (Some(ScrollPhase::MomentumBegan), None)
+    } else if momentum & (ENDED | CANCELLED) != 0 {
+        (None, Some(ScrollPhase::MomentumEnded))
+    } else if phase & BEGAN != 0 {
+        (Some(ScrollPhase::Began), None)
+    } else if phase & ENDED != 0 {
+        (None, Some(ScrollPhase::Ended))
+    } else if phase & CANCELLED != 0 {
+        (None, Some(ScrollPhase::Cancelled))
+    } else {
+        (None, None)
+    }
+}
+
 extern "C" fn view_scroll(this: Id, _cmd: Sel, event: Id) {
     unsafe {
+        let pos = event_point_in_view(this, event);
+        let (before, after) = scroll_phase_edges(
+            msg_usize(event, sel("phase")),
+            msg_usize(event, sel("momentumPhase")),
+        );
+        if let Some(phase) = before {
+            dispatch_live_event(this, &Event::ScrollPhase { pos, phase });
+        }
         dispatch_live_event(
             this,
             &scroll_event(
-                event_point_in_view(this, event),
+                pos,
                 msg_f64(event, sel("scrollingDeltaX")),
                 msg_f64(event, sel("scrollingDeltaY")),
                 modifiers_from_flags(msg_usize(event, sel("modifierFlags"))),
             ),
         );
+        if let Some(phase) = after {
+            dispatch_live_event(this, &Event::ScrollPhase { pos, phase });
+        }
     }
+}
+
+/// Trackpad pinch: `NSEvent.magnification` is already a relative scale change.
+fn magnify_event(pos: Point, magnification: f64) -> Event {
+    Event::Magnify {
+        pos,
+        delta: magnification as f32,
+    }
+}
+
+/// Trackpad twist: `NSEvent.rotation` is counter-clockwise degrees; events are clockwise radians.
+fn rotate_event(pos: Point, degrees: f32) -> Event {
+    Event::Rotate {
+        pos,
+        delta: -degrees.to_radians(),
+    }
+}
+
+extern "C" fn view_magnify(this: Id, _cmd: Sel, event: Id) {
+    unsafe {
+        let pos = event_point_in_view(this, event);
+        dispatch_live_event(
+            this,
+            &magnify_event(pos, msg_f64(event, sel("magnification"))),
+        );
+    }
+}
+
+extern "C" fn view_rotate(this: Id, _cmd: Sel, event: Id) {
+    unsafe {
+        let pos = event_point_in_view(this, event);
+        let rotation: unsafe extern "C" fn(Id, Sel) -> f32 =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        dispatch_live_event(this, &rotate_event(pos, rotation(event, sel("rotation"))));
+    }
+}
+
+extern "C" fn view_smart_magnify(this: Id, _cmd: Sel, event: Id) {
+    let pos = unsafe { event_point_in_view(this, event) };
+    dispatch_live_event(this, &Event::SmartMagnify { pos });
 }
 
 extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
@@ -862,6 +935,9 @@ pub(super) fn register_objc_classes() {
                 ("mouseMoved:", view_mouse_moved),
                 ("mouseDragged:", view_mouse_moved),
                 ("scrollWheel:", view_scroll),
+                ("magnifyWithEvent:", view_magnify),
+                ("rotateWithEvent:", view_rotate),
+                ("smartMagnifyWithEvent:", view_smart_magnify),
                 ("keyDown:", view_key_down),
                 ("keyUp:", view_key_up),
                 ("rightMouseDragged:", view_mouse_moved),
@@ -1284,6 +1360,47 @@ mod tests {
         assert!(live(views[1]).is_some());
         window_will_close(views[1], ptr::null_mut(), ptr::null_mut());
         assert!(HOST.with_borrow(|h| h.views.is_empty() && h.windows.is_empty()));
+    }
+
+    #[test]
+    fn trackpad_gestures_map_to_neutral_events() {
+        let pos = Point::new(3., 4.);
+        assert_eq!(
+            magnify_event(pos, 0.25),
+            Event::Magnify { pos, delta: 0.25 }
+        );
+        // AppKit rotates counter-clockwise in degrees; events are clockwise radians.
+        match rotate_event(pos, 90.) {
+            Event::Rotate { delta, .. } => {
+                assert!((delta + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scroll_phases_report_gesture_and_momentum_edges() {
+        assert_eq!(scroll_phase_edges(1, 0), (Some(ScrollPhase::Began), None));
+        assert_eq!(scroll_phase_edges(4, 0), (None, None));
+        assert_eq!(scroll_phase_edges(8, 0), (None, Some(ScrollPhase::Ended)));
+        assert_eq!(
+            scroll_phase_edges(16, 0),
+            (None, Some(ScrollPhase::Cancelled))
+        );
+        assert_eq!(
+            scroll_phase_edges(0, 1),
+            (Some(ScrollPhase::MomentumBegan), None)
+        );
+        assert_eq!(scroll_phase_edges(0, 4), (None, None));
+        assert_eq!(
+            scroll_phase_edges(0, 8),
+            (None, Some(ScrollPhase::MomentumEnded))
+        );
+        assert_eq!(
+            scroll_phase_edges(0, 0),
+            (None, None),
+            "wheel mice have no phase"
+        );
     }
 
     #[test]
