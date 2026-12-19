@@ -227,13 +227,19 @@ fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, 
     }
 }
 
-fn draw_freedraw(frame: &mut Frame, e: &Element, canvas: Color, dark: bool) {
-    paint_sets(frame, e, &shape_sets(e), canvas, dark);
-    let color = tint(&e.stroke_color, e.opacity, dark);
-    let ops = freedraw_ops(e);
-    if color.a > 0 && !ops.is_empty() {
-        frame.fill(&ops_to_path(&ops), Fill::new(color));
-    }
+/// Draws an element whose shape is generated in its own space, at its position.
+fn draw_local(frame: &mut Frame, e: &Element, canvas: Color, dark: bool) {
+    let at = Transform2D::translate(e.x as f32, e.y as f32);
+    frame.with_transform(at, |f| {
+        paint_sets(f, e, &shape_sets(e), canvas, dark);
+        if e.kind == ElementKind::Freedraw {
+            let color = tint(&e.stroke_color, e.opacity, dark);
+            let ops = freedraw_ops(e);
+            if color.a > 0 && !ops.is_empty() {
+                f.fill(&ops_to_path(&ops), Fill::new(color));
+            }
+        }
+    });
 }
 
 fn draw_text(frame: &mut Frame, e: &Element, dark: bool) {
@@ -313,8 +319,7 @@ pub fn draw_element(
     let draw = |f: &mut Frame| match e.kind {
         ElementKind::Text => draw_text(f, e, dark),
         ElementKind::Image => draw_image(f, e, images, dark),
-        ElementKind::Freedraw => draw_freedraw(f, e, canvas, dark),
-        _ => paint_sets(f, e, &shape_sets(e), canvas, dark),
+        _ => draw_local(f, e, canvas, dark),
     };
     if e.angle.abs() > 1e-9 {
         frame.with_transform(Transform2D::rotate_about(e.angle as f32, center), draw);
