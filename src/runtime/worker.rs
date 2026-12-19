@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -11,7 +11,8 @@ use crate::runtime::task::AbortHandle;
 type BlockingJob = Box<dyn FnOnce() + Send + 'static>;
 
 struct PoolInner {
-    queue: Mutex<VecDeque<BlockingJob>>,
+    queue: Mutex<VecDeque<(u64, BlockingJob)>>,
+    next_id: AtomicU64,
     available: Condvar,
     stopping: AtomicBool,
     active: AtomicUsize,
@@ -43,12 +44,7 @@ impl BlockingPool {
     #[must_use]
     pub fn new(worker_count: usize) -> Self {
         let count = worker_count.max(1);
-        let inner = Arc::new(PoolInner {
-            queue: Mutex::new(VecDeque::new()),
-            available: Condvar::new(),
-            stopping: AtomicBool::new(false),
-            active: AtomicUsize::new(0),
-        });
+        let inner = Self::new_inner();
 
         let mut handles = Vec::with_capacity(count);
         for index in 0..count {
@@ -69,6 +65,45 @@ impl BlockingPool {
             workers: Mutex::new(handles),
             worker_count: count,
         }
+    }
+
+    fn new_inner() -> Arc<PoolInner> {
+        Arc::new(PoolInner {
+            queue: Mutex::new(VecDeque::new()),
+            next_id: AtomicU64::new(0),
+            available: Condvar::new(),
+            stopping: AtomicBool::new(false),
+            active: AtomicUsize::new(0),
+        })
+    }
+
+    /// Creates a thread-free pool whose queued jobs run only when the owner calls
+    /// [`Self::run_pending`]. Used by the deterministic test scheduler.
+    #[must_use]
+    pub fn manual() -> Self {
+        Self {
+            inner: Self::new_inner(),
+            workers: Mutex::new(Vec::new()),
+            worker_count: 0,
+        }
+    }
+
+    /// Runs the queued job at `index` on the calling thread and returns its stable id.
+    ///
+    /// Returns `None` when `index` is out of range. Ids count up from zero in submission order.
+    pub fn run_pending(&self, index: usize) -> Option<u64> {
+        let (id, job) = {
+            let mut queue = self
+                .inner
+                .queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            queue.remove(index)?
+        };
+        self.inner.active.fetch_add(1, Ordering::AcqRel);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        self.inner.active.fetch_sub(1, Ordering::AcqRel);
+        Some(id)
     }
 
     /// Returns the fixed number of worker threads in this pool.
@@ -109,7 +144,8 @@ impl BlockingPool {
             if self.inner.stopping.load(Ordering::Acquire) {
                 return;
             }
-            queue.push_back(Box::new(work));
+            let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+            queue.push_back((id, Box::new(work)));
         }
         self.inner.available.notify_one();
     }
@@ -165,7 +201,7 @@ fn worker_loop(inner: &PoolInner) {
                 if inner.stopping.load(Ordering::Acquire) {
                     return;
                 }
-                if let Some(next) = queue.pop_front() {
+                if let Some((_, next)) = queue.pop_front() {
                     break next;
                 }
                 queue = inner

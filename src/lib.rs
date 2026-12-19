@@ -35,6 +35,7 @@ pub mod probe;
 pub mod renderer;
 pub mod runtime;
 pub mod scene;
+pub mod svg;
 pub mod terminal;
 pub mod text;
 pub mod theme;
@@ -77,6 +78,7 @@ pub use platform::dialogs::{
 pub use platform::{WindowConfig, run_window};
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};
+pub use svg::{SvgDocument, SvgError};
 pub use theme::{
     ContrastViolation, ControlHeights, CornerStyle, Density, Motion, Palette, Radii, Scale,
     Spacing, Theme, ThemeMode, TypeScale,
@@ -99,9 +101,9 @@ pub use widgets::{
     RichText, RingGauge, Row, Rule, Scrollable, SearchField, SectionTitle, SegmentOption,
     SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText, Slide,
     SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack, StatTile, StatusDot,
-    StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile, TileStrip,
-    Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip,
-    VerticalSlider, VirtualList,
+    StatusPill, Svg, SvgTint, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs,
+    TabsVariant, Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile,
+    TileStrip, Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
+    UptimeStrip, VerticalSlider, VirtualList,
 };
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

@@ -57,9 +57,10 @@ pub use crate::probe::{FindingKind, ProbeFinding, audit_tree};
 pub use crate::renderer::{CpuRenderer, CpuSurface, FrameStats, GlyphAtlas, Renderer};
 pub use crate::runtime::{
     AbortHandle, Application, ApplicationHost, Clock, FakeClock, ReactiveApp, RuntimeDriver,
-    Subscription, SubscriptionId, Task, TaskSender,
+    Subscription, SubscriptionId, Task, TaskSender, TestScheduler,
 };
 pub use crate::scene::{Damage, DamageTracker, DrawCommand, Primitive, Quad, Scene, SceneBuilder};
+pub use crate::svg::{SvgDocument, SvgError};
 pub use crate::terminal::{
     Cell, CellFlags, CursorStyle, MemoryPty, Pty, TermColor, TerminalGrid, TerminalState,
     encode_key,
@@ -89,10 +90,10 @@ pub use crate::widgets::{
     RichText, RingGauge, Row, Rule, Scrollable, SearchField, SectionTitle, SegmentOption,
     SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText, Slide,
     SlideDirection, Slider, SortDirection, Space, Sparkline, SplitView, Stack, StatTile, StatusDot,
-    StatusPill, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile, TileStrip,
-    Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip,
-    VerticalSlider, VirtualList,
+    StatusPill, Svg, SvgTint, Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs,
+    TabsVariant, Terminal, Text, TextBox, TextEditor, TextSpan, ThemeSelector, Themer, Tile,
+    TileStrip, Timeline, TimelineEvent, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
+    UptimeStrip, VerticalSlider, VirtualList,
 };
 pub use crate::window::{
     AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor,

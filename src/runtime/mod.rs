@@ -11,10 +11,13 @@
 //! - [`Subscription`], [`SubscriptionId`], [`Cancellation`], and [`SubscriptionManager`] for
 //!   identity- and fingerprint-based lifecycle reconciliation.
 //! - [`RuntimeMailbox`] and [`RuntimeEvent`] with coalesced wakeups and bounded drain budgets.
+//! - [`TestScheduler`]: seeded, single-threaded, virtual-time scheduler for deterministic tests
+//!   (see [`RuntimeDriver::deterministic_seeded`]).
 //! - [`Clock`], [`SystemClock`], and [`FakeClock`] for real-time and deterministic virtual time.
 
 pub mod application;
 pub mod clock;
+pub mod deterministic;
 pub mod driver;
 pub mod executor;
 mod host;
@@ -26,6 +29,10 @@ pub mod worker;
 
 pub use application::{Application, ApplicationHost, ReactiveApp, RuntimeConfig};
 pub use clock::{Clock, FakeClock, SystemClock};
+pub use deterministic::{
+    Quiescence, SchedulerError, Sleep, TestScheduler, TraceEvent, TraceKind, YieldNow,
+    failing_seeds, for_each_seed, seeds, with_scheduler,
+};
 pub use driver::{RuntimeDriver, TestDriver};
 pub use executor::{Executor, TaskHandle};
 pub use mailbox::{MailboxSender, RuntimeEvent, RuntimeMailbox};

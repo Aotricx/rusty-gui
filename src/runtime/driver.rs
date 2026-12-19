@@ -9,6 +9,7 @@ use crate::core::WindowId;
 use crate::event::Event;
 use crate::runtime::application::{ReactiveApp, RuntimeConfig};
 use crate::runtime::clock::{Clock, FakeClock, SystemClock};
+use crate::runtime::deterministic::TestScheduler;
 use crate::runtime::executor::Executor;
 use crate::runtime::mailbox::{MailboxSender, RuntimeEvent, RuntimeMailbox};
 use crate::runtime::subscription::{ReconcileReport, SubscriptionManager};
@@ -36,6 +37,7 @@ pub struct RuntimeDriver<A: ReactiveApp> {
     mailbox: RuntimeMailbox<A::Message>,
     clock: Arc<dyn Clock>,
     fake_clock: Option<FakeClock>,
+    test_scheduler: Option<TestScheduler>,
     drain_budget: usize,
     max_drain_duration: Duration,
     exit_requested: bool,
@@ -76,7 +78,7 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     pub fn with_config(config: RuntimeConfig) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let timers = TimerBackend::Threaded(Arc::new(TimerThread::new()));
-        Self::build(clock, None, timers, config)
+        Self::build(clock, None, timers, config, None)
     }
 
     /// Creates a deterministic [`RuntimeDriver`] paired with a fresh [`FakeClock`].
@@ -99,7 +101,34 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     pub fn with_fake_clock_and_config(clock: FakeClock, config: RuntimeConfig) -> Self {
         let clock_dyn: Arc<dyn Clock> = Arc::new(clock.clone());
         let timers = TimerBackend::Deterministic(Arc::new(Mutex::new(TimerQueue::new())));
-        Self::build(clock_dyn, Some(clock), timers, config)
+        Self::build(clock_dyn, Some(clock), timers, config, None)
+    }
+
+    /// Creates a fully deterministic driver: tasks, blocking jobs, and timers all run on the
+    /// calling thread under a seeded [`TestScheduler`], so the same seed replays the same
+    /// interleaving. Returns the scheduler for tracing and virtual-time control.
+    #[must_use]
+    pub fn deterministic_seeded(seed: u64) -> (Self, TestScheduler) {
+        Self::deterministic_seeded_with_config(seed, RuntimeConfig::default())
+    }
+
+    /// Like [`Self::deterministic_seeded`] with an explicit [`RuntimeConfig`].
+    #[must_use]
+    pub fn deterministic_seeded_with_config(
+        seed: u64,
+        config: RuntimeConfig,
+    ) -> (Self, TestScheduler) {
+        let scheduler = TestScheduler::new(seed);
+        let clock = scheduler.clock();
+        let clock_dyn: Arc<dyn Clock> = Arc::new(clock.clone());
+        let driver = Self::build(
+            clock_dyn,
+            Some(clock),
+            scheduler.timers(),
+            config,
+            Some(scheduler.clone()),
+        );
+        (driver, scheduler)
     }
 
     fn build(
@@ -107,10 +136,16 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
         fake_clock: Option<FakeClock>,
         timers: TimerBackend,
         config: RuntimeConfig,
+        test_scheduler: Option<TestScheduler>,
     ) -> Self {
         let mailbox = RuntimeMailbox::new();
-        let executor = Arc::new(Executor::with_workers(config.executor_workers.max(1)));
-        let blocking_pool = Arc::new(BlockingPool::new(config.blocking_workers.max(1)));
+        let (executor, blocking_pool) = match &test_scheduler {
+            Some(t) => (t.executor(), t.pool()),
+            None => (
+                Arc::new(Executor::with_workers(config.executor_workers.max(1))),
+                Arc::new(BlockingPool::new(config.blocking_workers.max(1))),
+            ),
+        };
         let mut subscriptions = SubscriptionManager::new_with_backend(
             Arc::clone(&executor),
             Arc::clone(&clock),
@@ -134,6 +169,7 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
             mailbox,
             clock,
             fake_clock,
+            test_scheduler,
             drain_budget: config.drain_budget.max(1),
             max_drain_duration: config.max_drain_duration,
             exit_requested: false,
@@ -248,6 +284,9 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     /// Returns the number of application messages processed during this step.
     pub fn step(&mut self) -> usize {
         self.poll_due_deterministic_timers();
+        if let Some(t) = &self.test_scheduler {
+            let _ = t.run_until_parked();
+        }
 
         let start = self.now();
         let count = self.mailbox.begin_turn().min(self.drain_budget);
@@ -281,7 +320,13 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     /// Whether another turn can make progress without waiting for external input.
     #[must_use]
     pub fn has_pending_work(&self) -> bool {
-        !self.mailbox.is_empty() || self.has_due_deterministic_timer()
+        !self.mailbox.is_empty() || self.has_due_deterministic_timer() || self.has_ready_units()
+    }
+
+    fn has_ready_units(&self) -> bool {
+        self.test_scheduler
+            .as_ref()
+            .is_some_and(|t| t.ready_count() > 0)
     }
 
     /// Repeatedly calls [`Self::step`] until the mailbox is empty (and no deterministic timer is due
@@ -292,12 +337,16 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
         let mut total = 0usize;
         for _ in 0..max_steps {
             let had_due_timer = self.has_due_deterministic_timer();
-            if self.mailbox.is_empty() && !had_due_timer {
+            if self.mailbox.is_empty() && !had_due_timer && !self.has_ready_units() {
                 break;
             }
             let count = self.step();
             total += count;
-            if count == 0 && self.mailbox.is_empty() && !self.has_due_deterministic_timer() {
+            if count == 0
+                && self.mailbox.is_empty()
+                && !self.has_due_deterministic_timer()
+                && !self.has_ready_units()
+            {
                 break;
             }
         }
