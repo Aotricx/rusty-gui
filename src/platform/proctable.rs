@@ -408,7 +408,7 @@ mod macos {
             len: u32,
             old: *mut c_void,
             old_len: *mut usize,
-            new: *mut c_void,
+            new: *const c_void,
             new_len: usize,
         ) -> c_int;
     }
@@ -549,7 +549,7 @@ mod macos {
                 2,
                 (&raw mut value).cast(),
                 &mut len,
-                std::ptr::null_mut(),
+                std::ptr::null(),
                 0,
             )
         };
@@ -571,7 +571,7 @@ mod macos {
                 3,
                 buf.as_mut_ptr().cast(),
                 &mut len,
-                std::ptr::null_mut(),
+                std::ptr::null(),
                 0,
             )
         };

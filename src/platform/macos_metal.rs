@@ -562,6 +562,63 @@ pub(super) struct MetalRenderer {
     pipelines: Pipelines,
     layer: Owned,
     frames: [Frame; 3],
+    /// Persistent copy of the widget pixmap; frames upload only the damaged rectangles.
+    screen: Option<(Owned, u32, u32)>,
+    /// The backdrop of the layered frame being prepared, drawn under the foreground texture.
+    backdrop: Vec<Backdrop>,
+    /// Uploaded backdrop pictures by texture id, newest last.
+    pictures: Vec<(u64, Owned)>,
+}
+
+/// One backdrop call of a layered frame, in physical-independent window coordinates.
+enum Backdrop {
+    Fill(Rect, CornerRadii, Color),
+    Image {
+        texture: u64,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    },
+}
+
+impl crate::paint::BackdropSink for MetalRenderer {
+    fn begin(&mut self) {
+        self.backdrop.clear();
+    }
+
+    fn fill(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        self.backdrop.push(Backdrop::Fill(rect, radii, color));
+    }
+
+    fn image(
+        &mut self,
+        data: &crate::scene::ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        let id = data.texture_id().0;
+        if !self.pictures.iter().any(|(k, _)| *k == id) {
+            // Only the newest few pictures stay resident: an animated backdrop sends a new one
+            // per scene frame.
+            if self.pictures.len() >= 3 {
+                self.pictures.remove(0);
+            }
+            if let Some(tex) = rgba_texture(self.device.0, data.width(), data.height(), data.rgba())
+            {
+                self.pictures.push((id, tex));
+            }
+        }
+        self.backdrop.push(Backdrop::Image {
+            texture: id,
+            mapping,
+            rect,
+            radii,
+            opacity,
+        });
+    }
 }
 
 impl MetalRenderer {
@@ -592,30 +649,86 @@ impl MetalRenderer {
                 pipelines,
                 layer,
                 frames: Default::default(),
+                screen: None,
+                backdrop: Vec::new(),
+                pictures: Vec::new(),
             })
         }
     }
 
-    pub(super) fn present(&mut self, scene: Option<&Scene>, pixmap: &Pixmap, rect: NSRect) -> bool {
+    /// Presents `pixmap`. `damage` lists the physical pixel rectangles that changed since the
+    /// previous call; a widget frame uploads only those into a persistent texture.
+    pub(super) fn present(
+        &mut self,
+        scene: Option<&Scene>,
+        pixmap: &Pixmap,
+        rect: NSRect,
+        damage: &[(u32, u32, u32, u32)],
+        layered: bool,
+    ) -> bool {
         // Native resize and fallback switches must not acquire implicit animations.
         unsafe {
             let transaction = cls("CATransaction");
             msg_void(transaction, sel("begin"));
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
-            let ok = self.submit(scene, pixmap, rect).is_some();
+            let ok = self.submit(scene, pixmap, rect, damage, layered).is_some();
+            if !ok {
+                // The persistent texture may now lag the pixmap.
+                self.screen = None;
+            }
             msg_void_bool(self.layer.0, sel("setHidden:"), if ok { NO } else { YES });
             msg_void(transaction, sel("commit"));
             ok
         }
     }
 
-    fn submit(&mut self, scene: Option<&Scene>, pixmap: &Pixmap, rect: NSRect) -> Option<()> {
+    fn submit(
+        &mut self,
+        scene: Option<&Scene>,
+        pixmap: &Pixmap,
+        rect: NSRect,
+        damage: &[(u32, u32, u32, u32)],
+        layered: bool,
+    ) -> Option<()> {
         let (w, h) = (pixmap.width, pixmap.height);
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
             return None;
         }
         let size = [w as f32, h as f32];
         let scale = pixmap.scale_factor;
+        let screen_texture = if scene.is_none() {
+            unsafe {
+                // The persistent texture is written by the CPU, so the GPU must be done with
+                // the previous frame first (a full-window quad finishes in well under 1 ms).
+                if let Some(last) = self.frames[2].pending.as_ref() {
+                    msg_void(last.0, sel("waitUntilCompleted"));
+                }
+                let fresh = !matches!(&self.screen, Some((_, sw, sh)) if (*sw, *sh) == (w, h));
+                if fresh {
+                    self.screen = Some((texture(self.device.0, RGBA8, w, h)?, w, h));
+                }
+                let (tex, _, _) = self.screen.as_ref()?;
+                let whole = [(0, 0, w, h)];
+                let rects: &[(u32, u32, u32, u32)] = if fresh { &whole } else { damage };
+                for &(x, y, width, height) in rects {
+                    upload(
+                        tex.0,
+                        DirtyRect {
+                            x,
+                            y,
+                            width,
+                            height,
+                        },
+                        &pixmap.data,
+                        w as usize * 4,
+                        4,
+                    )?;
+                }
+                Owned::new(msg_id(tex.0, sel("retain")))
+            }
+        } else {
+            None
+        };
         let frame = &mut self.frames[0];
         unsafe {
             if let Some(last) = frame.pending.take() {
@@ -632,8 +745,48 @@ impl MetalRenderer {
             } else {
                 let mut list = DrawList::default();
                 let full = [0., 0., size[0], size[1]];
+                if layered {
+                    // The backdrop first, then the foreground texture over it.
+                    for op in &self.backdrop {
+                        let mut i = Instance {
+                            clip: full,
+                            ..Default::default()
+                        };
+                        match op {
+                            Backdrop::Fill(rect, radii, fill) => {
+                                i.bounds = bounds(*rect, Point::ZERO, scale);
+                                i.radii = corners(*radii, scale);
+                                i.fill = color(*fill);
+                                list.push(Kind::Quad, i);
+                            }
+                            Backdrop::Image {
+                                texture,
+                                mapping,
+                                rect,
+                                radii,
+                                opacity,
+                            } => {
+                                let Some((_, tex)) =
+                                    self.pictures.iter().find(|(k, _)| k == texture)
+                                else {
+                                    continue;
+                                };
+                                i.bounds = bounds(*rect, Point::ZERO, scale);
+                                i.radii = corners(*radii, scale);
+                                i.fill = [1., 1., 1., *opacity];
+                                i.uv = [
+                                    (rect.x - mapping.x) / mapping.width,
+                                    (rect.y - mapping.y) / mapping.height,
+                                    (rect.right() - mapping.x) / mapping.width,
+                                    (rect.bottom() - mapping.y) / mapping.height,
+                                ];
+                                list.image(Owned::new(msg_id(tex.0, sel("retain")))?, i);
+                            }
+                        }
+                    }
+                }
                 list.image(
-                    rgba_texture(self.device.0, w, h, &pixmap.data)?,
+                    screen_texture?,
                     Instance {
                         bounds: full,
                         clip: full,

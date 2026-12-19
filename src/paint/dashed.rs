@@ -95,6 +95,21 @@ impl Canvas<'_> {
         if color.a == 0 || width <= 0.0 || rect.is_empty() || !dash.is_finite() || dash <= 0.0 {
             return;
         }
+        if self.hooked() {
+            let rect = self.rel(rect);
+            let mut h = super::Hash64::new(11);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .f32(width)
+                .color(color)
+                .f32(dash)
+                .f32(gap);
+            self.track_bounds(rect.inflate(width + 1.0), h);
+            return;
+        }
         if gap <= 0.0 {
             self.stroke_rounded_rect(rect, radii, width, color);
             return;

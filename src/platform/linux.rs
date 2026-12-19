@@ -33,6 +33,8 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) dirty: bool,
         pixmap: Pixmap,
         bgra: Vec<u8>,
+        /// Repaints only what changed between widget frames.
+        painter: crate::paint::FramePainter,
         handle: Option<WindowHandle>,
         native_pointer: Option<PointerInfo>,
         updates: crate::platform::WindowUpdates,
@@ -104,6 +106,7 @@ pub(in crate::platform) mod desktop {
                 config,
                 pixmap,
                 bgra: Vec::new(),
+                painter: crate::paint::FramePainter::new(),
                 input: HostInput::default(),
                 last_tick: None,
                 dirty: true,
@@ -188,6 +191,7 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
             if w > 0 && h > 0 && (w, h) != (self.pixmap.width, self.pixmap.height) {
                 self.pixmap = surface(w, h)?;
+                self.painter.invalidate();
                 self.dirty = true;
                 self.dispatch(Event::Resize(self.size()));
             }
@@ -280,30 +284,57 @@ pub(in crate::platform) mod desktop {
             };
             self.widget.layout(content, &ctx);
             let panel = self.is_panel();
-            let mut canvas = self.pixmap.canvas();
-            canvas.clear(if panel {
+            let bg = if panel {
                 crate::Color::TRANSPARENT
             } else {
                 ctx.theme.palette.bg
-            });
-            if let Some(scene) = &self.scene {
-                crate::renderer::CpuRenderer::replay_to_canvas(scene, &mut canvas);
+            };
+            let mut damage = crate::paint::FrameDamage::Full;
+            if panel || self.scene.is_some() {
+                self.painter.invalidate();
+                let mut canvas = self.pixmap.canvas();
+                canvas.clear(bg);
+                if let Some(scene) = &self.scene {
+                    crate::renderer::CpuRenderer::replay_to_canvas(scene, &mut canvas);
+                }
+                self.widget.paint(&mut canvas, &ctx);
+            } else {
+                let widget = &self.widget;
+                damage = self
+                    .painter
+                    .paint(&mut self.pixmap, bg, |canvas| widget.paint(canvas, &ctx));
             }
-            self.widget.paint(&mut canvas, &ctx);
-            drop(canvas);
-            if let Some(handle) = &self.handle {
-                handle.publish_frame(&self.pixmap);
+            if damage != crate::paint::FrameDamage::None {
+                if let Some(handle) = &self.handle {
+                    handle.publish_frame(&self.pixmap);
+                }
             }
             // Animations discovered during layout arm frames without another event.
             self.input.poll_wants_tick(self.widget.as_ref());
             if self.input.armed {
                 self.last_tick.get_or_insert_with(Instant::now);
             }
-            self.bgra.resize(self.pixmap.data.len(), 0);
-            if panel {
-                rgba_to_premultiplied_bgra(&self.pixmap.data, &mut self.bgra);
-            } else {
-                super::rgba_to_bgra(&self.pixmap.data, &mut self.bgra);
+            if self.bgra.len() != self.pixmap.data.len() {
+                self.bgra.resize(self.pixmap.data.len(), 0);
+                self.painter.invalidate();
+                damage = crate::paint::FrameDamage::Full;
+            }
+            let stride = w as usize * 4;
+            for (x, y, rw, rh) in damage.pixel_rects(w, h, self.pixmap.scale_factor) {
+                for row in y as usize..(y + rh) as usize {
+                    let range = row * stride + x as usize * 4..row * stride + (x + rw) as usize * 4;
+                    let (Some(src), Some(dst)) = (
+                        self.pixmap.data.get(range.clone()),
+                        self.bgra.get_mut(range),
+                    ) else {
+                        continue;
+                    };
+                    if panel {
+                        rgba_to_premultiplied_bgra(src, dst);
+                    } else {
+                        super::rgba_to_bgra(src, dst);
+                    }
+                }
             }
             self.dirty = false;
             (w, h, &mut self.bgra)

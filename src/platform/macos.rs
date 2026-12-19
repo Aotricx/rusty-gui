@@ -127,6 +127,8 @@ pub(super) struct LiveState {
     pub(super) window: WindowState,
     pub(super) widget: Option<Box<dyn Widget>>,
     pixmap: Pixmap,
+    /// Repaints only what changed between widget frames.
+    painter: crate::paint::FramePainter,
     metal: Option<MetalRenderer>,
     handle: Option<crate::platform::WindowHandle>,
 }
@@ -496,7 +498,15 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
         }
         3 => {
             if step == 0 {
-                let at = pos(300.0, 64.0);
+                // `RUSTY_GUI_FRAME_DRIVE_CLICK=x,y` picks the field to type into (default: the
+                // search field).
+                let at = std::env::var("RUSTY_GUI_FRAME_DRIVE_CLICK")
+                    .ok()
+                    .and_then(|v| {
+                        let (x, y) = v.split_once(',')?;
+                        Some(pos(x.trim().parse().ok()?, y.trim().parse().ok()?))
+                    })
+                    .unwrap_or_else(|| pos(300.0, 64.0));
                 dispatch_live_event(
                     view,
                     &Event::PointerDown {
@@ -675,6 +685,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     if state.window.viewport.size() != size || state.window.scale_factor != scale {
         state.window.resize(size, scale);
         state.pixmap = Pixmap::new(logical_w, logical_h, scale);
+        state.painter.invalidate();
         drop(state);
         dispatch_live_event(this, &Event::Resize(size));
         let Ok(updated) = live.try_borrow_mut() else {
@@ -717,10 +728,14 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         window,
         widget,
         pixmap,
+        painter,
         metal,
         handle,
         ..
     } = &mut *state;
+    let mut damage = crate::paint::FrameDamage::Full;
+    // The pixmap holds only the foreground; Metal composites it over the window backdrop.
+    let mut layered = false;
     if let Some(widget) = widget {
         let ctx = UiContext {
             theme: &window.theme,
@@ -729,16 +744,38 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             compact: window.compact,
             focus_visible: input.focus_visible,
         };
-        let mut canvas = pixmap.canvas();
-        canvas.clear(if matches!(window.kind, WindowKind::Panel(_)) {
+        let panel = matches!(window.kind, WindowKind::Panel(_));
+        let bg = if panel {
             crate::Color::TRANSPARENT
         } else {
             window.theme.palette.bg
-        });
-        widget.paint(&mut canvas, &ctx);
-        drop(canvas);
-        if let Some(handle) = handle {
-            handle.publish_frame(pixmap);
+        };
+        if panel || window.scene.is_some() {
+            painter.invalidate();
+            let mut canvas = pixmap.canvas();
+            canvas.clear(bg);
+            widget.paint(&mut canvas, &ctx);
+        } else {
+            // A window with a backdrop section (animated art under translucent panels) is split
+            // so a backdrop frame costs the GPU a picture, not the CPU a window repaint. Frame
+            // capture needs whole pixels, so it paints plain.
+            let capturing = handle.as_ref().is_some_and(|h| h.frame_capture());
+            if let (Some(renderer), false) = (metal.as_mut(), capturing) {
+                if let Some(frame) =
+                    painter.paint_layered(pixmap, renderer, |canvas| widget.paint(canvas, &ctx))
+                {
+                    damage = frame.damage;
+                    layered = true;
+                }
+            }
+            if !layered {
+                damage = painter.paint(pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+            }
+        }
+        if !layered && damage != crate::paint::FrameDamage::None {
+            if let Some(handle) = handle {
+                handle.publish_frame(pixmap);
+            }
         }
     }
     window.invalidation = crate::Invalidation::NONE;
@@ -763,10 +800,13 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         });
     };
     if let Some(renderer) = metal {
-        if renderer.present(window.scene.as_ref(), pixmap, bounds) {
+        let rects = damage.pixel_rects(pixmap.width, pixmap.height, pixmap.scale_factor);
+        if renderer.present(window.scene.as_ref(), pixmap, bounds, &rects, layered) {
             record(Presenter::Metal);
             return;
         }
+        // Whole pixels next time, in case the fallback below shows this frame.
+        painter.invalidate();
     }
     if let Some(scene) = &window.scene {
         CpuRenderer::replay_to_canvas(scene, &mut pixmap.canvas());
@@ -1426,6 +1466,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
                 window: state,
                 widget,
                 pixmap,
+                painter: crate::paint::FramePainter::new(),
                 metal,
                 handle: config_handle.clone(),
             },
@@ -1671,6 +1712,7 @@ mod tests {
                     window: WindowState::new(WindowSettings::default()),
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
+                    painter: crate::paint::FramePainter::new(),
                     metal: None,
                     handle: None,
                 },
