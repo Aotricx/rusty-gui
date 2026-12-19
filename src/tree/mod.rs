@@ -7,10 +7,12 @@
 
 pub mod element;
 pub mod reconcile;
+pub mod reuse;
 pub mod state;
 pub mod widget;
 
 pub use element::Element;
 pub use reconcile::{ReconcileReport, reconcile_children};
+pub use reuse::ReuseStats;
 pub use state::Tree;
 pub use widget::{DeclarativeWidget, EventStatus, MessageSink, WidgetOperation};

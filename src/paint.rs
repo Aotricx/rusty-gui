@@ -6,7 +6,8 @@ use crate::color::Color;
 use crate::font::{self, FontWeight};
 use crate::geometry::{CornerRadii, Point, Rect};
 use crate::scene::{
-    CirclePrim, ImageData, ImagePrim, LinePrim, Quad, SceneBuilder, Shadow, TextRun,
+    CirclePrim, GroupMark, ImageData, ImagePrim, LinePrim, Quad, SceneBuilder, SceneFragment,
+    Shadow, TextRun,
 };
 use crate::theme::ThemeMode;
 use std::sync::Arc;
@@ -760,6 +761,35 @@ struct Recorder<'a> {
 }
 
 impl<'a> Canvas<'a> {
+    /// Starts capturing the primitives recorded from here on. `None` on a pixmap canvas, which
+    /// rasterizes immediately and has nothing to capture.
+    #[must_use]
+    pub fn begin_group(&self) -> Option<GroupMark> {
+        match &self.target {
+            Target::Pixmap(_) => None,
+            Target::Record(r) => Some(r.scene.begin_group()),
+        }
+    }
+
+    /// Finishes the capture started by [`Canvas::begin_group`]. `None` when the group cannot
+    /// be replayed later (see [`SceneBuilder::end_group`]).
+    #[must_use]
+    pub fn end_group(&self, mark: GroupMark) -> Option<SceneFragment> {
+        match &self.target {
+            Target::Pixmap(_) => None,
+            Target::Record(r) => r.scene.end_group(mark),
+        }
+    }
+
+    /// Replays a captured fragment. Returns `false` (nothing drawn) on a pixmap canvas or when
+    /// the fragment's capture context (clip, translation, layer) no longer matches.
+    pub fn insert_fragment(&mut self, fragment: &SceneFragment) -> bool {
+        match &mut self.target {
+            Target::Pixmap(_) => false,
+            Target::Record(r) => r.scene.insert_fragment(fragment),
+        }
+    }
+
     /// Creates a new canvas bound to `pixmap`.
     pub fn new(pixmap: &'a mut Pixmap) -> Self {
         Self {

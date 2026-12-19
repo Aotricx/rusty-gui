@@ -128,6 +128,61 @@ pub struct SceneBuilder {
     transform_stack: Vec<TransformId>,
     layer_stack: Vec<LayerId>,
     next_order: u32,
+    resets: u32,
+}
+
+/// Opaque marker returned by [`SceneBuilder::begin_group`] and consumed by
+/// [`SceneBuilder::end_group`].
+#[derive(Debug, Clone, Copy)]
+pub struct GroupMark {
+    commands: usize,
+    clips: usize,
+    transforms: usize,
+    clip_depth: usize,
+    transform_depth: usize,
+    layer_depth: usize,
+    order: u32,
+    resets: u32,
+    context: FragmentContext,
+}
+
+/// The recording context a fragment was captured in. A fragment can only be re-inserted into
+/// an identical context (see [`SceneBuilder::insert_fragment`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FragmentContext {
+    clip: Option<Rect>,
+    translation: Point,
+    layer: LayerId,
+}
+
+/// An owned, relocatable slice of recorded commands: everything one subtree drew between
+/// [`SceneBuilder::begin_group`] and [`SceneBuilder::end_group`].
+///
+/// Clip and transform references are stored relative to the group (`0` = the enclosing clip or
+/// transform at the insertion point, `n` = the `n`-th table entry the group created), so a
+/// fragment can be re-inserted at any later point of any [`SceneBuilder`] whose active clip
+/// rectangle, translation and layer equal those it was captured under. Fragments are
+/// **not** translated: a subtree that moved must be re-recorded (`insert_fragment` refuses).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneFragment {
+    commands: Vec<DrawCommand>,
+    clips: Vec<Clip>,
+    transforms: Vec<Transform>,
+    context: FragmentContext,
+}
+
+impl SceneFragment {
+    /// Number of draw commands in the fragment.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// `true` when the fragment holds no commands.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
 }
 
 impl Default for SceneBuilder {
@@ -155,6 +210,7 @@ impl SceneBuilder {
             transform_stack: vec![TransformId(0)],
             layer_stack: vec![LayerId::BASE],
             next_order: 0,
+            resets: 0,
         }
     }
 
@@ -238,6 +294,7 @@ impl SceneBuilder {
     pub(crate) fn reset(&mut self, background: Color) {
         self.commands.clear();
         self.background = background;
+        self.resets = self.resets.wrapping_add(1);
     }
 
     /// Executes `draw` with an additional 2D translation composed onto the current transform.
@@ -339,6 +396,145 @@ impl SceneBuilder {
     /// Records a textured RGBA8 image quad.
     pub fn image(&mut self, image: ImagePrim) {
         self.push_primitive(Primitive::Image(image));
+    }
+
+    fn fragment_context(&self) -> FragmentContext {
+        FragmentContext {
+            clip: self
+                .clips
+                .get(self.current_clip().0 as usize)
+                .and_then(|c| c.bounds),
+            translation: self.current_translation(),
+            layer: self.current_layer(),
+        }
+    }
+
+    /// Starts capturing the commands recorded until the matching [`SceneBuilder::end_group`].
+    #[must_use]
+    pub fn begin_group(&self) -> GroupMark {
+        GroupMark {
+            commands: self.commands.len(),
+            clips: self.clips.len(),
+            transforms: self.transforms.len(),
+            clip_depth: self.clip_stack.len(),
+            transform_depth: self.transform_stack.len(),
+            layer_depth: self.layer_stack.len(),
+            order: self.next_order,
+            resets: self.resets,
+            context: self.fragment_context(),
+        }
+    }
+
+    /// Captures everything recorded since `mark` as an owned [`SceneFragment`].
+    ///
+    /// Returns `None` when the group is not capturable: the surface was cleared inside it or
+    /// the clip/transform/layer stacks are not balanced.
+    #[must_use]
+    pub fn end_group(&self, mark: GroupMark) -> Option<SceneFragment> {
+        if self.resets != mark.resets
+            || self.clip_stack.len() != mark.clip_depth
+            || self.transform_stack.len() != mark.transform_depth
+            || self.layer_stack.len() != mark.layer_depth
+            || self.commands.len() < mark.commands
+        {
+            return None;
+        }
+        let rel_clip = |id: ClipId| {
+            ClipId(if (id.0 as usize) < mark.clips {
+                0
+            } else {
+                id.0 - mark.clips as u32 + 1
+            })
+        };
+        let rel_transform = |id: TransformId| {
+            TransformId(if (id.0 as usize) < mark.transforms {
+                0
+            } else {
+                id.0 - mark.transforms as u32 + 1
+            })
+        };
+        let commands = self.commands[mark.commands..]
+            .iter()
+            .map(|c| DrawCommand {
+                clip: rel_clip(c.clip),
+                transform: rel_transform(c.transform),
+                order: c.order.wrapping_sub(mark.order),
+                ..c.clone()
+            })
+            .collect();
+        let clips = self.clips[mark.clips..]
+            .iter()
+            .map(|c| Clip {
+                bounds: c.bounds,
+                parent: c.parent.map(rel_clip),
+            })
+            .collect();
+        let transforms = self.transforms[mark.transforms..]
+            .iter()
+            .map(|t| Transform {
+                translation: t.translation,
+                parent: t.parent.map(rel_transform),
+            })
+            .collect();
+        Some(SceneFragment {
+            commands,
+            clips,
+            transforms,
+            context: mark.context,
+        })
+    }
+
+    /// Re-inserts a captured fragment at the current position, remapping clip, transform and
+    /// order indices. Returns `false` (recording nothing) when the active clip rectangle,
+    /// translation or layer differ from those the fragment was captured under, in which case
+    /// the caller must record the subtree again.
+    pub fn insert_fragment(&mut self, fragment: &SceneFragment) -> bool {
+        if fragment.context != self.fragment_context() {
+            return false;
+        }
+        let outer_clip = self.current_clip();
+        let outer_transform = self.current_transform();
+        let clip_base = self.clips.len() as u32;
+        let transform_base = self.transforms.len() as u32;
+        let map_clip = |id: ClipId| {
+            if id.0 == 0 {
+                outer_clip
+            } else {
+                ClipId(clip_base + id.0 - 1)
+            }
+        };
+        let map_transform = |id: TransformId| {
+            if id.0 == 0 {
+                outer_transform
+            } else {
+                TransformId(transform_base + id.0 - 1)
+            }
+        };
+        for clip in &fragment.clips {
+            self.clips.push(Clip {
+                bounds: clip.bounds,
+                parent: clip.parent.map(map_clip),
+            });
+        }
+        for transform in &fragment.transforms {
+            self.transforms.push(Transform {
+                translation: transform.translation,
+                parent: transform.parent.map(map_transform),
+            });
+        }
+        let base = self.next_order;
+        let mut highest = 0;
+        for command in &fragment.commands {
+            highest = highest.max(command.order.saturating_add(1));
+            self.commands.push(DrawCommand {
+                clip: map_clip(command.clip),
+                transform: map_transform(command.transform),
+                order: base.saturating_add(command.order),
+                ..command.clone()
+            });
+        }
+        self.next_order = base.saturating_add(highest);
+        true
     }
 
     /// Finalizes recording and returns an owned [`Scene`] ordered by `(layer, order)`.

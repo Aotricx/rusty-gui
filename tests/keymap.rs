@@ -593,3 +593,69 @@ fn layout_audit_stays_clean_with_scopes() {
     let layout = h.layout_node().expect("layout");
     assert!(probe::audit_tree(layout, Rect::new(0., 0., 100., 50.), false).is_empty());
 }
+
+// ---------- Key scopes inside cached `Lazy` subtrees ----------
+
+#[derive(Default)]
+struct LazyApp {
+    log: Vec<&'static str>,
+    cached: rusty_gui::widgets::Lazy<u8, &'static str>,
+}
+impl ReactiveApp for LazyApp {
+    type Message = &'static str;
+    fn new() -> (Self, Task<&'static str>) {
+        (Self::default(), Task::none())
+    }
+    fn update(&mut self, m: &'static str) -> Task<&'static str> {
+        self.log.push(m);
+        Task::none()
+    }
+}
+impl Application for LazyApp {
+    fn view(&self, _: WindowId) -> Element<'_, &'static str> {
+        let editor = self.cached.view(0, || {
+            Element::new(
+                KeyScope::new(Element::new(Leaf))
+                    .context(ctx("Editor"))
+                    .on(SAVE, || "editor-save"),
+            )
+        });
+        Element::new(
+            KeyScope::new(editor)
+                .context(ctx("Workspace"))
+                .on(SAVE, || "workspace-save")
+                .on(SAVE_AS, || "save-as"),
+        )
+    }
+}
+
+#[test]
+fn lazy_wrapped_scope_handles_actions_and_keeps_its_cache() {
+    let clock = FakeClock::new();
+    let mut h = ApplicationHost::<LazyApp>::with_driver(
+        WindowId(1),
+        RuntimeDriver::with_fake_clock(clock.clone()),
+    );
+    let mut b = KeyBindings::new().with_os(Os::Linux);
+    b.bind("ctrl-s", SAVE, None).expect("bind");
+    b.bind("ctrl-k ctrl-s", SAVE_AS, Some("Workspace"))
+        .expect("bind");
+    h.set_keybindings(b);
+    h.scene(100, 50, 1., false).expect("scene");
+    assert!(h.dispatch(&key("tab")).request_focus);
+    h.scene(100, 50, 1., false).expect("scene");
+    h.scene(100, 50, 1., false).expect("scene");
+
+    // The Editor scope inside `Lazy` still owns SAVE (deepest handler wins).
+    assert!(h.dispatch(&key("ctrl-s")).handled);
+    assert_eq!(h.app().log, ["editor-save"]);
+
+    // A swallowed sequence prefix runs read-only scope discovery; the cached subtree survives.
+    assert!(h.dispatch(&key("ctrl-k")).handled);
+    h.scene(100, 50, 1., false).expect("scene");
+    assert!(
+        h.last_frame_reuse_stats().paints_reused > 0,
+        "key-scope discovery must not invalidate cached Lazy subtrees: {:?}",
+        h.last_frame_reuse_stats()
+    );
+}
