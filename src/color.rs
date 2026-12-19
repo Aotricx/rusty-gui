@@ -145,21 +145,23 @@ impl Color {
                 255,
             );
         }
-        let sa = f32::from(self.a) / 255.0;
-        let da = f32::from(dst.a) / 255.0;
-        let out_a = sa + da * (1.0 - sa);
-        if out_a <= 0.0 {
-            return Self::TRANSPARENT;
+        if dst.a == 0 {
+            // Over nothing the source is the result (a layered foreground starts transparent).
+            return self;
         }
-        let blend = |sc: u8, dc: u8| -> u8 {
-            let num = f32::from(sc) * sa + f32::from(dc) * da * (1.0 - sa);
-            (num / out_a).round().clamp(0.0, 255.0) as u8
+        // Translucent over translucent, in integers: `total` is the result's alpha times
+        // 255 * 255, so each channel is one division.
+        let (sa, da) = (u32::from(self.a), u32::from(dst.a));
+        let total = 255 * sa + da * (255 - sa);
+        let mix = |s: u8, d: u8| -> u8 {
+            let num = u32::from(s) * sa * 255 + u32::from(d) * da * (255 - sa);
+            ((num + total / 2) / total).min(255) as u8
         };
         Self::rgba(
-            blend(self.r, dst.r),
-            blend(self.g, dst.g),
-            blend(self.b, dst.b),
-            (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+            mix(self.r, dst.r),
+            mix(self.g, dst.g),
+            mix(self.b, dst.b),
+            ((total + 127) / 255).min(255) as u8,
         )
     }
 
