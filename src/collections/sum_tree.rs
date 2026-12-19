@@ -22,18 +22,26 @@
 //! |---|---|
 //! | [`SumTree::push`], [`SumTree::append`], [`SumTree::split_off`], [`SumTree::slice`], [`SumTree::splice`] | `O(B log n)` |
 //! | [`SumTree::from_items`] | `O(n)` |
-//! | [`Cursor::seek`] | `O(B log n)` |
-//! | [`Cursor::advance`] / [`Cursor::retreat`] | amortized `O(1)` |
-//! | [`Cursor::start`] in any dimension | `O(B log n)` |
+//! | [`Cursor::seek`] to a later position | `O(B log d)` for a jump over `d` items, amortized `O(1)` for sequential seeks |
+//! | [`Cursor::seek`] backwards / from the end | `O(B log n)` |
+//! | [`Cursor::advance`] | amortized `O(1)` |
+//! | [`Cursor::retreat`] | `O(B)` |
+//! | [`Cursor::start`] / [`Cursor::end`] in any dimension | `O(1)` |
 //! | clone | `O(1)` |
 //!
-//! Splits can leave under-filled nodes along the split path. Concatenation
-//! re-merges neighbours of equal height, so the tree stays logarithmic in
-//! height, but its fill factor can drop below one half after many edits.
+//! # Fill invariant
+//!
+//! Every node except the root holds at least `MAX / 2` entries (items in a
+//! leaf, children in an internal node), and an internal root has at least two
+//! children. Splits repair the spines they cut and joins merge or redistribute
+//! under-filled neighbours, so the invariant holds after every edit and the
+//! tree height stays within `log_8(n)`. [`SumTree::is_well_formed`] checks it.
 use std::{cmp::Ordering, fmt, ops::Range, sync::Arc};
 
 /// Maximum number of items in a leaf and children in an internal node.
 const MAX: usize = 16;
+/// Minimum entries of every non-root node.
+const MIN: usize = MAX / 2;
 
 /// A value that can be accumulated over a sequence of items.
 ///
@@ -159,21 +167,29 @@ impl<T: Item> Node<T> {
             Self::Internal { children, .. } => children.last().and_then(|c| c.last_item()),
         }
     }
-    fn verify(&self) -> bool {
+    fn entries(&self) -> usize {
         match self {
-            Self::Leaf {
-                items, summaries, ..
-            } => !items.is_empty() && items.len() <= MAX && items.len() == summaries.len(),
-            Self::Internal {
-                children, height, ..
-            } => {
-                !children.is_empty()
-                    && children.len() <= MAX
-                    && children
-                        .iter()
-                        .all(|c| c.height() + 1 == *height && c.verify())
-            }
+            Self::Leaf { items, .. } => items.len(),
+            Self::Internal { children, .. } => children.len(),
         }
+    }
+    fn verify(&self, is_root: bool) -> bool {
+        let fill = self.entries();
+        let fill_ok = fill <= MAX && (is_root || fill >= MIN);
+        fill_ok
+            && match self {
+                Self::Leaf {
+                    items, summaries, ..
+                } => !items.is_empty() && items.len() == summaries.len(),
+                Self::Internal {
+                    children, height, ..
+                } => {
+                    (!is_root || children.len() >= 2)
+                        && children
+                            .iter()
+                            .all(|c| c.height() + 1 == *height && c.verify(false))
+                }
+            }
     }
 }
 
@@ -198,7 +214,10 @@ fn leaves<T: Item>(mut items: Vec<T>) -> Vec<Arc<Node<T>>> {
     }
 }
 
-fn internals<T: Item>(mut children: Vec<Arc<Node<T>>>) -> Vec<Arc<Node<T>>> {
+/// Builds one or two internal nodes from `children` (all of one height),
+/// first merging under-filled children with their neighbours.
+fn internals<T: Item>(children: Vec<Arc<Node<T>>>) -> Vec<Arc<Node<T>>> {
+    let mut children = fix_children(children);
     if children.len() <= MAX {
         vec![Node::internal(children)]
     } else {
@@ -207,21 +226,49 @@ fn internals<T: Item>(mut children: Vec<Arc<Node<T>>>) -> Vec<Arc<Node<T>>> {
     }
 }
 
+/// Merges or rebalances every under-filled child (fewer than [`MIN`] entries)
+/// with a neighbour until none is left or only one child remains. The children
+/// must all have the same height, and their own descendants must already be
+/// well filled.
+fn fix_children<T: Item>(mut children: Vec<Arc<Node<T>>>) -> Vec<Arc<Node<T>>> {
+    while children.len() > 1 {
+        let Some(i) = children.iter().position(|c| c.entries() < MIN) else {
+            break;
+        };
+        let j = if i + 1 < children.len() { i + 1 } else { i - 1 };
+        let lo = i.min(j);
+        let right = children.remove(lo + 1);
+        let left = children.remove(lo);
+        for (k, node) in join_equal(left, right).into_iter().enumerate() {
+            children.insert(lo + k, node);
+        }
+    }
+    children
+}
+
+/// Joins two nodes of equal height into one or two nodes (two only when the
+/// combined entries exceed [`MAX`], so each is then at least half full).
+fn join_equal<T: Item>(a: Arc<Node<T>>, b: Arc<Node<T>>) -> Vec<Arc<Node<T>>> {
+    if a.is_leaf() {
+        let (Node::Leaf { items: mut x, .. }, Node::Leaf { items: y, .. }) = (take(a), take(b))
+        else {
+            return Vec::new();
+        };
+        x.extend(y);
+        return leaves(x);
+    }
+    let mut x = into_children(a);
+    x.extend(into_children(b));
+    internals(x)
+}
+
 /// Joins two trees; the result is one or two nodes of height `max(ha, hb)`.
+/// Descendants of the inputs must be well filled; the inputs themselves may
+/// be under-filled.
 fn concat<T: Item>(a: Arc<Node<T>>, b: Arc<Node<T>>) -> Vec<Arc<Node<T>>> {
     let (ha, hb) = (a.height(), b.height());
     if ha == hb {
-        if a.is_leaf() {
-            let (Node::Leaf { items: mut x, .. }, Node::Leaf { items: y, .. }) = (take(a), take(b))
-            else {
-                return Vec::new();
-            };
-            x.extend(y);
-            return leaves(x);
-        }
-        let mut x = into_children(a);
-        x.extend(into_children(b));
-        internals(x)
+        join_equal(a, b)
     } else if ha > hb {
         let mut children = into_children(a);
         let Some(last) = children.pop() else {
@@ -297,10 +344,20 @@ fn split_node<T: Item, D: Dimension<T::Summary>>(
             if let Some(r) = r {
                 right.insert(0, r);
             }
-            let wrap = |v: Vec<Arc<Node<T>>>| (!v.is_empty()).then(|| Node::internal(v));
+            // The cut spine may have produced under-filled children; repair them
+            // so every proper descendant of each half stays well filled.
+            let wrap =
+                |v: Vec<Arc<Node<T>>>| (!v.is_empty()).then(|| Node::internal(fix_children(v)));
             (wrap(left), wrap(right))
         }
     }
+}
+
+/// Splits `n` entries into the fewest groups of at most [`MAX`], as evenly as
+/// possible (so every group but a lone one holds at least [`MIN`]).
+fn even_groups(n: usize) -> impl Iterator<Item = usize> {
+    let groups = n.div_ceil(MAX).max(1);
+    (0..groups).map(move |g| n / groups + usize::from(g < n % groups))
 }
 
 fn normalize<T: Item>(mut root: Option<Arc<Node<T>>>) -> Option<Arc<Node<T>>> {
@@ -348,21 +405,22 @@ impl<T: Item> SumTree<T> {
     pub fn new() -> Self {
         Self { root: None }
     }
-    /// Builds a balanced tree bottom-up in `O(n)`.
+    /// Builds a balanced tree bottom-up in `O(n)`; every node is at least
+    /// half full.
     pub fn from_items(items: Vec<T>) -> Self {
         if items.is_empty() {
             return Self::new();
         }
         let mut level: Vec<Arc<Node<T>>> = Vec::new();
-        let mut it = items.into_iter().peekable();
-        while it.peek().is_some() {
-            level.push(Node::leaf(it.by_ref().take(MAX).collect()));
+        let mut it = items.into_iter();
+        for size in even_groups(it.len()) {
+            level.push(Node::leaf(it.by_ref().take(size).collect()));
         }
         while level.len() > 1 {
-            let mut next = Vec::with_capacity(level.len() / MAX + 1);
-            let mut it = level.into_iter().peekable();
-            while it.peek().is_some() {
-                next.push(Node::internal(it.by_ref().take(MAX).collect()));
+            let mut next = Vec::with_capacity(level.len() / MIN + 1);
+            let mut it = level.into_iter();
+            for size in even_groups(it.len()) {
+                next.push(Node::internal(it.by_ref().take(size).collect()));
             }
             level = next;
         }
@@ -388,9 +446,9 @@ impl<T: Item> SumTree<T> {
     pub fn last(&self) -> Option<&T> {
         self.root.as_ref().and_then(|r| r.last_item())
     }
-    /// Checks cached heights and node sizes; for tests and debugging.
+    /// Checks cached heights, node sizes and the half-full fill invariant; for tests and debugging.
     pub fn is_well_formed(&self) -> bool {
-        self.root.as_ref().is_none_or(|r| r.verify())
+        self.root.as_ref().is_none_or(|r| r.verify(true))
     }
     /// Appends one item.
     pub fn push(&mut self, item: T) {
@@ -482,15 +540,31 @@ impl<T: Item> SumTree<T> {
     }
 }
 
+/// One level of a cursor's path from the root to the current leaf item.
+struct Frame<'a, T: Item> {
+    node: &'a Node<T>,
+    /// Child (or item) index the path takes at this node.
+    idx: usize,
+    /// Summary of everything before this node.
+    base: T::Summary,
+    /// Summary of everything before child (or item) `idx`.
+    before: T::Summary,
+}
+
 /// A position in a [`SumTree`] that can seek by any [`Dimension`], step to
 /// neighbours, and report where the current item starts and ends.
 ///
 /// A cursor is either on an item or *at the end* (past the last item), which is
 /// also where a seek that overshoots lands. It is also an [`Iterator`] that
 /// yields the current item and then advances.
+///
+/// The cursor keeps the summary of everything before the current item, so
+/// [`Cursor::start`] and [`Cursor::end`] are `O(1)` in every dimension, and a
+/// [`Cursor::seek`] that moves forward resumes from the current position
+/// instead of the root.
 pub struct Cursor<'a, T: Item> {
     tree: &'a SumTree<T>,
-    stack: Vec<(&'a Node<T>, usize)>,
+    stack: Vec<Frame<'a, T>>,
     at_end: bool,
 }
 
@@ -500,7 +574,7 @@ impl<'a, T: Item> Cursor<'a, T> {
         self.stack.clear();
         self.at_end = true;
         if let Some(root) = &self.tree.root {
-            self.descend_first(root);
+            self.descend_first(root, T::Summary::default());
         }
     }
     /// Moves past the last item.
@@ -508,51 +582,82 @@ impl<'a, T: Item> Cursor<'a, T> {
         self.stack.clear();
         self.at_end = true;
     }
-    fn descend_first(&mut self, mut node: &'a Node<T>) {
+    fn descend_first(&mut self, mut node: &'a Node<T>, base: T::Summary) {
         loop {
+            self.stack.push(Frame {
+                node,
+                idx: 0,
+                base: base.clone(),
+                before: base.clone(),
+            });
             match node {
                 Node::Leaf { items, .. } => {
                     if items.is_empty() {
                         self.stack.clear();
                         self.at_end = true;
                     } else {
-                        self.stack.push((node, 0));
                         self.at_end = false;
                     }
                     return;
                 }
                 Node::Internal { children, .. } => match children.first() {
-                    Some(c) => {
-                        self.stack.push((node, 0));
-                        node = c;
+                    Some(c) => node = c,
+                    None => {
+                        self.stack.clear();
+                        self.at_end = true;
+                        return;
                     }
-                    None => return,
                 },
             }
         }
     }
-    fn descend_last(&mut self, mut node: &'a Node<T>) {
+    fn descend_last(&mut self, mut node: &'a Node<T>, mut base: T::Summary) {
         loop {
             match node {
-                Node::Leaf { items, .. } => {
-                    self.stack.push((node, items.len().saturating_sub(1)));
-                    self.at_end = items.is_empty();
+                Node::Leaf { summaries, .. } => {
+                    let idx = summaries.len().saturating_sub(1);
+                    let mut before = base.clone();
+                    summaries[..idx]
+                        .iter()
+                        .for_each(|s| Summary::add_summary(&mut before, s));
+                    self.stack.push(Frame {
+                        node,
+                        idx,
+                        base,
+                        before,
+                    });
+                    self.at_end = summaries.is_empty();
                     return;
                 }
-                Node::Internal { children, .. } => match children.last() {
-                    Some(c) => {
-                        self.stack.push((node, children.len() - 1));
-                        node = c;
-                    }
-                    None => return,
-                },
+                Node::Internal { children, .. } => {
+                    let Some(last) = children.last() else {
+                        return;
+                    };
+                    let idx = children.len() - 1;
+                    let mut before = base.clone();
+                    children[..idx]
+                        .iter()
+                        .for_each(|c| Summary::add_summary(&mut before, c.summary()));
+                    self.stack.push(Frame {
+                        node,
+                        idx,
+                        base,
+                        before: before.clone(),
+                    });
+                    base = before;
+                    node = last;
+                }
             }
         }
     }
     /// The item under the cursor; `None` at the end.
     pub fn item(&self) -> Option<&'a T> {
         match self.stack.last() {
-            Some((Node::Leaf { items, .. }, i)) if !self.at_end => items.get(*i),
+            Some(Frame {
+                node: Node::Leaf { items, .. },
+                idx,
+                ..
+            }) if !self.at_end => items.get(*idx),
             _ => None,
         }
     }
@@ -565,19 +670,29 @@ impl<'a, T: Item> Cursor<'a, T> {
         if self.at_end {
             return false;
         }
-        while let Some((node, idx)) = self.stack.pop() {
-            let len = match node {
-                Node::Leaf { items, .. } => items.len(),
-                Node::Internal { children, .. } => children.len(),
+        // Step within the leaf, then climb to the first ancestor with a next child.
+        let mut climbing = false;
+        while let Some(frame) = self.stack.last_mut() {
+            let (len, passed) = match frame.node {
+                Node::Leaf { items, summaries, .. } => (items.len(), &summaries[frame.idx]),
+                Node::Internal { children, .. } => {
+                    (children.len(), children[frame.idx].summary())
+                }
             };
-            if idx + 1 < len {
-                self.stack.push((node, idx + 1));
-                if let Node::Internal { children, .. } = node {
-                    self.descend_first(&children[idx + 1]);
+            Summary::add_summary(&mut frame.before, passed);
+            if frame.idx + 1 < len {
+                frame.idx += 1;
+                if let Node::Internal { children, .. } = frame.node {
+                    let child = &children[frame.idx];
+                    let base = frame.before.clone();
+                    self.descend_first(child, base);
                 }
                 return true;
             }
+            self.stack.pop();
+            climbing = true;
         }
+        debug_assert!(climbing);
         self.at_end = true;
         false
     }
@@ -587,72 +702,194 @@ impl<'a, T: Item> Cursor<'a, T> {
         if self.at_end {
             self.stack.clear();
             if let Some(root) = &self.tree.root {
-                self.descend_last(root);
+                self.descend_last(root, T::Summary::default());
             }
             return !self.at_end;
         }
-        let saved = self.stack.clone();
-        while let Some((node, idx)) = self.stack.pop() {
-            if idx > 0 {
-                self.stack.push((node, idx - 1));
-                if let Node::Internal { children, .. } = node {
-                    self.descend_last(&children[idx - 1]);
-                }
-                return true;
+        if self.stack.iter().all(|f| f.idx == 0) {
+            return false;
+        }
+        while self.stack.last().is_some_and(|f| f.idx == 0) {
+            self.stack.pop();
+        }
+        let Some(frame) = self.stack.last_mut() else {
+            return false;
+        };
+        frame.idx -= 1;
+        let mut before = frame.base.clone();
+        match frame.node {
+            Node::Leaf { summaries, .. } => {
+                summaries[..frame.idx]
+                    .iter()
+                    .for_each(|s| Summary::add_summary(&mut before, s));
+                frame.before = before;
+            }
+            Node::Internal { children, .. } => {
+                children[..frame.idx]
+                    .iter()
+                    .for_each(|c| Summary::add_summary(&mut before, c.summary()));
+                frame.before = before.clone();
+                let child = &children[frame.idx];
+                self.descend_last(child, before);
             }
         }
-        self.stack = saved;
-        false
+        true
     }
     /// Seeks to the first item selected by `target`/`bias` (see [`Bias`]).
     /// Returns `true` if an item was found, `false` if the cursor is now at the end.
+    ///
+    /// When the cursor is on an item and the target lies at or after it, the
+    /// search resumes from the current position: it climbs only as far as
+    /// needed and descends again, so sequential seeks cost `O(B)` amortized.
     pub fn seek<D: Dimension<T::Summary>>(&mut self, target: &D, bias: Bias) -> bool {
+        if !self.at_end && self.can_seek_forward(target, bias) {
+            return self.seek_forward(target, bias);
+        }
         self.stack.clear();
         self.at_end = true;
         let Some(root) = &self.tree.root else {
             return false;
         };
-        let mut node: &'a Node<T> = root;
-        let mut acc = D::default();
+        self.descend_seek(root, D::default(), T::Summary::default(), target, bias)
+    }
+    /// Forward resumption is valid when everything before the current item
+    /// already lies before the target (or the cursor is on the first item).
+    fn can_seek_forward<D: Dimension<T::Summary>>(&self, target: &D, bias: Bias) -> bool {
+        if self.stack.iter().all(|f| f.idx == 0) {
+            return true;
+        }
+        let Some(leaf) = self.stack.last() else {
+            return false;
+        };
+        let mut start = D::default();
+        start.add_summary(&leaf.before);
+        before(&start, target, bias)
+    }
+    fn seek_forward<D: Dimension<T::Summary>>(&mut self, target: &D, bias: Bias) -> bool {
+        let mut level = self.stack.len() - 1;
         loop {
-            match node {
+            let is_leaf_level = level + 1 == self.stack.len();
+            let frame = &mut self.stack[level];
+            let mut acc_s = frame.before.clone();
+            let from = if is_leaf_level {
+                frame.idx
+            } else {
+                if let Node::Internal { children, .. } = frame.node {
+                    Summary::add_summary(&mut acc_s, children[frame.idx].summary());
+                }
+                frame.idx + 1
+            };
+            let mut acc_d = D::default();
+            acc_d.add_summary(&acc_s);
+            let mut found = None;
+            match frame.node {
                 Node::Leaf { summaries, .. } => {
-                    for (i, s) in summaries.iter().enumerate() {
-                        let mut end = acc.clone();
+                    for (i, s) in summaries.iter().enumerate().skip(from) {
+                        let mut end = acc_d.clone();
                         end.add_summary(s);
                         if !before(&end, target, bias) {
-                            self.stack.push((node, i));
-                            self.at_end = false;
-                            return true;
+                            found = Some(i);
+                            break;
                         }
-                        acc = end;
+                        acc_d = end;
+                        Summary::add_summary(&mut acc_s, s);
                     }
-                    self.stack.clear();
-                    return false;
                 }
                 Node::Internal { children, .. } => {
-                    let mut found = None;
-                    for (i, c) in children.iter().enumerate() {
-                        let mut end = acc.clone();
+                    // `acc` currently ends the child at `idx` (when climbing).
+                    for (i, c) in children.iter().enumerate().skip(from) {
+                        let mut end = acc_d.clone();
                         end.add_summary(c.summary());
                         if !before(&end, target, bias) {
                             found = Some(i);
                             break;
                         }
-                        acc = end;
+                        acc_d = end;
+                        Summary::add_summary(&mut acc_s, c.summary());
                     }
-                    let Some(i) = found else {
-                        self.stack.clear();
-                        return false;
-                    };
-                    self.stack.push((node, i));
-                    node = &children[i];
                 }
+            }
+            if let Some(i) = found {
+                frame.idx = i;
+                frame.before = acc_s.clone();
+                let node = frame.node;
+                self.stack.truncate(level + 1);
+                if let Node::Internal { children, .. } = node {
+                    let child = &children[i];
+                    return self.descend_seek(child, acc_d, acc_s, target, bias);
+                }
+                self.at_end = false;
+                return true;
+            }
+            if level == 0 {
+                self.stack.clear();
+                self.at_end = true;
+                return false;
+            }
+            level -= 1;
+        }
+    }
+    /// Descends from `node` (whose prefix is `acc_d` / `acc_s`) to the first
+    /// item selected by the target, pushing a frame per level.
+    fn descend_seek<D: Dimension<T::Summary>>(
+        &mut self,
+        mut node: &'a Node<T>,
+        mut acc_d: D,
+        mut acc_s: T::Summary,
+        target: &D,
+        bias: Bias,
+    ) -> bool {
+        loop {
+            let base = acc_s.clone();
+            let mut found = None;
+            match node {
+                Node::Leaf { summaries, .. } => {
+                    for (i, s) in summaries.iter().enumerate() {
+                        let mut end = acc_d.clone();
+                        end.add_summary(s);
+                        if !before(&end, target, bias) {
+                            found = Some(i);
+                            break;
+                        }
+                        acc_d = end;
+                        Summary::add_summary(&mut acc_s, s);
+                    }
+                }
+                Node::Internal { children, .. } => {
+                    for (i, c) in children.iter().enumerate() {
+                        let mut end = acc_d.clone();
+                        end.add_summary(c.summary());
+                        if !before(&end, target, bias) {
+                            found = Some(i);
+                            break;
+                        }
+                        acc_d = end;
+                        Summary::add_summary(&mut acc_s, c.summary());
+                    }
+                }
+            }
+            let Some(i) = found else {
+                self.stack.clear();
+                self.at_end = true;
+                return false;
+            };
+            self.stack.push(Frame {
+                node,
+                idx: i,
+                base,
+                before: acc_s.clone(),
+            });
+            match node {
+                Node::Leaf { .. } => {
+                    self.at_end = false;
+                    return true;
+                }
+                Node::Internal { children, .. } => node = &children[i],
             }
         }
     }
     /// Position of the start of the current item in any dimension (the total
-    /// at the end). `O(B log n)`.
+    /// at the end). `O(1)`.
     pub fn start<D: Dimension<T::Summary>>(&self) -> D {
         let mut acc = D::default();
         if self.at_end {
@@ -661,26 +898,22 @@ impl<'a, T: Item> Cursor<'a, T> {
             }
             return acc;
         }
-        for (node, idx) in &self.stack {
-            match node {
-                Node::Leaf { summaries, .. } => {
-                    summaries[..*idx].iter().for_each(|s| acc.add_summary(s));
-                }
-                Node::Internal { children, .. } => {
-                    children[..*idx]
-                        .iter()
-                        .for_each(|c| acc.add_summary(c.summary()));
-                }
-            }
+        if let Some(leaf) = self.stack.last() {
+            acc.add_summary(&leaf.before);
         }
         acc
     }
-    /// Position of the end of the current item in any dimension.
+    /// Position of the end of the current item in any dimension. `O(1)`.
     pub fn end<D: Dimension<T::Summary>>(&self) -> D {
         let mut acc = self.start::<D>();
-        if let Some((Node::Leaf { summaries, .. }, i)) = self.stack.last() {
-            if !self.at_end {
-                acc.add_summary(&summaries[*i]);
+        if !self.at_end {
+            if let Some(Frame {
+                node: Node::Leaf { summaries, .. },
+                idx,
+                ..
+            }) = self.stack.last()
+            {
+                acc.add_summary(&summaries[*idx]);
             }
         }
         acc
@@ -688,7 +921,11 @@ impl<'a, T: Item> Cursor<'a, T> {
     /// Summary of the current item (`Default` at the end).
     pub fn item_summary(&self) -> T::Summary {
         match self.stack.last() {
-            Some((Node::Leaf { summaries, .. }, i)) if !self.at_end => summaries[*i].clone(),
+            Some(Frame {
+                node: Node::Leaf { summaries, .. },
+                idx,
+                ..
+            }) if !self.at_end => summaries[*idx].clone(),
             _ => T::Summary::default(),
         }
     }
