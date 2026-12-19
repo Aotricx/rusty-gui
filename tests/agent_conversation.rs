@@ -7,6 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 
 fn key(k: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers::default(),
     }
@@ -502,6 +503,7 @@ fn prompt_enter_submits_shift_enter_newlines() {
         type_text(&mut w, "hello", &fc);
         w.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key: Key::Enter,
                 modifiers: Modifiers {
                     shift: true,
@@ -556,6 +558,7 @@ fn prompt_auto_grows_to_max_then_scrolls() {
             w.handle_event(&Event::TextInput("line".into()), &fc);
             w.handle_event(
                 &Event::KeyDown {
+                    keypad: false,
                     key: Key::Enter,
                     modifiers: Modifiers {
                         shift: true,
@@ -572,6 +575,7 @@ fn prompt_auto_grows_to_max_then_scrolls() {
             w.handle_event(&Event::TextInput("x".into()), &fc);
             w.handle_event(
                 &Event::KeyDown {
+                    keypad: false,
                     key: Key::Enter,
                     modifiers: Modifiers {
                         shift: true,
@@ -668,6 +672,7 @@ fn prompt_tab_order_and_slots() {
             assert!(w.handle_event(&key(Key::Tab), &fc).handled);
         }
         let shift = Event::KeyDown {
+            keypad: false,
             key: Key::Tab,
             modifiers: Modifiers {
                 shift: true,
@@ -956,6 +961,7 @@ fn secure_input_masks_never_exposes_and_blocks_copy() {
         };
         let r1 = w.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key: Key::Character('c'),
                 modifiers: prim,
             },
@@ -967,6 +973,7 @@ fn secure_input_masks_never_exposes_and_blocks_copy() {
         // Paste appends trimmed text.
         w.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key: Key::Character('v'),
                 modifiers: prim,
             },

@@ -471,7 +471,7 @@ impl Widget for SecureInput {
                 self.insert(text);
                 repaint
             }
-            Event::KeyDown { key, modifiers } => match key {
+            Event::KeyDown { key, modifiers, .. } => match key {
                 Key::Tab => {
                     let order: Vec<Part> =
                         std::iter::once(Part::Field).chain(self.parts()).collect();

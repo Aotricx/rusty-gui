@@ -268,7 +268,15 @@ mod tests {
                 window.render();
                 assert_eq!(window.widget.redraw_request(), RedrawRequest::None);
                 for (key, count) in [(Key::Enter, 5), (Key::Character(' '), 0)] {
-                    assert!(window.dispatch(&Event::KeyDown { key, modifiers }).handled);
+                    assert!(
+                        window
+                            .dispatch(&Event::KeyDown {
+                                keypad: false,
+                                key,
+                                modifiers
+                            })
+                            .handled
+                    );
                     window.render();
                     assert_eq!(window.widget.app().0, count);
                 }

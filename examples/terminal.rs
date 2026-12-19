@@ -1,4 +1,5 @@
 //! Live Unix shell or a deterministic terminal transcript for snapshots.
+use rusty_gui::font::{self, FontRole};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::widgets::terminal::Terminal;
 use rusty_gui::{Theme, Widget, WindowConfig, run_window};
@@ -21,16 +22,49 @@ pub(crate) const SESSION: &str = concat!(
     "\x1b[1;36m~/atlas\x1b[0m  \x1b[35mmain\x1b[0m  $ "
 );
 
+/// A full-screen application: alternate screen, box drawing, blocks, CJK, emoji and a status bar.
+pub(crate) const TUI: &str = concat!(
+    "\x1b[?1049h\x1b[2J\x1b[H",
+    "\x1b[1;36m htop \x1b[0m \x1b[32m||||||||\x1b[0m\x1b[90m||||||\x1b[0m 57.1%   \x1b[2mTasks: 212, 1 running\x1b[0m\r\n",
+    "┌──────────┬──────────────────────┬────────┐\r\n",
+    "│\x1b[30;46m PID      \x1b[0m│\x1b[30;46m COMMAND              \x1b[0m│\x1b[30;46m CPU%   \x1b[0m│\r\n",
+    "├──────────┼──────────────────────┼────────┤\r\n",
+    "│ 4242     │ \x1b[1mcargo\x1b[0m test           │\x1b[31m 93.2   \x1b[0m│\r\n",
+    "│ 4243     │ \x1b[3mrustc\x1b[0m                │\x1b[33m 41.0   \x1b[0m│\r\n",
+    "│ 4244     │ 日本語 🙂 emoji      │\x1b[32m  0.3   \x1b[0m│\r\n",
+    "╞══════════╧══════════════════════╧════════╡\r\n",
+    "│ ░▒▓█ ▀▄ ▌▐ \x1b[4munderline\x1b[0m \x1b[9mstrike\x1b[0m \x1b[38;2;250;180;60mtruecolor\x1b[0m    │\r\n",
+    "└──────────────────────────────────────────┘\r\n",
+    "\x1b[24;1H\x1b[30;46mF1\x1b[0m\x1b[7mHelp \x1b[0m\x1b[38;5;208m F10 \x1b[0mQuit"
+);
+
+/// Pick a fixed-pitch family so every column lines up; the bundled default is proportional.
+fn choose_mono_font() {
+    for name in [
+        "Menlo",
+        "SF Mono",
+        "DejaVu Sans Mono",
+        "Liberation Mono",
+        "Consolas",
+    ] {
+        if font::set_family(FontRole::Mono, Some(name)).is_ok() {
+            return;
+        }
+    }
+}
+
 fn main() -> Result<(), String> {
+    choose_mono_font();
     let args: Vec<_> = std::env::args().collect();
     let theme = if args.iter().any(|s| s == "--light") {
         Theme::default_light()
     } else {
         Theme::default_dark()
     };
-    let (width, height) = (780, 444);
+    let tui = args.iter().any(|s| s == "--tui");
+    let (width, height) = (780, if tui { 540 } else { 444 });
     let mut term = Terminal::new();
-    term.feed_bytes(SESSION.as_bytes());
+    term.feed_bytes(if tui { TUI } else { SESSION }.as_bytes());
     if let Some(i) = args.iter().position(|s| s == "--snapshot") {
         let path = args.get(i + 1).ok_or("missing snapshot path")?;
         let mut host = HeadlessHost::new(term, theme, width, height, 2., false);

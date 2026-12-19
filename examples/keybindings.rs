@@ -259,7 +259,11 @@ impl DeclarativeWidget<Message> for Board<'_> {
 }
 
 fn press(host: &mut ApplicationHost<Demo>, key: Key, modifiers: Modifiers) {
-    host.dispatch(&Event::KeyDown { key, modifiers });
+    host.dispatch(&Event::KeyDown {
+        keypad: false,
+        key,
+        modifiers,
+    });
 }
 
 fn main() -> Result<(), String> {

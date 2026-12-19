@@ -319,7 +319,7 @@ impl Model for Confirmation {
                 ..EventResponse::IGNORED
             });
         }
-        let Event::KeyDown { key, modifiers } = e else {
+        let Event::KeyDown { key, modifiers, .. } = e else {
             return None;
         };
         if !self.pending()

@@ -4,10 +4,19 @@
 //! On macOS this automatically loads Apple San Francisco (`SFNS.ttf`), and on Linux it prefers
 //! Adwaita Sans (Inter), Noto Sans, Liberation Sans, or DejaVu Sans — zero third-party crates.
 
+mod families;
+pub use families::{
+    FontError, FontFace, FontFamily, FontconfigEnv, find_family, fontconfig_dirs,
+    installed_families, read_font_file, refresh_installed_families, scan_font_dirs,
+    system_font_dirs,
+};
+
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::geometry::{Point, Size};
 use crate::ttf::{RasterGlyph, TrueTypeFont};
@@ -22,6 +31,8 @@ pub enum FontWeight {
     Medium,
     /// Headings and emphasis (`600`).
     SemiBold,
+    /// Strong emphasis (`700`). Uses a family's bold face when one is selected.
+    Bold,
 }
 
 impl FontWeight {
@@ -32,6 +43,7 @@ impl FontWeight {
             Self::Regular => 0.044,
             Self::Medium => 0.056,
             Self::SemiBold => 0.070,
+            Self::Bold => 0.084,
         }
     }
 
@@ -42,6 +54,18 @@ impl FontWeight {
             Self::Regular => 0.0,
             Self::Medium => (px_size * 0.022).clamp(0.25, 0.75),
             Self::SemiBold => (px_size * 0.046).clamp(0.55, 1.15),
+            Self::Bold => (px_size * 0.066).clamp(0.8, 1.6),
+        }
+    }
+
+    /// CSS-style numeric weight.
+    #[must_use]
+    pub const fn class(self) -> u16 {
+        match self {
+            Self::Regular => 400,
+            Self::Medium => 500,
+            Self::SemiBold => 600,
+            Self::Bold => 700,
         }
     }
 }
@@ -95,11 +119,18 @@ static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
     [const { OnceLock::new() }; CANDIDATES.len()];
 
 fn face(index: usize) -> Option<&'static TrueTypeFont> {
-    // Slots past the fixed candidate list belong to the lazily built system fallback chain.
-    let Some(slot) = FACES.get(index) else {
-        return crate::font_fallback::face(index.checked_sub(FACES.len())?);
-    };
-    slot.get_or_init(|| TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0))
+    if index >= FACES.len() {
+        // Even slots hold registered faces, odd slots hold system fallbacks.
+        let slot = index - FACES.len();
+        return if slot % 2 == 0 {
+            dynamic_face(slot / 2)
+        } else {
+            crate::font_fallback::face(slot / 2)
+        };
+    }
+    FACES
+        .get(index)?
+        .get_or_init(|| TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0))
         .as_ref()
 }
 
@@ -114,9 +145,17 @@ pub fn has_system_truetype() -> bool {
     primary().is_some()
 }
 
-fn resolve(ch: char) -> (usize, u16) {
+fn resolve(ch: char, chain: &Chain) -> (usize, u16) {
+    if let Some(head) = chain.head {
+        if let Some(f) = face(head) {
+            let id = f.glyph_index(ch);
+            if id != 0 {
+                return (head, id);
+            }
+        }
+    }
     let Some(first) = primary() else {
-        return (usize::MAX, 0);
+        return (chain.head.unwrap_or(usize::MAX), 0);
     };
     for i in first..FACES.len() {
         if let Some(f) = face(i) {
@@ -129,9 +168,281 @@ fn resolve(ch: char) -> (usize, u16) {
     // Not in any built-in face: consult the system fallback chain (CoreText cascade on
     // macOS, scanned font folders on Linux, Segoe faces on Windows).
     if let Some((slot, id)) = crate::font_fallback::resolve(ch) {
-        return (FACES.len() + slot, id);
+        return (FACES.len() + slot * 2 + 1, id);
     }
     (first, 0)
+}
+
+/// Which text system font a run of text uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontRole {
+    /// Interface text.
+    #[default]
+    Ui,
+    /// Code, terminals and other fixed-pitch text.
+    Mono,
+}
+
+/// Upright or italic slant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontStyle {
+    /// Upright.
+    #[default]
+    Normal,
+    /// Italic or oblique, when the selected family has such a face.
+    Italic,
+}
+
+/// Names of the families to use for each [`FontRole`]; `None` keeps the built-in default.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FontSettings {
+    /// Interface family.
+    pub ui: Option<String>,
+    /// Monospace family.
+    pub mono: Option<String>,
+}
+
+struct LoadedFace {
+    index: usize,
+    weight: u16,
+    italic: bool,
+}
+
+struct LoadedFamily {
+    name: String,
+    faces: Vec<LoadedFace>,
+}
+
+struct DynamicFace {
+    path: std::path::PathBuf,
+    collection: usize,
+    font: Option<&'static TrueTypeFont>,
+}
+
+/// Faces loaded at runtime. They are kept for the life of the process (each distinct file is
+/// read once), so a `&'static` reference stays valid while glyph caches mention its index.
+static DYNAMIC: Mutex<Vec<DynamicFace>> = Mutex::new(Vec::new());
+static SELECTION: RwLock<[Option<Arc<LoadedFamily>>; 2]> = RwLock::new([None, None]);
+static CUSTOM: AtomicBool = AtomicBool::new(false);
+/// A value that changes whenever the text system's output for the same string could change:
+/// font registration or the active role and style. Used by frame damage tracking.
+pub(crate) fn tracking_key() -> u64 {
+    let (role, style) = CURRENT.get();
+    (GENERATION.load(Ordering::Relaxed) << 8) ^ ((role as u64) << 4) ^ (style as u64)
+}
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static CURRENT: Cell<(FontRole, FontStyle)> = const { Cell::new((FontRole::Ui, FontStyle::Normal)) };
+}
+
+fn dynamic_face(slot: usize) -> Option<&'static TrueTypeFont> {
+    DYNAMIC
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(slot)?
+        .font
+}
+
+/// Reads (once) and registers a family face, returning its face-table index.
+fn register_face(face: &FontFace) -> Option<usize> {
+    let mut table = DYNAMIC.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = match table
+        .iter()
+        .position(|d| d.path == face.path && d.collection == face.collection_index)
+    {
+        Some(slot) => slot,
+        None => {
+            let font = fs::read(&face.path)
+                .ok()
+                .and_then(|bytes| TrueTypeFont::from_bytes(bytes, face.collection_index))
+                .map(|f| &*Box::leak(Box::new(f)));
+            table.push(DynamicFace {
+                path: face.path.clone(),
+                collection: face.collection_index,
+                font,
+            });
+            table.len() - 1
+        }
+    };
+    table[slot].font?;
+    Some(FACES.len() + slot * 2)
+}
+
+/// The face a run should try first, and how much synthetic weight it still needs.
+struct Chain {
+    head: Option<usize>,
+    head_weight: FontWeight,
+    weight: FontWeight,
+}
+
+impl Chain {
+    fn current(weight: FontWeight) -> Self {
+        let plain = Self {
+            head: None,
+            head_weight: weight,
+            weight,
+        };
+        if !CUSTOM.load(Ordering::Relaxed) {
+            return plain;
+        }
+        let (role, style) = CURRENT.get();
+        let selected = SELECTION.read().unwrap_or_else(|e| e.into_inner());
+        let Some(family) = &selected[role as usize] else {
+            return plain;
+        };
+        let want = weight.class();
+        let italic = style == FontStyle::Italic;
+        let pick = |want_italic: bool| {
+            family
+                .faces
+                .iter()
+                .filter(|f| f.italic == want_italic)
+                .min_by_key(|f| (f.weight.abs_diff(want), f.weight))
+        };
+        let chosen = if italic {
+            pick(true).or_else(|| pick(false))
+        } else {
+            pick(false)
+        };
+        let Some(face) = chosen else {
+            return plain;
+        };
+        // A face that already carries the weight needs no synthetic emboldening.
+        let head_weight = if face.weight + 50 >= want {
+            FontWeight::Regular
+        } else {
+            weight
+        };
+        Self {
+            head: Some(face.index),
+            head_weight,
+            weight,
+        }
+    }
+
+    fn weight_for(&self, face: usize) -> FontWeight {
+        if self.head == Some(face) {
+            self.head_weight
+        } else {
+            self.weight
+        }
+    }
+}
+
+/// Incremented every time a family selection changes. Widgets and hosts that cache text
+/// measurements should key them on this value; after changing it call
+/// [`WindowHandle::request_redraw`](crate::platform::WindowHandle::request_redraw) so every
+/// window lays out again.
+#[must_use]
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+/// The family name selected for `role`, or `None` for the built-in default.
+#[must_use]
+pub fn family_name(role: FontRole) -> Option<String> {
+    SELECTION.read().unwrap_or_else(|e| e.into_inner())[role as usize]
+        .as_ref()
+        .map(|f| f.name.clone())
+}
+
+/// Selects an installed family by name for `role` (`None` restores the built-in default).
+/// Faces are read from disk once. Glyphs the family lacks fall back, per glyph, to the
+/// built-in default faces. On error the previous selection stays in effect.
+pub fn set_family(role: FontRole, name: Option<&str>) -> Result<(), FontError> {
+    match name {
+        None => set_family_from(role, None),
+        Some(name) => {
+            let family = find_family(name).ok_or_else(|| FontError::NotFound(name.to_owned()))?;
+            set_family_from(role, Some(&family))
+        }
+    }
+}
+
+/// Like [`set_family`] for a family already obtained from [`installed_families`] or
+/// [`scan_font_dirs`] (for example fonts shipped in an app folder).
+pub fn set_family_from(role: FontRole, family: Option<&FontFamily>) -> Result<(), FontError> {
+    let loaded = match family {
+        None => None,
+        Some(family) => {
+            let faces: Vec<LoadedFace> = family
+                .faces
+                .iter()
+                .filter_map(|f| {
+                    Some(LoadedFace {
+                        index: register_face(f)?,
+                        weight: f.weight,
+                        italic: f.italic,
+                    })
+                })
+                .collect();
+            if faces.is_empty() {
+                return Err(FontError::Unreadable(family.name.clone()));
+            }
+            Some(Arc::new(LoadedFamily {
+                name: family.name.clone(),
+                faces,
+            }))
+        }
+    };
+    {
+        let mut selection = SELECTION.write().unwrap_or_else(|e| e.into_inner());
+        selection[role as usize] = loaded;
+        CUSTOM.store(selection.iter().any(Option::is_some), Ordering::Relaxed);
+    }
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Applies both families of `settings`, returning the role and error of each one that could
+/// not be applied (the others still take effect).
+pub fn apply_settings(settings: &FontSettings) -> Vec<(FontRole, FontError)> {
+    [
+        (FontRole::Ui, &settings.ui),
+        (FontRole::Mono, &settings.mono),
+    ]
+    .into_iter()
+    .filter_map(|(role, name)| {
+        set_family(role, name.as_deref())
+            .err()
+            .map(|error| (role, error))
+    })
+    .collect()
+}
+
+/// Runs `f` with every measurement, shaping and drawing call on this thread using `role` and
+/// `style`. Widgets that show code or terminal text wrap their layout and paint in this.
+pub fn with_text_style<R>(role: FontRole, style: FontStyle, f: impl FnOnce() -> R) -> R {
+    let previous = CURRENT.replace((role, style));
+    let result = f();
+    CURRENT.set(previous);
+    result
+}
+
+/// [`shape_run`] for a specific role and slant.
+#[must_use]
+pub fn shape_run_styled(
+    text: &str,
+    font_size: f32,
+    weight: FontWeight,
+    role: FontRole,
+    style: FontStyle,
+) -> ShapedRun {
+    with_text_style(role, style, || shape_run(text, font_size, weight))
+}
+
+/// [`measure_text`] for a specific role and slant.
+#[must_use]
+pub fn measure_text_styled(
+    text: &str,
+    font_size: f32,
+    weight: FontWeight,
+    role: FontRole,
+    style: FontStyle,
+) -> Size {
+    with_text_style(role, style, || measure_text(text, font_size, weight))
 }
 
 /// A glyph in visual order with its source cluster in the original UTF-8 string.
@@ -163,6 +474,7 @@ pub struct ShapedRun {
 /// kerning. Contextual substitutions and bidi reordering are not performed.
 #[must_use]
 pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
+    let chain = Chain::current(weight);
     let mut glyphs = Vec::with_capacity(text.len());
     let mut width = 0.;
     let mut previous = None;
@@ -179,7 +491,7 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
                 let (face_index, glyph_id) = text[start..end]
                     .chars()
                     .next()
-                    .map(resolve)
+                    .map(|c| resolve(c, &chain))
                     .unwrap_or((usize::MAX, 0));
                 glyphs.push(ShapedGlyph {
                     cluster: start..end,
@@ -198,9 +510,9 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
         for ch in text[start..end].chars() {
             let hidden = invisible(ch);
             let (index, id) = if hidden {
-                (primary().unwrap_or(usize::MAX), 0)
+                (chain.head.or(primary()).unwrap_or(usize::MAX), 0)
             } else {
-                resolve(ch)
+                resolve(ch, &chain)
             };
             let mut kern = 0.;
             let advance = if hidden {
@@ -214,7 +526,7 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
                 previous = Some((index, id));
                 let a = f.advance_px(id, font_size);
                 if a > 0. {
-                    a + weight.extra_weight_px(font_size) * 0.45 + kern
+                    a + chain.weight_for(index).extra_weight_px(font_size) * 0.45 + kern
                 } else {
                     0.
                 }
@@ -395,7 +707,8 @@ pub(crate) fn shape_truetype_line(
     scale_factor: f32,
     weight: FontWeight,
 ) -> Option<Vec<RasterPlacement>> {
-    let f = face(primary()?)?;
+    let chain = Chain::current(weight);
+    let f = face(chain.head.or_else(primary)?)?;
     let px = (font_size * scale_factor).max(1.);
     let baseline =
         (line_height(font_size) * scale_factor + f.ascent_px(px) + f.descent_px(px)) * 0.5;
@@ -407,7 +720,7 @@ pub(crate) fn shape_truetype_line(
             face: g.face_index,
             glyph_id: g.glyph_id,
             px_tenths: (px * 10.).round() as u32,
-            weight,
+            weight: chain.weight_for(g.face_index),
         };
         let raster = if g.hidden {
             Arc::new(RasterGlyph {
@@ -531,7 +844,7 @@ mod tests {
             for ch in (0x80..=0xffff).filter_map(char::from_u32) {
                 let id = other.glyph_index(ch);
                 if id != 0 && base.glyph_index(ch) == 0 {
-                    let (slot, mapping) = resolve(ch);
+                    let (slot, mapping) = resolve(ch, &Chain::current(FontWeight::Regular));
                     assert!((first + 1..=i).contains(&slot));
                     assert_ne!(mapping, 0);
                     return;
@@ -575,7 +888,7 @@ pub fn needs_fallback(text: &str) -> bool {
     if text.is_ascii() {
         return false;
     }
-    let slot = primary();
+    let slot = Chain::current(FontWeight::Regular).head.or_else(primary);
     let primary = slot.and_then(face);
     text.chars().any(|ch| {
         if ch.is_ascii() || ch.is_whitespace() {
@@ -703,7 +1016,9 @@ pub(crate) fn fallback_pieces(
         }) = glyph
         {
             let baseline = (origin.y + line_height(font_size) * 0.5) * scale
-                + primary()
+                + Chain::current(weight)
+                    .head
+                    .or_else(primary)
                     .and_then(face)
                     .map_or(px * 0.35, |f| (f.ascent_px(px) + f.descent_px(px)) * 0.5);
             let rect = crate::Rect::new(

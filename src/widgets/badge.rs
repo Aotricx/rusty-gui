@@ -29,7 +29,8 @@ pub enum Tone {
     Info,
 }
 impl Tone {
-    pub(super) fn color(self, t: &Theme) -> Color {
+    /// Resolves the tone to its theme foreground colour (before any contrast fallback).
+    pub fn color(self, t: &Theme) -> Color {
         let p = &t.palette;
         match self {
             Self::Neutral => p.muted,

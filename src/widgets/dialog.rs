@@ -787,7 +787,7 @@ impl Dialog {
             };
         }
         let count = self.count();
-        if let Event::KeyDown { key, modifiers } = e {
+        if let Event::KeyDown { key, modifiers, .. } = e {
             if !modal && !ctx.is_focused(self.id()) {
                 return EventResponse::IGNORED;
             }

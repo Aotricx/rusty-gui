@@ -1,0 +1,1656 @@
+//! Rich text editor: formatted blocks, lists, tasks, quotes, code, links, pictures and `@` mentions.
+//!
+//! The document model, Markdown and HTML live in [`crate::richtext`]; this widget lays the
+//! blocks out, draws them and turns keyboard, pointer and input-method events into edits.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::clipboard::{Clipboard, SystemClipboard};
+use crate::font::{self, FontRole, FontStyle, FontWeight};
+use crate::input::CursorIcon;
+use crate::richtext::{
+    Block, BlockKind, Doc, Editor, ImageSyntax, Mark, Marks, Pos, Selection, html, markdown,
+    prosemirror,
+};
+use crate::scene::ImageData;
+use crate::text::{StyleRun, TextLayout, TextPosition, WrapMode};
+use crate::widget::{LayerEntry, LayerKind, LayerStack};
+use crate::{
+    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets, Key,
+    LayoutNode, MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
+};
+
+const BLINK_MS: f32 = 530.;
+const MAX_SUGGESTIONS: usize = 6;
+
+/// A person who can be mentioned with `@`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mention {
+    /// Stable identifier stored with the mention.
+    pub id: String,
+    /// Name inserted after the `@`.
+    pub label: String,
+}
+
+#[derive(Clone)]
+struct Seg {
+    range: Range<usize>,
+    marks: Marks,
+    preedit: bool,
+}
+
+struct Geo {
+    y: f32,
+    height: f32,
+    text_x: f32,
+    top: f32,
+    size: f32,
+    weight: FontWeight,
+    mono: bool,
+    text: String,
+    segs: Vec<Seg>,
+    layout: Option<TextLayout>,
+    /// Number shown for a numbered item.
+    number: usize,
+    image: Option<Rect>,
+}
+
+struct Suggest {
+    block: usize,
+    start: usize,
+    items: Vec<Mention>,
+    selected: usize,
+}
+
+/// Multi-line editor for formatted text.
+pub struct RichTextEditor {
+    id: WidgetId,
+    editor: Editor,
+    clipboard: Rc<RefCell<dyn Clipboard>>,
+    layers: Rc<RefCell<LayerStack>>,
+    placeholder: String,
+    disabled: bool,
+    reader: bool,
+    people: Vec<Mention>,
+    images: HashMap<String, Arc<ImageData>>,
+    bounds: Rect,
+    content: Rect,
+    geo: Vec<Geo>,
+    content_h: f32,
+    geo_key: Option<(u64, u32, u32, bool, u64, u64)>,
+    scroll_y: f32,
+    blink_ms: f32,
+    dragging: bool,
+    goal_x: Option<f32>,
+    preedit: Option<(String, Option<Range<usize>>)>,
+    suggest: Option<Suggest>,
+    popup: Rect,
+    suggest_dismissed: Option<(usize, usize)>,
+    hovered_link: bool,
+    seen_revision: u64,
+    link_requested: bool,
+    activated: Option<String>,
+    pasted_image: Option<Vec<u8>>,
+    layout_rev: u64,
+}
+
+impl Default for RichTextEditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RichTextEditor {
+    /// An empty, enabled editor.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            editor: Editor::new(Doc::default()),
+            clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
+            layers: Rc::default(),
+            placeholder: String::new(),
+            disabled: false,
+            reader: false,
+            people: Vec::new(),
+            images: HashMap::new(),
+            bounds: Rect::ZERO,
+            content: Rect::ZERO,
+            geo: Vec::new(),
+            content_h: 0.,
+            geo_key: None,
+            scroll_y: 0.,
+            blink_ms: 0.,
+            dragging: false,
+            goal_x: None,
+            preedit: None,
+            suggest: None,
+            popup: Rect::ZERO,
+            suggest_dismissed: None,
+            hovered_link: false,
+            seen_revision: 0,
+            link_requested: false,
+            activated: None,
+            pasted_image: None,
+            layout_rev: 0,
+        }
+    }
+    /// Starts from Markdown (the attachment tag `[IMAGE:url]` is understood too).
+    #[must_use]
+    pub fn with_markdown(mut self, source: &str) -> Self {
+        self.set_markdown(source);
+        self
+    }
+    /// Uses `clipboard` instead of the system clipboard.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = Rc::new(RefCell::new(clipboard));
+        self
+    }
+    /// Shares the host's dismissal stack so Escape closes the mention list before anything below it.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
+        self.layers = layers;
+        self
+    }
+    /// Assigns the widget's identifier.
+    #[must_use]
+    pub fn with_id(mut self, id: WidgetId) -> Self {
+        self.id = id;
+        self
+    }
+    /// Text shown while the document is empty.
+    #[must_use]
+    pub fn with_placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = text.into();
+        self
+    }
+    /// The people `@` offers.
+    #[must_use]
+    pub fn with_people(mut self, people: Vec<Mention>) -> Self {
+        self.people = people;
+        self
+    }
+    /// Shows the document as flowing text only, for reading a stored description or comment: no
+    /// box, border or padding, no caret or selection, no focus, and a plain click on a link
+    /// activates it ([`Self::take_activated_link`]). Text is drawn on the surrounding `surface`.
+    #[must_use]
+    pub fn with_reader(mut self) -> Self {
+        self.reader = true;
+        self.disabled = true;
+        self
+    }
+    /// Height of the laid-out document in logical pixels, valid after a layout at the current
+    /// width. A reader is exactly this tall.
+    #[must_use]
+    pub fn content_height(&self) -> f32 {
+        self.content_h
+    }
+    /// Enables or disables editing.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+        self.dragging = false;
+        self.close_suggestions();
+    }
+    /// Replaces the people `@` offers.
+    pub fn set_people(&mut self, people: Vec<Mention>) {
+        self.people = people;
+    }
+    /// Supplies the decoded picture for blocks whose source is `src`.
+    pub fn set_image(&mut self, src: &str, image: Arc<ImageData>) {
+        self.images.insert(src.to_owned(), image);
+        self.layout_rev += 1;
+    }
+    /// Replaces the document with Markdown, clearing undo history.
+    pub fn set_markdown(&mut self, source: &str) {
+        self.editor.set_doc(markdown::parse(source));
+        self.seen_revision = self.editor.revision();
+        self.scroll_y = 0.;
+        self.preedit = None;
+        self.close_suggestions();
+    }
+    /// Replaces the document with an HTML fragment, clearing undo history.
+    pub fn set_html(&mut self, source: &str) {
+        self.set_doc(html::parse(source));
+    }
+    /// Replaces the document with ProseMirror JSON text. Returns `false`, leaving the document
+    /// untouched, when the text is not a `doc` node.
+    pub fn set_prosemirror(&mut self, source: &str) -> bool {
+        match prosemirror::parse_str(source) {
+            Some(doc) => {
+                self.set_doc(doc);
+                true
+            }
+            None => false,
+        }
+    }
+    /// Replaces the document, clearing undo history.
+    pub fn set_doc(&mut self, doc: Doc) {
+        self.editor.set_doc(doc);
+        self.seen_revision = self.editor.revision();
+        self.scroll_y = 0.;
+        self.preedit = None;
+        self.close_suggestions();
+    }
+    /// The document as ProseMirror JSON text.
+    #[must_use]
+    pub fn prosemirror(&self) -> String {
+        prosemirror::render_string(self.editor.doc())
+    }
+    /// The document as Markdown.
+    #[must_use]
+    pub fn markdown(&self, images: ImageSyntax) -> String {
+        markdown::render(self.editor.doc(), images)
+    }
+    /// The document as an HTML fragment.
+    #[must_use]
+    pub fn html(&self) -> String {
+        html::render(self.editor.doc())
+    }
+    /// The document.
+    #[must_use]
+    pub fn doc(&self) -> &Doc {
+        self.editor.doc()
+    }
+    /// The editor, for toolbars and commands. Changes made through it show on the next layout.
+    pub fn editor_mut(&mut self) -> &mut Editor {
+        self.layout_rev += 1;
+        &mut self.editor
+    }
+    /// The editor.
+    #[must_use]
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+    /// Whether the document changed since the last call.
+    pub fn take_changed(&mut self) -> bool {
+        let changed = self.editor.revision() != self.seen_revision;
+        self.seen_revision = self.editor.revision();
+        changed
+    }
+    /// Whether the user asked to edit a link (Mod+K) since the last call.
+    pub fn take_link_request(&mut self) -> bool {
+        std::mem::take(&mut self.link_requested)
+    }
+    /// The web or mail address of a link activated with Mod+click since the last call.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        self.activated.take()
+    }
+    /// PNG bytes pasted from the clipboard, for the host to store and insert with
+    /// [`Editor::insert_image`].
+    pub fn take_pasted_image(&mut self) -> Option<Vec<u8>> {
+        self.pasted_image.take()
+    }
+    /// Screen rectangle of the open mention list, if any.
+    #[must_use]
+    pub fn overlay_bounds(&self) -> Option<Rect> {
+        self.suggest.as_ref().map(|_| self.popup)
+    }
+
+    // ---- metrics ----
+
+    fn target(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.control_heights.touch
+        } else {
+            ctx.theme.control_heights.xs
+        }
+    }
+    fn pad_of(&self, ctx: &UiContext<'_>) -> Insets {
+        if self.reader {
+            Insets::ZERO
+        } else {
+            Self::pad(ctx)
+        }
+    }
+    fn pad(ctx: &UiContext<'_>) -> Insets {
+        let s = &ctx.theme.spacing;
+        let v = if ctx.compact { s.s2 } else { s.s1_5 };
+        Insets {
+            top: v,
+            right: s.s3,
+            bottom: v,
+            left: s.s3,
+        }
+    }
+    fn copy(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.type_scale.copy_lg
+        } else {
+            ctx.theme.type_scale.copy
+        }
+    }
+    fn block_font(kind: &BlockKind, ctx: &UiContext<'_>) -> (f32, FontWeight) {
+        let t = &ctx.theme.type_scale;
+        match kind {
+            BlockKind::Heading(1) => (t.heading, FontWeight::SemiBold),
+            BlockKind::Heading(2) => (t.copy_lg.max(Self::copy(ctx)), FontWeight::SemiBold),
+            BlockKind::Heading(_) => (Self::copy(ctx), FontWeight::SemiBold),
+            _ => (Self::copy(ctx), FontWeight::Regular),
+        }
+    }
+
+    fn build(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = &t.spacing;
+        let width = self.content.width.max(1.);
+        let caret = self.editor.selection().head;
+        let preedit = self.preedit.as_ref().map(|p| p.0.clone());
+        let step = s.s5;
+        let gutter = s.s6;
+        let doc = self.editor.doc();
+        let mut y = 0.;
+        let mut counters = [0usize; 6];
+        let mut prev: Option<&Block> = None;
+        let mut out = Vec::with_capacity(doc.blocks.len());
+        for (i, block) in doc.blocks.iter().enumerate() {
+            if let Some(p) = prev {
+                y += if p.kind.is_list() && block.kind.is_list() {
+                    s.s0_5
+                } else if p.kind == BlockKind::Quote && block.kind == BlockKind::Quote {
+                    s.s1
+                } else {
+                    s.s2
+                };
+            }
+            if block.kind == BlockKind::Numbered {
+                counters[block.indent as usize] += 1;
+                for c in counters.iter_mut().skip(block.indent as usize + 1) {
+                    *c = 0;
+                }
+            } else {
+                counters = [0; 6];
+            }
+            let (size, weight) = Self::block_font(&block.kind, ctx);
+            let mono = matches!(block.kind, BlockKind::Code { .. });
+            let (mut text_x, mut top) = (0., 0.);
+            let mut text_w = width;
+            match &block.kind {
+                k if k.is_list() => {
+                    let lead = block.indent as f32 * step + gutter;
+                    text_x = lead;
+                    text_w = (width - lead).max(1.);
+                }
+                BlockKind::Quote => {
+                    text_x = s.s4;
+                    text_w = (width - s.s4).max(1.);
+                }
+                BlockKind::Code { .. } => {
+                    text_x = s.s2;
+                    top = s.s2;
+                    text_w = (width - 2. * s.s2).max(1.);
+                }
+                _ => {}
+            }
+            let mut geo = Geo {
+                y,
+                height: 0.,
+                text_x,
+                top,
+                size,
+                weight,
+                mono,
+                text: String::new(),
+                segs: Vec::new(),
+                layout: None,
+                number: counters[block.indent as usize],
+                image: None,
+            };
+            if block.kind.has_text() {
+                let mut at = 0;
+                let mut inserted = false;
+                for run in &block.runs {
+                    let end = at + run.text.len();
+                    let caret_in = i == caret.block
+                        && preedit.is_some()
+                        && !inserted
+                        && caret.offset >= at
+                        && caret.offset <= end;
+                    if caret_in {
+                        let cut = caret.offset - at;
+                        for (piece, pre) in [
+                            (&run.text[..cut], false),
+                            (preedit.as_deref().unwrap_or(""), true),
+                            (&run.text[cut..], false),
+                        ] {
+                            push_seg(&mut geo, piece, &run.marks, pre);
+                        }
+                        inserted = true;
+                    } else {
+                        push_seg(&mut geo, &run.text, &run.marks, false);
+                    }
+                    at = end;
+                }
+                if i == caret.block && preedit.is_some() && !inserted {
+                    push_seg(
+                        &mut geo,
+                        preedit.as_deref().unwrap_or(""),
+                        &Marks::default(),
+                        true,
+                    );
+                }
+                let styles: Vec<StyleRun> = geo
+                    .segs
+                    .iter()
+                    .map(|seg| {
+                        let w = if seg.marks.bold {
+                            FontWeight::Bold
+                        } else {
+                            weight
+                        };
+                        StyleRun::new(seg.range.clone(), w).with_padding(if seg.marks.code {
+                            s.s1
+                        } else {
+                            0.
+                        })
+                    })
+                    .collect();
+                let build = || {
+                    TextLayout::styled(
+                        &geo.text,
+                        size,
+                        weight,
+                        WrapMode::Word,
+                        Some(text_w),
+                        &styles,
+                    )
+                };
+                let layout = if mono {
+                    font::with_text_style(FontRole::Mono, FontStyle::Normal, build)
+                } else {
+                    build()
+                };
+                let text_h = layout.size.height.max(font::line_height(size));
+                let mut h = text_h;
+                if block.kind.is_list() && matches!(block.kind, BlockKind::Task { .. }) {
+                    h = h.max(Self::target(ctx));
+                    // Text sits centered beside the box in a touch-sized row.
+                    geo.top = top + (h - text_h) * 0.5;
+                }
+                geo.height = h + 2. * top;
+                geo.layout = Some(layout);
+            } else if let BlockKind::Image { src, .. } = &block.kind {
+                let (w, h) = match self.images.get(src) {
+                    Some(img) if img.width() > 0 => {
+                        let w = (img.width() as f32).min(width).min(s.s8 * 12.);
+                        (
+                            w,
+                            (w * img.height() as f32 / img.width() as f32).min(s.s8 * 8.),
+                        )
+                    }
+                    _ => (width.min(s.s8 * 6.), s.s8 * 2.),
+                };
+                geo.image = Some(Rect::new(0., 0., w, h));
+                geo.height = h;
+            } else {
+                geo.height = s.s3;
+            }
+            y += geo.height;
+            out.push(geo);
+            prev = Some(block);
+        }
+        self.content_h = y;
+        self.geo = out;
+    }
+
+    fn view_h(&self) -> f32 {
+        self.content.height
+    }
+    fn clamp_scroll(&mut self) {
+        self.scroll_y = self
+            .scroll_y
+            .clamp(0., (self.content_h - self.view_h()).max(0.));
+    }
+    fn origin(&self) -> Point {
+        Point::new(self.content.x, self.content.y - self.scroll_y)
+    }
+    fn disp(&self, block: usize, offset: usize) -> usize {
+        match (&self.preedit, self.editor.selection().head) {
+            (Some(p), c) if c.block == block && offset > c.offset => offset + p.0.len(),
+            _ => offset,
+        }
+    }
+    fn undisp(&self, block: usize, offset: usize) -> usize {
+        match (&self.preedit, self.editor.selection().head) {
+            (Some(p), c) if c.block == block && offset > c.offset => {
+                if offset <= c.offset + p.0.len() {
+                    c.offset
+                } else {
+                    offset - p.0.len()
+                }
+            }
+            _ => offset,
+        }
+    }
+    /// Caret rectangle in content coordinates (unscrolled).
+    fn caret_rect(&self, pos: Pos, width: f32) -> Option<Rect> {
+        let g = self.geo.get(pos.block)?;
+        let Some(layout) = &g.layout else {
+            return Some(Rect::new(g.text_x, g.y, width, g.height));
+        };
+        let mut off = self.disp(pos.block, pos.offset);
+        if let (Some(p), true) = (
+            &self.preedit,
+            pos.block == self.editor.selection().head.block && pos == self.editor.selection().head,
+        ) {
+            off = pos.offset + p.1.as_ref().map_or(p.0.len(), |r| r.end.min(p.0.len()));
+        }
+        let r = layout.caret_rect(TextPosition::at(off.min(layout.text().len())), width);
+        Some(Rect::new(
+            g.text_x + r.x,
+            g.y + g.top + r.y,
+            r.width,
+            r.height,
+        ))
+    }
+    fn pos_at(&self, p: Point) -> Pos {
+        let n = self.geo.len();
+        let mut at = n - 1;
+        for (i, g) in self.geo.iter().enumerate() {
+            let next = self
+                .geo
+                .get(i + 1)
+                .map_or(f32::INFINITY, |n| (g.y + g.height + n.y) * 0.5);
+            if p.y < next {
+                at = i;
+                break;
+            }
+        }
+        let g = &self.geo[at];
+        let Some(layout) = &g.layout else {
+            return Pos::new(at, 0);
+        };
+        let q = Point::new(p.x - g.text_x, (p.y - g.y - g.top).max(0.));
+        let byte = layout.hit_test(q).byte;
+        Pos::new(
+            at,
+            self.undisp(at, byte)
+                .min(self.editor.doc().blocks[at].len()),
+        )
+    }
+    fn reveal(&mut self, ctx: &UiContext<'_>) {
+        let width = ctx.theme.focus_width * 0.75;
+        if let Some(c) = self.caret_rect(self.editor.selection().head, width) {
+            let h = self.view_h();
+            if c.y < self.scroll_y {
+                self.scroll_y = c.y;
+            } else if c.bottom() > self.scroll_y + h {
+                self.scroll_y = c.bottom() - h;
+            }
+            self.clamp_scroll();
+        }
+    }
+
+    // ---- mentions ----
+
+    fn close_suggestions(&mut self) {
+        if self.suggest.take().is_some() {
+            self.layers.borrow_mut().remove(self.id);
+        }
+    }
+    fn refresh_suggestions(&mut self) {
+        let sel = self.editor.selection();
+        let found = (|| {
+            if self.people.is_empty() || !sel.is_collapsed() {
+                return None;
+            }
+            let h = sel.head;
+            let text = self.editor.doc().blocks[h.block].text();
+            let before = &text[..h.offset];
+            let at = before.rfind('@')?;
+            if at > 0 && !before[..at].ends_with(char::is_whitespace) {
+                return None;
+            }
+            let query = &before[at + 1..];
+            if query.contains('\n') || query.chars().count() > 24 {
+                return None;
+            }
+            let q = query.to_lowercase();
+            let items: Vec<Mention> = self
+                .people
+                .iter()
+                .filter(|m| m.label.to_lowercase().contains(&q))
+                .take(MAX_SUGGESTIONS)
+                .cloned()
+                .collect();
+            (!items.is_empty() && self.suggest_dismissed != Some((h.block, at)))
+                .then_some((h.block, at, items))
+        })();
+        match found {
+            Some((block, start, items)) => {
+                let selected = self
+                    .suggest
+                    .as_ref()
+                    .filter(|s| s.block == block && s.start == start)
+                    .map_or(0, |s| s.selected.min(items.len() - 1));
+                if self.suggest.is_none() {
+                    self.layers.borrow_mut().push(LayerEntry {
+                        id: self.id,
+                        kind: LayerKind::Popover,
+                        inside_rects: vec![self.popup],
+                        dismiss_on_escape: true,
+                        dismiss_on_outside: true,
+                    });
+                }
+                self.suggest = Some(Suggest {
+                    block,
+                    start,
+                    items,
+                    selected,
+                });
+            }
+            None => {
+                if self.suggest.is_none() {
+                    return;
+                }
+                self.close_suggestions();
+            }
+        }
+    }
+    fn accept_suggestion(&mut self, index: usize) {
+        let Some(s) = self.suggest.take() else { return };
+        self.layers.borrow_mut().remove(self.id);
+        let Some(m) = s.items.get(index) else { return };
+        let end = self.editor.selection().head.offset;
+        self.editor
+            .set_selection(Selection::caret(Pos::new(s.block, end)));
+        self.editor
+            .insert_mention(s.start..end, &m.id, &format!("@{}", m.label));
+    }
+
+    // ---- commands ----
+
+    fn copy_selection(&mut self, cut: bool) {
+        if self.editor.selection().is_collapsed() {
+            return;
+        }
+        let fragment = if cut {
+            self.editor.cut()
+        } else {
+            self.editor.selected_doc()
+        };
+        let text = markdown::render(&fragment, ImageSyntax::Markdown);
+        let _ = self
+            .clipboard
+            .borrow_mut()
+            .write_rich(&text, &html::render(&fragment));
+    }
+    fn paste(&mut self, plain: bool) {
+        let (rich, text, image) = {
+            let mut c = self.clipboard.borrow_mut();
+            (
+                c.read_html().ok().flatten(),
+                c.read_text().ok().flatten(),
+                c.read_image().ok().flatten(),
+            )
+        };
+        match (rich, text, image) {
+            (Some(h), _, _) if !plain && !h.trim().is_empty() => {
+                let doc = html::parse(&h);
+                self.editor.insert_doc(&doc);
+            }
+            (_, Some(t), _) => {
+                if plain {
+                    self.editor.insert_text(&t);
+                } else {
+                    self.editor
+                        .insert_doc(&Doc::from_plain(&t.replace("\r\n", "\n")));
+                }
+            }
+            (_, None, Some(png)) => self.pasted_image = Some(png),
+            _ => {}
+        }
+    }
+    fn line_edge(&self, start: bool) -> Pos {
+        let h = self.editor.selection().head;
+        let Some(layout) = self.geo.get(h.block).and_then(|g| g.layout.as_ref()) else {
+            return h;
+        };
+        let off = self.disp(h.block, h.offset);
+        let line = layout.line_index_for_position(TextPosition::at(off));
+        let l = &layout.lines[line];
+        Pos::new(
+            h.block,
+            self.undisp(h.block, if start { l.range.start } else { l.range.end }),
+        )
+    }
+    fn vertical(&mut self, down: bool, extend: bool, pages: bool, ctx: &UiContext<'_>) {
+        let h = self.editor.selection().head;
+        let Some(c) = self.caret_rect(h, 1.) else {
+            return;
+        };
+        let gx = *self.goal_x.get_or_insert(c.x);
+        let dy = if pages { self.view_h() } else { c.height };
+        let y = if down {
+            c.bottom() + dy * 0.5 + if pages { 0. } else { 0.1 }
+        } else {
+            c.y - dy * 0.5
+        };
+        let pos = if y < 0. {
+            Pos::default()
+        } else if y > self.content_h {
+            self.editor.doc().end()
+        } else {
+            self.pos_at(Point::new(gx, y))
+        };
+        let keep = self.goal_x;
+        self.editor.move_to(pos, extend);
+        self.goal_x = keep;
+        if pages {
+            self.scroll_y += if down { dy } else { -dy };
+            self.clamp_scroll();
+        }
+        self.reveal(ctx);
+    }
+
+    fn key(&mut self, key: Key, m: crate::Modifiers, ctx: &UiContext<'_>) -> bool {
+        let primary = m.meta || m.ctrl;
+        let e = &mut self.editor;
+        let mut keep_goal = false;
+        // The mention list takes navigation keys first.
+        if let Some(s) = self.suggest.as_mut() {
+            match key {
+                Key::ArrowDown | Key::ArrowUp => {
+                    let n = s.items.len();
+                    s.selected = if key == Key::ArrowDown {
+                        (s.selected + 1) % n
+                    } else {
+                        (s.selected + n - 1) % n
+                    };
+                    return true;
+                }
+                Key::Enter | Key::Tab if !primary => {
+                    let i = s.selected;
+                    self.accept_suggestion(i);
+                    return true;
+                }
+                Key::Escape => {
+                    let (b, st) = (s.block, s.start);
+                    if self.layers.borrow().handle_escape() == Some(self.id)
+                        || self.layers.borrow().top_interactive().is_none()
+                    {
+                        self.suggest_dismissed = Some((b, st));
+                        self.close_suggestions();
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        match key {
+            Key::Character(ch) if primary => {
+                let c = ch.to_ascii_lowercase();
+                match (c, m.shift, m.alt) {
+                    ('a', _, _) => e.select_all(),
+                    ('x' | 's', true, false) => e.toggle_mark(Mark::Strike),
+                    ('c' | '©', _, true) => e.toggle_block(BlockKind::Code {
+                        lang: String::new(),
+                    }),
+                    ('c', _, _) => self.copy_selection(false),
+                    ('x', _, _) => self.copy_selection(true),
+                    ('v', shift, _) => self.paste(shift),
+                    ('z', false, _) => {
+                        e.undo();
+                    }
+                    ('z', true, _) | ('y', _, _) => {
+                        e.redo();
+                    }
+                    ('b', _, _) => e.toggle_mark(Mark::Bold),
+                    ('i', _, _) => e.toggle_mark(Mark::Italic),
+                    ('u', _, _) => e.toggle_mark(Mark::Underline),
+                    ('e', _, _) => e.toggle_mark(Mark::Code),
+                    ('k', _, _) => self.link_requested = true,
+                    ('7' | '&', true, _) => e.toggle_block(BlockKind::Numbered),
+                    ('8' | '*', true, _) => e.toggle_block(BlockKind::Bullet),
+                    ('9' | '(', true, _) => e.toggle_block(BlockKind::Task { checked: false }),
+                    ('.' | '>', true, _) => e.toggle_block(BlockKind::Quote),
+                    ('1' | '¡', _, true) => e.toggle_block(BlockKind::Heading(1)),
+                    ('2' | '™', _, true) => e.toggle_block(BlockKind::Heading(2)),
+                    ('3' | '£', _, true) => e.toggle_block(BlockKind::Heading(3)),
+                    (']', _, _) => {
+                        e.indent(1);
+                    }
+                    ('[', _, _) => {
+                        e.indent(-1);
+                    }
+                    _ => return false,
+                }
+            }
+            Key::Enter if primary => {
+                let b = e.selection().head.block;
+                e.toggle_task(b);
+            }
+            Key::Enter if m.shift => e.line_break(),
+            Key::Enter => e.enter(),
+            Key::Tab if m.shift => {
+                if !e.indent(-1) {
+                    return false;
+                }
+            }
+            Key::Tab => {
+                if matches!(e.block_kind(), BlockKind::Code { .. }) {
+                    e.insert_text("  ");
+                } else if !e.indent(1) {
+                    return false;
+                }
+            }
+            Key::Backspace if m.alt || m.ctrl => e.backspace_word(),
+            Key::Backspace if m.meta => {
+                let h = e.selection().head;
+                let line = self.line_edge(true);
+                self.editor.delete_in_block(line.offset..h.offset);
+            }
+            Key::Backspace => e.backspace(),
+            Key::Delete if m.alt || m.ctrl => e.delete_word_forward(),
+            Key::Delete => e.delete_forward(),
+            Key::ArrowLeft if m.alt || (m.ctrl && !m.meta) => e.step_word(false, m.shift),
+            Key::ArrowRight if m.alt || (m.ctrl && !m.meta) => e.step_word(true, m.shift),
+            Key::ArrowLeft | Key::Home if m.meta || key == Key::Home => {
+                let p = if m.meta && key == Key::Home {
+                    Pos::default()
+                } else {
+                    self.line_edge(true)
+                };
+                self.editor.move_to(p, m.shift);
+            }
+            Key::ArrowRight | Key::End if m.meta || key == Key::End => {
+                let p = if m.meta && key == Key::End {
+                    self.editor.doc().end()
+                } else {
+                    self.line_edge(false)
+                };
+                self.editor.move_to(p, m.shift);
+            }
+            Key::ArrowLeft => e.step(false, m.shift),
+            Key::ArrowRight => e.step(true, m.shift),
+            Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown => {
+                let down = matches!(key, Key::ArrowDown | Key::PageDown);
+                if m.meta && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                    let p = if down {
+                        self.editor.doc().end()
+                    } else {
+                        Pos::default()
+                    };
+                    self.editor.move_to(p, m.shift);
+                } else {
+                    self.vertical(
+                        down,
+                        m.shift,
+                        matches!(key, Key::PageUp | Key::PageDown),
+                        ctx,
+                    );
+                    keep_goal = true;
+                }
+            }
+            _ => return false,
+        }
+        if !keep_goal {
+            self.goal_x = None;
+        }
+        true
+    }
+}
+
+fn push_seg(g: &mut Geo, piece: &str, marks: &Marks, preedit: bool) {
+    if piece.is_empty() {
+        return;
+    }
+    let start = g.text.len();
+    g.text.push_str(piece);
+    g.segs.push(Seg {
+        range: start..g.text.len(),
+        marks: marks.clone(),
+        preedit,
+    });
+}
+
+/// Fill of code and picture wells. Light themes share one tone between the editor and the raised
+/// surface, so they step up to the lightest surface to stay visible.
+fn ink(preferred: Color, bg: Color, t: &Theme) -> Color {
+    if preferred.contrast_ratio(bg) >= 4.5 {
+        preferred
+    } else {
+        t.palette.text
+    }
+}
+
+impl Widget for RichTextEditor {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let w = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            ctx.theme.spacing.s8 * 10.
+        };
+        if self.reader {
+            return c.constrain(Size::new(w, self.content_h.max(Self::copy(ctx) * 1.5)));
+        }
+        let rows = if ctx.compact { 4. } else { 5. };
+        let want = (Self::copy(ctx) * 1.5 * rows).max(ctx.control_height() * 3.);
+        let mut h = want;
+        if self.content_h > 0. {
+            let p = Self::pad(ctx);
+            h = h.max(self.content_h + p.top + p.bottom);
+        }
+        c.constrain(Size::new(w, h))
+    }
+
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = bounds;
+        self.content = bounds.inset(self.pad_of(ctx));
+        let key = (
+            self.editor.revision(),
+            self.content.width.round() as u32,
+            (ctx.scale_factor * 10.) as u32,
+            ctx.compact,
+            font::generation(),
+            self.layout_rev ^ self.preedit.as_ref().map_or(0, |p| p.0.len() as u64 + 1) << 32,
+        );
+        let theme_key = ctx.theme.type_scale.copy.to_bits();
+        let key6 = (key.0, key.1, theme_key, key.3, key.4, key.5);
+        if self.geo_key != Some(key6) || self.geo.is_empty() {
+            self.build(ctx);
+            self.geo_key = Some(key6);
+            self.clamp_scroll();
+        }
+        let fill = if self.reader {
+            ctx.theme.palette.surface
+        } else if self.disabled {
+            ctx.theme.palette.bg
+        } else {
+            ctx.theme.palette.surface_sunken
+        };
+        let fg = if self.reader && !self.editor.doc().is_blank() {
+            ctx.theme.palette.text
+        } else if self.disabled || self.editor.doc().is_blank() {
+            ctx.theme.palette.muted
+        } else {
+            ctx.theme.palette.text
+        };
+        LayoutNode::new(self.id, "Rich text editor", WidgetRole::Control, bounds)
+            .with_padding(self.pad_of(ctx))
+            .with_content_bounds(self.content)
+            .with_interactive(!self.disabled)
+            .with_contrast(fg, fill, false)
+    }
+
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if self.bounds.is_empty() {
+            return;
+        }
+        let t = ctx.theme;
+        let p = &t.palette;
+        let radii = CornerRadii::all(t.radii.md);
+        let focused = ctx.is_focused(self.id) && !self.disabled;
+        if ctx.is_focus_visible(self.id) && !self.disabled {
+            c.draw_focus_ring(self.bounds, radii, t.focus_width, t.focus_offset, p.focus);
+        }
+        let fill = if self.reader {
+            p.surface
+        } else if self.disabled {
+            p.bg
+        } else {
+            p.surface_sunken
+        };
+        if !self.reader {
+            c.fill_rounded_rect(self.bounds, radii, fill);
+        }
+        let (border, bw) = if self.disabled {
+            (p.border_subtle, 1.)
+        } else if focused {
+            (p.focus, 1.5)
+        } else {
+            (p.border, 1.)
+        };
+        if !self.reader {
+            c.stroke_rounded_rect(self.bounds, radii, bw, border);
+        }
+        c.push_clip(self.content);
+        let o = self.origin();
+        let sel = self.editor.selection();
+        let (sa, sb) = (sel.start(), sel.end());
+        if self.editor.doc().is_blank()
+            && !self.placeholder.is_empty()
+            && self.preedit.is_none()
+            && !self.reader
+        {
+            c.draw_text(
+                &self.placeholder,
+                o,
+                Self::copy(ctx),
+                FontWeight::Regular,
+                p.muted,
+            );
+        }
+        let view_top = self.scroll_y;
+        let view_bottom = self.scroll_y + self.view_h();
+        let doc = self.editor.doc();
+        for (i, g) in self.geo.iter().enumerate() {
+            if g.y + g.height < view_top || g.y > view_bottom {
+                continue;
+            }
+            let block = &doc.blocks[i];
+            let at = |r: Rect| Rect::new(o.x + r.x, o.y + r.y, r.width, r.height);
+            let row = at(Rect::new(0., g.y, self.content.width, g.height));
+            let selected_block = !sel.is_collapsed() && i >= sa.block && i <= sb.block;
+            let mut text_fill = fill;
+            // Block chrome.
+            match &block.kind {
+                BlockKind::Quote => {
+                    let bar = Rect::new(
+                        row.x + t.spacing.s0_5,
+                        row.y,
+                        t.spacing.s0_5 * 1.5,
+                        row.height,
+                    );
+                    c.fill_rounded_rect(bar, CornerRadii::all(t.spacing.s0_5), p.border_strong);
+                }
+                BlockKind::Code { .. } => {
+                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), self.inset_fill(t));
+                    text_fill = self.inset_fill(t);
+                }
+                BlockKind::Rule => {
+                    c.fill_rect(
+                        Rect::new(row.x, row.center().y - 0.5, row.width, 1.),
+                        p.border_strong,
+                    );
+                }
+                BlockKind::Image { alt, .. } => {
+                    let r = g
+                        .image
+                        .map_or(row, |r| Rect::new(row.x, row.y, r.width, r.height));
+                    match doc.blocks[i].kind.clone() {
+                        BlockKind::Image { src, .. } if self.images.contains_key(&src) => {
+                            if let Some(img) = self.images.get(&src) {
+                                c.draw_image(img, r, r, CornerRadii::all(t.radii.sm), 1.);
+                            }
+                        }
+                        _ => {
+                            c.fill_rounded_rect(
+                                r,
+                                CornerRadii::all(t.radii.sm),
+                                self.inset_fill(t),
+                            );
+                            c.stroke_rounded_rect(r, CornerRadii::all(t.radii.sm), 1., p.border);
+                            let label = if alt.is_empty() { "Image" } else { alt };
+                            let m =
+                                font::measure_text(label, t.type_scale.label, FontWeight::Regular);
+                            c.draw_text(
+                                label,
+                                Point::new(
+                                    r.center().x - m.width * 0.5,
+                                    r.center().y - m.height * 0.5,
+                                ),
+                                t.type_scale.label,
+                                FontWeight::Regular,
+                                ink(p.muted, self.inset_fill(t), t),
+                            );
+                        }
+                    }
+                    let here =
+                        (sel.is_collapsed() && sel.head.block == i && focused) || selected_block;
+                    if here {
+                        c.stroke_rounded_rect(
+                            r,
+                            CornerRadii::all(t.radii.sm),
+                            t.focus_width,
+                            p.focus,
+                        );
+                    }
+                }
+                _ => {}
+            }
+            // List markers.
+            if block.kind.is_list() {
+                let lead = block.indent as f32 * t.spacing.s5;
+                let line_h = g
+                    .layout
+                    .as_ref()
+                    .map_or(g.height, |l| l.lines[0].bounds.height);
+                let cx = row.x + lead + t.spacing.s6 * 0.5;
+                match &block.kind {
+                    BlockKind::Bullet => {
+                        c.fill_circle(Point::new(cx, row.y + line_h * 0.5), g.size * 0.15, p.text)
+                    }
+                    BlockKind::Numbered => {
+                        let label = format!("{}.", g.number);
+                        let m = font::measure_text(&label, g.size, FontWeight::Regular);
+                        c.draw_text(
+                            &label,
+                            Point::new(
+                                row.x + lead + t.spacing.s6 - t.spacing.s1_5 - m.width,
+                                row.y + (line_h - m.height) * 0.5,
+                            ),
+                            g.size,
+                            FontWeight::Regular,
+                            ink(p.muted, fill, t),
+                        );
+                    }
+                    BlockKind::Task { checked } => {
+                        let side = t.spacing.s4;
+                        let box_r = Rect::new(
+                            cx - side * 0.5,
+                            row.y + g.height.min(Self::target(ctx)) * 0.5 - side * 0.5,
+                            side,
+                            side,
+                        );
+                        let br = CornerRadii::all(t.radii.xs);
+                        if *checked {
+                            c.fill_rounded_rect(box_r, br, p.accent);
+                            let w = t.focus_width;
+                            let a = Point::new(box_r.x + side * 0.25, box_r.y + side * 0.52);
+                            let b = Point::new(box_r.x + side * 0.43, box_r.y + side * 0.7);
+                            let d = Point::new(box_r.x + side * 0.75, box_r.y + side * 0.3);
+                            c.draw_line(a, b, w, p.accent_ink);
+                            c.draw_line(b, d, w, p.accent_ink);
+                        } else {
+                            c.stroke_rounded_rect(box_r, br, 1.5, p.border_strong);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(layout) = &g.layout else {
+                if selected_block && !matches!(block.kind, BlockKind::Image { .. }) {
+                    c.fill_rect(row, p.selected);
+                }
+                continue;
+            };
+            let origin = Point::new(o.x + g.text_x, o.y + g.y + g.top);
+            // Selection.
+            if selected_block {
+                let from = if i == sa.block {
+                    self.disp(i, sa.offset)
+                } else {
+                    0
+                };
+                let to = if i == sb.block {
+                    self.disp(i, sb.offset)
+                } else {
+                    layout.text().len()
+                };
+                let rects = layout.selection_rects(crate::text::Selection::new(from, to.max(from)));
+                for r in rects {
+                    c.fill_rect(
+                        Rect::new(origin.x + r.x, origin.y + r.y, r.width, r.height),
+                        p.selected,
+                    );
+                }
+            }
+            // Text, segment by segment within each visual line.
+            let weight_of = |m: &Marks| if m.bold { FontWeight::Bold } else { g.weight };
+            let style = |m: &Marks| {
+                (
+                    if g.mono || m.code {
+                        FontRole::Mono
+                    } else {
+                        FontRole::Ui
+                    },
+                    if m.italic {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    },
+                )
+            };
+            for (li, line) in layout.lines.iter().enumerate() {
+                for seg in &g.segs {
+                    let (s, e) = (
+                        seg.range.start.max(line.range.start),
+                        seg.range.end.min(line.range.end),
+                    );
+                    if s >= e {
+                        continue;
+                    }
+                    let m = &seg.marks;
+                    let x0 = layout.x_for_byte(li, s);
+                    let x1 = layout.x_for_byte(li, e);
+                    let pad = if m.code && s == seg.range.start {
+                        t.spacing.s1
+                    } else {
+                        0.
+                    };
+                    let rect = Rect::new(
+                        origin.x + x0,
+                        origin.y + line.bounds.y,
+                        x1 - x0,
+                        line.bounds.height,
+                    );
+                    let mut bg = text_fill;
+                    if m.code {
+                        bg = self.inset_fill(t);
+                        c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
+                    } else if m.mention.is_some() {
+                        bg = p.accent_soft;
+                        c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
+                    }
+                    let fg = if m.link.is_some() || m.mention.is_some() {
+                        ink(p.accent_text, bg, t)
+                    } else {
+                        ink(p.text, bg, t)
+                    };
+                    let text = &layout.text()[s..e];
+                    let pt = Point::new(rect.x + pad, rect.y);
+                    let (role, slant) = style(m);
+                    c.draw_text_styled(text, pt, g.size, weight_of(m), fg, (role, slant));
+                    let thick = t.focus_width * 0.5;
+                    if m.underline || m.link.is_some() || seg.preedit {
+                        c.fill_rect(
+                            Rect::new(rect.x, rect.bottom() - thick - 1., rect.width, thick),
+                            fg,
+                        );
+                    }
+                    if m.strike {
+                        c.fill_rect(Rect::new(rect.x, rect.center().y, rect.width, thick), fg);
+                    }
+                }
+            }
+            if let BlockKind::Task { checked: true } = block.kind {
+                // Done items read as done by shape too: a rule through the text.
+                for line in &layout.lines {
+                    let w = layout.x_for_byte(
+                        layout.line_index_for_position(TextPosition::at(line.range.start)),
+                        line.range.end,
+                    ) - layout.x_for_byte(
+                        layout.line_index_for_position(TextPosition::at(line.range.start)),
+                        line.range.start,
+                    );
+                    c.fill_rect(
+                        Rect::new(
+                            origin.x,
+                            origin.y + line.bounds.center().y,
+                            w.max(0.),
+                            t.focus_width * 0.5,
+                        ),
+                        p.muted,
+                    );
+                }
+            }
+        }
+        // Caret.
+        if focused && self.caret_visible(ctx) {
+            if let Some(r) = self.caret_rect(sel.head, t.focus_width * 0.75) {
+                if !matches!(
+                    doc.blocks[sel.head.block].kind,
+                    BlockKind::Image { .. } | BlockKind::Rule
+                ) {
+                    c.fill_rect(Rect::new(o.x + r.x, o.y + r.y, r.width, r.height), p.focus);
+                }
+            }
+        }
+        c.pop_clip();
+        // Mention list, above everything.
+        if let Some(s) = &self.suggest {
+            let row_h = Self::target(ctx);
+            let r = self.popup;
+            c.fill_rounded_rect(r, CornerRadii::all(t.radii.md), p.surface_overlay);
+            c.stroke_rounded_rect(r, CornerRadii::all(t.radii.md), 1., p.border);
+            for (i, m) in s.items.iter().enumerate() {
+                let row = Rect::new(r.x, r.y + i as f32 * row_h, r.width, row_h);
+                let bg = if i == s.selected {
+                    p.selected
+                } else {
+                    p.surface_overlay
+                };
+                if i == s.selected {
+                    c.fill_rounded_rect(
+                        row.inset(Insets::all(t.spacing.s0_5)),
+                        CornerRadii::all(t.radii.md).inner(t.spacing.s0_5),
+                        bg,
+                    );
+                }
+                let mh = font::measure_text(&m.label, Self::copy(ctx), FontWeight::Regular);
+                c.draw_text(
+                    &m.label,
+                    Point::new(row.x + t.spacing.s3, row.center().y - mh.height * 0.5),
+                    Self::copy(ctx),
+                    FontWeight::Regular,
+                    ink(p.text, bg, t),
+                );
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.reader {
+            return self.read_event(event);
+        }
+        if self.disabled {
+            return EventResponse::IGNORED;
+        }
+        let focused = ctx.is_focused(self.id);
+        let before = (
+            self.editor.revision(),
+            self.editor.selection(),
+            self.preedit.clone(),
+        );
+        let mut response = EventResponse::HANDLED_REPAINT;
+        match event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            } => {
+                if self.suggest.is_some() && self.popup.contains_half_open(*pos) {
+                    let row_h = Self::target(ctx);
+                    self.accept_suggestion(
+                        (((pos.y - self.popup.y) / row_h) as usize).min(MAX_SUGGESTIONS),
+                    );
+                    return EventResponse {
+                        request_focus: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    };
+                }
+                if self.suggest.is_some() {
+                    self.close_suggestions();
+                }
+                if !self.bounds.contains_half_open(*pos) {
+                    return EventResponse::IGNORED;
+                }
+                response.request_focus = true;
+                self.cancel_preedit();
+                let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
+                let at = self.pos_at(local);
+                let g = &self.geo[at.block];
+                // Task checkbox: the marker column of a task row.
+                let doc = self.editor.doc();
+                if let BlockKind::Task { .. } = doc.blocks[at.block].kind {
+                    let lead = doc.blocks[at.block].indent as f32 * ctx.theme.spacing.s5;
+                    let zone = Rect::new(
+                        lead + ctx.theme.spacing.s6 * 0.5 - Self::target(ctx) * 0.5,
+                        g.y,
+                        Self::target(ctx),
+                        Self::target(ctx).min(g.height),
+                    );
+                    if zone.contains_half_open(local) {
+                        self.editor.toggle_task(at.block);
+                        self.goal_x = None;
+                        self.after_edit(ctx);
+                        return response;
+                    }
+                }
+                if modifiers.meta || modifiers.ctrl {
+                    if let Some(url) = self.link_at(at) {
+                        self.activated = Some(url);
+                        return response;
+                    }
+                }
+                self.editor.move_to(at, modifiers.shift);
+                self.dragging = true;
+                self.goal_x = None;
+            }
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count,
+                ..
+            } if self.bounds.contains_half_open(*pos) => {
+                let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
+                let at = self.pos_at(local);
+                if *count == 2 {
+                    self.editor.select_word(at)
+                } else {
+                    self.editor.select_block(at)
+                }
+                response.request_focus = true;
+            }
+            Event::PointerMove(pos) => {
+                let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
+                if self.dragging {
+                    let at = self.pos_at(local);
+                    self.editor.move_to(at, true);
+                    self.reveal(ctx);
+                } else {
+                    let over = self.bounds.contains_half_open(*pos);
+                    let link = over && self.link_at(self.pos_at(local)).is_some();
+                    let changed = link != self.hovered_link;
+                    self.hovered_link = link;
+                    return EventResponse {
+                        cursor: over.then_some(if link {
+                            CursorIcon::Pointer
+                        } else {
+                            CursorIcon::Text
+                        }),
+                        needs_repaint: changed,
+                        ..EventResponse::IGNORED
+                    };
+                }
+            }
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } if self.dragging => {
+                self.dragging = false;
+            }
+            Event::Scroll { pos, delta_y, .. } if self.bounds.contains_half_open(*pos) => {
+                let old = self.scroll_y;
+                self.scroll_y += *delta_y;
+                self.clamp_scroll();
+                return EventResponse {
+                    handled: self.scroll_y != old,
+                    needs_repaint: self.scroll_y != old,
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::KeyDown { key, modifiers, .. } if focused => {
+                if !self.key(*key, *modifiers, ctx) {
+                    return EventResponse::IGNORED;
+                }
+            }
+            Event::TextInput(text) if focused => {
+                let clean: String = text
+                    .chars()
+                    .filter(|c| !c.is_control() || *c == '\n')
+                    .collect();
+                if clean.is_empty() {
+                    return EventResponse::IGNORED;
+                }
+                self.preedit = None;
+                self.editor.insert_text(&clean);
+                self.goal_x = None;
+            }
+            Event::Ime(ime) if focused => match ime {
+                ImeEvent::Start => {
+                    if !self.editor.selection().is_collapsed() {
+                        self.editor.insert_text("\u{0}");
+                        self.editor.backspace();
+                    }
+                }
+                ImeEvent::Preedit {
+                    text, selection, ..
+                } => {
+                    self.preedit = (!text.is_empty()).then(|| (text.clone(), selection.clone()));
+                }
+                ImeEvent::Commit { text, replacement } => {
+                    self.preedit = None;
+                    match replacement {
+                        Some(r) => self.editor.replace_flat(r.clone(), text),
+                        None => self.editor.insert_text(text),
+                    }
+                }
+                ImeEvent::End | ImeEvent::Cancel => self.preedit = None,
+            },
+            Event::FocusLost => {
+                self.cancel_preedit();
+                self.dragging = false;
+                self.close_suggestions();
+                return EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::FocusGained => {
+                return EventResponse {
+                    needs_repaint: true,
+                    request_tick: self.wants_blink(true, ctx),
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::Tick { dt_ms } if focused && self.wants_blink(true, ctx) => {
+                let was = self.blink_ms < BLINK_MS;
+                self.blink_ms = (self.blink_ms + dt_ms) % (BLINK_MS * 2.);
+                return EventResponse {
+                    needs_repaint: was != (self.blink_ms < BLINK_MS),
+                    request_tick: true,
+                    ..EventResponse::IGNORED
+                };
+            }
+            _ => {
+                return EventResponse {
+                    request_tick: self.wants_blink(focused, ctx),
+                    ..EventResponse::IGNORED
+                };
+            }
+        }
+        let after = (
+            self.editor.revision(),
+            self.editor.selection(),
+            self.preedit.clone(),
+        );
+        if after != before {
+            self.after_edit(ctx);
+        }
+        self.blink_ms = 0.;
+        response.request_tick = self.wants_blink(focused || response.request_focus, ctx);
+        response
+    }
+
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.disabled || !ctx.is_focused(self.id) {
+            return None;
+        }
+        let doc = self.editor.doc();
+        let s = self.editor.selection();
+        crate::input::set_ime_document(
+            &doc.plain_text(),
+            doc.flat_offset(s.start())..doc.flat_offset(s.end()),
+        );
+        let r = self.caret_rect(s.head, ctx.theme.focus_width * 0.75)?;
+        let o = self.origin();
+        Some(Rect::new(o.x + r.x, o.y + r.y, r.width, r.height))
+    }
+
+    fn wants_tick(&self) -> bool {
+        false
+    }
+}
+
+impl RichTextEditor {
+    /// Fill of code blocks, inline code and picture frames: a step off the text surface, which is
+    /// the sunken well of an editor but the plain card surface of a reader.
+    fn inset_fill(&self, t: &Theme) -> Color {
+        match (t.mode, self.reader) {
+            (crate::ThemeMode::Dark, _) => t.palette.surface_raised,
+            (crate::ThemeMode::Light, true) => t.palette.surface_sunken,
+            (crate::ThemeMode::Light, false) => t.palette.surface,
+        }
+    }
+    /// What a reader does with an event: a pointer over a link shows the pointer cursor, and a
+    /// plain press on one activates it. Nothing else is handled.
+    fn read_event(&mut self, event: &Event) -> EventResponse {
+        let at = |s: &Self, pos: &Point| {
+            if !s.bounds.contains_half_open(*pos) || s.geo.is_empty() {
+                return None;
+            }
+            let local = Point::new(pos.x - s.origin().x, pos.y - s.origin().y);
+            s.link_at(s.pos_at(local))
+        };
+        match event {
+            Event::PointerMove(pos) => {
+                let link = at(self, pos).is_some();
+                let changed = link != self.hovered_link;
+                self.hovered_link = link;
+                EventResponse {
+                    cursor: link.then_some(CursorIcon::Pointer),
+                    needs_repaint: changed,
+                    ..EventResponse::IGNORED
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => match at(self, pos) {
+                Some(url) => {
+                    self.activated = Some(url);
+                    EventResponse::HANDLED_REPAINT
+                }
+                None => EventResponse::IGNORED,
+            },
+            _ => EventResponse::IGNORED,
+        }
+    }
+    fn caret_visible(&self, ctx: &UiContext<'_>) -> bool {
+        ctx.theme.motion.reduced || self.blink_ms < BLINK_MS
+    }
+    fn wants_blink(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
+        focused && !self.disabled && !ctx.theme.motion.reduced
+    }
+    fn cancel_preedit(&mut self) {
+        self.preedit = None;
+    }
+    fn link_at(&self, pos: Pos) -> Option<String> {
+        let b = self.editor.doc().blocks.get(pos.block)?;
+        let mut at = 0;
+        for run in &b.runs {
+            let end = at + run.text.len();
+            if pos.offset >= at && pos.offset < end {
+                return run.marks.link.clone().filter(|u| safe_link(u));
+            }
+            at = end;
+        }
+        None
+    }
+    fn after_edit(&mut self, ctx: &UiContext<'_>) {
+        self.layout_rev += 1;
+        self.build(ctx);
+        let rev = self.editor.revision();
+        self.geo_key = Some((
+            rev,
+            self.content.width.round() as u32,
+            ctx.theme.type_scale.copy.to_bits(),
+            ctx.compact,
+            font::generation(),
+            0,
+        ));
+        self.clamp_scroll();
+        self.refresh_suggestions();
+        self.place_popup(ctx);
+        self.reveal(ctx);
+    }
+    fn place_popup(&mut self, ctx: &UiContext<'_>) {
+        let Some(s) = &self.suggest else { return };
+        let row_h = Self::target(ctx);
+        let Some(c) = self.caret_rect(Pos::new(s.block, self.editor.selection().head.offset), 1.)
+        else {
+            return;
+        };
+        let o = self.origin();
+        let w = ctx.theme.spacing.s8 * 7.;
+        let h = s.items.len() as f32 * row_h;
+        let x = (o.x + c.x).min(self.bounds.right() - w).max(self.bounds.x);
+        self.popup = Rect::new(x, o.y + c.bottom() + ctx.theme.spacing.s1, w, h);
+        let mut layers = self.layers.borrow_mut();
+        layers.remove(self.id);
+        layers.push(LayerEntry {
+            id: self.id,
+            kind: LayerKind::Popover,
+            inside_rects: vec![self.popup, self.bounds],
+            dismiss_on_escape: true,
+            dismiss_on_outside: true,
+        });
+    }
+}
+
+/// Only web and mail addresses open.
+fn safe_link(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")
+}

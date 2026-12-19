@@ -1,0 +1,342 @@
+//! Draws a scene into a [`Frame`] in the sketchy style, and measures elements.
+
+use super::rough::{Op, SetKind};
+use super::scene::{Element, ElementKind, Scene};
+use super::shape::{Ink, ShapeSet, freedraw_ops, shape_sets};
+use crate::graphics::{
+    Fill, FillRule, Frame, ImageInstance, LineCap, LineJoin, Path, PathBuilder, Polyline, Stroke,
+    Transform2D,
+};
+use crate::scene::ImageData;
+use crate::{Color, FontWeight, Point, Rect, font};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Decoded bitmaps by file id.
+pub type ImageCache = HashMap<String, Arc<ImageData>>;
+
+/// Parses an Excalidraw color; unknown names are black, `transparent` has no alpha.
+pub fn parse_color(s: &str) -> Color {
+    if s == "transparent" || s.is_empty() {
+        return Color::TRANSPARENT;
+    }
+    Color::from_hex(s).unwrap_or(Color::BLACK)
+}
+
+/// Excalidraw's dark mode, applied to a color: its canvas filter is `invert(93%)` followed
+/// by `hue-rotate(180deg)`, so light ink turns light-on-dark and hues are preserved.
+pub fn themed(c: Color, dark: bool) -> Color {
+    if !dark || c.a == 0 {
+        return c;
+    }
+    let inv = |v: u8| {
+        let v = f64::from(v) / 255.;
+        v * (1. - 0.93) + (1. - v) * 0.93
+    };
+    let (r, g, b) = (inv(c.r), inv(c.g), inv(c.b));
+    let out = |m: [f64; 3]| ((m[0] * r + m[1] * g + m[2] * b).clamp(0., 1.) * 255.).round() as u8;
+    Color {
+        r: out([-0.574, 1.43, 0.144]),
+        g: out([0.426, 0.43, 0.144]),
+        b: out([0.426, 1.43, -0.856]),
+        a: c.a,
+    }
+}
+
+fn tint(color: &str, opacity: f64, dark: bool) -> Color {
+    let c = themed(parse_color(color), dark);
+    c.with_alpha((opacity / 100.) as f32)
+}
+
+/// Lines of a text element.
+pub fn text_lines(e: &Element) -> Vec<&str> {
+    e.text.split('\n').collect()
+}
+
+/// Width and height of a text block in scene units, in the UI font.
+pub fn measure_text_block(text: &str, font_size: f64, line_height: f64) -> (f64, f64) {
+    let mut w = 0f64;
+    let mut n = 0;
+    for line in text.split('\n') {
+        w = w.max(f64::from(
+            font::measure_text(line, font_size as f32, FontWeight::Regular).width,
+        ));
+        n += 1;
+    }
+    (w, n as f64 * font_size * line_height)
+}
+
+/// Axis-aligned box `(x0, y0, x1, y1)` of the element after rotation, including stroke.
+pub fn element_bounds(e: &Element) -> (f64, f64, f64, f64) {
+    let (x0, y0, x1, y1) = if e.kind.is_linear() && !e.points.is_empty() {
+        let (a, b, c, d) = e.points_bounds();
+        (e.x + a, e.y + b, e.x + c, e.y + d)
+    } else {
+        (e.x, e.y, e.x + e.width, e.y + e.height)
+    };
+    let (cx, cy) = ((x0 + x1) / 2., (y0 + y1) / 2.);
+    let (s, c) = e.angle.sin_cos();
+    let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (px, py) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        let (dx, dy) = (px - cx, py - cy);
+        let (rx, ry) = (cx + dx * c - dy * s, cy + dx * s + dy * c);
+        b = (b.0.min(rx), b.1.min(ry), b.2.max(rx), b.3.max(ry));
+    }
+    let m = e.stroke_width / 2. + e.roughness * 2.;
+    (b.0 - m, b.1 - m, b.2 + m, b.3 + m)
+}
+
+/// Union of the bounds of all visible elements.
+pub fn scene_bounds(scene: &Scene) -> Option<(f64, f64, f64, f64)> {
+    scene
+        .visible()
+        .map(element_bounds)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// Converts operations to a vector path.
+pub fn ops_to_path(ops: &[Op]) -> Path {
+    let pt = |p: (f64, f64)| crate::Point::new(p.0 as f32, p.1 as f32);
+    let mut b = PathBuilder::new();
+    for op in ops {
+        match *op {
+            Op::Move(p) => {
+                b.move_to(pt(p));
+            }
+            Op::Line(p) => {
+                b.line_to(pt(p));
+            }
+            Op::Curve(a, c, d) => {
+                b.cubic_to(pt(a), pt(c), pt(d));
+            }
+        }
+    }
+    b.build()
+}
+
+/// Splits stroked polylines into dashes of `on`/`off` length.
+pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
+    let mut out = Vec::new();
+    for line in polylines {
+        let mut pts = line.points.clone();
+        if line.closed {
+            if let Some(&f) = pts.first() {
+                pts.push(f);
+            }
+        }
+        let (mut drawing, mut left) = (true, on);
+        let mut cur: Vec<Point> = Vec::new();
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            if len <= 0. {
+                continue;
+            }
+            let mut t = 0.;
+            if drawing && cur.is_empty() {
+                cur.push(a);
+            }
+            while len - t > left {
+                t += left;
+                let p = Point::new(a.x + (b.x - a.x) * t / len, a.y + (b.y - a.y) * t / len);
+                cur.push(p);
+                if drawing {
+                    out.push(Polyline {
+                        points: std::mem::take(&mut cur),
+                        closed: false,
+                    });
+                }
+                drawing = !drawing;
+                left = if drawing { on } else { off };
+            }
+            left -= len - t;
+            if drawing {
+                cur.push(b);
+            }
+        }
+        if cur.len() > 1 {
+            out.push(Polyline {
+                points: cur,
+                closed: false,
+            });
+        }
+    }
+    out
+}
+
+fn stroke_ops(
+    frame: &mut Frame,
+    ops: &[Op],
+    color: Color,
+    width: f64,
+    dash_to: Option<(f64, f64)>,
+) {
+    if color.a == 0 || ops.is_empty() {
+        return;
+    }
+    let path = ops_to_path(ops);
+    let stroke = Stroke {
+        width: width as f32,
+        color,
+        join: LineJoin::Round,
+        cap: LineCap::Round,
+    };
+    match dash_to {
+        None => frame.stroke(&path, stroke),
+        Some((on, off)) => {
+            for poly in dash(&path.flatten(0.25), on as f32, off as f32) {
+                let mut b = PathBuilder::new();
+                for (i, p) in poly.points.iter().enumerate() {
+                    if i == 0 {
+                        b.move_to(*p);
+                    } else {
+                        b.line_to(*p);
+                    }
+                }
+                frame.stroke(&b.build(), stroke);
+            }
+        }
+    }
+}
+
+/// Paints the sets of an element's shape: hatch and outline strokes, flat fills.
+fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, dark: bool) {
+    let alpha = (e.opacity / 100.) as f32;
+    let color_of = |ink: Ink| match ink {
+        Ink::Stroke => themed(parse_color(&e.stroke_color), dark).with_alpha(alpha),
+        Ink::Background => themed(parse_color(&e.background_color), dark).with_alpha(alpha),
+        Ink::Canvas => canvas.with_alpha(alpha),
+    };
+    for s in sets {
+        let color = color_of(s.ink);
+        match s.kind {
+            SetKind::Path | SetKind::FillSketch => {
+                stroke_ops(frame, &s.ops, color, s.width, s.dash)
+            }
+            SetKind::FillPath => {
+                if color.a > 0 && !s.ops.is_empty() {
+                    let rule = if s.even_odd {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::NonZero
+                    };
+                    frame.fill(&ops_to_path(&s.ops), Fill { color, rule });
+                }
+            }
+        }
+    }
+}
+
+/// Draws an element whose shape is generated in its own space, at its position.
+fn draw_local(frame: &mut Frame, e: &Element, canvas: Color, dark: bool) {
+    let at = Transform2D::translate(e.x as f32, e.y as f32);
+    frame.with_transform(at, |f| {
+        paint_sets(f, e, &shape_sets(e), canvas, dark);
+        if e.kind == ElementKind::Freedraw {
+            let color = tint(&e.stroke_color, e.opacity, dark);
+            let ops = freedraw_ops(e);
+            if color.a > 0 && !ops.is_empty() {
+                f.fill(&ops_to_path(&ops), Fill::new(color));
+            }
+        }
+    });
+}
+
+fn draw_text(frame: &mut Frame, e: &Element, dark: bool) {
+    let color = tint(&e.stroke_color, e.opacity, dark);
+    let size = e.font_size as f32;
+    let step = (e.font_size * e.line_height) as f32;
+    let slot = (step - font::line_height(size)) / 2.;
+    for (i, line) in text_lines(e).iter().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let w = font::measure_text(line, size, FontWeight::Regular).width;
+        let x = match e.text_align.as_str() {
+            "center" => e.x as f32 + (e.width as f32 - w) / 2.,
+            "right" => e.x as f32 + e.width as f32 - w,
+            _ => e.x as f32,
+        };
+        let y = e.y as f32 + i as f32 * step + slot;
+        frame.text(crate::graphics::CanvasText::new(
+            *line,
+            Point::new(x, y),
+            size,
+            FontWeight::Regular,
+            color,
+        ));
+    }
+}
+
+fn draw_image(frame: &mut Frame, e: &Element, images: &ImageCache, dark: bool) {
+    let rect = Rect::new(e.x as f32, e.y as f32, e.width as f32, e.height as f32);
+    let found = e.file_id.as_ref().and_then(|id| images.get(id));
+    match found {
+        Some(data) => {
+            let (cx, cy) = e.center();
+            let flip = Transform2D::translate(-(cx as f32), -(cy as f32))
+                .then(Transform2D::scale(e.scale.0 as f32, e.scale.1 as f32))
+                .then(Transform2D::translate(cx as f32, cy as f32));
+            let data = if e.opacity < 100. {
+                Arc::new(fade(data, e.opacity))
+            } else {
+                data.clone()
+            };
+            frame.with_transform(flip, |f| f.image(ImageInstance { bounds: rect, data }));
+        }
+        None => {
+            let c = tint("#868e96", 100., dark);
+            let path = PathBuilder::new().rect(rect).build();
+            frame.fill(&path, Fill::new(c.with_alpha(0.2)));
+            frame.stroke(&path, Stroke::new(1., c));
+        }
+    }
+}
+
+fn fade(d: &ImageData, opacity: f64) -> ImageData {
+    let mut px = d.rgba().to_vec();
+    for a in px.chunks_exact_mut(4) {
+        a[3] = (f64::from(a[3]) * opacity / 100.) as u8;
+    }
+    ImageData::new(d.width(), d.height(), px).unwrap_or_else(|| d.clone())
+}
+
+/// Draws one element, rotated about the center of its box.
+pub fn draw_element(
+    frame: &mut Frame,
+    e: &Element,
+    images: &ImageCache,
+    dark: bool,
+    canvas: Color,
+) {
+    let center = if e.kind.is_linear() {
+        let (a, b, c, d) = e.points_bounds();
+        Point::new((e.x + (a + c) / 2.) as f32, (e.y + (b + d) / 2.) as f32)
+    } else {
+        let (cx, cy) = e.center();
+        Point::new(cx as f32, cy as f32)
+    };
+    let draw = |f: &mut Frame| match e.kind {
+        ElementKind::Text => draw_text(f, e, dark),
+        ElementKind::Image => draw_image(f, e, images, dark),
+        _ => draw_local(f, e, canvas, dark),
+    };
+    if e.angle.abs() > 1e-9 {
+        frame.with_transform(Transform2D::rotate_about(e.angle as f32, center), draw);
+    } else {
+        draw(frame);
+    }
+}
+
+/// Draws all visible elements bottom to top over `canvas`.
+pub fn draw_scene(
+    frame: &mut Frame,
+    scene: &Scene,
+    images: &ImageCache,
+    dark: bool,
+    canvas: Color,
+) {
+    for e in scene.visible() {
+        draw_element(frame, e, images, dark, canvas);
+    }
+}

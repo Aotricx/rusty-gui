@@ -12,6 +12,7 @@ fn host<W: Widget>(w: W, compact: bool) -> HeadlessHost<W> {
 
 fn key(k: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers::default(),
     }

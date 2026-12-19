@@ -1,6 +1,6 @@
 //! Linux accessibility: exposes the [`crate::accessibility`] tree on the AT-SPI2 bus.
 //!
-//! The adapter speaks D-Bus through the in-house [`super::dbus`] client (no libdbus, no zbus).
+//! The adapter speaks D-Bus through the in-house [`super::atspi_bus`] client (no libdbus, no zbus).
 //! It never blocks the UI loop after start-up: register [`AtspiAdapter::raw_fd`] with `poll`,
 //! call [`AtspiAdapter::pump`] when it is readable, apply the returned actions, and call
 //! [`AtspiAdapter::update`] with each fresh layout.
@@ -13,13 +13,13 @@
 //! `Text`, `EditableText`, `Selection`, plus `org.freedesktop.DBus.Properties`, `Introspectable`
 //! and `Peer`. Emitted events: `Object:StateChanged`, `PropertyChange`, `ChildrenChanged`,
 //! `TextChanged`, `Announcement`, and `Window:Create/Activate`.
-use super::atspi_map::{
-    atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
-};
-use super::dbus::{
+use super::atspi_bus::{
     Connection, Error, InterfaceInfo, Message, MessageType, MethodInfo, PropertyInfo,
     PropertySource, Result, Type, Value, errors, handle_peer, handle_properties, introspect_call,
     introspect_xml, session_bus_address,
+};
+use super::atspi_map::{
+    atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
 };
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,

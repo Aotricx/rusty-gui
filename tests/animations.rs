@@ -152,6 +152,7 @@ fn press(pos: Point) -> Event {
 }
 fn enter() -> Event {
     Event::KeyDown {
+        keypad: false,
         key: Key::Enter,
         modifiers: Modifiers::default(),
     }

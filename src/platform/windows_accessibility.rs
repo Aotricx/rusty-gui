@@ -40,7 +40,7 @@ type Handle = *mut c_void;
 type Hresult = i32;
 
 /// Private message asking the window to perform queued assistive-technology actions.
-pub(in crate::platform) const WM_AX_ACTION: u32 = 0x8001; // WM_APP + 1
+pub(in crate::platform) const WM_AX_ACTION: u32 = 0x8003; // WM_APP + 3, following WM_WAKE and WM_DEFER
 
 const S_OK: Hresult = uia::S_OK;
 const E_INVALIDARG: Hresult = uia::E_INVALIDARG;
@@ -222,12 +222,12 @@ struct WinPoint {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn ClientToScreen(hwnd: Handle, point: *mut WinPoint) -> i32;
-    fn PostMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> i32;
+    fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
 }
 
 #[link(name = "ole32")]
 unsafe extern "system" {
-    fn CoInitializeEx(reserved: *mut c_void, flags: u32) -> Hresult;
+    fn CoInitializeEx(reserved: *const c_void, flags: u32) -> Hresult;
     fn CoUninitialize();
 }
 
@@ -350,7 +350,7 @@ fn submit(
     match queued {
         Ok(true) => {
             // Safety: posting a message to a window handle is always sound; failure is benign.
-            unsafe { PostMessageW(hwnd, WM_AX_ACTION, 0, 0) };
+            unsafe { PostMessageW(hwnd as isize, WM_AX_ACTION, 0, 0) };
             S_OK
         }
         Ok(false) => S_OK,
@@ -1201,7 +1201,7 @@ unsafe extern "system" fn scroll_scroll_into_view(this: *mut c_void) -> Hresult 
 /// [`uninitialize_thread`] must be called.
 pub(in crate::platform) fn initialize_thread() -> bool {
     // Safety: plain COM initialization for the calling thread.
-    unsafe { CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED) >= 0 }
+    unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) >= 0 }
 }
 
 /// Leaves the apartment joined by a successful [`initialize_thread`].

@@ -435,10 +435,17 @@ impl DeclarativeWidget<&'static str> for Leaf {
         if ctx.is_focused(l.id) {
             if let Event::KeyDown {
                 key: Key::Character(c),
+                keypad,
                 ..
             } = e
             {
-                out.emit(if *c == 'x' { "leaf-x" } else { "leaf-key" });
+                out.emit(if *keypad {
+                    "keypad"
+                } else if *c == 'x' {
+                    "leaf-x"
+                } else {
+                    "leaf-key"
+                });
                 return EventStatus::Captured;
             }
         }
@@ -479,6 +486,7 @@ impl Application for App {
 fn key(s: &str) -> Event {
     let k = one(s);
     Event::KeyDown {
+        keypad: false,
         key: k.key,
         modifiers: k.modifiers,
     }
@@ -658,4 +666,15 @@ fn lazy_wrapped_scope_handles_actions_and_keeps_its_cache() {
         "key-scope discovery must not invalidate cached Lazy subtrees: {:?}",
         h.last_frame_reuse_stats()
     );
+}
+
+#[test]
+fn unbound_numpad_keys_retain_their_origin_in_a_keymap() {
+    let mut h = host(&FakeClock::new());
+    h.dispatch(&Event::KeyDown {
+        key: Key::Character('1'),
+        modifiers: Default::default(),
+        keypad: true,
+    });
+    assert_eq!(h.app().log, ["keypad"]);
 }

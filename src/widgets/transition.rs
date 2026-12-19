@@ -88,6 +88,10 @@ impl Widget for Transition {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn wants_tick(&self) -> bool {
+        self.tween.active()
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
         c.constrain(Size::new(c.max_width, ctx.theme.spacing.s2))
     }

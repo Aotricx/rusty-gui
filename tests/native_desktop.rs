@@ -29,12 +29,16 @@ fn desktop_models_and_unsupported_backends() {
     let tray = TrayMenuConfig::new("Files", menu);
     assert_eq!(bar.menus[0], tray.menu);
     assert!(show_context_menu(WindowId(0), Point::ZERO, &tray.menu).is_err());
-    #[cfg(not(target_os = "macos"))]
+    // Linux and Windows now show real panels; never present them from tests.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         assert_eq!(dialog.pick_file(), Ok(None));
         assert_eq!(dialog.pick_files(), Ok(None));
         assert_eq!(dialog.pick_folder(), Ok(None));
         assert_eq!(dialog.save_file(), Ok(None));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
         assert!(install_menu_bar(&bar).is_err());
         assert!(install_tray(&tray).is_err());
     }
@@ -68,6 +72,7 @@ fn items() -> Vec<MenuItem> {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -103,6 +108,7 @@ fn context_menu_layers_actions_and_geometry() {
             assert_eq!(h.widget.take_action(), None);
             assert_eq!(layers.borrow().top_interactive(), None);
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Character('\u{f70d}'),
                 modifiers: Modifiers {
                     shift: true,
@@ -201,6 +207,7 @@ fn modal_blocks_context_trigger_and_shortcut() {
         dismiss_on_outside: true,
     });
     let shortcut = Event::KeyDown {
+        keypad: false,
         key: Key::Character('r'),
         modifiers: Modifiers {
             alt: true,

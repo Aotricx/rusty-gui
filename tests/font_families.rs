@@ -1,0 +1,376 @@
+//! Installed font families, runtime UI / monospace family selection, bold and italic faces,
+//! per-glyph fallback and re-layout. Selection is process-global, so every test holds `LOCK`.
+use rusty_gui::font::{self, FontError, FontFamily, FontRole, FontSettings, FontStyle, FontWeight};
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::prelude::*;
+use std::sync::{Mutex, MutexGuard};
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+/// Serializes tests and restores the defaults when a test ends, even on failure.
+struct Isolated(#[allow(dead_code)] MutexGuard<'static, ()>);
+impl Isolated {
+    fn new() -> Self {
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = font::set_family(FontRole::Ui, None);
+        let _ = font::set_family(FontRole::Mono, None);
+        Self(guard)
+    }
+}
+impl Drop for Isolated {
+    fn drop(&mut self) {
+        let _ = font::set_family(FontRole::Ui, None);
+        let _ = font::set_family(FontRole::Mono, None);
+    }
+}
+
+const SAMPLE: &str = "Hamburgefonstiv Quickly";
+
+fn width(text: &str) -> f32 {
+    font::measure_text(text, 16., FontWeight::Regular).width
+}
+
+/// Installed families that render with different widths from one another and from the
+/// built-in default (so a selection is observable), at most `n` of them.
+fn distinct_families(n: usize) -> Vec<FontFamily> {
+    let _ = font::set_family(FontRole::Ui, None);
+    let mut seen: Vec<u32> = vec![(width(SAMPLE) * 100.).round() as u32];
+    let mut out = Vec::new();
+    for family in font::installed_families().iter() {
+        let _guard = font::set_family_from(FontRole::Ui, Some(family));
+        let w = (width(SAMPLE) * 100.).round() as u32;
+        if !seen.contains(&w) {
+            seen.push(w);
+            out.push(family.clone());
+        }
+        if out.len() == n {
+            break;
+        }
+    }
+    let _ = font::set_family(FontRole::Ui, None);
+    out
+}
+
+#[test]
+fn installed_families_are_listed_with_faces() {
+    let _i = Isolated::new();
+    let families = font::installed_families();
+    if families.is_empty() {
+        eprintln!("no installed TrueType families on this machine; skipping");
+        return;
+    }
+    let mut names: Vec<String> = families.iter().map(|f| f.name.to_lowercase()).collect();
+    let total = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), total, "family names are unique");
+    for family in families.iter() {
+        assert!(!family.faces.is_empty());
+        assert!(!family.name.starts_with('.'));
+        for face in &family.faces {
+            assert!(face.path.is_file());
+            assert!((1..=1000).contains(&face.weight));
+        }
+    }
+    let first = &families[0];
+    assert_eq!(
+        font::find_family(&first.name.to_uppercase()).map(|f| f.name),
+        Some(first.name.clone())
+    );
+    assert!(font::find_family("No Such Family 12345").is_none());
+}
+
+#[test]
+fn ui_family_changes_measurement_and_none_restores_defaults() {
+    let _i = Isolated::new();
+    let baseline = width(SAMPLE);
+    let generation = font::generation();
+    let families = distinct_families(2);
+    if families.len() < 2 {
+        eprintln!("fewer than two distinct families installed; skipping");
+        return;
+    }
+    font::set_family_from(FontRole::Ui, Some(&families[0])).expect("first family loads");
+    assert_eq!(
+        font::family_name(FontRole::Ui).as_deref(),
+        Some(families[0].name.as_str())
+    );
+    assert!(
+        font::generation() > generation,
+        "selection bumps the generation"
+    );
+    let first = width(SAMPLE);
+    font::set_family_from(FontRole::Ui, Some(&families[1])).expect("second family loads");
+    let second = width(SAMPLE);
+    assert_ne!(first, second, "different families measure differently");
+    // Selecting by name finds the same family.
+    font::set_family(FontRole::Ui, Some(&families[0].name)).expect("by name");
+    assert_eq!(width(SAMPLE), first);
+    font::set_family(FontRole::Ui, None).expect("reset");
+    assert_eq!(
+        width(SAMPLE),
+        baseline,
+        "reset restores exact default metrics"
+    );
+    assert_eq!(font::family_name(FontRole::Ui), None);
+}
+
+#[test]
+fn unknown_family_is_an_error_and_keeps_the_selection() {
+    let _i = Isolated::new();
+    let before = width(SAMPLE);
+    let result = font::set_family(FontRole::Ui, Some("No Such Family 12345"));
+    assert_eq!(
+        result,
+        Err(FontError::NotFound("No Such Family 12345".into()))
+    );
+    assert_eq!(width(SAMPLE), before);
+    assert!(
+        result
+            .map_err(|e| e.to_string())
+            .unwrap_err()
+            .contains("not installed")
+    );
+}
+
+#[test]
+fn monospace_role_is_independent_of_the_ui_role() {
+    let _i = Isolated::new();
+    let families = distinct_families(2);
+    if families.len() < 2 {
+        eprintln!("fewer than two distinct families installed; skipping");
+        return;
+    }
+    let default_ui = width(SAMPLE);
+    font::set_family_from(FontRole::Mono, Some(&families[1])).expect("mono family loads");
+    assert_eq!(width(SAMPLE), default_ui, "the UI role is untouched");
+    let mono = font::measure_text_styled(
+        SAMPLE,
+        16.,
+        FontWeight::Regular,
+        FontRole::Mono,
+        FontStyle::Normal,
+    );
+    font::set_family_from(FontRole::Ui, Some(&families[1])).expect("ui family loads");
+    assert_eq!(
+        mono.width,
+        width(SAMPLE),
+        "the same family measures the same in either role"
+    );
+    font::set_family(FontRole::Ui, None).expect("reset ui");
+    // With no mono family chosen the mono role matches the UI default, so nothing moves.
+    font::set_family(FontRole::Mono, None).expect("reset mono");
+    let plain = font::measure_text_styled(
+        SAMPLE,
+        16.,
+        FontWeight::Regular,
+        FontRole::Mono,
+        FontStyle::Normal,
+    );
+    assert_eq!(plain.width, default_ui);
+}
+
+#[test]
+fn bold_and_italic_faces_are_chosen_from_the_family() {
+    let _i = Isolated::new();
+    let families = font::installed_families();
+    let Some(family) = families.iter().find(|f| {
+        f.face(400, false)
+            .zip(f.face(700, false))
+            .is_some_and(|(r, b)| r.weight < 600 && b.weight >= 600)
+            && f.faces.iter().any(|f| f.italic)
+    }) else {
+        eprintln!("no family with regular, bold and italic faces installed; skipping");
+        return;
+    };
+    font::set_family_from(FontRole::Ui, Some(family)).expect("family loads");
+    let face_of = |weight, style| {
+        font::shape_run_styled("Hamburg", 16., weight, FontRole::Ui, style)
+            .glyphs
+            .first()
+            .map(|g| g.face_index)
+    };
+    let regular = face_of(FontWeight::Regular, FontStyle::Normal);
+    let bold = face_of(FontWeight::Bold, FontStyle::Normal);
+    let italic = face_of(FontWeight::Regular, FontStyle::Italic);
+    assert!(regular.is_some() && bold.is_some() && italic.is_some());
+    assert_ne!(regular, bold, "bold picks the family's bold face");
+    assert_ne!(regular, italic, "italic picks the family's italic face");
+    assert_eq!(
+        face_of(FontWeight::SemiBold, FontStyle::Normal),
+        bold,
+        "600 settles on the 700 face"
+    );
+}
+
+#[test]
+fn glyphs_missing_from_the_family_fall_back_to_the_defaults() {
+    let _i = Isolated::new();
+    let families = distinct_families(6);
+    let mut checked = 0;
+    for family in &families {
+        font::set_family_from(FontRole::Ui, Some(family)).expect("family loads");
+        let own = font::shape_run("A", 16., FontWeight::Regular).glyphs[0].face_index;
+        for ch in ['界', '→', 'א', 'Ж', '€', '≈', '✓'] {
+            let text = ch.to_string();
+            let run = font::shape_run(&text, 16., FontWeight::Regular);
+            let g = &run.glyphs[0];
+            if g.face_index != own && g.glyph_id != 0 {
+                // Served by a default face instead of the missing-glyph box.
+                assert!(run.width > 0.);
+                checked += 1;
+            }
+        }
+    }
+    font::set_family(FontRole::Ui, None).expect("reset");
+    if checked == 0 {
+        eprintln!("no missing glyph was observable on this machine; fallback untested");
+    }
+}
+
+#[test]
+fn settings_apply_reports_each_failure_separately() {
+    let _i = Isolated::new();
+    let families = distinct_families(1);
+    let Some(family) = families.first() else {
+        return;
+    };
+    let failures = font::apply_settings(&FontSettings {
+        ui: Some(family.name.clone()),
+        mono: Some("No Such Family 12345".into()),
+    });
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].0, FontRole::Mono);
+    assert_eq!(
+        font::family_name(FontRole::Ui).as_deref(),
+        Some(family.name.as_str())
+    );
+    assert_eq!(font::family_name(FontRole::Mono), None);
+    assert!(font::apply_settings(&FontSettings::default()).is_empty());
+    assert_eq!(font::family_name(FontRole::Ui), None);
+}
+
+struct Dyn(Box<dyn Widget>);
+impl Widget for Dyn {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.measure(c, ctx)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(r, ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(c, ctx)
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.handle_event(e, ctx)
+    }
+}
+
+fn render<W: Widget>(widget: W) -> (f32, Vec<u8>) {
+    let mut host = HeadlessHost::new(widget, Theme::default_dark(), 360, 120, 2., false);
+    let width = host.layout().bounds.width;
+    (width, host.render().data)
+}
+
+#[test]
+fn changing_the_family_relays_out_and_repaints_every_widget() {
+    let _i = Isolated::new();
+    let families = distinct_families(2);
+    if families.len() < 2 {
+        eprintln!("fewer than two distinct families installed; skipping");
+        return;
+    }
+    type Build = fn() -> Box<dyn Widget>;
+    let make: [(&str, Build); 4] = [
+        ("Button", || {
+            Box::new(Button::new("Hamburgefonstiv Quickly"))
+        }),
+        ("Text", || Box::new(Text::new("Hamburgefonstiv Quickly"))),
+        ("TextBox", || {
+            Box::new(TextBox::new().with_value("Hamburgefonstiv Quickly"))
+        }),
+        ("Badge", || Box::new(Badge::new("Hamburgefonstiv Quickly"))),
+    ];
+    for (name, build) in make {
+        let default = render(Dyn(build()));
+        font::set_family_from(FontRole::Ui, Some(&families[0])).expect("loads");
+        let a = render(Dyn(build()));
+        font::set_family_from(FontRole::Ui, Some(&families[1])).expect("loads");
+        let b = render(Dyn(build()));
+        font::set_family(FontRole::Ui, None).expect("reset");
+        let again = render(Dyn(build()));
+        assert_ne!(a.1, b.1, "{name}: pixels change with the family");
+        assert!(
+            a.1 != default.1 || b.1 != default.1,
+            "{name}: pixels differ from default"
+        );
+        assert_eq!(
+            default.1, again.1,
+            "{name}: reset restores the default rendering"
+        );
+    }
+}
+
+#[test]
+fn a_live_widget_picks_up_the_new_family_without_being_rebuilt() {
+    let _i = Isolated::new();
+    let families = distinct_families(2);
+    if families.len() < 2 {
+        eprintln!("fewer than two distinct families installed; skipping");
+        return;
+    }
+    let mut host = HeadlessHost::new(
+        Button::new("Hamburgefonstiv Quickly"),
+        Theme::default_dark(),
+        360,
+        120,
+        2.,
+        false,
+    );
+    host.layout();
+    let before = host.render().data;
+    let width_before = host.layout().bounds.width;
+    font::set_family_from(FontRole::Ui, Some(&families[1])).expect("loads");
+    let width_after = host.layout().bounds.width;
+    let after = host.render().data;
+    assert_ne!(before, after);
+    let _ = (width_before, width_after);
+}
+
+#[test]
+fn terminal_and_code_blocks_use_the_monospace_role_only() {
+    let _i = Isolated::new();
+    let families = distinct_families(2);
+    if families.len() < 2 {
+        eprintln!("fewer than two distinct families installed; skipping");
+        return;
+    }
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 2.,
+        compact: false,
+        focus_visible: false,
+    };
+    let loose = Constraints::loose(Size::new(2000., 2000.));
+    let sizes = || {
+        (
+            Terminal::new().measure(loose, &ctx),
+            CodeBlock::new(Language::Rust, "fn main() {}\n").measure(loose, &ctx),
+            Button::new(SAMPLE).measure(loose, &ctx),
+        )
+    };
+    let (terminal, code, button) = sizes();
+    font::set_family_from(FontRole::Mono, Some(&families[1])).expect("loads");
+    let (terminal2, _, button2) = sizes();
+    assert_ne!(
+        terminal.width, terminal2.width,
+        "terminal cells follow the mono family"
+    );
+    assert_eq!(button, button2, "buttons keep the UI family");
+    let _ = code;
+}

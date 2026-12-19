@@ -139,6 +139,7 @@ fn changed(host: &mut Host) {
 fn key(host: &mut Host, key: Key) {
     assert!(
         host.dispatch(&Event::KeyDown {
+            keypad: false,
             key,
             modifiers: Modifiers::default()
         })
@@ -344,10 +345,12 @@ fn selection_and_focus_rings_are_visible_at_double_scale() {
             );
             // Keyboard focus traversal enables the outer focus ring on the active tile.
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Tab,
                 modifiers: Modifiers::default(),
             });
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Tab,
                 modifiers: Modifiers {
                     shift: true,
@@ -397,6 +400,7 @@ fn invalid_draft_preserves_the_last_valid_color_and_preset_change_clears_it() {
     key(&mut h, Key::Escape);
     assert!(
         h.dispatch(&Event::KeyDown {
+            keypad: false,
             key: Key::Tab,
             modifiers: Modifiers {
                 shift: true,

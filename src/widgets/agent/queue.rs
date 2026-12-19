@@ -427,7 +427,9 @@ impl Model for Queue {
                 self.drag = None;
                 None
             }
-            Event::KeyDown { key: k, modifiers } if ctx.is_focused(self.shell.id) => {
+            Event::KeyDown {
+                key: k, modifiers, ..
+            } if ctx.is_focused(self.shell.id) => {
                 if *k == Key::Escape && self.drag.take().is_some() {
                     return Some(EventResponse::HANDLED_REPAINT);
                 }

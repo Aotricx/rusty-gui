@@ -12,6 +12,21 @@ use crate::scene::{
 use crate::theme::ThemeMode;
 use std::sync::Arc;
 
+mod blit;
+pub(crate) use blit::render_layer;
+mod gpu_scene;
+pub use gpu_scene::GpuScene;
+mod layers;
+pub use layers::{CpuBackdrop, composite_bgra};
+mod blur;
+mod damage;
+mod dashed;
+mod text_wrap;
+
+pub(crate) use damage::Hash64;
+pub use damage::{BackdropSink, FrameDamage, FramePainter, LayeredFrame, PaintReport, Tracker};
+pub use text_wrap::{TextAlign, VerticalAlign, WrappedText, measure_wrapped};
+
 /// An RGBA8 pixel buffer rendered in physical pixels.
 #[derive(Debug, Clone)]
 pub struct Pixmap {
@@ -40,6 +55,22 @@ impl Pixmap {
         }
     }
 
+    /// Allocates a transparent pixmap with an exact physical size at `scale_factor`.
+    ///
+    /// Unlike [`Pixmap::new`], the dimensions are physical pixels, so offscreen layers
+    /// can be sized to whole device pixels. Empty sizes are clamped to one pixel.
+    #[must_use]
+    pub fn with_physical_size(width: u32, height: u32, scale_factor: f32) -> Self {
+        let width = width.max(1);
+        let height = height.max(1);
+        Self {
+            width,
+            height,
+            scale_factor: scale_factor.clamp(1.0, 4.0),
+            data: vec![0; (width as usize) * (height as usize) * 4],
+        }
+    }
+
     /// Reads the color of the physical pixel at `(x, y)`.
     #[must_use]
     pub fn pixel(&self, x: u32, y: u32) -> Color {
@@ -55,9 +86,37 @@ impl Pixmap {
         )
     }
 
+    /// Reads the colour at logical coordinate `pos` (`physical = logical * scale_factor`).
+    /// `None` outside the pixmap or for non-finite coordinates.
+    #[must_use]
+    pub fn read_logical(&self, pos: Point) -> Option<Color> {
+        if !pos.x.is_finite() || !pos.y.is_finite() || pos.x < 0. || pos.y < 0. {
+            return None;
+        }
+        let x = (pos.x * self.scale_factor).floor();
+        let y = (pos.y * self.scale_factor).floor();
+        (x < self.width as f32 && y < self.height as f32).then(|| self.pixel(x as u32, y as u32))
+    }
+
     /// Returns a drawing canvas targeting this pixmap.
     pub fn canvas(&mut self) -> Canvas<'_> {
         Canvas::new(self)
+    }
+
+    /// Returns a canvas whose logical coordinate `origin` maps to this pixmap's top-left
+    /// corner, so content laid out in window coordinates can be painted into a small
+    /// offscreen pixmap without moving it.
+    pub fn canvas_at(&mut self, origin: Point) -> Canvas<'_> {
+        Canvas::with_origin(self, origin)
+    }
+
+    /// Logical size of this pixmap (`physical / scale_factor`).
+    #[must_use]
+    pub fn logical_size(&self) -> crate::Size {
+        crate::Size::new(
+            self.width as f32 / self.scale_factor,
+            self.height as f32 / self.scale_factor,
+        )
     }
 }
 
@@ -67,12 +126,32 @@ impl Pixmap {
 /// scenes through it, and `Canvas` delegates to it when it targets a pixmap.
 pub(crate) struct Raster<'a> {
     pixmap: &'a mut Pixmap,
+    /// Clip rectangles in pixmap-local logical coordinates.
     clip_stack: Vec<Rect>,
+    /// Logical coordinate of the pixmap's top-left corner (zero for window canvases).
+    origin: Point,
+    /// When set, drawing calls are recorded here instead of rasterised (see [`FramePainter`]).
+    tracker: Option<&'a mut Tracker>,
+    /// While tracking a layered frame: receives the backdrop section.
+    sink: Option<&'a mut dyn BackdropSink>,
+    /// Painting the foreground of a layered frame: backdrop calls are skipped.
+    layered: bool,
+    /// Currently inside the skipped backdrop section.
+    skip: bool,
+    /// Painting the foreground of a layered frame whose backdrop scene the host took.
+    scene_taken: bool,
 }
 
 impl<'a> Raster<'a> {
-    /// Creates a new rasterizer bound to `pixmap`.
-    pub(crate) fn new(pixmap: &'a mut Pixmap) -> Self {
+    /// Creates a new canvas bound to `pixmap`.
+    pub fn new(pixmap: &'a mut Pixmap) -> Self {
+        Self::with_origin(pixmap, Point::ZERO)
+    }
+
+    /// Creates a canvas bound to `pixmap` whose logical coordinate `origin` is the
+    /// pixmap's top-left corner. All drawing, clipping and [`Canvas::current_clip`]
+    /// use the shifted (user) coordinate space.
+    pub fn with_origin(pixmap: &'a mut Pixmap, origin: Point) -> Self {
         let full = Rect::new(
             0.0,
             0.0,
@@ -82,21 +161,227 @@ impl<'a> Raster<'a> {
         Self {
             pixmap,
             clip_stack: vec![full],
+            origin,
+            tracker: None,
+            sink: None,
+            layered: false,
+            skip: false,
+            scene_taken: false,
         }
+    }
+
+    /// Makes this canvas paint the foreground of a layered frame (`Some`, with whether the host
+    /// took the backdrop scene) or a plain frame (`None`).
+    pub(crate) fn set_layered(&mut self, layered: Option<bool>) {
+        self.layered = layered.is_some();
+        self.scene_taken = layered == Some(true);
+    }
+
+    /// Sends the backdrop section of a tracked layered frame to `sink`.
+    #[must_use]
+    pub fn with_sink(mut self, sink: &'a mut dyn BackdropSink) -> Self {
+        self.sink = Some(sink);
+        self
+    }
+
+    /// Marks the start of the window backdrop: a full-window fill and image. Hosts that
+    /// composite the backdrop under the foreground themselves take these calls (see
+    /// [`FramePainter::paint_layered`]); everywhere else this changes nothing.
+    pub fn begin_backdrop(&mut self) {
+        if let Some(t) = self.tracker.as_deref_mut() {
+            t.set_backdrop(true);
+        }
+        if self.layered {
+            self.skip = true;
+        }
+    }
+
+    /// Offers the host a shader scene as the window backdrop: `scene` over `rect` at `time`
+    /// seconds, between [`Self::begin_backdrop`] and [`Self::begin_foreground`].
+    ///
+    /// Returns whether the host draws it on the GPU. When it returns `false` (a plain canvas, a
+    /// host without GPU scenes, a shader the GPU rejected) the window must paint its own picture
+    /// of the scene instead, as fills and images. The answer is the same on every pass of one
+    /// frame, so a window can skip its fallback work whenever it is `true`.
+    pub fn backdrop_scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
+        if self.skip {
+            return self.scene_taken;
+        }
+        let mut h = Hash64::new(15);
+        h.str(scene.id).rect(rect).f32(time);
+        match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
+            (Some(sink), Some(t)) if t.in_backdrop => {
+                let taken = sink.scene(scene, rect, time);
+                if taken {
+                    t.backdrop_op(h);
+                    t.scene_taken = true;
+                }
+                taken
+            }
+            _ => false,
+        }
+    }
+
+    /// Marks the end of the backdrop and the start of everything drawn over it.
+    pub fn begin_foreground(&mut self) {
+        if let Some(t) = self.tracker.as_deref_mut() {
+            t.set_backdrop(false);
+        }
+        self.skip = false;
+    }
+
+    /// Whether calls are intercepted (tracked or skipped) instead of rasterised.
+    fn hooked(&self) -> bool {
+        self.tracker.is_some() || self.skip
+    }
+
+    /// Whether a tracked call belongs to the backdrop section.
+    fn in_backdrop(&self) -> bool {
+        self.tracker.as_deref().is_some_and(|t| t.in_backdrop)
+    }
+
+    /// A canvas over `pixmap` (only its size is read) that records every drawing call into
+    /// `tracker` and rasterises nothing.
+    pub fn tracking(pixmap: &'a mut Pixmap, tracker: &'a mut Tracker) -> Self {
+        let mut canvas = Self::with_origin(pixmap, Point::ZERO);
+        canvas.tracker = Some(tracker);
+        canvas
+    }
+
+    /// Records a drawing call when tracking: `bounds` (pixmap-local logical) is what it may
+    /// touch and `op` its hash. `true` means the caller must not rasterise.
+    fn track(&mut self, bounds: Rect, op: Hash64) -> bool {
+        if self.skip {
+            return true;
+        }
+        let clip = self.local_clip();
+        match self.tracker.as_deref_mut() {
+            Some(t) if t.in_backdrop => {
+                t.backdrop_unsupported();
+                true
+            }
+            Some(t) => {
+                t.record(bounds, clip, op.finish());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A backdrop fill goes to the sink, or makes the frame unlayerable without one.
+    fn backdrop_fill(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        let mut h = Hash64::new(13);
+        h.rect(rect)
+            .f32(radii.top_left)
+            .f32(radii.top_right)
+            .f32(radii.bottom_right)
+            .f32(radii.bottom_left)
+            .color(color);
+        match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
+            (Some(sink), Some(t)) => {
+                sink.fill(rect, radii, color);
+                t.backdrop_op(h);
+            }
+            (_, Some(t)) => t.backdrop_unsupported(),
+            _ => {}
+        }
+    }
+
+    /// A backdrop image goes to the sink, or makes the frame unlayerable without one.
+    fn backdrop_image(
+        &mut self,
+        data: &ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        let mut h = Hash64::new(14);
+        h.u64(data.texture_id().0)
+            .rect(mapping)
+            .rect(rect)
+            .f32(opacity)
+            .f32(radii.top_left)
+            .f32(radii.top_right)
+            .f32(radii.bottom_right)
+            .f32(radii.bottom_left);
+        match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
+            (Some(sink), Some(t)) => {
+                sink.image(data, mapping, rect, radii, opacity);
+                t.backdrop_op(h);
+            }
+            (_, Some(t)) => t.backdrop_unsupported(),
+            _ => {}
+        }
+    }
+
+    /// [`Self::track`] for sibling modules.
+    fn track_bounds(&mut self, bounds: Rect, op: Hash64) -> bool {
+        self.track(bounds, op)
+    }
+
+    /// Tracking only: notes a call that reads the pixels beneath it, so the frame is repainted
+    /// in full. `true` means the caller must not rasterise.
+    #[track_caller]
+    fn track_opaque(&mut self) -> bool {
+        if self.skip {
+            return true;
+        }
+        match self.tracker.as_deref_mut() {
+            Some(t) => {
+                t.mark_opaque(std::panic::Location::caller());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Reads back what has been painted at user-space coordinate `pos` (the canvas origin is
+    /// honoured). `None` outside the pixmap. Useful for eyedroppers and tests.
+    #[must_use]
+    pub fn read_pixel(&self, pos: Point) -> Option<Color> {
+        self.pixmap
+            .read_logical(Point::new(pos.x - self.origin.x, pos.y - self.origin.y))
+    }
+
+    /// Logical coordinate of the underlying pixmap's top-left corner.
+    #[must_use]
+    pub fn origin(&self) -> Point {
+        self.origin
+    }
+
+    /// Returns the underlying pixmap's physical-to-logical scale factor.
+    #[must_use]
+    pub fn scale_factor(&self) -> f32 {
+        self.pixmap.scale_factor
+    }
+
+    #[inline]
+    fn rel(&self, r: Rect) -> Rect {
+        Rect::new(r.x - self.origin.x, r.y - self.origin.y, r.width, r.height)
+    }
+
+    #[inline]
+    fn rel_pt(&self, p: Point) -> Point {
+        Point::new(p.x - self.origin.x, p.y - self.origin.y)
+    }
+
+    /// Returns the active clip rectangle in pixmap-local logical pixels.
+    fn local_clip(&self) -> Rect {
+        self.clip_stack.last().copied().unwrap_or(Rect::ZERO)
     }
 
     /// Returns the active clip rectangle in logical pixels.
     #[must_use]
     pub fn current_clip(&self) -> Rect {
-        self.clip_stack.last().copied().unwrap_or(Rect::ZERO)
+        let c = self.local_clip();
+        Rect::new(c.x + self.origin.x, c.y + self.origin.y, c.width, c.height)
     }
 
     /// Pushes a new clip rectangle intersected with the current clip region.
     pub fn push_clip(&mut self, rect: Rect) {
-        let next = self
-            .current_clip()
-            .intersection(&rect)
-            .unwrap_or(Rect::ZERO);
+        let rect = self.rel(rect);
+        let next = self.local_clip().intersection(&rect).unwrap_or(Rect::ZERO);
         self.clip_stack.push(next);
     }
 
@@ -109,6 +394,12 @@ impl<'a> Raster<'a> {
 
     /// Clears the entire pixmap to `color`.
     pub fn clear(&mut self, color: Color) {
+        let full = Rect::new(0.0, 0.0, 1.0e6, 1.0e6);
+        let mut h = Hash64::new(2);
+        h.color(color);
+        if self.track(full, h) {
+            return;
+        }
         for chunk in self.pixmap.data.chunks_exact_mut(4) {
             chunk[0] = color.r;
             chunk[1] = color.g;
@@ -118,7 +409,7 @@ impl<'a> Raster<'a> {
     }
 
     fn pixel_bounds(&self, bounds: Rect) -> Option<PixelBounds> {
-        let r = bounds.intersection(&self.current_clip())?;
+        let r = bounds.intersection(&self.local_clip())?;
         let scale = self.pixmap.scale_factor;
         Some(PixelBounds {
             x0: (r.x * scale).floor() as u32,
@@ -128,8 +419,24 @@ impl<'a> Raster<'a> {
         })
     }
 
+    /// Physical pixel bounds of a pixmap-local logical rectangle, ignoring the clip.
+    fn pixel_bounds_unclipped(&self, r: Rect) -> Option<PixelBounds> {
+        let scale = self.pixmap.scale_factor;
+        let b = PixelBounds {
+            x0: (r.x * scale).floor().max(0.0) as u32,
+            y0: (r.y * scale).floor().max(0.0) as u32,
+            x1: ((r.right() * scale).ceil().max(0.0) as u32).min(self.pixmap.width),
+            y1: ((r.bottom() * scale).ceil().max(0.0) as u32).min(self.pixmap.height),
+        };
+        (b.x1 > b.x0 && b.y1 > b.y0).then_some(b)
+    }
+
+    #[track_caller]
     pub(crate) fn clear_clip(&mut self, color: Color) {
-        if let Some(r) = self.pixel_bounds(self.current_clip()) {
+        if self.track_opaque() {
+            return;
+        }
+        if let Some(r) = self.pixel_bounds(self.local_clip()) {
             let w = self.pixmap.width as usize;
             for y in r.y0..r.y1 {
                 let row = y as usize * w;
@@ -143,6 +450,30 @@ impl<'a> Raster<'a> {
     }
 
     pub(crate) fn draw_custom_shadow(&mut self, shadow: &Shadow, offset: Point) {
+        let offset = self.rel_pt(offset);
+        if self.hooked() {
+            let mut h = Hash64::new(3);
+            h.rect(shadow.bounds)
+                .f32(offset.x)
+                .f32(offset.y)
+                .f32(shadow.offset.x)
+                .f32(shadow.offset.y)
+                .f32(shadow.blur_radius)
+                .f32(shadow.spread)
+                .color(shadow.color);
+            let r = shadow.bounds;
+            let pad = shadow.blur_radius
+                + shadow.spread.abs()
+                + shadow.offset.x.abs().max(shadow.offset.y.abs())
+                + 2.0;
+            let bounds = Rect::new(r.x + offset.x, r.y + offset.y, r.width, r.height).inflate(pad);
+            self.track(bounds, h);
+            return;
+        }
+        self.draw_custom_shadow_local(shadow, offset);
+    }
+
+    fn draw_custom_shadow_local(&mut self, shadow: &Shadow, offset: Point) {
         if shadow.color.a == 0 || shadow.bounds.is_empty() {
             return;
         }
@@ -205,6 +536,35 @@ impl<'a> Raster<'a> {
         radii: CornerRadii,
         opacity: f32,
     ) {
+        let (mapping, rect) = (self.rel(mapping), self.rel(rect));
+        if self.hooked() {
+            if self.in_backdrop() {
+                self.backdrop_image(data, mapping, rect, radii, opacity);
+                return;
+            }
+            let mut h = Hash64::new(4);
+            h.u64(data.texture_id().0)
+                .rect(mapping)
+                .rect(rect)
+                .f32(opacity)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left);
+            self.track(rect, h);
+            return;
+        }
+        self.draw_image_local(data, mapping, rect, radii, opacity);
+    }
+
+    fn draw_image_local(
+        &mut self,
+        data: &ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
         if data.is_empty() || mapping.is_empty() || !opacity.is_finite() || opacity <= 0. {
             return;
         }
@@ -233,33 +593,129 @@ impl<'a> Raster<'a> {
         let rgba = data.rgba();
         let opacity = opacity.clamp(0.0, 1.0);
 
+        // Opaque sources (backdrops, photos) take an integer bilinear path over the span of
+        // each row that the rounded shape fully covers; edges keep the exact analytic path.
+        let opaque = rgba.chunks_exact(4).all(|t| t[3] == 255);
+        let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
+        let columns: Vec<(usize, usize, u32)> = if opaque {
+            (vis.x0..vis.x1)
+                .map(|px| {
+                    let u = ((px as f32 + 0.5 - dst_x0) / dst_w).clamp(0.0, 1.0);
+                    let sx = (u * (src_w as f32) - 0.5).clamp(0.0, (src_w - 1) as f32);
+                    let x0 = sx.floor();
+                    let x1 = (x0 as u32 + 1).min(src_w - 1);
+                    (
+                        x0 as usize * 4,
+                        x1 as usize * 4,
+                        ((sx - x0) * 1024.0).round() as u32,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let op8 = (opacity * 255.0).round() as u32;
+        // Rows' fully covered span, `(first, end)` in pixels; empty for edge rows.
+        let span = |py: u32| -> (u32, u32) {
+            let dy = (py as f32 + 0.5) - cy;
+            if opaque && dy.abs() <= hy - 0.5 && hx - r_max - 0.5 >= 0.0 {
+                let reach = hx - r_max - 0.5;
+                let f0 = ((cx - reach - 0.5).ceil().max(vis.x0 as f32) as u32).min(vis.x1);
+                let f1 = (((cx + reach - 0.5).floor() + 1.0).max(f0 as f32) as u32).min(vis.x1);
+                (f0, f1)
+            } else {
+                (vis.x1, vis.x1)
+            }
+        };
+        if opaque {
+            let job = OpaqueBlit {
+                rgba,
+                src_w,
+                src_h,
+                columns: &columns,
+                x_base: vis.x0,
+                dst_y0,
+                dst_h,
+                op8,
+                opacity,
+            };
+            let width = self.pixmap.width as usize;
+            let rows = (vis.y1 - vis.y0) as usize;
+            let area = rows * (vis.x1 - vis.x0) as usize;
+            let threads = if area >= PARALLEL_BLIT_PIXELS {
+                blit_threads().min(rows)
+            } else {
+                1
+            };
+            let region =
+                &mut self.pixmap.data[vis.y0 as usize * width * 4..vis.y1 as usize * width * 4];
+            if threads <= 1 {
+                job.rows(region, width, vis.y0, &span);
+            } else {
+                let per = rows.div_ceil(threads);
+                std::thread::scope(|scope| {
+                    for (i, chunk) in region.chunks_mut(per * width * 4).enumerate() {
+                        let (job, span) = (&job, &span);
+                        let first = vis.y0 + (i * per) as u32;
+                        scope.spawn(move || job.rows(chunk, width, first, span));
+                    }
+                });
+            }
+        }
         for py in vis.y0..vis.y1 {
             let fy = py as f32 + 0.5;
             let dy = fy - cy;
             let v = ((fy - dst_y0) / dst_h).clamp(0.0, 1.0);
-            for px in vis.x0..vis.x1 {
+            let (f0, f1) = span(py);
+            let mut px = vis.x0;
+            while px < vis.x1 {
+                if px == f0 && f0 < f1 {
+                    // Already drawn by the opaque pass.
+                    px = f1;
+                    continue;
+                }
                 let fx = px as f32 + 0.5;
                 let dx = fx - cx;
                 let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
                 let shape_cov = (0.5 - sd_rounded_box(dx, dy, hx, hy, r)).clamp(0., 1.);
-                if shape_cov <= 0.0 {
-                    continue;
+                if shape_cov > 0.0 {
+                    let u = ((fx - dst_x0) / dst_w).clamp(0.0, 1.0);
+                    let texel = sample_bilinear(rgba, src_w, src_h, u, v);
+                    if texel.a > 0 {
+                        self.blend_pixel(px, py, texel, opacity * shape_cov);
+                    }
                 }
-                let u = ((fx - dst_x0) / dst_w).clamp(0.0, 1.0);
-                let texel = sample_bilinear(rgba, src_w, src_h, u, v);
-                if texel.a > 0 {
-                    self.blend_pixel(px, py, texel, opacity * shape_cov);
-                }
+                px += 1;
             }
         }
     }
 
     /// Fills an anti-aliased rounded rectangle using an analytical signed distance field.
     pub fn fill_rounded_rect(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        let rect = self.rel(rect);
+        if self.hooked() {
+            if self.in_backdrop() {
+                self.backdrop_fill(rect, radii, color);
+                return;
+            }
+            let mut h = Hash64::new(5);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .color(color);
+            self.track(rect, h);
+            return;
+        }
+        self.fill_rounded_rect_local(rect, radii, color);
+    }
+
+    pub(crate) fn fill_rounded_rect_local(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
         if color.a == 0 || rect.is_empty() {
             return;
         }
-        let Some(visible) = rect.intersection(&self.current_clip()) else {
+        let Some(visible) = rect.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -282,30 +738,37 @@ impl<'a> Raster<'a> {
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
 
-        // Fast interior band where pixels are guaranteed 100% inside the rounded rect.
-        let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
-        let inner_x0 = (cx - hx + r_max + 1.0).ceil().max(x0 as f32) as u32;
-        let inner_x1 = (cx + hx - r_max - 1.0)
-            .floor()
-            .min(x1 as f32)
-            .max(inner_x0 as f32) as u32;
+        // Fast interior: per row, the run of pixels guaranteed 100% inside the rounded rect. A row
+        // in a corner's band starts where the corner circle (shrunk by 1.5 device pixels, so
+        // every pixel of the run is at least a pixel inside the edge) has its left or right
+        // end; only the few anti-aliased pixels beside the run pay for the distance field.
         let inner_y0 = (cy - hy + 1.0).ceil().max(y0 as f32) as u32;
         let inner_y1 = (cy + hy - 1.0).floor().min(y1 as f32).max(inner_y0 as f32) as u32;
-
-        let mid_y0 = (cy - hy + r_max + 1.0).ceil().max(y0 as f32) as u32;
-        let mid_y1 = (cy + hy - r_max - 1.0)
-            .floor()
-            .min(y1 as f32)
-            .max(mid_y0 as f32) as u32;
         let full_x0 = (cx - hx + 1.0).ceil().max(x0 as f32) as u32;
         let full_x1 = (cx + hx - 1.0).floor().min(x1 as f32).max(full_x0 as f32) as u32;
+        // How far in from a straight side the circle of a corner of radius `r` reaches on a row
+        // `dy` from the middle: `None` where the row is on the corner's antialiased rim.
+        let reach = |dy: f32, r: f32| -> Option<f32> {
+            let dv = dy.abs() - (hy - r);
+            if r <= 0.0 || dv <= 0.0 {
+                return Some(0.0);
+            }
+            let inner = r - 1.5;
+            (dv <= inner).then(|| r - (inner * inner - dv * dv).sqrt())
+        };
 
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
-            let (fast_x0, fast_x1) = if py >= mid_y0 && py < mid_y1 {
-                (full_x0, full_x1)
-            } else if py >= inner_y0 && py < inner_y1 {
-                (inner_x0, inner_x1)
+            let (fast_x0, fast_x1) = if py >= inner_y0 && py < inner_y1 {
+                let (rl, rr) = if dy < 0.0 { (r_tl, r_tr) } else { (r_bl, r_br) };
+                match (reach(dy, rl), reach(dy, rr)) {
+                    (Some(l), Some(r)) => {
+                        let start = ((cx - hx + l - 0.5).ceil().max(full_x0 as f32)) as u32;
+                        let end = (((cx + hx - r - 0.5).floor() + 1.0).min(full_x1 as f32)) as u32;
+                        (start, end.max(start))
+                    }
+                    _ => (x1, x1),
+                }
             } else {
                 (x1, x1)
             };
@@ -337,10 +800,33 @@ impl<'a> Raster<'a> {
         stroke_width: f32,
         color: Color,
     ) {
+        let rect = self.rel(rect);
+        if self.hooked() {
+            let mut h = Hash64::new(6);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .f32(stroke_width)
+                .color(color);
+            self.track(rect.inflate(stroke_width), h);
+            return;
+        }
+        self.stroke_rounded_rect_local(rect, radii, stroke_width, color);
+    }
+
+    fn stroke_rounded_rect_local(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        stroke_width: f32,
+        color: Color,
+    ) {
         if color.a == 0 || stroke_width <= 0.0 || rect.is_empty() {
             return;
         }
-        let Some(visible) = rect.intersection(&self.current_clip()) else {
+        let Some(visible) = rect.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -364,9 +850,33 @@ impl<'a> Raster<'a> {
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
 
+        // The interior has zero coverage: skip it per row instead of evaluating its distance.
+        // With `m = max(r_max, sw + 1)`: for |dx| <= hx - m and |dy| <= hy - (sw + 1) (or the same
+        // with the axes swapped) the signed distance is at most -(sw + 1), past the inner edge.
+        let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
+        let m = r_max.max(sw + 1.0);
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
-            for px in x0..x1 {
+            let reach = if dy.abs() <= hy - m {
+                hx - (sw + 1.0)
+            } else if dy.abs() <= hy - (sw + 1.0) {
+                hx - m
+            } else {
+                -1.0
+            };
+            let (skip0, skip1) = if reach >= 0.0 {
+                let a = ((cx - reach - 0.5).ceil().max(x0 as f32) as u32).min(x1);
+                let b = (((cx + reach - 0.5).floor() + 1.0).max(a as f32) as u32).min(x1);
+                (a, b)
+            } else {
+                (x1, x1)
+            };
+            let mut px = x0;
+            while px < x1 {
+                if px == skip0 && skip0 < skip1 {
+                    px = skip1;
+                    continue;
+                }
                 let dx = (px as f32 + 0.5) - cx;
                 let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
                 let dist = sd_rounded_box(dx, dy, hx, hy, r);
@@ -377,12 +887,36 @@ impl<'a> Raster<'a> {
                 if coverage > 0.0 {
                     self.blend_pixel(px, py, color, coverage);
                 }
+                px += 1;
             }
         }
     }
 
     /// Draws a subtle layered elevation shadow behind `rect` (`level` in `1..=4`).
     pub fn draw_elevation_shadow(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        level: u8,
+        mode: ThemeMode,
+    ) {
+        let rect = self.rel(rect);
+        if self.hooked() {
+            let mut h = Hash64::new(7);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .u64(u64::from(level))
+                .u64(mode as u64);
+            self.track(rect.inflate(44.0), h);
+            return;
+        }
+        self.draw_elevation_shadow_local(rect, radii, level, mode);
+    }
+
+    fn draw_elevation_shadow_local(
         &mut self,
         rect: Rect,
         radii: CornerRadii,
@@ -404,7 +938,7 @@ impl<'a> Raster<'a> {
         };
         let shadow_rect = Rect::new(rect.x, rect.y + y_offset, rect.width, rect.height);
         let expanded = shadow_rect.inflate(blur);
-        let Some(visible) = expanded.intersection(&self.current_clip()) else {
+        let Some(visible) = expanded.intersection(&self.local_clip()) else {
             return;
         };
 
@@ -469,6 +1003,25 @@ impl<'a> Raster<'a> {
 
     /// Draws an anti-aliased line segment between `a` and `b`.
     pub fn draw_line(&mut self, a: Point, b: Point, width: f32, color: Color) {
+        let (a, b) = (self.rel_pt(a), self.rel_pt(b));
+        if self.hooked() {
+            let mut h = Hash64::new(8);
+            h.f32(a.x)
+                .f32(a.y)
+                .f32(b.x)
+                .f32(b.y)
+                .f32(width)
+                .color(color);
+            let x0 = a.x.min(b.x);
+            let y0 = a.y.min(b.y);
+            let bounds = Rect::new(x0, y0, (a.x - b.x).abs(), (a.y - b.y).abs());
+            self.track(bounds.inflate(width + 1.0), h);
+            return;
+        }
+        self.draw_line_local(a, b, width, color);
+    }
+
+    pub(crate) fn draw_line_local(&mut self, a: Point, b: Point, width: f32, color: Color) {
         if color.a == 0 || width <= 0.0 {
             return;
         }
@@ -479,7 +1032,7 @@ impl<'a> Raster<'a> {
             (a.x - b.x).abs() + pad * 2.0,
             (a.y - b.y).abs() + pad * 2.0,
         );
-        let Some(visible) = bounds.intersection(&self.current_clip()) else {
+        let Some(visible) = bounds.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -513,6 +1066,18 @@ impl<'a> Raster<'a> {
 
     /// Draws an anti-aliased filled circle.
     pub fn fill_circle(&mut self, center: Point, radius: f32, color: Color) {
+        let center = self.rel_pt(center);
+        if self.hooked() {
+            let mut h = Hash64::new(9);
+            h.f32(center.x).f32(center.y).f32(radius).color(color);
+            let r = radius.abs() + 1.0;
+            self.track(Rect::new(center.x - r, center.y - r, 2.0 * r, 2.0 * r), h);
+            return;
+        }
+        self.fill_circle_local(center, radius, color);
+    }
+
+    fn fill_circle_local(&mut self, center: Point, radius: f32, color: Color) {
         if color.a == 0 || radius <= 0.0 {
             return;
         }
@@ -522,7 +1087,7 @@ impl<'a> Raster<'a> {
             (radius + 1.0) * 2.0,
             (radius + 1.0) * 2.0,
         );
-        let Some(visible) = bounds.intersection(&self.current_clip()) else {
+        let Some(visible) = bounds.intersection(&self.local_clip()) else {
             return;
         };
         let scale = self.pixmap.scale_factor;
@@ -564,13 +1129,35 @@ impl<'a> Raster<'a> {
         if color.a == 0 || text.is_empty() || font_size <= 0.0 {
             return;
         }
-        let clip = self.current_clip();
+        if self.hooked() {
+            let at = self.rel_pt(origin);
+            let size = font::measure_text(text, font_size, weight);
+            let mut h = Hash64::new(10);
+            h.str(text)
+                .f32(at.x)
+                .f32(at.y)
+                .f32(font_size)
+                .u64(weight as u64)
+                .color(color)
+                .u64(font::tracking_key());
+            let bounds = Rect::new(
+                at.x - 2.0,
+                at.y - 2.0,
+                size.width + font_size * 0.5 + 4.0,
+                size.height.max(font_size * 1.5) + 4.0,
+            );
+            self.track(bounds, h);
+            return;
+        }
         let scale = self.pixmap.scale_factor;
 
+        // The mixed-font path re-enters the public drawing methods (user coordinates).
         #[cfg(target_os = "macos")]
         if font::draw_fallback_line(self, text, origin, font_size, weight, color, scale) {
             return;
         }
+        let origin = self.rel_pt(origin);
+        let clip = self.local_clip();
 
         // Primary path: cached analytical TrueType glyph bitmaps.
         if let Some(glyphs) = font::shape_truetype_line(text, font_size, scale, weight) {
@@ -692,9 +1279,122 @@ impl<'a> Raster<'a> {
                 chunk[2] = color.b;
                 chunk[3] = 255;
             }
+        } else if color.a > 0 {
+            let row = (y as usize) * (self.pixmap.width as usize);
+            let (start, end) = ((row + x0 as usize) * 4, (row + x1 as usize) * 4);
+            let a = u32::from(color.a);
+            let inv = 255 - a;
+            // Premultiply the source once; opaque backdrops (the common case) then need only
+            // an add and a division-free rounding per channel.
+            let src = [
+                u32::from(color.r) * a + 128,
+                u32::from(color.g) * a + 128,
+                u32::from(color.b) * a + 128,
+            ];
+            // Over empty pixels the source is the result; over translucent ones a flat area of
+            // equal pixels (a panel over a panel) repeats the previous answer.
+            let empty = [color.r, color.g, color.b, color.a];
+            let src_rb = src[0] | (src[2] << 16);
+            let src_g = src[1];
+            let mut last: Option<([u8; 4], [u8; 4])> = None;
+            let mut blocks = self.pixmap.data[start..end].chunks_exact_mut(BLOCK * 4);
+            for block in blocks.by_ref() {
+                Self::blend_block(block, color, &empty, &mut last, inv, src_rb, src_g);
+            }
+            Self::blend_block(
+                blocks.into_remainder(),
+                color,
+                &empty,
+                &mut last,
+                inv,
+                src_rb,
+                src_g,
+            );
+        }
+    }
+
+    /// Source-over of `color` onto a run of pixels. Opaque pixels (the common case: a panel over
+    /// the window) take the packed arithmetic of `over_opaque`, which the compiler turns into
+    /// vector code; any other mix goes pixel by pixel.
+    fn blend_block(
+        block: &mut [u8],
+        color: Color,
+        empty: &[u8; 4],
+        last: &mut Option<([u8; 4], [u8; 4])>,
+        inv: u32,
+        src_rb: u32,
+        src_g: u32,
+    ) {
+        if block.chunks_exact(4).fold(255u8, |acc, p| acc & p[3]) == 255 {
+            for chunk in block.chunks_exact_mut(4) {
+                let Ok(px) = <[u8; 4]>::try_from(&*chunk) else {
+                    continue;
+                };
+                let out = over_opaque(u32::from_le_bytes(px), inv, src_rb, src_g);
+                chunk.copy_from_slice(&out.to_le_bytes());
+            }
+        } else if let Some(flat) = Self::flat_pixel(block) {
+            // A flat area (a panel over a panel, or over nothing) is one blend, stored `n` times.
+            let from = flat;
+            let to = match last.filter(|(f, _)| *f == from) {
+                Some((_, to)) => to,
+                None if from[3] == 0 => *empty,
+                None => {
+                    let out = color.blend_over(Color::rgba(from[0], from[1], from[2], from[3]));
+                    [out.r, out.g, out.b, out.a]
+                }
+            };
+            *last = Some((from, to));
+            for chunk in block.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&to);
+            }
         } else {
-            for px in x0..x1 {
-                self.blend_pixel(px, y, color, 1.0);
+            Self::blend_run(block, color, empty, last);
+        }
+    }
+
+    /// The pixel every pixel of `block` equals, when there is one.
+    fn flat_pixel(block: &[u8]) -> Option<[u8; 4]> {
+        let first = <[u8; 4]>::try_from(block.get(..4)?).ok()?;
+        block
+            .chunks_exact(4)
+            .fold(0u8, |diff, p| {
+                diff | (p[0] ^ first[0]) | (p[1] ^ first[1]) | (p[2] ^ first[2]) | (p[3] ^ first[3])
+            })
+            .eq(&0)
+            .then_some(first)
+    }
+
+    /// Source-over of `color` onto `run` (4 bytes per pixel) of any mix of pixels.
+    fn blend_run(
+        run: &mut [u8],
+        color: Color,
+        empty: &[u8; 4],
+        last: &mut Option<([u8; 4], [u8; 4])>,
+    ) {
+        let a = u32::from(color.a);
+        let inv = 255 - a;
+        let src = [
+            u32::from(color.r) * a + 128,
+            u32::from(color.g) * a + 128,
+            u32::from(color.b) * a + 128,
+        ];
+        for chunk in run.chunks_exact_mut(4) {
+            if chunk[3] == 255 {
+                for c in 0..3 {
+                    let t = src[c] + u32::from(chunk[c]) * inv;
+                    chunk[c] = ((t + (t >> 8)) >> 8) as u8;
+                }
+            } else if chunk[3] == 0 {
+                chunk.copy_from_slice(empty);
+            } else if let Some((_, to)) = last.filter(|(from, _)| from[..] == chunk[..]) {
+                chunk.copy_from_slice(&to);
+            } else {
+                let from = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                let out = color.blend_over(Color::rgba(from[0], from[1], from[2], from[3]));
+                let to = [out.r, out.g, out.b, out.a];
+                chunk.copy_from_slice(&to);
+                *last = Some((from, to));
             }
         }
     }
@@ -702,34 +1402,123 @@ impl<'a> Raster<'a> {
     #[inline]
     fn blend_pixel(&mut self, x: u32, y: u32, color: Color, coverage: f32) {
         let i = ((y as usize) * (self.pixmap.width as usize) + (x as usize)) * 4;
-        let src_a = (f32::from(color.a) / 255.0) * coverage;
-        if src_a <= 0.0 {
-            return;
+        blend_rgba(&mut self.pixmap.data[i..i + 4], color, coverage);
+    }
+}
+
+/// Pixels per block of [`Canvas::fill_span`] that are tested for opacity together.
+const BLOCK: usize = 32;
+
+/// Source-over onto one opaque pixel packed as little-endian RGBA, exactly as
+/// [`Color::blend_over`] does (`round(n / 255)` per channel, no divisions). `src_rb` and `src_g`
+/// are the source channels times its alpha plus 128 (red and blue share one word, a lane
+/// each), `inv` is `255 - alpha`. Every lane stays under 65536, so the lanes never carry.
+#[inline(always)]
+fn over_opaque(px: u32, inv: u32, src_rb: u32, src_g: u32) -> u32 {
+    const LANES: u32 = 0x00ff_00ff;
+    let rb = (px & LANES) * inv + src_rb;
+    let rb = ((rb + ((rb >> 8) & LANES)) >> 8) & LANES;
+    let g = ((px >> 8) & 0xff) * inv + src_g;
+    let g = ((g + (g >> 8)) >> 8) & 0xff;
+    rb | (g << 8) | 0xff00_0000
+}
+
+/// Source-over blends `color` (scaled by `coverage`) onto one non-premultiplied RGBA pixel.
+#[inline(always)]
+pub(crate) fn blend_rgba(px: &mut [u8], color: Color, coverage: f32) {
+    let src_a = (f32::from(color.a) / 255.0) * coverage;
+    if src_a <= 0.0 {
+        return;
+    }
+    if src_a >= 0.999 {
+        px[0] = color.r;
+        px[1] = color.g;
+        px[2] = color.b;
+        px[3] = 255;
+        return;
+    }
+    let a = (src_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    if px[3] == 255 && a != 0 {
+        // Over an opaque pixel (the window): the exact integer source-over of
+        // `Color::blend_over`, inline.
+        let (a, inv) = (u32::from(a), 255 - u32::from(a));
+        for (d, s) in px[..3].iter_mut().zip([color.r, color.g, color.b]) {
+            let t = u32::from(s) * a + u32::from(*d) * inv + 128;
+            *d = ((t + (t >> 8)) >> 8) as u8;
         }
-        if src_a >= 0.999 {
-            self.pixmap.data[i] = color.r;
-            self.pixmap.data[i + 1] = color.g;
-            self.pixmap.data[i + 2] = color.b;
-            self.pixmap.data[i + 3] = 255;
-            return;
+        return;
+    }
+    let out = Color::rgba(color.r, color.g, color.b, a)
+        .blend_over(Color::rgba(px[0], px[1], px[2], px[3]));
+    px.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+}
+
+/// Images covering at least this many device pixels are blitted on several threads.
+const PARALLEL_BLIT_PIXELS: usize = 256 * 1024;
+
+/// Worker threads for large blits: the machine's parallelism, at most 8.
+fn blit_threads() -> usize {
+    static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8)
+    })
+}
+
+/// An opaque source image mapped onto the pixmap, drawn by integer bilinear sampling.
+struct OpaqueBlit<'a> {
+    rgba: &'a [u8],
+    src_w: u32,
+    src_h: u32,
+    /// Per destination column from `x_base`: byte offsets of the two taps and the 10-bit weight.
+    columns: &'a [(usize, usize, u32)],
+    x_base: u32,
+    dst_y0: f32,
+    dst_h: f32,
+    op8: u32,
+    opacity: f32,
+}
+
+impl OpaqueBlit<'_> {
+    /// Draws each row's span into `region` (whole pixmap rows starting at row `first`).
+    fn rows(&self, region: &mut [u8], width: usize, first: u32, span: &dyn Fn(u32) -> (u32, u32)) {
+        let stride = self.src_w as usize * 4;
+        for (n, row) in region.chunks_exact_mut(width * 4).enumerate() {
+            let py = first + n as u32;
+            let (f0, f1) = span(py);
+            if f0 >= f1 {
+                continue;
+            }
+            let v = (((py as f32 + 0.5) - self.dst_y0) / self.dst_h).clamp(0.0, 1.0);
+            let sy = (v * (self.src_h as f32) - 0.5).clamp(0.0, (self.src_h - 1) as f32);
+            let y0 = sy.floor();
+            let r0 = &self.rgba[y0 as usize * stride..][..stride];
+            let r1 = &self.rgba[(y0 as u32 + 1).min(self.src_h - 1) as usize * stride..][..stride];
+            let ty = ((sy - y0) * 1024.0).round() as u32;
+            for x in f0..f1 {
+                let (c0, c1, tx) = self.columns[(x - self.x_base) as usize];
+                let mut out = [0u8; 3];
+                for (ch, o) in out.iter_mut().enumerate() {
+                    let top = u32::from(r0[c0 + ch]) * (1024 - tx) + u32::from(r0[c1 + ch]) * tx;
+                    let bot = u32::from(r1[c0 + ch]) * (1024 - tx) + u32::from(r1[c1 + ch]) * tx;
+                    *o = ((top * (1024 - ty) + bot * ty + (1 << 19)) >> 20) as u8;
+                }
+                let dst = &mut row[x as usize * 4..x as usize * 4 + 4];
+                if self.op8 >= 255 {
+                    dst[..3].copy_from_slice(&out);
+                    dst[3] = 255;
+                } else if dst[3] == 255 {
+                    let inv = 255 - self.op8;
+                    for (d, s) in dst[..3].iter_mut().zip(out) {
+                        let t = u32::from(s) * self.op8 + u32::from(*d) * inv + 128;
+                        *d = ((t + (t >> 8)) >> 8) as u8;
+                    }
+                } else {
+                    blend_rgba(dst, Color::rgba(out[0], out[1], out[2], 255), self.opacity);
+                }
+            }
         }
-        let dst = Color::rgba(
-            self.pixmap.data[i],
-            self.pixmap.data[i + 1],
-            self.pixmap.data[i + 2],
-            self.pixmap.data[i + 3],
-        );
-        let src = Color::rgba(
-            color.r,
-            color.g,
-            color.b,
-            (src_a * 255.0).round().clamp(0.0, 255.0) as u8,
-        );
-        let out = src.blend_over(dst);
-        self.pixmap.data[i] = out.r;
-        self.pixmap.data[i + 1] = out.g;
-        self.pixmap.data[i + 2] = out.b;
-        self.pixmap.data[i + 3] = out.a;
     }
 }
 
@@ -761,6 +1550,98 @@ struct Recorder<'a> {
 }
 
 impl<'a> Canvas<'a> {
+    /// Creates a pixmap canvas using the given logical top-left coordinate.
+    pub fn with_origin(pixmap: &'a mut Pixmap, origin: Point) -> Self {
+        Self {
+            target: Target::Pixmap(Raster::with_origin(pixmap, origin)),
+        }
+    }
+    /// Records paint damage without touching pixels.
+    pub fn tracking(pixmap: &'a mut Pixmap, tracker: &'a mut Tracker) -> Self {
+        Self {
+            target: Target::Pixmap(Raster::tracking(pixmap, tracker)),
+        }
+    }
+    /// Routes backdrop commands to the host while tracking a layered frame.
+    pub fn with_sink(self, sink: &'a mut dyn BackdropSink) -> Self {
+        match self.target {
+            Target::Pixmap(r) => Self {
+                target: Target::Pixmap(r.with_sink(sink)),
+            },
+            Target::Record(_) => self,
+        }
+    }
+    pub(crate) fn set_layered(&mut self, layered: Option<bool>) {
+        if let Target::Pixmap(r) = &mut self.target {
+            r.set_layered(layered)
+        }
+    }
+    /// Begins a separately composited backdrop when supported by the host.
+    pub fn begin_backdrop(&mut self) {
+        if let Target::Pixmap(r) = &mut self.target {
+            r.begin_backdrop()
+        }
+    }
+    /// Ends the backdrop section and starts the foreground.
+    pub fn begin_foreground(&mut self) {
+        if let Target::Pixmap(r) = &mut self.target {
+            r.begin_foreground()
+        }
+    }
+    /// Offers the scene to the host. When false, paint the CPU fallback.
+    pub fn backdrop_scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
+        match &mut self.target {
+            Target::Pixmap(r) => r.backdrop_scene(scene, rect, time),
+            Target::Record(_) => false,
+        }
+    }
+    /// Reads a pixel, or returns None for recording canvases and out-of-bounds positions.
+    pub fn read_pixel(&self, pos: Point) -> Option<Color> {
+        match &self.target {
+            Target::Pixmap(r) => r.read_pixel(pos),
+            Target::Record(_) => None,
+        }
+    }
+    /// Logical origin of the backing pixmap, zero for scene recording.
+    pub fn origin(&self) -> Point {
+        match &self.target {
+            Target::Pixmap(r) => r.origin(),
+            Target::Record(_) => Point::ZERO,
+        }
+    }
+    /// Device scale of the backing pixmap. Scene recordings use logical units.
+    pub fn scale_factor(&self) -> f32 {
+        match &self.target {
+            Target::Pixmap(r) => r.scale_factor(),
+            Target::Record(_) => 1.0,
+        }
+    }
+    /// Captures a pixel-only operation as an image for scene replay.
+    fn record_pixels(&mut self, bounds: Rect, draw: impl FnOnce(&mut Canvas<'_>)) {
+        let Some(region) = bounds.intersection(&self.current_clip()) else {
+            return;
+        };
+        if let Some((pix, area)) = render_layer(region, 1., draw) {
+            if let Some(image) = ImageData::new(pix.width, pix.height, pix.data) {
+                self.draw_image(&image, area, area, CornerRadii::all(0.), 1.);
+            }
+        }
+    }
+    /// [`Self::draw_text`] using the text system's `role` family and `style` slant.
+    pub fn draw_text_styled(
+        &mut self,
+        text: &str,
+        origin: Point,
+        font_size: f32,
+        weight: FontWeight,
+        color: Color,
+        (role, style): (font::FontRole, font::FontStyle),
+    ) {
+        font::with_text_style(role, style, || {
+            self.draw_text(text, origin, font_size, weight, color);
+        });
+    }
+
     /// Starts capturing the primitives recorded from here on. `None` on a pixmap canvas, which
     /// rasterizes immediately and has nothing to capture.
     #[must_use]
@@ -1123,7 +2004,14 @@ impl TextSink for Canvas<'_> {
 fn sd_rounded_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
     let qx = px.abs() - hx + r;
     let qy = py.abs() - hy + r;
-    let outside = qx.max(0.0).hypot(qy.max(0.0));
+    // Away from a corner one of the two is zero and the length is the other (exactly what
+    // `hypot` returns for it), so only corner pixels pay for the square root.
+    let (ox, oy) = (qx.max(0.0), qy.max(0.0));
+    let outside = if ox > 0.0 && oy > 0.0 {
+        ox.hypot(oy)
+    } else {
+        ox + oy
+    };
     let inside = qx.max(qy).min(0.0);
     outside + inside - r
 }

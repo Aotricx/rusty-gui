@@ -1,0 +1,88 @@
+{
+ "inputs": {
+  "hostKey": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "s3jnqLBYAu02-vqyDkS3nfOMp_jmi9SRsgsX_FtTvEY",
+   "y": "Ut59H42HkIa0rcOvO5FGLNiH8Mznwn7ToQGLgCBp1x8",
+   "d": "d4y-rYB5sDPS0e3lAV96BUXrKrLsHtjUl71DP4W1pKA"
+  },
+  "viewerKey": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "rt3225i6LJjdrPJlAmFuQQRy8GX8Y4QL83g31pjn2yU",
+   "y": "mj7URM7XPx2SJ9Da0oU4LAaCMTItbakbS2yVKpUiVXA",
+   "d": "N_VJfXFPN7EEEa670LRvJ-yeIFkRfCj-qkBaiC08fnA"
+  },
+  "hostEphemeral": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "aJJjObuvtGejApXgu1maFWnWXs7nZHXTSSLRFE_TUm0",
+   "y": "R_v8aTkhyl5XLWll_f14r56HCrjkkIw_9qe8Qovecmk",
+   "d": "oTyZCFcB9h6M1auddXUhFtjDrSCvB103RD-T_LvTvNg"
+  },
+  "browserEphemeral": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "QtOIhdeMbQRuszMYDBwJBdCoqV1pabrC33KAZveoqmA",
+   "y": "VeaPrmAuiUrvAoQJ0WiU5XsD9r5SwOO0ZjRI66wS6Y4",
+   "d": "PAuKa3b4og8kfk7nM8FMmsWeR2EENEkT8dFai8vZrPk"
+  },
+  "nonce": "acbdef14bbd56160eca5e14ea8ef0d150d64386a91db97a7bab7ebaab3c30e07",
+  "device": "device-example",
+  "stream": "stream-example",
+  "label": "Chrome on a phone",
+  "pair": true,
+  "records": {
+   "b2m": [
+    "hello machine",
+    "second",
+    "third",
+    "after rekey",
+    "ünïcødé ✓"
+   ],
+   "m2b": [
+    "hello browser",
+    "",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ]
+  },
+  "rekeyAfter": 3
+ },
+ "outputs": {
+  "hostSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEs3jnqLBYAu02-vqyDkS3nfOMp_jmi9SRsgsX_FtTvEZS3n0fjYeQhrStw687kUYs2IfwzOfCftOhAYuAIGnXHw",
+  "viewerSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAErt3225i6LJjdrPJlAmFuQQRy8GX8Y4QL83g31pjn2yWaPtREztc_HZIn0NrShTgsBoIxMi1tqRtLbJUqlSJVcA",
+  "hostKeyId": "5jc1ra_OVl55EZhHsmvyKf",
+  "viewerKeyId": "6_6cORyYmezC-TadCgJtYd",
+  "hostEphemeral": "0468926339bbafb467a30295e0bb599a1569d65ecee76475d34922d1144fd3526d47fbfc693921ca5e572d6965fdfd78af9e870ab8e4908c3ff6a7bc428bde7269",
+  "browserEphemeral": "0442d38885d78c6d046eb333180c1c0905d0a8a95d6969bac2df728066f7a8aa6055e68fae602e894aef028409d16894e57b03f6be52c0e3b4663448ebac12e98e",
+  "commit": "e0b2f22b3212098f58f578f0d60f6f9896c22345a893ad6e0e7189e3b1bbb652",
+  "hostSigned": "0000001673796d62696f7465732d7765622d7365637572652f3100000004686f737400000020e0b2f22b3212098f58f578f0d60f6f9896c22345a893ad6e0e7189e3b1bbb65200000020acbdef14bbd56160eca5e14ea8ef0d150d64386a91db97a7bab7ebaab3c30e070000000e6465766963652d6578616d706c650000000e73747265616d2d6578616d706c650000005b3059301306072a8648ce3d020106082a8648ce3d03010703420004b378e7a8b05802ed36fafab20e44b79df38ca7f8e68bd491b20b17fc5b53bc4652de7d1f8d879086b4adc3af3b91462cd887f0cce7c27ed3a1018b802069d71f000000410468926339bbafb467a30295e0bb599a1569d65ecee76475d34922d1144fd3526d47fbfc693921ca5e572d6965fdfd78af9e870ab8e4908c3ff6a7bc428bde7269",
+  "transcript": "0000001673796d62696f7465732d7765622d7365637572652f310000000a7472616e73637269707400000020e0b2f22b3212098f58f578f0d60f6f9896c22345a893ad6e0e7189e3b1bbb65200000020acbdef14bbd56160eca5e14ea8ef0d150d64386a91db97a7bab7ebaab3c30e070000000e6465766963652d6578616d706c650000000e73747265616d2d6578616d706c650000005b3059301306072a8648ce3d020106082a8648ce3d03010703420004b378e7a8b05802ed36fafab20e44b79df38ca7f8e68bd491b20b17fc5b53bc4652de7d1f8d879086b4adc3af3b91462cd887f0cce7c27ed3a1018b802069d71f000000410468926339bbafb467a30295e0bb599a1569d65ecee76475d34922d1144fd3526d47fbfc693921ca5e572d6965fdfd78af9e870ab8e4908c3ff6a7bc428bde72690000005b3059301306072a8648ce3d020106082a8648ce3d03010703420004aeddf6db98ba2c98ddacf26502616e410472f065fc63840bf37837d698e7db259a3ed444ced73f1d9227d0dad285382c068231322d6da91b4b6c952a95225570000000410442d38885d78c6d046eb333180c1c0905d0a8a95d6969bac2df728066f7a8aa6055e68fae602e894aef028409d16894e57b03f6be52c0e3b4663448ebac12e98e000000114368726f6d65206f6e20612070686f6e650000000131",
+  "transcriptHash": "477ea0ef8867ddc0ccb4b8dc1f14ddb35f01e288adc89014d16179e75b075de5",
+  "code": "730709",
+  "shared": "695bdf5f916f1f343bdb93c1647edd1fd59428543821aa07687f57ccfc7380fd",
+  "secretB2m": "d9e2700da186f8bceada6322bea12dc58bd945f3f52cf03068155cab03fca304",
+  "secretM2b": "03f8e13ce53769b11a99858f197912a1b7eabea8a7a1fec6df3f2c9a783a53c0",
+  "sealed": {
+   "b2m": [
+    "acc1ef90d1133a4a6e9f166da464486d85eed4fe4afe438300c4889d089b",
+    "a1ac0ad6bb47005d77bb22f71a10116ecd2f209238829b",
+    "c93a8428f8b3f31d22e6a62f9a1a2381b8e71a3ec700",
+    "b88cdb6095becfae87b83eaebe32c8b8fb",
+    "670ddd4768a8a20bf2eb193db2b18f99fce5114279d521d33d916ed9",
+    "85e2159985d09e66d89a8209edf9310dcc637326abf7d7e7fc51637282d7c355"
+   ],
+   "m2b": [
+    "2c95b4dc5a8df9f74bfade1b44930ad337440eec07a89c4d81bc8afdc04b",
+    "b55b6afe570d2b8084d836c854127cbdbb",
+    "d17bdaee4fceaa9b1a4c00b6cbb49cffe10bb1c4b86b87d99fac9adfd36f56bba6b9cea6bd568dc51db0168574f314be6b8760acf6c09e0e38d6ca844843f9f1e83645d06612f2779ec3bbccd6e5b4567c98cd7e38204bf4c08a3ddc964c14ffab48235c42ae71f923ee01f1de7883fa914f1687c65555cb3794527b3253322927fbe2844479ed154d3fe2a5a3fa82333b245d97e79816ad3e2be4be1c2fd20f57c7c0a86a38b3bf7d21d278a7f1de7e10e31ace1e2d7777e56460f9e1a2002b8e113e17cc9a970b44085c5e937bc3e9bfc423ad167aec9a7f7c431a81a6de2868d1a37bfe07a3dc4b216fc412b6b21f8d7f50a0b1e730d15223f423c6e86ca4d4e6b73f2269decf5a2f7ab8fa3a192f5f66b31c5433132a780b1429c1aff1a7032ce64365c42363d40610158b9195b77882cd8cde8f25c604b386103f",
+    "e1c2e94b7dd488c41e01ed540fbf83ce3b"
+   ]
+  }
+ },
+ "signatures": {
+  "hostSig": "aeee3a23fed8d65162d0fd8a09fe0e0c7201719fba8edbff18969e1bbe2740fbabac7507aac3f35543e90c46f8f0027d20c850ebdf6890070c72fe5329444777",
+  "viewerSig": "4666aeab8ae69f940cdfeec6122268c4f67ea6835d513d764e55f1a3e5ebf2e24c6109cb939b895accaa351bb17b883d1e342ecfe7ec7ee4dfce68d0382382ad"
+ }
+}

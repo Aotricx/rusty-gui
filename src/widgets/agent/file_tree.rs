@@ -639,7 +639,7 @@ impl Widget for FileTree {
                     ..EventResponse::IGNORED
                 };
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 let last = self.flat.len().saturating_sub(1);
                 match key {
                     Key::ArrowDown => self.selected = (self.selected + 1).min(last),

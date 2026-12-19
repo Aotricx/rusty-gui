@@ -96,7 +96,10 @@ impl CodeBlock {
     fn row(ctx: &UiContext<'_>) -> f32 {
         font::line_height(copy_size(ctx)) + ctx.theme.spacing.s1
     }
-    pub(super) fn height(&self, ctx: &UiContext<'_>) -> f32 {
+    /// Natural height of the whole block (header, padding and every source line), so hosts
+    /// can size or cap the block without laying it out first.
+    #[must_use]
+    pub fn height(&self, ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
             + ctx.theme.spacing.s2
             + ctx.theme.spacing.s6
@@ -208,162 +211,169 @@ impl Widget for CodeBlock {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        full(c, self.height(ctx), ctx.theme)
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            full(c, self.height(ctx), ctx.theme)
+        })
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        self.bounds = r;
-        let t = ctx.theme;
-        let s = t.spacing;
-        let p = &t.palette;
-        let h = ctx.control_height();
-        let w = (width("Copied", t.type_scale.label) + s.s6)
-            .max(h)
-            .min((r.width - s.s2).max(0.));
-        self.copy.bounds = Rect::new(r.right() - s.s1 - w, r.y + s.s1, w, h);
-        let gutter = if self.numbers {
-            width(
-                &"8".repeat(self.lines.len().to_string().len()),
-                t.type_scale.label,
-            ) + s.s4
-        } else {
-            0.
-        };
-        let top = h + s.s2 + s.s3;
-        self.body = Rect::new(
-            r.x + s.s4 + gutter,
-            r.y + top,
-            r.width - s.s8 - gutter,
-            r.height - top - s.s3,
-        );
-        let max_width = self
-            .lines
-            .iter()
-            .map(|l| {
-                l.iter()
-                    .map(|span| {
-                        font::measure_text(&span.text, copy_size(ctx), FontWeight::Regular).width
-                    })
-                    .sum::<f32>()
-            })
-            .fold(0., f32::max);
-        self.limit = Point::new(
-            (max_width - self.body.width).max(0.),
-            (self.height(ctx) - r.height).max(0.),
-        );
-        self.scroll(self.offset.x, self.offset.y);
-        let copy = LayoutNode::new(self.copy.id, "Copy", WidgetRole::Control, self.copy.bounds)
-            .with_contrast(p.text, p.surface_control, false);
-        LayoutNode::new(self.id, "CodeBlock", WidgetRole::Surface, r)
-            .with_contrast(p.text, p.surface_sunken, false)
-            .with_children(vec![copy])
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            self.bounds = r;
+            let t = ctx.theme;
+            let s = t.spacing;
+            let p = &t.palette;
+            let h = ctx.control_height();
+            let w = (width("Copied", t.type_scale.label) + s.s6)
+                .max(h)
+                .min((r.width - s.s2).max(0.));
+            self.copy.bounds = Rect::new(r.right() - s.s1 - w, r.y + s.s1, w, h);
+            let gutter = if self.numbers {
+                width(
+                    &"8".repeat(self.lines.len().to_string().len()),
+                    t.type_scale.label,
+                ) + s.s4
+            } else {
+                0.
+            };
+            let top = h + s.s2 + s.s3;
+            self.body = Rect::new(
+                r.x + s.s4 + gutter,
+                r.y + top,
+                r.width - s.s8 - gutter,
+                r.height - top - s.s3,
+            );
+            let max_width = self
+                .lines
+                .iter()
+                .map(|l| {
+                    l.iter()
+                        .map(|span| {
+                            font::measure_text(&span.text, copy_size(ctx), FontWeight::Regular)
+                                .width
+                        })
+                        .sum::<f32>()
+                })
+                .fold(0., f32::max);
+            self.limit = Point::new(
+                (max_width - self.body.width).max(0.),
+                (self.height(ctx) - r.height).max(0.),
+            );
+            self.scroll(self.offset.x, self.offset.y);
+            let copy = LayoutNode::new(self.copy.id, "Copy", WidgetRole::Control, self.copy.bounds)
+                .with_contrast(p.text, p.surface_control, false);
+            LayoutNode::new(self.id, "CodeBlock", WidgetRole::Surface, r)
+                .with_contrast(p.text, p.surface_sunken, false)
+                .with_children(vec![copy])
+        })
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let p = &t.palette;
-        let s = t.spacing;
-        let r = self.bounds;
-        let radius = CornerRadii::all(t.radii.lg);
-        let small = t.type_scale.label;
-        let button = self.copy.bounds;
-        let header = Rect::new(r.x, r.y, r.width, button.height + s.s2);
-        c.push_clip(r);
-        c.fill_rounded_rect(r, radius, p.surface_sunken);
-        c.push_clip(header);
-        c.fill_rounded_rect(r, radius, p.surface);
-        c.pop_clip();
-        let border = t.focus_width * 0.5;
-        c.fill_rect(
-            Rect::new(r.x, header.bottom(), r.width, border),
-            p.border_subtle,
-        );
-        let badge = Rect::new(
-            r.x + s.s3,
-            header.center().y - t.control_heights.xs * 0.5,
-            (width(&self.name, small) + s.s4).min(button.x - r.x - s.s5),
-            t.control_heights.xs,
-        );
-        if !badge.is_empty() {
-            c.fill_rounded_rect(badge, CornerRadii::all(t.radii.sm), p.surface_raised);
-            label(
-                c,
-                badge,
-                &self.name,
-                small,
-                ink(p.muted, p.surface_raised, t),
-                true,
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            let t = ctx.theme;
+            let p = &t.palette;
+            let s = t.spacing;
+            let r = self.bounds;
+            let radius = CornerRadii::all(t.radii.lg);
+            let small = t.type_scale.label;
+            let button = self.copy.bounds;
+            let header = Rect::new(r.x, r.y, r.width, button.height + s.s2);
+            c.push_clip(r);
+            c.fill_rounded_rect(r, radius, p.surface_sunken);
+            c.push_clip(header);
+            c.fill_rounded_rect(r, radius, p.surface);
+            c.pop_clip();
+            let border = t.focus_width * 0.5;
+            c.fill_rect(
+                Rect::new(r.x, header.bottom(), r.width, border),
+                p.border_subtle,
             );
-        }
-        let bg = if self.copy.pressed {
-            p.press
-        } else if self.copy.hovered {
-            p.hover
-        } else {
-            p.surface_control
-        };
-        let br = radius.inner(s.s1);
-        c.fill_rounded_rect(button, br, bg);
-        c.stroke_rounded_rect(button, br, border, p.border);
-        let status = if self.copied() {
-            "Copied"
-        } else if self.feedback() {
-            "Failed"
-        } else {
-            "Copy"
-        };
-        label(c, button, status, small, p.text, true);
-        if ctx.is_focus_visible(self.id) {
-            focus(c, button, br, t)
-        }
-        let body = self.body;
-        let row = Self::row(ctx);
-        let size = copy_size(ctx);
-        let mut colors = HashMap::new();
-        let first = (self.offset.y / row) as usize;
-        let end = ((self.offset.y + body.height) / row).ceil() as usize;
-        c.push_clip(Rect::new(r.x, body.y, r.width, body.height));
-        for i in first..end.min(self.lines.len()) {
-            let y = body.y + row * i as f32 - self.offset.y;
-            if self.numbers {
-                let n = (i + 1).to_string();
-                let w = width(&n, small);
+            let badge = Rect::new(
+                r.x + s.s3,
+                header.center().y - t.control_heights.xs * 0.5,
+                (width(&self.name, small) + s.s4).min(button.x - r.x - s.s5),
+                t.control_heights.xs,
+            );
+            if !badge.is_empty() {
+                c.fill_rounded_rect(badge, CornerRadii::all(t.radii.sm), p.surface_raised);
                 label(
                     c,
-                    Rect::new(body.x - s.s4 - w, y, w, row),
-                    &n,
+                    badge,
+                    &self.name,
                     small,
-                    ink(p.muted, p.surface_sunken, t),
-                    false,
+                    ink(p.muted, p.surface_raised, t),
+                    true,
                 );
             }
-            c.push_clip(body);
-            let mut x = body.x - self.offset.x;
-            for span in &self.lines[i] {
-                if x >= body.right() {
-                    break;
-                }
-                let m = font::measure_text(&span.text, size, FontWeight::Regular);
-                if x + m.width > body.x {
-                    let color = *colors
-                        .entry(span.kind)
-                        .or_insert_with(|| token_color(span.kind, t, p.surface_sunken));
-                    c.draw_text(
-                        &span.text,
-                        Point::new(x, y + (row - m.height) * 0.5),
-                        size,
-                        FontWeight::Regular,
-                        color,
+            let bg = if self.copy.pressed {
+                p.press
+            } else if self.copy.hovered {
+                p.hover
+            } else {
+                p.surface_control
+            };
+            let br = radius.inner(s.s1);
+            c.fill_rounded_rect(button, br, bg);
+            c.stroke_rounded_rect(button, br, border, p.border);
+            let status = if self.copied() {
+                "Copied"
+            } else if self.feedback() {
+                "Failed"
+            } else {
+                "Copy"
+            };
+            label(c, button, status, small, p.text, true);
+            if ctx.is_focus_visible(self.id) {
+                focus(c, button, br, t)
+            }
+            let body = self.body;
+            let row = Self::row(ctx);
+            let size = copy_size(ctx);
+            let mut colors = HashMap::new();
+            let first = (self.offset.y / row) as usize;
+            let end = ((self.offset.y + body.height) / row).ceil() as usize;
+            c.push_clip(Rect::new(r.x, body.y, r.width, body.height));
+            for i in first..end.min(self.lines.len()) {
+                let y = body.y + row * i as f32 - self.offset.y;
+                if self.numbers {
+                    let n = (i + 1).to_string();
+                    let w = width(&n, small);
+                    label(
+                        c,
+                        Rect::new(body.x - s.s4 - w, y, w, row),
+                        &n,
+                        small,
+                        ink(p.muted, p.surface_sunken, t),
+                        false,
                     );
                 }
-                x += m.width;
+                c.push_clip(body);
+                let mut x = body.x - self.offset.x;
+                for span in &self.lines[i] {
+                    if x >= body.right() {
+                        break;
+                    }
+                    let m = font::measure_text(&span.text, size, FontWeight::Regular);
+                    if x + m.width > body.x {
+                        let color = *colors
+                            .entry(span.kind)
+                            .or_insert_with(|| token_color(span.kind, t, p.surface_sunken));
+                        c.draw_text(
+                            &span.text,
+                            Point::new(x, y + (row - m.height) * 0.5),
+                            size,
+                            FontWeight::Regular,
+                            color,
+                        );
+                    }
+                    x += m.width;
+                }
+                c.pop_clip();
             }
             c.pop_clip();
-        }
-        c.pop_clip();
-        c.stroke_rounded_rect(r, radius, border, p.border);
-        c.pop_clip();
-        if ctx.is_focus_visible(self.id) {
-            focus(c, r, radius, t)
-        }
+            c.stroke_rounded_rect(r, radius, border, p.border);
+            c.pop_clip();
+            if ctx.is_focus_visible(self.id) {
+                focus(c, r, radius, t)
+            }
+        });
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let mut response = self.input(e, ctx);

@@ -30,6 +30,8 @@ unsafe extern "C" {}
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSPasteboardTypeString: Id;
+    static NSPasteboardTypePNG: Id;
+    static NSPasteboardTypeTIFF: Id;
 }
 
 struct AutoreleasePool(*mut c_void);
@@ -96,6 +98,43 @@ unsafe fn msg_bool_id_id(obj: Id, s: Sel, a: Id, b: Id) -> ObjcBool {
     let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> ObjcBool =
         unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
     unsafe { f(obj, s, a, b) }
+}
+
+unsafe fn msg_id_isize_id(obj: Id, s: Sel, a: isize, b: Id) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, isize, Id) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s, a, b) }
+}
+
+unsafe fn msg_ptr(obj: Id, s: Sel) -> *const u8 {
+    let f: unsafe extern "C" fn(Id, Sel) -> *const u8 =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, s) }
+}
+
+unsafe fn ns_data_from_bytes(bytes: &[u8]) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, *const u8, usize) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe {
+        f(
+            cls("NSData"),
+            sel("dataWithBytes:length:"),
+            bytes.as_ptr(),
+            bytes.len(),
+        )
+    }
+}
+
+unsafe fn ns_data_to_vec(data: Id) -> Option<Vec<u8>> {
+    if data.is_null() {
+        return None;
+    }
+    let len = unsafe { msg_isize(data, sel("length")) };
+    let bytes = unsafe { msg_ptr(data, sel("bytes")) };
+    if len <= 0 || bytes.is_null() {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(bytes, len as usize) }.to_vec())
 }
 
 unsafe fn alloc_nsstring_from_str(text: &str) -> Id {
@@ -196,5 +235,112 @@ impl Clipboard for MacOsClipboard {
             ));
         }
         Ok(())
+    }
+
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        let ptype = unsafe { alloc_nsstring_from_str("public.html") };
+        if ptype.is_null() {
+            return Ok(None);
+        }
+        let ns_str = unsafe { msg_id_id(pb, sel("stringForType:"), ptype) };
+        unsafe { msg_void(ptype, sel("release")) };
+        if ns_str.is_null() {
+            return Ok(None);
+        }
+        let c_ptr = unsafe { msg_cstr(ns_str, sel("UTF8String")) };
+        if c_ptr.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            unsafe { CStr::from_ptr(c_ptr) }
+                .to_string_lossy()
+                .into_owned(),
+        ))
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        self.write_text(text)?;
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        unsafe {
+            let ptype = alloc_nsstring_from_str("public.html");
+            let value = alloc_nsstring_from_str(html);
+            let ok = !ptype.is_null()
+                && !value.is_null()
+                && msg_bool_id_id(pb, sel("setString:forType:"), value, ptype) != 0;
+            for object in [ptype, value] {
+                if !object.is_null() {
+                    msg_void(object, sel("release"));
+                }
+            }
+            if !ok {
+                return Err(ClipboardError::Failed(
+                    "NSPasteboard HTML write failed".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        Ok(unsafe { pasteboard_png(pb) })
+    }
+
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        if !png.starts_with(&crate::clipboard::PNG_SIGNATURE) {
+            return Err(ClipboardError::Failed(
+                "clipboard image is not PNG data".to_string(),
+            ));
+        }
+        let _pool = AutoreleasePool::new();
+        let pb = unsafe { general_pasteboard() }?;
+        unsafe {
+            let data = ns_data_from_bytes(png);
+            if data.is_null() {
+                return Err(ClipboardError::Failed(
+                    "failed to allocate NSData for clipboard image".to_string(),
+                ));
+            }
+            let _ = msg_isize(pb, sel("clearContents"));
+            let ok = msg_bool_id_id(pb, sel("setData:forType:"), data, NSPasteboardTypePNG);
+            if ok == 0 {
+                return Err(ClipboardError::Failed(
+                    "NSPasteboard setData:forType: failed".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Read PNG or TIFF from the supplied live NSPasteboard without ever falling
+/// back to the general clipboard when the caller passed a drag pasteboard.
+pub(crate) unsafe fn pasteboard_png(pb: Id) -> Option<Vec<u8>> {
+    unsafe {
+        let png = msg_id_id(pb, sel("dataForType:"), NSPasteboardTypePNG);
+        if let Some(bytes) = ns_data_to_vec(png) {
+            return Some(bytes);
+        }
+        // Many apps publish only TIFF; re-encode through NSBitmapImageRep.
+        let tiff = msg_id_id(pb, sel("dataForType:"), NSPasteboardTypeTIFF);
+        if tiff.is_null() {
+            return None;
+        }
+        let rep = msg_id_id(cls("NSBitmapImageRep"), sel("imageRepWithData:"), tiff);
+        if rep.is_null() {
+            return None;
+        }
+        // NSBitmapImageFileTypePNG = 4
+        let data = msg_id_isize_id(
+            rep,
+            sel("representationUsingType:properties:"),
+            4,
+            ptr::null_mut(),
+        );
+        ns_data_to_vec(data)
     }
 }

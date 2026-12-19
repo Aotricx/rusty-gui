@@ -682,7 +682,9 @@ impl Nav {
                     None,
                 )
             }
-            Event::KeyDown { key, modifiers } if focused => self.key(*key, *modifiers, ctx, own),
+            Event::KeyDown { key, modifiers, .. } if focused => {
+                self.key(*key, *modifiers, ctx, own)
+            }
             _ => (EventResponse::IGNORED, None),
         }
     }

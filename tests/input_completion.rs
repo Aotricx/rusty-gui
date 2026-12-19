@@ -172,6 +172,7 @@ impl Application for App {
 fn key(s: &str) -> Event {
     let k = Keystroke::parse_for(s, Os::Linux).expect("keystroke");
     Event::KeyDown {
+        keypad: false,
         key: k.key,
         modifiers: k.modifiers,
     }

@@ -231,7 +231,7 @@ impl Targets {
                 Some(i) => (repaint, (self.hit(pos) == Some(i)).then_some(i)),
                 None => none,
             },
-            Event::KeyDown { key, modifiers } if ctx.is_focused(own) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(own) => {
                 let Some(cur) = self.current() else {
                     return none;
                 };

@@ -233,7 +233,11 @@ fn main() -> Result<(), String> {
                     alt: true,
                     ..Default::default()
                 };
-                host.dispatch(&Event::KeyDown { key, modifiers });
+                host.dispatch(&Event::KeyDown {
+                    keypad: false,
+                    key,
+                    modifiers,
+                });
                 host.dispatch(&Event::TextInput("Smørrebrød".into()));
                 host.dispatch(&Event::KeyUp { key, modifiers });
                 host.render_to_png(path).map_err(|e| e.to_string())?;

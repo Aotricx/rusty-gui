@@ -178,6 +178,7 @@ impl Widget for ComboBox {
                 };
                 let mut response = self.handle_event(
                     &Event::KeyDown {
+                        keypad: false,
                         key,
                         modifiers: crate::Modifiers::default(),
                     },
@@ -247,6 +248,7 @@ impl Widget for ComboBox {
             ) {
                 self.popup.handle_event(
                     &Event::KeyDown {
+                        keypad: false,
                         key: Key::End,
                         modifiers: Default::default(),
                     },

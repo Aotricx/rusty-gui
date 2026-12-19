@@ -353,6 +353,7 @@ impl<A: Application> ApplicationHost<A> {
             Event::KeyDown {
                 key: key @ (Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight),
                 modifiers,
+                ..
             } if !modifiers.ctrl && !modifiers.meta && !modifiers.alt => {
                 let current = self.inspector.selected.or(self.inspector.hovered);
                 self.inspector.selected = inspect::walk(root, current, *key);
@@ -625,6 +626,7 @@ impl<A: Application> ApplicationHost<A> {
             // Subscriptions already saw this press when it was first consumed as pending.
             self.dispatch_inner(
                 &Event::KeyDown {
+                    keypad: false,
                     key: k.key,
                     modifiers: k.modifiers,
                 },
@@ -635,7 +637,12 @@ impl<A: Application> ApplicationHost<A> {
     /// Resolves a key press through the keymap. `None` means keys are not installed or the
     /// event is not a key press.
     fn dispatch_key(&mut self, event: &Event) -> Option<EventResponse> {
-        let Event::KeyDown { key, modifiers } = event else {
+        let Event::KeyDown {
+            key,
+            modifiers,
+            keypad,
+        } = event
+        else {
             if matches!(event, Event::PointerDown { .. } | Event::FocusLost) {
                 if let Some(keys) = self.keys.as_mut() {
                     keys.cancel();
@@ -653,11 +660,12 @@ impl<A: Application> ApplicationHost<A> {
         for (i, k) in result.replay.iter().enumerate() {
             // The current key of an unhandled result is the final replay entry; earlier
             // entries were already shown to subscriptions as consumed pending keys.
+            let current = unhandled && i + 1 == result.replay.len();
             let replayed = Event::KeyDown {
+                keypad: current && *keypad,
                 key: k.key,
                 modifiers: k.modifiers,
             };
-            let current = unhandled && i + 1 == result.replay.len();
             response = response.merge(self.dispatch_inner(&replayed, current));
         }
         match result.outcome {
@@ -861,6 +869,7 @@ impl<A: Application> ApplicationHost<A> {
             Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } => {
                 self.focus_visible = true;
                 tab = if modifiers.shift {
@@ -896,7 +905,7 @@ impl<A: Application> ApplicationHost<A> {
             }
             // Roving focus: arrows / Home / End the focused widget left alone move within its group.
             if !captured {
-                if let Event::KeyDown { key, modifiers } = event {
+                if let Event::KeyDown { key, modifiers, .. } = event {
                     if !modifiers.ctrl
                         && !modifiers.alt
                         && !modifiers.meta
@@ -992,7 +1001,11 @@ impl<A: Application> ApplicationHost<A> {
             other => match crate::keyboard_equivalent(other) {
                 Some(key) => {
                     self.focus.focus(target);
-                    self.dispatch(&Event::KeyDown { key, modifiers })
+                    self.dispatch(&Event::KeyDown {
+                        keypad: false,
+                        key,
+                        modifiers,
+                    })
                 }
                 None => EventResponse::IGNORED,
             },
@@ -1260,6 +1273,10 @@ fn hit(node: &LayoutNode, pos: Point) -> Option<WidgetId> {
 impl<A: Application> Widget for ApplicationHost<A> {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.tree.needs_tick() || self.driver.has_pending_work()
     }
     fn measure(&self, c: Constraints, _: &UiContext) -> Size {
         c.constrain(self.app().view(self.window).size())

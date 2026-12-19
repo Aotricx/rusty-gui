@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::event::{Event, EventResponse};
 use crate::geometry::{Insets, Rect};
+use crate::input::PointerInfo;
 use crate::layout::LayoutNode;
 use crate::paint::{Canvas, Pixmap};
 use crate::png;
@@ -14,6 +15,8 @@ use crate::renderer::CpuRenderer;
 use crate::scene::{Scene, SceneBuilder};
 use crate::theme::Theme;
 use crate::widget::{UiContext, Widget, WidgetId};
+
+use super::WindowHandle;
 
 /// Headless host that mounts a widget inside a virtual viewport, routes events, runs probes,
 /// and renders crisp RGBA8 pixmaps and PNGs.
@@ -36,7 +39,12 @@ pub struct HeadlessHost<W: Widget> {
     pub focused: Option<WidgetId>,
     input: super::HostInput,
     closed: bool,
+    handle: WindowHandle,
     last_layout: Option<LayoutNode>,
+    last_frame: Option<Pixmap>,
+    title: Option<String>,
+    chrome: super::WindowChrome,
+    controls: Vec<super::WindowControl>,
 }
 
 impl<W: Widget> HeadlessHost<W> {
@@ -61,8 +69,78 @@ impl<W: Widget> HeadlessHost<W> {
             focused: None,
             input: super::HostInput::headless(),
             closed: false,
+            handle: {
+                let handle = WindowHandle::new();
+                // Headless hosts have no native loop: tests pump wakes explicitly.
+                handle.bind(std::sync::Arc::new(|| {}));
+                handle
+            },
             last_layout: None,
+            last_frame: None,
+            title: None,
+            chrome: super::WindowChrome::default(),
+            controls: Vec::new(),
         }
+    }
+
+    /// The title most recently applied through [`WindowHandle::set_title`] (after
+    /// [`Self::pump_wakes`]).
+    #[must_use]
+    pub fn title(&self) -> Option<String> {
+        self.title.clone()
+    }
+
+    /// The chrome in effect: the default until [`WindowHandle::set_chrome`] is pumped.
+    #[must_use]
+    pub fn chrome(&self) -> super::WindowChrome {
+        self.chrome
+    }
+
+    /// Takes the window-control requests (close, minimize, maximize) pumped so far. A real
+    /// backend would perform them; the headless host just records them.
+    pub fn take_control_requests(&mut self) -> Vec<super::WindowControl> {
+        std::mem::take(&mut self.controls)
+    }
+
+    /// The most recently rendered frame (see [`Self::render`]).
+    #[must_use]
+    pub fn last_frame(&self) -> Option<&Pixmap> {
+        self.last_frame.as_ref()
+    }
+
+    /// Reads a colour from the last rendered frame at logical window coordinate `pos`.
+    /// `None` before the first render or outside the frame.
+    #[must_use]
+    pub fn read_pixel(&self, pos: crate::Point) -> Option<crate::Color> {
+        self.last_frame.as_ref()?.read_logical(pos)
+    }
+
+    /// The cross-thread handle for this host. Wake requests are recorded
+    /// ([`WindowHandle::wake_count`]) and delivered by [`Self::pump_wakes`].
+    #[must_use]
+    pub fn handle(&self) -> WindowHandle {
+        self.handle.clone()
+    }
+
+    /// Delivers pending wakes, posted events and redraw requests as a native loop would.
+    /// Returns `None` when nothing was pending.
+    pub fn pump_wakes(&mut self) -> Option<EventResponse> {
+        let handle = self.handle.clone();
+        let mut merged = EventResponse::IGNORED;
+        let redraw = handle.drain(|event| {
+            merged = merged.merge(self.dispatch(event));
+        })?;
+        let updates = handle.take_updates();
+        if let Some(title) = updates.title {
+            self.title = Some(title);
+        }
+        if let Some(chrome) = updates.chrome {
+            self.chrome = chrome;
+            merged.needs_repaint = true;
+        }
+        self.controls.extend(updates.controls);
+        merged.needs_repaint |= redraw;
+        Some(merged)
     }
 
     /// Sets outer canvas padding around the root widget.
@@ -101,6 +179,7 @@ impl<W: Widget> HeadlessHost<W> {
             focus_visible: self.input.focus_visible,
         };
         let node = self.widget.layout(content_bounds, &ctx);
+        self.input.poll_wants_tick(&self.widget);
         self.last_layout = Some(node.clone());
         node
     }
@@ -171,10 +250,23 @@ impl<W: Widget> HeadlessHost<W> {
     pub fn is_tick_armed(&self) -> bool {
         self.input.armed
     }
+    /// The tick period the widget asked for at the last layout, in milliseconds: `None` is every
+    /// frame, `Some` a slower cadence (see [`Widget::tick_interval_ms`]).
+    pub fn tick_interval_ms(&self) -> Option<f32> {
+        self.input.tick_ms
+    }
     /// Deliver one elapsed interval only when requested. No frames accrue during idle time.
     pub fn step_tick(&mut self, dt_ms: f32) -> Option<EventResponse> {
         self.is_tick_armed()
             .then(|| self.dispatch(&Event::Tick { dt_ms }))
+    }
+    /// Dispatches a pointer event with explicit native metadata (timestamp and device kind),
+    /// as a touch screen, pen or mouse backend would.
+    pub fn dispatch_pointer(&mut self, event: &Event, info: PointerInfo) -> EventResponse {
+        self.input.pointer = Some(info);
+        let response = self.dispatch(event);
+        self.input.pointer = None;
+        response
     }
     /// Current pointer capture owner.
     pub fn captured(&self) -> Option<WidgetId> {
@@ -190,6 +282,7 @@ impl<W: Widget> HeadlessHost<W> {
             self.dispatch(&Event::FocusLost);
         }
         self.closed = true;
+        self.handle.close();
     }
 
     /// Lays out the widget and audits its tree with `probe::audit_tree`.
@@ -208,6 +301,8 @@ impl<W: Widget> HeadlessHost<W> {
             canvas.clear(self.theme.palette.bg);
             self.widget.paint(&mut canvas, &ctx);
         }
+        self.handle.publish_frame(&pixmap);
+        self.last_frame = Some(pixmap.clone());
         pixmap
     }
 

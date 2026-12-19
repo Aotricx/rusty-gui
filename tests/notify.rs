@@ -1,0 +1,387 @@
+//! Desktop notifications: model, in-flight cap, fake backend, freedesktop backend.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use rusty_gui::platform::events::{ServiceEvent, channel_sink};
+use rusty_gui::platform::notify::{
+    CloseReason, Delivery, Notification, NotificationEvent, Notifier, escape_markup,
+};
+use std::time::Duration;
+
+const T: Duration = Duration::from_secs(5);
+
+#[test]
+fn markup_in_bodies_is_escaped_as_text() {
+    assert_eq!(
+        escape_markup("a <b>bold</b> & more"),
+        "a &lt;b&gt;bold&lt;/b&gt; &amp; more"
+    );
+    assert_eq!(escape_markup("plain"), "plain");
+    assert_eq!(escape_markup("&lt;"), "&amp;lt;");
+}
+
+#[test]
+fn events_round_trip_through_user_events() {
+    for ev in [
+        NotificationEvent::Activated {
+            token: "chat:1 \"x\"".into(),
+            action: "default".into(),
+        },
+        NotificationEvent::Closed {
+            token: "t".into(),
+            reason: CloseReason::Dismissed,
+        },
+        NotificationEvent::Closed {
+            token: "t".into(),
+            reason: CloseReason::Expired,
+        },
+    ] {
+        let user = rusty_gui::Event::User(rusty_gui::UserEvent {
+            tag: NotificationEvent::TAG,
+            data: ev.encode(),
+        });
+        assert_eq!(NotificationEvent::from_event(&user), Some(ev));
+    }
+    assert_eq!(NotificationEvent::decode("{}"), None);
+}
+
+#[test]
+fn clicking_a_notification_delivers_an_activation_with_its_token() {
+    let (sink, rx) = channel_sink();
+    let (notifier, fake) = Notifier::fake("App", sink);
+    let n = Notification::new("Ada", "Hello <there>")
+        .with_token("chat-7")
+        .with_action("reply", "Reply");
+    assert_eq!(notifier.notify(&n).expect("notify"), Delivery::Tracked);
+    let shown = fake.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].notification.title, "Ada");
+    assert!(shown[0].tracked);
+    assert_eq!(notifier.in_flight(), 1);
+
+    assert!(fake.activate("chat-7", "default"));
+    assert_eq!(
+        rx.recv_timeout(T).expect("event"),
+        NotificationEvent::Activated {
+            token: "chat-7".into(),
+            action: "default".into()
+        }
+    );
+    assert_eq!(notifier.in_flight(), 0, "activation frees the slot");
+    assert!(
+        !fake.activate("chat-7", "default"),
+        "a notification can only be activated once"
+    );
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+}
+
+#[test]
+fn closing_reports_the_reason_and_frees_the_slot() {
+    let (sink, rx) = channel_sink();
+    let (notifier, fake) = Notifier::fake("App", sink);
+    notifier
+        .notify(&Notification::new("t", "b").with_token("a"))
+        .expect("notify");
+    assert!(fake.close("a", CloseReason::Dismissed));
+    assert_eq!(
+        rx.recv_timeout(T).expect("event"),
+        NotificationEvent::Closed {
+            token: "a".into(),
+            reason: CloseReason::Dismissed
+        }
+    );
+    assert_eq!(notifier.in_flight(), 0);
+}
+
+#[test]
+fn only_a_bounded_number_of_notifications_are_tracked() {
+    let (sink, rx) = channel_sink();
+    let (notifier, fake) = Notifier::fake("App", sink);
+    let notifier = notifier.with_max_in_flight(2);
+    let mut deliveries = Vec::new();
+    for i in 0..5 {
+        deliveries.push(
+            notifier
+                .notify(&Notification::new("t", "b").with_token(&format!("n{i}")))
+                .expect("notify"),
+        );
+    }
+    assert_eq!(
+        deliveries,
+        vec![
+            Delivery::Tracked,
+            Delivery::Tracked,
+            Delivery::Untracked,
+            Delivery::Untracked,
+            Delivery::Untracked
+        ]
+    );
+    assert_eq!(notifier.in_flight(), 2);
+    assert_eq!(
+        fake.shown().len(),
+        5,
+        "untracked notifications are still shown"
+    );
+    assert!(
+        !fake.activate("n3", "default"),
+        "untracked ones deliver no events"
+    );
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+    assert!(fake.activate("n0", "default"));
+    rx.recv_timeout(T).expect("n0");
+    assert_eq!(
+        notifier
+            .notify(&Notification::new("t", "b").with_token("n5"))
+            .expect("notify"),
+        Delivery::Tracked,
+        "a freed slot is reused"
+    );
+}
+
+#[test]
+fn the_default_cap_is_eight() {
+    let (sink, _rx) = channel_sink();
+    let (notifier, _fake) = Notifier::fake("App", sink);
+    let tracked = (0..12)
+        .filter(|i| {
+            notifier
+                .notify(&Notification::new("t", "b").with_token(&i.to_string()))
+                .expect("n")
+                == Delivery::Tracked
+        })
+        .count();
+    assert_eq!(tracked, 8);
+}
+
+#[test]
+fn empty_notifications_are_rejected() {
+    let (sink, _rx) = channel_sink();
+    let (notifier, fake) = Notifier::fake("App", sink);
+    assert!(notifier.notify(&Notification::new("", "")).is_err());
+    assert!(fake.shown().is_empty());
+}
+
+// ------------------------------------------------------------------ freedesktop
+
+#[cfg(unix)]
+mod fdo {
+    use super::*;
+    use rusty_gui::platform::dbus::fake::{FakeBus, FakeReply};
+    use rusty_gui::platform::dbus::{Connection, Message, Reply, Value};
+    use std::sync::{Arc, Mutex};
+
+    const PATH: &str = "/org/freedesktop/Notifications";
+    const IFACE: &str = "org.freedesktop.Notifications";
+
+    fn server_bus() -> FakeBus {
+        let bus = FakeBus::start().expect("bus");
+        let next = std::sync::atomic::AtomicU32::new(40);
+        bus.set_handler(move |m| {
+            if m.member.as_deref() == Some("Notify") {
+                let replaces = m.body[1].as_u32().unwrap_or(0);
+                let id = if replaces != 0 {
+                    replaces
+                } else {
+                    next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                };
+                FakeReply::Return(vec![Value::U32(id)])
+            } else {
+                FakeReply::Ignore
+            }
+        });
+        bus
+    }
+
+    fn signal(member: &str, body: Vec<Value>) -> Message {
+        Message::signal(PATH, IFACE, member).with_body(body)
+    }
+
+    #[test]
+    fn notify_sends_a_well_formed_call() {
+        let bus = server_bus();
+        let conn = Connection::connect_address(&bus.address()).expect("conn");
+        let (sink, _rx) = channel_sink();
+        let notifier = Notifier::on_bus("My App", sink, conn).expect("notifier");
+        assert_eq!(notifier.backend_name(), "freedesktop");
+        let n = Notification::new("Ada", "x < y & z")
+            .with_token("chat-1")
+            .with_action("reply", "Reply")
+            .with_icon("my-app")
+            .with_category("im.received")
+            .with_desktop_entry("my-app")
+            .with_timeout(Duration::from_secs(7));
+        assert_eq!(notifier.notify(&n).expect("notify"), Delivery::Tracked);
+        let call = bus
+            .wait_for(|m| m.member.as_deref() == Some("Notify"), T)
+            .expect("Notify");
+        assert_eq!(
+            call.destination.as_deref(),
+            Some("org.freedesktop.Notifications")
+        );
+        assert_eq!(call.path.as_deref(), Some(PATH));
+        assert_eq!(call.body_signature(), "susssasa{sv}i");
+        assert_eq!(call.body[0], Value::str("My App"));
+        assert_eq!(call.body[1], Value::U32(0));
+        assert_eq!(call.body[2], Value::str("my-app"));
+        assert_eq!(call.body[3], Value::str("Ada"));
+        assert_eq!(
+            call.body[4],
+            Value::str("x &lt; y &amp; z"),
+            "body markup escaped"
+        );
+        assert_eq!(
+            call.body[5]
+                .as_array()
+                .expect("actions")
+                .iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>(),
+            vec!["default", "Open", "reply", "Reply"]
+        );
+        let hints = &call.body[6];
+        assert_eq!(hints.get("category"), Some(&Value::str("im.received")));
+        assert_eq!(hints.get("desktop-entry"), Some(&Value::str("my-app")));
+        assert_eq!(call.body[7], Value::I32(7000));
+    }
+
+    #[test]
+    fn action_and_close_signals_become_events_for_known_ids_only() {
+        let bus = server_bus();
+        let conn = Connection::connect_address(&bus.address()).expect("conn");
+        let (sink, rx) = channel_sink();
+        let notifier = Notifier::on_bus("App", sink, conn).expect("notifier");
+        notifier
+            .notify(&Notification::new("a", "b").with_token("one"))
+            .expect("n1"); // id 40
+        notifier
+            .notify(&Notification::new("a", "b").with_token("two"))
+            .expect("n2"); // id 41
+        assert_eq!(notifier.in_flight(), 2);
+
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(999), Value::str("default")],
+        )); // someone else's
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(40), Value::str("default")],
+        ));
+        assert_eq!(
+            rx.recv_timeout(T).expect("activated"),
+            NotificationEvent::Activated {
+                token: "one".into(),
+                action: "default".into()
+            }
+        );
+        // The server follows an action with a Closed signal; it must not double-report.
+        bus.emit(signal(
+            "NotificationClosed",
+            vec![Value::U32(40), Value::U32(2)],
+        ));
+        bus.emit(signal(
+            "NotificationClosed",
+            vec![Value::U32(41), Value::U32(1)],
+        ));
+        assert_eq!(
+            rx.recv_timeout(T).expect("closed"),
+            NotificationEvent::Closed {
+                token: "two".into(),
+                reason: CloseReason::Expired
+            }
+        );
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+        assert_eq!(notifier.in_flight(), 0);
+        let m = bus
+            .wait_for(|m| m.member.as_deref() == Some("AddMatch"), T)
+            .expect("match rules");
+        assert!(
+            m.body[0]
+                .as_str()
+                .expect("rule")
+                .contains("org.freedesktop.Notifications")
+        );
+    }
+
+    #[test]
+    fn in_flight_is_capped_and_a_missing_server_is_an_error() {
+        let bus = server_bus();
+        let conn = Connection::connect_address(&bus.address()).expect("conn");
+        let (sink, _rx) = channel_sink();
+        let notifier = Notifier::on_bus("App", sink, conn)
+            .expect("notifier")
+            .with_max_in_flight(1);
+        assert_eq!(
+            notifier
+                .notify(&Notification::new("a", "b").with_token("1"))
+                .expect("n"),
+            Delivery::Tracked
+        );
+        assert_eq!(
+            notifier
+                .notify(&Notification::new("a", "b").with_token("2"))
+                .expect("n"),
+            Delivery::Untracked
+        );
+
+        let silent = FakeBus::start().expect("bus"); // no notification server: ServiceUnknown
+        let conn = Connection::connect_address(&silent.address()).expect("conn");
+        let (sink, _rx) = channel_sink();
+        let notifier = Notifier::on_bus("App", sink, conn).expect("notifier");
+        let err = notifier
+            .notify(&Notification::new("a", "b").with_token("x"))
+            .expect_err("no server");
+        assert!(
+            err.to_string().to_lowercase().contains("notification"),
+            "{err}"
+        );
+        assert_eq!(notifier.in_flight(), 0, "a failed notify frees its slot");
+    }
+
+    #[test]
+    fn a_real_daemon_routes_notify_and_signals() {
+        let Some(bus) = crate::support_bus::PrivateBus::start() else {
+            eprintln!("dbus-daemon not available; skipping");
+            return;
+        };
+        let server = Connection::connect_address(&bus.address).expect("server");
+        assert!(
+            server
+                .request_name("org.freedesktop.Notifications")
+                .expect("own")
+        );
+        let seen = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+        let log = seen.clone();
+        server.set_method_handler(Arc::new(move |m: &Message| {
+            if m.member.as_deref() == Some("Notify") {
+                log.lock().expect("lock").push(m.body.clone());
+                return Reply::Return(vec![Value::U32(77)]);
+            }
+            Reply::Unhandled
+        }));
+        let conn = Connection::connect_address(&bus.address).expect("conn");
+        let (sink, rx) = channel_sink();
+        let notifier = Notifier::on_bus("Real", sink, conn).expect("notifier");
+        notifier
+            .notify(&Notification::new("hi", "there").with_token("tok"))
+            .expect("notify");
+        assert_eq!(seen.lock().expect("lock")[0][3], Value::str("hi"));
+        // The match rule we installed must make the real daemon deliver this broadcast.
+        server
+            .send(signal(
+                "ActionInvoked",
+                vec![Value::U32(77), Value::str("default")],
+            ))
+            .expect("send");
+        assert_eq!(
+            rx.recv_timeout(T).expect("activated via real daemon"),
+            NotificationEvent::Activated {
+                token: "tok".into(),
+                action: "default".into()
+            }
+        );
+    }
+}
+
+#[cfg(unix)]
+mod support_bus;

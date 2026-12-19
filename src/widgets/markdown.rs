@@ -598,6 +598,7 @@ impl MarkdownView {
             Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } => self.visit(modifiers.shift, ctx),
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
                 let step = ctx.theme.spacing.s8;

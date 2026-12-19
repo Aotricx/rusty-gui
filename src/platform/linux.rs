@@ -14,15 +14,17 @@ pub fn rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(in crate::platform) mod desktop {
     use crate::{
-        Canvas, Event, Insets, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
-        platform::HostInput,
-        renderer::{DamagePresenter, PhysicalSize, PixelRect, rgba_to_bgra_rects},
-        scene::SceneBuilder,
+        Event, Insets, Pixmap, Point, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
+        input::{PointerInfo, PointerKind},
+        platform::{HostInput, WindowHandle},
+        renderer::{CpuSurface, PhysicalSize},
     };
     use std::time::Instant;
 
-    pub(in crate::platform) const FRAME_MS: u32 = 16;
     pub(in crate::platform) const WHEEL_STEP: f32 = 40.;
+
+    /// A painted frame: its size, the physical rectangles to present and the BGRA pixels.
+    pub(in crate::platform) type Painted<'a> = (u32, u32, Vec<(u32, u32, u32, u32)>, &'a mut [u8]);
 
     pub(in crate::platform) struct Host {
         widget: Box<dyn Widget>,
@@ -31,15 +33,56 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) input: HostInput,
         pub(in crate::platform) last_tick: Option<Instant>,
         pub(in crate::platform) dirty: bool,
-        /// Scene-diffing CPU renderer: only damaged tiles are re-rasterized.
-        presenter: DamagePresenter,
+        pixmap: Pixmap,
         bgra: Vec<u8>,
-        /// Physical rectangles changed by the most recent [`Host::render`].
-        rects: Vec<PixelRect>,
+        /// Repaints only what changed between widget frames.
+        painter: crate::paint::FramePainter,
+        /// The backdrop of layered frames, drawn on the CPU when it changes.
+        backdrop: crate::paint::CpuBackdrop,
+        /// The drawn backdrop; `pixmap` then holds only the foreground over it.
+        backdrop_pixmap: Option<Pixmap>,
+        /// The whole frame must be presented (first frame, resize, exposure).
+        expose: bool,
+        handle: Option<WindowHandle>,
+        native_pointer: Option<PointerInfo>,
+        updates: crate::platform::WindowUpdates,
+        kind: crate::window::WindowKind,
+        scene: Option<crate::scene::Scene>,
     }
 
-    fn surface(width: u32, height: u32) -> Result<DamagePresenter, String> {
-        DamagePresenter::new(PhysicalSize::new(width, height), 1.).map_err(|e| e.to_string())
+    /// The widget behind a scene window: it has nothing to lay out or handle.
+    struct SceneWindow;
+
+    impl Widget for SceneWindow {
+        fn id(&self) -> WidgetId {
+            WidgetId::from_raw(0x0005_ce4e)
+        }
+        fn measure(&self, c: crate::Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::ZERO)
+        }
+        fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+            crate::LayoutNode::new(self.id(), "Scene", crate::WidgetRole::Container, bounds)
+        }
+        fn paint(&self, _: &mut crate::Canvas<'_>, _: &UiContext<'_>) {}
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+            crate::EventResponse::default()
+        }
+    }
+
+    /// Premultiplies alpha while swapping to BGRA, the layout of ARGB visuals and layered
+    /// windows.
+    fn rgba_to_premultiplied_bgra(src: &[u8], dst: &mut [u8]) {
+        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+            let a = u32::from(s[3]);
+            let mul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+            d.copy_from_slice(&[mul(s[2]), mul(s[1]), mul(s[0]), s[3]]);
+        }
+    }
+
+    fn surface(width: u32, height: u32) -> Result<Pixmap, String> {
+        CpuSurface::from_physical(PhysicalSize::new(width, height), 1.)
+            .map(|s| s.pixmap)
+            .map_err(|e| e.to_string())
     }
 
     fn context(
@@ -61,52 +104,122 @@ pub(in crate::platform) mod desktop {
             config: WindowConfig,
             widget: impl Widget + 'static,
         ) -> Result<Self, String> {
-            let presenter = surface(config.width, config.height)?;
+            let pixmap = surface(config.width, config.height)?;
+            let handle = config.handle.clone();
             let mut host = Self {
+                handle,
+                native_pointer: None,
                 focus: Some(widget.id()),
                 widget: Box::new(widget),
                 config,
-                presenter,
+                pixmap,
                 bgra: Vec::new(),
-                rects: Vec::new(),
+                painter: crate::paint::FramePainter::new(),
+                backdrop: crate::paint::CpuBackdrop::new(),
+                backdrop_pixmap: None,
+                expose: true,
                 input: HostInput::default(),
                 last_tick: None,
                 dirty: true,
+                updates: Default::default(),
+                kind: crate::window::WindowKind::Normal,
+                scene: None,
             };
             host.dispatch(Event::Resize(host.size()));
             Ok(host)
         }
 
-        fn size(&self) -> Size {
-            let size = self.presenter.surface().physical_size();
-            Size::new(size.width as f32, size.height as f32)
+        /// Opens a host for a window described by `settings` showing `content`.
+        pub(in crate::platform) fn with_content(
+            settings: crate::window::WindowSettings,
+            content: crate::platform::WindowContent,
+        ) -> Result<Self, String> {
+            let kind = settings.kind;
+            let config = WindowConfig {
+                title: settings.title,
+                width: settings.width,
+                height: settings.height,
+                theme: settings.theme,
+                compact: settings.compact,
+                handle: settings.handle,
+                chrome: settings.chrome,
+            };
+            let mut host = match content {
+                crate::platform::WindowContent::Widget(widget) => {
+                    let mut host = Self::new(config, SceneWindow)?;
+                    host.focus = Some(widget.id());
+                    host.widget = widget;
+                    host.dispatch(Event::Resize(host.size()));
+                    host
+                }
+                crate::platform::WindowContent::Scene(scene) => {
+                    let mut host = Self::new(config, SceneWindow)?;
+                    host.scene = Some(scene);
+                    host
+                }
+            };
+            host.kind = kind;
+            Ok(host)
         }
 
-        /// Forces the next [`Host::render`] to repaint and report the whole surface
-        /// (window exposure, lost contents).
-        #[cfg_attr(target_os = "windows", allow(dead_code))]
-        pub(in crate::platform) fn invalidate_all(&mut self) {
-            self.presenter.invalidate();
+        /// Normal window or overlay panel.
+        pub(in crate::platform) fn kind(&self) -> crate::window::WindowKind {
+            self.kind
+        }
+
+        /// Replaces the panel behaviour after a runtime change.
+        pub(in crate::platform) fn set_kind(&mut self, kind: crate::window::WindowKind) {
+            self.kind = kind;
             self.dirty = true;
         }
 
-        /// Physical rectangles changed by the most recent [`Host::render`]. Empty means the
-        /// frame is identical to the previous one and nothing needs presenting.
-        pub(in crate::platform) fn damage_rects(&self) -> &[PixelRect] {
-            &self.rects
+        /// A copy of the last painted frame (RGBA, straight alpha).
+        pub(in crate::platform) fn frame(&mut self) -> Pixmap {
+            self.paint();
+            self.pixmap.clone()
+        }
+
+        /// Replaces the window chrome.
+        pub(in crate::platform) fn set_chrome(&mut self, chrome: crate::platform::WindowChrome) {
+            self.config.chrome = chrome;
+            self.dirty = true;
+        }
+
+        /// Asks for a repaint and a full present (the window was exposed).
+        pub(in crate::platform) fn invalidate(&mut self) {
+            self.dirty = true;
+            self.expose = true;
+        }
+
+        /// Whether the window is a transparent overlay panel.
+        fn is_panel(&self) -> bool {
+            matches!(self.kind, crate::window::WindowKind::Panel(_))
+        }
+
+        fn size(&self) -> Size {
+            Size::new(self.pixmap.width as f32, self.pixmap.height as f32)
         }
 
         pub(in crate::platform) fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
-            let current = self.presenter.surface().physical_size();
-            if w > 0 && h > 0 && (w, h) != (current.width, current.height) {
-                self.presenter = surface(w, h)?;
+            if w > 0 && h > 0 && (w, h) != (self.pixmap.width, self.pixmap.height) {
+                self.pixmap = surface(w, h)?;
+                self.painter.invalidate();
                 self.dirty = true;
+                self.expose = true;
                 self.dispatch(Event::Resize(self.size()));
             }
             Ok(())
         }
 
+        /// Records the native timestamp and device kind for pointer events that follow.
+        pub(in crate::platform) fn set_pointer(&mut self, time_ms: u64, kind: PointerKind) {
+            self.native_pointer = Some(PointerInfo::new(time_ms, kind));
+        }
+
         pub(in crate::platform) fn dispatch(&mut self, event: Event) -> bool {
+            if event.is_pointer() {
+                self.input.pointer = self.native_pointer;
+            }
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
             let (response, focus) = self.input.dispatch(self.widget.as_mut(), &event, ctx);
             self.dirty |= response.needs_repaint || self.focus != focus;
@@ -119,6 +232,55 @@ pub(in crate::platform) mod desktop {
             response.handled
         }
 
+        /// Cross-thread wake handle supplied through the window configuration.
+        pub(in crate::platform) fn handle(&self) -> Option<&WindowHandle> {
+            self.handle.as_ref()
+        }
+
+        /// Delivers work posted from other threads. Returns whether anything was pending.
+        pub(in crate::platform) fn pump_wakes(&mut self) -> bool {
+            let Some(handle) = self.handle.clone() else {
+                return false;
+            };
+            let Some(redraw) = handle.drain(|event| {
+                self.dispatch(event.clone());
+            }) else {
+                return false;
+            };
+            self.dirty |= redraw;
+            let updates = handle.take_updates();
+            if let Some(chrome) = updates.chrome {
+                self.config.chrome = chrome;
+                self.dirty = true;
+            }
+            self.updates.absorb(updates);
+            true
+        }
+
+        /// Title, chrome and control requests posted through the window handle that the
+        /// native window has not applied yet.
+        pub(in crate::platform) fn take_updates(&mut self) -> crate::platform::WindowUpdates {
+            std::mem::take(&mut self.updates)
+        }
+
+        /// The chrome currently in effect.
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn chrome(&self) -> crate::platform::WindowChrome {
+            self.config.chrome
+        }
+
+        /// Whether an unhandled press at `pos` should start a window move.
+        pub(in crate::platform) fn is_title_bar(&self, pos: Point) -> bool {
+            self.config
+                .chrome
+                .in_title_bar(pos, self.pixmap.width as f32)
+        }
+
+        /// The time between ticks while frames are armed.
+        pub(in crate::platform) fn tick_period(&self) -> std::time::Duration {
+            self.input.tick_period()
+        }
+
         pub(in crate::platform) fn tick(&mut self) {
             if let Some(last) = self.last_tick {
                 let now = Instant::now();
@@ -128,6 +290,123 @@ pub(in crate::platform) mod desktop {
             }
         }
 
+        pub(in crate::platform) fn paint(&mut self) -> (u32, u32, &mut [u8]) {
+            let (w, h, _, pixels) = self.paint_damage();
+            (w, h, pixels)
+        }
+
+        /// Paints the frame and returns its size, the physical rectangles that changed since
+        /// the last paint (the whole window after an exposure) and the BGRA pixels.
+        pub(in crate::platform) fn paint_damage(&mut self) -> Painted<'_> {
+            let (w, h) = (self.pixmap.width, self.pixmap.height);
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let bounds = Rect::new(0., 0., w as f32, h as f32);
+            // A custom title bar owns the window edge, so the app lays out the full surface.
+            let content = if self.config.chrome.is_custom() {
+                bounds
+            } else {
+                bounds.inset(Insets::all(ctx.theme.spacing.s6))
+            };
+            self.widget.layout(content, &ctx);
+            let panel = self.is_panel();
+            let bg = if panel {
+                crate::Color::TRANSPARENT
+            } else {
+                ctx.theme.palette.bg
+            };
+            let mut damage = crate::paint::FrameDamage::Full;
+            let mut layered = false;
+            if panel || self.scene.is_some() {
+                self.painter.invalidate();
+                let mut canvas = self.pixmap.canvas();
+                canvas.clear(bg);
+                if let Some(scene) = &self.scene {
+                    crate::renderer::CpuRenderer::replay_to_canvas(scene, &mut canvas);
+                }
+                self.widget.paint(&mut canvas, &ctx);
+            } else {
+                let widget = &self.widget;
+                // A window with a backdrop section is split, so a new backdrop picture costs a
+                // composite, not a repaint of the widgets over it. Frame capture needs whole
+                // pixels, so it paints plain.
+                let capturing = self.handle.as_ref().is_some_and(|h| h.frame_capture());
+                let split = if capturing {
+                    None
+                } else {
+                    self.painter
+                        .paint_layered(&mut self.pixmap, &mut self.backdrop, |canvas| {
+                            widget.paint(canvas, &ctx)
+                        })
+                };
+                if let Some(frame) = split {
+                    layered = true;
+                    damage = frame.damage;
+                    let current = self
+                        .backdrop_pixmap
+                        .as_ref()
+                        .is_some_and(|b| (b.width, b.height) == (w, h));
+                    if !current {
+                        self.backdrop_pixmap = Some(Pixmap::new(w, h, self.pixmap.scale_factor));
+                    }
+                    if frame.backdrop_changed || !current {
+                        if let Some(target) = self.backdrop_pixmap.as_mut() {
+                            self.backdrop.render(target);
+                        }
+                        damage = crate::paint::FrameDamage::Full;
+                    }
+                } else {
+                    damage = self
+                        .painter
+                        .paint(&mut self.pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+                }
+            }
+            if damage != crate::paint::FrameDamage::None && !layered {
+                if let Some(handle) = &self.handle {
+                    handle.publish_frame(&self.pixmap);
+                }
+            }
+            // Animations discovered during layout arm frames without another event.
+            self.input.poll_wants_tick(self.widget.as_ref());
+            if self.input.armed {
+                self.last_tick.get_or_insert_with(Instant::now);
+            }
+            if self.bgra.len() != self.pixmap.data.len() {
+                // The presentable copy is new: it takes the whole pixmap this frame.
+                self.bgra.resize(self.pixmap.data.len(), 0);
+                damage = crate::paint::FrameDamage::Full;
+            }
+            let rects = damage.pixel_rects(w, h, self.pixmap.scale_factor);
+            if let (true, Some(backdrop)) = (layered, self.backdrop_pixmap.as_ref()) {
+                crate::paint::composite_bgra(backdrop, &self.pixmap, &rects, &mut self.bgra);
+            } else {
+                let stride = w as usize * 4;
+                for &(x, y, rw, rh) in &rects {
+                    for row in y as usize..(y + rh) as usize {
+                        let range =
+                            row * stride + x as usize * 4..row * stride + (x + rw) as usize * 4;
+                        let (Some(src), Some(dst)) = (
+                            self.pixmap.data.get(range.clone()),
+                            self.bgra.get_mut(range),
+                        ) else {
+                            continue;
+                        };
+                        if panel {
+                            rgba_to_premultiplied_bgra(src, dst);
+                        } else {
+                            super::rgba_to_bgra(src, dst);
+                        }
+                    }
+                }
+            }
+            // Only what changed goes to the screen, unless the window was exposed.
+            let present = if std::mem::take(&mut self.expose) {
+                vec![(0, 0, w, h)]
+            } else {
+                rects
+            };
+            self.dirty = false;
+            (w, h, present, &mut self.bgra)
+        }
         /// Lays out the widget tree for the Windows UI Automation provider, returning the root
         /// node and the focused widget (`None` while the window is inactive).
         #[cfg(target_os = "windows")]
@@ -135,11 +414,16 @@ pub(in crate::platform) mod desktop {
             &mut self,
         ) -> (crate::LayoutNode, Option<WidgetId>) {
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let size = self.presenter.surface().physical_size();
-            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
-            let root = self
-                .widget
-                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
+            let size = self.size();
+            let bounds = Rect::new(0., 0., size.width, size.height);
+            let root = self.widget.layout(
+                if self.config.chrome.is_custom() {
+                    bounds
+                } else {
+                    bounds.inset(Insets::all(ctx.theme.spacing.s6))
+                },
+                &ctx,
+            );
             (root, self.focus.filter(|_| !self.input.blurred))
         }
 
@@ -163,51 +447,6 @@ pub(in crate::platform) mod desktop {
                 self.last_tick = None;
             }
         }
-
-        /// Lays out, records the widget as a scene, re-renders only the damaged tiles and
-        /// converts only the damaged rectangles to BGRA. See [`Host::damage_rects`].
-        pub(in crate::platform) fn render(&mut self) -> Result<(), String> {
-            let size = self.presenter.surface().physical_size();
-            let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
-            self.widget
-                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
-            let mut recorder = SceneBuilder::with_background(ctx.theme.palette.bg);
-            {
-                let mut canvas = Canvas::record(&mut recorder, bounds.width, bounds.height);
-                self.widget.paint(&mut canvas, &ctx);
-            }
-            let scene = recorder.finish();
-            let frame = self.presenter.render(&scene).map_err(|e| e.to_string())?;
-            let pixmap = &self.presenter.surface().pixmap;
-            if self.bgra.len() != pixmap.data.len() {
-                self.bgra.resize(pixmap.data.len(), 0);
-                self.rects = vec![PixelRect {
-                    x: 0,
-                    y: 0,
-                    width: size.width,
-                    height: size.height,
-                }];
-            } else {
-                self.rects = frame.rects;
-            }
-            rgba_to_bgra_rects(&pixmap.data, &mut self.bgra, size.width, &self.rects);
-            self.dirty = false;
-            Ok(())
-        }
-
-        /// BGRA pixels of the whole surface (valid after [`Host::render`]).
-        pub(in crate::platform) fn pixels(&mut self) -> (u32, u32, &mut [u8]) {
-            let size = self.presenter.surface().physical_size();
-            (size.width, size.height, &mut self.bgra)
-        }
-
-        /// Renders and returns the full BGRA surface.
-        #[cfg(test)]
-        pub(in crate::platform) fn paint(&mut self) -> Result<(u32, u32, &mut [u8]), String> {
-            self.render()?;
-            Ok(self.pixels())
-        }
     }
 
     // --- AT-SPI hook (Linux only; kept apart from the rendering code above) ---------------
@@ -224,7 +463,7 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) fn sync_accessibility(
             &mut self,
             adapter: &mut crate::platform::atspi::AtspiAdapter,
-        ) -> Result<(), crate::platform::dbus::Error> {
+        ) -> Result<(), crate::platform::atspi_bus::Error> {
             let actions = adapter.pump()?;
             let acted = !actions.is_empty();
             if acted {
@@ -259,12 +498,165 @@ pub(in crate::platform) mod desktop {
         }
 
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
-            let size = self.presenter.surface().physical_size();
+            let size = self.size();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
-            self.widget
-                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx)
+            let bounds = Rect::new(0., 0., size.width, size.height);
+            self.widget.layout(
+                if self.config.chrome.is_custom() {
+                    bounds
+                } else {
+                    bounds.inset(Insets::all(ctx.theme.spacing.s6))
+                },
+                &ctx,
+            )
         }
+    }
+
+    /// A window with a backdrop section whose picture follows `shade` and whose foreground
+    /// follows `hover`.
+    #[cfg(test)]
+    struct Layered {
+        id: WidgetId,
+        shade: std::rc::Rc<std::cell::Cell<u8>>,
+        hover: std::rc::Rc<std::cell::Cell<bool>>,
+        /// The picture for the shade it was made for (a new picture is a new backdrop).
+        picture: std::cell::RefCell<Option<(u8, crate::scene::ImageData)>>,
+    }
+
+    #[cfg(test)]
+    impl Widget for Layered {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn measure(&self, c: crate::Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::new(200., 100.))
+        }
+        fn layout(&mut self, b: Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+            crate::LayoutNode::new(self.id, "Layered", crate::WidgetRole::Container, b)
+        }
+        fn paint(&self, c: &mut crate::Canvas<'_>, _: &UiContext<'_>) {
+            let all = Rect::new(0., 0., 400., 300.);
+            let mut kept = self.picture.borrow_mut();
+            if kept.as_ref().is_none_or(|(s, _)| *s != self.shade.get()) {
+                let color = crate::Color::rgb(self.shade.get(), 80, 120);
+                *kept = Some((
+                    self.shade.get(),
+                    crate::scene::ImageData::from_solid(2, 2, color),
+                ));
+            }
+            let Some((_, image)) = kept.as_ref() else {
+                return;
+            };
+            c.begin_backdrop();
+            c.fill_rect(all, crate::Color::rgb(5, 5, 5));
+            c.draw_image(image, all, all, crate::CornerRadii::ZERO, 1.);
+            c.begin_foreground();
+            c.fill_rect(
+                Rect::new(10., 10., 40., 20.),
+                if self.hover.get() {
+                    crate::Color::rgba(250, 60, 60, 200)
+                } else {
+                    crate::Color::rgba(60, 60, 250, 120)
+                },
+            );
+        }
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+            crate::EventResponse::IGNORED
+        }
+    }
+
+    #[test]
+    fn a_layered_host_presents_only_what_changed() -> Result<(), String> {
+        use std::{cell::Cell, rc::Rc};
+        let (shade, hover) = (Rc::new(Cell::new(40)), Rc::new(Cell::new(false)));
+        let widget = Layered {
+            id: WidgetId::next(),
+            shade: shade.clone(),
+            hover: hover.clone(),
+            picture: Default::default(),
+        };
+        let config = WindowConfig::desktop("Layered", 200, 100, crate::Theme::default_dark());
+        let mut host = Host::new(config, widget)?;
+        let (w, h, rects, _) = host.paint_damage();
+        assert_eq!(
+            rects,
+            vec![(0, 0, w, h)],
+            "the first frame is presented whole"
+        );
+
+        hover.set(true);
+        let (_, _, rects, pixels) = host.paint_damage();
+        let touched: u32 = rects.iter().map(|r| r.2 * r.3).sum();
+        assert!(
+            touched > 0 && touched < w * h / 2,
+            "hover is local: {rects:?}"
+        );
+        // The hovered square is composited over the backdrop picture, not over black.
+        let at = (20 * w as usize + 20) * 4;
+        assert!(
+            pixels[at + 2] > 150,
+            "red foreground: {:?}",
+            &pixels[at..at + 4]
+        );
+        assert_eq!(pixels[at + 3], 255);
+        let far = (80 * w as usize + 150) * 4;
+        assert_eq!(
+            &pixels[far..far + 3],
+            &[120, 80, 40],
+            "backdrop picture (BGR)"
+        );
+
+        shade.set(200);
+        let (_, _, rects, pixels) = host.paint_damage();
+        assert_eq!(
+            rects,
+            vec![(0, 0, w, h)],
+            "a new backdrop recomposites everything"
+        );
+        assert_eq!(&pixels[far..far + 3], &[120, 80, 200]);
+
+        host.invalidate();
+        let (_, _, rects, _) = host.paint_damage();
+        assert_eq!(
+            rects,
+            vec![(0, 0, w, h)],
+            "an exposure presents the whole window"
+        );
+        let (_, _, rects, _) = host.paint_damage();
+        assert!(rects.is_empty(), "nothing changed, nothing presented");
+        Ok(())
+    }
+
+    #[test]
+    fn premultiplied_bgra_scales_colour_by_alpha() {
+        let mut out = [0u8; 8];
+        rgba_to_premultiplied_bgra(&[200, 100, 50, 128, 10, 20, 30, 255], &mut out);
+        assert_eq!(out, [25, 50, 100, 128, 30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn panel_hosts_paint_transparent_and_normal_hosts_opaque() -> Result<(), String> {
+        use crate::{
+            Theme,
+            platform::WindowContent,
+            window::{PanelStyle, WindowKind, WindowSettings},
+        };
+        let theme = Theme::default_dark();
+        let mut settings =
+            WindowSettings::from(WindowConfig::desktop("Panel", 40, 30, theme.clone()));
+        settings.kind = WindowKind::Panel(PanelStyle::overlay());
+        let scene = crate::scene::Scene::empty(crate::Color::TRANSPARENT);
+        let mut panel = Host::with_content(settings, WindowContent::Scene(scene))?;
+        assert!(matches!(panel.kind(), WindowKind::Panel(_)));
+        let (w, h, pixels) = panel.paint();
+        assert_eq!((w, h), (40, 30));
+        assert!(pixels.chunks_exact(4).all(|p| p == [0, 0, 0, 0]));
+
+        let settings = WindowSettings::from(WindowConfig::desktop("Normal", 40, 30, theme));
+        let scene = crate::scene::Scene::empty(crate::Color::rgb(10, 20, 30));
+        let mut normal = Host::with_content(settings, WindowContent::Scene(scene))?;
+        assert!(normal.paint().2.chunks_exact(4).all(|p| p[3] == 255));
+        Ok(())
     }
 
     #[test]
@@ -286,12 +678,12 @@ pub(in crate::platform) mod desktop {
                     .widget
                     .layout(viewport.inset(Insets::all(theme.spacing.s6)), &ctx);
                 assert!(audit_tree(&node, viewport, compact).is_empty());
-                assert_eq!(host.paint()?.2.len(), 320 * 120 * 4);
+                assert_eq!(host.paint().2.len(), 320 * 120 * 4);
                 // An unchanged frame reports no damage.
-                host.render()?;
-                assert!(host.damage_rects().is_empty());
+                assert!(host.paint_damage().2.is_empty());
                 assert!(!host.dirty);
                 host.dispatch(Event::KeyDown {
+                    keypad: false,
                     key: Key::Tab,
                     modifiers: Default::default(),
                 });
@@ -314,7 +706,7 @@ pub(in crate::platform) mod desktop {
                 host.dispatch(Event::FocusGained);
                 assert_eq!(host.focus, Some(id));
                 host.resize(400, 150)?;
-                assert_eq!(host.paint()?.2.len(), 400 * 150 * 4);
+                assert_eq!(host.paint().2.len(), 400 * 150 * 4);
             }
         }
         Ok(())
@@ -323,6 +715,20 @@ pub(in crate::platform) mod desktop {
 
 #[cfg(not(target_os = "windows"))]
 use crate::{Key, Modifiers, MouseButton, Point};
+
+/// Whether an X11 keysym is a keypad key (`KP_Space` through `KP_Equal`, including the
+/// `KP_Home`..`KP_Delete` navigation keys and `KP_Enter`).
+#[cfg(not(target_os = "windows"))]
+#[must_use]
+pub fn is_keypad_keysym(keysym: u32) -> bool {
+    (0xff80..=0xffbd).contains(&keysym)
+}
+
+/// Private-use character for function key `index` (0 is F1), matching macOS `NSFunctionKey`.
+#[cfg(not(target_os = "windows"))]
+fn function_key_char(index: u32) -> char {
+    char::from_u32(0xf704 + index).unwrap_or('\u{f704}')
+}
 
 /// Converts navigation, editing, keypad, Latin-1 and Unicode X11 key symbols.
 #[cfg(not(target_os = "windows"))]
@@ -342,6 +748,9 @@ pub fn translate_keysym(keysym: u32) -> Key {
         0xff52 | 0xff97 => Key::ArrowUp,
         0xff53 | 0xff98 => Key::ArrowRight,
         0xff54 | 0xff99 => Key::ArrowDown,
+        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
+        0xffbe..=0xffc9 => Key::Character(function_key_char(keysym - 0xffbe)),
+        0xff63 => Key::Character('\u{f727}'),
         0xff80 => Key::Character(' '),
         0xffbd => Key::Character('='),
         0xffaa..=0xffb9 => Key::Character((keysym as u8 - 0x80) as char),
@@ -390,21 +799,25 @@ pub fn detect_multiclick(
 }
 
 #[cfg(target_os = "linux")]
-pub use x11::run_window;
+pub use x11::{X11WindowExecutor, run_window, run_windows};
 
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{
-        desktop::{FRAME_MS, Host, WHEEL_STEP},
-        detect_multiclick, translate_keysym, translate_modifiers,
+        desktop::{Host, WHEEL_STEP},
+        detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
     };
     use crate::{
-        Event, Key, MouseButton, Point, Widget, WindowConfig,
-        input::{CursorIcon, committed_text},
+        Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
+        input::{CursorIcon, PointerKind, committed_text},
+        platform::{WindowContent, WindowControl},
+        scene::Scene,
+        window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
-    use std::time::Duration;
+    use std::rc::Rc;
+    use std::sync::Arc;
 
     type Handle = *mut c_void;
     type Xid = c_ulong;
@@ -422,6 +835,55 @@ mod x11 {
         fn dlsym(handle: Handle, symbol: *const c_char) -> Handle;
         fn dlclose(handle: Handle) -> c_int;
         fn poll(fds: *mut c_void, count: c_ulong, timeout: c_int) -> c_int;
+        fn pipe(fds: *mut c_int) -> c_int;
+        fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
+        fn close(fd: c_int) -> c_int;
+        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    }
+
+    /// Non-blocking self-pipe whose write end any thread may poke to interrupt `poll`.
+    struct WakePipe {
+        read: c_int,
+        write: c_int,
+    }
+
+    impl WakePipe {
+        fn new() -> Result<Self, String> {
+            let mut fds = [0 as c_int; 2];
+            if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+                return Err(format!("pipe: {}", std::io::Error::last_os_error()));
+            }
+            for fd in fds {
+                // F_GETFL = 3, F_SETFL = 4, O_NONBLOCK = 0o4000 on Linux.
+                unsafe {
+                    let flags = fcntl(fd, 3, 0);
+                    fcntl(fd, 4, flags | 0o4000);
+                }
+            }
+            Ok(Self {
+                read: fds[0],
+                write: fds[1],
+            })
+        }
+        fn poke(&self) {
+            // A full pipe already guarantees a pending wake, so the result is irrelevant.
+            let byte = 1u8;
+            unsafe { write(self.write, (&byte as *const u8).cast(), 1) };
+        }
+        fn drain(&self) {
+            let mut buf = [0u8; 64];
+            while unsafe { read(self.read, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+        }
+    }
+
+    impl Drop for WakePipe {
+        fn drop(&mut self) {
+            unsafe {
+                close(self.read);
+                close(self.write);
+            }
+        }
     }
 
     // Only the prefix accessed by the presenter is needed. Xlib owns the header.
@@ -570,37 +1032,138 @@ mod x11 {
         XCreateFontCursor(Handle, u32) -> Xid;
         XDefineCursor(Handle, Xid, Xid) -> i32;
         XFreeCursor(Handle, Xid) -> i32;
+        XChangeProperty(Handle, Xid, Xid, Xid, i32, i32, *const u8, i32) -> i32;
+        XSendEvent(Handle, Xid, i32, c_long, *mut XEvent) -> i32;
+        XUngrabPointer(Handle, c_ulong) -> i32;
+        XIconifyWindow(Handle, Xid, i32) -> i32;
+        XCreateWindow(Handle, Xid, i32, i32, u32, u32, u32, i32, u32, Handle, c_ulong, *mut SetWindowAttributes) -> Xid;
+        XMatchVisualInfo(Handle, i32, i32, i32, *mut VisualInfo) -> i32;
+        XCreateColormap(Handle, Xid, Handle, i32) -> Xid;
+        XFreeColormap(Handle, Xid) -> i32;
+        XMoveWindow(Handle, Xid, i32, i32) -> i32;
+        XResizeWindow(Handle, Xid, u32, u32) -> i32;
+        XRaiseWindow(Handle, Xid) -> i32;
+        XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
     }
 
-    struct Window {
-        x: Xlib,
-        display: Handle,
-        id: Xid,
-        gc: Handle,
+    /// `XSetWindowAttributes`.
+    #[repr(C)]
+    struct SetWindowAttributes {
+        background_pixmap: Xid,
+        background_pixel: c_ulong,
+        border_pixmap: Xid,
+        border_pixel: c_ulong,
+        bit_gravity: i32,
+        win_gravity: i32,
+        backing_store: i32,
+        backing_planes: c_ulong,
+        backing_pixel: c_ulong,
+        save_under: i32,
+        event_mask: c_long,
+        do_not_propagate: c_long,
+        override_redirect: i32,
+        colormap: Xid,
+        cursor: Xid,
+    }
+
+    /// `XVisualInfo`.
+    #[repr(C)]
+    struct VisualInfo {
         visual: Handle,
-        depth: u32,
+        visual_id: c_ulong,
+        screen: i32,
+        depth: i32,
+        class: i32,
+        red_mask: c_ulong,
+        green_mask: c_ulong,
+        blue_mask: c_ulong,
+        colormap_size: i32,
+        bits_per_rgb: i32,
+    }
+
+    /// `XWMHints`.
+    #[repr(C)]
+    struct WmHints {
+        flags: c_long,
+        input: i32,
+        initial_state: i32,
+        icon_pixmap: Xid,
+        icon_window: Xid,
+        icon_x: i32,
+        icon_y: i32,
+        icon_mask: Xid,
+        window_group: Xid,
+    }
+
+    /// The Shape extension (libXext), used for the input region of click-through panels.
+    struct Xext {
+        _library: Library,
+        combine_rectangles:
+            unsafe extern "C" fn(Handle, Xid, i32, i32, i32, *const c_void, i32, i32, i32),
+        combine_mask: unsafe extern "C" fn(Handle, Xid, i32, i32, i32, Xid, i32),
+    }
+
+    impl Xext {
+        fn load() -> Option<Self> {
+            let handle = [c"libXext.so.6", c"libXext.so"]
+                .into_iter()
+                .map(|name| unsafe { dlopen(name.as_ptr(), 2) })
+                .find(|ptr| !ptr.is_null())?;
+            let library = Library(handle);
+            let find = |name: &std::ffi::CStr| {
+                let ptr = unsafe { dlsym(handle, name.as_ptr()) };
+                (!ptr.is_null()).then_some(ptr)
+            };
+            let rectangles = find(c"XShapeCombineRectangles")?;
+            let mask = find(c"XShapeCombineMask")?;
+            // dlsym returns the address of the named C function with the declared signature.
+            unsafe {
+                Some(Self {
+                    combine_rectangles: std::mem::transmute::<
+                        Handle,
+                        unsafe extern "C" fn(
+                            Handle,
+                            Xid,
+                            i32,
+                            i32,
+                            i32,
+                            *const c_void,
+                            i32,
+                            i32,
+                            i32,
+                        ),
+                    >(rectangles),
+                    combine_mask: std::mem::transmute::<
+                        Handle,
+                        unsafe extern "C" fn(Handle, Xid, i32, i32, i32, Xid, i32),
+                    >(mask),
+                    _library: library,
+                })
+            }
+        }
+    }
+
+    /// One connection to the X server, shared by every window of the application.
+    struct Conn {
+        x: Xlib,
+        xext: Option<Xext>,
+        display: Handle,
+        screen: i32,
+        root: Xid,
         protocols: Xid,
         delete: Xid,
     }
 
-    impl Drop for Window {
+    impl Drop for Conn {
         fn drop(&mut self) {
-            // Null/zero handles also cover partial initialization.
             unsafe {
-                if !self.gc.is_null() {
-                    (self.x.XFreeGC)(self.display, self.gc);
-                }
-                if self.id != 0 {
-                    (self.x.XDestroyWindow)(self.display, self.id);
-                }
                 (self.x.XCloseDisplay)(self.display);
             }
         }
     }
 
-    impl Window {
-        fn open(config: &WindowConfig) -> Result<Self, String> {
-            let title = CString::new(config.title.replace('\0', "")).map_err(|e| e.to_string())?;
+    impl Conn {
+        fn open() -> Result<Rc<Self>, String> {
             let x = Xlib::load()?;
             unsafe {
                 let display = (x.XOpenDisplay)(null());
@@ -608,60 +1171,337 @@ mod x11 {
                     return Err("Cannot open X11 display. Check DISPLAY or use platform::headless::HeadlessHost.".into());
                 }
                 let screen = (x.XDefaultScreen)(display);
-                let mut window = Self {
-                    display,
-                    id: 0,
-                    gc: null_mut(),
-                    visual: (x.XDefaultVisual)(display, screen),
-                    depth: (x.XDefaultDepth)(display, screen) as u32,
+                Ok(Rc::new(Self {
+                    xext: Xext::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
-                    x,
-                };
-                let x = &window.x;
-                let root = (x.XRootWindow)(display, screen);
-                let id = (x.XCreateSimpleWindow)(
+                    root: (x.XRootWindow)(display, screen),
+                    screen,
                     display,
-                    root,
-                    0,
-                    0,
-                    config.width,
-                    config.height,
-                    0,
-                    0,
-                    0,
-                );
+                    x,
+                }))
+            }
+        }
+    }
+
+    /// One native window on the shared connection.
+    struct Window {
+        c: Rc<Conn>,
+        id: Xid,
+        gc: Handle,
+        visual: Handle,
+        depth: u32,
+        colormap: Xid,
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            // Null/zero handles also cover partial initialization.
+            unsafe {
+                if !self.gc.is_null() {
+                    (self.c.x.XFreeGC)(self.c.display, self.gc);
+                }
+                if self.id != 0 {
+                    (self.c.x.XDestroyWindow)(self.c.display, self.id);
+                }
+                if self.colormap != 0 {
+                    (self.c.x.XFreeColormap)(self.c.display, self.colormap);
+                }
+                (self.c.x.XFlush)(self.c.display);
+            }
+        }
+    }
+
+    const INPUT_MASK: c_long = 0xf | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21);
+
+    impl Window {
+        /// Opens a window. A panel gets a 32-bit ARGB visual so its transparent pixels show
+        /// what is behind it (the desktop needs a compositing manager for that), the
+        /// `_NET_WM_WINDOW_TYPE_DOCK` type with always-on-top, skip-taskbar and sticky
+        /// states, and no decorations.
+        fn open(c: &Rc<Conn>, settings: &WindowSettings) -> Result<Self, String> {
+            let title =
+                CString::new(settings.title.replace('\0', "")).map_err(|e| e.to_string())?;
+            let (x, display) = (&c.x, c.display);
+            let panel = match settings.kind {
+                WindowKind::Panel(style) => Some(style),
+                WindowKind::Normal => None,
+            };
+            let at = settings
+                .position
+                .map_or((0, 0), |p| (p.x as i32, p.y as i32));
+            unsafe {
+                let mut window = Self {
+                    c: Rc::clone(c),
+                    id: 0,
+                    gc: null_mut(),
+                    visual: (x.XDefaultVisual)(display, c.screen),
+                    depth: (x.XDefaultDepth)(display, c.screen) as u32,
+                    colormap: 0,
+                };
+                let id = if panel.is_some() {
+                    let mut info = std::mem::zeroed::<VisualInfo>();
+                    // TrueColor = 4. A 32-bit TrueColor visual carries per-pixel alpha.
+                    if (x.XMatchVisualInfo)(display, c.screen, 32, 4, &mut info) == 0 {
+                        return Err(
+                            "The X server has no 32-bit ARGB visual for transparent panels.".into(),
+                        );
+                    }
+                    window.visual = info.visual;
+                    window.depth = 32;
+                    window.colormap = (x.XCreateColormap)(display, c.root, info.visual, 0);
+                    let mut attributes = std::mem::zeroed::<SetWindowAttributes>();
+                    attributes.colormap = window.colormap;
+                    attributes.event_mask = INPUT_MASK;
+                    // CWBackPixel | CWBorderPixel | CWEventMask | CWColormap
+                    (x.XCreateWindow)(
+                        display,
+                        c.root,
+                        at.0,
+                        at.1,
+                        settings.width,
+                        settings.height,
+                        0,
+                        32,
+                        1, // InputOutput
+                        info.visual,
+                        (1 << 1) | (1 << 3) | (1 << 11) | (1 << 13),
+                        &mut attributes,
+                    )
+                } else {
+                    (x.XCreateSimpleWindow)(
+                        display,
+                        c.root,
+                        at.0,
+                        at.1,
+                        settings.width,
+                        settings.height,
+                        0,
+                        0,
+                        0,
+                    )
+                };
                 if id == 0 {
                     return Err("Could not create X11 window".into());
                 }
                 window.id = id;
                 (x.XStoreName)(display, id, title.as_ptr());
-                (x.XSetWMProtocols)(display, id, &mut window.delete, 1);
-                // Key/button press and release, motion, exposure, structure and focus.
-                const MASK: c_long = 0xf | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21);
-                (x.XSelectInput)(display, id, MASK);
+                let mut delete = c.delete;
+                (x.XSetWMProtocols)(display, id, &mut delete, 1);
+                (x.XSelectInput)(display, id, INPUT_MASK);
                 window.gc = (x.XCreateGC)(display, id, 0, null_mut());
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
                 }
+                match panel {
+                    Some(style) => {
+                        window.decorate(true);
+                        window.set_panel_hints(&style);
+                        window.set_click_through(style.click_through);
+                    }
+                    None => window.decorate(settings.chrome.is_custom()),
+                }
                 (x.XMapWindow)(display, id);
+                if settings.position.is_some() {
+                    // Some window managers place a new window; ask again once it is mapped.
+                    (x.XMoveWindow)(display, id, at.0, at.1);
+                }
+                (x.XFlush)(display);
                 Ok(window)
             }
         }
 
+        /// Window type, stacking and focus hints of an overlay panel.
+        fn set_panel_hints(&self, style: &PanelStyle) {
+            let atom_list = |names: &[&std::ffi::CStr]| -> Vec<Xid> {
+                names.iter().map(|name| self.atom(name)).collect()
+            };
+            let set_atoms = |property: &std::ffi::CStr, atoms: &[Xid]| unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    self.atom(property),
+                    4, // XA_ATOM
+                    32,
+                    0,
+                    atoms.as_ptr().cast(),
+                    atoms.len() as i32,
+                );
+            };
+            set_atoms(
+                c"_NET_WM_WINDOW_TYPE",
+                &atom_list(&[c"_NET_WM_WINDOW_TYPE_DOCK"]),
+            );
+            let mut states = vec![
+                c"_NET_WM_STATE_ABOVE",
+                c"_NET_WM_STATE_SKIP_TASKBAR",
+                c"_NET_WM_STATE_SKIP_PAGER",
+            ];
+            if style.all_spaces {
+                states.push(c"_NET_WM_STATE_STICKY");
+            }
+            set_atoms(c"_NET_WM_STATE", &atom_list(&states));
+            if style.all_spaces {
+                // 0xFFFFFFFF: on every desktop.
+                let all: [c_long; 1] = [0xffff_ffff];
+                unsafe {
+                    (self.c.x.XChangeProperty)(
+                        self.c.display,
+                        self.id,
+                        self.atom(c"_NET_WM_DESKTOP"),
+                        6, // XA_CARDINAL
+                        32,
+                        0,
+                        all.as_ptr().cast(),
+                        1,
+                    );
+                }
+            }
+            // InputHint (1): `input` false keeps the panel from taking the keyboard focus.
+            let mut hints = WmHints {
+                flags: 1,
+                input: i32::from(style.focusable),
+                initial_state: 0,
+                icon_pixmap: 0,
+                icon_window: 0,
+                icon_x: 0,
+                icon_y: 0,
+                icon_mask: 0,
+                window_group: 0,
+            };
+            unsafe { (self.c.x.XSetWMHints)(self.c.display, self.id, &mut hints) };
+        }
+
+        /// Gives the window an empty input region (pointer events pass through to the windows
+        /// below) or restores the default one, with the Shape extension.
+        fn set_click_through(&self, through: bool) {
+            let Some(ext) = &self.c.xext else { return };
+            const SHAPE_INPUT: i32 = 2;
+            const SHAPE_SET: i32 = 0;
+            unsafe {
+                if through {
+                    (ext.combine_rectangles)(
+                        self.c.display,
+                        self.id,
+                        SHAPE_INPUT,
+                        0,
+                        0,
+                        null(),
+                        0,
+                        SHAPE_SET,
+                        0,
+                    );
+                } else {
+                    (ext.combine_mask)(self.c.display, self.id, SHAPE_INPUT, 0, 0, 0, SHAPE_SET);
+                }
+                (self.c.x.XFlush)(self.c.display);
+            }
+        }
+
+        fn atom(&self, name: &std::ffi::CStr) -> Xid {
+            unsafe { (self.c.x.XInternAtom)(self.c.display, name.as_ptr(), 0) }
+        }
+
+        /// Shows or removes the window manager's decorations through `_MOTIF_WM_HINTS`
+        /// (honoured by essentially every X11 window manager).
+        fn decorate(&self, custom: bool) {
+            // flags = MWM_HINTS_DECORATIONS, then functions, decorations, input mode, status.
+            let hints: [c_long; 5] = [2, 0, if custom { 0 } else { 1 }, 0, 0];
+            let property = self.atom(c"_MOTIF_WM_HINTS");
+            unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    property,
+                    property,
+                    32,
+                    0, // PropModeReplace
+                    hints.as_ptr().cast(),
+                    5,
+                );
+            }
+        }
+
+        fn client_message(&self, target: Xid, kind: &std::ffi::CStr, data: [c_long; 5]) {
+            let mut event = XEvent {
+                client: Client {
+                    header: Header {
+                        kind: CLIENT_MESSAGE,
+                        serial: 0,
+                        sent: 1,
+                        display: self.c.display,
+                        window: self.id,
+                    },
+                    message_type: self.atom(kind),
+                    format: 32,
+                    data,
+                },
+            };
+            // SubstructureNotify | SubstructureRedirect so the window manager receives it.
+            const MASK: c_long = (1 << 19) | (1 << 20);
+            unsafe {
+                (self.c.x.XSendEvent)(self.c.display, target, 0, MASK, &mut event);
+                (self.c.x.XFlush)(self.c.display);
+            }
+        }
+
+        /// Starts a window-manager move that follows the pointer (`_NET_WM_MOVERESIZE`).
+        fn begin_move(&self, root_x: i32, root_y: i32) {
+            unsafe {
+                (self.c.x.XUngrabPointer)(self.c.display, 0);
+            }
+            // Direction 8 = move, button 1, source indication 1 = normal application.
+            self.client_message(
+                self.c.root,
+                c"_NET_WM_MOVERESIZE",
+                [root_x as c_long, root_y as c_long, 8, 1, 1],
+            );
+        }
+
+        /// Applies pending title, chrome and control requests. Returns `true` when the window
+        /// should close.
+        fn apply(&self, updates: crate::platform::WindowUpdates) -> bool {
+            if let Some(title) = updates.title {
+                if let Ok(title) = CString::new(title.replace('\0', "")) {
+                    unsafe { (self.c.x.XStoreName)(self.c.display, self.id, title.as_ptr()) };
+                }
+            }
+            if let Some(chrome) = updates.chrome {
+                self.decorate(chrome.is_custom());
+            }
+            let mut close = false;
+            for control in updates.controls {
+                match control {
+                    WindowControl::Close => close = true,
+                    WindowControl::Minimize => unsafe {
+                        (self.c.x.XIconifyWindow)(self.c.display, self.id, self.c.screen);
+                    },
+                    WindowControl::ToggleMaximize => {
+                        let vertical = self.atom(c"_NET_WM_STATE_MAXIMIZED_VERT");
+                        let horizontal = self.atom(c"_NET_WM_STATE_MAXIMIZED_HORZ");
+                        // _NET_WM_STATE_TOGGLE = 2.
+                        self.client_message(
+                            self.c.root,
+                            c"_NET_WM_STATE",
+                            [2, vertical as c_long, horizontal as c_long, 1, 0],
+                        );
+                    }
+                }
+            }
+            unsafe { (self.c.x.XFlush)(self.c.display) };
+            close
+        }
+
         fn present(&self, host: &mut Host) -> Result<(), String> {
-            host.render()?;
-            // Identical frame: nothing to send to the server.
-            let rects = host.damage_rects().to_vec();
+            let (w, h, rects, pixels) = host.paint_damage();
             if rects.is_empty() {
                 return Ok(());
             }
-            let (w, h, pixels) = host.pixels();
             unsafe {
                 // ZPixmap, 32-bit scanline padding. Ask Xlib for the native
                 // layout before attaching Rust storage to the image.
-                let image = (self.x.XCreateImage)(
-                    self.display,
+                let image = (self.c.x.XCreateImage)(
+                    self.c.display,
                     self.visual,
                     self.depth,
                     2,
@@ -679,31 +1519,31 @@ mod x11 {
                     || (*image).stride != (w * 4) as i32
                     || ((*image).red, (*image).green, (*image).blue) != (0xff0000, 0xff00, 0xff)
                 {
-                    (self.x.XDestroyImage)(image);
+                    (self.c.x.XDestroyImage)(image);
                     return Err(
                         "X11 requires a 32-bit RGB ZPixmap visual. Use HeadlessHost.".into(),
                     );
                 }
                 (*image).order = 0; // BGRA bytes encode 0xAARRGGBB least significant byte first.
                 (*image).data = pixels.as_mut_ptr().cast();
-                // Send only the damaged sub-rectangles of the full-size source image.
-                for r in &rects {
-                    (self.x.XPutImage)(
-                        self.display,
+                // Only the changed rectangles cross to the server.
+                for (x, y, rw, rh) in rects {
+                    (self.c.x.XPutImage)(
+                        self.c.display,
                         self.id,
                         self.gc,
                         image,
-                        r.x as i32,
-                        r.y as i32,
-                        r.x as i32,
-                        r.y as i32,
-                        r.width,
-                        r.height,
+                        x as i32,
+                        y as i32,
+                        x as i32,
+                        y as i32,
+                        rw,
+                        rh,
                     );
                 }
                 (*image).data = null_mut();
-                (self.x.XDestroyImage)(image);
-                (self.x.XFlush)(self.display);
+                (self.c.x.XDestroyImage)(image);
+                (self.c.x.XFlush)(self.c.display);
             }
             Ok(())
         }
@@ -721,10 +1561,10 @@ mod x11 {
                 CursorIcon::Crosshair => 34,
             };
             unsafe {
-                let cursor = (self.x.XCreateFontCursor)(self.display, shape);
+                let cursor = (self.c.x.XCreateFontCursor)(self.c.display, shape);
                 if cursor != 0 {
-                    (self.x.XDefineCursor)(self.display, self.id, cursor);
-                    (self.x.XFreeCursor)(self.display, cursor);
+                    (self.c.x.XDefineCursor)(self.c.display, self.id, cursor);
+                    (self.c.x.XFreeCursor)(self.c.display, cursor);
                 }
             }
         }
@@ -733,7 +1573,7 @@ mod x11 {
             let mut bytes = [0u8; 64];
             let mut symbol = 0;
             let n = unsafe {
-                (self.x.XLookupString)(
+                (self.c.x.XLookupString)(
                     &mut input,
                     bytes.as_mut_ptr().cast(),
                     bytes.len() as i32,
@@ -742,10 +1582,15 @@ mod x11 {
                 )
             };
             let key = translate_keysym(symbol as u32);
+            let keypad = is_keypad_keysym(symbol as u32);
             let modifiers = translate_modifiers(input.state);
             if input.header.kind == KEY_RELEASE {
                 host.dispatch(Event::KeyUp { key, modifiers });
-            } else if !host.dispatch(Event::KeyDown { key, modifiers }) {
+            } else if !host.dispatch(Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            }) {
                 // Core XLookupString can return Latin-1 or no bytes for a Unicode keysym.
                 let mut scalar = [0; 4];
                 let text = match std::str::from_utf8(&bytes[..n as usize]) {
@@ -760,116 +1605,6 @@ mod x11 {
                 }
             }
         }
-
-        fn run(&mut self, mut host: Host) -> Result<(), String> {
-            let mut last = None;
-            let mut cursor = CursorIcon::Default;
-            let mut fds = [
-                PollFd {
-                    fd: unsafe { (self.x.XConnectionNumber)(self.display) },
-                    events: 1, // POLLIN
-                    revents: 0,
-                },
-                // AT-SPI bus socket; a negative fd is ignored by poll().
-                PollFd {
-                    fd: -1,
-                    events: 0,
-                    revents: 0,
-                },
-            ];
-            let mut a11y = crate::platform::atspi::AtspiAdapter::connect(&host.a11y_title());
-            'running: loop {
-                // Bound batches so sustained pointer traffic cannot starve frames.
-                for _ in 0..64 {
-                    let mut event = XEvent { pad: [0; 24] };
-                    // XNextEvent initializes the union member selected by kind.
-                    unsafe {
-                        if (self.x.XPending)(self.display) == 0 {
-                            break;
-                        }
-                        (self.x.XNextEvent)(self.display, &mut event);
-                        match event.kind {
-                            EXPOSE => host.invalidate_all(),
-                            CONFIGURE => {
-                                let e = event.configure;
-                                if e.width > 0 && e.height > 0 {
-                                    host.resize(e.width as u32, e.height as u32)?;
-                                }
-                            }
-                            FOCUS_IN => {
-                                host.dispatch(Event::FocusGained);
-                            }
-                            FOCUS_OUT => {
-                                last = None;
-                                host.dispatch(Event::FocusLost);
-                            }
-                            MOTION => {
-                                host.dispatch(Event::PointerMove(Point::new(
-                                    event.input.x as f32,
-                                    event.input.y as f32,
-                                )));
-                            }
-                            BUTTON_PRESS | BUTTON_RELEASE => {
-                                button(&mut host, event.input, &mut last)
-                            }
-                            KEY_PRESS | KEY_RELEASE => self.key(&mut host, event.input),
-                            CLIENT_MESSAGE
-                                if event.client.message_type == self.protocols
-                                    && event.client.format == 32
-                                    && event.client.data[0] as Xid == self.delete =>
-                            {
-                                break 'running;
-                            }
-                            DESTROY => {
-                                self.id = 0;
-                                break 'running;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                if host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
-                    host.tick();
-                }
-                if cursor != host.input.cursor {
-                    cursor = host.input.cursor;
-                    self.cursor(cursor);
-                }
-                if let Some(adapter) = a11y.as_mut() {
-                    if host.sync_accessibility(adapter).is_err() {
-                        a11y = None;
-                    }
-                }
-                if host.dirty {
-                    self.present(&mut host)?;
-                }
-                // Drawing can enqueue events in Xlib's userspace queue.
-                if unsafe { (self.x.XPending)(self.display) } > 0 {
-                    continue;
-                }
-                let timeout = host.last_tick.map_or(-1, |last| {
-                    FRAME
-                        .saturating_sub(last.elapsed())
-                        .as_nanos()
-                        .div_ceil(1_000_000) as i32
-                });
-                let (a11y_fd, a11y_events) = a11y.as_ref().map_or((-1, 0), |a| {
-                    (a.raw_fd(), if a.wants_write() { 1 | 4 } else { 1 })
-                });
-                fds[1].fd = a11y_fd;
-                fds[1].events = a11y_events;
-                if unsafe { poll(fds.as_mut_ptr().cast::<c_void>(), 2, timeout) } < 0 {
-                    let error = std::io::Error::last_os_error();
-                    if error.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(format!("X11 poll: {error}"));
-                    }
-                }
-            }
-            if !host.input.blurred {
-                host.dispatch(Event::FocusLost);
-            }
-            Ok(())
-        }
     }
 
     const KEY_PRESS: i32 = 2;
@@ -883,11 +1618,22 @@ mod x11 {
     const DESTROY: i32 = 17;
     const CONFIGURE: i32 = 22;
     const CLIENT_MESSAGE: i32 = 33;
-    const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
+    /// X server timestamp (milliseconds) widened to 64 bits.
+    #[allow(clippy::unnecessary_cast)]
+    fn server_ms(time: c_ulong) -> u64 {
+        time as u64
+    }
 
-    fn button(host: &mut Host, input: Input, last: &mut Option<(u32, Point, MouseButton, u8)>) {
+    /// Dispatches a button event. Returns the root-window pointer position when an unhandled
+    /// left press landed in a custom title bar and the window should start moving.
+    fn button(
+        host: &mut Host,
+        input: Input,
+        last: &mut Option<(u32, Point, MouseButton, u8)>,
+    ) -> Option<(i32, i32)> {
         let pos = Point::new(input.x as f32, input.y as f32);
         let modifiers = translate_modifiers(input.state);
+        host.set_pointer(server_ms(input.time), PointerKind::Mouse);
         let pressed = input.header.kind == BUTTON_PRESS;
         let button = match input.detail {
             1 => MouseButton::Left,
@@ -906,19 +1652,19 @@ mod x11 {
                     delta_x,
                     delta_y,
                 });
-                return;
+                return None;
             }
-            _ => return,
+            _ => return None,
         };
         if pressed {
             let count = detect_multiclick(last, input.time as u32, pos, button);
-            host.dispatch(Event::PointerDown {
+            let mut handled = host.dispatch(Event::PointerDown {
                 pos,
                 button,
                 modifiers,
             });
             if count > 1 {
-                host.dispatch(Event::MultiClick {
+                handled |= host.dispatch(Event::MultiClick {
                     pos,
                     button,
                     modifiers,
@@ -928,6 +1674,9 @@ mod x11 {
             if button == MouseButton::Right {
                 host.dispatch(Event::ContextMenu { pos });
             }
+            if !handled && button == MouseButton::Left && count == 1 && host.is_title_bar(pos) {
+                return Some((input.root_x, input.root_y));
+            }
         } else {
             host.dispatch(Event::PointerUp {
                 pos,
@@ -935,18 +1684,413 @@ mod x11 {
                 modifiers,
             });
         }
+        None
+    }
+
+    /// One open window: its native half, its host and its per-window input state.
+    struct Slot {
+        id: WindowId,
+        window: Window,
+        host: Host,
+        a11y: Option<crate::platform::atspi::AtspiAdapter>,
+        last: Option<(u32, Point, MouseButton, u8)>,
+        cursor: CursorIcon,
+        closing: bool,
+    }
+
+    type Deferred = Box<dyn FnOnce(&mut X11WindowExecutor) + Send>;
+
+    static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
+    /// Write end of the running loop's wake pipe, or -1 when no loop runs.
+    static WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+    /// Owns every window of an X11 event loop and runs commands against them. Obtain one
+    /// inside the loop through [`X11WindowExecutor::defer`].
+    pub struct X11WindowExecutor {
+        conn: Rc<Conn>,
+        slots: Vec<Slot>,
+        wake: Arc<WakePipe>,
+    }
+
+    impl X11WindowExecutor {
+        fn connect() -> Result<Self, String> {
+            let wake = Arc::new(WakePipe::new()?);
+            WAKE_FD.store(wake.write, std::sync::atomic::Ordering::SeqCst);
+            Ok(Self {
+                conn: Conn::open()?,
+                slots: Vec::new(),
+                wake,
+            })
+        }
+
+        /// Schedules `callback` on the event-loop thread after the current event batch. Call
+        /// from any thread while the loop runs.
+        pub fn defer<F: FnOnce(&mut Self) + Send + 'static>(callback: F) {
+            if let Ok(mut queue) = DEFERRED.lock() {
+                queue.push(Box::new(callback));
+            }
+            let fd = WAKE_FD.load(std::sync::atomic::Ordering::SeqCst);
+            if fd >= 0 {
+                let byte = 1u8;
+                unsafe { write(fd, (&byte as *const u8).cast(), 1) };
+            }
+        }
+
+        /// IDs of the open windows, in opening order.
+        pub fn ids(&self) -> Vec<WindowId> {
+            self.slots.iter().map(|s| s.id).collect()
+        }
+
+        /// Opens a window showing `content`.
+        pub fn open_content(
+            &mut self,
+            settings: WindowSettings,
+            content: WindowContent,
+        ) -> Result<WindowId, WindowError> {
+            if settings.width == 0
+                || settings.height == 0
+                || settings.width > u16::MAX.into()
+                || settings.height > u16::MAX.into()
+            {
+                return Err(WindowError::CreationFailed(
+                    "Invalid X11 window dimensions".into(),
+                ));
+            }
+            let id = settings.id.unwrap_or_else(WindowId::next);
+            let window =
+                Window::open(&self.conn, &settings).map_err(WindowError::CreationFailed)?;
+            let host =
+                Host::with_content(settings, content).map_err(WindowError::CreationFailed)?;
+            if let Some(handle) = host.handle() {
+                let wake = Arc::clone(&self.wake);
+                handle.bind(Arc::new(move || wake.poke()));
+            }
+            self.slots.push(Slot {
+                id,
+                window,
+                a11y: crate::platform::atspi::AtspiAdapter::connect(&host.a11y_title()),
+                host,
+                last: None,
+                cursor: CursorIcon::Default,
+                closing: false,
+            });
+            Ok(id)
+        }
+
+        fn slot(&mut self, id: WindowId) -> Result<&mut Slot, WindowError> {
+            self.slots
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or(WindowError::UnknownWindow(id.0))
+        }
+
+        fn run_deferred(&mut self) {
+            let callbacks = match DEFERRED.lock() {
+                Ok(mut queue) => std::mem::take(&mut *queue),
+                Err(_) => return,
+            };
+            for callback in callbacks {
+                callback(self);
+            }
+        }
+
+        /// Routes one X event to the window it belongs to.
+        fn route(&mut self, event: &XEvent) -> Result<(), String> {
+            // Every event type shares the header prefix.
+            let target = unsafe { event.input.header.window };
+            let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
+                return Ok(());
+            };
+            let Slot {
+                window,
+                host,
+                last,
+                closing,
+                ..
+            } = slot;
+            unsafe {
+                match event.kind {
+                    EXPOSE => host.invalidate(),
+                    CONFIGURE => {
+                        let e = event.configure;
+                        if e.width > 0 && e.height > 0 {
+                            host.resize(e.width as u32, e.height as u32)?;
+                        }
+                    }
+                    FOCUS_IN => {
+                        host.dispatch(Event::FocusGained);
+                    }
+                    FOCUS_OUT => {
+                        *last = None;
+                        host.dispatch(Event::FocusLost);
+                    }
+                    MOTION => {
+                        host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
+                        host.dispatch(Event::PointerMove(Point::new(
+                            event.input.x as f32,
+                            event.input.y as f32,
+                        )));
+                    }
+                    BUTTON_PRESS | BUTTON_RELEASE => {
+                        if let Some((x, y)) = button(host, event.input, last) {
+                            window.begin_move(x, y);
+                        }
+                    }
+                    KEY_PRESS | KEY_RELEASE => window.key(host, event.input),
+                    CLIENT_MESSAGE
+                        if event.client.message_type == window.c.protocols
+                            && event.client.format == 32
+                            && event.client.data[0] as Xid == window.c.delete =>
+                    {
+                        *closing = true;
+                    }
+                    DESTROY => {
+                        window.id = 0;
+                        *closing = true;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        /// Runs per-window work after the events: wakes, updates, ticks, cursor and painting.
+        fn service(&mut self) -> Result<(), String> {
+            for slot in &mut self.slots {
+                slot.host.pump_wakes();
+                let updates = slot.host.take_updates();
+                if !updates.is_empty() && slot.window.apply(updates) {
+                    slot.closing = true;
+                }
+                if slot
+                    .host
+                    .last_tick
+                    .is_some_and(|t| t.elapsed() >= slot.host.tick_period())
+                {
+                    slot.host.tick();
+                }
+                if slot.cursor != slot.host.input.cursor {
+                    slot.cursor = slot.host.input.cursor;
+                    slot.window.cursor(slot.cursor);
+                }
+                if let Some(adapter) = slot.a11y.as_mut() {
+                    if slot.host.sync_accessibility(adapter).is_err() {
+                        slot.a11y = None;
+                    }
+                }
+                if slot.host.dirty && !slot.closing {
+                    slot.window.present(&mut slot.host)?;
+                }
+            }
+            self.close_finished();
+            Ok(())
+        }
+
+        fn close_finished(&mut self) {
+            let (closing, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.slots)
+                .into_iter()
+                .partition(|s| s.closing);
+            self.slots = open;
+            for mut slot in closing {
+                if let Some(handle) = slot.host.handle() {
+                    handle.close();
+                }
+                if !slot.host.input.blurred {
+                    slot.host.dispatch(Event::FocusLost);
+                }
+            }
+        }
+
+        fn run(&mut self) -> Result<(), String> {
+            let mut fds = vec![
+                PollFd {
+                    fd: unsafe { (self.conn.x.XConnectionNumber)(self.conn.display) },
+                    events: 1, // POLLIN
+                    revents: 0,
+                },
+                PollFd {
+                    fd: self.wake.read,
+                    events: 1,
+                    revents: 0,
+                },
+            ];
+            while !self.slots.is_empty() {
+                self.run_deferred();
+                // Bound batches so sustained pointer traffic cannot starve frames.
+                for _ in 0..64 {
+                    let mut event = XEvent { pad: [0; 24] };
+                    // XNextEvent initializes the union member selected by kind.
+                    unsafe {
+                        if (self.conn.x.XPending)(self.conn.display) == 0 {
+                            break;
+                        }
+                        (self.conn.x.XNextEvent)(self.conn.display, &mut event);
+                    }
+                    self.route(&event)?;
+                }
+                self.service()?;
+
+                // Drawing can enqueue events in Xlib's userspace queue.
+                if unsafe { (self.conn.x.XPending)(self.conn.display) } > 0 {
+                    continue;
+                }
+                let timeout = self
+                    .slots
+                    .iter()
+                    .filter_map(|s| s.host.last_tick.map(|last| (last, s.host.tick_period())))
+                    .map(|(last, period)| {
+                        period
+                            .saturating_sub(last.elapsed())
+                            .as_nanos()
+                            .div_ceil(1_000_000) as i32
+                    })
+                    .min()
+                    .unwrap_or(-1);
+                if self.slots.is_empty() {
+                    break;
+                }
+                fds.truncate(2);
+                fds.extend(
+                    self.slots
+                        .iter()
+                        .filter_map(|slot| slot.a11y.as_ref())
+                        .map(|a| PollFd {
+                            fd: a.raw_fd(),
+                            events: if a.wants_write() { 5 } else { 1 },
+                            revents: 0,
+                        }),
+                );
+                if unsafe {
+                    poll(
+                        fds.as_mut_ptr().cast::<c_void>(),
+                        fds.len() as c_ulong,
+                        timeout,
+                    )
+                } < 0
+                {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(format!("X11 poll: {error}"));
+                    }
+                }
+                // Drain before the next `pump_wakes` so a poke racing with the drain is
+                // never lost: queued work is always taken after the pipe is emptied.
+                if fds[1].revents != 0 {
+                    self.wake.drain();
+                    fds[1].revents = 0;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for X11WindowExecutor {
+        fn drop(&mut self) {
+            WAKE_FD.store(-1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl WindowCommandExecutor for X11WindowExecutor {
+        fn create(&mut self, settings: WindowSettings) -> Result<WindowId, WindowError> {
+            let scene = Scene::empty(settings.theme.palette.bg);
+            self.open_content(settings, WindowContent::Scene(scene))
+        }
+
+        fn screenshot(&mut self, id: WindowId) -> Result<Pixmap, WindowError> {
+            Ok(self.slot(id)?.host.frame())
+        }
+
+        fn apply(&mut self, id: WindowId, action: WindowAction) -> Result<(), WindowError> {
+            let slot = self.slot(id)?;
+            let (c, win) = (Rc::clone(&slot.window.c), slot.window.id);
+            let flush = || unsafe { (c.x.XFlush)(c.display) };
+            match action {
+                WindowAction::Close => slot.closing = true,
+                WindowAction::Resize(size) => unsafe {
+                    (c.x.XResizeWindow)(c.display, win, size.width as u32, size.height as u32);
+                    flush();
+                },
+                WindowAction::SetTitle(title) => {
+                    let title = CString::new(title)
+                        .map_err(|e| WindowError::CreationFailed(e.to_string()))?;
+                    unsafe { (c.x.XStoreName)(c.display, win, title.as_ptr()) };
+                    flush();
+                }
+                WindowAction::Focus => {
+                    unsafe { (c.x.XRaiseWindow)(c.display, win) };
+                    // _NET_ACTIVE_WINDOW, source indication 1 = normal application.
+                    slot.window
+                        .client_message(c.root, c"_NET_ACTIVE_WINDOW", [1, 0, 0, 0, 0]);
+                }
+                WindowAction::RequestRedraw => slot.host.invalidate(),
+                WindowAction::SetFullscreen(on) => {
+                    let fullscreen = slot.window.atom(c"_NET_WM_STATE_FULLSCREEN");
+                    slot.window.client_message(
+                        c.root,
+                        c"_NET_WM_STATE",
+                        [i64::from(on) as c_long, fullscreen as c_long, 0, 1, 0],
+                    );
+                }
+                WindowAction::SetChrome(chrome) => {
+                    slot.window.decorate(chrome.is_custom());
+                    slot.host.set_chrome(chrome);
+                    flush();
+                }
+                WindowAction::Minimize => unsafe {
+                    (c.x.XIconifyWindow)(c.display, win, c.screen);
+                },
+                WindowAction::Maximize => {
+                    let vertical = slot.window.atom(c"_NET_WM_STATE_MAXIMIZED_VERT");
+                    let horizontal = slot.window.atom(c"_NET_WM_STATE_MAXIMIZED_HORZ");
+                    // _NET_WM_STATE_ADD = 1.
+                    slot.window.client_message(
+                        c.root,
+                        c"_NET_WM_STATE",
+                        [1, vertical as c_long, horizontal as c_long, 1, 0],
+                    );
+                }
+                WindowAction::MoveTo(point) => unsafe {
+                    (c.x.XMoveWindow)(c.display, win, point.x as i32, point.y as i32);
+                    flush();
+                },
+                WindowAction::SetClickThrough(through) => {
+                    let WindowKind::Panel(mut style) = slot.host.kind() else {
+                        return Err(WindowError::CreationFailed(
+                            "Only panel windows can be click-through".into(),
+                        ));
+                    };
+                    style.click_through = through;
+                    slot.host.set_kind(WindowKind::Panel(style));
+                    slot.window.set_click_through(through);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Opens X11 windows and runs their event loop until the last one closes. Requires the
+    /// X11 runtime and a display. Windows may be normal or overlay panels.
+    pub fn run_windows(
+        windows: impl IntoIterator<Item = (WindowSettings, WindowContent)>,
+    ) -> Result<(), String> {
+        let mut windows = windows.into_iter().peekable();
+        if windows.peek().is_none() {
+            return Ok(());
+        }
+        let mut executor = X11WindowExecutor::connect()?;
+        for (settings, content) in windows {
+            executor
+                .open_content(settings, content)
+                .map_err(|e| e.to_string())?;
+        }
+        executor.run()
     }
 
     /// Opens an X11 window, blocking until closed. Requires the X11 runtime and a display.
     pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
-        if config.width == 0
-            || config.height == 0
-            || config.width > u16::MAX.into()
-            || config.height > u16::MAX.into()
-        {
-            return Err("Invalid X11 window dimensions".into());
-        }
-        let mut window = Window::open(&config)?;
-        window.run(Host::new(config, widget)?)
+        run_windows([(
+            WindowSettings::from(config),
+            WindowContent::Widget(Box::new(widget)),
+        )])
     }
 }

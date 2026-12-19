@@ -1,0 +1,98 @@
+//! Keep-awake: stop the computer idle-sleeping while work is running, such as long agent
+//! turns or a pending automatic continue. Hold a [`KeepAwake`] for as long as the machine
+//! must stay up; dropping it releases the hold.
+//!
+//! | Platform | Mechanism |
+//! |---|---|
+//! | macOS | `IOPMAssertionCreateWithName` with `PreventUserIdleSystemSleep`, plus `PreventSystemSleep` (honoured on mains power) |
+//! | Linux | A `systemd-inhibit --mode=block` child (logind's inhibitor lock; the lock lives as long as the child), `idle:sleep` first and `idle` alone where polkit refuses the sleep lock (remote logins). The child also ends when this process does, so a crash never leaves the machine awake |
+//! | Windows | `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` held by a dedicated thread (the state is per thread), cleared on drop |
+//!
+//! The display may still dim and lock: only idle sleep of the system is prevented.
+//! Acquiring and releasing block briefly (a process start on Linux): keep them off the UI
+//! thread.
+
+use std::fmt;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
+#[cfg(all(unix, not(target_os = "macos")))]
+use linux as imp;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as imp;
+
+#[cfg(not(any(unix, windows)))]
+mod unsupported;
+#[cfg(not(any(unix, windows)))]
+use unsupported as imp;
+
+/// How the hold is implemented on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mechanism {
+    /// macOS power assertions.
+    IoPmAssertion,
+    /// A logind inhibitor lock held through `systemd-inhibit`.
+    SystemdInhibit,
+    /// `SetThreadExecutionState` on a dedicated thread.
+    ExecutionState,
+}
+
+/// Why a hold could not be taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PowerError {
+    /// This machine has no way to inhibit sleep (for example no systemd-logind).
+    Unavailable(String),
+    /// The mechanism exists but refused.
+    Failed(String),
+}
+
+impl fmt::Display for PowerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(m) => write!(f, "keep-awake unavailable: {m}"),
+            Self::Failed(m) => write!(f, "keep-awake failed: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for PowerError {}
+
+/// A hold that keeps the machine from idle-sleeping. Released on drop.
+pub struct KeepAwake {
+    _hold: imp::Hold,
+}
+
+impl fmt::Debug for KeepAwake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeepAwake")
+            .field("mechanism", &imp::MECHANISM)
+            .finish()
+    }
+}
+
+impl KeepAwake {
+    /// Takes the hold. `reason` is shown by the OS in its power diagnostics
+    /// (`pmset -g assertions`, `systemd-inhibit --list`).
+    ///
+    /// # Errors
+    /// [`PowerError::Unavailable`] when the OS cannot inhibit sleep, [`PowerError::Failed`]
+    /// when it refused.
+    pub fn acquire(reason: &str) -> Result<Self, PowerError> {
+        Ok(Self {
+            _hold: imp::Hold::acquire(reason)?,
+        })
+    }
+
+    /// The mechanism holding the machine awake.
+    pub fn mechanism(&self) -> Mechanism {
+        imp::MECHANISM
+    }
+}

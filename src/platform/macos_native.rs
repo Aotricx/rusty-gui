@@ -13,6 +13,9 @@ use std::{
 unsafe extern "C" {
     static NSPasteboardTypeFileURL: Id;
     static NSPasteboardTypeString: Id;
+    static NSPasteboardTypePNG: Id;
+    static NSPasteboardTypeTIFF: Id;
+    static NSPasteboardTypeURL: Id;
 }
 unsafe extern "C" {
     fn object_getClass(obj: Id) -> Id;
@@ -78,10 +81,9 @@ fn appkit() -> Result<(Pool, Id), String> {
     }
 }
 
-pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathBuf>>, String> {
-    let (_pool, _) = appkit()?;
+unsafe fn configure_panel(config: &FileDialog, kind: DialogKind) -> Result<Id, String> {
     unsafe {
-        let save = kind == Panel::Save;
+        let save = kind == DialogKind::SaveFile;
         let p = if save {
             msg_id(cls("NSSavePanel"), sel("savePanel"))
         } else {
@@ -94,17 +96,17 @@ pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathB
             msg_void_bool(
                 p,
                 sel("setCanChooseFiles:"),
-                (kind != Panel::Folder) as Bool,
+                (kind != DialogKind::OpenFolder) as Bool,
             );
             msg_void_bool(
                 p,
                 sel("setCanChooseDirectories:"),
-                (kind == Panel::Folder) as Bool,
+                (kind == DialogKind::OpenFolder) as Bool,
             );
             msg_void_bool(
                 p,
                 sel("setAllowsMultipleSelection:"),
-                (kind == Panel::Files) as Bool,
+                (kind == DialogKind::OpenFiles) as Bool,
             );
         } else if let Some(name) = &config.default_name {
             msg_void_id(p, sel("setNameFieldStringValue:"), title(name));
@@ -121,7 +123,7 @@ pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathB
             );
             msg_void_id(p, sel("setDirectoryURL:"), url);
         }
-        if kind != Panel::Folder {
+        if kind != DialogKind::OpenFolder {
             let types = msg_id(cls("NSMutableArray"), sel("array"));
             for ext in config.filters.iter().flat_map(|f| &f.extensions) {
                 let ext = ext.trim_start_matches('.');
@@ -133,17 +135,121 @@ pub(super) fn panel(config: &FileDialog, kind: Panel) -> Result<Option<Vec<PathB
                 msg_void_id(p, sel("setAllowedFileTypes:"), types);
             }
         }
+        Ok(p)
+    }
+}
+
+unsafe fn read_panel(p: Id, kind: DialogKind) -> Result<Vec<PathBuf>, String> {
+    unsafe {
+        if kind == DialogKind::SaveFile {
+            Ok(vec![path(msg_id(p, sel("URL"))).ok_or("Missing save URL")?])
+        } else {
+            objects(msg_id(p, sel("URLs")))
+                .map(|url| path(url).ok_or("Invalid file URL".to_string()))
+                .collect()
+        }
+    }
+}
+
+pub(super) fn panel(config: &FileDialog, kind: DialogKind) -> Result<Option<Vec<PathBuf>>, String> {
+    let (_pool, _) = appkit()?;
+    unsafe {
+        let p = configure_panel(config, kind)?;
         if msg_usize(p, sel("runModal")) != 1 {
             return Ok(None);
         }
-        let paths = if save {
-            vec![path(msg_id(p, sel("URL"))).ok_or("Missing save URL")?]
-        } else {
-            objects(msg_id(p, sel("URLs")))
-                .map(|url| path(url).ok_or("Invalid file URL"))
-                .collect::<Result<Vec<_>, _>>()?
+        read_panel(p, kind).map(Some)
+    }
+}
+
+type PanelDone = Box<dyn FnOnce(Result<Option<Vec<PathBuf>>, String>) + Send>;
+
+struct PanelContext {
+    panel: Id,
+    kind: DialogKind,
+    done: PanelDone,
+}
+
+#[repr(C)]
+struct BlockDescriptor {
+    reserved: usize,
+    size: usize,
+}
+
+/// Objective-C block literal for `void (^)(NSModalResponse)` carrying one context pointer.
+#[repr(C)]
+struct PanelBlock {
+    isa: *const c_void,
+    flags: i32,
+    reserved: i32,
+    invoke: unsafe extern "C" fn(*mut PanelBlock, isize),
+    descriptor: *const BlockDescriptor,
+    context: *mut PanelContext,
+}
+
+static PANEL_BLOCK_DESCRIPTOR: BlockDescriptor = BlockDescriptor {
+    reserved: 0,
+    size: size_of::<PanelBlock>(),
+};
+
+unsafe extern "C" {
+    static _NSConcreteStackBlock: [*const c_void; 0];
+}
+
+unsafe extern "C" fn panel_finished(block: *mut PanelBlock, response: isize) {
+    // `context` was produced by Box::into_raw in `begin_panel` and AppKit invokes the
+    // completion handler exactly once.
+    let context = unsafe { Box::from_raw((*block).context) };
+    let PanelContext { panel, kind, done } = *context;
+    let result = if response == 1 {
+        unsafe { read_panel(panel, kind) }.map(Some)
+    } else {
+        Ok(None)
+    };
+    unsafe { msg_void(panel, sel("release")) };
+    done(result);
+}
+
+/// Shows the panel non-modally on the main thread; `done` runs from AppKit's completion
+/// handler. Must be called on the main thread.
+fn begin_panel(config: &FileDialog, kind: DialogKind, done: PanelDone) {
+    let (pool, _) = match appkit() {
+        Ok(v) => v,
+        Err(e) => return done(Err(e)),
+    };
+    unsafe {
+        let p = match configure_panel(config, kind) {
+            Ok(p) => p,
+            Err(e) => return done(Err(e)),
         };
-        Ok(Some(paths))
+        msg_id(p, sel("retain"));
+        let context = Box::into_raw(Box::new(PanelContext {
+            panel: p,
+            kind,
+            done,
+        }));
+        let block = PanelBlock {
+            isa: ptr::addr_of!(_NSConcreteStackBlock).cast(),
+            flags: 0,
+            reserved: 0,
+            invoke: panel_finished,
+            descriptor: &PANEL_BLOCK_DESCRIPTOR,
+            context,
+        };
+        let begin: unsafe extern "C" fn(Id, Sel, *const PanelBlock) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        // AppKit copies the stack block (plain memcpy: no copy/dispose helpers are needed).
+        begin(p, sel("beginWithCompletionHandler:"), &block);
+    }
+    drop(pool);
+}
+
+/// Starts a non-blocking panel from any thread, hopping to the main queue when needed.
+pub(super) fn begin(config: FileDialog, kind: DialogKind, done: PanelDone) {
+    if unsafe { pthread_main_np() } != 0 {
+        begin_panel(&config, kind, done);
+    } else {
+        MacWindowExecutor::defer(move |_| begin_panel(&config, kind, done));
     }
 }
 
@@ -200,13 +306,33 @@ unsafe fn menu_item(label: &str, key: &str, action: Sel) -> Id {
     }
 }
 unsafe fn submenu(label: &str, items: &[NativeMenuItem]) -> Id {
+    unsafe { submenu_for(label, items, cls("RustyGuiView"), sel("rustyMenuAction:")) }
+}
+unsafe fn submenu_for(label: &str, items: &[NativeMenuItem], target: Id, action: Sel) -> Id {
     unsafe {
         let item = menu_item(label, "", ptr::null_mut());
-        msg_void_id(item, sel("setSubmenu:"), build_menu(label, items));
+        msg_void_id(
+            item,
+            sel("setSubmenu:"),
+            build_menu_for(label, items, target, action),
+        );
         item
     }
 }
 unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
+    unsafe { build_menu_for(label, items, cls("RustyGuiView"), sel("rustyMenuAction:")) }
+}
+/// Builds an autoreleased `NSMenu` whose actions are sent to `target` with `action`; the
+/// chosen item's `representedObject` is its action id as an `NSString`.
+///
+/// # Safety
+/// Main thread only; `target` must outlive the menu (use a class object).
+pub(super) unsafe fn build_menu_for(
+    label: &str,
+    items: &[NativeMenuItem],
+    target: Id,
+    action_sel: Sel,
+) -> Id {
     unsafe {
         let menu = object(
             msg_id(cls("NSMenu"), sel("alloc")),
@@ -226,8 +352,8 @@ unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
                     checked,
                 } => {
                     let (key, mask) = shortcut(hint.as_deref().unwrap_or_default());
-                    let row = menu_item(label, &key, sel("rustyMenuAction:"));
-                    msg_void_id(row, sel("setTarget:"), cls("RustyGuiView"));
+                    let row = menu_item(label, &key, action_sel);
+                    msg_void_id(row, sel("setTarget:"), target);
                     msg_void_id(row, sel("setRepresentedObject:"), title(id));
                     msg_void_bool(row, sel("setEnabled:"), *enabled as Bool);
                     set(row, sel("setKeyEquivalentModifierMask:"), mask);
@@ -235,7 +361,9 @@ unsafe fn build_menu(label: &str, items: &[NativeMenuItem]) -> Id {
                     row
                 }
                 NativeMenuItem::Separator => msg_id(cls("NSMenuItem"), sel("separatorItem")),
-                NativeMenuItem::Submenu { label, items } => submenu(label, items),
+                NativeMenuItem::Submenu { label, items } => {
+                    submenu_for(label, items, target, action_sel)
+                }
             };
             msg_void_id(menu, sel("addItem:"), row);
         }
@@ -336,7 +464,13 @@ pub fn remove_tray() -> Result<(), String> {
 pub(super) unsafe fn accept_drops(view: Id) {
     unsafe {
         let types = msg_id(cls("NSMutableArray"), sel("array"));
-        for ty in [NSPasteboardTypeFileURL, NSPasteboardTypeString] {
+        for ty in [
+            NSPasteboardTypeFileURL,
+            NSPasteboardTypeString,
+            NSPasteboardTypeURL,
+            NSPasteboardTypePNG,
+            NSPasteboardTypeTIFF,
+        ] {
             msg_void_id(types, sel("addObject:"), ty);
         }
         msg_void_id(view, sel("registerForDraggedTypes:"), types);
@@ -360,7 +494,13 @@ unsafe fn payload(board: Id) -> Option<DropPayload> {
             })
             .collect();
         if files.is_empty() {
-            string(object(board, "stringForType:", NSPasteboardTypeString)).map(DropPayload::Text)
+            crate::clipboard::macos::pasteboard_png(board)
+                .map(DropPayload::Png)
+                .or_else(|| {
+                    string(object(board, "stringForType:", NSPasteboardTypeURL))
+                        .or_else(|| string(object(board, "stringForType:", NSPasteboardTypeString)))
+                        .map(DropPayload::Text)
+                })
         } else {
             Some(DropPayload::Files(files))
         }
@@ -567,7 +707,7 @@ pub(crate) fn rasterize(
         let name = Owned::text(match weight {
             FontWeight::Regular => "HelveticaNeue",
             FontWeight::Medium => "HelveticaNeue-Medium",
-            FontWeight::SemiBold => "HelveticaNeue-Bold",
+            FontWeight::SemiBold | FontWeight::Bold => "HelveticaNeue-Bold",
         })?;
         let font = Owned::new(CTFontCreateWithName(name.0, px.into(), null))?;
         let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
@@ -673,6 +813,21 @@ mod tests {
                 YES
             );
             let text = payload(board);
+            msg_usize(board, sel("clearContents"));
+            let data: unsafe extern "C" fn(Id, Sel, *const u8, usize) -> Id =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            let bytes = crate::clipboard::PNG_SIGNATURE;
+            let image = data(
+                cls("NSData"),
+                sel("dataWithBytes:length:"),
+                bytes.as_ptr(),
+                bytes.len(),
+            );
+            assert_eq!(
+                put(board, sel("setData:forType:"), image, NSPasteboardTypePNG),
+                YES
+            );
+            assert_eq!(payload(board), Some(DropPayload::Png(bytes.to_vec())));
             msg_void(board, sel("releaseGlobally"));
             assert_eq!(
                 paths,

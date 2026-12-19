@@ -1,7 +1,7 @@
 //! One-shot HTTP/1.1 over plaintext TCP and Unix sockets. Header values
 //! must be UTF-8. No redirects, proxies or content decompression.
 use super::{IpcError, JsonValue, parse_json};
-use std::io::{BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -151,7 +151,7 @@ fn check_header(k: &str, v: &str) -> Result<()> {
     check_value(v)
 }
 
-pub(super) fn check_target(path: &str) -> Result<()> {
+pub(crate) fn check_target(path: &str) -> Result<()> {
     if !(path.starts_with('/') || path == "*")
         || path.contains('#')
         || !path.bytes().all(|b| b.is_ascii_graphic())
@@ -161,7 +161,7 @@ pub(super) fn check_target(path: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_host(host: &str) -> Result<()> {
+pub(crate) fn check_host(host: &str) -> Result<()> {
     if host.is_empty()
         || !host
             .bytes()
@@ -419,11 +419,13 @@ pub fn write_http_response(writer: &mut impl Write, res: &HttpResponse) -> Resul
     )
 }
 
-fn exchange(
-    mut stream: impl Read + Write,
+/// Writes one request (adding Host, Content-Length and `Connection: close` when
+/// absent) to `writer` without reading the reply.
+pub fn write_http_request(
+    writer: &mut impl Write,
     req: &HttpRequest,
     default_host: &str,
-) -> Result<HttpResponse> {
+) -> Result<()> {
     check_target(&req.path)?;
     let verb = METHODS
         .iter()
@@ -436,7 +438,27 @@ fn exchange(
     } else {
         head.push_str(&format!("Host: {default_host}\r\n"));
     }
-    write_message(&mut stream, head, &req.headers, &req.body, false)?;
+    write_message(writer, head, &req.headers, &req.body, false)
+}
+
+/// Performs one request/response exchange on a connected stream (plain TCP, TLS
+/// or anything else that is `Read + Write`) and buffers the decoded body. Host
+/// defaults to `default_host`. The stream is consumed; the request asks the
+/// peer to close afterwards unless it carries its own `Connection` header.
+pub fn http_exchange(
+    stream: impl Read + Write,
+    req: &HttpRequest,
+    default_host: &str,
+) -> Result<HttpResponse> {
+    exchange(stream, req, default_host)
+}
+
+fn exchange(
+    mut stream: impl Read + Write,
+    req: &HttpRequest,
+    default_host: &str,
+) -> Result<HttpResponse> {
+    write_http_request(&mut stream, req, default_host)?;
     let mut reader = BufReader::new(stream);
     let mut res = response_head(&mut reader)?;
     let mode = framing(&res.headers)?;
@@ -446,7 +468,158 @@ fn exchange(
     Ok(res)
 }
 
-pub(super) fn dial(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStream> {
+/// Sends one request and returns the response head plus an incremental body
+/// reader, for long-lived responses such as Server-Sent Events. The returned
+/// response has an empty `body`; read it from the [`HttpBody`].
+pub fn http_request_stream<S: Read + Write>(
+    mut stream: S,
+    req: &HttpRequest,
+    default_host: &str,
+) -> Result<(HttpResponse, HttpBody<BufReader<S>>)> {
+    write_http_request(&mut stream, req, default_host)?;
+    let mut reader = BufReader::new(stream);
+    let res = response_head(&mut reader)?;
+    let mode = if req.method == HttpMethod::Head || no_body(res.status) {
+        BodyState::Done
+    } else {
+        match framing(&res.headers)? {
+            Framing::Fixed(n) if n > 0 => BodyState::Fixed(n),
+            Framing::Fixed(_) => BodyState::Done,
+            Framing::Chunked => BodyState::Chunk(0),
+            Framing::Unspecified => BodyState::UntilClose,
+        }
+    };
+    Ok((
+        res,
+        HttpBody {
+            reader,
+            state: mode,
+        },
+    ))
+}
+
+#[derive(Clone, Copy)]
+enum BodyState {
+    Fixed(usize),
+    /// Bytes left in the current chunk; zero means a size line comes next.
+    Chunk(usize),
+    UntilClose,
+    Done,
+}
+
+/// Incremental reader of a response body: decodes `Content-Length`, chunked or
+/// read-until-close framing as the bytes arrive. Unlike the buffered helpers it
+/// has no total size cap, so apply your own limit to unbounded feeds. A body
+/// cut short by the peer reports [`io::ErrorKind::UnexpectedEof`].
+pub struct HttpBody<R: Read> {
+    reader: R,
+    state: BodyState,
+}
+
+fn into_io(e: IpcError) -> io::Error {
+    match e {
+        IpcError::Io(e) => e,
+        other => io::Error::new(io::ErrorKind::InvalidData, other.to_string()),
+    }
+}
+
+impl<R: Read> HttpBody<R> {
+    /// Reads the rest of the body, failing if it exceeds `max` bytes.
+    pub fn read_to_end_limited(&mut self, max: usize) -> Result<Vec<u8>> {
+        let mut out = vec![];
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = self.read(&mut buf)?;
+            if n == 0 {
+                return Ok(out);
+            }
+            if out.len() + n > max {
+                return Err(Limit("HTTP body"));
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+    }
+
+    /// Whether the full body has been consumed.
+    pub fn is_finished(&self) -> bool {
+        matches!(self.state, BodyState::Done)
+    }
+}
+
+impl<R: Read> Read for HttpBody<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            match self.state {
+                BodyState::Done => return Ok(0),
+                BodyState::UntilClose => {
+                    let n = self.reader.read(out)?;
+                    if n == 0 {
+                        self.state = BodyState::Done;
+                    }
+                    return Ok(n);
+                }
+                BodyState::Fixed(left) => {
+                    let want = out.len().min(left);
+                    let n = self.reader.read(&mut out[..want])?;
+                    if n == 0 {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    self.state = if n == left {
+                        BodyState::Done
+                    } else {
+                        BodyState::Fixed(left - n)
+                    };
+                    return Ok(n);
+                }
+                BodyState::Chunk(0) => {
+                    let mut budget = MAX_HTTP_HEADER_BYTES;
+                    let size = line(&mut self.reader, &mut budget).map_err(into_io)?;
+                    check_value(&size).map_err(into_io)?;
+                    let hex = size
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches([' ', '\t']);
+                    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(into_io(Protocol("invalid chunk size")));
+                    }
+                    let n =
+                        usize::from_str_radix(hex, 16).map_err(|_| into_io(Limit("chunk size")))?;
+                    if n == 0 {
+                        let trailers = headers(&mut self.reader, &mut budget).map_err(into_io)?;
+                        if !matches!(framing(&trailers), Ok(Framing::Unspecified)) {
+                            return Err(into_io(Protocol("framing field in trailers")));
+                        }
+                        self.state = BodyState::Done;
+                        return Ok(0);
+                    }
+                    self.state = BodyState::Chunk(n);
+                }
+                BodyState::Chunk(left) => {
+                    let want = out.len().min(left);
+                    let n = self.reader.read(&mut out[..want])?;
+                    if n == 0 {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    if n == left {
+                        let mut end = [0; 2];
+                        self.reader.read_exact(&mut end)?;
+                        if &end != b"\r\n" {
+                            return Err(into_io(Protocol("invalid chunk terminator")));
+                        }
+                    }
+                    self.state = BodyState::Chunk(left - n);
+                    return Ok(n);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn dial(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStream> {
     let mut last = None;
     for address in addr.to_socket_addrs()? {
         match TcpStream::connect_timeout(&address, timeout) {
@@ -487,4 +660,14 @@ pub fn http_request_unix(
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     exchange(stream, req, "localhost")
+}
+
+/// Validates an origin-form request target (path and query).
+pub fn check_request_target(path: &str) -> Result<()> {
+    check_target(path)
+}
+
+/// Connects over TCP with a per-address connect timeout and per-I/O timeouts.
+pub fn dial_tcp(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStream> {
+    dial(addr, timeout)
 }

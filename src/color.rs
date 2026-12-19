@@ -121,6 +121,7 @@ impl Color {
 
     /// Composites `self` (source) over `dst` using standard Porter-Duff source-over blending.
     #[must_use]
+    #[inline]
     pub fn blend_over(self, dst: Self) -> Self {
         if self.a == 255 {
             return self;
@@ -128,21 +129,40 @@ impl Color {
         if self.a == 0 {
             return dst;
         }
-        let sa = f32::from(self.a) / 255.0;
-        let da = f32::from(dst.a) / 255.0;
-        let out_a = sa + da * (1.0 - sa);
-        if out_a <= 0.0 {
-            return Self::TRANSPARENT;
+        if dst.a == 255 {
+            // Opaque backdrop (the common case): exact integer source-over, no divisions
+            // by a float alpha. `255` is odd, so there are no rounding ties.
+            let a = u32::from(self.a);
+            let inv = 255 - a;
+            // round(n / 255) without a division: exact for n <= 255 * 255.
+            let mix = |s: u8, d: u8| {
+                let t = u32::from(s) * a + u32::from(d) * inv + 128;
+                ((t + (t >> 8)) >> 8) as u8
+            };
+            return Self::rgba(
+                mix(self.r, dst.r),
+                mix(self.g, dst.g),
+                mix(self.b, dst.b),
+                255,
+            );
         }
-        let blend = |sc: u8, dc: u8| -> u8 {
-            let num = f32::from(sc) * sa + f32::from(dc) * da * (1.0 - sa);
-            (num / out_a).round().clamp(0.0, 255.0) as u8
+        if dst.a == 0 {
+            // Over nothing the source is the result (a layered foreground starts transparent).
+            return self;
+        }
+        // Translucent over translucent, in integers: `total` is the result's alpha times
+        // 255 * 255, so each channel is one division.
+        let (sa, da) = (u32::from(self.a), u32::from(dst.a));
+        let total = 255 * sa + da * (255 - sa);
+        let mix = |s: u8, d: u8| -> u8 {
+            let num = u32::from(s) * sa * 255 + u32::from(d) * da * (255 - sa);
+            ((num + total / 2) / total).min(255) as u8
         };
         Self::rgba(
-            blend(self.r, dst.r),
-            blend(self.g, dst.g),
-            blend(self.b, dst.b),
-            (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+            mix(self.r, dst.r),
+            mix(self.g, dst.g),
+            mix(self.b, dst.b),
+            ((total + 127) / 255).min(255) as u8,
         )
     }
 
