@@ -27,6 +27,11 @@ pub enum FindingKind {
     FocusableContainer,
     /// Slider-like node has no numeric value range (`min < max`).
     SliderWithoutRange,
+    /// Accessible name is a widget type or layout role name (`"Slider"`, `"Panel"`, `"Tabs"`)
+    /// instead of the control's purpose.
+    GenericAccessibleName,
+    /// Accessible name is only the placeholder or an input format hint (`"YYYY-MM-DD"`).
+    PlaceholderOnlyName,
 }
 
 /// A single actionable violation returned by `audit_tree`.
@@ -222,6 +227,26 @@ fn audit_semantics(node: &LayoutNode, findings: &mut Vec<ProbeFinding>) {
                 node.bounds
             ),
         });
+    }
+    if !hidden && !crate::accessibility::is_layout_only(node) {
+        let placeholder = sem.and_then(|s| s.placeholder.as_deref());
+        match crate::accessibility::name_issue(name, placeholder, role) {
+            Some(crate::accessibility::NameIssue::Generic) => findings.push(ProbeFinding {
+                kind: FindingKind::GenericAccessibleName,
+                node: node.label.clone(),
+                detail: format!(
+                    "{role:?} is named {name:?}, a widget type name; use its visible label or heading"
+                ),
+            }),
+            Some(crate::accessibility::NameIssue::PlaceholderOnly) => findings.push(ProbeFinding {
+                kind: FindingKind::PlaceholderOnlyName,
+                node: node.label.clone(),
+                detail: format!(
+                    "{role:?} is named {name:?}, only its placeholder or format hint; add a label"
+                ),
+            }),
+            None => {}
+        }
     }
     if node.interactive && !hidden && role.is_structural() {
         findings.push(ProbeFinding {

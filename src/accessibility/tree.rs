@@ -1,6 +1,6 @@
 //! Resolved accessibility snapshots.
 use super::model::{
-    AccessActionKind, AccessRole, AccessStates, AccessValue, LivePoliteness, Semantics,
+    AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue, LivePoliteness, Semantics,
 };
 use crate::{LayoutNode, Rect, WidgetId};
 use std::collections::{HashMap, HashSet};
@@ -37,6 +37,14 @@ pub struct AccessibilityNode {
     pub live: LivePoliteness,
     /// Supported actions.
     pub actions: Vec<AccessActionKind>,
+    /// Placeholder / format hint (not part of the name).
+    pub placeholder: Option<String>,
+    /// Stable automation identifier.
+    pub identifier: Option<String>,
+    /// Description of a custom role.
+    pub role_description: Option<String>,
+    /// Column sort state.
+    pub sort: Option<AccessSort>,
     /// Descendants in document order.
     pub children: Vec<Self>,
 }
@@ -81,6 +89,10 @@ impl AccessibilityNode {
             states,
             live: sem.live,
             actions,
+            placeholder: sem.placeholder.clone(),
+            identifier: sem.identifier.clone(),
+            role_description: sem.role_description.clone(),
+            sort: sem.sort,
             children: Vec::new(),
         }
     }
@@ -93,6 +105,21 @@ impl AccessibilityNode {
         }
         self.children.iter().find_map(|c| c.find(id))
     }
+}
+
+/// Whether `node` is a layout-only wrapper that assistive technology never sees.
+///
+/// A non-interactive container, surface, or overlay that declares no [`Semantics`] only arranges
+/// its children (a panel, a row, a decorative swatch), so the tree replaces it with its children
+/// rather than exposing a nameless-or-type-named group. Declare semantics to opt a wrapper in.
+#[must_use]
+pub fn is_layout_only(node: &LayoutNode) -> bool {
+    node.semantics.is_none()
+        && !node.interactive
+        && matches!(
+            node.role,
+            crate::WidgetRole::Container | crate::WidgetRole::Surface | crate::WidgetRole::Overlay
+        )
 }
 
 /// A window's accessible content at one layout pass.
@@ -129,12 +156,14 @@ impl AccessibilityTree {
         }
         fn visit(
             node: &LayoutNode,
+            root_ptr: *const LayoutNode,
             focused: Option<WidgetId>,
             owners: &HashMap<WidgetId, (bool, usize)>,
             walk: &mut Walk,
             out: &mut Vec<AccessibilityNode>,
         ) {
-            let hidden = node.semantics.as_ref().is_some_and(|s| s.states.hidden);
+            let hidden = node.semantics.as_ref().is_some_and(|s| s.states.hidden)
+                || (is_layout_only(node) && !std::ptr::eq(node, root_ptr));
             let mut resolved = AccessibilityNode::resolve(node, focused);
             let duplicated = owners.get(&node.id).is_some_and(|o| o.1 > 1);
             if duplicated {
@@ -152,7 +181,7 @@ impl AccessibilityTree {
             }
             let mut children = Vec::new();
             for c in &node.children {
-                visit(c, focused, owners, walk, &mut children);
+                visit(c, root_ptr, focused, owners, walk, &mut children);
             }
             if hidden {
                 out.append(&mut children);
@@ -166,7 +195,7 @@ impl AccessibilityTree {
             counter: 0,
         };
         let mut top = Vec::new();
-        visit(root, focused, &owners, &mut walk, &mut top);
+        visit(root, root, focused, &owners, &mut walk, &mut top);
         let root = if top.len() == 1 {
             top.remove(0)
         } else {

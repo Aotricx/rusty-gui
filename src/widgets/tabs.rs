@@ -239,6 +239,7 @@ pub struct Tabs {
     gap: f32,
     hover: Option<usize>,
     down: Option<usize>,
+    label: Option<String>,
 }
 impl Tabs {
     /// Selects the first page when present.
@@ -256,12 +257,19 @@ impl Tabs {
             gap: 0.,
             hover: None,
             down: None,
+            label: None,
         }
     }
     /// Chooses the presentation.
     #[must_use]
     pub fn with_variant(mut self, v: TabsVariant) -> Self {
         self.variant = v;
+        self
+    }
+    /// Sets the accessible name of the tab strip (`"Settings sections"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
         self
     }
     /// Chooses an initial page by ID.
@@ -353,7 +361,10 @@ impl Widget for Tabs {
             })
             .collect();
         LayoutNode::new(self.id, "Tabs", WidgetRole::Control, r)
-            .with_semantics(Semantics::new(AccessRole::TabList).named("Tabs"))
+            .with_semantics(
+                Semantics::new(AccessRole::TabList)
+                    .named(self.label.as_deref().unwrap_or("Sections")),
+            )
             .with_interactive(!self.items.is_empty())
             .with_children(nodes)
     }

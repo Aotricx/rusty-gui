@@ -62,7 +62,7 @@ fn click(w: &mut dyn Widget, ctx: &UiContext<'_>, r: Rect) {
 }
 fn segments() -> SegmentedControl {
     SegmentedControl::new(vec![
-        SegmentOption::new("a", "List").with_icon(IconName::Menu),
+        SegmentOption::new("a", "Rows").with_icon(IconName::Menu),
         SegmentOption::new("b", "Map").with_disabled(true),
         SegmentOption::new("c", "Gallery"),
         SegmentOption::new("d", "Grid"),

@@ -6,8 +6,8 @@ use super::{
     list::{RowStyle, Rows},
 };
 use crate::{
-    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
-    LayoutNode, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, AccessSort, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
+    Key, LayoutNode, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
 
 /// Ordering of an active column.
@@ -128,6 +128,7 @@ pub struct Table {
     selected: Option<usize>,
     header: Option<usize>,
     body: Rows,
+    label: Option<String>,
 }
 impl Table {
     /// Keeps input order until a sortable header is activated.
@@ -151,7 +152,14 @@ impl Table {
             selected: None,
             header,
             body: Rows::default(),
+            label: None,
         }
+    }
+    /// Sets the accessible name of the table (`"Projects"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Rows in visible order, including rows outside the viewport.
     pub fn rows(&self) -> &[TableRow] {
@@ -334,8 +342,9 @@ impl Widget for Table {
         let p = &t.palette;
         let gap = Self::gap(ctx);
         let per = self.per_line(r.width, ctx);
-        let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r)
-            .with_semantics(Semantics::new(AccessRole::Table).named("Table"));
+        let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r).with_semantics(
+            Semantics::new(AccessRole::Table).named(self.label.as_deref().unwrap_or("Data table")),
+        );
         let mut y = r.y;
         for (line, cols) in self.columns.chunks(per).enumerate() {
             let total: f64 = cols.iter().map(|c| f64::from(c.weight())).sum();
@@ -351,9 +360,19 @@ impl Widget for Table {
                 let w = min + extra * (f64::from(col.weight()) / total) as f32;
                 let b = Rect::new(x, y, w, ctx.control_height());
                 self.headers[j].bounds = b;
+                let order = match self.sort {
+                    Some(s) if s.column == j => Some(match s.direction {
+                        SortDirection::Asc => AccessSort::Ascending,
+                        SortDirection::Desc => AccessSort::Descending,
+                    }),
+                    _ if col.sortable => Some(AccessSort::None),
+                    _ => None,
+                };
+                let mut header = Semantics::new(AccessRole::ColumnHeader).named(&col.header);
+                header.sort = order;
                 root.children.push(
                     LayoutNode::new(self.headers[j].id, &col.header, WidgetRole::Control, b)
-                        .with_semantics(Semantics::new(AccessRole::ColumnHeader).named(&col.header))
+                        .with_semantics(header)
                         .with_interactive(col.sortable)
                         .with_contrast(p.text, self.header_fill(j, ctx), false),
                 );

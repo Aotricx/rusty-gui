@@ -20,6 +20,7 @@ pub struct SearchField {
     bounds: Rect,
     clear: Control,
     changed: bool,
+    label: Option<String>,
 }
 impl Default for SearchField {
     fn default() -> Self {
@@ -38,7 +39,14 @@ impl SearchField {
             bounds: Rect::ZERO,
             clear: Control::new(),
             changed: false,
+            label: None,
         }
+    }
+    /// Sets the accessible name (`"Search projects"`); the placeholder is only a hint.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Sets the empty-field hint.
     #[must_use]
@@ -119,10 +127,14 @@ impl Widget for SearchField {
                     ),
             );
         }
+        // The built-in "Search" hint doubles as a fine name; only a distinct hint is reported.
+        let name = self.label.as_deref().unwrap_or("Search");
+        let hint = Some(self.field.placeholder()).filter(|h| !h.eq_ignore_ascii_case(name));
         LayoutNode::new(self.id, "Search", WidgetRole::Control, r)
             .with_semantics(
                 Semantics::new(AccessRole::SearchBox)
-                    .named("Search")
+                    .named(name)
+                    .with_placeholder(hint.unwrap_or_default())
                     .with_text_value(self.value())
                     .disabled(!enabled)
                     .with_actions(&[AccessActionKind::Focus, AccessActionKind::SetValue]),

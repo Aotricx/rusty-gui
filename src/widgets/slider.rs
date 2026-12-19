@@ -311,6 +311,7 @@ pub struct ProgressBar {
     value: Fill,
     max: f32,
     tone: ProgressTone,
+    label: Option<String>,
 }
 impl ProgressBar {
     /// Creates a bar. Zero or invalid maximum displays an empty track.
@@ -323,7 +324,14 @@ impl ProgressBar {
             value: Fill::new(value.max(0.).min(max)),
             max,
             tone: ProgressTone::default(),
+            label: None,
         }
+    }
+    /// Sets the accessible name describing what is progressing (`"Upload"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Chooses a semantic fill.
     #[must_use]
@@ -365,7 +373,7 @@ impl Widget for ProgressBar {
         LayoutNode::new(self.id, "Progress", WidgetRole::Surface, r)
             .with_semantics(
                 Semantics::new(AccessRole::ProgressBar)
-                    .named("Progress")
+                    .named(self.label.as_deref().unwrap_or("Task progress"))
                     .with_value(AccessValue::Number {
                         now: f64::from(self.value.target),
                         min: 0.,

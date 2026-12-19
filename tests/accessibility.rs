@@ -31,11 +31,11 @@ fn form() -> Column {
         )
         .push(TextEditor::new().with_label("notes"))
         .push(SearchField::new())
-        .push(ProgressBar::new(30., 100.))
-        .push(Tabs::new(vec![
-            TabItem::new("one", "One"),
-            TabItem::new("two", "Two"),
-        ]))
+        .push(ProgressBar::new(30., 100.).with_label("Upload"))
+        .push(
+            Tabs::new(vec![TabItem::new("one", "One"), TabItem::new("two", "Two")])
+                .with_label("Pages"),
+        )
 }
 
 // ---------- Tree construction ----------
@@ -70,8 +70,8 @@ fn tree_reports_roles_states_and_values_from_real_widgets() {
     let search = role("Search");
     assert_eq!(search.access_role, AccessRole::SearchBox);
     assert!(search.supports(AccessActionKind::SetValue));
-    assert_eq!(role("Progress").access_role, AccessRole::ProgressBar);
-    assert_eq!(role("Tabs").access_role, AccessRole::TabList);
+    assert_eq!(role("Upload").access_role, AccessRole::ProgressBar);
+    assert_eq!(role("Pages").access_role, AccessRole::TabList);
     let one = role("One");
     assert_eq!(one.access_role, AccessRole::Tab);
     assert_eq!(one.states.selected, Some(true));
@@ -865,4 +865,320 @@ fn press_action_leaves_no_hover_behind() {
         after_press.data == h.render().data,
         "press left a hover highlight"
     );
+}
+
+// ---------- Name quality probe ----------
+
+fn probe_kinds(layout: &LayoutNode) -> Vec<FindingKind> {
+    probe::audit_tree(layout, Rect::new(0., 0., 600., 400.), false)
+        .into_iter()
+        .map(|f| f.kind)
+        .filter(|k| *k != FindingKind::SiblingOverlap)
+        .collect()
+}
+
+fn control(name: &str, role: AccessRole) -> LayoutNode {
+    LayoutNode::new(
+        WidgetId::next(),
+        name,
+        WidgetRole::Control,
+        Rect::new(0., 0., 100., 40.),
+    )
+    .with_semantics(Semantics::new(role).named(name))
+}
+
+#[test]
+fn name_issue_classifies_generic_and_placeholder_names() {
+    assert_eq!(
+        name_issue("Slider", None, AccessRole::Slider),
+        Some(NameIssue::Generic)
+    );
+    assert_eq!(
+        name_issue("Color picker", None, AccessRole::Button),
+        Some(NameIssue::Generic)
+    );
+    assert_eq!(
+        name_issue("YYYY-MM-DD", None, AccessRole::TextBox),
+        Some(NameIssue::PlaceholderOnly)
+    );
+    assert_eq!(
+        name_issue("#rrggbb", None, AccessRole::TextBox),
+        Some(NameIssue::PlaceholderOnly)
+    );
+    assert_eq!(
+        name_issue(
+            "Search projects",
+            Some("search PROJECTS"),
+            AccessRole::SearchBox
+        ),
+        Some(NameIssue::PlaceholderOnly)
+    );
+    assert_eq!(name_issue("Volume", None, AccessRole::Slider), None);
+    assert_eq!(name_issue("Progress", None, AccessRole::StaticText), None);
+    assert_eq!(name_issue("", None, AccessRole::Button), None);
+    assert!(looks_like_format_hint("hh:mm"));
+    assert!(!looks_like_format_hint("Hello"));
+    assert!(!looks_like_format_hint("1-2"));
+}
+
+#[test]
+fn probe_reports_generic_and_placeholder_only_names() {
+    let root = LayoutNode::new(
+        WidgetId::next(),
+        "root",
+        WidgetRole::Container,
+        Rect::new(0., 0., 600., 400.),
+    )
+    .with_children(vec![
+        control("PickList", AccessRole::ComboBox),
+        control("Team", AccessRole::ComboBox),
+        control("YYYY-MM-DD", AccessRole::TextBox),
+        control("Email", AccessRole::TextBox).with_semantics(
+            Semantics::new(AccessRole::TextBox)
+                .named("Email")
+                .with_placeholder("Email"),
+        ),
+    ]);
+    let kinds = probe_kinds(&root);
+    assert_eq!(
+        kinds,
+        vec![
+            FindingKind::GenericAccessibleName,
+            FindingKind::PlaceholderOnlyName,
+            FindingKind::PlaceholderOnlyName,
+        ]
+    );
+}
+
+#[test]
+fn unlabeled_widgets_get_fallback_names_that_the_probe_rejects() {
+    // A bare TextBox with only a placeholder no longer takes the placeholder as its name.
+    let mut h = host(TextBox::new().with_placeholder("name@example.com"), false);
+    let tree = h.accessibility_tree();
+    let node = tree.iter().find(|n| n.interactive).expect("textbox");
+    assert_eq!(node.placeholder.as_deref(), Some("name@example.com"));
+    assert_ne!(node.label, "name@example.com");
+    let findings = h.audit();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.kind == FindingKind::GenericAccessibleName),
+        "{findings:?}"
+    );
+    // Labeling it clears the finding.
+    let mut h = host(
+        TextBox::new()
+            .with_label("Email")
+            .with_placeholder("name@example.com"),
+        false,
+    );
+    assert!(h.audit().is_empty());
+}
+
+#[test]
+fn layout_only_wrappers_are_hidden_but_titled_groups_stay() {
+    let r = Rect::new(0., 0., 100., 100.);
+    let leaf = |name| control(name, AccessRole::Button);
+    let layout = LayoutNode::new(WidgetId::next(), "Gallery", WidgetRole::Container, r)
+        .with_children(vec![
+            LayoutNode::new(WidgetId::next(), "Panel", WidgetRole::Surface, r)
+                .with_children(vec![leaf("A")]),
+            LayoutNode::new(WidgetId::next(), "Panel", WidgetRole::Surface, r)
+                .with_semantics(Semantics::new(AccessRole::Group).named("Progress details"))
+                .with_children(vec![leaf("B")]),
+        ]);
+    let tree = AccessibilityTree::from_layout(&layout, None);
+    assert!(tree.find_by_name("Panel").is_none());
+    let group = tree.find_by_name("Progress details").expect("titled group");
+    assert_eq!(group.children.len(), 1);
+    assert!(tree.find_by_name("A").is_some());
+    assert_eq!(tree.root.label, "Gallery");
+}
+
+#[test]
+fn widgets_expose_labels_and_placeholders_separately() {
+    let mut h = host(
+        Column::new()
+            .push(
+                SearchField::new()
+                    .with_label("Search projects")
+                    .with_placeholder("Type to filter"),
+            )
+            .push(PickList::new(["A", "B"]).with_label("Team"))
+            .push(Slider::new(0., 10., 4.).with_label("Volume"))
+            .push(DatePicker::new().with_label("Due date")),
+        false,
+    );
+    let tree = h.accessibility_tree();
+    let search = tree.find_by_name("Search projects").expect("search");
+    assert_eq!(search.placeholder.as_deref(), Some("Type to filter"));
+    assert!(tree.find_by_name("Team").is_some());
+    assert!(tree.find_by_name("Due date").is_some());
+    assert!(tree.find_by_name("Show calendar").is_some());
+    assert!(h.audit().is_empty());
+}
+
+// ---------- Live regions ----------
+
+fn live_of(layout: &LayoutNode) -> Vec<(String, LivePoliteness)> {
+    AccessibilityTree::from_layout(layout, None)
+        .iter()
+        .filter(|n| n.live != LivePoliteness::Off)
+        .map(|n| (n.label.clone(), n.live))
+        .collect()
+}
+
+#[test]
+fn status_widgets_declare_live_regions() {
+    let mut h = host(
+        Column::new()
+            .push(Badge::new("In sync").with_live(LivePoliteness::Polite))
+            .push(Badge::new("Static"))
+            .push(Notice::new("Disk full", "Free space.").with_tone(Tone::Danger))
+            .push(Notice::new("Saved", "All changes stored.").with_tone(Tone::Success))
+            .push(Notice::new("Plain", "Neutral notice.")),
+        false,
+    );
+    let layout = h.layout();
+    let live = live_of(&layout);
+    assert!(live.contains(&("In sync".to_owned(), LivePoliteness::Polite)));
+    assert!(live.contains(&("Disk full".to_owned(), LivePoliteness::Assertive)));
+    assert!(live.contains(&("Saved".to_owned(), LivePoliteness::Polite)));
+    assert!(!live.iter().any(|(n, _)| n == "Static" || n == "Plain"));
+    let tree = h.accessibility_tree();
+    assert_eq!(
+        tree.find_by_name("Disk full").map(|n| n.access_role),
+        Some(AccessRole::Alert)
+    );
+}
+
+#[test]
+fn status_pill_announces() {
+    let mut h = host(StatusPill::new(ActivityState::Working), false);
+    let tree = h.accessibility_tree();
+    let pill = tree.find_by_name("Working").expect("pill");
+    assert_eq!(pill.access_role, AccessRole::Status);
+    assert_eq!(pill.live, LivePoliteness::Polite);
+}
+
+// ---------- Table sort ----------
+
+#[test]
+fn table_headers_report_sort_state() {
+    let table = Table::new(
+        vec![
+            TableColumn::new("a", "Name").with_sortable(true),
+            TableColumn::new("b", "Note"),
+        ],
+        vec![
+            TableRow::new("r1", vec!["x".into(), "1".into()]),
+            TableRow::new("r2", vec!["y".into(), "2".into()]),
+        ],
+    )
+    .with_label("Items");
+    let mut h = host(table, false);
+    let sort_of = |h: &mut HeadlessHost<Table>, name: &str| {
+        h.accessibility_tree()
+            .find_by_name(name)
+            .and_then(|n| n.sort)
+    };
+    assert_eq!(sort_of(&mut h, "Name"), Some(AccessSort::None));
+    assert_eq!(sort_of(&mut h, "Note"), None);
+    let id = h
+        .accessibility_tree()
+        .find_by_name("Name")
+        .map(|n| n.id)
+        .expect("header");
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert_eq!(sort_of(&mut h, "Name"), Some(AccessSort::Ascending));
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert_eq!(sort_of(&mut h, "Name"), Some(AccessSort::Descending));
+    assert!(h.accessibility_tree().find_by_name("Items").is_some());
+}
+
+// ---------- Context menus ----------
+
+#[test]
+fn context_menu_advertises_and_handles_show_menu() {
+    let layers = std::rc::Rc::new(std::cell::RefCell::new(LayerStack::new()));
+    let items = vec![
+        MenuItem::action("cut", "Cut"),
+        MenuItem::action("copy", "Copy"),
+    ];
+    let menu = ContextMenu::new(Button::new("Options"), items).with_layers(layers);
+    let mut h = host(menu, false);
+    let tree = h.accessibility_tree();
+    let node = tree.find_by_name("Options").expect("child");
+    assert!(node.supports(AccessActionKind::ShowMenu));
+    let id = node.id;
+    let resp = h.perform_accessibility_action(id, &AccessAction::ShowMenu);
+    assert!(resp.handled || resp.needs_repaint);
+    let tree = h.accessibility_tree();
+    let popup = tree.find_by_name("Context menu").expect("menu");
+    assert_eq!(popup.access_role, AccessRole::Menu);
+    let names: Vec<_> = popup
+        .children
+        .iter()
+        .filter(|c| c.access_role == AccessRole::MenuItem)
+        .map(|c| c.label.clone())
+        .collect();
+    assert_eq!(names, vec!["Cut", "Copy"]);
+}
+
+#[test]
+fn menu_button_opens_on_show_menu() {
+    let mut h = host(
+        MenuButton::new("Actions", [MenuItem::action("a", "Open")]),
+        false,
+    );
+    let tree = h.accessibility_tree();
+    let trigger = tree.find_by_name("Actions").expect("trigger");
+    assert!(trigger.supports(AccessActionKind::ShowMenu));
+    let id = trigger.id;
+    h.perform_accessibility_action(id, &AccessAction::ShowMenu);
+    assert!(h.accessibility_tree().find_by_name("Open").is_some());
+}
+
+// ---------- macOS adapter additions ----------
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_heading_sort_selection_and_token_guards() {
+    use rusty_gui::platform::macos_accessibility::{
+        ViewTokens, heading_level, native_sort_direction, role_description, selected_children,
+    };
+    assert_eq!(heading_level(AccessRole::Heading(2)), Some(2));
+    assert_eq!(heading_level(AccessRole::Heading(9)), Some(6));
+    assert_eq!(heading_level(AccessRole::Button), None);
+    assert_eq!(native_sort_direction(AccessSort::Ascending), 1);
+    assert_eq!(native_sort_direction(AccessSort::Descending), 2);
+    assert_eq!(native_sort_direction(AccessSort::None), 0);
+    assert_eq!(native_sort_direction(AccessSort::Other), 0);
+    assert_eq!(
+        role_description(AccessRole::Group, Some("gauge")).as_deref(),
+        Some("gauge")
+    );
+    assert_eq!(
+        role_description(AccessRole::Switch, None).as_deref(),
+        Some("switch")
+    );
+    assert_eq!(role_description(AccessRole::Button, None), None);
+
+    let mut h = host(form(), false);
+    let tree = h.accessibility_tree();
+    let tabs = tree.find_by_name("Pages").expect("tabs");
+    let selected = selected_children(tabs);
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0], tabs.children[0].id);
+
+    let mut tokens = ViewTokens::default();
+    let a = tokens.register(0x1000);
+    assert_eq!(tokens.resolve(a), Some(0x1000));
+    tokens.unregister(a);
+    assert_eq!(tokens.resolve(a), None);
+    // A new window reusing the same view address gets a different token; the stale one stays dead.
+    let b = tokens.register(0x1000);
+    assert_ne!(a, b);
+    assert_eq!(tokens.resolve(a), None);
+    assert_eq!(tokens.resolve(b), Some(0x1000));
 }

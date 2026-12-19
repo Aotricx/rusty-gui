@@ -131,6 +131,9 @@ impl StatusDot {
     }
 }
 impl DisplayWidget for StatusDot {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        Some(Semantics::new(AccessRole::Image).named(format!("Status: {}", self.state.label())))
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         let d = ctx.theme.spacing.s4;
         Size::new(d, d)
@@ -165,6 +168,13 @@ impl StatusPill {
     }
 }
 impl DisplayWidget for StatusPill {
+    fn semantics(&self) -> Option<crate::Semantics> {
+        Some(
+            Semantics::new(AccessRole::Status)
+                .named(self.state.label())
+                .live(crate::LivePoliteness::Polite),
+        )
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
         Size::new(
@@ -209,6 +219,7 @@ pub struct ProgressRing {
     frame: Frame,
     percent: Option<u8>,
     phase: f32,
+    label: String,
 }
 impl ProgressRing {
     /// Accepts 0–100, or no percentage for an unknown total.
@@ -218,7 +229,14 @@ impl ProgressRing {
             frame: Frame::new(),
             percent: percent.map(|n| n.min(100)),
             phase: 0.,
+            label: String::new(),
         }
+    }
+    /// Sets the accessible name describing the work in progress (`"Exporting"`).
+    #[must_use]
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
     }
     /// Updates progress, clamping at completion.
     pub fn set_progress(&mut self, percent: Option<u8>) {
@@ -234,7 +252,12 @@ impl DisplayWidget for ProgressRing {
         Some(t.palette.accent_ink)
     }
     fn semantics(&self) -> Option<crate::Semantics> {
-        let base = crate::Semantics::new(crate::AccessRole::ProgressBar).named("Progress");
+        let base =
+            crate::Semantics::new(crate::AccessRole::ProgressBar).named(if self.label.is_empty() {
+                "Task progress"
+            } else {
+                &self.label
+            });
         Some(match self.percent {
             Some(n) => base.with_value(crate::AccessValue::Number {
                 now: f64::from(n),
@@ -850,11 +873,12 @@ impl AgentCard {
     /// Creates a card. Running work without a percentage uses an indeterminate ring.
     #[must_use]
     pub fn new(title: impl Into<String>, state: ActivityState) -> Self {
+        let title = title.into();
         Self {
             control: Control::new(),
-            title: title.into(),
+            progress: ProgressRing::new(None).with_label(format!("{title} progress")),
+            title,
             pill: StatusPill::new(state),
-            progress: ProgressRing::new(None),
             activity: String::new(),
             elapsed: String::new(),
             open: false,
@@ -935,6 +959,12 @@ impl Widget for AgentCard {
         let t = ctx.theme;
         let (_, pill, _, ring) = self.slots(ctx);
         LayoutNode::new(self.id(), "AgentCard", WidgetRole::Control, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(self.title.clone())
+                    .with_text_value(self.pill.state.label())
+                    .described(self.activity.clone()),
+            )
             .with_interactive(!self.is_disabled())
             .with_padding(Insets::all(t.spacing.s4))
             .with_content_bounds(r.inset(Insets::all(t.spacing.s4)))

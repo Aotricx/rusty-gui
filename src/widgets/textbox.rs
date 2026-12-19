@@ -603,7 +603,6 @@ impl<const M: bool> Widget for TextField<M> {
             .label
             .clone()
             .filter(|l| !l.trim().is_empty())
-            .or_else(|| Some(self.placeholder.clone()).filter(|p| !p.trim().is_empty()))
             .unwrap_or_else(|| (if M { "Text editor" } else { "Text field" }).to_owned());
         let semantics = Semantics::new(if M {
             AccessRole::MultilineTextBox
@@ -614,11 +613,7 @@ impl<const M: bool> Widget for TextField<M> {
         .with_text_value(self.value())
         .disabled(self.disabled)
         .invalid(self.error);
-        let semantics = if self.placeholder.is_empty() {
-            semantics
-        } else {
-            semantics.described(self.placeholder.clone())
-        };
+        let semantics = semantics.with_placeholder(self.placeholder.clone());
         LayoutNode::new(self.id, node_label, WidgetRole::Control, bounds)
             .with_semantics(semantics)
             .with_padding(padding)

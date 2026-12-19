@@ -288,10 +288,14 @@ fn measured_widgets_pass_audit_in_both_modes_and_densities() {
                 Box::new(Checkbox::new("Mixed").with_indeterminate(true)),
                 Box::new(Switch::new("Live").with_checked(true)),
                 Box::new(Radio::new("A").with_selected(true)),
-                Box::new(Slider::new(0., 100., 35.)),
+                Box::new(Slider::new(0., 100., 35.).with_label("Level")),
                 Box::new(ProgressBar::new(20., 50.)),
                 Box::new(PickList::new(["First", "Second"])),
-                Box::new(TextEditor::new().with_value("first\nsecond")),
+                Box::new(
+                    TextEditor::new()
+                        .with_label("Body")
+                        .with_value("first\nsecond"),
+                ),
             ];
             for variant in [
                 ButtonVariant::Primary,
@@ -337,7 +341,7 @@ fn measured_widgets_pass_audit_in_both_modes_and_densities() {
 
 #[test]
 fn slider_keeps_last_partial_step_reachable() {
-    let mut h = host(Slider::new(0., 10., 0.).with_step(3.));
+    let mut h = host(Slider::new(0., 10., 0.).with_label("Level").with_step(3.));
     h.focused = Some(h.widget.id());
     for (key_code, expected) in [
         (Key::End, 10.),
@@ -353,7 +357,11 @@ fn slider_keeps_last_partial_step_reachable() {
 
 #[test]
 fn editor_selects_and_paints_across_line_breaks() {
-    let mut h = host(TextEditor::new().with_value("    \n    "));
+    let mut h = host(
+        TextEditor::new()
+            .with_label("Body")
+            .with_value("    \n    "),
+    );
     h.widget.select_all();
     let r = h.widget.text_rect();
     let pix = h.render();
@@ -425,7 +433,9 @@ fn vertical_slider_and_composition() {
     };
     for t in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
-            let mut s = VerticalSlider::new(0., 100., 0.).with_step(2.);
+            let mut s = VerticalSlider::new(0., 100., 0.)
+                .with_label("Level")
+                .with_step(2.);
             let c = &UiContext {
                 theme: &t,
                 focused: Some(s.id()),
