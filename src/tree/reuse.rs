@@ -24,7 +24,7 @@
 //! Declarative layout is origin-relative (a parent translates the node a child returns), so a
 //! subtree whose siblings changed size keeps its layout entry. Its *paint* entry also survives
 //! a pure move: when the new layout equals the cached one shifted by a constant offset, the
-//! recorded fragment is re-inserted translated ([`SceneBuilder::insert_fragment_translated`]).
+//! recorded fragment is re-inserted translated ([`SceneBuilder::insert_fragment_translated`](crate::scene::SceneBuilder::insert_fragment_translated)).
 //!
 //! # Verification
 //!
