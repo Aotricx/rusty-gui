@@ -1,0 +1,807 @@
+//! [`DiagramEditor`]: the canvas plus toolbar, property panel and view controls.
+
+use super::editor::{DiagramMessage, DiagramProgram, DiagramState, StyleProp, Tool, ZOrder};
+use super::render::{parse_color, themed};
+use super::scene::{Element, ElementKind, Scene};
+use crate::graphics::{Fill, Frame, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform2D, VectorCanvas};
+use crate::event::{DialogOutcome, DialogRequestId};
+use crate::platform::WindowHandle;
+use crate::platform::dialogs::{FileDialog, FileFilter};
+use crate::theme::ThemeMode;
+use crate::{
+    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode, MouseButton,
+    OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+};
+
+/// Stroke colors offered by the panel.
+pub const STROKE_COLORS: [&str; 5] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00"];
+/// Fill colors offered by the panel.
+pub const BACKGROUND_COLORS: [&str; 6] = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#e9ecef"];
+
+#[derive(Clone, Debug, PartialEq)]
+enum Action {
+    Tool(Tool),
+    Undo,
+    Redo,
+    ZoomOut,
+    ZoomIn,
+    ZoomReset,
+    ZoomFit,
+    Style(StyleProp),
+    Order(ZOrder),
+    Duplicate,
+    Delete,
+    Group,
+    Ungroup,
+    Properties,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Glyph {
+    Sliders,
+    Tool(Tool),
+    Undo,
+    Redo,
+    Minus,
+    Plus,
+    Fit,
+    Text(String),
+    Width(f32),
+    Dash(u8),
+    Rough(u8),
+    Fill(u8),
+    Sharp,
+    Round,
+    Order(ZOrder),
+    Duplicate,
+    Trash,
+    Group,
+    Ungroup,
+    Swatch(String),
+}
+
+#[derive(Clone, Debug)]
+struct Item {
+    rect: Rect,
+    action: Action,
+    label: String,
+    glyph: Glyph,
+    selected: bool,
+    enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Panel {
+    name: &'static str,
+    rect: Rect,
+    items: Vec<Item>,
+}
+
+struct Metrics {
+    size: f32,
+    gap: f32,
+    pad: f32,
+    margin: f32,
+}
+
+fn metrics(ctx: &UiContext<'_>) -> Metrics {
+    let t = ctx.theme;
+    Metrics {
+        size: ctx.control_height(),
+        gap: if ctx.compact { t.spacing.touch_gap } else { t.spacing.s1 },
+        pad: t.spacing.s1_5,
+        margin: t.spacing.s2,
+    }
+}
+
+fn current_style(st: &DiagramState) -> super::editor::Style {
+    let mut s = st.style().clone();
+    if let Some(e) = st.selection().first().and_then(|id| st.scene().element(id)) {
+        s.stroke_color = e.stroke_color.clone();
+        s.background_color = e.background_color.clone();
+        s.fill_style = e.fill_style.clone();
+        s.stroke_width = e.stroke_width;
+        s.stroke_style = e.stroke_style.clone();
+        s.roughness = e.roughness;
+        s.opacity = e.opacity;
+        s.rounded = e.roundness.is_some();
+    }
+    s
+}
+
+/// Lays `items` out in rows of at most `cols`, returning the height used.
+fn place_row(items: &mut [Item], origin: Point, m: &Metrics, cols: usize) -> f32 {
+    let mut rows = 0;
+    for (i, it) in items.iter_mut().enumerate() {
+        let (c, r) = (i % cols, i / cols);
+        it.rect = Rect::new(origin.x + c as f32 * (m.size + m.gap), origin.y + r as f32 * (m.size + m.gap), m.size, m.size);
+        rows = r + 1;
+    }
+    rows as f32 * (m.size + m.gap) - if rows > 0 { m.gap } else { 0. }
+}
+
+fn tool_item(t: Tool, sel: Tool) -> Item {
+    Item {
+        rect: Rect::ZERO,
+        action: Action::Tool(t),
+        label: format!("{} ({})", t.label(), t.shortcut().to_ascii_uppercase()),
+        glyph: Glyph::Tool(t),
+        selected: t == sel,
+        enabled: true,
+    }
+}
+fn item(action: Action, label: &str, glyph: Glyph, selected: bool, enabled: bool) -> Item {
+    Item { rect: Rect::ZERO, action, label: label.to_owned(), glyph, selected, enabled }
+}
+
+fn build_chrome(bounds: Rect, st: &DiagramState, ctx: &UiContext<'_>, panel_open: bool) -> Vec<Panel> {
+    let m = metrics(ctx);
+    let mut out = Vec::new();
+    // Toolbar.
+    let avail = bounds.width - 2. * m.margin - 2. * m.pad;
+    let cols = (((avail + m.gap) / (m.size + m.gap)).floor() as usize).clamp(1, Tool::ALL.len() + 1);
+    let mut tools: Vec<Item> = Tool::ALL.iter().map(|&t| tool_item(t, st.tool())).collect();
+    tools.push(item(Action::Properties, "Properties", Glyph::Sliders, panel_open, true));
+    let count = tools.len();
+    let rows = count.div_ceil(cols);
+    let w = cols as f32 * m.size + (cols - 1) as f32 * m.gap + 2. * m.pad;
+    let h = rows as f32 * m.size + (rows - 1) as f32 * m.gap + 2. * m.pad;
+    let tb = Rect::new(bounds.x + ((bounds.width - w) / 2.).max(0.), bounds.y + m.margin, w, h);
+    place_row(&mut tools, Point::new(tb.x + m.pad, tb.y + m.pad), &m, cols);
+    out.push(Panel { name: "Tools", rect: tb, items: tools });
+
+    // Bottom bar.
+    let zoom = format!("{}%", (st.zoom() * 100.).round() as i64);
+    let mut bar = vec![
+        item(Action::Undo, "Undo", Glyph::Undo, false, st.can_undo()),
+        item(Action::Redo, "Redo", Glyph::Redo, false, st.can_redo()),
+        item(Action::ZoomOut, "Zoom out", Glyph::Minus, false, true),
+        item(Action::ZoomReset, "Reset zoom", Glyph::Text(zoom), false, true),
+        item(Action::ZoomIn, "Zoom in", Glyph::Plus, false, true),
+        item(Action::ZoomFit, "Zoom to fit", Glyph::Fit, false, true),
+    ];
+    let wide = m.size * 1.6;
+    let bw = 5. * m.size + wide + 5. * m.gap + 2. * m.pad;
+    let bh = m.size + 2. * m.pad;
+    let br = Rect::new(bounds.x + m.margin, bounds.bottom() - m.margin - bh, bw.min(bounds.width - 2. * m.margin), bh);
+    let mut x = br.x + m.pad;
+    for it in bar.iter_mut() {
+        let w = if it.action == Action::ZoomReset { wide } else { m.size };
+        it.rect = Rect::new(x, br.y + m.pad, w, m.size);
+        x += w + m.gap;
+    }
+    let bar_top = br.y;
+
+    // Property panel.
+    let drawing = !matches!(st.tool(), Tool::Select | Tool::Hand | Tool::Eraser | Tool::Image);
+    if panel_open && (!st.selection().is_empty() || drawing) {
+        let style = current_style(st);
+        let sel: Vec<&Element> = st.selection().iter().filter_map(|id| st.scene().element(id)).collect();
+        let only_text = !sel.is_empty() && sel.iter().all(|e| e.kind == ElementKind::Text);
+        let pcols = (((bounds.width - 2. * m.margin - 2. * m.pad + m.gap) / (m.size + m.gap)).floor() as usize).clamp(1, 6);
+        let mut rows: Vec<(String, Vec<Item>)> = Vec::new();
+        let on = |b: bool| b;
+        rows.push((
+            "Stroke".into(),
+            STROKE_COLORS
+                .iter()
+                .map(|c| item(Action::Style(StyleProp::StrokeColor((*c).into())), &format!("Stroke {c}"), Glyph::Swatch((*c).into()), on(style.stroke_color.eq_ignore_ascii_case(c)), true))
+                .collect(),
+        ));
+        if !only_text {
+            rows.push((
+                "Background".into(),
+                BACKGROUND_COLORS
+                    .iter()
+                    .map(|c| item(Action::Style(StyleProp::Background((*c).into())), &format!("Background {c}"), Glyph::Swatch((*c).into()), style.background_color.eq_ignore_ascii_case(c), true))
+                    .collect(),
+            ));
+            let fills = [("hachure", "Hachure fill", 0u8), ("cross-hatch", "Cross-hatch fill", 1), ("solid", "Solid fill", 2)];
+            let mut r: Vec<Item> = fills.iter().map(|(k, l, g)| item(Action::Style(StyleProp::FillStyle((*k).into())), l, Glyph::Fill(*g), style.fill_style == *k, true)).collect();
+            r.push(item(Action::Style(StyleProp::Rounded(false)), "Sharp edges", Glyph::Sharp, !style.rounded, true));
+            r.push(item(Action::Style(StyleProp::Rounded(true)), "Round edges", Glyph::Round, style.rounded, true));
+            rows.push(("Fill".into(), r));
+            let mut r: Vec<Item> = [(1., "Thin stroke"), (2., "Bold stroke"), (4., "Extra bold stroke")]
+                .iter()
+                .map(|(w, l)| item(Action::Style(StyleProp::StrokeWidth(*w)), l, Glyph::Width(*w as f32), (style.stroke_width - w).abs() < 0.01, true))
+                .collect();
+            r.extend([("solid", "Solid line", 0u8), ("dashed", "Dashed line", 1), ("dotted", "Dotted line", 2)].iter().map(|(k, l, g)| item(Action::Style(StyleProp::StrokeStyle((*k).into())), l, Glyph::Dash(*g), style.stroke_style == *k, true)));
+            rows.push(("Stroke".into(), r));
+            rows.push((
+                "Sloppiness".into(),
+                [(0., "Architect"), (1., "Artist"), (2., "Cartoonist")].iter().enumerate().map(|(i, (v, l))| item(Action::Style(StyleProp::Roughness(*v)), l, Glyph::Rough(i as u8), (style.roughness - v).abs() < 0.01, true)).collect(),
+            ));
+        } else {
+            rows.push((
+                "Size".into(),
+                [(16., "Small"), (20., "Medium"), (28., "Large"), (36., "Extra large")].iter().map(|(v, l)| item(Action::Style(StyleProp::FontSize(*v)), &format!("Text size {l}"), Glyph::Text(format!("{}", *v as i64)), sel.first().is_some_and(|e| (e.font_size - v).abs() < 0.5), true)).collect(),
+            ));
+        }
+        rows.push((
+            "Opacity".into(),
+            [0., 25., 50., 75., 100.].iter().map(|v| item(Action::Style(StyleProp::Opacity(*v)), &format!("Opacity {v}%"), Glyph::Text(format!("{}", *v as i64)), (style.opacity - v).abs() < 0.5, true)).collect(),
+        ));
+        if !st.selection().is_empty() {
+            rows.push((
+                "Arrange".into(),
+                vec![
+                    item(Action::Order(ZOrder::Back), "Send to back", Glyph::Order(ZOrder::Back), false, true),
+                    item(Action::Order(ZOrder::Backward), "Send backward", Glyph::Order(ZOrder::Backward), false, true),
+                    item(Action::Order(ZOrder::Forward), "Bring forward", Glyph::Order(ZOrder::Forward), false, true),
+                    item(Action::Order(ZOrder::Front), "Bring to front", Glyph::Order(ZOrder::Front), false, true),
+                ],
+            ));
+            rows.push((
+                "Actions".into(),
+                vec![
+                    item(Action::Duplicate, "Duplicate", Glyph::Duplicate, false, true),
+                    item(Action::Delete, "Delete", Glyph::Trash, false, true),
+                    item(Action::Group, "Group", Glyph::Group, false, st.selection().len() > 1),
+                    item(Action::Ungroup, "Ungroup", Glyph::Ungroup, false, sel.iter().any(|e| !e.group_ids.is_empty())),
+                ],
+            ));
+        }
+        let top = tb.bottom() + m.margin;
+        let room = bar_top - m.margin - top - 2. * m.pad;
+        let mut used = 0.;
+        let mut placed: Vec<Item> = Vec::new();
+        let mut width = 0f32;
+        for (_, mut r) in rows {
+            let n = r.len().min(pcols.max(1));
+            let nrows = r.len().div_ceil(pcols);
+            let need = nrows as f32 * (m.size + m.gap) - m.gap;
+            let add = if placed.is_empty() { need } else { need + m.gap };
+            if used + add > room {
+                break;
+            }
+            let y = top + m.pad + used + if placed.is_empty() { 0. } else { m.gap };
+            place_row(&mut r, Point::new(bounds.x + m.margin + m.pad, y), &m, pcols);
+            width = width.max(n as f32 * m.size + (n - 1) as f32 * m.gap);
+            used += add;
+            placed.extend(r);
+        }
+        if !placed.is_empty() {
+            let rect = Rect::new(bounds.x + m.margin, top, width + 2. * m.pad, used + 2. * m.pad);
+            out.push(Panel { name: "Properties", rect, items: placed });
+        }
+    }
+    out.push(Panel { name: "View", rect: br, items: bar });
+    out
+}
+
+/// A complete diagram editing surface.
+pub struct DiagramEditor {
+    id: WidgetId,
+    canvas: VectorCanvas<DiagramProgram, DiagramMessage>,
+    bounds: Rect,
+    hover: Option<Action>,
+    pressed: Option<Action>,
+    focus: Option<usize>,
+    panel: Option<bool>,
+    reduced: bool,
+    blink_ms: f32,
+    messages: Vec<DiagramMessage>,
+    window: Option<WindowHandle>,
+    pending_image: Option<(DialogRequestId, Point)>,
+}
+impl Default for DiagramEditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DiagramEditor {
+    /// An editor with an empty scene.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            canvas: VectorCanvas::new(DiagramProgram),
+            bounds: Rect::ZERO,
+            hover: None,
+            pressed: None,
+            focus: None,
+            panel: None,
+            reduced: false,
+            blink_ms: 0.,
+            messages: Vec::new(),
+            window: None,
+            pending_image: None,
+        }
+    }
+    /// Lets the image tool open the native file picker on `window`; without a window the
+    /// tool only publishes [`DiagramMessage::ImageRequested`].
+    pub fn with_window(mut self, window: WindowHandle) -> Self {
+        self.window = Some(window);
+        self
+    }
+    /// An editor showing `scene`.
+    pub fn with_scene(scene: Scene) -> Self {
+        let mut e = Self::new();
+        e.canvas.state_mut().load(scene);
+        e
+    }
+    /// The editor state.
+    pub fn state(&self) -> &DiagramState {
+        self.canvas.state()
+    }
+    /// Mutable access to the state (the canvas redraws).
+    pub fn state_mut(&mut self) -> &mut DiagramState {
+        self.canvas.state_mut()
+    }
+    /// Takes the notifications raised since the last call.
+    pub fn take_messages(&mut self) -> Vec<DiagramMessage> {
+        let mut out = std::mem::take(&mut self.messages);
+        out.extend(self.canvas.take_messages());
+        out.extend(self.canvas.state_mut().drain_messages());
+        out
+    }
+    /// Screen rectangle (window coordinates) of the toolbar button for `tool`, if shown.
+    pub fn tool_button_rect(&self, ctx: &UiContext<'_>, tool: Tool) -> Option<Rect> {
+        self.chrome(ctx).into_iter().flat_map(|p| p.items).find(|i| i.action == Action::Tool(tool)).map(|i| i.rect)
+    }
+    /// Window rectangle of the control labelled `label` (for example `Undo`).
+    pub fn button_rect(&self, ctx: &UiContext<'_>, label: &str) -> Option<Rect> {
+        self.chrome(ctx).into_iter().flat_map(|p| p.items).find(|i| i.label == label).map(|i| i.rect)
+    }
+
+    fn chrome(&self, ctx: &UiContext<'_>) -> Vec<Panel> {
+        build_chrome(self.bounds, self.canvas.state(), ctx, self.panel.unwrap_or(!ctx.compact))
+    }
+    fn canvas_ctx<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
+        UiContext { focused: if ctx.is_focused(self.id) && self.focus.is_none() { Some(self.canvas.id()) } else { None }, ..*ctx }
+    }
+    fn item_at(&self, panels: &[Panel], p: Point) -> Option<Item> {
+        panels.iter().flat_map(|g| g.items.iter()).find(|i| i.rect.contains_half_open(p)).cloned()
+    }
+    fn over_chrome(panels: &[Panel], p: Point) -> bool {
+        panels.iter().any(|g| g.rect.contains_half_open(p))
+    }
+
+    fn activate(&mut self, a: &Action, ctx: &UiContext<'_>) {
+        if *a == Action::Properties {
+            self.panel = Some(!self.panel.unwrap_or(!ctx.compact));
+            return;
+        }
+        let s = self.canvas.state_mut();
+        match a {
+            Action::Tool(t) => s.set_tool(*t),
+            Action::Undo => s.undo(),
+            Action::Redo => s.redo(),
+            Action::ZoomOut => s.zoom_by(1. / 1.2),
+            Action::ZoomIn => s.zoom_by(1.2),
+            Action::ZoomReset => s.zoom_reset(),
+            Action::ZoomFit => s.zoom_to_fit(),
+            Action::Style(p) => s.apply_style(p.clone()),
+            Action::Order(o) => s.reorder(*o),
+            Action::Duplicate => s.duplicate(),
+            Action::Delete => s.delete_selection(),
+            Action::Group => s.group(),
+            Action::Ungroup => s.ungroup(),
+            Action::Properties => {}
+        }
+        self.messages.extend(self.canvas.state_mut().drain_messages());
+    }
+}
+
+impl Widget for DiagramEditor {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.canvas.measure(c, ctx)
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = bounds;
+        self.reduced = ctx.theme.motion.reduced;
+        if self.canvas.state().view_size() != bounds.size() {
+            self.canvas.state_mut().set_view(bounds.size());
+        }
+        if self.canvas.state().touch() != ctx.compact {
+            self.canvas.state_mut().set_touch(ctx.compact);
+        }
+        let cn = self.canvas.layout(bounds, ctx);
+        let mut children = vec![cn];
+        for p in self.chrome(ctx) {
+            let mut node = LayoutNode::new(self.id, p.name, WidgetRole::Surface, p.rect).with_overlap_policy(OverlapPolicy::Forbid);
+            for i in &p.items {
+                let mut n = LayoutNode::new(self.id, i.label.clone(), WidgetRole::Control, i.rect).with_interactive(i.enabled);
+                if i.enabled && !matches!(i.glyph, Glyph::Swatch(_)) {
+                    let (fg, bg) = if i.selected { (ctx.theme.palette.accent_text, ctx.theme.palette.accent) } else { (ctx.theme.palette.text, ctx.theme.palette.surface_overlay) };
+                    n = n.with_contrast(fg, bg, true);
+                }
+                node.children.push(n);
+            }
+            children.push(node);
+        }
+        let mut root = LayoutNode::new(self.id, "Diagram editor", WidgetRole::Container, bounds).with_overlap_policy(OverlapPolicy::AllowIntentional).with_interactive(true);
+        root.children = children;
+        root
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.canvas.paint(canvas, &self.canvas_ctx(ctx));
+        let t = ctx.theme;
+        let panels = self.chrome(ctx);
+        for (pi, p) in panels.iter().enumerate() {
+            let r = p.rect;
+            let radius = CornerRadii::all(t.radii.lg);
+            canvas.draw_elevation_shadow(r, radius, 1, t.mode);
+            canvas.fill_rounded_rect(r, radius, t.palette.surface_overlay);
+            canvas.stroke_rounded_rect(r, radius, 1., t.palette.border);
+            let mut frame = Frame::new(r.size(), ctx.scale_factor);
+            for it in &p.items {
+                let local = Rect::new(it.rect.x - r.x, it.rect.y - r.y, it.rect.width, it.rect.height);
+                draw_item(&mut frame, it, local, t, self.hover.as_ref() == Some(&it.action), self.pressed.as_ref() == Some(&it.action));
+            }
+            frame.into_geometry().paint(canvas, Point::new(r.x, r.y));
+            if ctx.is_focus_visible(self.id) {
+                if let Some(f) = self.focus {
+                    let mut at = f;
+                    for (qi, q) in panels.iter().enumerate() {
+                        if at < q.items.len() {
+                            if qi == pi {
+                                canvas.draw_focus_ring(q.items[at].rect, CornerRadii::all(t.radii.sm), t.focus_width, t.focus_offset, t.palette.focus);
+                            }
+                            break;
+                        }
+                        at -= q.items.len();
+                    }
+                }
+            }
+        }
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let panels = self.chrome(ctx);
+        match event {
+            Event::PointerMove(p) => {
+                let hover = self.item_at(&panels, *p).map(|i| i.action);
+                let over = Self::over_chrome(&panels, *p);
+                if hover != self.hover {
+                    self.hover = hover;
+                    return EventResponse { handled: true, needs_repaint: true, cursor: Some(crate::input::CursorIcon::Pointer), ..EventResponse::IGNORED };
+                }
+                if over {
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+            Event::PointerDown { pos, button: MouseButton::Left, .. } if Self::over_chrome(&panels, *pos) => {
+                self.focus = None;
+                self.pressed = self.item_at(&panels, *pos).filter(|i| i.enabled).map(|i| i.action);
+                return EventResponse { handled: true, needs_repaint: true, request_focus: true, ..EventResponse::IGNORED };
+            }
+            Event::PointerUp { pos, button: MouseButton::Left, .. } if self.pressed.is_some() => {
+                let was = self.pressed.take();
+                if let (Some(a), Some(i)) = (was, self.item_at(&panels, *pos)) {
+                    if i.action == a && i.enabled {
+                        self.activate(&a, ctx);
+                    }
+                }
+                return EventResponse::HANDLED_REPAINT;
+            }
+            Event::MultiClick { pos, .. } | Event::Scroll { pos, .. } if Self::over_chrome(&panels, *pos) => return EventResponse { handled: true, ..EventResponse::IGNORED },
+            Event::KeyDown { key: Key::Tab, modifiers } if ctx.is_focused(self.id) && self.canvas.state().editing_text().is_none() => {
+                let total: usize = panels.iter().map(|p| p.items.iter().filter(|i| i.enabled).count()).sum();
+                let next = match (self.focus, modifiers.shift) {
+                    (None, false) => Some(0),
+                    (None, true) => total.checked_sub(1),
+                    (Some(f), false) if f + 1 < total => Some(f + 1),
+                    (Some(f), true) if f > 0 => Some(f - 1),
+                    _ => None,
+                };
+                self.focus = next;
+                return if next.is_some() { EventResponse::HANDLED_REPAINT } else { EventResponse { needs_repaint: true, ..EventResponse::IGNORED } };
+            }
+            Event::KeyDown { key, .. } if self.focus.is_some() && ctx.is_focused(self.id) => {
+                let enabled: Vec<Item> = panels.iter().flat_map(|p| p.items.iter().filter(|i| i.enabled).cloned()).collect();
+                match key {
+                    Key::Enter | Key::Character(' ') => {
+                        if let Some(i) = self.focus.and_then(|f| enabled.get(f)) {
+                            let a = i.action.clone();
+                            self.activate(&a, ctx);
+                        }
+                    }
+                    Key::ArrowRight | Key::ArrowDown => self.focus = self.focus.map(|f| (f + 1).min(enabled.len().saturating_sub(1))),
+                    Key::ArrowLeft | Key::ArrowUp => self.focus = self.focus.map(|f| f.saturating_sub(1)),
+                    Key::Escape => self.focus = None,
+                    _ => return EventResponse::IGNORED,
+                }
+                return EventResponse::HANDLED_REPAINT;
+            }
+            Event::Tick { dt_ms } => {
+                if self.canvas.state().editing_text().is_some() && !self.reduced {
+                    self.blink_ms += dt_ms;
+                    if self.blink_ms >= 530. {
+                        self.blink_ms = 0.;
+                        let on = !self.canvas.state().caret_visible();
+                        self.canvas.state_mut().blink(on);
+                    }
+                    return EventResponse { needs_repaint: true, request_tick: true, ..EventResponse::IGNORED };
+                }
+                return EventResponse::IGNORED;
+            }
+            Event::FileDialog(done) if self.pending_image.as_ref().is_some_and(|(id, _)| *id == done.request) => {
+                let (_, at) = self.pending_image.take().unwrap_or((done.request, Point::ZERO));
+                if let DialogOutcome::Picked(paths) = &done.outcome {
+                    for path in paths {
+                        if let Ok(bytes) = std::fs::read(path) {
+                            self.canvas.state_mut().insert_image(&bytes, Some(at));
+                        }
+                    }
+                }
+                self.messages.extend(self.canvas.state_mut().drain_messages());
+                return EventResponse::HANDLED_REPAINT;
+            }
+            Event::FocusLost => {
+                self.focus = None;
+                self.pressed = None;
+            }
+            _ => {}
+        }
+        let cctx = self.canvas_ctx(ctx);
+        let mut r = self.canvas.handle_event(event, &cctx);
+        if matches!(event, Event::KeyDown { .. } | Event::TextInput(_) | Event::Ime(_)) {
+            self.blink_ms = 0.;
+            self.canvas.state_mut().blink(true);
+        }
+        let new = self.canvas.take_messages();
+        for m in new {
+            match (&m, &self.window) {
+                (DiagramMessage::ImageRequested(at), Some(win)) => {
+                    let dialog = FileDialog::new().with_title("Insert image").with_filter(FileFilter::new("Images", ["png", "jpg", "jpeg", "bmp", "ppm"]));
+                    self.pending_image = Some((dialog.pick_file_async(win), *at));
+                }
+                _ => self.messages.push(m),
+            }
+        }
+        if self.canvas.state().editing_text().is_some() && !self.reduced {
+            r.request_tick = true;
+        }
+        if r.handled {
+            r.needs_repaint = true;
+        }
+        r
+    }
+    fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
+        self.canvas.state().caret_screen_rect().map(|r| Rect::new(r.x + self.bounds.x, r.y + self.bounds.y, r.width, r.height))
+    }
+    fn wants_tick(&self) -> bool {
+        self.canvas.state().editing_text().is_some() && !self.reduced
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Drawing of the chrome
+// ---------------------------------------------------------------------------------------
+fn line_path(pts: &[(f32, f32)], r: Rect, close: bool) -> Path {
+    let mut b = PathBuilder::new();
+    for (i, (x, y)) in pts.iter().enumerate() {
+        let p = Point::new(r.x + x * r.width, r.y + y * r.height);
+        if i == 0 { b.move_to(p) } else { b.line_to(p) };
+    }
+    if close {
+        b.close();
+    }
+    b.build()
+}
+
+fn draw_item(f: &mut Frame, it: &Item, r: Rect, t: &crate::Theme, hover: bool, pressed: bool) {
+    let p = &t.palette;
+    let radius = t.radii.sm;
+    let swatch = matches!(it.glyph, Glyph::Swatch(_));
+    let fill = if !it.enabled {
+        None
+    } else if it.selected && !swatch {
+        Some(p.accent)
+    } else if pressed {
+        Some(p.press)
+    } else if hover {
+        Some(p.hover)
+    } else {
+        None
+    };
+    if let Some(c) = fill {
+        f.fill(&PathBuilder::new().rounded_rect(r, radius).build(), Fill::new(c));
+    }
+    let ink = if !it.enabled {
+        p.muted.with_alpha(0.5)
+    } else if it.selected && !swatch {
+        p.accent_text
+    } else {
+        p.text
+    };
+    let inner = Rect::new(r.x + r.width * 0.25, r.y + r.height * 0.25, r.width * 0.5, r.height * 0.5);
+    let stroke = Stroke { width: 1.6, color: ink, join: LineJoin::Round, cap: LineCap::Round };
+    let dark = t.mode == ThemeMode::Dark;
+    match &it.glyph {
+        Glyph::Sliders => {
+            for (y, k) in [(0.15, 0.3), (0.5, 0.7), (0.85, 0.45)] {
+                f.stroke(&line_path(&[(0., y), (1., y)], inner, false), Stroke { width: 1.3, ..stroke });
+                let c = Point::new(inner.x + k * inner.width, inner.y + y * inner.height);
+                f.fill(&PathBuilder::new().circle(c, 2.4).build(), Fill::new(ink));
+            }
+        }
+        Glyph::Swatch(c) => {
+            let sw = Rect::new(r.x + r.width * 0.2, r.y + r.height * 0.2, r.width * 0.6, r.height * 0.6);
+            let path = PathBuilder::new().rounded_rect(sw, t.radii.xs).build();
+            let col = themed(parse_color(c), dark);
+            if col.a > 0 {
+                f.fill(&path, Fill::new(col));
+            }
+            f.stroke(&path, Stroke::new(1., p.border_strong));
+            if col.a == 0 {
+                f.stroke(&line_path(&[(0.05, 0.95), (0.95, 0.05)], sw, false), Stroke::new(1., p.muted));
+            }
+            if it.selected {
+                let ring = Rect::new(r.x + 1., r.y + 1., r.width - 2., r.height - 2.);
+                f.stroke(&PathBuilder::new().rounded_rect(ring, radius).build(), Stroke::new(2., p.accent));
+            }
+        }
+        Glyph::Text(s) => {
+            let size = 12.;
+            let w = crate::font::measure_text(s, size, FontWeight::Medium);
+            f.text(crate::graphics::CanvasText::new(s.as_str(), Point::new(r.x + (r.width - w.width) / 2., r.y + (r.height - w.height) / 2.), size, FontWeight::Medium, ink));
+        }
+        Glyph::Tool(tool) => draw_tool(f, *tool, inner, ink, stroke),
+        Glyph::Undo | Glyph::Redo => {
+            let flip = |x: f32| if it.glyph == Glyph::Redo { 1. - x } else { x };
+            let path = line_path(&[(flip(0.3), 0.15), (flip(0.05), 0.45), (flip(0.3), 0.75)], inner, false);
+            f.stroke(&path, stroke);
+            let mut b = PathBuilder::new();
+            let q = |x: f32, y: f32| Point::new(inner.x + flip(x) * inner.width, inner.y + y * inner.height);
+            b.move_to(q(0.05, 0.45)).line_to(q(0.65, 0.45)).cubic_to(q(1.05, 0.45), q(1.05, 1.0), q(0.65, 1.0)).line_to(q(0.4, 1.0));
+            f.stroke(&b.build(), stroke);
+        }
+        Glyph::Minus => f.stroke(&line_path(&[(0.1, 0.5), (0.9, 0.5)], inner, false), stroke),
+        Glyph::Plus => {
+            f.stroke(&line_path(&[(0.1, 0.5), (0.9, 0.5)], inner, false), stroke);
+            f.stroke(&line_path(&[(0.5, 0.1), (0.5, 0.9)], inner, false), stroke);
+        }
+        Glyph::Fit => {
+            for (sx, sy) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                let dx = if sx == 0. { 1. } else { -1. };
+                let dy = if sy == 0. { 1. } else { -1. };
+                f.stroke(&line_path(&[(sx + dx * 0.35, sy), (sx, sy), (sx, sy + dy * 0.35)], inner, false), stroke);
+            }
+        }
+        Glyph::Width(w) => f.stroke(&line_path(&[(0.0, 0.5), (1.0, 0.5)], inner, false), Stroke { width: *w * 0.9 + 0.6, ..stroke }),
+        Glyph::Dash(k) => {
+            let pts: &[((f32, f32), (f32, f32))] = match k {
+                0 => &[((0., 0.5), (1., 0.5))],
+                1 => &[((0., 0.5), (0.3, 0.5)), ((0.4, 0.5), (0.7, 0.5)), ((0.8, 0.5), (1., 0.5))],
+                _ => &[((0., 0.5), (0.02, 0.5)), ((0.25, 0.5), (0.27, 0.5)), ((0.5, 0.5), (0.52, 0.5)), ((0.75, 0.5), (0.77, 0.5)), ((0.98, 0.5), (1., 0.5))],
+            };
+            for (a, b) in pts {
+                f.stroke(&line_path(&[*a, *b], inner, false), stroke);
+            }
+        }
+        Glyph::Rough(l) => {
+            let amp = [0., 0.14, 0.3][(*l as usize).min(2)];
+            let mut b = PathBuilder::new();
+            let q = |x: f32, y: f32| Point::new(inner.x + x * inner.width, inner.y + (0.5 + y) * inner.height);
+            b.move_to(q(0., 0.));
+            if *l == 0 {
+                b.line_to(q(1., 0.));
+            } else {
+                b.cubic_to(q(0.2, -amp * 2.), q(0.35, amp * 2.), q(0.5, 0.)).cubic_to(q(0.65, -amp * 2.), q(0.8, amp * 2.), q(1., 0.));
+            }
+            f.stroke(&b.build(), stroke);
+        }
+        Glyph::Fill(k) => {
+            let sq = Rect::new(inner.x, inner.y, inner.width, inner.height);
+            let path = PathBuilder::new().rounded_rect(sq, 2.).build();
+            if *k == 2 {
+                f.fill(&path, Fill::new(ink));
+            } else {
+                f.stroke(&path, Stroke::new(1.2, ink));
+                let lines: &[((f32, f32), (f32, f32))] = &[((0.1, 0.9), (0.9, 0.1)), ((0.1, 0.55), (0.55, 0.1)), ((0.45, 0.9), (0.9, 0.45))];
+                f.with_clip(sq, |f| {
+                    for (a, b) in lines {
+                        f.stroke(&line_path(&[*a, *b], sq, false), Stroke::new(1.2, ink));
+                    }
+                    if *k == 1 {
+                        for (a, b) in [((0.1, 0.1), (0.9, 0.9)), ((0.1, 0.45), (0.55, 0.9)), ((0.45, 0.1), (0.9, 0.55))] {
+                            f.stroke(&line_path(&[a, b], sq, false), Stroke::new(1.2, ink));
+                        }
+                    }
+                });
+            }
+        }
+        Glyph::Sharp => f.stroke(&line_path(&[(0.1, 0.9), (0.1, 0.1), (0.9, 0.1)], inner, false), stroke),
+        Glyph::Round => {
+            let mut b = PathBuilder::new();
+            let q = |x: f32, y: f32| Point::new(inner.x + x * inner.width, inner.y + y * inner.height);
+            b.move_to(q(0.1, 0.9)).line_to(q(0.1, 0.5)).cubic_to(q(0.1, 0.25), q(0.25, 0.1), q(0.5, 0.1)).line_to(q(0.9, 0.1));
+            f.stroke(&b.build(), stroke);
+        }
+        Glyph::Order(o) => {
+            let back = Rect::new(inner.x, inner.y + inner.height * 0.25, inner.width * 0.7, inner.height * 0.7);
+            let front = Rect::new(inner.x + inner.width * 0.3, inner.y, inner.width * 0.7, inner.height * 0.7);
+            match o {
+                ZOrder::Front | ZOrder::Back => {
+                    let (lo, hi) = if *o == ZOrder::Front { (back, front) } else { (front, back) };
+                    f.stroke(&PathBuilder::new().rect(lo).build(), Stroke::new(1.3, ink));
+                    f.fill(&PathBuilder::new().rect(hi).build(), Fill::new(ink));
+                }
+                ZOrder::Forward => f.stroke(&line_path(&[(0.1, 0.7), (0.5, 0.25), (0.9, 0.7)], inner, false), stroke),
+                ZOrder::Backward => f.stroke(&line_path(&[(0.1, 0.3), (0.5, 0.75), (0.9, 0.3)], inner, false), stroke),
+            }
+        }
+        Glyph::Duplicate => {
+            let a = Rect::new(inner.x, inner.y + inner.height * 0.25, inner.width * 0.75, inner.height * 0.75);
+            let b = Rect::new(inner.x + inner.width * 0.25, inner.y, inner.width * 0.75, inner.height * 0.75);
+            f.stroke(&PathBuilder::new().rounded_rect(a, 2.).build(), Stroke::new(1.4, ink));
+            f.stroke(&PathBuilder::new().rounded_rect(b, 2.).build(), Stroke::new(1.4, ink));
+        }
+        Glyph::Trash => {
+            f.stroke(&line_path(&[(0., 0.2), (1., 0.2)], inner, false), stroke);
+            f.stroke(&line_path(&[(0.15, 0.2), (0.22, 1.), (0.78, 1.), (0.85, 0.2)], inner, false), stroke);
+            f.stroke(&line_path(&[(0.35, 0.2), (0.35, 0.), (0.65, 0.), (0.65, 0.2)], inner, false), stroke);
+        }
+        Glyph::Group => {
+            f.stroke(&PathBuilder::new().rect(inner).build(), Stroke::new(1.2, ink));
+            for (x, y) in [(0.15, 0.15), (0.55, 0.55)] {
+                let s = Rect::new(inner.x + x * inner.width, inner.y + y * inner.height, inner.width * 0.3, inner.height * 0.3);
+                f.fill(&PathBuilder::new().rect(s).build(), Fill::new(ink));
+            }
+        }
+        Glyph::Ungroup => {
+            for (x, y) in [(0., 0.), (0.6, 0.6)] {
+                let s = Rect::new(inner.x + x * inner.width, inner.y + y * inner.height, inner.width * 0.4, inner.height * 0.4);
+                f.stroke(&PathBuilder::new().rect(s).build(), Stroke::new(1.4, ink));
+            }
+        }
+    }
+}
+
+fn draw_tool(f: &mut Frame, tool: Tool, r: Rect, ink: Color, stroke: Stroke) {
+    let q = |x: f32, y: f32| Point::new(r.x + x * r.width, r.y + y * r.height);
+    match tool {
+        Tool::Select => {
+            let p = line_path(&[(0.15, 0.05), (0.15, 0.85), (0.35, 0.68), (0.5, 0.98), (0.65, 0.9), (0.5, 0.62), (0.75, 0.6)], r, true);
+            f.fill(&p, Fill::new(ink));
+            f.stroke(&p, Stroke { width: 1., ..stroke });
+        }
+        Tool::Hand => {
+            for x in [0.3, 0.45, 0.6, 0.75] {
+                f.stroke(&line_path(&[(x, 0.55), (x, 0.1 + (x - 0.3) * 0.1)], r, false), stroke);
+            }
+            let mut b = PathBuilder::new();
+            b.move_to(q(0.3, 0.55)).line_to(q(0.3, 0.7)).cubic_to(q(0.3, 1.0), q(0.75, 1.0), q(0.75, 0.7)).line_to(q(0.75, 0.55));
+            f.stroke(&b.build(), stroke);
+        }
+        Tool::Rectangle => f.stroke(&PathBuilder::new().rounded_rect(Rect::new(r.x, r.y + r.height * 0.1, r.width, r.height * 0.8), 2.).build(), stroke),
+        Tool::Diamond => f.stroke(&line_path(&[(0.5, 0.), (1., 0.5), (0.5, 1.), (0., 0.5)], r, true), stroke),
+        Tool::Ellipse => {
+            let c = r.center();
+            f.with_transform(Transform2D::translate(-c.x, -c.y).then(Transform2D::scale(1., 0.8)).then(Transform2D::translate(c.x, c.y)), |f| {
+                f.stroke(&PathBuilder::new().circle(c, r.width / 2.).build(), stroke);
+            });
+        }
+        Tool::Arrow => {
+            f.stroke(&line_path(&[(0., 1.), (1., 0.)], r, false), stroke);
+            f.stroke(&line_path(&[(0.45, 0.), (1., 0.), (1., 0.55)], r, false), stroke);
+        }
+        Tool::Line => f.stroke(&line_path(&[(0., 1.), (1., 0.)], r, false), stroke),
+        Tool::Freedraw => {
+            let mut b = PathBuilder::new();
+            b.move_to(q(0., 0.8)).cubic_to(q(0.3, 0.2), q(0.45, 1.1), q(0.7, 0.5)).cubic_to(q(0.8, 0.3), q(0.9, 0.25), q(1., 0.1));
+            f.stroke(&b.build(), stroke);
+        }
+        Tool::Text => {
+            f.stroke(&line_path(&[(0.1, 0.1), (0.9, 0.1)], r, false), stroke);
+            f.stroke(&line_path(&[(0.5, 0.1), (0.5, 0.95)], r, false), stroke);
+            f.stroke(&line_path(&[(0.35, 0.95), (0.65, 0.95)], r, false), stroke);
+        }
+        Tool::Image => {
+            f.stroke(&PathBuilder::new().rounded_rect(Rect::new(r.x, r.y + r.height * 0.1, r.width, r.height * 0.8), 2.).build(), stroke);
+            f.stroke(&line_path(&[(0.05, 0.8), (0.35, 0.45), (0.55, 0.65), (0.7, 0.5), (0.95, 0.8)], r, false), Stroke { width: 1.3, ..stroke });
+            f.fill(&PathBuilder::new().circle(q(0.72, 0.28), 1.6).build(), Fill::new(ink));
+        }
+        Tool::Eraser => {
+            let c = r.center();
+            f.with_transform(Transform2D::rotate_about(-0.7, c), |f| {
+                f.stroke(&PathBuilder::new().rounded_rect(Rect::new(r.x + r.width * 0.05, r.y + r.height * 0.3, r.width * 0.9, r.height * 0.4), 2.).build(), stroke);
+                f.stroke(&line_path(&[(0.45, 0.3), (0.45, 0.7)], r, false), Stroke { width: 1.2, ..stroke });
+            });
+        }
+    }
+}
