@@ -352,23 +352,99 @@ impl<'a> Canvas<'a> {
         let rgba = data.rgba();
         let opacity = opacity.clamp(0.0, 1.0);
 
+        // Opaque sources (backdrops, photos) take an integer bilinear path over the span of
+        // each row that the rounded shape fully covers; edges keep the exact analytic path.
+        let opaque = rgba.chunks_exact(4).all(|t| t[3] == 255);
+        let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
+        let columns: Vec<(usize, usize, u32)> = if opaque {
+            (vis.x0..vis.x1)
+                .map(|px| {
+                    let u = ((px as f32 + 0.5 - dst_x0) / dst_w).clamp(0.0, 1.0);
+                    let sx = (u * (src_w as f32) - 0.5).clamp(0.0, (src_w - 1) as f32);
+                    let x0 = sx.floor();
+                    let x1 = (x0 as u32 + 1).min(src_w - 1);
+                    (
+                        x0 as usize * 4,
+                        x1 as usize * 4,
+                        ((sx - x0) * 1024.0).round() as u32,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let op8 = (opacity * 255.0).round() as u32;
+        // Rows' fully covered span, `(first, end)` in pixels; empty for edge rows.
+        let span = |py: u32| -> (u32, u32) {
+            let dy = (py as f32 + 0.5) - cy;
+            if opaque && dy.abs() <= hy - 0.5 && hx - r_max - 0.5 >= 0.0 {
+                let reach = hx - r_max - 0.5;
+                let f0 = ((cx - reach - 0.5).ceil().max(vis.x0 as f32) as u32).min(vis.x1);
+                let f1 = (((cx + reach - 0.5).floor() + 1.0).max(f0 as f32) as u32).min(vis.x1);
+                (f0, f1)
+            } else {
+                (vis.x1, vis.x1)
+            }
+        };
+        if opaque {
+            let job = OpaqueBlit {
+                rgba,
+                src_w,
+                src_h,
+                columns: &columns,
+                x_base: vis.x0,
+                dst_y0,
+                dst_h,
+                op8,
+                opacity,
+            };
+            let width = self.pixmap.width as usize;
+            let rows = (vis.y1 - vis.y0) as usize;
+            let area = rows * (vis.x1 - vis.x0) as usize;
+            let threads = if area >= PARALLEL_BLIT_PIXELS {
+                blit_threads().min(rows)
+            } else {
+                1
+            };
+            let region =
+                &mut self.pixmap.data[vis.y0 as usize * width * 4..vis.y1 as usize * width * 4];
+            if threads <= 1 {
+                job.rows(region, width, vis.y0, &span);
+            } else {
+                let per = rows.div_ceil(threads);
+                std::thread::scope(|scope| {
+                    for (i, chunk) in region.chunks_mut(per * width * 4).enumerate() {
+                        let (job, span) = (&job, &span);
+                        let first = vis.y0 + (i * per) as u32;
+                        scope.spawn(move || job.rows(chunk, width, first, span));
+                    }
+                });
+            }
+        }
         for py in vis.y0..vis.y1 {
             let fy = py as f32 + 0.5;
             let dy = fy - cy;
             let v = ((fy - dst_y0) / dst_h).clamp(0.0, 1.0);
-            for px in vis.x0..vis.x1 {
+            let (f0, f1) = span(py);
+            let mut px = vis.x0;
+            while px < vis.x1 {
+                if px == f0 && f0 < f1 {
+                    // Already drawn by the opaque pass.
+                    px = f1;
+                    continue;
+                }
                 let fx = px as f32 + 0.5;
                 let dx = fx - cx;
                 let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
                 let shape_cov = (0.5 - sd_rounded_box(dx, dy, hx, hy, r)).clamp(0., 1.);
-                if shape_cov <= 0.0 {
-                    continue;
+                if shape_cov > 0.0 {
+                    let u = ((fx - dst_x0) / dst_w).clamp(0.0, 1.0);
+                    let texel = sample_bilinear(rgba, src_w, src_h, u, v);
+                    if texel.a > 0 {
+                        self.blend_pixel(px, py, texel, opacity * shape_cov);
+                    }
                 }
-                let u = ((fx - dst_x0) / dst_w).clamp(0.0, 1.0);
-                let texel = sample_bilinear(rgba, src_w, src_h, u, v);
-                if texel.a > 0 {
-                    self.blend_pixel(px, py, texel, opacity * shape_cov);
-                }
+                px += 1;
             }
         }
     }
@@ -504,9 +580,33 @@ impl<'a> Canvas<'a> {
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
 
+        // The interior has zero coverage: skip it per row instead of evaluating its distance.
+        // With `m = max(r_max, sw + 1)`: for |dx| <= hx - m and |dy| <= hy - (sw + 1) (or the same
+        // with the axes swapped) the signed distance is at most -(sw + 1), past the inner edge.
+        let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
+        let m = r_max.max(sw + 1.0);
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
-            for px in x0..x1 {
+            let reach = if dy.abs() <= hy - m {
+                hx - (sw + 1.0)
+            } else if dy.abs() <= hy - (sw + 1.0) {
+                hx - m
+            } else {
+                -1.0
+            };
+            let (skip0, skip1) = if reach >= 0.0 {
+                let a = ((cx - reach - 0.5).ceil().max(x0 as f32) as u32).min(x1);
+                let b = (((cx + reach - 0.5).floor() + 1.0).max(a as f32) as u32).min(x1);
+                (a, b)
+            } else {
+                (x1, x1)
+            };
+            let mut px = x0;
+            while px < x1 {
+                if px == skip0 && skip0 < skip1 {
+                    px = skip1;
+                    continue;
+                }
                 let dx = (px as f32 + 0.5) - cx;
                 let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
                 let dist = sd_rounded_box(dx, dy, hx, hy, r);
@@ -517,6 +617,7 @@ impl<'a> Canvas<'a> {
                 if coverage > 0.0 {
                     self.blend_pixel(px, py, color, coverage);
                 }
+                px += 1;
             }
         }
     }
@@ -947,6 +1048,75 @@ pub(crate) fn blend_rgba(px: &mut [u8], color: Color, coverage: f32) {
     );
     let out = src.blend_over(dst);
     px.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+}
+
+/// Images covering at least this many device pixels are blitted on several threads.
+const PARALLEL_BLIT_PIXELS: usize = 256 * 1024;
+
+/// Worker threads for large blits: the machine's parallelism, at most 8.
+fn blit_threads() -> usize {
+    static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8)
+    })
+}
+
+/// An opaque source image mapped onto the pixmap, drawn by integer bilinear sampling.
+struct OpaqueBlit<'a> {
+    rgba: &'a [u8],
+    src_w: u32,
+    src_h: u32,
+    /// Per destination column from `x_base`: byte offsets of the two taps and the 10-bit weight.
+    columns: &'a [(usize, usize, u32)],
+    x_base: u32,
+    dst_y0: f32,
+    dst_h: f32,
+    op8: u32,
+    opacity: f32,
+}
+
+impl OpaqueBlit<'_> {
+    /// Draws each row's span into `region` (whole pixmap rows starting at row `first`).
+    fn rows(&self, region: &mut [u8], width: usize, first: u32, span: &dyn Fn(u32) -> (u32, u32)) {
+        let stride = self.src_w as usize * 4;
+        for (n, row) in region.chunks_exact_mut(width * 4).enumerate() {
+            let py = first + n as u32;
+            let (f0, f1) = span(py);
+            if f0 >= f1 {
+                continue;
+            }
+            let v = (((py as f32 + 0.5) - self.dst_y0) / self.dst_h).clamp(0.0, 1.0);
+            let sy = (v * (self.src_h as f32) - 0.5).clamp(0.0, (self.src_h - 1) as f32);
+            let y0 = sy.floor();
+            let r0 = &self.rgba[y0 as usize * stride..][..stride];
+            let r1 = &self.rgba[(y0 as u32 + 1).min(self.src_h - 1) as usize * stride..][..stride];
+            let ty = ((sy - y0) * 1024.0).round() as u32;
+            for x in f0..f1 {
+                let (c0, c1, tx) = self.columns[(x - self.x_base) as usize];
+                let mut out = [0u8; 3];
+                for (ch, o) in out.iter_mut().enumerate() {
+                    let top = u32::from(r0[c0 + ch]) * (1024 - tx) + u32::from(r0[c1 + ch]) * tx;
+                    let bot = u32::from(r1[c0 + ch]) * (1024 - tx) + u32::from(r1[c1 + ch]) * tx;
+                    *o = ((top * (1024 - ty) + bot * ty + (1 << 19)) >> 20) as u8;
+                }
+                let dst = &mut row[x as usize * 4..x as usize * 4 + 4];
+                if self.op8 >= 255 {
+                    dst[..3].copy_from_slice(&out);
+                    dst[3] = 255;
+                } else if dst[3] == 255 {
+                    let inv = 255 - self.op8;
+                    for (d, s) in dst[..3].iter_mut().zip(out) {
+                        let t = u32::from(s) * self.op8 + u32::from(*d) * inv + 128;
+                        *d = ((t + (t >> 8)) >> 8) as u8;
+                    }
+                } else {
+                    blend_rgba(dst, Color::rgba(out[0], out[1], out[2], 255), self.opacity);
+                }
+            }
+        }
+    }
 }
 
 #[inline]
