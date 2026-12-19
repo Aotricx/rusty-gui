@@ -78,7 +78,7 @@ pub(in crate::platform) use dialogs_impl::blocking_dialog;
 mod win32 {
     use super::{
         Utf16Input, is_keypad_virtual_key,
-        shared::desktop::{FRAME_MS, Host, WHEEL_STEP},
+        shared::desktop::{Host, WHEEL_STEP},
         translate_virtual_key,
     };
     use crate::{
@@ -518,7 +518,8 @@ mod win32 {
         hwnd: Handle,
         host: Host,
         text: Utf16Input,
-        timer: bool,
+        /// Period of the running frame timer in milliseconds; zero when none runs.
+        timer: u32,
         error: Option<String>,
         /// Present only for panels, which are layered windows updated with per-pixel alpha.
         layered: Option<Surface>,
@@ -683,13 +684,21 @@ mod win32 {
 
         fn sync(&mut self) {
             unsafe {
-                if self.host.input.armed != self.timer {
-                    if self.timer {
+                let wanted = if self.host.input.armed {
+                    self.host.tick_period().as_millis().max(1) as u32
+                } else {
+                    0
+                };
+                if wanted != self.timer {
+                    if self.timer != 0 {
                         KillTimer(self.hwnd, TIMER);
-                        self.timer = false;
-                    } else {
-                        self.timer = SetTimer(self.hwnd, TIMER, FRAME_MS, null()) != 0;
-                        if !self.timer {
+                        self.timer = 0;
+                    }
+                    if wanted != 0 {
+                        // SetTimer replaces an existing timer with the same id.
+                        if SetTimer(self.hwnd, TIMER, wanted, null()) != 0 {
+                            self.timer = wanted;
+                        } else {
                             self.error = Some("Could not start Win32 frame timer".into());
                         }
                     }
@@ -769,7 +778,7 @@ mod win32 {
                         self.host.dispatch(Event::FocusLost);
                     }
                     unsafe {
-                        if self.timer {
+                        if self.timer != 0 {
                             KillTimer(self.hwnd, TIMER);
                         }
                     }
@@ -811,7 +820,7 @@ mod win32 {
                     cursor(prev);
                     return Some(1);
                 }
-                WM_TIMER if w == TIMER && self.timer => self.host.tick(),
+                WM_TIMER if w == TIMER && self.timer != 0 => self.host.tick(),
                 WM_SETFOCUS => {
                     self.host.dispatch(Event::FocusGained);
                 }
@@ -1084,7 +1093,7 @@ mod win32 {
                 id,
                 hwnd,
                 host,
-                timer: false,
+                timer: 0,
                 text: Utf16Input::default(),
                 error: None,
                 layered: None,

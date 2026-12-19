@@ -12,7 +12,7 @@
 
 use crate::color::Color;
 use crate::geometry::{CornerRadii, Rect};
-use crate::paint::{Canvas, Pixmap};
+use crate::paint::{Canvas, GpuScene, Pixmap};
 use crate::scene::ImageData;
 
 /// Side of one damage cell in logical pixels.
@@ -75,6 +75,8 @@ pub struct Tracker {
     saw_backdrop: bool,
     backdrop_unsupported: bool,
     backdrop_hash: Hash64,
+    /// Whether the sink took a scene this frame.
+    pub(crate) scene_taken: bool,
 }
 
 /// Receives the backdrop calls of a layered frame (see [`FramePainter::paint_layered`]).
@@ -96,6 +98,11 @@ pub trait BackdropSink {
         radii: CornerRadii,
         opacity: f32,
     );
+    /// A shader scene drawn over `rect` at `time` seconds. Returns whether this host draws it
+    /// itself; the default does not, so the window paints its own picture of the scene.
+    fn scene(&mut self, _scene: &GpuScene, _rect: Rect, _time: f32) -> bool {
+        false
+    }
 }
 
 impl Tracker {
@@ -113,6 +120,7 @@ impl Tracker {
             saw_backdrop: false,
             backdrop_unsupported: false,
             backdrop_hash: Hash64::new(12),
+            scene_taken: false,
         }
     }
 
@@ -301,7 +309,7 @@ impl FramePainter {
             self.previous.clear();
         }
         if !self.enabled() {
-            Self::full(pixmap, bg, false, &mut paint);
+            Self::full(pixmap, bg, None, &mut paint);
             return FrameDamage::Full;
         }
         let (lw, lh) = Self::logical(pixmap);
@@ -315,7 +323,7 @@ impl FramePainter {
             let mut canvas = Canvas::tracking(pixmap, &mut tracker);
             paint(&mut canvas);
         }
-        self.settle(pixmap, tracker, bg, false, &mut paint)
+        self.settle(pixmap, tracker, bg, None, &mut paint)
     }
 
     /// Like [`Self::paint`], but splits the window into a backdrop (drawn between
@@ -346,6 +354,7 @@ impl FramePainter {
             return None;
         }
         let hash = tracker.backdrop_hash.finish();
+        let scene_taken = tracker.scene_taken;
         let first = !self.layered;
         self.layered = true;
         let backdrop_changed = first || hash != self.backdrop_hash;
@@ -353,7 +362,13 @@ impl FramePainter {
         if first {
             self.previous.clear();
         }
-        let damage = self.settle(pixmap, tracker, Color::TRANSPARENT, true, &mut paint);
+        let damage = self.settle(
+            pixmap,
+            tracker,
+            Color::TRANSPARENT,
+            Some(scene_taken),
+            &mut paint,
+        );
         Some(LayeredFrame {
             damage,
             backdrop_changed,
@@ -365,9 +380,14 @@ impl FramePainter {
         (pixmap.width as f32 / scale, pixmap.height as f32 / scale)
     }
 
-    fn full(pixmap: &mut Pixmap, bg: Color, layered: bool, paint: &mut dyn FnMut(&mut Canvas<'_>)) {
+    fn full(
+        pixmap: &mut Pixmap,
+        bg: Color,
+        layered: Option<bool>,
+        paint: &mut dyn FnMut(&mut Canvas<'_>),
+    ) {
         let mut canvas = pixmap.canvas();
-        canvas.layered = layered;
+        canvas.set_layered(layered);
         canvas.clear(bg);
         paint(&mut canvas);
     }
@@ -378,7 +398,7 @@ impl FramePainter {
         pixmap: &mut Pixmap,
         tracker: Tracker,
         bg: Color,
-        layered: bool,
+        layered: Option<bool>,
         paint: &mut dyn FnMut(&mut Canvas<'_>),
     ) -> FrameDamage {
         let (lw, lh) = Self::logical(pixmap);
@@ -416,7 +436,7 @@ impl FramePainter {
             .collect();
         for region in &regions {
             let mut canvas = pixmap.canvas();
-            canvas.layered = layered;
+            canvas.set_layered(layered);
             canvas.push_clip(*region);
             canvas.clear_clip(bg);
             paint(&mut canvas);

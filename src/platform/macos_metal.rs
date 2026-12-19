@@ -246,6 +246,79 @@ fn rgba_texture(device: Id, w: u32, h: u32, bytes: &[u8]) -> Option<Owned> {
     Some(tex)
 }
 
+/// The program of a shader scene: its source wrapped with a full-screen triangle and a fragment
+/// entry that calls the scene's `scene_pixel` and draws it opaque.
+fn scene_source(msl: &str) -> String {
+    format!(
+        "#include <metal_stdlib>\nusing namespace metal;\n{msl}\n\
+         struct SceneParams {{ float2 size; float time; float pad; }};\n\
+         vertex float4 scene_vs(uint vid [[vertex_id]]) {{\n\
+             return float4(vid==1u ? 3.0f : -1.0f, vid==2u ? 3.0f : -1.0f, 0.0f, 1.0f);\n\
+         }}\n\
+         fragment float4 scene_fs(float4 pos [[position]], constant SceneParams &s [[buffer(0)]]) {{\n\
+             float3 c=scene_pixel(float2(pos.x, s.size.y-pos.y), s.size, s.time);\n\
+             return float4(saturate(c), 1.0f);\n\
+         }}\n"
+    )
+}
+
+/// Compiles a shader scene to an opaque render pipeline, or `None` when Metal rejects it.
+fn scene_pipeline(device: Id, msl: &str) -> Option<Owned> {
+    unsafe {
+        let library = Owned::new(send!(device, "newLibraryWithSource:options:error:", Id,
+            Id => nsstring(&scene_source(msl)), Id => ptr::null_mut(), *mut Id => ptr::null_mut()))?;
+        let vertex =
+            Owned::new(send!(library.0, "newFunctionWithName:", Id, Id => nsstring("scene_vs")))?;
+        let fragment =
+            Owned::new(send!(library.0, "newFunctionWithName:", Id, Id => nsstring("scene_fs")))?;
+        let desc = Owned::new(msg_id(cls("MTLRenderPipelineDescriptor"), sel("new")))?;
+        msg_void_id(desc.0, sel("setVertexFunction:"), vertex.0);
+        msg_void_id(desc.0, sel("setFragmentFunction:"), fragment.0);
+        send!(attachment(desc.0), "setPixelFormat:", (), usize => BGRA8);
+        Owned::new(send!(
+            device, "newRenderPipelineStateWithDescriptor:error:", Id,
+            Id => desc.0, *mut Id => ptr::null_mut()))
+    }
+}
+
+/// A GPU-private texture a scene renders into and the compositor samples.
+fn scene_texture(device: Id, w: u32, h: u32) -> Option<Owned> {
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    unsafe {
+        let desc = send!(
+            cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+            usize => BGRA8, usize => w as usize, usize => h as usize, Bool => NO);
+        send!(desc, "setUsage:", (), usize => 5); // ShaderRead | RenderTarget
+        send!(desc, "setStorageMode:", (), usize => 2); // Private
+        Owned::new(send!(device, "newTextureWithDescriptor:", Id, Id => desc))
+    }
+}
+
+/// Draws `pipeline` over all of `target` (`size` pixels) at `time` seconds.
+fn encode_scene(command: Id, pipeline: Id, target: Id, size: [f32; 2], time: f32) -> Option<()> {
+    unsafe {
+        let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
+        let color = attachment(desc);
+        msg_void_id(color, sel("setTexture:"), target);
+        send!(color, "setLoadAction:", (), usize => 0); // DontCare: every pixel is drawn
+        send!(color, "setStoreAction:", (), usize => 1); // Store
+        let encoder = send!(command, "renderCommandEncoderWithDescriptor:", Id, Id => desc);
+        if encoder.is_null() {
+            return None;
+        }
+        let params = [size[0], size[1], time, 0.0];
+        msg_void_id(encoder, sel("setRenderPipelineState:"), pipeline);
+        send!(encoder, "setFragmentBytes:length:atIndex:", (),
+            *const f32 => params.as_ptr(), usize => 16, usize => 0);
+        send!(encoder, "drawPrimitives:vertexStart:vertexCount:", (),
+            usize => 3, usize => 0, usize => 3); // Triangle
+        msg_void(encoder, sel("endEncoding"));
+    }
+    Some(())
+}
+
 fn color(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.)
 }
@@ -568,6 +641,19 @@ pub(super) struct MetalRenderer {
     backdrop: Vec<Backdrop>,
     /// Uploaded backdrop pictures by texture id, newest last.
     pictures: Vec<(u64, Owned)>,
+    /// Compiled shader scenes by id; `None` is a program Metal rejected.
+    programs: Vec<(&'static str, Option<Owned>)>,
+    /// The last frame a shader scene rendered, redrawn only when its inputs change.
+    scene_frame: Option<SceneFrame>,
+}
+
+/// What the scene texture currently shows.
+struct SceneFrame {
+    id: &'static str,
+    texture: Owned,
+    width: u32,
+    height: u32,
+    time: f32,
 }
 
 /// One backdrop call of a layered frame, in physical-independent window coordinates.
@@ -579,6 +665,11 @@ enum Backdrop {
         rect: Rect,
         radii: CornerRadii,
         opacity: f32,
+    },
+    Scene {
+        id: &'static str,
+        rect: Rect,
+        time: f32,
     },
 }
 
@@ -619,6 +710,25 @@ impl crate::paint::BackdropSink for MetalRenderer {
             opacity,
         });
     }
+
+    fn scene(&mut self, scene: &crate::paint::GpuScene, rect: Rect, time: f32) -> bool {
+        if !self.programs.iter().any(|(id, _)| *id == scene.id) {
+            let program = scene_pipeline(self.device.0, scene.msl);
+            self.programs.push((scene.id, program));
+        }
+        let ready = self
+            .programs
+            .iter()
+            .any(|(id, p)| *id == scene.id && p.is_some());
+        if ready {
+            self.backdrop.push(Backdrop::Scene {
+                id: scene.id,
+                rect,
+                time,
+            });
+        }
+        ready
+    }
 }
 
 impl MetalRenderer {
@@ -652,6 +762,8 @@ impl MetalRenderer {
                 screen: None,
                 backdrop: Vec::new(),
                 pictures: Vec::new(),
+                programs: Vec::new(),
+                scene_frame: None,
             })
         }
     }
@@ -673,8 +785,9 @@ impl MetalRenderer {
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
             let ok = self.submit(scene, pixmap, rect, damage, layered).is_some();
             if !ok {
-                // The persistent texture may now lag the pixmap.
+                // The persistent textures may now lag the pixmap.
                 self.screen = None;
+                self.scene_frame = None;
             }
             msg_void_bool(self.layer.0, sel("setHidden:"), if ok { NO } else { YES });
             msg_void(transaction, sel("commit"));
@@ -737,6 +850,8 @@ impl MetalRenderer {
                     return None;
                 }
             }
+            // A shader scene to render into its texture before the frame composites it.
+            let mut scene_job: Option<(Id, Id, [f32; 2], f32)> = None;
             let (list, clear) = if let Some(scene) = scene {
                 (
                     frame.prepare(self.device.0, scene, scale, size)?,
@@ -782,6 +897,57 @@ impl MetalRenderer {
                                 ];
                                 list.image(Owned::new(msg_id(tex.0, sel("retain")))?, i);
                             }
+                            Backdrop::Scene { id, rect, time } => {
+                                let (tw, th) = (
+                                    (rect.width * scale).round() as u32,
+                                    (rect.height * scale).round() as u32,
+                                );
+                                let Some(program) = self
+                                    .programs
+                                    .iter()
+                                    .find(|(k, _)| k == id)
+                                    .and_then(|(_, p)| p.as_ref())
+                                    .map(|p| p.0)
+                                else {
+                                    continue;
+                                };
+                                let current = matches!(
+                                    &self.scene_frame,
+                                    Some(f) if f.id == *id && (f.width, f.height) == (tw, th)
+                                );
+                                if !current {
+                                    let Some(texture) = scene_texture(self.device.0, tw, th) else {
+                                        continue;
+                                    };
+                                    self.scene_frame = Some(SceneFrame {
+                                        id,
+                                        texture,
+                                        width: tw,
+                                        height: th,
+                                        time: f32::NAN,
+                                    });
+                                }
+                                let Some(frame_texture) = self.scene_frame.as_mut() else {
+                                    continue;
+                                };
+                                if frame_texture.time.to_bits() != time.to_bits() {
+                                    frame_texture.time = *time;
+                                    scene_job = Some((
+                                        program,
+                                        frame_texture.texture.0,
+                                        [tw as f32, th as f32],
+                                        *time,
+                                    ));
+                                }
+                                i.bounds = bounds(*rect, Point::ZERO, scale);
+                                i.params[3] = 1.;
+                                i.fill = [1.; 4];
+                                i.uv = [0., 0., 1., 1.];
+                                list.image(
+                                    Owned::new(msg_id(frame_texture.texture.0, sel("retain")))?,
+                                    i,
+                                );
+                            }
                         }
                     }
                 }
@@ -810,6 +976,9 @@ impl MetalRenderer {
             let command = msg_id(self.queue.0, sel("commandBuffer"));
             if texture.is_null() || command.is_null() {
                 return None;
+            }
+            if let Some((program, target, target_size, time)) = scene_job {
+                encode_scene(command, program, target, target_size, time)?;
             }
             self.pipelines.encode(
                 Pass {
@@ -845,6 +1014,56 @@ mod tests {
         assert_eq!(offset_of!(Instance, clip), 64);
         assert_eq!(offset_of!(Instance, params), 80);
         assert_eq!(offset_of!(Instance, uv), 96);
+    }
+
+    #[test]
+    fn a_shader_scene_renders_bottom_left_origin_pixels_and_bad_source_is_rejected()
+    -> Result<(), &'static str> {
+        unsafe {
+            let _pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))).ok_or("pool")?;
+            let Some(device) = Owned::new(MTLCreateSystemDefaultDevice()) else {
+                eprintln!("Metal device unavailable, skipping GPU test");
+                return Ok(());
+            };
+            assert!(scene_pipeline(device.0, "this is not metal").is_none());
+            let program = scene_pipeline(
+                device.0,
+                "float3 scene_pixel(float2 frag, float2 size, float time) \
+                 { return float3(frag.x / size.x, frag.y / size.y, time); }",
+            )
+            .ok_or("scene program")?;
+            let queue = Owned::new(msg_id(device.0, sel("newCommandQueue"))).ok_or("queue")?;
+            let desc = send!(
+                cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                usize => BGRA8, usize => 8, usize => 4, Bool => NO);
+            cpu_accessible(desc);
+            send!(desc, "setUsage:", (), usize => 5);
+            let target = Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))
+                .ok_or("target")?;
+            let command = msg_id(queue.0, sel("commandBuffer"));
+            encode_scene(command, program.0, target.0, [8., 4.], 0.5).ok_or("encode")?;
+            if send!(target.0, "storageMode", usize) == 1 {
+                let blit = msg_id(command, sel("blitCommandEncoder"));
+                msg_void_id(blit, sel("synchronizeResource:"), target.0);
+                msg_void(blit, sel("endEncoding"));
+            }
+            msg_void(command, sel("commit"));
+            msg_void(command, sel("waitUntilCompleted"));
+            assert_eq!(send!(command, "status", usize), 4);
+            let mut bytes = [0u8; 8 * 4 * 4];
+            send!(
+                target.0, "getBytes:bytesPerRow:fromRegion:mipmapLevel:", (),
+                *mut u8 => bytes.as_mut_ptr(), usize => 32,
+                Region => Region { origin: [0, 0, 0], size: [8, 4, 1] }, usize => 0);
+            let px = |x: usize, y: usize| {
+                let o = y * 32 + x * 4;
+                [bytes[o + 2], bytes[o + 1], bytes[o], bytes[o + 3]] // r g b a from BGRA
+            };
+            // Top-left pixel: x centre 0.5/8, y centre 3.5/4 (the origin is the bottom left).
+            assert_eq!(px(0, 0), [16, 223, 128, 255]);
+            assert_eq!(px(7, 3), [239, 32, 128, 255]);
+        }
+        Ok(())
     }
 
     #[test]

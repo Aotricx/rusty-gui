@@ -120,7 +120,8 @@ pub use super::WindowContent;
 
 pub(super) struct LiveState {
     pub(super) input: HostInput,
-    timer: Option<(Id, Instant)>,
+    /// The frame timer, when last fired, and its period.
+    timer: Option<(Id, Instant, std::time::Duration)>,
     pub(super) ime: Composition,
     pub(super) anchor: Option<std::ops::Range<usize>>,
 
@@ -349,7 +350,7 @@ unsafe fn event_point_in_view(view: Id, event: Id) -> Point {
 
 impl LiveState {
     fn stop_timer(&mut self) {
-        if let Some((timer, _)) = self.timer.take() {
+        if let Some((timer, _, _)) = self.timer.take() {
             unsafe {
                 msg_void(timer, sel("invalidate"));
             }
@@ -360,16 +361,19 @@ impl LiveState {
             self.stop_timer();
             return;
         }
-        if self.timer.is_some() {
+        let period = self.input.tick_period();
+        if self.timer.as_ref().is_some_and(|(_, _, p)| *p == period) {
             return;
         }
+        // A new cadence (a slow backdrop gives way to a faster animation) replaces the timer.
+        self.stop_timer();
         unsafe {
             let schedule: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, Bool) -> Id =
                 std::mem::transmute(objc_msgSend as *const c_void);
             let timer = schedule(
                 cls("NSTimer"),
                 sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
-                1. / 60.,
+                period.as_secs_f64(),
                 view,
                 sel("rustyTick:"),
                 ptr::null_mut(),
@@ -385,7 +389,7 @@ impl LiveState {
                     timer,
                     NSRunLoopCommonModes,
                 );
-                self.timer = Some((timer, Instant::now()));
+                self.timer = Some((timer, Instant::now(), period));
             }
         }
     }
@@ -397,7 +401,7 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
         let Ok(mut s) = state.try_borrow_mut() else {
             return;
         };
-        let Some((current, last)) = &mut s.timer else {
+        let Some((current, last, _)) = &mut s.timer else {
             return;
         };
         if timer != *current {

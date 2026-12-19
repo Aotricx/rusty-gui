@@ -21,7 +21,6 @@ pub(in crate::platform) mod desktop {
     };
     use std::time::Instant;
 
-    pub(in crate::platform) const FRAME_MS: u32 = 16;
     pub(in crate::platform) const WHEEL_STEP: f32 = 40.;
 
     pub(in crate::platform) struct Host {
@@ -261,6 +260,11 @@ pub(in crate::platform) mod desktop {
             self.config
                 .chrome
                 .in_title_bar(pos, self.pixmap.width as f32)
+        }
+
+        /// The time between ticks while frames are armed.
+        pub(in crate::platform) fn tick_period(&self) -> std::time::Duration {
+            self.input.tick_period()
         }
 
         pub(in crate::platform) fn tick(&mut self) {
@@ -516,7 +520,7 @@ pub use x11::{X11WindowExecutor, run_window, run_windows};
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{
-        desktop::{FRAME_MS, Host, WHEEL_STEP},
+        desktop::{Host, WHEEL_STEP},
         detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
     };
     use crate::{
@@ -1320,8 +1324,6 @@ mod x11 {
         time as u64
     }
 
-    const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
-
     /// Dispatches a button event. Returns the root-window pointer position when an unhandled
     /// left press landed in a custom title bar and the window should start moving.
     fn button(
@@ -1558,7 +1560,7 @@ mod x11 {
                 if !updates.is_empty() && slot.window.apply(updates) {
                     slot.closing = true;
                 }
-                if slot.host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
+                if slot.host.last_tick.is_some_and(|t| t.elapsed() >= slot.host.tick_period()) {
                     slot.host.tick();
                 }
                 if slot.cursor != slot.host.input.cursor {
@@ -1624,9 +1626,9 @@ mod x11 {
                 let timeout = self
                     .slots
                     .iter()
-                    .filter_map(|s| s.host.last_tick)
-                    .map(|last| {
-                        FRAME
+                    .filter_map(|s| s.host.last_tick.map(|last| (last, s.host.tick_period())))
+                    .map(|(last, period)| {
+                        period
                             .saturating_sub(last.elapsed())
                             .as_nanos()
                             .div_ceil(1_000_000) as i32
