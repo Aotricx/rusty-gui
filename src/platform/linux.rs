@@ -275,7 +275,7 @@ pub(in crate::platform) mod desktop {
             for compact in [false, true] {
                 let mut config = WindowConfig::desktop("Example", 320, 120, theme.clone());
                 config.compact = compact;
-                let field = TextBox::new();
+                let field = TextBox::new().with_label("Project name");
                 let id = field.id();
                 let mut host = Host::new(config, field)?;
                 assert_eq!(host.focus, Some(id));
