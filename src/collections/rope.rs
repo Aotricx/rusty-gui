@@ -14,17 +14,11 @@
 //! multi-byte character is rounded **down** to the character start
 //! ([`Rope::clip_offset`]), so no operation can split a `char`.
 //!
-//! # Migrating `TextBuffer`
+//! `TextBuffer` (in `crate::text`) stores its text in a `Rope`; undo history
+//! could also keep `Rope` snapshots because clones are `O(1)`.
 //!
-//! `TextBuffer` still stores a `String` because much of its API hands out
-//! `&str`. To migrate, keep the rope as the source of truth and replace the
-//! borrowed accessors incrementally: `text()` → `Rope::to_string()` (or iterate
-//! [`Rope::chunks`] when the caller can stream), `line(i)` →
-//! [`Rope::line_text`], char/byte index conversions →
-//! [`Rope::offset_to_point`] / [`Rope::point_to_offset`] /
-//! [`Rope::offset_to_utf16`], and `String::replace_range` →
-//! [`Rope::replace`]. Undo history can store `Rope` snapshots directly because
-//! clones are `O(1)`.
+//! Edits merge undersized neighbouring chunks, so the chunk count stays
+//! `O(len / chunk)`, and [`Rope::slice`] shares whole chunks with the source.
 use super::sum_tree::{Bias, Cursor, Dimension, Item, SumTree, Summary};
 use std::{fmt, ops::Range, sync::Arc};
 
@@ -174,7 +168,30 @@ impl From<&str> for Rope {
 }
 impl PartialEq for Rope {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.to_string() == other.to_string()
+        if self.len() != other.len() {
+            return false;
+        }
+        // Compare chunk-wise without materializing either side.
+        let mut theirs = other.chunks();
+        let mut pending: &str = "";
+        for mine in self.chunks() {
+            let mut mine = mine;
+            while !mine.is_empty() {
+                if pending.is_empty() {
+                    pending = theirs.next().unwrap_or("");
+                    if pending.is_empty() {
+                        return false;
+                    }
+                }
+                let n = mine.len().min(pending.len());
+                if mine.as_bytes()[..n] != pending.as_bytes()[..n] {
+                    return false;
+                }
+                mine = &mine[n..];
+                pending = &pending[n..];
+            }
+        }
+        true
     }
 }
 
@@ -247,9 +264,39 @@ impl Rope {
     pub fn text_in_range(&self, range: Range<usize>) -> String {
         self.chunks_in_range(range).collect()
     }
-    /// A new rope holding `range`; cost is proportional to the slice length.
+    /// Splits the chunk tree at `offset` (a char boundary within `0..=len`),
+    /// cutting the straddling chunk in two. `O(log n)`.
+    fn split_tree(&self, offset: usize) -> (SumTree<Chunk>, SumTree<Chunk>) {
+        let mut left = self.tree.clone();
+        let mut right = left.split_off(&ByteOffset(offset), Bias::Right);
+        let consumed = left.summary().bytes;
+        if consumed < offset {
+            let first_len = right.first().map_or(0, |c| c.0.len());
+            let mut rest = right.split_off(&ByteOffset(first_len), Bias::Right);
+            if let Some(chunk) = right.first() {
+                let cut = offset - consumed;
+                left.push(Chunk(Arc::from(&chunk.0[..cut])));
+                let mut tail = SumTree::new();
+                tail.push(Chunk(Arc::from(&chunk.0[cut..])));
+                tail.append(std::mem::take(&mut rest));
+                right = tail;
+            }
+        }
+        (left, right)
+    }
+    /// A new rope holding `range`, sharing every whole chunk with `self`.
+    /// `O(log n)` plus two edge-chunk copies.
     pub fn slice(&self, range: Range<usize>) -> Rope {
-        Rope::with_max_chunk(&self.text_in_range(range), self.max_chunk)
+        let start = self.clip_offset(range.start);
+        let end = self.clip_offset(range.end).max(start);
+        let (_, tail) = self.split_tree(start);
+        let mut mid = Rope {
+            tree: tail,
+            max_chunk: self.max_chunk,
+        };
+        let (head, _) = mid.split_tree(end - start);
+        mid.tree = head;
+        mid
     }
     /// Rounds `offset` down to the nearest char boundary, clamped to the length.
     pub fn clip_offset(&self, offset: usize) -> usize {
@@ -415,6 +462,7 @@ impl Rope {
     pub fn replace(&mut self, range: Range<usize>, text: &str) {
         let start = self.clip_offset(range.start);
         let end = self.clip_offset(range.end).max(start);
+        let small = self.max_chunk / 2;
         let mut fresh = String::new();
         let mut cursor = self.tree.cursor();
         let mut base = self.len();
@@ -424,6 +472,15 @@ impl Rope {
                 fresh.push_str(&chunk.0[..start - base]);
             }
         }
+        // Absorb an undersized left neighbour so chunk count stays O(len / max).
+        if base > 0 && cursor.seek(&ByteOffset(base), Bias::Left) {
+            if let Some(chunk) = cursor.item() {
+                if chunk.0.len() < small && cursor.end::<ByteOffset>().0 == base {
+                    base -= chunk.0.len();
+                    fresh.insert_str(0, &chunk.0);
+                }
+            }
+        }
         fresh.push_str(text);
         let mut end_base = end;
         if cursor.seek(&ByteOffset(end), Bias::Right) {
@@ -431,6 +488,14 @@ impl Rope {
             if let Some(chunk) = cursor.item() {
                 fresh.push_str(&chunk.0[end - chunk_start..]);
                 end_base = chunk_start + chunk.0.len();
+            }
+        }
+        if end_base < self.len() && cursor.seek(&ByteOffset(end_base), Bias::Right) {
+            if let Some(chunk) = cursor.item() {
+                if chunk.0.len() < small && cursor.start::<ByteOffset>().0 == end_base {
+                    fresh.push_str(&chunk.0);
+                    end_base += chunk.0.len();
+                }
             }
         }
         let mut left = self.tree.clone();

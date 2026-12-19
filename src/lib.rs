@@ -18,6 +18,7 @@ pub mod core;
 pub mod error;
 pub mod event;
 pub mod font;
+mod font_fallback;
 pub mod geometry;
 pub mod graphics;
 pub mod image;

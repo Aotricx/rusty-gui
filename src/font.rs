@@ -95,9 +95,11 @@ static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
     [const { OnceLock::new() }; CANDIDATES.len()];
 
 fn face(index: usize) -> Option<&'static TrueTypeFont> {
-    FACES
-        .get(index)?
-        .get_or_init(|| TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0))
+    // Slots past the fixed candidate list belong to the lazily built system fallback chain.
+    let Some(slot) = FACES.get(index) else {
+        return crate::font_fallback::face(index.checked_sub(FACES.len())?);
+    };
+    slot.get_or_init(|| TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0))
         .as_ref()
 }
 
@@ -123,6 +125,11 @@ fn resolve(ch: char) -> (usize, u16) {
                 return (i, id);
             }
         }
+    }
+    // Not in any built-in face: consult the system fallback chain (CoreText cascade on
+    // macOS, scanned font folders on Linux, Segoe faces on Windows).
+    if let Some((slot, id)) = crate::font_fallback::resolve(ch) {
+        return (FACES.len() + slot, id);
     }
     (first, 0)
 }
