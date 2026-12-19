@@ -181,12 +181,21 @@ impl Drop for Guard<'_> {
 
 pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Stream, TlsError> {
     validate_host(host)?;
-    let api = api()?;
     let tcp =
         crate::ipc::dial_tcp((host, port), config.connect_timeout()).map_err(|e| match e {
             crate::ipc::IpcError::Io(e) => TlsError::Io(e),
             _ => TlsError::InvalidInput("cannot resolve host"),
         })?;
+    handshake(tcp, host, config)
+}
+
+/// Runs the handshake over an already connected socket (`SSL_set_fd` on its descriptor).
+pub(super) fn handshake(
+    tcp: TcpStream,
+    host: &str,
+    config: &TlsConfig,
+) -> Result<Stream, TlsError> {
+    let api = api()?;
     tcp.set_read_timeout(Some(config.io_timeout()))?;
     tcp.set_write_timeout(Some(config.io_timeout()))?;
     let _ = tcp.set_nodelay(true);

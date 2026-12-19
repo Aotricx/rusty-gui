@@ -6,6 +6,8 @@
 //! | Area | Items |
 //! |---|---|
 //! | Hashing | [`sha256`], [`sha512`], [`Sha256`], [`Sha512`] |
+//! | Legacy MAC (OTP only) | [`sha1`], [`Sha1`], [`hmac_sha1`], [`hotp`], [`totp`], [`TotpSecret`], [`base32_decode`] |
+//! | Key agreement | [`X25519SecretKey`], [`X25519PublicKey`] (RFC 7748, SPKI/PKCS#8 DER) |
 //! | MAC / KDF | [`hmac_sha256`], [`hkdf_extract`], [`hkdf_expand`], [`hkdf_sha256`] |
 //! | AEAD | [`Aes256Gcm`], [`aes256_gcm_seal`], [`aes256_gcm_open`] |
 //! | Curves | [`P256SecretKey`], [`P256PublicKey`] (ECDSA, ECDH, SPKI/raw/JWK), [`Ed25519PublicKey`] |
@@ -38,8 +40,11 @@ mod deflate;
 mod ed25519;
 mod gcm;
 mod hash;
+mod otp;
 mod p256;
 mod random;
+mod sha1;
+mod x25519;
 
 pub use codec::{base64url_decode, base64url_encode, hex_decode, hex_encode};
 pub use deflate::{
@@ -50,8 +55,11 @@ pub use gcm::{Aes256Gcm, GCM_NONCE_LEN, GCM_TAG_LEN, aes256_gcm_open, aes256_gcm
 pub use hash::{
     Sha256, Sha512, hkdf_expand, hkdf_extract, hkdf_sha256, hmac_sha256, sha256, sha512,
 };
+pub use otp::{TotpSecret, base32_decode, base32_encode, hotp, totp};
 pub use p256::{P256PublicKey, P256SecretKey, key_id_of_spki};
 pub use random::{OsRandom, SecureRandom, TestRandom};
+pub use sha1::{Sha1, hmac_sha1, sha1};
+pub use x25519::{X25519PublicKey, X25519SecretKey};
 
 use std::fmt;
 

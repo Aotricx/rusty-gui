@@ -6,6 +6,12 @@
 //! captured value is a pointer to the connection's shared state. The runtime copies such
 //! a block with `memmove`, which is all these blocks need.
 //!
+//! [`super::upgrade`] (STARTTLS) cannot hand an existing descriptor to Network.framework,
+//! and SecureTransport (the only API that takes caller I/O callbacks) is deprecated and
+//! stops at TLS 1.2. Instead the socket is relayed through a one-shot loopback listener
+//! (see [`handshake`]) and Network.framework runs the full handshake, TLS 1.3 included,
+//! against the real server name. The relay carries ciphertext only.
+//!
 //! The asynchronous API is wrapped in a blocking one: callbacks run on a private serial
 //! dispatch queue and publish results into a mutex/condvar pair that the calling thread
 //! waits on, with the configured timeouts.
@@ -16,7 +22,8 @@
 //! policy for the requested host, so the name must still match.
 use super::{TlsConfig, TlsError, TlsVersion};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_ulong, c_void};
-use std::io;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -59,6 +66,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn sec_protocol_options_add_tls_application_protocol(options: Obj, protocol: *const c_char);
     fn sec_protocol_options_set_min_tls_protocol_version(options: Obj, version: u16);
+    fn sec_protocol_options_set_tls_server_name(options: Obj, name: *const c_char);
     fn sec_protocol_options_set_verify_block(options: Obj, verify: *const Block, queue: Obj);
     fn sec_protocol_metadata_get_negotiated_protocol(meta: Obj) -> *const c_char;
     fn sec_protocol_metadata_get_negotiated_tls_protocol_version(meta: Obj) -> u16;
@@ -149,6 +157,8 @@ struct Shared {
     inner: Mutex<Inner>,
     cv: Condvar,
     host: String,
+    /// The endpoint is a loopback relay, so the name must be set and checked explicitly.
+    relayed: bool,
     alpn: Vec<String>,
     min_version: u16,
     roots: Vec<Vec<u8>>,
@@ -228,7 +238,12 @@ unsafe extern "C" fn configure_tls(b: *const Block, options: Obj) {
     }
     unsafe {
         sec_protocol_options_set_min_tls_protocol_version(sec, shared.min_version);
-        if !shared.roots.is_empty() {
+        if shared.relayed && shared.host.parse::<std::net::IpAddr>().is_err() {
+            if let Ok(name) = CString::new(shared.host.as_str()) {
+                sec_protocol_options_set_tls_server_name(sec, name.as_ptr());
+            }
+        }
+        if shared.relayed || !shared.roots.is_empty() {
             // Same shared context pointer as this block: it outlives the connection.
             let verify_block = block(verify as *const c_void, (*b).shared.cast());
             sec_protocol_options_set_verify_block(sec, &verify_block, shared.queue as Obj);
@@ -358,7 +373,84 @@ fn classify(shared: &Shared, domain: i32, code: i32) -> TlsError {
 }
 
 pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Stream, TlsError> {
-    let c_host = CString::new(host).map_err(|_| TlsError::InvalidInput("invalid host name"))?;
+    start(host, port, host, false, config)
+}
+
+/// Upgrades an existing socket. Network.framework only dials endpoints, so the socket's
+/// bytes are carried through a private loopback relay: the framework connects to a
+/// one-shot listener on `127.0.0.1`, and two threads copy bytes between that connection
+/// and `tcp`. TLS runs inside Network.framework and ends at the real server, so the
+/// relay only ever sees ciphertext. The server name for SNI and for certificate
+/// validation is `host`, not the loopback endpoint.
+pub(super) fn handshake(
+    tcp: TcpStream,
+    host: &str,
+    config: &TlsConfig,
+) -> Result<Stream, TlsError> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    tcp.set_read_timeout(None)?;
+    tcp.set_write_timeout(None)?;
+    let _ = tcp.set_nodelay(true);
+    let accept_timeout = config.connect_timeout();
+    std::thread::spawn(move || relay(listener, tcp, accept_timeout));
+    start("127.0.0.1", port, host, true, config)
+}
+
+/// Accepts Network.framework's one loopback connection and pumps bytes both ways until
+/// either side closes. Dropping the TLS stream cancels the connection, which ends both
+/// directions.
+fn relay(listener: TcpListener, tcp: TcpStream, timeout: Duration) {
+    if listener.set_nonblocking(true).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + timeout;
+    let local = loop {
+        match listener.accept() {
+            Ok((s, _)) => break s,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => return,
+        }
+    };
+    drop(listener);
+    if local.set_nonblocking(false).is_err() {
+        return;
+    }
+    let (Ok(tcp_in), Ok(local_in)) = (tcp.try_clone(), local.try_clone()) else {
+        return;
+    };
+    let up = std::thread::spawn(move || pump(local_in, tcp_in));
+    pump(tcp, local);
+    let _ = up.join();
+}
+
+fn pump(mut from: TcpStream, mut to: TcpStream) {
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = to.shutdown(Shutdown::Both);
+    let _ = from.shutdown(Shutdown::Both);
+}
+
+fn start(
+    endpoint_host: &str,
+    port: u16,
+    host: &str,
+    relayed: bool,
+    config: &TlsConfig,
+) -> Result<Stream, TlsError> {
+    let c_host =
+        CString::new(endpoint_host).map_err(|_| TlsError::InvalidInput("invalid host name"))?;
     let c_port = CString::new(port.to_string()).unwrap_or_default();
     let queue = unsafe { dispatch_queue_create(c"rusty-gui.tls".as_ptr(), null_mut()) };
     if queue.is_null() {
@@ -370,6 +462,7 @@ pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Strea
         inner: Mutex::new(Inner::default()),
         cv: Condvar::new(),
         host: host.to_owned(),
+        relayed,
         alpn: config.alpn().to_vec(),
         min_version: match config.min_version() {
             TlsVersion::Tls12 => TLS_V12,

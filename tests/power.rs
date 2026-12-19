@@ -1,0 +1,49 @@
+//! Keep-awake against the real OS power services; each test inspects the system's own
+//! assertion listing so the hold is proven, not assumed.
+#![allow(clippy::expect_used)]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+use rusty_gui::platform::power::{KeepAwake, Mechanism};
+use std::process::Command;
+
+fn listing() -> String {
+    #[cfg(target_os = "macos")]
+    let out = Command::new("pmset").args(["-g", "assertions"]).output();
+    #[cfg(target_os = "linux")]
+    let out = Command::new("systemd-inhibit").arg("--list").output();
+    String::from_utf8_lossy(&out.expect("power listing tool").stdout).into_owned()
+}
+
+#[test]
+fn hold_is_visible_to_the_os_and_released_on_drop() {
+    let reason = format!("rusty-gui keep-awake test {}", std::process::id());
+    let hold = match KeepAwake::acquire(&reason) {
+        Ok(h) => h,
+        Err(e) => panic!("{e}"),
+    };
+    #[cfg(target_os = "macos")]
+    assert_eq!(hold.mechanism(), Mechanism::IoPmAssertion);
+    #[cfg(target_os = "linux")]
+    assert_eq!(hold.mechanism(), Mechanism::SystemdInhibit);
+    assert!(listing().contains(&reason), "assertion listed while held");
+    drop(hold);
+    let mut gone = false;
+    for _ in 0..40 {
+        if !listing().contains(&reason) {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(gone, "assertion released after drop");
+}
+
+#[test]
+fn holds_are_independent() {
+    let a = KeepAwake::acquire("rusty-gui keep-awake a");
+    let b = KeepAwake::acquire("rusty-gui keep-awake b");
+    if let (Ok(a), Ok(b)) = (a, b) {
+        drop(a);
+        assert!(listing().contains("rusty-gui keep-awake b"));
+        drop(b);
+    }
+}

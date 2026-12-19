@@ -12,6 +12,13 @@
 //! library is not installed, [`connect`] fails with [`TlsError::Unavailable`] and
 //! never falls back to plaintext.
 //!
+//! # STARTTLS
+//!
+//! [`upgrade`] runs the handshake over a socket the caller has already used. OpenSSL
+//! and SChannel take the socket directly. macOS cannot hand an existing descriptor to
+//! Network.framework, so there the socket's bytes are carried through a private
+//! loopback relay that Network.framework connects to; see the macOS backend notes.
+//!
 //! # Failure behaviour
 //!
 //! A read timeout leaves the stream usable. A write timeout, a protocol error or any
@@ -262,6 +269,28 @@ pub fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<TlsStream, T
     }
     Ok(TlsStream {
         inner: imp::connect(host, port, config)?,
+    })
+}
+
+/// Upgrades an already connected, already used TCP socket to TLS (STARTTLS for IMAP,
+/// SMTP and similar protocols) and verifies the server certificate chain and `host`
+/// exactly as [`connect`] does. The configured connect timeout bounds the handshake and
+/// the I/O timeout applies afterwards.
+///
+/// The caller performs the plaintext exchange (greeting, `STARTTLS` command, the
+/// server's go-ahead) itself and must not hold unread plaintext: when the server's
+/// reply is the last plaintext line, read exactly that line (unbuffered, or with a
+/// buffer that is verified empty) before calling this. Bytes the server sent after the
+/// go-ahead would be taken as part of the handshake. The socket is consumed; on error
+/// it is closed and nothing is ever sent in plaintext afterwards.
+pub fn upgrade(
+    stream: std::net::TcpStream,
+    host: &str,
+    config: &TlsConfig,
+) -> Result<TlsStream, TlsError> {
+    validate_host(host)?;
+    Ok(TlsStream {
+        inner: imp::handshake(stream, host, config)?,
     })
 }
 
