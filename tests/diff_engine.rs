@@ -90,8 +90,8 @@ fn model_unified_rows_interleave_context_removed_added() {
     assert_eq!(m.change_count(), 2);
     let map = m.display(DiffLayout::Unified, None, &HashSet::new());
     assert_eq!(map.len(), 6);
-    assert!(matches!(map.row(0), Some(Row::Context { .. })));
-    match map.row(1) {
+    assert!(matches!(map.row(&m, 0), Some(Row::Context { .. })));
+    match map.row(&m, 1) {
         Some(Row::Removed { old, pair }) => {
             assert_eq!(m.old_line(old.index), "b");
             assert_eq!(old.number, 2);
@@ -99,9 +99,9 @@ fn model_unified_rows_interleave_context_removed_added() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(matches!(map.row(2), Some(Row::Added { .. })));
+    assert!(matches!(map.row(&m, 2), Some(Row::Added { .. })));
     assert_eq!(map.hunk_rows(), &[1, 5]);
-    assert!(map.row(6).is_none());
+    assert!(map.row(&m, 6).is_none());
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn model_side_by_side_aligns_replacements() {
     let m = DiffModel::from_texts("a\nb\nc\n", "a\nx\ny\nc\n", DiffOptions::default());
     let map = m.display(DiffLayout::SideBySide, None, &HashSet::new());
     assert_eq!(map.len(), 4);
-    match map.row(2) {
+    match map.row(&m, 2) {
         Some(Row::Changed { old, new }) => {
             assert!(old.is_none());
             assert_eq!(m.new_line(new.map_or(99, |n| n.index)), "y");
@@ -125,7 +125,7 @@ fn folding_hides_far_context_and_expansion_reveals_it() {
     let m = DiffModel::from_texts(&old, &new, DiffOptions::default());
     let map = m.display(DiffLayout::Unified, Some(3), &HashSet::new());
     let folds: Vec<_> = (0..map.len())
-        .filter_map(|i| match map.row(i) {
+        .filter_map(|i| match map.row(&m, i) {
             Some(Row::Fold { key, hidden, expandable, .. }) => Some((key, hidden, expandable)),
             _ => None,
         })
@@ -164,14 +164,14 @@ fn patch_parses_files_hunks_and_builds_a_model() {
     let m = DiffModel::from_patch(&files[0]);
     assert_eq!(m.stats(), (2, 1));
     let map = m.display(DiffLayout::Unified, None, &HashSet::new());
-    match map.row(0) {
+    match map.row(&m, 0) {
         Some(Row::Fold { header: Some(h), expandable: false, hidden, .. }) => {
             assert!(h.starts_with("@@ -3,4"));
             assert_eq!(hidden, 2);
         }
         other => panic!("{other:?}"),
     }
-    match map.row(2) {
+    match map.row(&m, 2) {
         Some(Row::Removed { old, .. }) => {
             assert_eq!((old.number, m.old_line(old.index)), (4, "old"));
         }

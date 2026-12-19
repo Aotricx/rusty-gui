@@ -1,0 +1,977 @@
+//! Unified and side-by-side diff viewer with intra-line highlights, folding,
+//! line numbers, selection, copy and hunk navigation. Rows are virtualised.
+
+use super::{
+    card::{focus, ink},
+    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs},
+    copy_size,
+};
+use crate::{
+    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
+    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    clipboard::{Clipboard, SystemClipboard},
+    code::{byte_at_col, col_of_byte, line_cols, wrap_breaks},
+    diff::{DiffLayout, DiffModel, DisplayMap, Row},
+    font,
+    input::CursorIcon,
+    layout_engine::ScrollAxes,
+    syntax::{Highlighter, Kind, Lang, LineSource, Token},
+    text::word_range_at,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    ops::Range,
+    rc::Rc,
+};
+
+/// Below this width the side-by-side layout falls back to unified.
+const SPLIT_MIN_WIDTH: f32 = 640.;
+const TAB: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane {
+    Unified,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Sel {
+    pane: Pane,
+    anchor: (usize, usize),
+    head: (usize, usize),
+}
+
+struct Side<'a>(&'a DiffModel, bool);
+impl LineSource for Side<'_> {
+    fn line_count(&self) -> usize {
+        if self.1 { self.0.new_len() } else { self.0.old_len() }.max(1)
+    }
+    fn line(&self, i: usize) -> &str {
+        if self.1 { self.0.new_line(i) } else { self.0.old_line(i) }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PaneGeom {
+    x: f32,
+    w: f32,
+    gutter: f32,
+    code_x: f32,
+    code_w: f32,
+}
+
+/// Diff of two texts or a patch, rendered as unified or side-by-side rows.
+///
+/// Keyboard (when focused): Up/Down move the current row, Alt+Up/Down jump
+/// between hunks, Enter expands a folded region, Page Up/Down/Home/End move
+/// further, and the primary shortcut plus A or C selects all or copies.
+pub struct DiffView {
+    id: WidgetId,
+    bounds: Rect,
+    model: DiffModel,
+    pref: DiffLayout,
+    effective: DiffLayout,
+    lang: Lang,
+    context: Option<usize>,
+    wrap: bool,
+    expanded: HashSet<usize>,
+    map: DisplayMap,
+    map_key: Cell<(DiffLayout, Option<usize>, usize)>,
+    hl_old: RefCell<Highlighter>,
+    hl_new: RefCell<Highlighter>,
+    pane: ScrollPane,
+    m: Metrics,
+    heights: Vec<u32>,
+    prefix: Vec<usize>,
+    wrap_cols: usize,
+    geom: [PaneGeom; 2],
+    current: usize,
+    hunk: Option<usize>,
+    sel: Option<Sel>,
+    dragging: bool,
+    auto: Option<f32>,
+    last_pointer: Point,
+    hovered_fold: Option<usize>,
+    clipboard: Rc<RefCell<dyn Clipboard>>,
+    painted: Cell<usize>,
+    needs_wrap: bool,
+}
+
+impl DiffView {
+    /// Creates a side-by-side view of `model`, showing every line.
+    #[must_use]
+    pub fn new(model: DiffModel) -> Self {
+        let mut v = Self {
+            id: WidgetId::next(),
+            bounds: Rect::ZERO,
+            model,
+            pref: DiffLayout::SideBySide,
+            effective: DiffLayout::SideBySide,
+            lang: Lang::Plain,
+            context: None,
+            wrap: true,
+            expanded: HashSet::new(),
+            map: empty_plan(),
+            map_key: Cell::new((DiffLayout::SideBySide, None, 0)),
+            hl_old: RefCell::new(Highlighter::new(Lang::Plain)),
+            hl_new: RefCell::new(Highlighter::new(Lang::Plain)),
+            pane: ScrollPane::new(),
+            m: Metrics { size: 13., cw: 8., row: 20., text_h: 16. },
+            heights: Vec::new(),
+            prefix: Vec::new(),
+            wrap_cols: 0,
+            geom: [PaneGeom { x: 0., w: 0., gutter: 0., code_x: 0., code_w: 0. }; 2],
+            current: 0,
+            hunk: None,
+            sel: None,
+            dragging: false,
+            auto: None,
+            last_pointer: Point::ZERO,
+            hovered_fold: None,
+            clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
+            painted: Cell::new(0),
+            needs_wrap: true,
+        };
+        v.rebuild_map();
+        v
+    }
+
+    /// Sets the language used to colour code.
+    #[must_use]
+    pub fn with_language(mut self, lang: Lang) -> Self {
+        self.set_language(lang);
+        self
+    }
+
+    /// Chooses unified or side-by-side. Side-by-side still falls back to
+    /// unified in narrow views.
+    #[must_use]
+    pub fn with_layout(mut self, layout: DiffLayout) -> Self {
+        self.set_layout(layout);
+        self
+    }
+
+    /// Folds unchanged runs, keeping `lines` around each change.
+    #[must_use]
+    pub fn with_context(mut self, lines: Option<usize>) -> Self {
+        self.set_context(lines);
+        self
+    }
+
+    /// Uses an application-supplied clipboard.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = Rc::new(RefCell::new(clipboard));
+        self
+    }
+
+    /// Sets the language used to colour code.
+    pub fn set_language(&mut self, lang: Lang) {
+        self.lang = lang;
+        self.hl_old.replace(Highlighter::new(lang));
+        self.hl_new.replace(Highlighter::new(lang));
+    }
+
+    /// Replaces the diff shown, resetting folds, selection and scroll.
+    pub fn set_model(&mut self, model: DiffModel) {
+        self.model = model;
+        self.expanded.clear();
+        self.sel = None;
+        self.current = 0;
+        self.hunk = None;
+        self.hl_old.replace(Highlighter::new(self.lang));
+        self.hl_new.replace(Highlighter::new(self.lang));
+        self.pane.state.set_offset(0., 0.);
+        self.rebuild_map();
+    }
+
+    /// Chooses unified or side-by-side.
+    pub fn set_layout(&mut self, layout: DiffLayout) {
+        self.pref = layout;
+        self.rebuild_map();
+    }
+
+    /// Folds unchanged runs (`Some(n)` keeps `n` lines of context) or shows all (`None`).
+    pub fn set_context(&mut self, lines: Option<usize>) {
+        self.context = lines;
+        self.expanded.clear();
+        self.rebuild_map();
+    }
+
+    /// Wraps long lines at the viewport edge instead of scrolling sideways.
+    pub fn set_wrap(&mut self, wrap: bool) {
+        self.wrap = wrap;
+        self.needs_wrap = true;
+    }
+
+    /// The layout actually used after the width fallback.
+    #[must_use]
+    pub fn effective_layout(&self) -> DiffLayout {
+        self.effective
+    }
+
+    /// The diff shown.
+    #[must_use]
+    pub fn model(&self) -> &DiffModel {
+        &self.model
+    }
+
+    /// Number of changed regions.
+    #[must_use]
+    pub fn hunk_count(&self) -> usize {
+        self.map.hunk_rows().len()
+    }
+
+    /// Index of the hunk last navigated to.
+    #[must_use]
+    pub fn current_hunk(&self) -> Option<usize> {
+        self.hunk
+    }
+
+    /// Scrolls to the next hunk. Returns its index.
+    pub fn next_hunk(&mut self) -> Option<usize> {
+        let n = self.hunk_count();
+        if n == 0 {
+            return None;
+        }
+        let next = match self.hunk {
+            Some(h) => (h + 1).min(n - 1),
+            None => self.map.hunk_at_or_after(self.current).unwrap_or(n - 1),
+        };
+        self.go_hunk(next);
+        Some(next)
+    }
+
+    /// Scrolls to the previous hunk. Returns its index.
+    pub fn prev_hunk(&mut self) -> Option<usize> {
+        let n = self.hunk_count();
+        if n == 0 {
+            return None;
+        }
+        let prev = match self.hunk {
+            Some(h) => h.saturating_sub(1),
+            None => self
+                .map
+                .hunk_rows()
+                .iter()
+                .rposition(|&r| r < self.current)
+                .unwrap_or(0),
+        };
+        self.go_hunk(prev);
+        Some(prev)
+    }
+
+    fn go_hunk(&mut self, h: usize) {
+        self.hunk = Some(h);
+        self.current = self.map.hunk_rows()[h];
+        let top = (self.row_top(self.current) - self.m.row * 3.).max(0.);
+        let x = self.pane.offset().x;
+        self.pane.set_offset(x, top);
+    }
+
+    /// Rows currently materialised (visible window).
+    #[must_use]
+    pub fn visible_rows(&self) -> Range<usize> {
+        let vh = self.pane.viewport.height;
+        let y = self.pane.offset().y;
+        let first = self.row_at(y);
+        let last = (self.row_at(y + vh) + 1).min(self.map.len());
+        first.min(last)..last
+    }
+
+    /// Rows painted by the last paint, for virtualisation checks.
+    #[must_use]
+    pub fn painted_rows(&self) -> usize {
+        self.painted.get()
+    }
+
+    /// Current scroll offset.
+    #[must_use]
+    pub fn scroll_offset(&self) -> Point {
+        self.pane.offset()
+    }
+
+    /// Total display rows.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Expands the folded region identified by a fold row's key.
+    pub fn expand(&mut self, key: usize) {
+        self.expanded.insert(key);
+        self.sel = None;
+        self.rebuild_map();
+    }
+
+    fn rebuild_map(&mut self) {
+        self.map = self.model.display(self.effective, self.context, &self.expanded);
+        self.map_key.set((self.effective, self.context, self.expanded.len()));
+        self.needs_wrap = true;
+        self.sel = None;
+    }
+
+    // ---- geometry ----------------------------------------------------------
+
+    fn digits(&self) -> usize {
+        self.model.max_line_number().max(1).to_string().len().max(3)
+    }
+
+    fn row_top(&self, i: usize) -> f32 {
+        if self.heights.is_empty() {
+            i as f32 * self.m.row
+        } else {
+            self.prefix.get(i).copied().unwrap_or_else(|| self.prefix.last().copied().unwrap_or(0)) as f32 * self.m.row
+        }
+    }
+
+    fn content_height(&self) -> f32 {
+        if self.heights.is_empty() {
+            self.map.len() as f32 * self.m.row
+        } else {
+            self.prefix.last().copied().unwrap_or(0) as f32 * self.m.row
+        }
+    }
+
+    fn row_at(&self, y: f32) -> usize {
+        let r = (y.max(0.) / self.m.row) as usize;
+        if self.heights.is_empty() {
+            r.min(self.map.len().saturating_sub(1))
+        } else {
+            (self.prefix.partition_point(|&p| p <= r).max(1) - 1).min(self.map.len().saturating_sub(1))
+        }
+    }
+
+    fn rows_of(&self, i: usize) -> usize {
+        self.heights.get(i).map_or(1, |&h| h as usize)
+    }
+
+    fn text_for(&self, row: &Row, pane: Pane) -> Option<&str> {
+        let (o, n) = (|i| self.model.old_line(i), |i| self.model.new_line(i));
+        match (row, pane) {
+            (Row::Context { old, .. }, Pane::Left) => Some(o(old.index)),
+            (Row::Context { new, .. }, _) => Some(n(new.index)),
+            (Row::Removed { old, .. }, _) => Some(o(old.index)),
+            (Row::Added { new, .. }, _) => Some(n(new.index)),
+            (Row::Changed { old, .. }, Pane::Left) => old.map(|l| o(l.index)),
+            (Row::Changed { new, .. }, _) => new.map(|l| n(l.index)),
+            (Row::Fold { .. }, _) => None,
+        }
+    }
+
+    fn panes(&self) -> &[Pane] {
+        if self.effective == DiffLayout::SideBySide {
+            &[Pane::Left, Pane::Right]
+        } else {
+            &[Pane::Unified]
+        }
+    }
+
+    fn pane_geom(&self, p: Pane) -> PaneGeom {
+        self.geom[usize::from(p == Pane::Right)]
+    }
+
+    fn compute_geometry(&mut self, ctx: &UiContext<'_>) {
+        let v = self.pane.viewport;
+        let pad = ctx.theme.spacing.s2;
+        let num = self.digits() as f32 * self.m.cw + pad * 2.;
+        let marker = self.m.cw + pad;
+        self.effective = if self.pref == DiffLayout::SideBySide && v.width >= SPLIT_MIN_WIDTH && !ctx.compact {
+            DiffLayout::SideBySide
+        } else {
+            DiffLayout::Unified
+        };
+        if self.effective == DiffLayout::SideBySide {
+            let half = ((v.width - 1.) * 0.5).floor();
+            for (i, x) in [v.x, v.x + half + 1.].into_iter().enumerate() {
+                let w = if i == 0 { half } else { v.width - half - 1. };
+                self.geom[i] = PaneGeom { x, w, gutter: num + marker, code_x: x + num + marker, code_w: w - num - marker };
+            }
+        } else {
+            let g = num * 2. + marker;
+            self.geom[0] = PaneGeom { x: v.x, w: v.width, gutter: g, code_x: v.x + g, code_w: v.width - g };
+        }
+    }
+
+    fn rebuild_wrap(&mut self) {
+        self.needs_wrap = false;
+        let code_w = self.geom.iter().take(self.panes().len()).map(|g| g.code_w).fold(f32::MAX, f32::min);
+        let cols = ((code_w / self.m.cw).floor() as usize).max(8);
+        self.wrap_cols = cols;
+        if !self.wrap {
+            self.heights.clear();
+            self.prefix.clear();
+            return;
+        }
+        let n = self.map.len();
+        let panes: Vec<Pane> = self.panes().to_vec();
+        let mut heights = Vec::with_capacity(n);
+        let mut prefix = Vec::with_capacity(n + 1);
+        prefix.push(0usize);
+        for i in 0..n {
+            let row = self.map.row(&self.model, i);
+            let h = row.as_ref().map_or(1, |r| {
+                panes
+                    .iter()
+                    .filter_map(|&p| self.text_for(r, p))
+                    .map(|t| {
+                        if t.len() <= cols && t.is_ascii() && !t.contains('\t') {
+                            1
+                        } else {
+                            wrap_breaks(t, cols, TAB).len() + 1
+                        }
+                    })
+                    .max()
+                    .unwrap_or(1)
+            });
+            heights.push(h as u32);
+            prefix.push(prefix[i] + h);
+        }
+        if prefix.last() == Some(&n) {
+            heights.clear();
+            prefix.clear();
+        }
+        self.heights = heights;
+        self.prefix = prefix;
+    }
+
+    fn max_cols(&self) -> usize {
+        // Widest line across the diff, found lazily over at most the first 5,000 rows
+        // plus the changed rows; enough to size the horizontal scroll range.
+        let mut max = 0;
+        let n = self.map.len().min(5_000);
+        for i in 0..n {
+            if let Some(r) = self.map.row(&self.model, i) {
+                for &p in self.panes() {
+                    if let Some(t) = self.text_for(&r, p) {
+                        max = max.max(line_cols(t, TAB));
+                    }
+                }
+            }
+        }
+        max
+    }
+
+    // ---- selection -----------------------------------------------------------
+
+    fn hit(&self, pos: Point, pane_hint: Option<Pane>) -> Option<(Pane, usize, usize)> {
+        let v = self.pane.viewport;
+        if self.map.is_empty() {
+            return None;
+        }
+        let pane = pane_hint.unwrap_or_else(|| {
+            if self.effective == DiffLayout::SideBySide {
+                if pos.x < self.geom[1].x { Pane::Left } else { Pane::Right }
+            } else {
+                Pane::Unified
+            }
+        });
+        let g = self.pane_geom(pane);
+        let y = pos.y - v.y + self.pane.offset().y;
+        let i = self.row_at(y);
+        let row = self.map.row(&self.model, i)?;
+        let text = self.text_for(&row, pane)?;
+        let sub = if self.heights.is_empty() {
+            0
+        } else {
+            (((y - self.row_top(i)) / self.m.row).max(0.) as usize).min(self.rows_of(i) - 1)
+        };
+        let col = (pos.x - g.code_x + if self.wrap { 0. } else { self.pane.offset().x }) / self.m.cw;
+        let byte = if self.wrap && self.rows_of(i) > 1 {
+            let b = wrap_breaks(text, self.wrap_cols, TAB);
+            let start = if sub == 0 { 0 } else { b.get(sub - 1).copied().unwrap_or(text.len()) };
+            let end = b.get(sub).copied().unwrap_or(text.len());
+            let base = col_of_byte(text, start, TAB) as f32;
+            byte_at_col(text, base + col, TAB).clamp(start, end)
+        } else {
+            byte_at_col(text, col, TAB)
+        };
+        Some((pane, i, byte))
+    }
+
+    /// The text currently selected, if any.
+    #[must_use]
+    pub fn selected_text(&self) -> Option<String> {
+        let s = self.sel?;
+        let (a, b) = if s.anchor <= s.head { (s.anchor, s.head) } else { (s.head, s.anchor) };
+        if a == b {
+            return None;
+        }
+        let mut out = String::new();
+        for i in a.0..=b.0.min(self.map.len().saturating_sub(1)) {
+            let Some(row) = self.map.row(&self.model, i) else { continue };
+            let Some(t) = self.text_for(&row, s.pane) else { continue };
+            let from = if i == a.0 { a.1.min(t.len()) } else { 0 };
+            let to = if i == b.0 { b.1.min(t.len()) } else { t.len() };
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&t[from..to.max(from)]);
+        }
+        Some(out)
+    }
+
+    /// Copies the selection to the clipboard. Returns `false` with nothing selected.
+    pub fn copy_selection(&mut self) -> bool {
+        match self.selected_text() {
+            Some(t) => self.clipboard.borrow_mut().write_text(&t).is_ok(),
+            None => false,
+        }
+    }
+
+    fn select_all(&mut self) {
+        let pane = if self.effective == DiffLayout::SideBySide { Pane::Right } else { Pane::Unified };
+        let last = self.map.len().saturating_sub(1);
+        let end = self
+            .map
+            .row(&self.model, last)
+            .and_then(|r| self.text_for(&r, pane).map(str::len))
+            .unwrap_or(0);
+        self.sel = Some(Sel { pane, anchor: (0, 0), head: (last, end) });
+    }
+
+    fn ensure_visible(&mut self, i: usize) {
+        let top = self.row_top(i);
+        let bottom = top + self.rows_of(i) as f32 * self.m.row;
+        let y = self.pane.offset().y;
+        let h = self.pane.viewport.height;
+        let x = self.pane.offset().x;
+        if top < y {
+            self.pane.set_offset(x, top);
+        } else if bottom > y + h {
+            self.pane.set_offset(x, bottom - h);
+        }
+    }
+
+    fn move_current(&mut self, to: usize) {
+        self.current = to.min(self.map.len().saturating_sub(1));
+        self.hunk = self.map.hunk_rows().iter().position(|&r| r == self.current);
+        self.ensure_visible(self.current);
+    }
+
+    fn fold_key_at(&self, row: usize) -> Option<usize> {
+        match self.map.row(&self.model, row)? {
+            Row::Fold { key, expandable: true, .. } => Some(key),
+            _ => None,
+        }
+    }
+
+    // ---- painting --------------------------------------------------------------
+
+    fn colors(&self, ctx: &UiContext<'_>) -> Colors {
+        let p = &ctx.theme.palette;
+        let base = p.surface_sunken;
+        Colors {
+            base,
+            gutter: p.surface,
+            add: base.mix(p.success, 0.16),
+            add_gutter: p.surface.mix(p.success, 0.30),
+            add_text: base.mix(p.success, 0.34),
+            del: base.mix(p.danger, 0.16),
+            del_gutter: p.surface.mix(p.danger, 0.30),
+            del_text: base.mix(p.danger, 0.34),
+            empty: p.surface,
+            fold: p.surface_raised,
+        }
+    }
+
+    fn line_tokens(&self, new_side: bool, index: usize) -> Vec<Token> {
+        let source = Side(&self.model, new_side);
+        let hl = if new_side { &self.hl_new } else { &self.hl_old };
+        hl.borrow_mut().tokens(&source, index)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_text_pane(
+        &self,
+        c: &mut Canvas<'_>,
+        ctx: &UiContext<'_>,
+        i: usize,
+        top: f32,
+        pane: Pane,
+        row: &Row,
+        col: &Colors,
+        cache: &mut Vec<(Kind, Color)>,
+    ) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let g = self.pane_geom(pane);
+        let (num_old, num_new, kind) = match (row, pane) {
+            (Row::Context { old, new }, Pane::Unified) => (Some(old.number), Some(new.number), 0),
+            (Row::Context { old, .. }, Pane::Left) => (Some(old.number), None, 0),
+            (Row::Context { new, .. }, _) => (None, Some(new.number), 0),
+            (Row::Removed { old, .. }, _) => (Some(old.number), None, -1),
+            (Row::Added { new, .. }, _) => (None, Some(new.number), 1),
+            (Row::Changed { old, .. }, Pane::Left) => (old.map(|l| l.number), None, if old.is_some() { -1 } else { 2 }),
+            (Row::Changed { new, .. }, _) => (None, new.map(|l| l.number), if new.is_some() { 1 } else { 2 }),
+            (Row::Fold { .. }, _) => return,
+        };
+        let (bg, gutter_bg) = match kind {
+            -1 => (col.del, col.del_gutter),
+            1 => (col.add, col.add_gutter),
+            2 => (col.empty, col.empty),
+            _ => (col.base, col.gutter),
+        };
+        let height = self.rows_of(i) as f32 * self.m.row;
+        let area = Rect::new(g.x, top, g.w, height);
+        c.fill_rect(area, bg);
+        c.fill_rect(Rect::new(g.x, top, g.gutter, height), gutter_bg);
+        // Gutter: numbers and the +/- marker, so state never relies on colour alone.
+        let pad = t.spacing.s2;
+        let num_w = self.digits() as f32 * self.m.cw;
+        let small = t.type_scale.label;
+        let ink_g = ink(p.muted, gutter_bg, t);
+        let mut nx = g.x + pad;
+        mono(|| {
+            let slots: &[Option<usize>] = if pane == Pane::Unified { &[num_old, num_new] } else if pane == Pane::Left { &[num_old] } else { &[num_new] };
+            for n in slots {
+                if let Some(n) = n {
+                    let s = n.to_string();
+                    let w = font::measure_text(&s, small, FontWeight::Regular).width;
+                    c.draw_text(&s, Point::new(nx + num_w - w, top + (self.m.row - self.m.text_h) * 0.5), small, FontWeight::Regular, ink_g);
+                }
+                nx += num_w + pad * 2.;
+            }
+            let glyph = match kind {
+                -1 => "-",
+                1 => "+",
+                _ => "",
+            };
+            if !glyph.is_empty() {
+                c.draw_text(glyph, Point::new(g.code_x - self.m.cw - pad * 0.5, top + (self.m.row - self.m.text_h) * 0.5), self.m.size, FontWeight::Medium, ink(p.text, gutter_bg, t));
+            }
+        });
+        if kind == 2 {
+            return;
+        }
+        let Some(text) = self.text_for(row, pane) else { return };
+        let (line_index, new_side) = match (row, pane) {
+            (Row::Context { old, .. }, Pane::Left) => (old.index, false),
+            (Row::Context { new, .. }, _) => (new.index, true),
+            (Row::Removed { old, .. }, _) => (old.index, false),
+            (Row::Added { new, .. }, _) => (new.index, true),
+            (Row::Changed { old: Some(o), .. }, Pane::Left) => (o.index, false),
+            (Row::Changed { new: Some(n), .. }, _) => (n.index, true),
+            _ => return,
+        };
+        let tokens = self.line_tokens(new_side, line_index);
+        // Intra-line ranges for edited pairs.
+        let pair = match row {
+            Row::Removed { old, pair: Some(n) } => Some((old.index, n.index)),
+            Row::Added { new, pair: Some(o) } => Some((o.index, new.index)),
+            Row::Changed { old: Some(o), new: Some(n) } => Some((o.index, n.index)),
+            _ => None,
+        };
+        let word_bg = if kind == -1 { col.del_text } else { col.add_text };
+        let ranges: Vec<Range<usize>> = pair
+            .map(|(o, n)| {
+                let (l, r) = self.model.intra(o, n);
+                if new_side { r } else { l }
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| char_to_byte(text, r))
+            .collect();
+        let breaks = if self.rows_of(i) > 1 { wrap_breaks(text, self.wrap_cols, TAB) } else { Vec::new() };
+        let scroll_x = if self.wrap { 0. } else { self.pane.offset().x };
+        let sel = self.sel.filter(|s| s.pane == pane);
+        let clip = Rect::new(g.code_x, top, g.code_w, height);
+        c.push_clip(clip);
+        for sub in 0..self.rows_of(i) {
+            let start = if sub == 0 { 0 } else { breaks.get(sub - 1).copied().unwrap_or(text.len()) };
+            let end = breaks.get(sub).copied().unwrap_or(text.len());
+            let y = top + sub as f32 * self.m.row;
+            let base = col_of_byte(text, start, TAB);
+            let x_of = |b: usize| g.code_x - scroll_x + (col_of_byte(text, b, TAB) - base) as f32 * self.m.cw;
+            for r in &ranges {
+                let (a, b) = (r.start.max(start), r.end.min(end));
+                if a < b {
+                    c.fill_rect(Rect::new(x_of(a), y, x_of(b) - x_of(a), self.m.row), word_bg);
+                }
+            }
+            if let Some(s) = sel {
+                let (lo, hi) = if s.anchor <= s.head { (s.anchor, s.head) } else { (s.head, s.anchor) };
+                if i >= lo.0 && i <= hi.0 {
+                    let a = if i == lo.0 { lo.1 } else { 0 };
+                    let b = if i == hi.0 { hi.1 } else { text.len() };
+                    let (a, b) = (a.max(start), b.min(end));
+                    if a < b || (a == b && text.is_empty()) {
+                        let w = if text.is_empty() { self.m.cw * 0.5 } else { x_of(b) - x_of(a) };
+                        c.fill_rect(Rect::new(x_of(a), y, w, self.m.row), p.accent_soft);
+                    }
+                }
+            }
+            let text_bg = bg;
+            paint_runs(c, ctx, &self.m, text, start..end, &tokens, g.code_x - scroll_x, y, TAB, text_bg, cache);
+        }
+        c.pop_clip();
+    }
+
+    fn paint_fold(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, top: f32, row: &Row, col: &Colors, hovered: bool) {
+        let Row::Fold { hidden, expandable, header, .. } = row else { return };
+        let t = ctx.theme;
+        let p = &t.palette;
+        let v = self.pane.viewport;
+        let area = Rect::new(v.x, top, v.width, self.m.row);
+        let bg = if hovered && *expandable { p.hover } else { col.fold };
+        c.fill_rect(area, bg);
+        let text = match (header, expandable) {
+            (Some(h), _) if *hidden > 0 => format!("{h}  ({hidden} lines not shown)"),
+            (Some(h), _) => h.clone(),
+            (None, true) => format!("Show {hidden} unchanged lines"),
+            (None, false) => format!("{hidden} unchanged lines"),
+        };
+        let small = t.type_scale.label;
+        let size = copy_size(ctx).min(small.max(12.));
+        let h = font::measure_text(&text, size, FontWeight::Regular).height;
+        c.push_clip(area);
+        c.draw_text(&text, Point::new(v.x + t.spacing.s3, top + (self.m.row - h) * 0.5), size, FontWeight::Regular, ink(p.muted, bg, t));
+        c.pop_clip();
+    }
+}
+
+struct Colors {
+    base: Color,
+    gutter: Color,
+    add: Color,
+    add_gutter: Color,
+    add_text: Color,
+    del: Color,
+    del_gutter: Color,
+    del_text: Color,
+    empty: Color,
+    fold: Color,
+}
+
+fn char_to_byte(s: &str, r: Range<usize>) -> Range<usize> {
+    let at = |n: usize| s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
+    at(r.start)..at(r.end)
+}
+
+/// The plan held before the first rebuild.
+fn empty_plan() -> DisplayMap {
+    DiffModel::from_texts("", "", crate::diff::DiffOptions::default())
+        .display(DiffLayout::Unified, None, &HashSet::new())
+}
+
+impl Widget for DiffView {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let w = if c.max_width.is_finite() { c.max_width } else { ctx.theme.control_heights.md * 20. };
+        let h = if c.max_height.is_finite() { c.max_height } else { self.content_height().max(ctx.control_height()) };
+        c.constrain(Size::new(w, h))
+    }
+
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        self.m = metrics(ctx);
+        let border = ctx.theme.focus_width * 0.5;
+        let viewport = r.inset(crate::Insets::all(border));
+        self.pane.viewport = viewport;
+        self.compute_geometry(ctx);
+        if self.map_key.get().0 != self.effective {
+            self.rebuild_map();
+        }
+        let cols = {
+            let code_w = self.geom.iter().take(self.panes().len()).map(|g| g.code_w).fold(f32::MAX, f32::min);
+            ((code_w / self.m.cw).floor() as usize).max(8)
+        };
+        if self.needs_wrap || cols != self.wrap_cols {
+            self.rebuild_wrap();
+        }
+        let extra = if self.wrap {
+            0.
+        } else {
+            let widest = self.max_cols() as f32 * self.m.cw;
+            let code_w = self.geom[0].code_w;
+            (widest + self.m.cw * 2. - code_w).max(0.)
+        };
+        let content = Size::new(viewport.width + extra, self.content_height());
+        self.pane.configure(viewport, content, ctx);
+        let p = &ctx.theme.palette;
+        LayoutNode::new(self.id, "DiffView", WidgetRole::Surface, r)
+            .with_clip_policy(crate::ClipPolicy::ScrollViewport)
+            .with_contrast(p.text, p.surface_sunken, false)
+    }
+
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let col = self.colors(ctx);
+        let v = self.pane.viewport;
+        c.push_clip(self.bounds);
+        c.fill_rect(self.bounds, col.base);
+        c.push_clip(v);
+        let range = self.visible_rows();
+        self.painted.set(range.len());
+        let oy = self.pane.offset().y;
+        let mut cache: Vec<(Kind, Color)> = Vec::new();
+        for i in range {
+            let Some(row) = self.map.row(&self.model, i) else { continue };
+            let top = v.y + self.row_top(i) - oy;
+            match &row {
+                Row::Fold { .. } => self.paint_fold(c, ctx, top, &row, &col, self.hovered_fold == Some(i)),
+                _ => {
+                    for &pane in self.panes() {
+                        self.paint_text_pane(c, ctx, i, top, pane, &row, &col, &mut cache);
+                    }
+                }
+            }
+            if i == self.current && ctx.is_focused(self.id) {
+                let h = self.rows_of(i) as f32 * self.m.row;
+                c.fill_rect(Rect::new(v.x, top, t.focus_width, h), p.focus);
+            }
+        }
+        if self.effective == DiffLayout::SideBySide {
+            c.fill_rect(Rect::new(self.geom[1].x - 1., v.y, 1., v.height), p.border);
+        }
+        c.pop_clip();
+        self.pane.paint(c, ctx);
+        c.stroke_rounded_rect(self.bounds, CornerRadii::all(0.), t.focus_width * 0.5, p.border);
+        c.pop_clip();
+        if ctx.is_focus_visible(self.id) {
+            focus(c, self.bounds, CornerRadii::all(t.radii.sm), t);
+        }
+    }
+
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let repaint = EventResponse::HANDLED_REPAINT;
+        let focused = ctx.is_focused(self.id);
+        let axes = ScrollAxes { horizontal: !self.wrap, vertical: true };
+        if let Some(changed) = self.pane.handle(e, axes) {
+            if matches!(e, Event::PointerDown { .. }) {
+                return EventResponse { request_focus: true, ..repaint };
+            }
+            return EventResponse { handled: true, needs_repaint: changed, ..EventResponse::IGNORED };
+        }
+        match *e {
+            Event::PointerMove(pos) => {
+                self.last_pointer = pos;
+                let v = self.pane.viewport;
+                if self.dragging {
+                    let pane = self.sel.map(|s| s.pane);
+                    let outside = if pos.y < v.y { pos.y - v.y } else if pos.y >= v.bottom() { pos.y - v.bottom() } else { 0. };
+                    self.auto = (outside != 0.).then_some(outside);
+                    if let Some((_, row, byte)) = self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)), pane) {
+                        if let Some(s) = &mut self.sel {
+                            s.head = (row, byte);
+                        }
+                    }
+                    return EventResponse { request_tick: self.auto.is_some(), cursor: Some(CursorIcon::Text), ..repaint };
+                }
+                let hover = v.contains_half_open(pos).then(|| self.row_at(pos.y - v.y + self.pane.offset().y)).filter(|&i| self.fold_key_at(i).is_some());
+                let changed = hover != self.hovered_fold;
+                self.hovered_fold = hover;
+                let cursor = if hover.is_some() {
+                    Some(CursorIcon::Pointer)
+                } else if v.contains_half_open(pos) && !self.pane.vbar().is_some_and(|b| b.track.contains_half_open(pos)) {
+                    Some(CursorIcon::Text)
+                } else {
+                    None
+                };
+                EventResponse { needs_repaint: changed, cursor, ..EventResponse::IGNORED }
+            }
+            Event::PointerDown { pos, button: MouseButton::Left, modifiers } if self.pane.viewport.contains_half_open(pos) => {
+                let i = self.row_at(pos.y - self.pane.viewport.y + self.pane.offset().y);
+                self.current = i;
+                self.hunk = self.map.hunk_rows().iter().position(|&r| r == i);
+                if let Some(key) = self.fold_key_at(i) {
+                    self.expand(key);
+                    return EventResponse { request_focus: true, ..repaint };
+                }
+                match self.hit(pos, None) {
+                    Some((pane, row, byte)) => {
+                        let anchor = match self.sel {
+                            Some(s) if modifiers.shift && s.pane == pane => s.anchor,
+                            _ => (row, byte),
+                        };
+                        self.sel = Some(Sel { pane, anchor, head: (row, byte) });
+                        self.dragging = true;
+                    }
+                    None => self.sel = None,
+                }
+                EventResponse { request_focus: true, cursor: Some(CursorIcon::Text), ..repaint }
+            }
+            Event::MultiClick { pos, button: MouseButton::Left, count, .. } if self.pane.viewport.contains_half_open(pos) => {
+                if let Some((pane, row, byte)) = self.hit(pos, None) {
+                    let line = self.map.row(&self.model, row).and_then(|r| self.text_for(&r, pane).map(str::to_owned)).unwrap_or_default();
+                    let (a, b) = if count >= 3 { (0, line.len()) } else { let w = word_range_at(&line, byte.min(line.len())); (w.start, w.end) };
+                    self.sel = Some(Sel { pane, anchor: (row, a), head: (row, b) });
+                    self.dragging = false;
+                }
+                repaint
+            }
+            Event::PointerUp { button: MouseButton::Left, .. } if self.dragging => {
+                self.dragging = false;
+                self.auto = None;
+                repaint
+            }
+            Event::Tick { .. } if self.dragging => {
+                if let Some(d) = self.auto {
+                    let o = self.pane.offset();
+                    self.pane.set_offset(o.x, o.y + d.signum() * (d.abs() * 0.5 + 4.));
+                    let v = self.pane.viewport;
+                    let pane = self.sel.map(|s| s.pane);
+                    if let Some((_, row, byte)) = self.hit(Point::new(self.last_pointer.x, self.last_pointer.y.clamp(v.y, v.bottom() - 1.)), pane) {
+                        if let Some(s) = &mut self.sel {
+                            s.head = (row, byte);
+                        }
+                    }
+                }
+                EventResponse { request_tick: self.auto.is_some(), ..repaint }
+            }
+            Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse { request_focus: true, ..repaint },
+            Event::KeyDown { key, modifiers } if focused => {
+                let page = ((self.pane.viewport.height / self.m.row) as usize).max(1);
+                let last = self.map.len().saturating_sub(1);
+                match key {
+                    Key::Character(ch) if modifiers.primary() && ch.eq_ignore_ascii_case(&'c') => {
+                        self.copy_selection();
+                    }
+                    Key::Character(ch) if modifiers.primary() && ch.eq_ignore_ascii_case(&'a') => self.select_all(),
+                    Key::ArrowDown if modifiers.alt => {
+                        self.next_hunk();
+                    }
+                    Key::ArrowUp if modifiers.alt => {
+                        self.prev_hunk();
+                    }
+                    Key::ArrowDown => self.move_current(self.current + 1),
+                    Key::ArrowUp => self.move_current(self.current.saturating_sub(1)),
+                    Key::PageDown => self.move_current(self.current + page),
+                    Key::PageUp => self.move_current(self.current.saturating_sub(page)),
+                    Key::Home => self.move_current(0),
+                    Key::End => self.move_current(last),
+                    Key::ArrowLeft | Key::ArrowRight if !self.wrap => {
+                        let o = self.pane.offset();
+                        let d = self.m.cw * 4.;
+                        self.pane.set_offset(o.x + if key == Key::ArrowRight { d } else { -d }, o.y);
+                    }
+                    Key::Enter => {
+                        if let Some(k) = self.fold_key_at(self.current) {
+                            self.expand(k);
+                        }
+                    }
+                    Key::Escape if self.sel.is_some() => self.sel = None,
+                    Key::Escape => return EventResponse { release_focus: true, ..repaint },
+                    _ => return EventResponse::IGNORED,
+                }
+                repaint
+            }
+            Event::FocusLost => {
+                self.dragging = false;
+                self.auto = None;
+                repaint
+            }
+            _ => EventResponse::IGNORED,
+        }
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.dragging && self.auto.is_some()
+    }
+}

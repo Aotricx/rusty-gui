@@ -87,7 +87,8 @@ pub fn expand_tabs(text: &str, start: usize, tab: usize) -> String {
 
 /// Byte offsets within `line` where each continuation row starts when wrapped to
 /// `cols` cells. Breaks fall after the last space or `-` that fits, else mid-word.
-fn wrap_breaks(line: &str, cols: usize, tab: usize) -> Vec<usize> {
+#[must_use]
+pub fn wrap_breaks(line: &str, cols: usize, tab: usize) -> Vec<usize> {
     let mut breaks = Vec::new();
     let (mut col, mut row_start_col, mut row_start) = (0usize, 0usize, 0usize);
     let mut soft: Option<(usize, usize)> = None;

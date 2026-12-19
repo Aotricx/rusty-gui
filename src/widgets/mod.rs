@@ -184,6 +184,7 @@ pub mod balanced_grid;
 pub mod button;
 pub mod card;
 pub mod code_block;
+pub(crate) mod code_surface;
 pub mod color_picker;
 pub mod combo_box;
 pub mod component;
@@ -192,6 +193,7 @@ pub mod context_menu;
 pub mod data_viz;
 pub mod date_picker;
 pub mod dialog;
+pub mod diff_view;
 pub mod drag_list;
 pub mod icon;
 pub mod image;
@@ -247,6 +249,7 @@ pub use data_viz::{
     StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone,
 };
 pub use date_picker::{DatePicker, SimpleDate};
+pub use diff_view::DiffView;
 pub use dialog::{
     Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
 };

@@ -22,17 +22,6 @@ pub struct DiffOptions {
     pub ignore_trim_whitespace: bool,
 }
 
-/// Role of a line in a unified row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineKind {
-    /// Present on both sides.
-    Context,
-    /// Only in the old text.
-    Removed,
-    /// Only in the new text.
-    Added,
-}
-
 /// A line of one side: its position in that side's line store and its displayed number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineRef {
@@ -85,9 +74,6 @@ pub enum Row {
         new: Option<LineRef>,
     },
 }
-
-/// Alias used by callers that only render side-by-side rows.
-pub type SplitRow = Row;
 
 #[derive(Default)]
 struct Lines {
@@ -282,6 +268,28 @@ impl DiffModel {
         self.new.get(index)
     }
 
+    /// Number of lines on the old side.
+    #[must_use]
+    pub fn old_len(&self) -> usize {
+        self.old.len()
+    }
+
+    /// Number of lines on the new side.
+    #[must_use]
+    pub fn new_len(&self) -> usize {
+        self.new.len()
+    }
+
+    /// Largest line number either side shows, for sizing the gutter.
+    #[must_use]
+    pub fn max_line_number(&self) -> usize {
+        self.segs
+            .iter()
+            .map(|s| (s.old_no + s.old.len()).max(s.new_no + s.new.len()))
+            .max()
+            .unwrap_or(1)
+    }
+
     /// Number of changed regions (hunks to step through).
     #[must_use]
     pub fn change_count(&self) -> usize {
@@ -326,7 +334,7 @@ impl DiffModel {
         layout: DiffLayout,
         context: Option<usize>,
         expanded: &HashSet<usize>,
-    ) -> DisplayMap<'_> {
+    ) -> DisplayMap {
         let mut blocks = Vec::new();
         let n = self.segs.len();
         for (i, s) in self.segs.iter().enumerate() {
@@ -403,7 +411,6 @@ impl DiffModel {
         }
         starts.push(total);
         DisplayMap {
-            model: self,
             layout,
             blocks,
             starts,
@@ -440,17 +447,17 @@ enum Block {
     },
 }
 
-/// Row source for one layout and folding state. Rows are built on demand, so a
-/// million-line diff costs memory proportional to its block count.
-pub struct DisplayMap<'a> {
-    model: &'a DiffModel,
+/// Row plan for one layout and folding state. Rows are built on demand from the
+/// [`DiffModel`] it was made from, so a million-line diff costs memory
+/// proportional to its block count.
+pub struct DisplayMap {
     layout: DiffLayout,
     blocks: Vec<Block>,
     starts: Vec<usize>,
     hunks: Vec<usize>,
 }
 
-impl DisplayMap<'_> {
+impl DisplayMap {
     /// Total rows.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -471,7 +478,7 @@ impl DisplayMap<'_> {
 
     /// Builds row `i`, or `None` past the end.
     #[must_use]
-    pub fn row(&self, i: usize) -> Option<Row> {
+    pub fn row(&self, model: &DiffModel, i: usize) -> Option<Row> {
         if i >= self.len() {
             return None;
         }
@@ -490,7 +497,7 @@ impl DisplayMap<'_> {
                 header: header.clone(),
             },
             Block::Equal { seg, skip, .. } => {
-                let s = &self.model.segs[*seg];
+                let s = &model.segs[*seg];
                 let off = skip + k;
                 Row::Context {
                     old: LineRef {
@@ -504,7 +511,7 @@ impl DisplayMap<'_> {
                 }
             }
             Block::Change { seg } => {
-                let s = &self.model.segs[*seg];
+                let s = &model.segs[*seg];
                 let old = |j: usize| (j < s.old.len()).then(|| LineRef {
                     index: s.old.start + j,
                     number: s.old_no + j,

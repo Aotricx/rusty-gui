@@ -6,5 +6,5 @@ mod model;
 mod patch;
 
 pub use engine::{Change, diff_slices, intra_line};
-pub use model::{DiffLayout, DiffModel, DiffOptions, LineKind, Row, SplitRow};
+pub use model::{DiffLayout, DiffModel, DiffOptions, DisplayMap, LineRef, Row};
 pub use patch::{FilePatch, parse_patch};
