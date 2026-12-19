@@ -283,3 +283,44 @@ When generating or modifying ANY UI with `rusty-gui`, run this exact loop until 
    cargo run --example my_app -- --snapshot .private/evidence/my-app-light.png --light
    ```
 4. **Visually inspect both PNGs** — verify margins, alignment, text wrapping/clipping, contrast, and calm visual hierarchy before declaring the UI finished!
+
+---
+
+## Deterministic async tests (`TestScheduler`)
+
+`rusty_gui::runtime::TestScheduler` runs tasks, blocking jobs and timers on the calling thread. A
+seeded generator chooses which ready unit runs next, so one seed always replays the same
+interleaving and different seeds explore different orders. Virtual time never moves on its own: it
+advances through `advance(dur)` or, in `run_to_quiescence` / `block_on`, by jumping to the next
+timer once everything is parked. Work that is parked with no timer left is reported as
+`SchedulerError::Deadlock`; a runaway loop hits `StepLimit`.
+
+```rust
+use rusty_gui::runtime::{with_scheduler, failing_seeds, TestScheduler};
+with_scheduler(|s| {                       // runs once per seed
+    let s2 = s.clone();
+    s.spawn(async move { s2.sleep(Duration::from_secs(5)).await; /* ... */ });
+    s.run_to_completion().unwrap();        // virtual time jumps, no real sleeping
+});
+```
+
+- **Seeds:** `seeds()` returns 16 fixed seeds by default. `SEED=<n>` replays one seed,
+  `ITERATIONS=<k>` runs seeds `0..k`, both give `SEED..SEED+k`. `for_each_seed` / `with_scheduler`
+  name the failing seed and print `replay with SEED=<n>`.
+- **Driver:** `RuntimeDriver::deterministic_seeded(seed)` returns `(driver, scheduler)`; `Task`s,
+  blocking work, `Task::after` and subscriptions all run on the scheduler. Use `advance_time` for
+  virtual time and `scheduler.trace_string()` / `trace_hash()` to compare schedules.
+- **Races:** `TestScheduler::fifo()` imitates a plain executor and hides ordering bugs.
+  `failing_seeds(0..64, body)` lists the seeds whose interleaving breaks a fixture (see
+  `tests/deterministic.rs`). Use `scheduler.yield_now()` to mark interleaving points.
+- **Panics in tasks** are contained by the executor; record a flag and assert after the run.
+
+## SVG (`rusty_gui::svg`, `Svg` widget)
+
+`SvgDocument::parse(src)` handles `svg`, `g`, `path` (full `d` grammar, arcs to cubics), `rect`
+(`rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `use` (local `href`), `transform`,
+presentation attributes and inline `style` (fill, stroke, widths, caps, joins, opacities,
+fill-rule). Gradients, filters, masks, clip paths, markers, text, `<style>` sheets and dash arrays
+are skipped and listed in `doc.warnings()`. `currentColor` is resolved to a theme token through
+`SvgTint` (`Text`, `Muted`, `Accent`, `Success`, `Warning`, `Danger`, `Info`). Build widgets with
+`Svg::new(doc, "alt text")` or `Svg::decorative(doc)`; rasters are cached per size, scale and tint.

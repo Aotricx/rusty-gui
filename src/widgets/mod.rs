@@ -212,6 +212,7 @@ pub mod search_field;
 pub mod segmented;
 pub mod sensor;
 pub mod slider;
+pub mod svg;
 pub mod table;
 pub mod tabs;
 pub mod terminal;
@@ -271,6 +272,7 @@ pub use search_field::SearchField;
 pub use segmented::{SegmentOption, SegmentedControl};
 pub use sensor::{Observation, Sensor};
 pub use slider::{ProgressBar, ProgressTone, Slider};
+pub use svg::{Svg, SvgTint};
 pub use table::{
     ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
 };

@@ -12,7 +12,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
@@ -34,6 +34,9 @@ struct ExecutorInner {
     ready: Mutex<VecDeque<Arc<Runnable>>>,
     available: Condvar,
     stopping: AtomicBool,
+    next_id: AtomicU64,
+    /// Registry of every spawned task; only populated by manually stepped executors.
+    registry: Option<Mutex<Vec<Arc<Runnable>>>>,
 }
 
 impl ExecutorInner {
@@ -56,6 +59,7 @@ impl ExecutorInner {
 }
 
 struct Runnable {
+    id: u64,
     future: Mutex<Option<BoxFuture<()>>>,
     scheduler: Weak<ExecutorInner>,
     status: AtomicU8,
@@ -63,8 +67,9 @@ struct Runnable {
 }
 
 impl Runnable {
-    fn new(future: BoxFuture<()>, scheduler: Weak<ExecutorInner>) -> Arc<Self> {
+    fn new(id: u64, future: BoxFuture<()>, scheduler: Weak<ExecutorInner>) -> Arc<Self> {
         Arc::new(Self {
+            id,
             future: Mutex::new(Some(future)),
             scheduler,
             status: AtomicU8::new(STATE_QUEUED),
@@ -348,6 +353,8 @@ impl TaskHandle {
 }
 
 /// Multi-threaded wake-driven async executor built exclusively on Rust `std`.
+///
+/// [`Executor::manual`] builds a thread-free variant stepped by hand for deterministic tests.
 pub struct Executor {
     inner: Arc<ExecutorInner>,
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -386,6 +393,8 @@ impl Executor {
             ready: Mutex::new(VecDeque::new()),
             available: Condvar::new(),
             stopping: AtomicBool::new(false),
+            next_id: AtomicU64::new(0),
+            registry: None,
         });
 
         let mut handles = Vec::with_capacity(count);
@@ -408,6 +417,74 @@ impl Executor {
             workers: Mutex::new(handles),
             worker_count: count,
         }
+    }
+
+    /// Creates a thread-free executor whose ready tasks run only when the owner calls
+    /// [`Self::run_ready`]. Used by the deterministic test scheduler to pick the next task
+    /// from a seeded random generator instead of the operating system.
+    #[must_use]
+    pub fn manual() -> Self {
+        let inner = Arc::new(ExecutorInner {
+            ready: Mutex::new(VecDeque::new()),
+            available: Condvar::new(),
+            stopping: AtomicBool::new(false),
+            next_id: AtomicU64::new(0),
+            registry: Some(Mutex::new(Vec::new())),
+        });
+        Self {
+            inner,
+            workers: Mutex::new(Vec::new()),
+            worker_count: 0,
+        }
+    }
+
+    /// Whether this executor is manually stepped (see [`Self::manual`]).
+    #[must_use]
+    pub fn is_manual(&self) -> bool {
+        self.inner.registry.is_some()
+    }
+
+    /// Number of tasks currently queued to run. Cancelled tasks are discarded first.
+    #[must_use]
+    pub fn ready_len(&self) -> usize {
+        let mut ready = self
+            .inner
+            .ready
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        ready.retain(|r| !r.is_complete());
+        ready.len()
+    }
+
+    /// Polls the queued task at `index` (in queue order) once and returns its stable id.
+    ///
+    /// Returns `None` when `index` is out of range. Task ids count up from zero in spawn order.
+    pub fn run_ready(&self, index: usize) -> Option<u64> {
+        let runnable = {
+            let mut ready = self
+                .inner
+                .ready
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            ready.retain(|r| !r.is_complete());
+            ready.remove(index)?
+        };
+        let id = runnable.id;
+        runnable.poll();
+        Some(id)
+    }
+
+    /// Number of spawned tasks that have neither completed nor been cancelled.
+    ///
+    /// Only tracked by [`Self::manual`] executors; others report zero.
+    #[must_use]
+    pub fn live_tasks(&self) -> usize {
+        let Some(registry) = &self.inner.registry else {
+            return 0;
+        };
+        let mut tasks = registry.lock().unwrap_or_else(PoisonError::into_inner);
+        tasks.retain(|r| !r.is_complete());
+        tasks.len()
     }
 
     /// Returns the number of worker threads driving this executor.
@@ -462,8 +539,15 @@ impl Executor {
             };
         }
 
-        let runnable = Runnable::new(future, Arc::downgrade(&self.inner));
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let runnable = Runnable::new(id, future, Arc::downgrade(&self.inner));
         let weak_runnable = Arc::downgrade(&runnable);
+        if let Some(registry) = &self.inner.registry {
+            registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Arc::clone(&runnable));
+        }
 
         for handle in aborts {
             let weak_for_hook = Weak::clone(&weak_runnable);
@@ -501,6 +585,12 @@ impl Executor {
             runnable.cancel();
         }
         self.inner.available.notify_all();
+        if let Some(registry) = &self.inner.registry {
+            let all = std::mem::take(&mut *registry.lock().unwrap_or_else(PoisonError::into_inner));
+            for runnable in all {
+                runnable.cancel();
+            }
+        }
 
         let handles = {
             let mut guard = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
