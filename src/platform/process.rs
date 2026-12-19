@@ -140,13 +140,28 @@ pub enum GroupSignal {
 /// placed in a new job object that is registered under its process id (descendants
 /// started before the assignment completes can escape; this window is a few microseconds).
 ///
+/// An executable that was just written (by an installer, an updater or another thread) can still
+/// be open for writing in a child forked elsewhere in the process until that child execs, and
+/// `exec` then fails with `ETXTBSY`. The window is short, so the start is retried briefly
+/// (up to half a second) on that error alone; any other failure returns at once.
+///
 /// # Errors
 /// Whatever spawning (or job creation on Windows) reports.
 pub fn spawn_group_leader(cmd: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0).spawn()
+        cmd.process_group(0);
+        let mut attempt = 0u32;
+        loop {
+            match cmd.spawn() {
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && attempt < 50 => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                other => return other,
+            }
+        }
     }
     #[cfg(windows)]
     {
