@@ -385,6 +385,14 @@ impl CodeModel {
         self.goal = Some(goal);
     }
 
+    /// Replaces only the primary selection.
+    pub fn set_primary(&mut self, s: Selection) {
+        let s = Selection { anchor: self.clamp(s.anchor), head: self.clamp(s.head) };
+        self.sel[self.primary] = s;
+        self.normalize(self.primary);
+        self.goal = None;
+    }
+
     /// Moves the primary head to `offset`, keeping its anchor when `extend`;
     /// other cursors stay.
     pub fn place(&mut self, offset: usize, extend: bool) {

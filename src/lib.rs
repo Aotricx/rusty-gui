@@ -109,5 +109,5 @@ pub use widgets::{
     TileStrip, Timeline, TimelineEvent, TitleBar, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
     UptimeStrip, VerticalSlider, VirtualList,
 };
-pub use widgets::DiffView;
+pub use widgets::{CodeEditor, DiffView};
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

@@ -147,6 +147,10 @@ impl Button {
         self.variant = variant;
         self
     }
+    /// Changes the emphasis of an existing button, e.g. to show a toggle's state.
+    pub fn set_variant(&mut self, variant: ButtonVariant) {
+        self.variant = variant;
+    }
     /// Chooses the desired desktop size.
     #[must_use]
     pub fn with_size(mut self, size: ButtonSize) -> Self {
