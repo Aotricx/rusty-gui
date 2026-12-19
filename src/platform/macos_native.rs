@@ -13,6 +13,9 @@ use std::{
 unsafe extern "C" {
     static NSPasteboardTypeFileURL: Id;
     static NSPasteboardTypeString: Id;
+    static NSPasteboardTypePNG: Id;
+    static NSPasteboardTypeTIFF: Id;
+    static NSPasteboardTypeURL: Id;
 }
 unsafe extern "C" {
     fn object_getClass(obj: Id) -> Id;
@@ -461,7 +464,13 @@ pub fn remove_tray() -> Result<(), String> {
 pub(super) unsafe fn accept_drops(view: Id) {
     unsafe {
         let types = msg_id(cls("NSMutableArray"), sel("array"));
-        for ty in [NSPasteboardTypeFileURL, NSPasteboardTypeString] {
+        for ty in [
+            NSPasteboardTypeFileURL,
+            NSPasteboardTypeString,
+            NSPasteboardTypeURL,
+            NSPasteboardTypePNG,
+            NSPasteboardTypeTIFF,
+        ] {
             msg_void_id(types, sel("addObject:"), ty);
         }
         msg_void_id(view, sel("registerForDraggedTypes:"), types);
@@ -485,7 +494,13 @@ unsafe fn payload(board: Id) -> Option<DropPayload> {
             })
             .collect();
         if files.is_empty() {
-            string(object(board, "stringForType:", NSPasteboardTypeString)).map(DropPayload::Text)
+            crate::clipboard::macos::pasteboard_png(board)
+                .map(DropPayload::Png)
+                .or_else(|| {
+                    string(object(board, "stringForType:", NSPasteboardTypeURL))
+                        .or_else(|| string(object(board, "stringForType:", NSPasteboardTypeString)))
+                        .map(DropPayload::Text)
+                })
         } else {
             Some(DropPayload::Files(files))
         }
@@ -798,6 +813,21 @@ mod tests {
                 YES
             );
             let text = payload(board);
+            msg_usize(board, sel("clearContents"));
+            let data: unsafe extern "C" fn(Id, Sel, *const u8, usize) -> Id =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            let bytes = crate::clipboard::PNG_SIGNATURE;
+            let image = data(
+                cls("NSData"),
+                sel("dataWithBytes:length:"),
+                bytes.as_ptr(),
+                bytes.len(),
+            );
+            assert_eq!(
+                put(board, sel("setData:forType:"), image, NSPasteboardTypePNG),
+                YES
+            );
+            assert_eq!(payload(board), Some(DropPayload::Png(bytes.to_vec())));
             msg_void(board, sel("releaseGlobally"));
             assert_eq!(
                 paths,

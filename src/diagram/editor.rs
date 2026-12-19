@@ -2680,6 +2680,15 @@ impl DiagramState {
 
     fn drop_files(&mut self, pos: Point, payload: &DropPayload) -> Handled {
         match payload {
+            DropPayload::Png(bytes) => {
+                if bytes.len() <= 25 * 1024 * 1024
+                    && self.insert_image(bytes, Some(pt(self.to_scene(pos))))
+                {
+                    HANDLED
+                } else {
+                    IGNORED
+                }
+            }
             DropPayload::Files(paths) => {
                 let at = self.to_scene(pos);
                 let mut any = false;

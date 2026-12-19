@@ -287,29 +287,7 @@ impl Clipboard for MacOsClipboard {
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
         let _pool = AutoreleasePool::new();
         let pb = unsafe { general_pasteboard() }?;
-        unsafe {
-            let png = msg_id_id(pb, sel("dataForType:"), NSPasteboardTypePNG);
-            if let Some(bytes) = ns_data_to_vec(png) {
-                return Ok(Some(bytes));
-            }
-            // Many apps publish only TIFF; re-encode through NSBitmapImageRep.
-            let tiff = msg_id_id(pb, sel("dataForType:"), NSPasteboardTypeTIFF);
-            if tiff.is_null() {
-                return Ok(None);
-            }
-            let rep = msg_id_id(cls("NSBitmapImageRep"), sel("imageRepWithData:"), tiff);
-            if rep.is_null() {
-                return Ok(None);
-            }
-            // NSBitmapImageFileTypePNG = 4
-            let data = msg_id_isize_id(
-                rep,
-                sel("representationUsingType:properties:"),
-                4,
-                ptr::null_mut(),
-            );
-            Ok(ns_data_to_vec(data))
-        }
+        Ok(unsafe { pasteboard_png(pb) })
     }
 
     fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
@@ -336,5 +314,33 @@ impl Clipboard for MacOsClipboard {
             }
         }
         Ok(())
+    }
+}
+
+/// Read PNG or TIFF from the supplied live NSPasteboard without ever falling
+/// back to the general clipboard when the caller passed a drag pasteboard.
+pub(crate) unsafe fn pasteboard_png(pb: Id) -> Option<Vec<u8>> {
+    unsafe {
+        let png = msg_id_id(pb, sel("dataForType:"), NSPasteboardTypePNG);
+        if let Some(bytes) = ns_data_to_vec(png) {
+            return Some(bytes);
+        }
+        // Many apps publish only TIFF; re-encode through NSBitmapImageRep.
+        let tiff = msg_id_id(pb, sel("dataForType:"), NSPasteboardTypeTIFF);
+        if tiff.is_null() {
+            return None;
+        }
+        let rep = msg_id_id(cls("NSBitmapImageRep"), sel("imageRepWithData:"), tiff);
+        if rep.is_null() {
+            return None;
+        }
+        // NSBitmapImageFileTypePNG = 4
+        let data = msg_id_isize_id(
+            rep,
+            sel("representationUsingType:properties:"),
+            4,
+            ptr::null_mut(),
+        );
+        ns_data_to_vec(data)
     }
 }

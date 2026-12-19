@@ -125,6 +125,8 @@ pub enum DragPhase {
 /// Payload carried by an OS drag-and-drop operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropPayload {
+    /// Encoded PNG from an image drag without a file path.
+    Png(Vec<u8>),
     /// One or more filesystem paths dropped from the OS.
     Files(Vec<PathBuf>),
     /// Plain UTF-8 text dropped from another application.

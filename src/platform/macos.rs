@@ -833,6 +833,17 @@ extern "C" fn backing_changed(view: Id, _cmd: Sel, _notice: Id) {
     }
 }
 
+extern "C" fn view_accepts_first_mouse(view: Id, _cmd: Sel, _event: Id) -> Bool {
+    if live(view).is_some_and(|s| {
+        s.try_borrow()
+            .is_ok_and(|s| super::macos_panel::takes_first_mouse(s.window.kind))
+    }) {
+        YES
+    } else {
+        NO
+    }
+}
+
 extern "C" fn view_accepts_first_responder(_self: Id, _cmd: Sel) -> Bool {
     YES
 }
@@ -1438,6 +1449,12 @@ pub(super) fn register_objc_classes() {
             );
             class_addMethod(
                 view,
+                sel("acceptsFirstMouse:"),
+                view_accepts_first_mouse as *const c_void,
+                bool_arg.as_ptr(),
+            );
+            class_addMethod(
+                view,
                 sel("acceptsFirstResponder"),
                 view_accepts_first_responder as *const c_void,
                 bool_getter.as_ptr(),
@@ -1687,7 +1704,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
             WindowKind::Normal => (cls("NSWindow"), 1 | 2 | 4 | if resizable { 8 } else { 0 }),
             WindowKind::Panel(style) => (
                 super::macos_panel::class(style.focusable),
-                super::macos_panel::style_mask(&style),
+                super::macos_panel::style_mask(&style, resizable),
             ),
         };
         let window_alloc = msg_id(class, sel("alloc"));

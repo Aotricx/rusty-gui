@@ -2,7 +2,10 @@
 //! the pointer through, show on every Space, and be positioned in screen points.
 
 use super::macos::*;
-use crate::{Point, window::PanelStyle};
+use crate::{
+    Point,
+    window::{PanelStyle, WindowKind},
+};
 use std::ffi::c_char;
 use std::sync::Once;
 
@@ -64,9 +67,22 @@ pub(super) fn class(focusable: bool) -> Id {
     cls(name)
 }
 
-/// The style mask for a panel: borderless, plus non-activating when it never takes focus.
-pub(super) fn style_mask(style: &PanelStyle) -> usize {
-    if style.focusable { 0 } else { NONACTIVATING }
+// A passive panel never becomes key. Its first press still has to reach
+// the view, even when another application owns the keyboard.
+pub(super) fn takes_first_mouse(kind: WindowKind) -> bool {
+    matches!(kind,WindowKind::Panel(style) if !style.click_through)
+}
+
+/// Interactive panels may opt into NSWindowStyleMaskResizable. Passive
+/// overlays stay borderless and never expose draggable resize edges.
+pub(super) fn style_mask(style: &PanelStyle, resizable: bool) -> usize {
+    if !style.focusable {
+        NONACTIVATING
+    } else if resizable {
+        8
+    } else {
+        0
+    }
 }
 
 /// Height of the primary display, the reference for flipping y between top-left screen
@@ -151,5 +167,22 @@ pub(super) unsafe fn move_to(window: Id, at: Point) {
         let set: unsafe extern "C" fn(Id, Sel, NSRect, Bool) =
             std::mem::transmute(objc_msgSend as *const std::ffi::c_void);
         set(window, sel("setFrame:display:"), framed, YES);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn passive_clicks_and_resize_follow_panel_contract() {
+        let mut style = PanelStyle::overlay();
+        assert!(!takes_first_mouse(WindowKind::Panel(style)));
+        style.click_through = false;
+        assert!(takes_first_mouse(WindowKind::Panel(style)));
+        assert!(!takes_first_mouse(WindowKind::Normal));
+        assert_eq!(style_mask(&style, true), NONACTIVATING);
+        style.focusable = true;
+        assert_eq!(style_mask(&style, true), 8);
+        assert_eq!(style_mask(&style, false), 0);
     }
 }

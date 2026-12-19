@@ -103,6 +103,7 @@ impl Desktop {
     }
     fn received(&mut self, payload: DropPayload) {
         self.status = match payload {
+            DropPayload::Png(bytes) => format!("Received a PNG ({} bytes)", bytes.len()),
             DropPayload::Files(files) => format!("Received {} file(s)", files.len()),
             DropPayload::Text(text) => format!(
                 "Received text  ·  {}",
