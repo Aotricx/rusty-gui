@@ -139,7 +139,9 @@ impl KeyContext {
     }
 }
 
-/// Parsed context predicate. See the [module docs](self) for the grammar.
+/// Parsed context predicate: `Editor`, `mode == full`, `mode != full`, `!readonly`, `a && b`,
+/// `a || b`, parentheses, and the descendant operator `Workspace > Editor` (precedence, loosest
+/// to tightest: `||`, `&&`, `==` / `!=`, `>`, `!`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextPredicate {
     /// The context contains the identifier or key.

@@ -6,7 +6,7 @@
 //!
 //! The module answers these questions without touching any OS API:
 //!
-//! * which `UIA_ControlTypeId` an [`AccessRole`] maps to ([`control_type`]),
+//! * which `UIA_ControlTypeId` an [`AccessRole`] maps to ([`control_type()`]),
 //! * which control patterns a node exposes ([`patterns_for`]) and which model action each
 //!   pattern method performs ([`invoke_action`], [`range_set_action`], …),
 //! * the value of each UIA property ([`property_value`]),

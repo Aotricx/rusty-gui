@@ -109,7 +109,7 @@ struct Tap {
     count: u8,
 }
 
-/// Stateful recognizer; see the [module docs](self).
+/// Stateful recognizer; tuned by [`GestureConfig`].
 #[derive(Debug)]
 pub struct GestureRecognizer {
     config: GestureConfig,

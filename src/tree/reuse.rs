@@ -1,9 +1,9 @@
 //! Frame-to-frame reuse of unchanged subtrees: counters, the per-window reuse mode, and the
-//! cache slot a [`Lazy`](crate::widgets::Lazy) wrapper keeps on its persistent [`Tree`] node.
+//! cache slot a [`Lazy`](crate::widgets::Lazy) wrapper keeps on its persistent [`Tree`](crate::tree::Tree) node.
 //!
 //! # Design
 //!
-//! A `Lazy` subtree stores, on its own [`Tree`] node, the revision of the description it was
+//! A `Lazy` subtree stores, on its own [`Tree`](crate::tree::Tree) node, the revision of the description it was
 //! last reconciled against plus two independently validated entries:
 //!
 //! * **layout entry** – the `LayoutNode`, valid while the constraints, theme, scale, compact

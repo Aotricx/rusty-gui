@@ -2,7 +2,7 @@
 //!
 //! [`Lazy::view`] shares the element description while its key is unchanged. On top of that,
 //! the wrapped subtree keeps its previous *work product* on its persistent
-//! [`Tree`](crate::tree::Tree) node (see [`crate::tree::reuse`]): a key hit skips
+//! [`Tree`] node (see [`crate::tree::reuse`]): a key hit skips
 //! reconciliation, an otherwise-clean subtree skips measuring/layout, and an otherwise-clean,
 //! unmoved subtree re-inserts its recorded scene fragment instead of painting.
 use crate::{
