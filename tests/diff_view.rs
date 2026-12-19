@@ -31,6 +31,7 @@ fn matrix(mut f: impl FnMut(&UiContext<'_>)) {
 }
 fn key(k: Key, m: Modifiers) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: m,
     }

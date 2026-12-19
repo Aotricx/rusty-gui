@@ -116,6 +116,7 @@ fn ctx(theme: &Theme, id: Option<WidgetId>, compact: bool) -> UiContext<'_> {
 }
 fn key(k: Key, shift: bool) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers {
             shift,
@@ -262,6 +263,7 @@ fn keyboard_navigation_selection_and_activation() {
     assert_eq!(g.take_activated(), Some(id));
     g.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Character('a'),
             modifiers: primary(),
         },

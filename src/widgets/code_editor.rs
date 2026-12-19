@@ -1049,7 +1049,7 @@ impl CodeEditor {
         if !in_bar && !keyboard {
             return None;
         }
-        if let Event::KeyDown { key, modifiers } = e {
+        if let Event::KeyDown { key, modifiers, .. } = e {
             if keyboard {
                 match key {
                     Key::Escape => {
@@ -1329,7 +1329,7 @@ impl CodeEditor {
                 request_focus: true,
                 ..repaint
             },
-            Event::KeyDown { key, modifiers } if focused => {
+            Event::KeyDown { key, modifiers, .. } if focused => {
                 self.blink_ms = 0.;
                 if self.key(*key, *modifiers) {
                     repaint

@@ -1206,7 +1206,7 @@ impl Widget for DiffView {
                 request_focus: true,
                 ..repaint
             },
-            Event::KeyDown { key, modifiers } if focused => {
+            Event::KeyDown { key, modifiers, .. } if focused => {
                 let page = ((self.pane.viewport.height / self.m.row) as usize).max(1);
                 let last = self.map.len().saturating_sub(1);
                 match key {

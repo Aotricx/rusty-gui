@@ -31,12 +31,14 @@ fn primary() -> Modifiers {
 }
 fn key(k: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers::default(),
     }
 }
 fn chord(ch: char) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: Key::Character(ch),
         modifiers: primary(),
     }
@@ -117,6 +119,7 @@ fn typing_enter_indent_and_undo() {
     assert_eq!(e.text(), "fn f() {\n    \n}");
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Character('z'),
             modifiers: Modifiers {
                 shift: true,
@@ -171,6 +174,7 @@ fn cmd_alt_arrows_and_cmd_d_build_multi_cursors() {
     e.layout(R, &c);
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::ArrowDown,
             modifiers: Modifiers {
                 alt: true,
@@ -236,6 +240,7 @@ fn keyboard_movement_and_selection() {
     assert_eq!(e.model().primary().head, 8);
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::ArrowLeft,
             modifiers: Modifiers {
                 shift: true,
@@ -247,6 +252,7 @@ fn keyboard_movement_and_selection() {
     assert_eq!(e.model().primary().range(), 7..8);
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Home,
             modifiers: primary(),
         },
@@ -255,6 +261,7 @@ fn keyboard_movement_and_selection() {
     assert_eq!(e.model().primary().head, 0);
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::ArrowRight,
             modifiers: Modifiers {
                 alt: true,
@@ -275,6 +282,7 @@ fn clipboard_copy_cut_paste() {
     e.layout(R, &c);
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::ArrowRight,
             modifiers: Modifiers {
                 shift: true,
@@ -285,6 +293,7 @@ fn clipboard_copy_cut_paste() {
     );
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::ArrowRight,
             modifiers: Modifiers {
                 shift: true,
@@ -318,6 +327,7 @@ fn find_replace_through_the_bar() {
     // Alt+C turns on match case.
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Character('c'),
             modifiers: Modifiers {
                 alt: true,
@@ -389,6 +399,7 @@ fn large_files_paint_only_the_visible_window() {
     assert!(e.scroll_offset().y > 2.0e6);
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::End,
             modifiers: primary(),
         },
@@ -420,6 +431,7 @@ fn wrapping_scrolls_vertically_and_never_sideways() {
     let end = e.text().len();
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::End,
             modifiers: primary(),
         },
@@ -429,6 +441,7 @@ fn wrapping_scrolls_vertically_and_never_sideways() {
     // Down from inside the wrapped line moves a visual row, not a line.
     e.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: Key::Home,
             modifiers: primary(),
         },

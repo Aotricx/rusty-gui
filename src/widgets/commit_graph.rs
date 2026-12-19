@@ -796,7 +796,7 @@ impl Widget for CommitGraph {
                 }
                 None => EventResponse::IGNORED,
             },
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 if self.key(*key, *modifiers) {
                     repaint
                 } else {
