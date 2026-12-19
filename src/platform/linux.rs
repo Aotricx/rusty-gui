@@ -534,7 +534,6 @@ mod x11 {
     use std::ptr::{null, null_mut};
     use std::rc::Rc;
     use std::sync::Arc;
-    use std::time::Duration;
 
     type Handle = *mut c_void;
     type Xid = c_ulong;
