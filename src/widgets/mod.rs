@@ -232,9 +232,13 @@ pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
 };
 pub use agent::{
-    ChainOfThought, ChainStep, Checkpoint, Confirmation, ConfirmationState, Decision, Plan,
-    PlanStep, Queue, QueueItem, QueueMove, QueueSection, Reasoning, RiskLevel, Subagent, TaskItem,
-    TaskList, ThinkingKind, ThinkingState, ToolCall, ToolState,
+    ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
+    ChainStep, Checkpoint, Confirmation, ConfirmationState, Decision, FileChange, FileNode,
+    FileTree, IndicatorSize, IndicatorStyle, Orb, OrbSize, OrbState, Plan, PlanStep, Queue,
+    QueueItem, QueueMove, QueueSection, Reasoning, RiskLevel, StackFrame, StackTrace, StatusFilter,
+    Subagent, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
+    TestSuite, ThinkingKind, ThinkingState, ToolCall, ToolState, VoiceCaption, VoiceEvent,
+    VoiceSession,
 };
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
