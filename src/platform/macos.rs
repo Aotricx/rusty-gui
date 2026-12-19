@@ -132,6 +132,7 @@ pub(super) struct LiveState {
     pub(super) widget: Option<Box<dyn Widget>>,
     pixmap: Pixmap,
     metal: Option<MetalRenderer>,
+    pub(super) ax: macos_accessibility::AxState,
 }
 
 #[derive(Default)]
@@ -440,6 +441,51 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
     resp.handled
 }
 
+/// Routes an accessibility action into the window's widget tree, mirroring
+/// [`dispatch_live_event`]. Returns whether the widget handled the action.
+pub(super) fn dispatch_live_action(
+    view: Id,
+    target: crate::WidgetId,
+    action: &crate::AccessAction,
+) -> bool {
+    let Some(live) = live(view) else { return false };
+    let (resp, focus_changed) = {
+        let Ok(mut state) = live.try_borrow_mut() else {
+            return false;
+        };
+        let center = state
+            .ax
+            .center_of(target)
+            .or_else(|| state.window.layout.as_ref().map(|l| l.bounds.center()));
+        let Some(center) = center else { return false };
+        let LiveState {
+            input,
+            window,
+            widget,
+            ..
+        } = &mut *state;
+        let Some(widget) = widget else { return false };
+        let ctx = UiContext {
+            theme: &window.theme,
+            focused: window.focused,
+            scale_factor: window.scale_factor,
+            compact: window.compact,
+            focus_visible: input.focus_visible,
+        };
+        let (resp, focus) = input.perform_action(widget.as_mut(), target, action, center, ctx);
+        let focus_changed = focus != window.focused;
+        window.focus(focus);
+        state.sync_timer(view);
+        (resp, focus_changed)
+    };
+    if resp.needs_repaint || focus_changed {
+        unsafe {
+            msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+        }
+    }
+    resp.handled || resp.needs_repaint || resp.request_focus
+}
+
 extern "C" fn window_resigned(view: Id, _cmd: Sel, _notice: Id) {
     macos_input::cancel(view);
     dispatch_live_event(view, &Event::FocusLost);
@@ -491,9 +537,11 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         widget,
         pixmap,
         metal,
+        ax,
         ..
     } = &mut *state;
     let mut recorded = None;
+    let mut ax_flush = false;
     if let Some(widget) = widget {
         let ctx = UiContext {
             theme: &window.theme,
@@ -514,6 +562,13 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             widget.paint(&mut canvas, &ctx);
         }
         recorded = Some(recorder.finish());
+        if let Some(layout) = window.layout.as_ref() {
+            ax_flush = ax.update(layout, window.focused);
+        }
+    }
+    if ax_flush {
+        // Notifications post on the next run-loop turn, after this borrow ends.
+        macos_accessibility::schedule_flush(this);
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
@@ -969,6 +1024,7 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
                 widget,
                 pixmap,
                 metal,
+                ax: Default::default(),
             },
         );
         msg_void_bool(window, sel("setReleasedWhenClosed:"), YES);
@@ -1173,6 +1229,7 @@ mod tests {
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
                     metal: None,
+                    ax: Default::default(),
                 },
             );
         }

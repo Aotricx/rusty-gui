@@ -2,7 +2,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::event::{Event, EventResponse};
+use crate::accessibility::{AccessAction, keyboard_equivalent};
+use crate::event::{Event, EventResponse, Modifiers};
 use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::layout::LayoutNode;
 use crate::paint::Canvas;
@@ -25,6 +26,16 @@ impl WidgetId {
     #[must_use]
     pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
+    }
+
+    /// Derives a stable synthetic identifier for the `index`-th duplicate of this id.
+    ///
+    /// Several widgets reuse their own id for row and cell layout nodes; the accessibility tree
+    /// uses derived ids so every element stays individually addressable. Derived ids live in the
+    /// upper half of the id space and never collide with [`Self::next`].
+    #[must_use]
+    pub const fn derived(self, index: u32) -> Self {
+        Self((1 << 63) | ((self.0 & 0x7FFF_FFFF) << 32) | index as u64)
     }
 
     /// Returns the raw numeric identifier.
@@ -99,6 +110,90 @@ pub trait Widget {
     fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
         None
     }
+
+    /// Performs an assistive-technology `action` aimed at the accessibility node `target`.
+    ///
+    /// The default implementation handles actions aimed at this widget's own [`Self::id`] by
+    /// replaying the equivalent keyboard input while presenting the widget as focused: `Press`
+    /// acts like Enter, `Increment`/`Decrement` like ArrowUp/ArrowDown, `Expand`/`Collapse` like
+    /// ArrowRight/ArrowLeft, and `Focus` requests keyboard focus. Actions aimed at other ids are
+    /// [`EventResponse::IGNORED`]. Container widgets must forward the call to their children;
+    /// widgets that expose several accessibility nodes or accept `SetValue` override it.
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        keyboard_action(self, target, action, ctx)
+    }
+}
+
+/// Replays `action` as the equivalent keyboard input when it targets `widget` itself.
+///
+/// This is the default behavior of [`Widget::handle_accessibility_action`]; widgets that override
+/// the method for extra actions (`SetValue`, child nodes) call it for everything else.
+pub fn keyboard_action<W: Widget + ?Sized>(
+    widget: &mut W,
+    target: WidgetId,
+    action: &AccessAction,
+    ctx: &UiContext<'_>,
+) -> EventResponse {
+    if target != widget.id() {
+        return EventResponse::IGNORED;
+    }
+    if matches!(action, AccessAction::Focus) {
+        return EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        };
+    }
+    let Some(key) = keyboard_equivalent(action) else {
+        return EventResponse::IGNORED;
+    };
+    let focused_ctx = UiContext {
+        focused: Some(target),
+        ..*ctx
+    };
+    let mut response = widget.handle_event(
+        &Event::KeyDown {
+            key,
+            modifiers: Modifiers::default(),
+        },
+        &focused_ctx,
+    );
+    response.request_focus |= response.handled;
+    response
+}
+
+/// Replays a primary-button click at `pos`, the pointer equivalent of `Press` for widgets that
+/// expose several accessibility nodes (tabs, rows, menu items).
+pub fn pointer_action<W: Widget + ?Sized>(
+    widget: &mut W,
+    pos: Point,
+    ctx: &UiContext<'_>,
+) -> EventResponse {
+    let modifiers = Modifiers::default();
+    let button = crate::event::MouseButton::Left;
+    let down = widget.handle_event(
+        &Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        },
+        ctx,
+    );
+    let up = widget.handle_event(
+        &Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        },
+        ctx,
+    );
+    let mut merged = down.merge(up);
+    merged.request_focus |= down.request_focus || merged.handled;
+    merged
 }
 
 /// Kind of dismissable overlay registered on `LayerStack`.

@@ -104,6 +104,51 @@ impl HostInput {
         }
     }
 
+    /// Routes an assistive-technology action into `widget`, mirroring [`Self::dispatch`] focus
+    /// bookkeeping. `center` is the target's center for the pointer fallback used when no
+    /// widget on the path implements [`Widget::handle_accessibility_action`] for a `Press`.
+    fn perform_action(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        center: crate::Point,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        if self.blurred {
+            return (EventResponse::IGNORED, ctx.focused);
+        }
+        if matches!(action, crate::AccessAction::Focus) {
+            self.focus_visible = true;
+        }
+        ctx.focus_visible = self.focus_visible;
+        let mut resp = widget.handle_accessibility_action(target, action, &ctx);
+        if resp.request_focus {
+            ctx.focused = Some(widget.id());
+        }
+        if !resp.handled && !resp.needs_repaint && matches!(action, crate::AccessAction::Press) {
+            let modifiers = crate::Modifiers::default();
+            let button = crate::MouseButton::Left;
+            for event in [
+                Event::PointerDown {
+                    pos: center,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos: center,
+                    button,
+                    modifiers,
+                },
+            ] {
+                let (r, focus) = self.dispatch(widget, &event, ctx);
+                ctx.focused = focus;
+                resp = resp.merge(r);
+            }
+        }
+        (resp, ctx.focused)
+    }
+
     fn dispatch(
         &mut self,
         widget: &mut dyn Widget,

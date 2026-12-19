@@ -410,6 +410,68 @@ impl<A: Application> ApplicationHost<A> {
             ..EventResponse::IGNORED
         }
     }
+    /// Snapshot of the latest layout as an accessibility tree.
+    pub fn accessibility_tree(&self) -> Option<crate::AccessibilityTree> {
+        let layout = self.layout.as_ref()?;
+        Some(crate::AccessibilityTree::from_layout(
+            layout,
+            self.focus.focused(),
+        ))
+    }
+    /// Performs an assistive-technology action on node `target` by replaying the equivalent
+    /// pointer or keyboard input through [`Self::dispatch`]: `Press` clicks the node's center;
+    /// `Increment`, `Decrement`, `Expand` and `Collapse` focus the node and send the matching
+    /// arrow key; `Focus` moves keyboard focus. Unknown ids and other actions are ignored.
+    pub fn perform_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+    ) -> EventResponse {
+        use crate::{
+            AccessAction,
+            event::{Modifiers, MouseButton},
+        };
+        self.refresh_layout();
+        let Some(center) = self
+            .accessibility_tree()
+            .and_then(|t| t.find(target).map(|n| n.bounds.center()))
+        else {
+            return EventResponse::IGNORED;
+        };
+        let modifiers = Modifiers::default();
+        match action {
+            AccessAction::Focus => {
+                self.focus_visible = true;
+                self.focus.focus(target);
+                self.tree.mark_dirty(Invalidation::PAINT);
+                EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                }
+            }
+            AccessAction::Press => {
+                let button = MouseButton::Left;
+                let down = self.dispatch(&Event::PointerDown {
+                    pos: center,
+                    button,
+                    modifiers,
+                });
+                let up = self.dispatch(&Event::PointerUp {
+                    pos: center,
+                    button,
+                    modifiers,
+                });
+                down.merge(up)
+            }
+            other => match crate::keyboard_equivalent(other) {
+                Some(key) => {
+                    self.focus.focus(target);
+                    self.dispatch(&Event::KeyDown { key, modifiers })
+                }
+                None => EventResponse::IGNORED,
+            },
+        }
+    }
     fn draw(&self, canvas: &mut Canvas) {
         if let Some(layout) = &self.layout {
             let theme = self.theme();
@@ -543,5 +605,13 @@ impl<A: Application> Widget for ApplicationHost<A> {
     }
     fn handle_event(&mut self, e: &Event, _: &UiContext) -> EventResponse {
         self.dispatch(e)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        _: &UiContext,
+    ) -> EventResponse {
+        self.perform_accessibility_action(target, action)
     }
 }

@@ -1,8 +1,9 @@
 //! Action buttons with pointer cancellation and keyboard activation.
 use super::{Control, copy_size, label};
 use crate::{
-    Animated, Canvas, Color, Constraints, CornerRadii, Easing, Event, EventResponse, FontWeight,
-    Insets, LayoutNode, Pace, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Easing, Event, EventResponse,
+    FontWeight, Insets, LayoutNode, Pace, Rect, Semantics, Size, Theme, UiContext, Widget,
+    WidgetId, WidgetRole, font,
 };
 
 // A host replaces its tick request on every event, including pointer moves.
@@ -220,6 +221,11 @@ impl Widget for Button {
         self.control.bounds = r;
         let (ink, fill, _) = self.colors(ctx);
         LayoutNode::new(self.id(), &self.label, WidgetRole::Control, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(&self.label)
+                    .disabled(self.is_disabled()),
+            )
             .with_interactive(!self.is_disabled())
             .with_contrast(ink, fill, false)
     }

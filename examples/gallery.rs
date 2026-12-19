@@ -1321,6 +1321,49 @@ impl Widget for GalleryApp {
         self.dialog.paint(c, ctx);
         self.sheet.paint(c, ctx);
     }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        host: &UiContext<'_>,
+    ) -> EventResponse {
+        let page = self.page();
+        let ctx = &UiContext {
+            theme: &self.active_theme,
+            ..*host
+        };
+        let mut hit: Option<(WidgetId, EventResponse)> = None;
+        let mut try_widget = |w: &mut dyn Widget| {
+            if hit.is_none() {
+                let r = w.handle_accessibility_action(target, action, ctx);
+                if r.handled || r.needs_repaint || r.request_focus {
+                    hit = Some((w.id(), r));
+                }
+            }
+        };
+        try_widget(&mut self.dialog);
+        try_widget(&mut self.sheet);
+        try_widget(&mut self.prompt);
+        try_widget(&mut self.tabs);
+        try_widget(&mut self.mode);
+        for item in self.pages[page]
+            .iter_mut()
+            .flatten()
+            .flat_map(|p| &mut p.rows)
+            .flat_map(|r| &mut r.items)
+        {
+            try_widget(item.get_mut(&mut self.samples));
+        }
+        match hit {
+            Some((id, response)) => {
+                if response.request_focus {
+                    self.focus = Some(id);
+                }
+                response
+            }
+            None => EventResponse::IGNORED,
+        }
+    }
     fn handle_event(&mut self, e: &Event, host: &UiContext<'_>) -> EventResponse {
         let page = self.page();
         let ctx = &UiContext {

@@ -6,8 +6,9 @@ use super::{
     tabs::{FOCUS, focus},
 };
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode, MouseButton,
-    Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
+    EventResponse, Insets, Key, LayoutNode, MouseButton, Rect, Semantics, Size, UiContext, Widget,
+    WidgetId, WidgetRole, widget::keyboard_action,
 };
 
 /// Single-line search with a persistent leading symbol and a conditional clear action.
@@ -99,10 +100,14 @@ impl Widget for SearchField {
         let side = ctx.control_height();
         self.clear.bounds = Rect::new(r.right() - side, r.y, side, r.height);
         let enabled = !self.field.is_disabled();
-        let mut children = vec![
-            self.field
-                .layout(r.inset(Insets::symmetric(side, 0.)), &self.child(ctx)),
-        ];
+        let mut field = self
+            .field
+            .layout(r.inset(Insets::symmetric(side, 0.)), &self.child(ctx));
+        // The outer node is the search box; hide the wrapped text field from assistive tech.
+        if let Some(sem) = field.semantics.as_mut() {
+            sem.states.hidden = true;
+        }
+        let mut children = vec![field];
         if let Some(clear) = self.clear_bounds() {
             children.push(
                 LayoutNode::new(self.clear.id, "Clear search", WidgetRole::Control, clear)
@@ -115,8 +120,41 @@ impl Widget for SearchField {
             );
         }
         LayoutNode::new(self.id, "Search", WidgetRole::Control, r)
+            .with_semantics(
+                Semantics::new(AccessRole::SearchBox)
+                    .named("Search")
+                    .with_text_value(self.value())
+                    .disabled(!enabled)
+                    .with_actions(&[AccessActionKind::Focus, AccessActionKind::SetValue]),
+            )
             .with_interactive(enabled)
             .with_children(children)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if self.field.is_disabled() {
+            return EventResponse::IGNORED;
+        }
+        if target == self.clear.id && matches!(action, AccessAction::Press) {
+            self.clear_query();
+            return EventResponse::HANDLED_REPAINT;
+        }
+        if target == self.id {
+            if let AccessAction::SetValueText(text) = action {
+                let before = self.field.revision();
+                self.set_value(text.clone());
+                self.changed |= before != self.field.revision();
+                return EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+        }
+        keyboard_action(self, target, action, ctx)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;

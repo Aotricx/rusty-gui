@@ -1,7 +1,7 @@
 //! Subtree theme override wrapper widget.
 use crate::{
-    Canvas, Constraints, Event, EventResponse, LayoutNode, Rect, Size, Theme, UiContext, Widget,
-    WidgetId,
+    AccessAction, Canvas, Constraints, Event, EventResponse, LayoutNode, Rect, Size, Theme,
+    UiContext, Widget, WidgetId,
 };
 
 /// Replaces only the theme while preserving focus, scale and input density.
@@ -51,6 +51,21 @@ impl<W: Widget> Widget for Themer<W> {
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         self.child.handle_event(
             e,
+            &UiContext {
+                theme: &self.theme,
+                ..*c
+            },
+        )
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        t: WidgetId,
+        a: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        self.child.handle_accessibility_action(
+            t,
+            a,
             &UiContext {
                 theme: &self.theme,
                 ..*c

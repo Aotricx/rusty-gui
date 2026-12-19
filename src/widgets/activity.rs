@@ -5,8 +5,9 @@ use super::{
     label,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
+    WidgetRole,
 };
 use std::ops::Range;
 
@@ -231,6 +232,19 @@ impl DisplayWidget for ProgressRing {
     }
     fn indicator(&self, t: &Theme) -> Option<Color> {
         Some(t.palette.accent_ink)
+    }
+    fn semantics(&self) -> Option<crate::Semantics> {
+        let base = crate::Semantics::new(crate::AccessRole::ProgressBar).named("Progress");
+        Some(match self.percent {
+            Some(n) => base.with_value(crate::AccessValue::Number {
+                now: f64::from(n),
+                min: 0.,
+                max: 100.,
+                step: 0.,
+                text: Some(format!("{n}%")),
+            }),
+            None => base.with_text_value("In progress"),
+        })
     }
     fn tick(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.percent.is_none() {
@@ -649,6 +663,7 @@ impl Widget for ActivityRail {
         let t = ctx.theme;
         let p = t.palette;
         let mut node = LayoutNode::new(self.id(), "ActivityRail", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::List).named("Activity"))
             .with_contrast(p.text, p.surface, false);
         let body = self.body(ctx);
         for i in self.visible(ctx) {
@@ -660,6 +675,10 @@ impl Widget for ActivityRail {
                         self.row_label(i).unwrap_or_default(),
                         WidgetRole::Control,
                         bounds,
+                    )
+                    .with_semantics(
+                        Semantics::new(AccessRole::ListItem)
+                            .named(self.row_label(i).unwrap_or_else(|| "Activity".to_owned())),
                     )
                     .with_contrast(p.text, self.fill(i, ctx), false),
                 );

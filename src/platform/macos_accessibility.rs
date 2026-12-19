@@ -1,67 +1,789 @@
-//! Read-only AppKit bridge for layout-derived accessibility snapshots.
+//! NSAccessibility adapter for the platform-neutral [`crate::accessibility`] model.
+//!
+//! Every [`AccessibilityNode`] is exposed to VoiceOver and other clients as its own
+//! `NSAccessibilityElement` subclass instance carrying role, subrole, label, value, enabled,
+//! focused, selected, expanded, screen frame, parent and children. Accessibility actions
+//! (press, increment, decrement, set value, show menu, focus) are routed back into the widget as
+//! [`AccessAction`]s, and tree diffs are posted as `NSAccessibilityPostNotification` events
+//! (focus changed, value changed, layout changed, announcement).
+//!
+//! The pure parts — role/subrole string mapping and the [`ElementRegistry`] that maps native
+//! element slots to [`WidgetId`]s — carry no AppKit dependency and are unit-tested without a GUI
+//! session.
 use super::{macos::*, macos_input::screen_rect};
-use crate::window::{AccessibilityNode, AccessibilityTree, Role};
-use std::ffi::c_void;
+use crate::accessibility::{
+    AccessAction, AccessRole, AccessValue, AccessibilityChange, AccessibilityNode,
+    AccessibilityTree, LivePoliteness, NodeChange, Toggled, diff_trees,
+};
+use crate::{LayoutNode, WidgetId};
+use std::collections::HashMap;
+use std::ffi::{CStr, c_char, c_void};
+use std::sync::Once;
 
-/// Native role identifier for the semantic information available from layout.
-pub fn native_role(role: Role) -> &'static str {
+/// `AXRole` string for `role`.
+#[must_use]
+pub fn native_role(role: AccessRole) -> &'static str {
     match role {
-        Role::Text => "AXStaticText",
-        Role::Control => "AXUnknown",
-        Role::Container | Role::Surface | Role::Overlay => "AXGroup",
+        AccessRole::Group
+        | AccessRole::TabPanel
+        | AccessRole::Dialog
+        | AccessRole::AlertDialog
+        | AccessRole::Status
+        | AccessRole::Alert
+        | AccessRole::Document => "AXGroup",
+        AccessRole::StaticText => "AXStaticText",
+        AccessRole::Heading(_) => "AXHeading",
+        AccessRole::Button => "AXButton",
+        AccessRole::Checkbox | AccessRole::Switch => "AXCheckBox",
+        AccessRole::Radio | AccessRole::Tab => "AXRadioButton",
+        AccessRole::Slider => "AXSlider",
+        AccessRole::TextBox | AccessRole::SearchBox => "AXTextField",
+        AccessRole::MultilineTextBox | AccessRole::Terminal => "AXTextArea",
+        AccessRole::ComboBox => "AXComboBox",
+        AccessRole::ListBox | AccessRole::List => "AXList",
+        AccessRole::ListBoxOption
+        | AccessRole::ListItem
+        | AccessRole::Row
+        | AccessRole::TreeItem => "AXRow",
+        AccessRole::Menu => "AXMenu",
+        AccessRole::MenuBar => "AXMenuBar",
+        AccessRole::MenuItem => "AXMenuItem",
+        AccessRole::TabList => "AXTabGroup",
+        AccessRole::Tooltip => "AXHelpTag",
+        AccessRole::Table => "AXTable",
+        AccessRole::Cell | AccessRole::ColumnHeader => "AXCell",
+        AccessRole::Tree => "AXOutline",
+        AccessRole::ProgressBar => "AXProgressIndicator",
+        AccessRole::Link => "AXLink",
+        AccessRole::Image => "AXImage",
+        AccessRole::ScrollArea => "AXScrollArea",
+        AccessRole::Separator => "AXSplitter",
+        AccessRole::Toolbar => "AXToolbar",
     }
 }
+
+/// `AXSubrole` string refining [`native_role`], when one exists.
+#[must_use]
+pub fn native_subrole(role: AccessRole) -> Option<&'static str> {
+    match role {
+        AccessRole::Switch => Some("AXSwitch"),
+        AccessRole::SearchBox => Some("AXSearchField"),
+        AccessRole::Tab => Some("AXTabButton"),
+        AccessRole::Dialog | AccessRole::AlertDialog => Some("AXApplicationDialog"),
+        AccessRole::Status | AccessRole::Alert => Some("AXApplicationStatus"),
+        AccessRole::Document => Some("AXDocument"),
+        AccessRole::ColumnHeader => Some("AXColumnHeader"),
+        AccessRole::TreeItem => Some("AXOutlineRow"),
+        _ => None,
+    }
+}
+
+/// Maps stable native element slots to node identities.
+///
+/// A slot is the index stored inside the native element; surviving nodes keep their slot across
+/// rebuilds so AT clients holding an element keep addressing the same node.
+#[derive(Debug, Default, Clone)]
+pub struct ElementRegistry {
+    slots: Vec<Option<WidgetId>>,
+    index: HashMap<WidgetId, usize>,
+}
+
+impl ElementRegistry {
+    /// Synchronizes the registry with `tree`, returning the slots that no longer have a node.
+    pub fn rebuild(&mut self, tree: &AccessibilityTree) -> Vec<usize> {
+        let live: std::collections::HashSet<WidgetId> = tree.iter().map(|n| n.id).collect();
+        let mut freed = Vec::new();
+        for (slot, id) in self.slots.iter_mut().enumerate() {
+            if id.is_some_and(|i| !live.contains(&i)) {
+                if let Some(i) = id.take() {
+                    self.index.remove(&i);
+                }
+                freed.push(slot);
+            }
+        }
+        for node in tree.iter() {
+            if self.index.contains_key(&node.id) {
+                continue;
+            }
+            let slot = match self.slots.iter().position(Option::is_none) {
+                Some(free) => free,
+                None => {
+                    self.slots.push(None);
+                    self.slots.len() - 1
+                }
+            };
+            self.slots[slot] = Some(node.id);
+            self.index.insert(node.id, slot);
+        }
+        freed
+    }
+    /// Slot for `id`.
+    #[must_use]
+    pub fn slot(&self, id: WidgetId) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
+    /// Node identity stored in `slot`.
+    #[must_use]
+    pub fn id(&self, slot: usize) -> Option<WidgetId> {
+        self.slots.get(slot).copied().flatten()
+    }
+    /// Number of slots ever allocated.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+}
+
+/// Per-window accessibility state: latest snapshot, element cache, and queued notifications.
+#[derive(Default)]
+pub(super) struct AxState {
+    tree: Option<AccessibilityTree>,
+    registry: ElementRegistry,
+    elements: Vec<Id>,
+    pending: Vec<AccessibilityChange>,
+    scheduled: bool,
+}
+
+impl Drop for AxState {
+    fn drop(&mut self) {
+        for element in self.elements.drain(..) {
+            if !element.is_null() {
+                unsafe { msg_void(element, sel("release")) };
+            }
+        }
+    }
+}
+
+impl AxState {
+    /// Takes a fresh snapshot. Returns `true` when notifications became pending and a flush must
+    /// be scheduled.
+    pub(super) fn update(&mut self, layout: &LayoutNode, focused: Option<WidgetId>) -> bool {
+        let tree = AccessibilityTree::from_layout(layout, focused);
+        if self.tree.as_ref() == Some(&tree) {
+            return false;
+        }
+        if let Some(old) = &self.tree {
+            self.pending.extend(diff_trees(old, &tree));
+        }
+        for slot in self.registry.rebuild(&tree) {
+            if let Some(element) = self.elements.get_mut(slot) {
+                if !element.is_null() {
+                    unsafe { msg_void(*element, sel("release")) };
+                    *element = std::ptr::null_mut();
+                }
+            }
+        }
+        self.tree = Some(tree);
+        let schedule = !self.pending.is_empty() && !self.scheduled;
+        self.scheduled |= schedule;
+        schedule
+    }
+
+    /// Center of `id`'s bounds in window coordinates.
+    pub(super) fn center_of(&self, id: WidgetId) -> Option<crate::Point> {
+        Some(self.tree.as_ref()?.find(id)?.bounds.center())
+    }
+
+    fn element(&mut self, view: Id, id: WidgetId) -> Id {
+        let Some(slot) = self.registry.slot(id) else {
+            return std::ptr::null_mut();
+        };
+        if self.elements.len() < self.registry.capacity() {
+            self.elements
+                .resize(self.registry.capacity(), std::ptr::null_mut());
+        }
+        if self.elements[slot].is_null() {
+            self.elements[slot] = new_element(view, slot);
+        }
+        self.elements[slot]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Objective-C runtime
+// ---------------------------------------------------------------------------------------------
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
+    fn objc_registerClassPair(cls: Id);
+    fn class_addIvar(
+        cls: Id,
+        name: *const c_char,
+        size: usize,
+        alignment: u8,
+        types: *const c_char,
+    ) -> bool;
+    fn class_getInstanceVariable(cls: Id, name: *const c_char) -> *mut c_void;
+    fn object_getIvar(obj: Id, ivar: *mut c_void) -> Id;
+    fn object_setIvar(obj: Id, ivar: *mut c_void, value: Id);
+    fn object_getClass(obj: Id) -> Id;
+}
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    fn NSAccessibilityPostNotification(element: Id, notification: Id);
+    fn NSAccessibilityPostNotificationWithUserInfo(element: Id, notification: Id, info: Id);
+    static NSAccessibilityFocusedUIElementChangedNotification: Id;
+    static NSAccessibilityValueChangedNotification: Id;
+    static NSAccessibilityLayoutChangedNotification: Id;
+    static NSAccessibilityAnnouncementRequestedNotification: Id;
+    static NSAccessibilityAnnouncementKey: Id;
+    static NSAccessibilityPriorityKey: Id;
+}
+
+static ELEMENT_CLASS: Once = Once::new();
+const VIEW_IVAR: &CStr = c"rustyView";
+const SLOT_IVAR: &CStr = c"rustySlot";
+
+const BOOL_GETTER: &CStr = if cfg!(target_arch = "aarch64") {
+    c"B@:"
+} else {
+    c"c@:"
+};
+const BOOL_SETTER: &CStr = if cfg!(target_arch = "aarch64") {
+    c"v@:B"
+} else {
+    c"v@:c"
+};
+
+fn to_bool(value: bool) -> Bool {
+    if value { YES } else { NO }
+}
+
+unsafe fn send_f64_arg(obj: Id, selector: Sel, value: f64) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, f64) -> Id =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, selector, value) }
+}
+
+unsafe fn number(value: f64) -> Id {
+    unsafe { send_f64_arg(cls("NSNumber"), sel("numberWithDouble:"), value) }
+}
+
+unsafe fn msg_bool_id(obj: Id, selector: Sel, arg: Id) -> bool {
+    let f: unsafe extern "C" fn(Id, Sel, Id) -> Bool =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, selector, arg) != NO }
+}
+
+unsafe fn msg_f64_get(obj: Id, selector: Sel) -> f64 {
+    let f: unsafe extern "C" fn(Id, Sel) -> f64 =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(obj, selector) }
+}
+
+fn ivar(cls: Id, name: &CStr) -> *mut c_void {
+    unsafe { class_getInstanceVariable(cls, name.as_ptr()) }
+}
+
+fn element_parts(this: Id) -> Option<(Id, usize)> {
+    unsafe {
+        let class = object_getClass(this);
+        let view = object_getIvar(this, ivar(class, VIEW_IVAR));
+        let slot = object_getIvar(this, ivar(class, SLOT_IVAR)) as usize;
+        (!view.is_null()).then_some((view, slot))
+    }
+}
+
+fn new_element(view: Id, slot: usize) -> Id {
+    register_element_class();
+    unsafe {
+        let class = cls("RustyGuiAXElement");
+        if class.is_null() {
+            return std::ptr::null_mut();
+        }
+        let element = msg_id(msg_id(class, sel("alloc")), sel("init"));
+        if element.is_null() {
+            return element;
+        }
+        object_setIvar(element, ivar(class, VIEW_IVAR), view);
+        object_setIvar(element, ivar(class, SLOT_IVAR), slot as Id);
+        element
+    }
+}
+
+/// Runs `f` with the node behind `this`, using the cached snapshot. Returns `None` when the
+/// window is gone or its state is currently borrowed (callers then report neutral defaults).
+fn with_node<R>(
+    this: Id,
+    f: impl FnOnce(Id, &AccessibilityNode, &AccessibilityTree) -> R,
+) -> Option<R> {
+    let (view, slot) = element_parts(this)?;
+    let live = live(view)?;
+    let state = live.try_borrow().ok()?;
+    let id = state.ax.registry.id(slot)?;
+    let tree = state.ax.tree.as_ref()?;
+    let node = tree.find(id)?;
+    Some(f(view, node, tree))
+}
+
+fn parent_of(node: &AccessibilityNode, id: WidgetId) -> Option<WidgetId> {
+    node.children.iter().find_map(|c| {
+        if c.id == id {
+            Some(node.id)
+        } else {
+            parent_of(c, id)
+        }
+    })
+}
+
+fn element_for(view: Id, id: WidgetId) -> Id {
+    let Some(live) = live(view) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(mut state) = live.try_borrow_mut() else {
+        return std::ptr::null_mut();
+    };
+    state.ax.element(view, id)
+}
+
+fn ns_array(items: impl IntoIterator<Item = Id>) -> Id {
+    unsafe {
+        let array = msg_id(cls("NSMutableArray"), sel("array"));
+        for item in items {
+            if !item.is_null() {
+                msg_void_id(array, sel("addObject:"), item);
+            }
+        }
+        array
+    }
+}
+
+// --- Element getters --------------------------------------------------------------------------
+
+extern "C" fn el_role(this: Id, _: Sel) -> Id {
+    let role = with_node(this, |_, n, _| native_role(n.access_role)).unwrap_or("AXUnknown");
+    unsafe { nsstring(role) }
+}
+extern "C" fn el_subrole(this: Id, _: Sel) -> Id {
+    match with_node(this, |_, n, _| native_subrole(n.access_role)).flatten() {
+        Some(s) => unsafe { nsstring(s) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_label(this: Id, _: Sel) -> Id {
+    let label = with_node(this, |_, n, _| n.label.clone()).unwrap_or_default();
+    unsafe { nsstring(&label.replace('\0', "")) }
+}
+extern "C" fn el_help(this: Id, _: Sel) -> Id {
+    match with_node(this, |_, n, _| n.description.clone()).flatten() {
+        Some(text) => unsafe { nsstring(&text.replace('\0', "")) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_value(this: Id, _: Sel) -> Id {
+    enum V {
+        Text(String),
+        Num(f64),
+        None,
+    }
+    let value = with_node(this, |_, n, _| {
+        if let Some(checked) = n.states.checked {
+            return V::Num(match checked {
+                Toggled::False => 0.,
+                Toggled::True => 1.,
+                Toggled::Mixed => 2.,
+            });
+        }
+        match &n.value {
+            Some(AccessValue::Number { now, .. }) if now.is_finite() => V::Num(*now),
+            Some(v) => V::Text(v.display()),
+            None => match (n.access_role, n.states.selected) {
+                (AccessRole::Tab | AccessRole::Radio, Some(s)) => V::Num(f64::from(u8::from(s))),
+                _ => V::None,
+            },
+        }
+    })
+    .unwrap_or(V::None);
+    unsafe {
+        match value {
+            V::Text(t) => nsstring(&t.replace('\0', "")),
+            V::Num(n) => number(n),
+            V::None => std::ptr::null_mut(),
+        }
+    }
+}
+fn range_value(this: Id, max: bool) -> Id {
+    let bound = with_node(this, |_, n, _| match n.value {
+        Some(AccessValue::Number { min, max: hi, .. }) => Some(if max { hi } else { min }),
+        _ => None,
+    })
+    .flatten();
+    match bound {
+        Some(v) => unsafe { number(v) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_min(this: Id, _: Sel) -> Id {
+    range_value(this, false)
+}
+extern "C" fn el_max(this: Id, _: Sel) -> Id {
+    range_value(this, true)
+}
+extern "C" fn el_enabled(this: Id, _: Sel) -> Bool {
+    to_bool(with_node(this, |_, n, _| !n.states.disabled).unwrap_or(false))
+}
+extern "C" fn el_focused(this: Id, _: Sel) -> Bool {
+    to_bool(with_node(this, |_, n, _| n.focused).unwrap_or(false))
+}
+extern "C" fn el_selected(this: Id, _: Sel) -> Bool {
+    to_bool(with_node(this, |_, n, _| n.states.selected.unwrap_or(false)).unwrap_or(false))
+}
+extern "C" fn el_expanded(this: Id, _: Sel) -> Bool {
+    to_bool(with_node(this, |_, n, _| n.states.expanded.unwrap_or(false)).unwrap_or(false))
+}
+extern "C" fn el_frame(this: Id, _: Sel) -> NSRect {
+    with_node(this, |view, n, _| screen_rect(view, n.bounds)).unwrap_or(NSRect {
+        origin: NSPoint { x: 0., y: 0. },
+        size: NSSize {
+            width: 0.,
+            height: 0.,
+        },
+    })
+}
+extern "C" fn el_parent(this: Id, _: Sel) -> Id {
+    let Some((view, parent)) = with_node(this, |view, n, tree| (view, parent_of(&tree.root, n.id)))
+    else {
+        return std::ptr::null_mut();
+    };
+    match parent {
+        Some(id) => element_for(view, id),
+        None => view,
+    }
+}
+extern "C" fn el_children(this: Id, _: Sel) -> Id {
+    let Some((view, ids)) = with_node(this, |view, n, _| {
+        (view, n.children.iter().map(|c| c.id).collect::<Vec<_>>())
+    }) else {
+        return ns_array([]);
+    };
+    ns_array(ids.into_iter().map(|id| element_for(view, id)))
+}
+
+// --- Element actions --------------------------------------------------------------------------
+
+fn perform(this: Id, action: AccessAction) -> Bool {
+    let Some((view, slot)) = element_parts(this) else {
+        return NO;
+    };
+    let target = live(view).and_then(|l| l.try_borrow().ok()?.ax.registry.id(slot));
+    match target {
+        Some(id) => to_bool(dispatch_live_action(view, id, &action)),
+        None => NO,
+    }
+}
+extern "C" fn el_press(this: Id, _: Sel) -> Bool {
+    perform(this, AccessAction::Press)
+}
+extern "C" fn el_increment(this: Id, _: Sel) -> Bool {
+    perform(this, AccessAction::Increment)
+}
+extern "C" fn el_decrement(this: Id, _: Sel) -> Bool {
+    perform(this, AccessAction::Decrement)
+}
+extern "C" fn el_show_menu(this: Id, _: Sel) -> Bool {
+    perform(this, AccessAction::ShowMenu)
+}
+extern "C" fn el_set_focused(this: Id, _: Sel, focused: Bool) {
+    if focused != NO {
+        perform(this, AccessAction::Focus);
+    }
+}
+extern "C" fn el_set_value(this: Id, _: Sel, value: Id) {
+    if value.is_null() {
+        return;
+    }
+    let action = unsafe {
+        if msg_bool_id(value, sel("isKindOfClass:"), cls("NSString")) {
+            let utf8 = msg_id(value, sel("UTF8String")) as *const c_char;
+            if utf8.is_null() {
+                return;
+            }
+            AccessAction::SetValueText(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+        } else if msg_bool_id(value, sel("isKindOfClass:"), cls("NSNumber")) {
+            AccessAction::SetValueNumber(msg_f64_get(value, sel("doubleValue")))
+        } else {
+            return;
+        }
+    };
+    perform(this, action);
+}
+
+fn register_element_class() {
+    ELEMENT_CLASS.call_once(|| unsafe {
+        let class = objc_allocateClassPair(
+            cls("NSAccessibilityElement"),
+            c"RustyGuiAXElement".as_ptr(),
+            0,
+        );
+        if class.is_null() {
+            return;
+        }
+        let pointer = std::mem::size_of::<*mut c_void>();
+        class_addIvar(class, VIEW_IVAR.as_ptr(), pointer, 3, c"^v".as_ptr());
+        class_addIvar(class, SLOT_IVAR.as_ptr(), pointer, 3, c"^v".as_ptr());
+        let rect_getter = c"{CGRect={CGPoint=dd}{CGSize=dd}}@:";
+        for (name, imp, types) in [
+            ("accessibilityRole", el_role as *const c_void, c"@@:"),
+            ("accessibilitySubrole", el_subrole as *const c_void, c"@@:"),
+            ("accessibilityLabel", el_label as *const c_void, c"@@:"),
+            ("accessibilityHelp", el_help as *const c_void, c"@@:"),
+            ("accessibilityValue", el_value as *const c_void, c"@@:"),
+            ("accessibilityMinValue", el_min as *const c_void, c"@@:"),
+            ("accessibilityMaxValue", el_max as *const c_void, c"@@:"),
+            (
+                "isAccessibilityEnabled",
+                el_enabled as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "isAccessibilityFocused",
+                el_focused as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "isAccessibilitySelected",
+                el_selected as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "isAccessibilityExpanded",
+                el_expanded as *const c_void,
+                BOOL_GETTER,
+            ),
+            ("accessibilityFrame", el_frame as *const c_void, rect_getter),
+            ("accessibilityParent", el_parent as *const c_void, c"@@:"),
+            (
+                "accessibilityChildren",
+                el_children as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityPerformPress",
+                el_press as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "accessibilityPerformIncrement",
+                el_increment as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "accessibilityPerformDecrement",
+                el_decrement as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "accessibilityPerformShowMenu",
+                el_show_menu as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "setAccessibilityFocused:",
+                el_set_focused as *const c_void,
+                BOOL_SETTER,
+            ),
+            (
+                "setAccessibilityValue:",
+                el_set_value as *const c_void,
+                c"v@:@",
+            ),
+        ] {
+            class_addMethod(class, sel(name), imp, types.as_ptr());
+        }
+        objc_registerClassPair(class);
+    });
+}
+
+// --- View integration -------------------------------------------------------------------------
 
 pub(super) fn register(view: Id) {
     unsafe {
         class_addMethod(
             view,
             sel("accessibilityChildren"),
-            children as *const c_void,
+            view_children as *const c_void,
             c"@@:".as_ptr(),
         );
-    }
-}
-
-extern "C" fn children(view: Id, _: Sel) -> Id {
-    let tree = live(view).and_then(|live| {
-        let s = live.try_borrow().ok()?;
-        Some(AccessibilityTree::from_layout(
-            s.window.layout.as_ref()?,
-            s.window.focused,
-        ))
-    });
-    unsafe {
-        let array = msg_id(cls("NSMutableArray"), sel("array"));
-        if let Some(tree) = tree {
-            append(view, view, array, &tree.root);
-        }
-        array
-    }
-}
-
-fn append(view: Id, parent: Id, array: Id, node: &AccessibilityNode) {
-    unsafe {
-        let make: unsafe extern "C" fn(Id, Sel, Id, NSRect, Id, Id) -> Id =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        let element = make(
-            cls("NSAccessibilityElement"),
-            sel("accessibilityElementWithRole:frame:label:parent:"),
-            nsstring(native_role(node.role)),
-            screen_rect(view, node.bounds),
-            nsstring(&node.label.replace('\0', "")),
-            parent,
+        class_addMethod(
+            view,
+            sel("accessibilityFocusedUIElement"),
+            view_focused as *const c_void,
+            c"@@:".as_ptr(),
         );
-        if element.is_null() {
-            return;
-        }
-        msg_void_id(array, sel("addObject:"), element);
-        if !node.children.is_empty() {
-            let children = msg_id(cls("NSMutableArray"), sel("array"));
-            for child in &node.children {
-                append(view, element, children, child);
+        class_addMethod(
+            view,
+            sel("rustyAxFlush:"),
+            flush as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+    }
+}
+
+extern "C" fn view_children(view: Id, _: Sel) -> Id {
+    let Some(live) = live(view) else {
+        return ns_array([]);
+    };
+    let root = {
+        let Ok(mut state) = live.try_borrow_mut() else {
+            return ns_array([]);
+        };
+        if state.ax.tree.is_none() {
+            let snapshot = state
+                .window
+                .layout
+                .as_ref()
+                .map(|l| AccessibilityTree::from_layout(l, state.window.focused));
+            if let Some(tree) = snapshot {
+                state.ax.registry.rebuild(&tree);
+                state.ax.tree = Some(tree);
             }
-            msg_void_id(element, sel("setAccessibilityChildren:"), children);
+        }
+        let id = state.ax.tree.as_ref().map(|t| t.root.id);
+        id.map(|id| state.ax.element(view, id))
+    };
+    ns_array(root)
+}
+
+extern "C" fn view_focused(view: Id, _: Sel) -> Id {
+    let Some(live) = live(view) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(mut state) = live.try_borrow_mut() else {
+        return std::ptr::null_mut();
+    };
+    let focused = state
+        .ax
+        .tree
+        .as_ref()
+        .and_then(|t| t.focused().map(|n| n.id));
+    match focused {
+        Some(id) => state.ax.element(view, id),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Queues a call to [`flush`] on the next run-loop turn, after the caller's borrow is released.
+pub(super) fn schedule_flush(view: Id) {
+    unsafe {
+        let f: unsafe extern "C" fn(Id, Sel, Sel, Id, f64) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        f(
+            view,
+            sel("performSelector:withObject:afterDelay:"),
+            sel("rustyAxFlush:"),
+            std::ptr::null_mut(),
+            0.,
+        );
+    }
+}
+
+enum Post {
+    Focus(Id),
+    Value(Id),
+    Layout,
+    Announce(String, LivePoliteness, Id),
+}
+
+extern "C" fn flush(view: Id, _: Sel, _: Id) {
+    let Some(live) = live(view) else { return };
+    let posts: Vec<Post> = {
+        let Ok(mut state) = live.try_borrow_mut() else {
+            // Still busy: try again on the next turn.
+            schedule_flush(view);
+            return;
+        };
+        state.ax.scheduled = false;
+        let changes = std::mem::take(&mut state.ax.pending);
+        let mut posts = Vec::new();
+        let mut layout = false;
+        for change in changes {
+            match change {
+                AccessibilityChange::Created { .. } | AccessibilityChange::Removed { .. } => {
+                    layout = true;
+                }
+                AccessibilityChange::Changed { id, changes } => {
+                    if changes.contains(&NodeChange::Children)
+                        || changes.contains(&NodeChange::Role)
+                    {
+                        layout = true;
+                    }
+                    if changes.contains(&NodeChange::Value) || changes.contains(&NodeChange::States)
+                    {
+                        let element = state.ax.element(view, id);
+                        if !element.is_null() {
+                            posts.push(Post::Value(element));
+                        }
+                    }
+                }
+                AccessibilityChange::FocusMoved { to, .. } => {
+                    let element = to.map_or(view, |id| state.ax.element(view, id));
+                    posts.push(Post::Focus(if element.is_null() { view } else { element }));
+                }
+                AccessibilityChange::Announcement {
+                    id,
+                    text,
+                    politeness,
+                } => {
+                    let element = state.ax.element(view, id);
+                    posts.push(Post::Announce(
+                        text,
+                        politeness,
+                        if element.is_null() { view } else { element },
+                    ));
+                }
+            }
+        }
+        if layout {
+            posts.push(Post::Layout);
+        }
+        posts
+    };
+    for post in posts {
+        unsafe {
+            match post {
+                Post::Focus(el) => {
+                    NSAccessibilityPostNotification(
+                        el,
+                        NSAccessibilityFocusedUIElementChangedNotification,
+                    );
+                }
+                Post::Value(el) => {
+                    NSAccessibilityPostNotification(el, NSAccessibilityValueChangedNotification);
+                }
+                Post::Layout => {
+                    NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
+                }
+                Post::Announce(text, politeness, el) => {
+                    let info = msg_id(cls("NSMutableDictionary"), sel("dictionary"));
+                    let set: unsafe extern "C" fn(Id, Sel, Id, Id) =
+                        std::mem::transmute(objc_msgSend as *const c_void);
+                    set(
+                        info,
+                        sel("setObject:forKey:"),
+                        nsstring(&text.replace('\0', "")),
+                        NSAccessibilityAnnouncementKey,
+                    );
+                    // NSAccessibilityPriorityHigh = 90, Medium = 50.
+                    let priority = if politeness == LivePoliteness::Assertive {
+                        90.
+                    } else {
+                        50.
+                    };
+                    set(
+                        info,
+                        sel("setObject:forKey:"),
+                        number(priority),
+                        NSAccessibilityPriorityKey,
+                    );
+                    NSAccessibilityPostNotificationWithUserInfo(
+                        el,
+                        NSAccessibilityAnnouncementRequestedNotification,
+                        info,
+                    );
+                }
+            }
         }
     }
 }

@@ -5,8 +5,8 @@ use super::{
     scrollable::{SmoothScroll, report_wheel},
 };
 use crate::{
-    Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     collections::{Bias, Dimension, Item, SumTree, Summary},
     layout_engine::{ScrollAxes, ScrollState},
 };
@@ -380,15 +380,21 @@ impl Widget for VirtualList {
         self.scroll.content_size.width = r.width;
         self.smooth.advance(&mut self.scroll, 0., c);
         self.refresh();
-        let nodes =
-            self.visible_range()
-                .map(|i| {
-                    let row = &self.rows[&self.key(i)];
-                    LayoutNode::new(row.id, &row.text, WidgetRole::Control, self.rect(i))
-                        .with_contrast(c.theme.palette.text, self.fill(i, c), false)
-                })
-                .collect();
+        let nodes = self
+            .visible_range()
+            .map(|i| {
+                let row = &self.rows[&self.key(i)];
+                LayoutNode::new(row.id, &row.text, WidgetRole::Control, self.rect(i))
+                    .with_semantics(
+                        Semantics::new(AccessRole::ListBoxOption)
+                            .named(&row.text)
+                            .selected(self.selected == Some(i)),
+                    )
+                    .with_contrast(c.theme.palette.text, self.fill(i, c), false)
+            })
+            .collect();
         LayoutNode::new(self.id(), "VirtualList", WidgetRole::Container, r)
+            .with_semantics(Semantics::new(AccessRole::ListBox).named("VirtualList"))
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_children(nodes)
     }

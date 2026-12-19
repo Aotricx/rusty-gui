@@ -6,8 +6,8 @@ use super::{
     list::{RowStyle, Rows},
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode, Point,
-    Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
 
 /// Ordering of an active column.
@@ -334,7 +334,8 @@ impl Widget for Table {
         let p = &t.palette;
         let gap = Self::gap(ctx);
         let per = self.per_line(r.width, ctx);
-        let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r);
+        let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r)
+            .with_semantics(Semantics::new(AccessRole::Table).named("Table"));
         let mut y = r.y;
         for (line, cols) in self.columns.chunks(per).enumerate() {
             let total: f64 = cols.iter().map(|c| f64::from(c.weight())).sum();
@@ -352,6 +353,7 @@ impl Widget for Table {
                 self.headers[j].bounds = b;
                 root.children.push(
                     LayoutNode::new(self.headers[j].id, &col.header, WidgetRole::Control, b)
+                        .with_semantics(Semantics::new(AccessRole::ColumnHeader).named(&col.header))
                         .with_interactive(col.sortable)
                         .with_contrast(p.text, self.header_fill(j, ctx), false),
                 );
@@ -367,10 +369,18 @@ impl Widget for Table {
             let data = &self.rows[i];
             let r = self.body.row(i);
             let bg = self.row_style(i, ctx).fill;
-            let mut row = LayoutNode::new(self.id, &data.id, WidgetRole::Control, r);
+            let mut row = LayoutNode::new(self.id, &data.id, WidgetRole::Control, r)
+                .with_semantics(
+                    Semantics::new(AccessRole::Row)
+                        .named(data.value(0).to_owned())
+                        .selected(self.selected == Some(i)),
+                );
             for (j, col) in self.columns.iter().enumerate() {
                 let (cell, field, value) = self.cell(r, j, ctx);
-                let mut node = LayoutNode::new(self.id, &col.key, WidgetRole::Container, cell);
+                let mut node = LayoutNode::new(self.id, &col.key, WidgetRole::Container, cell)
+                    .with_semantics(
+                        Semantics::new(AccessRole::Cell).named(data.value(j).to_owned()),
+                    );
                 if let Some(field) = field {
                     node.children.push(text_node(
                         self.id,
