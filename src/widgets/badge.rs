@@ -6,9 +6,9 @@ use super::{
     copy_size, label,
 };
 use crate::{
-    Animated, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
-    Insets, LayoutNode, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
-    text::TextLayout,
+    AccessRole, Animated, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse,
+    FontWeight, Insets, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, Theme, UiContext,
+    Widget, WidgetId, WidgetRole, font, text::TextLayout,
 };
 
 /// Semantic emphasis for status surfaces.
@@ -55,6 +55,7 @@ pub struct Badge {
     text: String,
     tone: Tone,
     dot: bool,
+    live: LivePoliteness,
 }
 impl Badge {
     /// Creates a neutral label without a dot.
@@ -65,7 +66,16 @@ impl Badge {
             text: s.into(),
             tone: Tone::Neutral,
             dot: false,
+            live: LivePoliteness::Off,
         }
+    }
+    /// Announces text changes to assistive technology (`Polite` for sync or save state).
+    ///
+    /// Static labels stay silent; opt in for badges whose text reports changing status.
+    #[must_use]
+    pub fn with_live(mut self, politeness: LivePoliteness) -> Self {
+        self.live = politeness;
+        self
     }
     /// Sets semantic color.
     #[must_use]
@@ -95,7 +105,20 @@ impl Widget for Badge {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         let (fg, bg) = self.tone.colors(ctx.theme);
-        text_node(self.id, &self.text, r, fg, bg)
+        let node = text_node(self.id, &self.text, r, fg, bg);
+        if self.live == LivePoliteness::Off {
+            node
+        } else {
+            node.with_semantics(
+                Semantics::new(if self.live == LivePoliteness::Assertive {
+                    AccessRole::Alert
+                } else {
+                    AccessRole::Status
+                })
+                .named(self.text.clone())
+                .live(self.live),
+            )
+        }
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
@@ -431,6 +454,18 @@ impl Widget for Notice {
         let (fg, bg) = self.tone.colors(t);
         let mut n =
             LayoutNode::new(self.id, "Notice", WidgetRole::Surface, r).with_contrast(fg, bg, true);
+        // Danger interrupts; other toned notices are advisory; neutral ones are plain groups.
+        let (role, live) = match self.tone {
+            Tone::Danger => (AccessRole::Alert, LivePoliteness::Assertive),
+            Tone::Neutral => (AccessRole::Group, LivePoliteness::Off),
+            _ => (AccessRole::Status, LivePoliteness::Polite),
+        };
+        n = n.with_semantics(
+            Semantics::new(role)
+                .named(self.message.title.clone())
+                .described(self.message.body.clone())
+                .live(live),
+        );
         self.message.layout(
             &mut n,
             r.inset(Insets {

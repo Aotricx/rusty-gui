@@ -137,7 +137,7 @@ impl Widget for Image {
                 );
             }
         } else {
-            c.draw_image(
+            c.draw_shared_image(
                 &self.data,
                 self.fit.bounds(self.natural(), inner),
                 inner,

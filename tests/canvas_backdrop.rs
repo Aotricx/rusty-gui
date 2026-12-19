@@ -4,6 +4,7 @@
 use rusty_gui::prelude::*;
 use rusty_gui::scene::ImageData;
 
+#[allow(clippy::expect_used)] // Malformed test fixtures should fail immediately.
 fn gradient(w: u32, h: u32) -> ImageData {
     let mut rgba = Vec::new();
     for y in 0..h {

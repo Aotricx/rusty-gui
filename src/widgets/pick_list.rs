@@ -1,9 +1,9 @@
 //! A single-choice trigger and anchored, scrollable listbox.
 use super::{Control, copy_size, label};
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerEntry, LayerKind,
-    LayerStack, LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId,
-    WidgetRole,
+    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayerEntry, LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    UiContext, Widget, WidgetId, WidgetRole, widget::keyboard_action,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -28,6 +28,7 @@ pub struct PickList {
     changed: Option<usize>,
     typeahead: String,
     typeahead_age_ms: f32,
+    label: Option<String>,
 }
 
 /// How long a type-ahead prefix survives without another keystroke.
@@ -55,6 +56,7 @@ impl PickList {
             viewport: None,
             menu: None,
             menu_id: WidgetId::next(),
+            label: None,
             placeholder: None,
             changed: None,
             typeahead: String::new(),
@@ -92,6 +94,12 @@ impl PickList {
     #[must_use]
     pub fn active_index(&self) -> Option<usize> {
         (!self.options.is_empty()).then_some(self.active)
+    }
+    /// Sets the accessible name, normally the visible label of the field (`"Team"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Connects the list to a shared stack before opening.
     #[must_use]
@@ -388,7 +396,16 @@ impl Widget for PickList {
             self.position(ctx);
         }
         let (fg, bg) = self.trigger_colors(ctx);
+        let mut trigger = Semantics::new(AccessRole::ComboBox)
+            .named(self.label.as_deref().unwrap_or("Select an option"))
+            .expanded(self.is_open())
+            .disabled(self.control.disabled)
+            .read_only(true);
+        if let Some((_, text)) = self.selected.and_then(|i| self.options.get(i)) {
+            trigger = trigger.with_text_value(text.clone());
+        }
         let mut node = LayoutNode::new(self.id(), "PickList", WidgetRole::Control, r)
+            .with_semantics(trigger)
             .with_interactive(!self.control.disabled)
             .with_contrast(fg, bg, false);
         if let Some(menu) = self.menu {
@@ -406,6 +423,15 @@ impl Widget for PickList {
                         },
                         row,
                     )
+                    .with_semantics(
+                        Semantics::new(if self.empty_feedback {
+                            AccessRole::StaticText
+                        } else {
+                            AccessRole::ListBoxOption
+                        })
+                        .named(text.clone())
+                        .selected(self.selected == Some(i)),
+                    )
                     .with_contrast(
                         ctx.theme.palette.text,
                         self.row_color(i, ctx),
@@ -415,6 +441,7 @@ impl Widget for PickList {
                 .collect();
             node.children.push(
                 LayoutNode::new(self.menu_id, "Listbox", WidgetRole::Overlay, menu)
+                    .with_semantics(Semantics::new(AccessRole::ListBox).named("Options"))
                     .with_children(children),
             );
         }
@@ -461,6 +488,37 @@ impl Widget for PickList {
             );
         }
         self.paint_popup(c, ctx);
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let key = match action {
+            AccessAction::Expand if target == self.id() && !self.is_open() => Some(Key::ArrowDown),
+            AccessAction::Collapse if target == self.id() && self.is_open() => Some(Key::Escape),
+            _ => None,
+        };
+        match key {
+            Some(key) => {
+                let focused = UiContext {
+                    focused: Some(target),
+                    ..*ctx
+                };
+                let mut response = self.handle_event(
+                    &Event::KeyDown {
+                        keypad: false,
+                        key,
+                        modifiers: crate::Modifiers::default(),
+                    },
+                    &focused,
+                );
+                response.request_focus |= response.handled;
+                response
+            }
+            None => keyboard_action(self, target, action, ctx),
+        }
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.control.disabled || self.options.is_empty() {

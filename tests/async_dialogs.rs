@@ -128,14 +128,15 @@ fn channel_variant_delivers_and_optionally_wakes() {
         done.outcome,
         DialogOutcome::Picked(vec![PathBuf::from("dir")])
     );
+    // Sending precedes the wake. The sender is dropped once both steps have completed.
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)),
+        Err(RecvTimeoutError::Disconnected)
+    ));
     assert!(
         handle.wake_count() >= 1,
         "channel completion wakes the window"
     );
-    assert!(matches!(
-        rx.recv_timeout(Duration::from_millis(20)),
-        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected)
-    ));
     // Without a window the channel still works.
     let (_, rx) = with_dialog_runner(
         |_, _| Ok(None),

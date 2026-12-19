@@ -80,6 +80,35 @@ pub enum Key {
     Unknown,
 }
 
+/// Lifecycle phase of one touch contact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPhase {
+    /// A finger touched the surface.
+    Started,
+    /// A finger already in contact moved.
+    Moved,
+    /// A finger lifted normally.
+    Ended,
+    /// The system cancelled the contact (palm rejection, focus loss, gesture takeover).
+    Cancelled,
+}
+
+/// Phase of a trackpad / touch scroll gesture as reported by the platform, including the
+/// inertial ("momentum") tail the OS keeps sending after the fingers lift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollPhase {
+    /// Fingers started scrolling.
+    Began,
+    /// Fingers lifted; no momentum follows.
+    Ended,
+    /// The gesture was cancelled.
+    Cancelled,
+    /// Fingers lifted and the OS starts sending inertial deltas.
+    MomentumBegan,
+    /// The inertial tail finished.
+    MomentumEnded,
+}
+
 /// Phase of an OS drag-and-drop operation over a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragPhase {
@@ -192,6 +221,53 @@ pub enum Event {
         delta_y: f32,
         /// Active modifiers.
         modifiers: Modifiers,
+    },
+    /// Edge of a platform scroll gesture; sent around the matching [`Event::Scroll`] deltas
+    /// (`Began` before the first delta, `Ended`/`MomentumEnded` after the last). Lets widgets
+    /// suppress snapping or animations while fingers or inertia drive the content.
+    ScrollPhase {
+        /// Logical pointer position.
+        pos: Point,
+        /// Which edge of the gesture this is.
+        phase: ScrollPhase,
+    },
+    /// Raw touch contact in logical window coordinates. [`ApplicationHost`](crate::runtime::ApplicationHost)
+    /// feeds these through a [`GestureRecognizer`](crate::input::GestureRecognizer), which turns
+    /// them into clicks, multi-clicks, scrolls, long presses, magnify and rotate events.
+    Touch {
+        /// Stable identifier of the contact for its lifetime.
+        id: u64,
+        /// Contact phase.
+        phase: TouchPhase,
+        /// Logical contact position.
+        pos: Point,
+    },
+    /// Pinch / trackpad magnification. `delta` is the relative scale change since the previous
+    /// event (`0.05` = 5 % larger, negative shrinks), centred on `pos`.
+    Magnify {
+        /// Gesture centre.
+        pos: Point,
+        /// Relative scale change.
+        delta: f32,
+    },
+    /// Two-finger rotation. `delta` is in radians since the previous event, positive clockwise
+    /// on screen, centred on `pos`.
+    Rotate {
+        /// Gesture centre.
+        pos: Point,
+        /// Rotation in radians (clockwise positive).
+        delta: f32,
+    },
+    /// Trackpad "smart zoom" (two-finger double tap) at `pos`.
+    SmartMagnify {
+        /// Gesture position.
+        pos: Point,
+    },
+    /// A touch was held in place long enough to count as a long press. Widgets that handle it
+    /// return `handled`; unclaimed long presses become [`Event::ContextMenu`] at `pos`.
+    LongPress {
+        /// Logical position of the held contact.
+        pos: Point,
     },
     /// Key pressed.
     KeyDown {

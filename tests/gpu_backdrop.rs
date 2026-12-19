@@ -34,6 +34,7 @@ impl BackdropSink for Sink {
     }
 }
 
+#[allow(clippy::expect_used)] // Malformed test fixtures should fail immediately.
 fn picture() -> ImageData {
     ImageData::new(2, 2, vec![30; 16]).expect("image")
 }

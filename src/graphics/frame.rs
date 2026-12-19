@@ -296,6 +296,19 @@ impl Geometry {
         let x0 = (origin.x * scale).round();
         let y0 = (origin.y * scale).round();
         canvas.push_clip(Rect::from_origin_size(origin, self.size));
+        if canvas.is_recording() {
+            // Scenes keep the cached raster as one shared texture on the same pixel grid.
+            let h = self.image.height() as f32;
+            let area = Rect::new(
+                x0 / scale,
+                y0 / scale,
+                self.image.width() as f32 / scale,
+                h / scale,
+            );
+            canvas.draw_shared_image(&self.image, area, area, CornerRadii::ZERO, 1.);
+            canvas.pop_clip();
+            return;
+        }
         for (y, row) in self.image.rgba().chunks_exact(w * 4).enumerate() {
             let mut x = 0;
             while x < w {

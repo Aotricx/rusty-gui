@@ -1,7 +1,8 @@
 //! Scrollable viewport widget with clipped painting, translated hit testing, and scrollbars.
 use crate::{
-    Animated, Canvas, ClipPolicy, Constraints, CornerRadii, Easing, Event, EventResponse, Insets,
-    Key, LayoutNode, MouseButton, Pace, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessActionKind, AccessRole, Animated, Canvas, ClipPolicy, Constraints,
+    CornerRadii, Easing, Event, EventResponse, Insets, Key, LayoutNode, MouseButton, Pace, Point,
+    Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec, WheelOutcome},
 };
 use std::cell::Cell;
@@ -311,6 +312,11 @@ impl<W: Widget> Widget for Scrollable<W> {
         self.state.clamp();
         self.smooth.advance(&mut self.state, 0., c);
         LayoutNode::new(self.id, "Scrollable", WidgetRole::Container, r)
+            .with_semantics(
+                Semantics::new(AccessRole::ScrollArea)
+                    .named("Scrollable")
+                    .with_actions(&[AccessActionKind::ScrollIntoView]),
+            )
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_children(vec![self.arrange(c)])
     }
@@ -384,6 +390,43 @@ impl<W: Widget> Widget for Scrollable<W> {
                 }
             }
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let response = self
+            .child
+            .handle_accessibility_action(target, action, &self.context(c));
+        if matches!(action, AccessAction::ScrollIntoView) {
+            let layout = self.arrange(c);
+            if let Some(rect) = find_rect(&layout, target) {
+                let view = self.bounds;
+                let dy = if rect.y < view.y {
+                    rect.y - view.y
+                } else if rect.bottom() > view.bottom() {
+                    rect.bottom() - view.bottom()
+                } else {
+                    0.
+                };
+                let dx = if rect.x < view.x {
+                    rect.x - view.x
+                } else if rect.right() > view.right() {
+                    rect.right() - view.right()
+                } else {
+                    0.
+                };
+                self.smooth.cancel();
+                self.state
+                    .set_offset(self.state.offset_x + dx, self.state.offset_y + dy);
+                self.state.clamp();
+                self.arrange(c);
+                return response.merge(EventResponse::HANDLED_REPAINT);
+            }
+        }
+        response
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.child
@@ -589,4 +632,11 @@ impl<W: Widget> Scrollable<W> {
         }
         response
     }
+}
+
+fn find_rect(node: &LayoutNode, id: WidgetId) -> Option<Rect> {
+    if node.id == id {
+        return Some(node.bounds);
+    }
+    node.children.iter().find_map(|c| find_rect(c, id))
 }

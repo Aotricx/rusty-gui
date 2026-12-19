@@ -81,9 +81,10 @@ mod win32 {
         shared::desktop::{Host, WHEEL_STEP},
         translate_virtual_key,
     };
+    use crate::platform::windows_accessibility as ax;
     use crate::{
-        DragPhase, DropPayload, Event, Modifiers, MouseButton, Pixmap, Point, Widget, WindowConfig,
-        WindowError, WindowId,
+        DragPhase, DropPayload, Event, Modifiers, MouseButton, Pixmap, Point, TouchPhase, Widget,
+        WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
         platform::{WindowChrome, WindowContent, WindowControl, WindowUpdates},
         scene::Scene,
@@ -124,6 +125,29 @@ mod win32 {
         background: Handle,
         menu: *const u16,
         name: *const u16,
+    }
+
+    /// `POINTER_INFO` from `winuser.h` (the leading fields of every pointer record). Fields
+    /// the code does not read exist only to keep the C layout.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct PointerInfo {
+        kind: u32,
+        id: u32,
+        frame: u32,
+        flags: u32,
+        source: Handle,
+        target: Handle,
+        pixel: WinPoint,
+        himetric: WinPoint,
+        pixel_raw: WinPoint,
+        himetric_raw: WinPoint,
+        time: u32,
+        history: u32,
+        input_data: i32,
+        key_states: u32,
+        performance: u64,
+        button_change: u32,
     }
 
     #[repr(C)]
@@ -205,6 +229,7 @@ mod win32 {
         fn KillTimer(hwnd: Handle, id: usize) -> i32;
         fn ScreenToClient(hwnd: Handle, point: *mut WinPoint) -> i32;
         fn GetKeyState(key: i32) -> i16;
+        fn GetPointerInfo(id: u32, info: *mut PointerInfo) -> i32;
         fn GetCapture() -> Handle;
         fn SetCapture(hwnd: Handle) -> Handle;
         fn ReleaseCapture() -> i32;
@@ -315,6 +340,7 @@ mod win32 {
         fn DragFinish(drop: Handle);
     }
 
+    const WM_GETOBJECT: u32 = 0x3d;
     const WM_DESTROY: u32 = 0x02;
     const WM_SIZE: u32 = 0x05;
     const WM_SETFOCUS: u32 = 0x07;
@@ -348,6 +374,12 @@ mod win32 {
     const WM_WAKE: u32 = 0x8001;
     /// Posted by [`Win32WindowExecutor::defer`] (`WM_APP + 2`).
     const WM_DEFER: u32 = 0x8002;
+    const WM_POINTERUPDATE: u32 = 0x245;
+    const WM_POINTERDOWN: u32 = 0x246;
+    const WM_POINTERUP: u32 = 0x247;
+    const WM_POINTERCAPTURECHANGED: u32 = 0x24c;
+    /// `POINTER_INPUT_TYPE` value of a finger contact.
+    const PT_TOUCH: u32 = 2;
     const TIMER: usize = 1;
     /// `WS_POPUP`: no frame, caption or border.
     const STYLE_PANEL: u32 = 0x8000_0000;
@@ -724,6 +756,22 @@ mod win32 {
                 }
             }
         }
+        /// Re-snapshots the UIA tree after layout; free until a UIA client first connects.
+        fn refresh_accessibility(&mut self, force: bool) {
+            if (force || ax::is_active()) && !self.hwnd.is_null() {
+                let (layout, focus) = self.host.accessibility_layout();
+                ax::update(self.hwnd, &layout, focus);
+            }
+        }
+
+        /// Performs actions queued by UIA pattern methods, then refreshes the snapshot.
+        fn perform_accessibility_actions(&mut self) {
+            for (target, action, center) in ax::take_actions() {
+                self.host
+                    .perform_accessibility_action(target, &action, center);
+            }
+            self.refresh_accessibility(false);
+        }
 
         fn sync(&mut self) {
             unsafe {
@@ -747,6 +795,7 @@ mod win32 {
                     }
                 }
                 if self.host.dirty {
+                    self.refresh_accessibility(false);
                     if matches!(self.host.kind(), WindowKind::Panel(_)) {
                         self.present_layered();
                     } else {
@@ -805,6 +854,45 @@ mod win32 {
             }
         }
 
+        /// Translates a `WM_POINTER*` message into a touch event. Only finger contacts are
+        /// handled: mouse and pen pointers return `None`, so `DefWindowProc` keeps promoting
+        /// them to the legacy `WM_MOUSE*` messages handled elsewhere. (`EnableMouseInPointer`
+        /// is deliberately not called: it would route the mouse through this path too and
+        /// change established mouse behavior.)
+        fn touch(&self, id: u32, w: usize) -> Option<Event> {
+            let pointer = u64::from((w & 0xffff) as u16);
+            if id == WM_POINTERCAPTURECHANGED {
+                // The pointer is already gone, so there is no position to query. Unknown
+                // identifiers (mouse, pen) are ignored by the gesture recognizer.
+                return Some(Event::Touch {
+                    id: pointer,
+                    phase: TouchPhase::Cancelled,
+                    pos: Point::new(0., 0.),
+                });
+            }
+            let mut info: PointerInfo = unsafe { std::mem::zeroed() };
+            if unsafe { GetPointerInfo(pointer as u32, &mut info) } == 0 || info.kind != PT_TOUCH {
+                return None;
+            }
+            let mut p = WinPoint {
+                x: info.pixel.x,
+                y: info.pixel.y,
+            };
+            unsafe {
+                ScreenToClient(self.hwnd, &mut p);
+            }
+            let phase = match id {
+                WM_POINTERDOWN => TouchPhase::Started,
+                WM_POINTERUP => TouchPhase::Ended,
+                _ => TouchPhase::Moved,
+            };
+            Some(Event::Touch {
+                id: pointer,
+                phase,
+                pos: Point::new(p.x as f32, p.y as f32),
+            })
+        }
+
         fn message(&mut self, id: u32, w: usize, l: isize) -> Option<isize> {
             let prev = self.host.input.cursor;
             let mut result = Some(0);
@@ -817,6 +905,7 @@ mod win32 {
                     if let Some(handle) = self.host.handle() {
                         handle.close();
                     }
+                    ax::shutdown(self.hwnd);
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
@@ -847,7 +936,15 @@ mod win32 {
                 WM_NCHITTEST if self.host.chrome().is_custom() => {
                     return Some(self.border_hit(l));
                 }
-                WM_PAINT => self.paint(),
+                WM_GETOBJECT if ax::is_root_request(l) => {
+                    self.refresh_accessibility(true);
+                    return Some(ax::get_object(self.hwnd, w, l));
+                }
+                ax::WM_AX_ACTION => self.perform_accessibility_actions(),
+                WM_PAINT => {
+                    self.paint();
+                    self.refresh_accessibility(false);
+                }
                 WM_SIZE => {
                     if w != 1 {
                         // SIZE_MINIMIZED
@@ -927,6 +1024,10 @@ mod win32 {
                         }
                     }
                 }
+                WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                    let event = self.touch(id, w)?;
+                    self.host.dispatch(event);
+                }
                 WM_DROPFILES => {
                     self.host.dispatch(file_drop(w as Handle));
                 }
@@ -968,6 +1069,17 @@ mod win32 {
             }
         });
         reply.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, id, w, l) })
+    }
+
+    /// Keeps the window thread in a single-threaded COM apartment while UIA may call into it.
+    struct ComApartment(bool);
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            if self.0 {
+                ax::uninitialize_thread();
+            }
+        }
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -1412,6 +1524,7 @@ mod win32 {
         if windows.peek().is_none() {
             return Ok(());
         }
+        let _apartment = ComApartment(ax::initialize_thread());
         let mut executor = Win32WindowExecutor;
         for (settings, content) in windows {
             executor

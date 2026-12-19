@@ -42,6 +42,11 @@
 - `platform::mic`: `Microphone::open` streams 16-bit mono PCM chunks (`MicChunk` with an eased speech-shaped `Meter` level) at a chosen rate to a thread-safe `MicSink`, with `microphone_permission` / `request_microphone_permission`. macOS `AudioQueue` + AVFoundation authorization, Linux PulseAudio simple API then ALSA (loaded at run time), Windows WASAPI (event driven, auto-converted). `MicSource` lets tests inject a fake.
 - `platform::capture`: `SystemScreen` (a `ScreenSource`) lists displays and windows with bounds and owners and captures the screen, a display, a window or a region into a `Pixmap`; `capture_with` composes screens and regions from any source. macOS CoreGraphics (with `screen_capture_permitted` / `request_screen_capture_access`), X11 via runtime-loaded libX11, XRandR and XComposite, Wayland through the Screenshot portal, Windows GDI `BitBlt` / `PrintWindow`.
 - `platform::synth`: `Input<B: InputBackend>` synthesises pointer moves, clicks (double/triple), drags that always release, line scrolls, key combos (`Combo::parse("cmd+shift+a")`) and Unicode typing, and releases held buttons and keys on drop; `SystemInput::system()` uses `CGEvent` (macOS, `accessibility_trusted` / `request_accessibility_trust`), XTest or `/dev/uinput` (Linux) and `SendInput` (Windows). `SystemClipboard` now reads and writes real text on Windows (`CF_UNICODETEXT`) and X11 (selection owner thread, `INCR` reads) instead of the in-memory fallback.
+- `SumTree` keeps every node at least half full, resumes forward seeks from the cursor, and reports cursor positions in `O(1)`.
+- `Rope::slice` shares chunks, and edits merge undersized chunks.
+- `TextBuffer` stores its text in a `Rope`. `slice` and `line` return `Cow<str>`, and `as_str()` is a lazily cached contiguous view. Editing 5 MB documents is `O(log n)` per edit.
+- `LineLayoutCache` memoizes shaped text across frames with two-generation eviction.
+- Characters missing from the built-in faces fall back to system fonts (CoreText cascade, scanned Linux font folders, Segoe faces on Windows).
 
 ## 0.1.0 — Initial open-source release
 

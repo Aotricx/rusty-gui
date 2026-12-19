@@ -5,6 +5,7 @@ use rusty_gui::terminal::TerminalState;
 use std::fs;
 use std::path::PathBuf;
 
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn fixtures() -> Vec<PathBuf> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terminal");
     let mut v: Vec<_> = fs::read_dir(dir)

@@ -1,0 +1,236 @@
+//! Resolved accessibility snapshots.
+use super::model::{
+    AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue, LivePoliteness, Semantics,
+};
+use crate::{LayoutNode, Rect, WidgetId};
+use std::collections::{HashMap, HashSet};
+
+/// Coarse layout role retained for compatibility with layout-only consumers.
+pub use crate::WidgetRole as Role;
+
+/// A semantic element in logical window coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccessibilityNode {
+    /// Stable element identity.
+    pub id: WidgetId,
+    /// Accessible name (explicit semantics name, else the layout label).
+    pub label: String,
+    /// Coarse layout category.
+    pub role: Role,
+    /// Resolved semantic role.
+    pub access_role: AccessRole,
+    /// Element bounds relative to the window content area.
+    pub bounds: Rect,
+    /// Whether the element accepts input.
+    pub interactive: bool,
+    /// Whether the element has keyboard focus.
+    pub focused: bool,
+    /// Longer description.
+    pub description: Option<String>,
+    /// Keyboard shortcut text.
+    pub shortcut: Option<String>,
+    /// Current value.
+    pub value: Option<AccessValue>,
+    /// States.
+    pub states: AccessStates,
+    /// Live-region politeness.
+    pub live: LivePoliteness,
+    /// Supported actions.
+    pub actions: Vec<AccessActionKind>,
+    /// Placeholder / format hint (not part of the name).
+    pub placeholder: Option<String>,
+    /// Stable automation identifier.
+    pub identifier: Option<String>,
+    /// Description of a custom role.
+    pub role_description: Option<String>,
+    /// Column sort state.
+    pub sort: Option<AccessSort>,
+    /// Descendants in document order.
+    pub children: Vec<Self>,
+}
+
+impl AccessibilityNode {
+    /// Whether the node advertises `kind`.
+    #[must_use]
+    pub fn supports(&self, kind: AccessActionKind) -> bool {
+        self.actions.contains(&kind)
+    }
+
+    /// Resolves one layout node (without children).
+    fn resolve(node: &LayoutNode, focused: Option<WidgetId>) -> Self {
+        let default = Semantics::default();
+        let sem = node.semantics.as_ref().unwrap_or(&default);
+        let access_role = sem
+            .role
+            .unwrap_or_else(|| AccessRole::from_widget_role(node.role));
+        let mut states = sem.states;
+        if !node.interactive && node.role == crate::WidgetRole::Control {
+            states.disabled = true;
+        }
+        let actions = sem
+            .actions
+            .clone()
+            .unwrap_or_else(|| Semantics::default_actions(access_role, node.interactive));
+        Self {
+            id: node.id,
+            label: sem
+                .name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| node.label.clone()),
+            role: node.role,
+            access_role,
+            bounds: node.bounds,
+            interactive: node.interactive,
+            focused: Some(node.id) == focused,
+            description: sem.description.clone(),
+            shortcut: sem.shortcut.clone(),
+            value: sem.value.clone(),
+            states,
+            live: sem.live,
+            actions,
+            placeholder: sem.placeholder.clone(),
+            identifier: sem.identifier.clone(),
+            role_description: sem.role_description.clone(),
+            sort: sem.sort,
+            children: Vec::new(),
+        }
+    }
+
+    /// Depth-first search for `id`.
+    #[must_use]
+    pub fn find(&self, id: WidgetId) -> Option<&Self> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.children.iter().find_map(|c| c.find(id))
+    }
+}
+
+/// Whether `node` is a layout-only wrapper that assistive technology never sees.
+///
+/// A non-interactive container, surface, or overlay that declares no [`Semantics`] only arranges
+/// its children (a panel, a row, a decorative swatch), so the tree replaces it with its children
+/// rather than exposing a nameless-or-type-named group. Declare semantics to opt a wrapper in.
+#[must_use]
+pub fn is_layout_only(node: &LayoutNode) -> bool {
+    node.semantics.is_none()
+        && !node.interactive
+        && matches!(
+            node.role,
+            crate::WidgetRole::Container | crate::WidgetRole::Surface | crate::WidgetRole::Overlay
+        )
+}
+
+/// A window's accessible content at one layout pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccessibilityTree {
+    /// Root of the content subtree.
+    pub root: AccessibilityNode,
+}
+
+impl AccessibilityTree {
+    /// Snapshot geometry, semantic roles, and state without retaining the layout.
+    #[must_use]
+    ///
+    /// Widgets may reuse their id for wrapper, row, or cell nodes. The interactive (else first)
+    /// occurrence keeps the real id so actions reach the widget; other occurrences receive
+    /// [`WidgetId::derived`] ids so every element is unique. Nodes marked hidden are replaced by
+    /// their children.
+    pub fn from_layout(root: &LayoutNode, focused: Option<WidgetId>) -> Self {
+        let mut owners: HashMap<WidgetId, (bool, usize)> = HashMap::new();
+        fn scan(node: &LayoutNode, owners: &mut HashMap<WidgetId, (bool, usize)>) {
+            let entry = owners.entry(node.id).or_insert((node.interactive, 0));
+            entry.1 += 1;
+            if node.interactive && !entry.0 {
+                entry.0 = true;
+            }
+            for c in &node.children {
+                scan(c, owners);
+            }
+        }
+        scan(root, &mut owners);
+        struct Walk {
+            claimed: HashSet<WidgetId>,
+            counter: u32,
+        }
+        fn visit(
+            node: &LayoutNode,
+            root_ptr: *const LayoutNode,
+            focused: Option<WidgetId>,
+            owners: &HashMap<WidgetId, (bool, usize)>,
+            walk: &mut Walk,
+            out: &mut Vec<AccessibilityNode>,
+        ) {
+            let hidden = node.semantics.as_ref().is_some_and(|s| s.states.hidden)
+                || (is_layout_only(node) && !std::ptr::eq(node, root_ptr));
+            let mut resolved = AccessibilityNode::resolve(node, focused);
+            let duplicated = owners.get(&node.id).is_some_and(|o| o.1 > 1);
+            if duplicated {
+                let wants_real = owners
+                    .get(&node.id)
+                    .is_some_and(|o| o.0 == node.interactive)
+                    && !walk.claimed.contains(&node.id);
+                if wants_real {
+                    walk.claimed.insert(node.id);
+                } else {
+                    walk.counter += 1;
+                    resolved.id = node.id.derived(walk.counter);
+                    resolved.focused = false;
+                }
+            }
+            let mut children = Vec::new();
+            for c in &node.children {
+                visit(c, root_ptr, focused, owners, walk, &mut children);
+            }
+            if hidden {
+                out.append(&mut children);
+            } else {
+                resolved.children = children;
+                out.push(resolved);
+            }
+        }
+        let mut walk = Walk {
+            claimed: HashSet::new(),
+            counter: 0,
+        };
+        let mut top = Vec::new();
+        visit(root, root, focused, &owners, &mut walk, &mut top);
+        let root = if top.len() == 1 {
+            top.remove(0)
+        } else {
+            let mut node = AccessibilityNode::resolve(root, focused);
+            node.children = top;
+            node
+        };
+        Self { root }
+    }
+
+    /// Finds a node by identity.
+    #[must_use]
+    pub fn find(&self, id: WidgetId) -> Option<&AccessibilityNode> {
+        self.root.find(id)
+    }
+
+    /// First node whose accessible name equals `name`.
+    #[must_use]
+    pub fn find_by_name(&self, name: &str) -> Option<&AccessibilityNode> {
+        self.iter().find(|n| n.label == name)
+    }
+
+    /// The focused node, if any.
+    #[must_use]
+    pub fn focused(&self) -> Option<&AccessibilityNode> {
+        self.iter().find(|n| n.focused)
+    }
+
+    /// Depth-first iterator over every node.
+    pub fn iter(&self) -> impl Iterator<Item = &AccessibilityNode> {
+        let mut stack = vec![&self.root];
+        std::iter::from_fn(move || {
+            let node = stack.pop()?;
+            stack.extend(node.children.iter().rev());
+            Some(node)
+        })
+    }
+}

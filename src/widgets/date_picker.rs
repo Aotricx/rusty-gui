@@ -5,9 +5,9 @@ use super::{
     label,
 };
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind, LayerStack,
-    LayoutNode, Point, Rect, Size, TextBox, UiContext, Widget, WidgetId, WidgetRole,
-    overlay::AnchorPlacement,
+    AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
+    LayerStack, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, TextBox, UiContext,
+    Widget, WidgetId, WidgetRole, overlay::AnchorPlacement,
 };
 use std::{
     cell::RefCell,
@@ -196,7 +196,9 @@ impl DatePicker {
     pub fn new() -> Self {
         let layer = Layer::new();
         Self {
-            field: TextBox::new().with_placeholder("YYYY-MM-DD"),
+            field: TextBox::new()
+                .with_label("Date")
+                .with_placeholder("YYYY-MM-DD"),
             layer,
             toggle: Control::new(),
             anchor: Rect::ZERO,
@@ -212,6 +214,12 @@ impl DatePicker {
             weekdays: [Rect::ZERO; 7],
             header: Rect::ZERO,
         }
+    }
+    /// Sets the accessible name of the date field, normally its visible label (`"Due date"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.field = self.field.with_label(label);
+        self
     }
     /// Attaches the shared host stack before opening.
     #[must_use]
@@ -447,12 +455,19 @@ impl Widget for DatePicker {
             .layout(Rect::new(r.x, r.y, r.width - gap - h, h), ctx);
         let mut root = LayoutNode::new(self.id(), "DatePicker", WidgetRole::Container, r);
         root.children.push(input);
-        root.children.push(LayoutNode::new(
-            self.toggle.id,
-            "Calendar",
-            WidgetRole::Control,
-            self.toggle.bounds,
-        ));
+        root.children.push(
+            LayoutNode::new(
+                self.toggle.id,
+                "Calendar",
+                WidgetRole::Control,
+                self.toggle.bounds,
+            )
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named("Show calendar")
+                    .expanded(self.is_open()),
+            ),
+        );
         if self.is_invalid() {
             let role = if r.bottom() < self.error_box.bottom() {
                 WidgetRole::Overlay
@@ -461,6 +476,11 @@ impl Widget for DatePicker {
             };
             root.children.push(
                 LayoutNode::new(self.error_id, ERROR, role, self.error_box)
+                    .with_semantics(
+                        Semantics::new(AccessRole::Alert)
+                            .named(ERROR)
+                            .live(LivePoliteness::Assertive),
+                    )
                     .with_contrast(p.text, p.bg, false),
             );
         }
@@ -469,6 +489,7 @@ impl Widget for DatePicker {
         }
         if let Some(popup) = self.popup {
             let mut calendar = LayoutNode::new(self.popup_id, "Month", WidgetRole::Overlay, popup)
+                .with_semantics(Semantics::new(AccessRole::Group).named("Choose a date"))
                 .with_contrast(p.text, p.surface_overlay, false);
             for (b, name) in [(&self.prev, "Previous month"), (&self.next, "Next month")] {
                 calendar.children.push(

@@ -92,6 +92,38 @@ impl Canvas<'_> {
         dash: f32,
         gap: f32,
     ) {
+        if let super::Target::Pixmap(r) = &mut self.target {
+            return r.stroke_dashed_rounded_rect(rect, radii, width, color, dash, gap);
+        }
+        self.record_pixels(rect.inflate(width + 1.), |c| {
+            c.stroke_dashed_rounded_rect(rect, radii, width, color, dash, gap)
+        });
+    }
+
+    /// Strokes a dashed border around `rect` using a single, theme-agnostic pattern of
+    /// `width` thick dashes; a convenience over [`Canvas::stroke_dashed_rounded_rect`]
+    /// for drop targets (dash `4 * width`, gap `2 * width`).
+    pub fn stroke_dashed_outline(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        width: f32,
+        color: Color,
+    ) {
+        self.stroke_dashed_rounded_rect(rect, radii, width, color, width * 4.0, width * 2.0);
+    }
+}
+
+impl super::Raster<'_> {
+    fn stroke_dashed_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        width: f32,
+        color: Color,
+        dash: f32,
+        gap: f32,
+    ) {
         if color.a == 0 || width <= 0.0 || rect.is_empty() || !dash.is_finite() || dash <= 0.0 {
             return;
         }
@@ -184,18 +216,5 @@ impl Canvas<'_> {
                 }
             }
         }
-    }
-
-    /// Strokes a dashed border around `rect` using a single, theme-agnostic pattern of
-    /// `width` thick dashes; a convenience over [`Canvas::stroke_dashed_rounded_rect`]
-    /// for drop targets (dash `4 * width`, gap `2 * width`).
-    pub fn stroke_dashed_outline(
-        &mut self,
-        rect: Rect,
-        radii: CornerRadii,
-        width: f32,
-        color: Color,
-    ) {
-        self.stroke_dashed_rounded_rect(rect, radii, width, color, width * 4.0, width * 2.0);
     }
 }

@@ -265,6 +265,8 @@ mod unix {
         fn grantpt(fd: c_int) -> c_int;
         fn unlockpt(fd: c_int) -> c_int;
         fn setsid() -> c_int;
+        #[cfg(target_os = "macos")]
+        fn notify_is_valid_token(token: c_int) -> bool;
         fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
         fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
         fn poll(fds: *mut c_void, nfds: abi::Count, timeout_ms: c_int) -> c_int;
@@ -403,6 +405,15 @@ mod unix {
                     check(setsid())?;
                     check(ioctl(0, abi::SET_CTTY, 0 as c_int))
                 });
+            }
+            // On macOS, fork can snapshot libnotify's once guard while another
+            // thread initializes it. _notify_fork_child then aborts before exec,
+            // leaving the master at EOF. Finish initialization in the parent.
+            // SAFETY: notify_is_valid_token accepts any integer. This lookup
+            // neither registers nor posts a notification.
+            #[cfg(target_os = "macos")]
+            unsafe {
+                notify_is_valid_token(0);
             }
             let child = command.spawn()?;
             drop(command);

@@ -1,4 +1,8 @@
-//! Context-sensitive keyboard shortcuts.
+//! Context-sensitive keyboard shortcuts (single chord, exact-string context).
+//!
+//! Superseded by [`super::KeyBindings`] / [`super::KeyDispatcher`], which add context predicates,
+//! keystroke sequences, precedence, reverse lookup, and runtime integration. This simple map is
+//! kept for compatibility.
 
 use super::ActionId;
 use crate::{Key, Modifiers};

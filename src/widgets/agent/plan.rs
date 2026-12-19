@@ -1,0 +1,499 @@
+//! A titled [`Plan`] checklist and a [`TaskList`] with nested file references.
+use super::common::{
+    Chrome, Doc, Model, Shell, Stop, metrics, model_widget, text_width, tick_phase,
+};
+use crate::{
+    AccessRole, EventResponse, IconName, Point, Rect, Semantics, UiContext, font,
+    widgets::ActivityState,
+};
+
+/// One line of a [`Plan`].
+#[derive(Clone, Debug)]
+pub struct PlanStep {
+    /// What will happen.
+    pub text: String,
+    /// Lifecycle of the step.
+    pub state: ActivityState,
+}
+
+impl PlanStep {
+    /// Creates a step.
+    #[must_use]
+    pub fn new(text: impl Into<String>, state: ActivityState) -> Self {
+        Self {
+            text: text.into(),
+            state,
+        }
+    }
+}
+
+/// A collapsible plan card: title, summary and a checklist with live progress.
+#[derive(Debug)]
+pub struct Plan {
+    shell: Shell,
+    title: String,
+    description: Option<String>,
+    steps: Vec<PlanStep>,
+    open: bool,
+    streaming: bool,
+    phase: f32,
+}
+
+impl Plan {
+    /// Creates an open plan.
+    #[must_use]
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            shell: Shell::new(),
+            title: title.into(),
+            description: None,
+            steps: Vec::new(),
+            open: true,
+            streaming: false,
+            phase: 0.,
+        }
+    }
+    /// Adds a short summary under the title.
+    #[must_use]
+    pub fn with_description(mut self, text: impl Into<String>) -> Self {
+        self.description = Some(text.into());
+        self
+    }
+    /// Sets the checklist.
+    #[must_use]
+    pub fn with_steps(mut self, steps: Vec<PlanStep>) -> Self {
+        self.steps = steps;
+        self
+    }
+    /// Marks the plan as still being written.
+    #[must_use]
+    pub fn with_streaming(mut self, streaming: bool) -> Self {
+        self.streaming = streaming;
+        self
+    }
+    /// Sets whether the body is visible.
+    #[must_use]
+    pub fn with_open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+    /// Appends a step while the plan streams in.
+    pub fn push_step(&mut self, step: PlanStep) {
+        self.steps.push(step);
+    }
+    /// Updates one step.
+    pub fn set_step_state(&mut self, index: usize, state: ActivityState) {
+        if let Some(s) = self.steps.get_mut(index) {
+            s.state = state;
+        }
+    }
+    /// Starts or stops the streaming shimmer.
+    pub fn set_streaming(&mut self, streaming: bool) {
+        self.streaming = streaming;
+    }
+    /// Whether the plan is still streaming.
+    #[must_use]
+    pub fn is_streaming(&self) -> bool {
+        self.streaming
+    }
+    /// Opens or closes the body.
+    pub fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+    /// Whether the body is visible.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    /// Steps already done.
+    #[must_use]
+    pub fn completed(&self) -> usize {
+        self.steps
+            .iter()
+            .filter(|s| s.state == ActivityState::Done)
+            .count()
+    }
+    /// Progress wording such as `2 of 5`.
+    #[must_use]
+    pub fn progress_label(&self) -> String {
+        format!("{} of {}", self.completed(), self.steps.len())
+    }
+}
+
+impl Model for Plan {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+    fn shell_mut(&mut self) -> &mut Shell {
+        &mut self.shell
+    }
+    fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let m = metrics(ctx);
+        let mut d = Doc::new();
+        let ix = o.x + m.pad;
+        let iw = (w - m.pad * 2.).max(1.);
+        let mut y = o.y + m.pad;
+        let head = d.disclosure(Rect::new(ix, y, iw, m.row), 0, &self.title, self.open, ctx);
+        let prog = self.progress_label();
+        let pw = text_width(&prog, m.label);
+        let title = Rect::new(
+            head.x,
+            head.y,
+            (head.width - pw - s.s2).max(0.),
+            head.height,
+        );
+        if self.streaming {
+            d.shimmer(title, &self.title, m.copy, self.phase);
+        } else {
+            d.text(title, &self.title, m.copy, p.text);
+        }
+        d.text(
+            Rect::new(
+                (head.right() - pw).max(head.x),
+                head.y,
+                pw.min(head.width),
+                head.height,
+            ),
+            &prog,
+            m.label,
+            p.muted,
+        );
+        y += m.row;
+        if self.open {
+            let tx = ix + s.s2 + m.icon + s.s2;
+            let tw = (ix + iw - tx - s.s2).max(1.);
+            if let Some(desc) = &self.description {
+                y += m.gap;
+                y += d.para(tx, y, tw, desc, m.copy, p.muted) + s.s2;
+            }
+            let lh = font::line_height(m.copy);
+            for step in &self.steps {
+                y += s.s1;
+                let h = d.para(
+                    tx,
+                    y,
+                    tw,
+                    &step.text,
+                    m.copy,
+                    if matches!(step.state, ActivityState::Idle | ActivityState::Queued) {
+                        p.muted
+                    } else {
+                        p.text
+                    },
+                );
+                let row = Rect::new(ix, y, iw, h.max(lh));
+                d.stop(
+                    Stop::new(
+                        1000 + d.cmds.len() as u64,
+                        row,
+                        format!("{}, {}", step.text, step.state.label()),
+                    )
+                    .passive(AccessRole::ListItem),
+                );
+                d.status(
+                    Point::new(ix + s.s2 + m.icon * 0.5, y + lh * 0.5),
+                    step.state,
+                );
+                y += h.max(lh) + s.s1;
+            }
+        }
+        y += m.pad;
+        d.height = y - o.y;
+        d.card_behind(Rect::new(o.x, o.y, w, d.height), t);
+        d
+    }
+    fn semantics(&self) -> Semantics {
+        Semantics::new(AccessRole::Group)
+            .named(format!("Plan: {}", self.title))
+            .described(self.progress_label())
+    }
+    fn node_name(&self) -> &'static str {
+        "Plan"
+    }
+    fn activate(&mut self, _key: u64, _ctx: &UiContext<'_>) -> EventResponse {
+        self.open = !self.open;
+        EventResponse::HANDLED_REPAINT
+    }
+    fn tick(&mut self, dt_ms: f32, ctx: &UiContext<'_>) -> EventResponse {
+        tick_phase(&mut self.phase, dt_ms, self.streaming, ctx)
+    }
+    fn animating(&self, ctx: &UiContext<'_>) -> bool {
+        self.streaming && !ctx.theme.motion.reduced
+    }
+}
+model_widget!(Plan);
+
+/// One entry of a [`TaskList`].
+#[derive(Clone, Debug)]
+pub struct TaskItem {
+    /// Task title.
+    pub title: String,
+    /// Lifecycle of the task.
+    pub state: ActivityState,
+    /// Files the task touches; each is a clickable reference.
+    pub files: Vec<String>,
+}
+
+impl TaskItem {
+    /// Creates a task without file references.
+    #[must_use]
+    pub fn new(title: impl Into<String>, state: ActivityState) -> Self {
+        Self {
+            title: title.into(),
+            state,
+            files: Vec::new(),
+        }
+    }
+    /// Attaches file references shown when the task is expanded.
+    #[must_use]
+    pub fn with_files<I, S>(mut self, files: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.files = files.into_iter().map(Into::into).collect();
+        self
+    }
+}
+
+fn file_key(task: usize, file: usize) -> u64 {
+    ((task as u64 + 1) << 16) | (file as u64 + 1)
+}
+
+/// A card of tasks with status, a done/total count and expandable file references.
+#[derive(Debug)]
+pub struct TaskList {
+    shell: Shell,
+    title: String,
+    tasks: Vec<TaskItem>,
+    expanded: Vec<bool>,
+    open: bool,
+    opened: Option<String>,
+}
+
+impl TaskList {
+    /// Creates an open list.
+    #[must_use]
+    pub fn new(tasks: Vec<TaskItem>) -> Self {
+        Self {
+            shell: Shell::new(),
+            title: "Tasks".into(),
+            expanded: vec![false; tasks.len()],
+            tasks,
+            open: true,
+            opened: None,
+        }
+    }
+    /// Replaces the header title.
+    #[must_use]
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+    /// Expands a task's file references.
+    #[must_use]
+    pub fn with_task_expanded(mut self, index: usize, expanded: bool) -> Self {
+        self.set_task_expanded(index, expanded);
+        self
+    }
+    /// Expands or collapses a task that has files.
+    pub fn set_task_expanded(&mut self, index: usize, expanded: bool) {
+        if let (Some(t), Some(e)) = (self.tasks.get(index), self.expanded.get_mut(index)) {
+            *e = expanded && !t.files.is_empty();
+        }
+    }
+    /// Whether a task shows its files.
+    #[must_use]
+    pub fn is_task_expanded(&self, index: usize) -> bool {
+        self.expanded.get(index).copied().unwrap_or(false)
+    }
+    /// Updates a task.
+    pub fn set_task_state(&mut self, index: usize, state: ActivityState) {
+        if let Some(t) = self.tasks.get_mut(index) {
+            t.state = state;
+        }
+    }
+    /// Appends a task.
+    pub fn push_task(&mut self, task: TaskItem) {
+        self.tasks.push(task);
+        self.expanded.push(false);
+    }
+    /// Done tasks.
+    #[must_use]
+    pub fn completed(&self) -> usize {
+        self.tasks
+            .iter()
+            .filter(|t| t.state == ActivityState::Done)
+            .count()
+    }
+    /// Count wording such as `2/5`.
+    #[must_use]
+    pub fn progress_label(&self) -> String {
+        format!("{}/{}", self.completed(), self.tasks.len())
+    }
+    /// Whether the list body is visible.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    /// Opens or closes the list body.
+    pub fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+    /// Consumes the most recently activated file reference.
+    pub fn take_opened_file(&mut self) -> Option<String> {
+        self.opened.take()
+    }
+}
+
+impl Model for TaskList {
+    fn shell(&self) -> &Shell {
+        &self.shell
+    }
+    fn shell_mut(&mut self) -> &mut Shell {
+        &mut self.shell
+    }
+    fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let m = metrics(ctx);
+        let mut d = Doc::new();
+        let ix = o.x + m.pad;
+        let iw = (w - m.pad * 2.).max(1.);
+        let mut y = o.y + m.pad;
+        let head = d.disclosure(Rect::new(ix, y, iw, m.row), 0, &self.title, self.open, ctx);
+        let prog = self.progress_label();
+        let pw = text_width(&prog, m.label);
+        d.text(
+            Rect::new(
+                head.x,
+                head.y,
+                (head.width - pw - s.s2).max(0.),
+                head.height,
+            ),
+            &self.title,
+            m.copy,
+            p.text,
+        );
+        d.text(
+            Rect::new(
+                (head.right() - pw).max(head.x),
+                head.y,
+                pw.min(head.width),
+                head.height,
+            ),
+            &prog,
+            m.label,
+            p.muted,
+        );
+        y += m.row;
+        if self.open {
+            let tx = ix + s.s2 + m.icon + s.s2;
+            for (i, task) in self.tasks.iter().enumerate() {
+                y += m.gap;
+                let row = Rect::new(ix, y, iw, m.row);
+                let name = format!("{}, {}", task.title, task.state.label());
+                let has_files = !task.files.is_empty();
+                if has_files {
+                    d.stop(
+                        Stop::new(i as u64 + 1, row, name)
+                            .chrome(Chrome::Row)
+                            .expanded(self.expanded[i])
+                            .arrow(),
+                    );
+                } else {
+                    d.stop(Stop::new(i as u64 + 1, row, name).passive(AccessRole::ListItem));
+                }
+                d.status(
+                    Point::new(ix + s.s2 + m.icon * 0.5, row.center().y),
+                    task.state,
+                );
+                let mut label = Rect::new(tx, row.y, (row.right() - tx - s.s2).max(0.), row.height);
+                if has_files {
+                    label.width = (label.width - m.icon - s.s2).max(0.);
+                    d.icon(
+                        Rect::new(
+                            row.right() - s.s2 - m.icon,
+                            row.center().y - m.icon * 0.5,
+                            m.icon,
+                            m.icon,
+                        ),
+                        if self.expanded[i] {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        },
+                        p.muted,
+                    );
+                }
+                let idle = matches!(task.state, ActivityState::Idle | ActivityState::Queued);
+                d.text(
+                    label,
+                    &task.title,
+                    m.copy,
+                    if idle { p.muted } else { p.text },
+                );
+                y += m.row;
+                if self.expanded[i] {
+                    for (j, f) in task.files.iter().enumerate() {
+                        y += m.gap;
+                        let fr = Rect::new(tx - s.s2, y, (ix + iw - tx + s.s2).max(0.), m.row);
+                        d.stop(
+                            Stop::new(file_key(i, j), fr, format!("Open {f}"))
+                                .chrome(Chrome::Row)
+                                .arrow(),
+                        );
+                        d.icon(
+                            Rect::new(fr.x + s.s2, fr.center().y - m.icon * 0.5, m.icon, m.icon),
+                            IconName::File,
+                            p.muted,
+                        );
+                        let fx = fr.x + s.s2 + m.icon + s.s2;
+                        d.text(
+                            Rect::new(fx, fr.y, (fr.right() - fx - s.s2).max(0.), fr.height),
+                            f,
+                            m.label,
+                            p.muted,
+                        );
+                        y += m.row;
+                    }
+                }
+            }
+        }
+        y += m.pad;
+        d.height = y - o.y;
+        d.card_behind(Rect::new(o.x, o.y, w, d.height), t);
+        d
+    }
+    fn semantics(&self) -> Semantics {
+        Semantics::new(AccessRole::List)
+            .named(self.title.clone())
+            .described(format!("{} done", self.progress_label()))
+    }
+    fn node_name(&self) -> &'static str {
+        "TaskList"
+    }
+    fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
+        if key == 0 {
+            self.open = !self.open;
+        } else if key < 1 << 16 {
+            if let Some(e) = self.expanded.get_mut((key - 1) as usize) {
+                *e = !*e;
+            }
+        } else {
+            let task = ((key >> 16) - 1) as usize;
+            let file = ((key & 0xFFFF) - 1) as usize;
+            self.opened = self
+                .tasks
+                .get(task)
+                .and_then(|t| t.files.get(file))
+                .cloned();
+        }
+        EventResponse::HANDLED_REPAINT
+    }
+}
+model_widget!(TaskList);

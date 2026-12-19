@@ -120,7 +120,13 @@ static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
 
 fn face(index: usize) -> Option<&'static TrueTypeFont> {
     if index >= FACES.len() {
-        return dynamic_face(index - FACES.len());
+        // Even slots hold registered faces, odd slots hold system fallbacks.
+        let slot = index - FACES.len();
+        return if slot % 2 == 0 {
+            dynamic_face(slot / 2)
+        } else {
+            crate::font_fallback::face(slot / 2)
+        };
     }
     FACES
         .get(index)?
@@ -158,6 +164,11 @@ fn resolve(ch: char, chain: &Chain) -> (usize, u16) {
                 return (i, id);
             }
         }
+    }
+    // Not in any built-in face: consult the system fallback chain (CoreText cascade on
+    // macOS, scanned font folders on Linux, Segoe faces on Windows).
+    if let Some((slot, id)) = crate::font_fallback::resolve(ch) {
+        return (FACES.len() + slot * 2 + 1, id);
     }
     (first, 0)
 }
@@ -256,7 +267,7 @@ fn register_face(face: &FontFace) -> Option<usize> {
         }
     };
     table[slot].font?;
-    Some(FACES.len() + slot)
+    Some(FACES.len() + slot * 2)
 }
 
 /// The face a run should try first, and how much synthetic weight it still needs.
@@ -923,20 +934,37 @@ fn native_bitmap(text: &str, px: f32, weight: FontWeight, ink: [u8; 3]) -> Optio
     })
 }
 
-/// Paints mixed CoreText and TrueType runs at the supplied canvas scale. Returns
-/// false without painting when the ordinary TrueType renderer should take over.
+/// One piece of a line that needs CoreText fallback: a TrueType span or a color bitmap.
 #[cfg(target_os = "macos")]
-pub fn draw_fallback_line(
-    canvas: &mut crate::Canvas<'_>,
+pub(crate) enum FallbackPiece<'a> {
+    /// TrueType text span starting at logical x `x` (same origin y as the line).
+    Text {
+        /// Span text.
+        span: &'a str,
+        /// Logical x of the span.
+        x: f32,
+    },
+    /// CoreText-rasterized bitmap covering `rect` (logical pixels).
+    Bitmap {
+        /// Destination rectangle.
+        rect: crate::Rect,
+        /// Shared RGBA bitmap.
+        data: Arc<crate::scene::ImageData>,
+    },
+}
+
+/// Splits a fallback line into pieces. `None` when the ordinary TrueType path should be used.
+#[cfg(target_os = "macos")]
+pub(crate) fn fallback_pieces(
     text: &str,
     origin: Point,
     font_size: f32,
     weight: FontWeight,
     color: crate::Color,
     scale: f32,
-) -> bool {
+) -> Option<Vec<FallbackPiece<'_>>> {
     if !needs_fallback(text) || !scale.is_finite() || scale <= 0. {
-        return false;
+        return None;
     }
     let px = font_size * scale;
     let mut spans = Vec::new();
@@ -963,16 +991,19 @@ pub fn draw_fallback_line(
         }
         let span = &text[start..end];
         let glyph = if native {
-            let Some(bitmap) = native_bitmap(span, px, weight, [color.r, color.g, color.b]) else {
-                return false;
-            };
-            Some(bitmap)
+            Some(native_bitmap(
+                span,
+                px,
+                weight,
+                [color.r, color.g, color.b],
+            )?)
         } else {
             None
         };
         spans.push((span, glyph));
         start = end;
     }
+    let mut pieces = Vec::new();
     let mut x = origin.x;
     for (span, glyph) in spans {
         if let Some(GlyphBitmap::Color {
@@ -996,17 +1027,39 @@ pub fn draw_fallback_line(
                 width as f32 / scale,
                 height as f32 / scale,
             );
-            canvas.draw_image(
-                &rgba,
-                rect,
-                rect,
-                crate::CornerRadii::ZERO,
-                f32::from(color.a) / 255.,
-            );
+            pieces.push(FallbackPiece::Bitmap { rect, data: rgba });
             x += advance / scale;
         } else {
-            canvas.draw_text(span, Point::new(x, origin.y), font_size, weight, color);
+            pieces.push(FallbackPiece::Text { span, x });
             x += measure_text(span, font_size, weight).width;
+        }
+    }
+    Some(pieces)
+}
+
+/// Paints mixed CoreText and TrueType runs at the supplied canvas scale. Returns
+/// false without painting when the ordinary TrueType renderer should take over.
+#[cfg(target_os = "macos")]
+pub(crate) fn draw_fallback_line(
+    canvas: &mut impl crate::paint::TextSink,
+    text: &str,
+    origin: Point,
+    font_size: f32,
+    weight: FontWeight,
+    color: crate::Color,
+    scale: f32,
+) -> bool {
+    let Some(pieces) = fallback_pieces(text, origin, font_size, weight, color, scale) else {
+        return false;
+    };
+    for piece in pieces {
+        match piece {
+            FallbackPiece::Bitmap { rect, data } => {
+                canvas.draw_shared_image(&data, rect, f32::from(color.a) / 255.);
+            }
+            FallbackPiece::Text { span, x } => {
+                canvas.draw_text(span, Point::new(x, origin.y), font_size, weight, color);
+            }
         }
     }
     true

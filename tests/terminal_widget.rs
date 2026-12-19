@@ -39,7 +39,8 @@ impl Pty for Rec {
 }
 impl Rec {
     fn take(&self) -> String {
-        String::from_utf8(std::mem::take(&mut self.0.borrow_mut().sent)).unwrap()
+        String::from_utf8(std::mem::take(&mut self.0.borrow_mut().sent))
+            .unwrap_or_else(|e| panic!("invalid terminal UTF-8: {e}"))
     }
     fn push(&self, bytes: &[u8]) {
         self.0.borrow_mut().incoming.extend_from_slice(bytes);

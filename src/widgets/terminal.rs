@@ -12,9 +12,9 @@ use crate::terminal::{
 };
 use crate::theme_presets::data_color;
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets, Key,
-    LayoutNode, Modifiers, MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId,
-    WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets,
+    Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext,
+    Widget, WidgetId, WidgetRole,
 };
 
 mod boxdraw;
@@ -1111,7 +1111,17 @@ impl Widget for Terminal {
                 self.sync_size();
                 self.refresh_search();
             }
+            let screen = (0..self.state.rows())
+                .map(|row| self.state.line_text(row).trim_end().to_owned())
+                .collect::<Vec<_>>()
+                .join("\n");
             LayoutNode::new(self.id, "Terminal", WidgetRole::Control, bounds)
+                .with_semantics(
+                    Semantics::new(AccessRole::Terminal)
+                        .named("Terminal")
+                        .with_text_value(screen.trim_end().to_owned())
+                        .disabled(self.disabled),
+                )
                 .with_padding(padding)
                 .with_content_bounds(self.content)
                 .with_interactive(!self.disabled)

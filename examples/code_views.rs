@@ -324,7 +324,7 @@ impl Widget for Showcase {
             "Commit graph",
         ];
         let xl = CornerRadii::all(t.radii.xl);
-        for i in 0..3 {
+        for (i, title) in titles.iter().enumerate() {
             if !self.shown(i) {
                 continue;
             }
@@ -333,7 +333,7 @@ impl Widget for Showcase {
                 c.fill_rounded_rect(panel, xl, p.surface);
                 c.stroke_rounded_rect(panel, xl, 1., p.border_subtle);
                 c.draw_text(
-                    titles[i],
+                    title,
                     Point::new(panel.x + t.spacing.s3, panel.y + t.spacing.s3),
                     t.type_scale.label,
                     FontWeight::Medium,

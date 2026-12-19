@@ -555,7 +555,14 @@ fn showcase(count: usize) -> BalancedGrid {
     for i in 0..count {
         let key = format!("tile-{i}");
         if i % 3 == 1 {
-            grid.insert(key, Box::new(TextBox::new().with_placeholder("Message")));
+            grid.insert(
+                key,
+                Box::new(
+                    TextBox::new()
+                        .with_label(format!("Session {} message", i + 1))
+                        .with_placeholder("Message"),
+                ),
+            );
         } else if i % 3 == 2 {
             grid.insert(key, Box::new(Button::new("Open")));
         } else {

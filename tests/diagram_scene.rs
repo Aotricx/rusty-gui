@@ -5,6 +5,7 @@ use rusty_gui::ipc::json::{JsonValue, parse_json};
 
 const FIXTURE: &str = include_str!("fixtures/diagram_scene.excalidraw");
 
+#[allow(clippy::expect_used)] // Malformed test fixtures should fail immediately.
 fn scene() -> Scene {
     Scene::parse(FIXTURE).expect("fixture parses")
 }

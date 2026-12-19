@@ -94,6 +94,142 @@ impl Canvas<'_> {
         transform: Transform2D,
         opacity: f32,
     ) {
+        if let super::Target::Pixmap(r) = &mut self.target {
+            return r.draw_pixmap_transformed(src, dest, transform, opacity);
+        }
+        self.record_pixels(self.current_clip(), |c| {
+            c.draw_pixmap_transformed(src, dest, transform, opacity)
+        });
+    }
+
+    /// Paints `draw` into an offscreen layer covering `bounds`, then composites the layer
+    /// through `transform` with `opacity`.
+    ///
+    /// `draw` receives a canvas in the same logical coordinates as this one, clipped to
+    /// `bounds` (snapped outward to whole device pixels). Use it for entrance fades, drag
+    /// previews and rotated or scaled content. The layer is composited as one unit, so
+    /// overlapping children never double-blend under partial opacity.
+    #[track_caller]
+    pub fn draw_layer(
+        &mut self,
+        bounds: Rect,
+        transform: Transform2D,
+        opacity: f32,
+        draw: impl FnOnce(&mut Canvas<'_>),
+    ) {
+        if let super::Target::Pixmap(r) = &mut self.target {
+            if r.track_opaque() {
+                return;
+            }
+        }
+        let scale = self.scale_factor();
+        if let Some((layer, area)) = render_layer(bounds, scale, draw) {
+            self.draw_pixmap_transformed(&layer, area, transform, opacity);
+        }
+    }
+
+    /// Paints `draw` offscreen and composites it with `opacity` (a group fade).
+    pub fn draw_with_opacity(
+        &mut self,
+        bounds: Rect,
+        opacity: f32,
+        draw: impl FnOnce(&mut Canvas<'_>),
+    ) {
+        self.draw_layer(bounds, Transform2D::IDENTITY, opacity, draw);
+    }
+
+    /// Paints `draw` offscreen and composites it rotated clockwise by `radians` about
+    /// `pivot` (logical coordinates), so everything drawn by the closure turns as one.
+    pub fn draw_rotated(
+        &mut self,
+        bounds: Rect,
+        pivot: Point,
+        radians: f32,
+        opacity: f32,
+        draw: impl FnOnce(&mut Canvas<'_>),
+    ) {
+        self.draw_layer(
+            bounds,
+            Transform2D::rotate_about(radians, pivot),
+            opacity,
+            draw,
+        );
+    }
+}
+
+/// Renders `draw` into a new pixmap covering `bounds` at `scale_factor`. Returns the layer
+/// and the pixel-snapped logical rectangle it covers, or `None` when `bounds` is empty,
+/// non-finite or too large.
+pub(crate) fn render_layer(
+    bounds: Rect,
+    scale_factor: f32,
+    draw: impl FnOnce(&mut Canvas<'_>),
+) -> Option<(Pixmap, Rect)> {
+    let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
+        .iter()
+        .all(|v| v.is_finite());
+    if bounds.is_empty() || !finite {
+        return None;
+    }
+    let scale = scale_factor.clamp(1.0, 4.0);
+    let x0 = (bounds.x * scale).floor();
+    let y0 = (bounds.y * scale).floor();
+    let x1 = (bounds.right() * scale).ceil();
+    let y1 = (bounds.bottom() * scale).ceil();
+    let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
+    if (w as u64) * (h as u64) > MAX_LAYER_PIXELS {
+        return None;
+    }
+    let area = Rect::new(x0 / scale, y0 / scale, w / scale, h / scale);
+    let mut layer = Pixmap::with_physical_size(w as u32, h as u32, scale);
+    {
+        let mut canvas = layer.canvas_at(Point::new(area.x, area.y));
+        draw(&mut canvas);
+    }
+    Some((layer, area))
+}
+
+impl super::Raster<'_> {
+    /// Composites `src` texel `(px + offset)` over destination pixel `(px, py)` for the pixel
+    /// rectangle `(x0, y0, x1, y1)`, skipping transparent texels.
+    fn blit_aligned(
+        &mut self,
+        src: &Pixmap,
+        (x0, y0, x1, y1): (u32, u32, u32, u32),
+        (off_x, off_y): (i64, i64),
+        opacity: f32,
+    ) {
+        let (sw, sh) = (i64::from(src.width), i64::from(src.height));
+        for py in y0..y1 {
+            let sy = i64::from(py) + off_y;
+            if sy < 0 || sy >= sh {
+                continue;
+            }
+            // Clamp the column range to the source so the inner loop needs no bounds tests.
+            let first = (i64::from(x0)).max(-off_x);
+            let last = (i64::from(x1)).min(sw - off_x);
+            let mut px = first;
+            while px < last {
+                let si = ((sy * sw + px + off_x) as usize) * 4;
+                let a = src.data[si + 3];
+                if a != 0 {
+                    let color = Color::rgba(src.data[si], src.data[si + 1], src.data[si + 2], 255);
+                    self.blend_pixel(px as u32, py, color, f32::from(a) / 255.0 * opacity);
+                }
+                px += 1;
+            }
+        }
+    }
+}
+
+impl super::Raster<'_> {
+    fn draw_pixmap_transformed(
+        &mut self,
+        src: &Pixmap,
+        dest: Rect,
+        transform: Transform2D,
+        opacity: f32,
+    ) {
         if self.track_opaque() {
             return;
         }
@@ -217,125 +353,5 @@ impl Canvas<'_> {
                 }
             }
         });
-    }
-
-    /// Paints `draw` into an offscreen layer covering `bounds`, then composites the layer
-    /// through `transform` with `opacity`.
-    ///
-    /// `draw` receives a canvas in the same logical coordinates as this one, clipped to
-    /// `bounds` (snapped outward to whole device pixels). Use it for entrance fades, drag
-    /// previews and rotated or scaled content. The layer is composited as one unit, so
-    /// overlapping children never double-blend under partial opacity.
-    #[track_caller]
-    pub fn draw_layer(
-        &mut self,
-        bounds: Rect,
-        transform: Transform2D,
-        opacity: f32,
-        draw: impl FnOnce(&mut Canvas<'_>),
-    ) {
-        if self.track_opaque() {
-            return;
-        }
-        if self.track_opaque() {
-            return;
-        }
-        let scale = self.pixmap.scale_factor;
-        if let Some((layer, area)) = render_layer(bounds, scale, draw) {
-            self.draw_pixmap_transformed(&layer, area, transform, opacity);
-        }
-    }
-
-    /// Paints `draw` offscreen and composites it with `opacity` (a group fade).
-    pub fn draw_with_opacity(
-        &mut self,
-        bounds: Rect,
-        opacity: f32,
-        draw: impl FnOnce(&mut Canvas<'_>),
-    ) {
-        self.draw_layer(bounds, Transform2D::IDENTITY, opacity, draw);
-    }
-
-    /// Paints `draw` offscreen and composites it rotated clockwise by `radians` about
-    /// `pivot` (logical coordinates), so everything drawn by the closure turns as one.
-    pub fn draw_rotated(
-        &mut self,
-        bounds: Rect,
-        pivot: Point,
-        radians: f32,
-        opacity: f32,
-        draw: impl FnOnce(&mut Canvas<'_>),
-    ) {
-        self.draw_layer(
-            bounds,
-            Transform2D::rotate_about(radians, pivot),
-            opacity,
-            draw,
-        );
-    }
-}
-
-/// Renders `draw` into a new pixmap covering `bounds` at `scale_factor`. Returns the layer
-/// and the pixel-snapped logical rectangle it covers, or `None` when `bounds` is empty,
-/// non-finite or too large.
-pub(crate) fn render_layer(
-    bounds: Rect,
-    scale_factor: f32,
-    draw: impl FnOnce(&mut Canvas<'_>),
-) -> Option<(Pixmap, Rect)> {
-    let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
-        .iter()
-        .all(|v| v.is_finite());
-    if bounds.is_empty() || !finite {
-        return None;
-    }
-    let scale = scale_factor.clamp(1.0, 4.0);
-    let x0 = (bounds.x * scale).floor();
-    let y0 = (bounds.y * scale).floor();
-    let x1 = (bounds.right() * scale).ceil();
-    let y1 = (bounds.bottom() * scale).ceil();
-    let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
-    if (w as u64) * (h as u64) > MAX_LAYER_PIXELS {
-        return None;
-    }
-    let area = Rect::new(x0 / scale, y0 / scale, w / scale, h / scale);
-    let mut layer = Pixmap::with_physical_size(w as u32, h as u32, scale);
-    {
-        let mut canvas = layer.canvas_at(Point::new(area.x, area.y));
-        draw(&mut canvas);
-    }
-    Some((layer, area))
-}
-
-impl Canvas<'_> {
-    /// Composites `src` texel `(px + offset)` over destination pixel `(px, py)` for the pixel
-    /// rectangle `(x0, y0, x1, y1)`, skipping transparent texels.
-    fn blit_aligned(
-        &mut self,
-        src: &Pixmap,
-        (x0, y0, x1, y1): (u32, u32, u32, u32),
-        (off_x, off_y): (i64, i64),
-        opacity: f32,
-    ) {
-        let (sw, sh) = (i64::from(src.width), i64::from(src.height));
-        for py in y0..y1 {
-            let sy = i64::from(py) + off_y;
-            if sy < 0 || sy >= sh {
-                continue;
-            }
-            // Clamp the column range to the source so the inner loop needs no bounds tests.
-            let first = (i64::from(x0)).max(-off_x);
-            let last = (i64::from(x1)).min(sw - off_x);
-            let mut px = first;
-            while px < last {
-                let si = ((sy * sw + px + off_x) as usize) * 4;
-                let a = src.data[si + 3];
-                if a != 0 {
-                    let color = Color::rgba(src.data[si], src.data[si + 1], src.data[si + 2], 255);
-                    self.blend_pixel(px as u32, py, color, f32::from(a) / 255.0 * opacity);
-                }
-                px += 1;
-            }
-        }
     }
 }

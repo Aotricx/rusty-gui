@@ -453,7 +453,7 @@ impl CirclePrim {
 /// Textured RGBA8 image quad with optional rounded corners and opacity.
 #[derive(Debug, Clone)]
 pub struct ImagePrim {
-    /// Logical destination rectangle.
+    /// Logical destination rectangle (the visible, rounded crop of the image).
     pub bounds: Rect,
     /// Per-corner clip radii in logical pixels.
     pub radii: CornerRadii,
@@ -461,6 +461,10 @@ pub struct ImagePrim {
     pub opacity: f32,
     /// Shared immutable RGBA8 pixel buffer.
     pub data: Arc<ImageData>,
+    /// Logical rectangle the full image is stretched over, when it differs from
+    /// [`ImagePrim::bounds`] (for example center-cropped `cover` content).
+    /// `None` maps the image exactly onto `bounds`.
+    pub mapping: Option<Rect>,
 }
 
 impl PartialEq for ImagePrim {
@@ -468,6 +472,7 @@ impl PartialEq for ImagePrim {
         self.bounds == other.bounds
             && self.radii == other.radii
             && self.opacity == other.opacity
+            && self.mapping == other.mapping
             && (Arc::ptr_eq(&self.data, &other.data) || self.data == other.data)
     }
 }
@@ -485,7 +490,21 @@ impl ImagePrim {
                 0.0
             },
             data,
+            mapping: None,
         }
+    }
+
+    /// Stretches the image over `mapping` while only `bounds` stays visible.
+    #[must_use]
+    pub fn with_mapping(mut self, mapping: Rect) -> Self {
+        self.mapping = Some(mapping);
+        self
+    }
+
+    /// Rectangle the whole image is stretched over (`bounds` unless a mapping is set).
+    #[must_use]
+    pub fn mapped_rect(&self) -> Rect {
+        self.mapping.unwrap_or(self.bounds)
     }
 
     /// Computes conservative logical visual bounds in local coordinates.

@@ -1,9 +1,10 @@
 //! Anchored secondary-click commands and horizontal application menus.
 use super::{copy_size, dialog::surface, label};
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, IconName, Insets, Key,
-    LayerStack, LayoutNode, MenuButton, MenuItem, Modifiers, MouseButton, Point, Rect, Size,
-    UiContext, Widget, WidgetId, WidgetRole, font, widgets::draw_icon,
+    AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
+    EventResponse, FontWeight, IconName, Insets, Key, LayerStack, LayoutNode, MenuButton, MenuItem,
+    Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    font, widgets::draw_icon,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -96,11 +97,17 @@ impl Popup {
             }
             self.overlay = self.menu.layout(self.anchor, ctx).children.pop();
             if let Some(overlay) = &mut self.overlay {
+                if let Some(sem) = overlay.semantics.as_mut() {
+                    sem.name = Some("Context menu".to_owned());
+                }
                 for row in &mut overlay.children {
                     if let Some(MenuItem::Action { label, .. }) =
                         self.indices.get(&row.id).and_then(|i| self.items.get(*i))
                     {
                         row.label.clone_from(label);
+                        if let Some(sem) = row.semantics.as_mut() {
+                            sem.name = Some(label.clone());
+                        }
                     }
                 }
             }
@@ -350,6 +357,13 @@ impl<W: Widget> Widget for ContextMenu<W> {
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = bounds;
         let mut root = self.child.layout(bounds, ctx);
+        // Advertise ShowMenu on the wrapped widget so assistive technology can open the menu.
+        let semantics = root.semantics.take().unwrap_or_else(|| Semantics {
+            role: Some(crate::AccessRole::from_widget_role(root.role)),
+            ..Semantics::default()
+        });
+        root.semantics =
+            Some(semantics.adding_action(AccessActionKind::ShowMenu, root.interactive));
         self.popup.layout(ctx);
         if let Some(node) = &self.popup.overlay {
             root.children.push(node.clone());
@@ -366,6 +380,33 @@ impl<W: Widget> Widget for ContextMenu<W> {
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         self.child.ime_cursor_rect(ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id() && matches!(action, AccessAction::ShowMenu) {
+            // Same path as Shift+F10 / the Menu key: open anchored at the widget.
+            if self.is_open() || self.popup.layers.borrow().top_interactive().is_some() {
+                return EventResponse::IGNORED;
+            }
+            self.popup.open(
+                Rect::new(self.bounds.center().x, self.bounds.center().y, 0., 0.),
+                Key::ArrowDown,
+                ctx,
+            );
+            return if self.is_open() {
+                EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                }
+            } else {
+                EventResponse::IGNORED
+            };
+        }
+        self.child.handle_accessibility_action(target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.is_open() {
@@ -513,7 +554,8 @@ impl Widget for MenuBar {
         c.constrain(Size::new(w, ctx.control_height()))
     }
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let mut root = LayoutNode::new(self.id, "Menu bar", WidgetRole::Container, bounds);
+        let mut root = LayoutNode::new(self.id, "Menu bar", WidgetRole::Container, bounds)
+            .with_semantics(Semantics::new(AccessRole::MenuBar).named("Menu bar"));
         let gap = Self::gap(ctx);
         let mut x = bounds.x;
         let count = self.menus.len();
@@ -523,11 +565,13 @@ impl Widget for MenuBar {
                 .min((bounds.right() - x - left * (gap + ctx.control_height())).max(0.));
             h.rect = Rect::new(x, bounds.y, w, bounds.height.min(ctx.control_height()));
             root.children.push(
-                LayoutNode::new(h.id, &h.name, WidgetRole::Control, h.rect).with_contrast(
-                    ctx.theme.palette.text,
-                    ctx.theme.palette.surface,
-                    false,
-                ),
+                LayoutNode::new(h.id, &h.name, WidgetRole::Control, h.rect)
+                    .with_semantics(
+                        Semantics::new(AccessRole::MenuItem)
+                            .named(&h.name)
+                            .expanded(h.popup.menu.is_open()),
+                    )
+                    .with_contrast(ctx.theme.palette.text, ctx.theme.palette.surface, false),
             );
             x += w + gap;
             if h.popup.menu.is_open() {

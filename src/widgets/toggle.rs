@@ -5,8 +5,9 @@ use super::{
     copy_size, label,
 };
 use crate::{
-    Animated, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets,
-    LayoutNode, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessRole, Animated, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
+    Insets, LayoutNode, Point, Rect, Semantics, Size, Toggled, UiContext, Widget, WidgetId,
+    WidgetRole, font,
 };
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -57,7 +58,23 @@ macro_rules! choice {
             fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
                 self.control.bounds = r;
                 let (fg, bg) = colors(&self.control, ctx);
+                let role = match Kind::$kind {
+                    Kind::Check => AccessRole::Checkbox,
+                    Kind::Switch => AccessRole::Switch,
+                    Kind::Radio => AccessRole::Radio,
+                };
+                let checked = if self.mixed {
+                    Toggled::Mixed
+                } else {
+                    Toggled::from(self.checked)
+                };
                 LayoutNode::new(self.id(), &self.label, WidgetRole::Control, r)
+                    .with_semantics(
+                        Semantics::new(role)
+                            .named(&self.label)
+                            .checked(checked)
+                            .disabled(self.is_disabled()),
+                    )
                     .with_interactive(!self.is_disabled())
                     .with_contrast(fg, bg, false)
             }

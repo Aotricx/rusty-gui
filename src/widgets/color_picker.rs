@@ -6,9 +6,11 @@ use super::{
     tabs::{FOCUS, focus, target},
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Pixmap, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId,
+    WidgetRole, scene::ImageData,
 };
+use std::{cell::RefCell, sync::Arc};
 
 /// Converts sRGB to degrees of hue and unit saturation and brightness. Ignores alpha.
 #[must_use]
@@ -110,6 +112,7 @@ pub struct ColorPicker {
     changed: bool,
     presets: [Color; COUNT],
     field: TextBox,
+    label: Option<String>,
     shade: Rect,
     slider: Rect,
     dots: [Rect; COUNT],
@@ -117,6 +120,8 @@ pub struct ColorPicker {
     part: Part,
     drag: Option<Part>,
     hover: Option<Part>,
+    // Rasterized shade [0] and hue [1] gradients, reused until their key changes.
+    gradients: RefCell<[Option<CachedGradient>; 2]>,
 }
 impl ColorPicker {
     /// Creates a picker with ten evenly spaced hues and an initial RGB value.
@@ -137,6 +142,7 @@ impl ColorPicker {
             field: TextBox::new()
                 .with_label("Hex color")
                 .with_value(value.to_hex()),
+            label: None,
             shade: Rect::ZERO,
             slider: Rect::ZERO,
             dots: [Rect::ZERO; COUNT],
@@ -144,7 +150,14 @@ impl ColorPicker {
             part: Part::Shade,
             drag: None,
             hover: None,
+            gradients: RefCell::new([None, None]),
         }
+    }
+    /// Sets the accessible name of the picker, normally its visible heading (`"Accent color"`).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Current opaque color.
     #[must_use]
@@ -346,6 +359,80 @@ impl ColorPicker {
     }
 }
 
+/// A rasterized gradient and the key it was built for.
+type CachedGradient = (GradientKey, Arc<ImageData>);
+
+/// Inputs that fully determine a rasterized gradient image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GradientKey {
+    hue: Option<u32>,
+    width: u32,
+    height: u32,
+    scale: u32,
+    radius: u32,
+}
+
+impl ColorPicker {
+    // Rasterize each gradient once onto its physical pixel grid and draw it as one image, so a
+    // recorded scene holds a single textured quad instead of one quad per pixel column/row.
+    fn draw_gradient(
+        &self,
+        c: &mut Canvas<'_>,
+        slot: usize,
+        r: Rect,
+        hue: Option<f32>,
+        ctx: &UiContext<'_>,
+    ) {
+        let scale = ctx.scale_factor.max(1.);
+        let width = (r.width * scale).round().max(0.) as u32;
+        let height = (r.height * scale).round().max(0.) as u32;
+        let Some(len) = ImageData::byte_len(width, height).filter(|&n| n > 0) else {
+            return;
+        };
+        let key = GradientKey {
+            hue: hue.map(f32::to_bits),
+            width,
+            height,
+            scale: scale.to_bits(),
+            radius: ctx.theme.radii.md.to_bits(),
+        };
+        let cached = self
+            .gradients
+            .borrow()
+            .get(slot)
+            .and_then(|entry| entry.as_ref())
+            .filter(|(k, _)| *k == key)
+            .map(|(_, image)| Arc::clone(image));
+        let image = match cached {
+            Some(image) => image,
+            None => {
+                let mut layer = Pixmap {
+                    width,
+                    height,
+                    scale_factor: scale,
+                    data: vec![0; len],
+                };
+                let local = Rect::new(0., 0., width as f32 / scale, height as f32 / scale);
+                gradient(&mut layer.canvas(), local, hue, ctx);
+                let Some(image) = ImageData::new(width, height, layer.data).map(Arc::new) else {
+                    return;
+                };
+                if let Some(entry) = self.gradients.borrow_mut().get_mut(slot) {
+                    *entry = Some((key, Arc::clone(&image)));
+                }
+                image
+            }
+        };
+        let area = Rect::new(
+            (r.x * scale).round() / scale,
+            (r.y * scale).round() / scale,
+            width as f32 / scale,
+            height as f32 / scale,
+        );
+        c.draw_shared_image(&image, area, area, CornerRadii::ZERO, 1.);
+    }
+}
+
 // Snap adjacent samples to physical pixel boundaries to avoid alpha seams.
 // HSB at a fixed hue is linear in brightness and in saturation in sRGB.
 fn gradient(c: &mut Canvas<'_>, r: Rect, hue: Option<f32>, ctx: &UiContext<'_>) {
@@ -467,6 +554,10 @@ impl Widget for ColorPicker {
                     WidgetRole::Control,
                     *dot,
                 )
+                .with_semantics(
+                    Semantics::new(AccessRole::Button)
+                        .named(format!("Preset {}", self.presets[i].to_hex())),
+                )
                 .with_interactive(true),
             );
         }
@@ -477,7 +568,9 @@ impl Widget for ColorPicker {
             self.preview,
         ));
         children.push(self.field.layout(hex, &self.child(ctx)));
+        let name = self.label.as_deref().unwrap_or("Choose color");
         LayoutNode::new(self.id, "Color picker", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::Button).named(name))
             .with_interactive(true)
             .with_children(children)
     }
@@ -495,7 +588,7 @@ impl Widget for ColorPicker {
                 (r.y + v * r.height).clamp(inner.y, inner.bottom()),
             )
         };
-        gradient(c, self.shade, Some(self.hue), ctx);
+        self.draw_gradient(c, 0, self.shade, Some(self.hue), ctx);
         let rail = s.s4.min(self.slider.height);
         let bar = Rect::new(
             self.slider.x,
@@ -503,7 +596,7 @@ impl Widget for ColorPicker {
             self.slider.width,
             rail,
         );
-        gradient(c, bar, None, ctx);
+        self.draw_gradient(c, 1, bar, None, ctx);
         for (part, r) in [(Part::Shade, self.shade), (Part::Hue, bar)] {
             if self.hover == Some(part) || self.drag == Some(part) {
                 c.stroke_rounded_rect(r, radius, t.focus_width * 0.5, p.text);

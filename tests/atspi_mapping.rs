@@ -1,0 +1,878 @@
+//! AT-SPI mapping tables and an end-to-end exchange with an in-process fake bus peer.
+#![cfg(unix)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use rusty_gui::accessibility::{AccessAction, AccessRole, LivePoliteness, Semantics, Toggled};
+use rusty_gui::platform::atspi::{AtspiAdapter, Obj, ROOT_PATH};
+use rusty_gui::platform::atspi_bus::{Connection, Message, MessageType, Type, Value};
+use rusty_gui::platform::atspi_map::{
+    atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
+};
+use rusty_gui::{AccessibilityTree, LayoutNode, Rect, WidgetId, WidgetRole};
+use std::os::unix::net::UnixStream;
+
+const A: &str = "org.a11y.atspi.Accessible";
+
+#[test]
+fn role_table_matches_atspi_enum() {
+    use AccessRole as R;
+    let table: &[(AccessRole, u32, &str)] = &[
+        (R::Button, 43, "push button"),
+        (R::Checkbox, 7, "check box"),
+        (R::Switch, 62, "toggle button"),
+        (R::Radio, 44, "radio button"),
+        (R::Slider, 51, "slider"),
+        (R::TextBox, 79, "entry"),
+        (R::SearchBox, 79, "entry"),
+        (R::MultilineTextBox, 61, "text"),
+        (R::ComboBox, 11, "combo box"),
+        (R::ListBox, 98, "list box"),
+        (R::ListBoxOption, 32, "list item"),
+        (R::List, 31, "list"),
+        (R::ListItem, 32, "list item"),
+        (R::Menu, 41, "popup menu"),
+        (R::MenuBar, 34, "menu bar"),
+        (R::MenuItem, 35, "menu item"),
+        (R::TabList, 38, "page tab list"),
+        (R::Tab, 37, "page tab"),
+        (R::TabPanel, 39, "panel"),
+        (R::Group, 39, "panel"),
+        (R::StaticText, 29, "label"),
+        (R::Heading(2), 83, "heading"),
+        (R::Dialog, 16, "dialog"),
+        (R::AlertDialog, 2, "alert"),
+        (R::Alert, 2, "alert"),
+        (R::Tooltip, 64, "tool tip"),
+        (R::Table, 55, "table"),
+        (R::Row, 90, "table row"),
+        (R::Cell, 56, "table cell"),
+        (R::ColumnHeader, 10, "column header"),
+        (R::Tree, 65, "tree"),
+        (R::TreeItem, 91, "tree item"),
+        (R::ProgressBar, 42, "progress bar"),
+        (R::Link, 88, "link"),
+        (R::Image, 27, "image"),
+        (R::ScrollArea, 49, "scroll pane"),
+        (R::Status, 54, "status bar"),
+        (R::Terminal, 60, "terminal"),
+        (R::Document, 82, "document frame"),
+        (R::Separator, 50, "separator"),
+        (R::Toolbar, 63, "tool bar"),
+    ];
+    for (r, n, name) in table {
+        assert_eq!(atspi_role(*r), *n, "{r:?}");
+        assert_eq!(role_name(*n), *name, "{r:?}");
+    }
+    assert_eq!(role::APPLICATION, 75);
+    assert_eq!(role::FRAME, 23);
+    assert_eq!(role_name(9999), "unknown");
+}
+
+#[test]
+fn state_bit_positions_match_atspi_enum() {
+    let table = [
+        (state::ACTIVE, 1, "active"),
+        (state::CHECKED, 4, "checked"),
+        (state::COLLAPSED, 5, "collapsed"),
+        (state::EDITABLE, 7, "editable"),
+        (state::ENABLED, 8, "enabled"),
+        (state::EXPANDABLE, 9, "expandable"),
+        (state::EXPANDED, 10, "expanded"),
+        (state::FOCUSABLE, 11, "focusable"),
+        (state::FOCUSED, 12, "focused"),
+        (state::MODAL, 16, "modal"),
+        (state::MULTI_LINE, 17, "multi-line"),
+        (state::OPAQUE, 19, "opaque"),
+        (state::PRESSED, 20, "pressed"),
+        (state::SELECTABLE, 22, "selectable"),
+        (state::SELECTED, 23, "selected"),
+        (state::SENSITIVE, 24, "sensitive"),
+        (state::SHOWING, 25, "showing"),
+        (state::SINGLE_LINE, 26, "single-line"),
+        (state::VISIBLE, 30, "visible"),
+        (state::INDETERMINATE, 32, "indeterminate"),
+        (state::REQUIRED, 33, "required"),
+        (state::INVALID_ENTRY, 36, "invalid-entry"),
+        (state::CHECKABLE, 41, "checkable"),
+        (state::HAS_POPUP, 42, "has-popup"),
+        (state::READ_ONLY, 43, "read-only"),
+    ];
+    for (bit, n, name) in table {
+        assert_eq!(bit, n);
+        assert_eq!(state_name(bit), name);
+    }
+    assert_eq!(state_words((1 << 12) | (1 << 33)), [1 << 12, 1 << 1]);
+}
+
+fn leaf(id: u64, label: &str, sem: Semantics, y: f32) -> LayoutNode {
+    let mut n = LayoutNode::new(
+        WidgetId::from_raw(id),
+        label,
+        WidgetRole::Control,
+        Rect::new(10., y, 100., 20.),
+    );
+    n.semantics = Some(sem);
+    n
+}
+
+fn sample_layout(focused_checked: bool) -> LayoutNode {
+    let mut root = LayoutNode::new(
+        WidgetId::from_raw(1),
+        "",
+        WidgetRole::Container,
+        Rect::new(0., 0., 400., 300.),
+    );
+    root.children.push(leaf(
+        2,
+        "Save",
+        Semantics::new(AccessRole::Button).with_shortcut("Ctrl+S"),
+        10.,
+    ));
+    root.children.push(leaf(
+        3,
+        "Volume",
+        Semantics::new(AccessRole::Slider).with_range(5., 0., 10., 1.),
+        40.,
+    ));
+    root.children.push(leaf(
+        4,
+        "Name",
+        Semantics::new(AccessRole::TextBox).with_text_value("héllo"),
+        70.,
+    ));
+    root.children.push(leaf(
+        5,
+        "Alerts",
+        Semantics::new(AccessRole::Checkbox).checked(if focused_checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        }),
+        100.,
+    ));
+    let mut tabs = leaf(6, "Tabs", Semantics::new(AccessRole::TabList), 130.);
+    tabs.children.push(leaf(
+        7,
+        "One",
+        Semantics::new(AccessRole::Tab).selected(true),
+        130.,
+    ));
+    tabs.children.push(leaf(
+        8,
+        "Two",
+        Semantics::new(AccessRole::Tab).selected(false),
+        130.,
+    ));
+    root.children.push(tabs);
+    root.children.push(leaf(
+        9,
+        "Status",
+        Semantics::new(AccessRole::Status)
+            .live(LivePoliteness::Polite)
+            .with_text_value("Ready"),
+        160.,
+    ));
+    root
+}
+
+#[test]
+fn node_state_and_actions() {
+    let tree = AccessibilityTree::from_layout(&sample_layout(true), Some(WidgetId::from_raw(5)));
+    let cb = tree.find(WidgetId::from_raw(5)).expect("checkbox");
+    let bits = state_bits(cb);
+    for b in [
+        state::ENABLED,
+        state::SENSITIVE,
+        state::SHOWING,
+        state::VISIBLE,
+        state::CHECKABLE,
+        state::CHECKED,
+        state::FOCUSED,
+        state::FOCUSABLE,
+    ] {
+        assert!(bits & (1 << b) != 0, "{}", state_name(b));
+    }
+    assert_eq!(bits & (1 << state::INDETERMINATE), 0);
+    let tb = tree.find(WidgetId::from_raw(4)).expect("textbox");
+    let b = state_bits(tb);
+    assert!(b & (1 << state::EDITABLE) != 0 && b & (1 << state::SINGLE_LINE) != 0);
+    let names: Vec<_> = node_actions(tree.find(WidgetId::from_raw(3)).expect("slider"))
+        .iter()
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(names, ["increment", "decrement"]);
+    assert_eq!(
+        node_actions(tree.find(WidgetId::from_raw(2)).expect("button"))[0].0,
+        "click"
+    );
+}
+
+#[test]
+fn object_paths_round_trip() {
+    for o in [
+        Obj::Root,
+        Obj::Window,
+        Obj::Node(WidgetId::from_raw(42)),
+        Obj::Node(WidgetId::from_raw(u64::MAX)),
+    ] {
+        assert_eq!(Obj::from_path(&o.path()), Some(o));
+    }
+    assert_eq!(Obj::from_path("/other/42"), None);
+    assert_eq!(Obj::from_path("/org/a11y/atspi/accessible/4x"), None);
+    assert_eq!(Obj::from_path("/org/a11y/atspi/accessible/"), None);
+}
+
+// --- end-to-end -----------------------------------------------------------------------------
+
+struct Harness {
+    adapter: AtspiAdapter,
+    peer: Connection,
+    actions: Vec<(WidgetId, AccessAction)>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let (a, b) = UnixStream::pair().expect("pair");
+        let adapter = AtspiAdapter::with_connection(
+            Connection::from_authenticated(a).expect("conn"),
+            "Demo App",
+        )
+        .expect("adapter");
+        let peer = Connection::from_authenticated(b).expect("peer");
+        Self {
+            adapter,
+            peer,
+            actions: Vec::new(),
+        }
+    }
+
+    fn settle(&mut self) {
+        let acts = self.adapter.pump().expect("pump");
+        self.actions.extend(acts);
+        self.peer.pump().expect("peer pump");
+    }
+
+    fn inbox(&mut self) -> Vec<Message> {
+        self.settle();
+        std::iter::from_fn(|| self.peer.next_message()).collect()
+    }
+
+    fn call(&mut self, id: Obj, iface: &str, member: &str, body: Vec<Value>) -> Message {
+        let m = Message::method_call(Some(":1.0"), &id.path(), Some(iface), member).with_body(body);
+        let serial = self.peer.send(m).expect("send");
+        self.settle();
+        loop {
+            let Some(r) = self.peer.next_message() else {
+                panic!("no reply to {member}")
+            };
+            if r.reply_serial == Some(serial) {
+                return r;
+            }
+        }
+    }
+
+    fn n(id: u64) -> Obj {
+        Obj::Node(WidgetId::from_raw(id))
+    }
+}
+
+fn ready(h: &mut Harness) {
+    h.adapter.set_title("Demo Window");
+    h.adapter
+        .update(&sample_layout(false), None)
+        .expect("update");
+    h.inbox();
+}
+
+#[test]
+fn registers_with_embed_and_learns_parent() {
+    let mut h = Harness::new();
+    h.settle();
+    let embed = h.peer.next_message().expect("embed call");
+    assert!(embed.is_call("org.a11y.atspi.Socket", "Embed"));
+    assert_eq!(
+        embed.destination.as_deref(),
+        Some("org.a11y.atspi.Registry")
+    );
+    assert_eq!(embed.path.as_deref(), Some(ROOT_PATH));
+    assert_eq!(embed.body, vec![Value::object_ref(":1.0", ROOT_PATH)]);
+    let mut reply = Message::method_return(
+        &embed,
+        vec![Value::object_ref(":1.1", "/org/a11y/atspi/accessible/root")],
+    );
+    reply.serial = 77;
+    h.peer.send(reply).expect("send");
+    ready(&mut h);
+    let r = h.call(
+        Obj::Root,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![Value::string(A), Value::string("Parent")],
+    );
+    assert_eq!(
+        r.body,
+        vec![Value::variant(Value::object_ref(
+            ":1.1",
+            "/org/a11y/atspi/accessible/root"
+        ))]
+    );
+}
+
+#[test]
+fn accessible_interface_replies() {
+    let mut h = Harness::new();
+    ready(&mut h);
+    let root = h.call(Obj::Root, A, "GetChildren", vec![]);
+    assert_eq!(root.body_signature(), "a(so)");
+    assert_eq!(
+        root.body[0],
+        Value::Array(
+            Type::Struct(vec![Type::String, Type::ObjectPath]),
+            vec![Value::object_ref(":1.0", Obj::Window.path())]
+        )
+    );
+    let win = h.call(Obj::Window, A, "GetRole", vec![]);
+    assert_eq!(win.body, vec![Value::UInt32(23)]);
+    let kids = h.call(Harness::n(1), A, "GetChildren", vec![]);
+    assert_eq!(kids.body[0].as_array().map(<[Value]>::len), Some(6));
+    let role = h.call(Harness::n(2), A, "GetRole", vec![]);
+    assert_eq!(role.body, vec![Value::UInt32(43)]);
+    let name = h.call(
+        Harness::n(2),
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![Value::string(A), Value::string("Name")],
+    );
+    assert_eq!(name.body, vec![Value::variant(Value::string("Save"))]);
+    let rn = h.call(Harness::n(2), A, "GetRoleName", vec![]);
+    assert_eq!(rn.body, vec![Value::string("push button")]);
+    let st = h.call(Harness::n(2), A, "GetState", vec![]);
+    assert_eq!(st.body_signature(), "au");
+    let words = st.body[0].as_array().expect("array");
+    assert_eq!(words.len(), 2);
+    assert!(words[0].as_u32().expect("w") & (1 << state::ENABLED) != 0);
+    assert_eq!(
+        h.call(Harness::n(8), A, "GetIndexInParent", vec![]).body,
+        vec![Value::Int32(1)]
+    );
+    let parent = h.call(
+        Harness::n(8),
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![Value::string(A), Value::string("Parent")],
+    );
+    assert_eq!(
+        parent.body,
+        vec![Value::variant(Value::object_ref(
+            ":1.0",
+            Harness::n(6).path()
+        ))]
+    );
+    let child = h.call(Harness::n(6), A, "GetChildAtIndex", vec![Value::Int32(1)]);
+    assert_eq!(
+        child.body,
+        vec![Value::object_ref(":1.0", Harness::n(8).path())]
+    );
+    assert_eq!(
+        h.call(Harness::n(6), A, "GetChildAtIndex", vec![Value::Int32(9)])
+            .kind,
+        MessageType::Error
+    );
+    let ifaces = h.call(Harness::n(3), A, "GetInterfaces", vec![]);
+    let names: Vec<&str> = ifaces.body[0]
+        .as_array()
+        .expect("as")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(names.contains(&"org.a11y.atspi.Value") && names.contains(&"org.a11y.atspi.Component"));
+    let attrs = h.call(Harness::n(2), A, "GetAttributes", vec![]);
+    assert_eq!(attrs.body_signature(), "a{ss}");
+    assert_eq!(
+        h.call(Obj::Node(WidgetId::from_raw(999)), A, "GetRole", vec![])
+            .error_name
+            .as_deref(),
+        Some("org.freedesktop.DBus.Error.UnknownObject")
+    );
+    let app = h.call(Harness::n(4), A, "GetApplication", vec![]);
+    assert_eq!(app.body, vec![Value::object_ref(":1.0", ROOT_PATH)]);
+}
+
+#[test]
+fn component_geometry() {
+    let mut h = Harness::new();
+    ready(&mut h);
+    let ext = h.call(
+        Harness::n(2),
+        "org.a11y.atspi.Component",
+        "GetExtents",
+        vec![Value::UInt32(0)],
+    );
+    assert_eq!(ext.body_signature(), "(iiii)");
+    assert_eq!(
+        ext.body[0],
+        Value::Struct(vec![
+            Value::Int32(10),
+            Value::Int32(10),
+            Value::Int32(100),
+            Value::Int32(20)
+        ])
+    );
+    let c = |h: &mut Harness, x, y| {
+        h.call(
+            Harness::n(2),
+            "org.a11y.atspi.Component",
+            "Contains",
+            vec![Value::Int32(x), Value::Int32(y), Value::UInt32(0)],
+        )
+        .body
+    };
+    assert_eq!(c(&mut h, 10, 10), vec![Value::Bool(true)]);
+    assert_eq!(
+        c(&mut h, 110, 10),
+        vec![Value::Bool(false)],
+        "right edge is exclusive"
+    );
+    let at = h.call(
+        Obj::Window,
+        "org.a11y.atspi.Component",
+        "GetAccessibleAtPoint",
+        vec![Value::Int32(20), Value::Int32(45), Value::UInt32(0)],
+    );
+    assert_eq!(
+        at.body,
+        vec![Value::object_ref(":1.0", Harness::n(3).path())]
+    );
+    let none = h.call(
+        Obj::Window,
+        "org.a11y.atspi.Component",
+        "GetAccessibleAtPoint",
+        vec![Value::Int32(-5), Value::Int32(-5), Value::UInt32(0)],
+    );
+    assert_eq!(
+        none.body,
+        vec![Value::object_ref("", "/org/a11y/atspi/null")]
+    );
+    h.adapter
+        .set_window_origin(rusty_gui::Point::new(100., 200.));
+    let ext = h.call(
+        Harness::n(2),
+        "org.a11y.atspi.Component",
+        "GetExtents",
+        vec![Value::UInt32(0)],
+    );
+    assert_eq!(
+        ext.body[0].as_struct().and_then(|f| f[0].as_i32()),
+        Some(110)
+    );
+    let win = h.call(
+        Harness::n(2),
+        "org.a11y.atspi.Component",
+        "GetExtents",
+        vec![Value::UInt32(1)],
+    );
+    assert_eq!(
+        win.body[0].as_struct().and_then(|f| f[0].as_i32()),
+        Some(10)
+    );
+}
+
+#[test]
+fn actions_route_to_the_ui() {
+    let mut h = Harness::new();
+    ready(&mut h);
+    let act = "org.a11y.atspi.Action";
+    assert_eq!(
+        h.call(
+            Harness::n(2),
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            vec![Value::string(act), Value::string("NActions")]
+        )
+        .body,
+        vec![Value::variant(Value::Int32(1))]
+    );
+    assert_eq!(
+        h.call(Harness::n(2), act, "GetName", vec![Value::Int32(0)])
+            .body,
+        vec![Value::string("click")]
+    );
+    assert_eq!(
+        h.call(Harness::n(2), act, "DoAction", vec![Value::Int32(0)])
+            .body,
+        vec![Value::Bool(true)]
+    );
+    assert_eq!(
+        h.call(Harness::n(2), act, "DoAction", vec![Value::Int32(5)])
+            .body,
+        vec![Value::Bool(false)]
+    );
+    assert_eq!(
+        h.call(Harness::n(3), act, "DoAction", vec![Value::Int32(0)])
+            .body,
+        vec![Value::Bool(true)]
+    );
+    assert_eq!(
+        h.call(
+            Harness::n(4),
+            "org.a11y.atspi.Component",
+            "GrabFocus",
+            vec![]
+        )
+        .body,
+        vec![Value::Bool(true)]
+    );
+    assert_eq!(
+        h.actions,
+        vec![
+            (WidgetId::from_raw(2), AccessAction::Press),
+            (WidgetId::from_raw(3), AccessAction::Increment),
+            (WidgetId::from_raw(4), AccessAction::Focus),
+        ]
+    );
+    // A button has no Value interface.
+    let err = h.call(
+        Harness::n(2),
+        "org.a11y.atspi.Value",
+        "GetMinimumValue",
+        vec![],
+    );
+    assert_eq!(
+        err.error_name.as_deref(),
+        Some("org.freedesktop.DBus.Error.UnknownInterface")
+    );
+}
+
+#[test]
+fn value_text_and_selection() {
+    let mut h = Harness::new();
+    ready(&mut h);
+    let value = "org.a11y.atspi.Value";
+    let get = |h: &mut Harness, p: &str| {
+        h.call(
+            Harness::n(3),
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            vec![Value::string(value), Value::string(p)],
+        )
+        .body
+    };
+    assert_eq!(
+        get(&mut h, "CurrentValue"),
+        vec![Value::variant(Value::Double(5.))]
+    );
+    assert_eq!(
+        get(&mut h, "MaximumValue"),
+        vec![Value::variant(Value::Double(10.))]
+    );
+    assert_eq!(
+        get(&mut h, "MinimumIncrement"),
+        vec![Value::variant(Value::Double(1.))]
+    );
+    let set = h.call(
+        Harness::n(3),
+        "org.freedesktop.DBus.Properties",
+        "Set",
+        vec![
+            Value::string(value),
+            Value::string("CurrentValue"),
+            Value::variant(Value::Double(7.5)),
+        ],
+    );
+    assert_eq!(set.kind, MessageType::MethodReturn);
+    assert_eq!(
+        h.actions,
+        vec![(WidgetId::from_raw(3), AccessAction::SetValueNumber(7.5))]
+    );
+    h.actions.clear();
+    let ro = h.call(
+        Harness::n(3),
+        "org.freedesktop.DBus.Properties",
+        "Set",
+        vec![
+            Value::string(value),
+            Value::string("MaximumValue"),
+            Value::variant(Value::Double(1.)),
+        ],
+    );
+    assert_eq!(
+        ro.error_name.as_deref(),
+        Some("org.freedesktop.DBus.Error.PropertyReadOnly")
+    );
+
+    let text = "org.a11y.atspi.Text";
+    assert_eq!(
+        h.call(
+            Harness::n(4),
+            text,
+            "GetText",
+            vec![Value::Int32(1), Value::Int32(3)]
+        )
+        .body,
+        vec![Value::string("él")]
+    );
+    assert_eq!(
+        h.call(
+            Harness::n(4),
+            text,
+            "GetText",
+            vec![Value::Int32(0), Value::Int32(-1)]
+        )
+        .body,
+        vec![Value::string("héllo")]
+    );
+    assert_eq!(
+        h.call(
+            Harness::n(4),
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            vec![Value::string(text), Value::string("CharacterCount")]
+        )
+        .body,
+        vec![Value::variant(Value::Int32(5))]
+    );
+    let ed = "org.a11y.atspi.EditableText";
+    h.call(
+        Harness::n(4),
+        ed,
+        "SetTextContents",
+        vec![Value::string("new")],
+    );
+    h.call(
+        Harness::n(4),
+        ed,
+        "InsertText",
+        vec![Value::Int32(1), Value::string("XY"), Value::Int32(2)],
+    );
+    h.call(
+        Harness::n(4),
+        ed,
+        "DeleteText",
+        vec![Value::Int32(0), Value::Int32(2)],
+    );
+    assert_eq!(
+        h.actions,
+        vec![
+            (
+                WidgetId::from_raw(4),
+                AccessAction::SetValueText("new".into())
+            ),
+            (
+                WidgetId::from_raw(4),
+                AccessAction::SetValueText("hXYéllo".into())
+            ),
+            (
+                WidgetId::from_raw(4),
+                AccessAction::SetValueText("llo".into())
+            ),
+        ]
+    );
+
+    let sel = "org.a11y.atspi.Selection";
+    assert_eq!(
+        h.call(
+            Harness::n(6),
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            vec![Value::string(sel), Value::string("NSelectedChildren")]
+        )
+        .body,
+        vec![Value::variant(Value::Int32(1))]
+    );
+    assert_eq!(
+        h.call(
+            Harness::n(6),
+            sel,
+            "GetSelectedChild",
+            vec![Value::Int32(0)]
+        )
+        .body,
+        vec![Value::object_ref(":1.0", Harness::n(7).path())]
+    );
+    assert_eq!(
+        h.call(Harness::n(6), sel, "IsChildSelected", vec![Value::Int32(1)])
+            .body,
+        vec![Value::Bool(false)]
+    );
+    h.actions.clear();
+    assert_eq!(
+        h.call(Harness::n(6), sel, "SelectChild", vec![Value::Int32(1)])
+            .body,
+        vec![Value::Bool(true)]
+    );
+    assert_eq!(
+        h.actions,
+        vec![(WidgetId::from_raw(8), AccessAction::Press)]
+    );
+}
+
+#[test]
+fn introspection_peer_and_getall() {
+    let mut h = Harness::new();
+    ready(&mut h);
+    let x = h.call(
+        Harness::n(1),
+        "org.freedesktop.DBus.Introspectable",
+        "Introspect",
+        vec![],
+    );
+    let xml = x.body[0].as_str().expect("xml").to_owned();
+    assert!(xml.contains("org.a11y.atspi.Accessible") && xml.contains("<node name=\"2\"/>"));
+    let ping = h.call(Harness::n(1), "org.freedesktop.DBus.Peer", "Ping", vec![]);
+    assert_eq!(ping.kind, MessageType::MethodReturn);
+    let all = h.call(
+        Obj::Root,
+        "org.freedesktop.DBus.Properties",
+        "GetAll",
+        vec![Value::string("org.a11y.atspi.Application")],
+    );
+    assert_eq!(all.body_signature(), "a{sv}");
+    assert_eq!(
+        h.call(Obj::Root, A, "GetRoleName", vec![]).body,
+        vec![Value::string("application")]
+    );
+    let name = h.call(
+        Obj::Root,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![Value::string(A), Value::string("Name")],
+    );
+    assert_eq!(name.body, vec![Value::variant(Value::string("Demo App"))]);
+    let bad = Message::method_call(Some(":1.0"), "/not/ours", Some(A), "GetRole");
+    h.peer.send(bad).expect("send");
+    let msgs = h.inbox();
+    assert_eq!(
+        msgs[0].error_name.as_deref(),
+        Some("org.freedesktop.DBus.Error.UnknownObject")
+    );
+}
+
+fn signals(msgs: &[Message]) -> Vec<(String, String, String)> {
+    msgs.iter()
+        .filter(|m| m.kind == MessageType::Signal)
+        .map(|m| {
+            (
+                m.member.clone().unwrap_or_default(),
+                m.path.clone().unwrap_or_default(),
+                m.body
+                    .first()
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn emits_events_from_tree_diffs() {
+    let mut h = Harness::new();
+    h.adapter
+        .update(&sample_layout(false), None)
+        .expect("update");
+    let first = h.inbox();
+    let sigs = signals(&first);
+    assert!(sigs.iter().any(|s| s.0 == "Create"));
+    assert!(
+        first
+            .iter()
+            .all(|m| m.kind != MessageType::Signal || m.body_signature() == "siiva{sv}")
+    );
+    // Focus + checked + name + value + new child + removed child + live announcement.
+    let mut next = sample_layout(true);
+    next.children[0].label = "Save as".into();
+    if let Some(s) = next.children[0].semantics.as_mut() {
+        s.name = Some("Save as".into());
+    }
+    next.children[1].semantics =
+        Some(Semantics::new(AccessRole::Slider).with_range(6., 0., 10., 1.));
+    next.children[4].children.pop();
+    next.children
+        .push(leaf(20, "New", Semantics::new(AccessRole::Button), 190.));
+    next.children[5].semantics = Some(
+        Semantics::new(AccessRole::Status)
+            .live(LivePoliteness::Assertive)
+            .with_text_value("Saved"),
+    );
+    h.adapter
+        .update(&next, Some(WidgetId::from_raw(5)))
+        .expect("update");
+    let sigs = signals(&h.inbox());
+    let has =
+        |m: &str, p: Obj, d: &str| sigs.iter().any(|s| s.0 == m && s.1 == p.path() && s.2 == d);
+    assert!(
+        has("PropertyChange", Harness::n(2), "accessible-name"),
+        "{sigs:?}"
+    );
+    assert!(has("PropertyChange", Harness::n(3), "accessible-value"));
+    assert!(has("StateChanged", Harness::n(5), "checked"));
+    assert!(has("StateChanged", Harness::n(5), "focused"));
+    assert!(has("ChildrenChanged", Harness::n(1), "add"));
+    assert!(has("ChildrenChanged", Harness::n(6), "remove"));
+    assert!(has("Announcement", Harness::n(9), ""));
+    // Focus leaving removes the focused state from the old node.
+    h.adapter
+        .update(&next, Some(WidgetId::from_raw(2)))
+        .expect("update");
+    let msgs = h.inbox();
+    let focus: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.member.as_deref() == Some("StateChanged"))
+        .collect();
+    assert_eq!(focus.len(), 2);
+    assert_eq!(
+        focus[0].path.as_deref(),
+        Some(Harness::n(5).path().as_str())
+    );
+    assert_eq!(focus[0].body[1], Value::Int32(0));
+    assert_eq!(focus[1].body[1], Value::Int32(1));
+    // Identical tree: nothing emitted.
+    h.adapter
+        .update(&next, Some(WidgetId::from_raw(2)))
+        .expect("update");
+    assert!(h.inbox().is_empty());
+}
+
+#[test]
+fn announcement_politeness_and_text_events() {
+    let mut h = Harness::new();
+    h.adapter
+        .update(&sample_layout(false), None)
+        .expect("update");
+    h.inbox();
+    let mut next = sample_layout(false);
+    next.children[2].semantics = Some(Semantics::new(AccessRole::TextBox).with_text_value("bye"));
+    next.children[5].semantics = Some(
+        Semantics::new(AccessRole::Status)
+            .live(LivePoliteness::Assertive)
+            .with_text_value("Boom"),
+    );
+    h.adapter.update(&next, None).expect("update");
+    let msgs = h.inbox();
+    let ann = msgs
+        .iter()
+        .find(|m| m.member.as_deref() == Some("Announcement"))
+        .expect("announcement");
+    assert_eq!(ann.body[1], Value::Int32(2));
+    assert_eq!(ann.body[3], Value::variant(Value::string("Boom")));
+    let kinds: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.member.as_deref() == Some("TextChanged"))
+        .filter_map(|m| m.body[0].as_str())
+        .collect();
+    assert_eq!(kinds, ["delete", "insert"]);
+}
+
+#[test]
+fn garbage_from_the_bus_is_survivable() {
+    use std::io::Write;
+    let (a, mut b) = UnixStream::pair().expect("pair");
+    let mut adapter =
+        AtspiAdapter::with_connection(Connection::from_authenticated(a).expect("conn"), "x")
+            .expect("adapter");
+    b.write_all(&[7u8; 64]).expect("write");
+    assert!(
+        adapter.pump().is_err(),
+        "protocol error surfaces instead of panicking"
+    );
+}

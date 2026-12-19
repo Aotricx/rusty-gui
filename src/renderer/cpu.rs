@@ -111,11 +111,21 @@ impl CpuRenderer {
         self.last_stats
     }
 
-    /// Replays a [`Scene`] directly onto an existing [`Canvas`] (for interactive host widgets).
-    pub fn replay_to_canvas(scene: &Scene, canvas: &mut Canvas<'_>) {
+    /// Replays `scene` in strict recorded painter order, without z-order independent
+    /// reordering. Reference implementation used to validate [`CpuRenderer::replay_to_canvas`].
+    pub fn replay_sequential_to_canvas(scene: &Scene, canvas: &mut Canvas<'_>) {
         canvas.clear_clip(scene.background);
         for cmd in &scene.commands {
             replay_command(canvas, scene, cmd);
+        }
+    }
+
+    /// Replays a [`Scene`] directly onto an existing [`Canvas`] (for interactive host widgets).
+    pub fn replay_to_canvas(scene: &Scene, canvas: &mut Canvas<'_>) {
+        canvas.clear_clip(scene.background);
+        // Same z-order independent ordering the GPU backends batch by.
+        for &index in &scene.render_plan().order {
+            replay_command(canvas, scene, &scene.commands[index]);
         }
     }
 }
@@ -165,7 +175,8 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
         }
         Primitive::Image(img) => {
             let rect = translate_rect(img.bounds, offset);
-            canvas.draw_image(&img.data, rect, rect, img.radii, img.opacity);
+            let mapping = translate_rect(img.mapped_rect(), offset);
+            canvas.draw_image(&img.data, mapping, rect, img.radii, img.opacity);
         }
     }
 
@@ -278,7 +289,9 @@ impl Renderer for CpuRenderer {
         let mut tile_bins: Vec<Vec<usize>> = (0..total_tiles).map(|_| Vec::new()).collect();
         let mut drawn_flags = vec![false; commands_total];
 
-        for (cmd_idx, cmd) in scene.commands.iter().enumerate() {
+        let plan = scene.render_plan();
+        for &cmd_idx in &plan.order {
+            let cmd = &scene.commands[cmd_idx];
             let Some((tx0, ty0, tx1, ty1)) =
                 logical_rect_to_tile_range(cmd.bounds, scale, width, height, tile_size)
             else {

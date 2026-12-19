@@ -254,7 +254,7 @@ fn collapse_reveals_full_size_child_and_only_visible_hits() {
 #[test]
 fn crossfade_routes_focus_keys_ime_and_pointer_only_to_active_child() {
     modes(|ctx| {
-        let mut view = Crossfade::new(Button::new("First"), TextBox::new());
+        let mut view = Crossfade::new(Button::new("First"), TextBox::new().with_label("Notes"));
         let ctx = &UiContext {
             focused: Some(view.id()),
             focus_visible: true,
@@ -295,7 +295,7 @@ fn crossfade_routes_focus_keys_ime_and_pointer_only_to_active_child() {
 fn reduced_motion_finishes_in_flight_and_idle_wrappers_forward_ime() {
     modes(|ctx| {
         let mut w = Fade::new(Slide::new(
-            Collapse::new(TextBox::new()),
+            Collapse::new(TextBox::new().with_label("Notes")),
             SlideDirection::Up,
         ));
         let ctx = &UiContext {

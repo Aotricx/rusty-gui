@@ -1294,6 +1294,14 @@ pub enum StandardAction {
 
 Applications should also register custom actions and contextual shortcuts.
 
+### 7.5.1 Tab order, roving groups, traps and touch
+
+- **Tab order.** `LayoutNode::with_tab_index(n)`: positive indices are visited first in ascending order, `0` follows document order, negative values are reachable only programmatically. `FocusManager` builds the order lazily and caches it until registration, scopes or groups change.
+- **Roving groups.** `with_focus_group(GroupOrientation)` makes a node a toolbar / radio group / tab list: Tab visits one member (the last focused), arrows on the axis (plus Home/End) move within it. The host applies the arrows only when the focused widget did not capture them.
+- **Traps.** `with_focus_trap()` confines Tab to the node's descendants; focus moves in when it appears and returns to the previous control when it disappears. `Dialog` additionally cycles its own buttons.
+- **Key bindings and text.** A key consumed by a binding (matched or pending) swallows the platform's following `TextInput`, and is still delivered to subscriptions flagged `KeyHandling::ConsumedByBinding` (`Subscription::keyboard_with_handling`). `secondary-` in a keystroke means `cmd` on macOS and `ctrl` elsewhere.
+- **Touch.** `Event::Touch` contacts are recognized by `GestureRecognizer` (tap → click, repeated taps → `MultiClick`, hold → `LongPress` falling back to `ContextMenu`, drag → `Scroll` plus calm exponential inertia unless `theme.motion.reduced`, two fingers → `Magnify` / `Rotate`). Compact windows aim presses that miss a control at the nearest control inside its 44 px zone. Platforms: macOS trackpad magnify / rotate / smart-magnify and scroll phases; Windows `WM_POINTER*` finger contacts; Linux X11 has no touch path (XInput2 touch needs a runtime-loaded `libXi` and cannot be validated without a touch device).
+
 ### 7.6 Cursor negotiation
 
 ```rust

@@ -11,15 +11,18 @@ use rusty_gui::ipc::{JsonValue, parse_json, to_json_string};
 const REFERENCE: &str = include_str!("fixtures/diagram_rough_reference.json");
 const TOLERANCE: f64 = 2e-5;
 
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn root() -> JsonValue {
     parse_json(REFERENCE).unwrap()
 }
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn num(v: &JsonValue) -> f64 {
     v.as_f64().unwrap()
 }
 fn pt(v: &[JsonValue], at: usize) -> (f64, f64) {
     (num(&v[at]), num(&v[at + 1]))
 }
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn expected_op(v: &JsonValue) -> Op {
     let a = v.as_array().unwrap();
     match a[0].as_str().unwrap() {
@@ -42,6 +45,7 @@ fn same_op(a: &Op, b: &Op) -> bool {
     }
 }
 
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn element_of(case: &JsonValue) -> rusty_gui::diagram::Element {
     let el = case.get("element").unwrap().clone();
     let scene = JsonValue::Object(vec![
@@ -57,6 +61,7 @@ fn element_of(case: &JsonValue) -> rusty_gui::diagram::Element {
         .remove(0)
 }
 
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn check_case(case: &JsonValue) -> Result<(), String> {
     let name = case.get("name").unwrap().as_str().unwrap();
     let e = element_of(case);

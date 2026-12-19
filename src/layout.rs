@@ -1,8 +1,10 @@
 //! Layout tree metadata emitted during layout for automated geometry, alignment,
 //! hit-target, clipping, and contrast probing.
 
+use crate::accessibility::Semantics;
 use crate::color::Color;
 use crate::geometry::{Insets, Rect};
+use crate::input::GroupOrientation;
 use crate::widget::WidgetId;
 
 /// Semantic role of a node in the laid-out widget tree.
@@ -18,6 +20,20 @@ pub enum WidgetRole {
     Text,
     /// Floating overlay (popover, menu, dialog, tooltip).
     Overlay,
+}
+
+/// Keyboard-focus traversal hints a node contributes to the host's focus registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FocusPolicy {
+    /// `tabindex`: positive values are visited first in ascending order, `0` follows document
+    /// order, negative values are focusable programmatically (or by pointer) but skipped by Tab.
+    pub tab_index: i32,
+    /// When set, this node is a roving-tabindex group: Tab visits one interactive descendant
+    /// and arrow keys on the given axis move between them.
+    pub group: Option<GroupOrientation>,
+    /// When set, this node traps focus: only its descendants are reachable by Tab while it is
+    /// laid out (modal dialogs). Focus returns to the previous control when it disappears.
+    pub trap: bool,
 }
 
 /// Recorded contrast pair to be checked by `probe::audit_tree`.
@@ -74,6 +90,10 @@ pub struct LayoutNode {
     pub clip_policy: ClipPolicy,
     /// Optional foreground/background pair for automated contrast verification.
     pub contrast: Option<ContrastSample>,
+    /// Optional accessibility semantics; defaults derive from [`Self::role`].
+    pub semantics: Option<Semantics>,
+    /// Keyboard traversal hints (tab index, roving group, focus trap).
+    pub focus: FocusPolicy,
     /// Child layout nodes.
     pub children: Vec<LayoutNode>,
 }
@@ -93,6 +113,8 @@ impl LayoutNode {
             overlap_policy: OverlapPolicy::Forbid,
             clip_policy: ClipPolicy::Normal,
             contrast: None,
+            semantics: None,
+            focus: FocusPolicy::default(),
             children: Vec::new(),
         }
     }
@@ -140,6 +162,34 @@ impl LayoutNode {
             bg,
             large_or_ui,
         });
+        self
+    }
+
+    /// Attaches accessibility semantics.
+    #[must_use]
+    pub fn with_semantics(mut self, semantics: Semantics) -> Self {
+        self.semantics = Some(semantics);
+        self
+    }
+
+    /// Sets the `tabindex` (see [`FocusPolicy::tab_index`]).
+    #[must_use]
+    pub fn with_tab_index(mut self, index: i32) -> Self {
+        self.focus.tab_index = index;
+        self
+    }
+
+    /// Makes this node a roving focus group on `orientation`'s axis.
+    #[must_use]
+    pub fn with_focus_group(mut self, orientation: GroupOrientation) -> Self {
+        self.focus.group = Some(orientation);
+        self
+    }
+
+    /// Makes this node a focus trap (modal): Tab cycles only through its descendants.
+    #[must_use]
+    pub fn with_focus_trap(mut self) -> Self {
+        self.focus.trap = true;
         self
     }
 

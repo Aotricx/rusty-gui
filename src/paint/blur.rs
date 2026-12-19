@@ -367,6 +367,28 @@ impl Canvas<'_> {
     /// [`Canvas::draw_frosted`]).
     #[track_caller]
     pub fn blur_backdrop(&mut self, rect: Rect, radii: CornerRadii, radius: f32) {
+        if let super::Target::Pixmap(r) = &mut self.target {
+            r.blur_backdrop(rect, radii, radius);
+        }
+        // Scene recording has no readable destination. The frosted tint is still recorded.
+    }
+
+    /// Frosted-glass surface: blurs the backdrop under `rect` by `blur_radius` and then
+    /// fills the same rounded shape with `tint` (use a translucent surface or scrim color).
+    pub fn draw_frosted(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        blur_radius: f32,
+        tint: crate::color::Color,
+    ) {
+        self.blur_backdrop(rect, radii, blur_radius);
+        self.fill_rounded_rect(rect, radii, tint);
+    }
+}
+
+impl super::Raster<'_> {
+    fn blur_backdrop(&mut self, rect: Rect, radii: CornerRadii, radius: f32) {
         if !radius.is_finite() || radius <= 0.0 || rect.is_empty() {
             return;
         }
@@ -458,18 +480,5 @@ impl Canvas<'_> {
                 }
             }
         }
-    }
-
-    /// Frosted-glass surface: blurs the backdrop under `rect` by `blur_radius` and then
-    /// fills the same rounded shape with `tint` (use a translucent surface or scrim color).
-    pub fn draw_frosted(
-        &mut self,
-        rect: Rect,
-        radii: CornerRadii,
-        blur_radius: f32,
-        tint: crate::color::Color,
-    ) {
-        self.blur_backdrop(rect, radii, blur_radius);
-        self.fill_rounded_rect(rect, radii, tint);
     }
 }

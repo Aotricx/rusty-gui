@@ -12,7 +12,7 @@ use crate::{
     font,
     input::CursorIcon,
     markdown::{Alignment, Block, Document, Inline, Language, parse, parser::safe_url},
-    text::{TextLayout, WrapMode, layout::StyleRun},
+    text::{WrapMode, layout::StyleRun},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -138,14 +138,17 @@ impl Page {
                 padding,
             });
         }
-        let layout = TextLayout::styled(
-            &text,
-            size,
-            weight,
-            WrapMode::Word,
-            Some(area.width),
-            &styles,
-        );
+        let layout = crate::text::with_shared_line_cache(|cache| {
+            cache.styled(
+                &text,
+                size,
+                weight,
+                WrapMode::Word,
+                Some(area.width),
+                ctx.scale_factor,
+                &styles,
+            )
+        });
         let mut y = area.y;
         for (i, line) in layout.lines.iter().enumerate() {
             let gap = (area.width - line.bounds.width).max(0.);
@@ -334,6 +337,16 @@ impl MarkdownView {
     #[must_use]
     pub fn scroll_offset(&self) -> f32 {
         self.offset
+    }
+
+    /// Total document height when laid out `width` logical pixels wide, including padding.
+    ///
+    /// The next [`Widget::layout`] call restores the real bounds; this only measures.
+    pub fn content_height(&mut self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        self.bounds = Rect::new(0., 0., width, 0.);
+        self.offset = 0.;
+        self.compose(ctx);
+        self.limit + ctx.theme.spacing.s2 * 2.
     }
 
     fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {

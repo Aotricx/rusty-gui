@@ -29,9 +29,11 @@ struct Rig {
     origin: Point,
 }
 
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn empty_scene() -> Scene {
     Scene::parse(r##"{"type":"excalidraw","version":2,"elements":[],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##).unwrap()
 }
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn two_boxes() -> Scene {
     Scene::parse(r##"{"type":"excalidraw","version":2,"elements":[
       {"id":"a","type":"rectangle","x":400,"y":200,"width":120,"height":80,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"#ffc9c9","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":5,"version":1,"versionNonce":1,"isDeleted":false,"groupIds":[],"boundElements":[],"link":null,"locked":false,"roundness":null},
@@ -81,7 +83,9 @@ impl Rig {
         Point::new(x + self.origin.x, y + self.origin.y)
     }
     fn el(&self, id: &str) -> &Element {
-        self.scene().element(id).unwrap()
+        self.scene()
+            .element(id)
+            .unwrap_or_else(|| panic!("missing element {id}"))
     }
     fn live(&self) -> Vec<&Element> {
         self.scene().visible().collect()

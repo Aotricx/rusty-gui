@@ -13,6 +13,7 @@ fn term(cols: usize, rows: usize, bytes: &str) -> TerminalState {
 fn lines(t: &TerminalState) -> Vec<String> {
     (0..t.rows()).map(|r| t.line_text(r)).collect()
 }
+#[allow(clippy::unwrap_used)] // Malformed test fixtures should fail immediately.
 fn reply(t: &mut TerminalState) -> String {
     String::from_utf8(t.take_responses()).unwrap()
 }

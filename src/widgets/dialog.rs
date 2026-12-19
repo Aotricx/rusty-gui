@@ -1,9 +1,9 @@
 //! Modal `Dialog`, side/bottom `Sheet`, `PromptCard`, and host-radius-inheriting `Overlay`.
 use super::{copy_size, label};
 use crate::{
-    Button, ButtonVariant, Canvas, Constraints, CornerRadii, Easing, Event, EventResponse, Insets,
-    Key, LayerEntry, LayerKind, LayerStack, LayoutNode, Pace, Point, Rect, Size,
-    SpringlessTransition, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessRole, Button, ButtonVariant, Canvas, Constraints, CornerRadii, Easing, Event,
+    EventResponse, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode, Pace, Point, Rect,
+    Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId, WidgetRole, font,
     overlay::{AnchorPlacement, PlacementRequest, compute_placement},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -648,7 +648,18 @@ impl Widget for Dialog {
             Panel::Sheet(_) => "Sheet",
             Panel::Prompt => "alertdialog",
         };
-        LayoutNode::new(self.id(), name, WidgetRole::Overlay, self.bounds).with_children(nodes)
+        let role = if self.kind == Panel::Prompt {
+            AccessRole::AlertDialog
+        } else {
+            AccessRole::Dialog
+        };
+        LayoutNode::new(self.id(), name, WidgetRole::Overlay, self.bounds)
+            .with_semantics(
+                Semantics::new(role)
+                    .named(self.heading())
+                    .described(self.description.clone()),
+            )
+            .with_children(nodes)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         if !self.open {

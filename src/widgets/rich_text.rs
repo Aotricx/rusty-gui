@@ -5,8 +5,9 @@ use super::{
     copy_size,
 };
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, Tone, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, Tone, UiContext, Widget, WidgetId,
+    WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
     font,
     input::CursorIcon,
@@ -487,7 +488,14 @@ impl Widget for RichText {
                 });
             }
         }
+        let text: String = self.spans.iter().map(|s| s.text.as_str()).collect();
         LayoutNode::new(self.id, "Selectable text", WidgetRole::Text, bounds)
+            .with_semantics(
+                Semantics::new(AccessRole::Document)
+                    .named("Selectable text")
+                    .with_text_value(text)
+                    .read_only(true),
+            )
             .with_interactive(true)
             .with_children(children)
     }

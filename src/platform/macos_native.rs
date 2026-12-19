@@ -586,11 +586,21 @@ unsafe extern "C" {
         value_callbacks: Id,
     ) -> Id;
     fn CFAttributedStringCreate(allocator: Id, string: Id, attributes: Id) -> Id;
+    fn CFURLCopyFileSystemPath(url: Id, style: isize) -> Id;
+    fn CFStringGetCString(string: Id, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
+}
+#[repr(C)]
+struct CFRange {
+    location: isize,
+    length: isize,
 }
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
     static kCTFontAttributeName: Id;
     static kCTForegroundColorAttributeName: Id;
+    static kCTFontURLAttribute: Id;
+    fn CTFontCreateForString(current: Id, string: Id, range: CFRange) -> Id;
+    fn CTFontCopyAttribute(font: Id, attribute: Id) -> Id;
     fn CTFontCreateWithName(name: Id, size: f64, matrix: Id) -> Id;
     fn CTLineCreateWithAttributedString(text: Id) -> Id;
     fn CTLineGetTypographicBounds(
@@ -637,6 +647,33 @@ impl Owned {
 impl Drop for Owned {
     fn drop(&mut self) {
         unsafe { CFRelease(self.0) }
+    }
+}
+
+/// File path of the font CoreText would cascade to for `ch` (`CTFontCreateForString`),
+/// used to seed the system font fallback chain.
+pub(crate) fn font_path_for_char(ch: char) -> Option<String> {
+    let mut utf8 = [0u8; 4];
+    let text = ch.encode_utf8(&mut utf8);
+    unsafe {
+        let name = Owned::text("HelveticaNeue")?;
+        let base = Owned::new(CTFontCreateWithName(name.0, 12., ptr::null_mut()))?;
+        let string = Owned::text(text)?;
+        let range = CFRange {
+            location: 0,
+            length: ch.len_utf16() as isize,
+        };
+        let fallback = Owned::new(CTFontCreateForString(base.0, string.0, range))?;
+        let url = Owned::new(CTFontCopyAttribute(fallback.0, kCTFontURLAttribute))?;
+        let path = Owned::new(CFURLCopyFileSystemPath(url.0, 0))?;
+        let mut buf = [0 as c_char; 1024];
+        if CFStringGetCString(path.0, buf.as_mut_ptr(), buf.len() as isize, 0x08000100) == 0 {
+            return None;
+        }
+        CStr::from_ptr(buf.as_ptr())
+            .to_str()
+            .ok()
+            .map(str::to_owned)
     }
 }
 

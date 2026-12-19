@@ -1,10 +1,12 @@
 //! Persistent widget state [`Tree`] nodes with checked downcasts and identity tracking.
 
 use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::fmt;
 
 use crate::core::{ElementKey, Invalidation};
 use crate::tree::element::Element;
+use crate::tree::reuse::ReuseSlot;
 use crate::widget::WidgetId;
 
 /// Internal marker tag used exclusively by [`Tree::empty`] so an uninitialized placeholder
@@ -21,6 +23,11 @@ pub struct Tree {
     pub(crate) children: Vec<Tree>,
     pub(crate) dirty: Invalidation,
     tick: bool,
+    /// Monotonic counters bumped by every invalidation (see [`Tree::subtree_epochs`]).
+    paint_epoch: u64,
+    layout_epoch: u64,
+    /// Subtree output cache owned by a [`Lazy`](crate::widgets::Lazy) wrapper.
+    pub(crate) reuse: RefCell<Option<ReuseSlot>>,
 }
 
 impl Tree {
@@ -30,7 +37,7 @@ impl Tree {
     #[must_use]
     pub fn new<M>(element: &Element<'_, M>) -> Self {
         let widget = element.as_widget();
-        Self {
+        let mut tree = Self {
             id: WidgetId::next(),
             key: element.element_key().cloned(),
             tag: widget.tag(),
@@ -38,7 +45,12 @@ impl Tree {
             children: widget.build_children(),
             dirty: Invalidation::ALL,
             tick: false,
-        }
+            paint_epoch: 0,
+            layout_epoch: 0,
+            reuse: RefCell::new(None),
+        };
+        widget.reconciled(&mut tree);
+        tree
     }
 
     /// Creates an empty placeholder [`Tree`] suitable for initializing a window before its
@@ -55,6 +67,9 @@ impl Tree {
             children: Vec::new(),
             dirty: Invalidation::ALL,
             tick: false,
+            paint_epoch: 0,
+            layout_epoch: 0,
+            reuse: RefCell::new(None),
         }
     }
 
@@ -85,6 +100,34 @@ impl Tree {
     /// Merges `invalidation` into this node's dirty flags.
     pub fn mark_dirty(&mut self, invalidation: Invalidation) {
         self.dirty = self.dirty.merge(invalidation);
+        self.bump(invalidation);
+    }
+
+    /// Records that `invalidation` happened, independent of the (clearable) dirty flags.
+    pub(crate) fn bump(&mut self, invalidation: Invalidation) {
+        if invalidation.any() {
+            self.paint_epoch = self.paint_epoch.wrapping_add(1);
+        }
+        if invalidation.view
+            || invalidation.layout
+            || invalidation.hit_test
+            || invalidation.accessibility
+        {
+            self.layout_epoch = self.layout_epoch.wrapping_add(1);
+        }
+    }
+
+    /// Sums the `(paint, layout)` invalidation counters over this subtree. Unlike the dirty
+    /// flags the counters are never cleared, so two equal readings prove that nothing in the
+    /// subtree was invalidated in between (within one mounted structure).
+    #[must_use]
+    pub fn subtree_epochs(&self) -> (u64, u64) {
+        self.children
+            .iter()
+            .fold((self.paint_epoch, self.layout_epoch), |(p, l), child| {
+                let (cp, cl) = child.subtree_epochs();
+                (p.wrapping_add(cp), l.wrapping_add(cl))
+            })
     }
 
     /// Clears all dirty flags on this node.

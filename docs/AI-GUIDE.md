@@ -279,6 +279,37 @@ TLS comes from the operating system (Network.framework on macOS, SChannel on Win
 
 ---
 
+### Recipe 5: Where state lives — `Component` vs app state vs `Lazy`
+
+| Need | Use | Why |
+| --- | --- | --- |
+| Data the rest of the app, other windows, tasks, persistence or tests care about | **App-level state** (`ReactiveApp` model, changed only in `update`) | Single source of truth; every change flows through a message. |
+| State owned by one piece of UI and invisible to the app: expanded/collapsed, draft text, selected tab, hover preview | **`Component<S>`** (`widgets::Component`) | The child emits *local* messages `L`; `Component::view(child, \|s, l\| ..)` applies them to `S` and returns `Some(parent_msg)` to notify the app or `None` to stay local. Local updates repaint the child and bump `component.revision()`. |
+| An expensive, *pure* subtree whose inputs are cheap to compare | **`Lazy<K, M>`** (`widgets::Lazy`) | Key hit ⇒ shared description **and** skipped reconcile, layout and paint (the recorded scene fragment is re-inserted). |
+
+Rules of thumb:
+
+- Start with app state. Reach for `Component` only when promoting the state to the model would add messages nobody else reads.
+- `Lazy` is an optimization, never a state container. The key must contain *everything the subtree reads* (model fields, `Component::revision()` of local state it displays, theme-independent data). Theme, scale, compact mode, constraints, focus and pending animation are tracked by the framework and need not be in the key.
+- Combine them as `component.view(lazy.view(key, build), update)`: a local update dirties the cached subtree so it repaints even though the key did not change. If the *description* shows component state, put `component.revision()` in the key instead.
+- Stateful widgets inside a `Lazy` must keep the existing declarative contract: report visual change with `tree.mark_dirty(..)` (or by returning `EventStatus::Captured`) and animation with `tree.request_tick(..)`. Anything that does not is considered clean and will be reused.
+- `ApplicationHost::refresh()` forces one frame that ignores all caches; `ApplicationHost::set_frame_reuse(false)` disables reuse; `reuse_stats()` / `last_frame_reuse_stats()` report reused vs recomputed subtrees (`tree::ReuseStats`).
+
+- **Moved subtrees are reused too.** Declarative layout is origin-relative, so a `Lazy` whose siblings above it grew or shrank keeps its cached layout; when only its origin changed the recorded fragment is re-inserted *translated* (`SceneBuilder::insert_fragment_translated`; counter `ReuseStats::paints_moved`). Cached layouts are also keyed on paint invalidation, because `LayoutNode::contrast` is paint-derived data the probes read: hovering a control inside a `Lazy` re-lays out that subtree (a repaint happens anyway), an untouched subtree does neither.
+- **Focus registrations and key scopes are spliced.** A reused `Lazy` hands the host its recorded focusable ids (`ReuseStats::registrations_spliced`) and replays its recorded key-scope discovery for read-only operations (`WidgetOperation::replayable`, `ReuseStats::operations_reused`). Hit testing walks the assembled layout path and needs no cache.
+- **Catch silent appearance changes with verification mode.** `host.set_reuse_verification(true)` makes every `Lazy` recompute layout, paint, key scopes and focus registrations *and* compare them with what reuse would have served; differences are returned by `host.take_reuse_mismatches()` as `tree::reuse::ReuseMismatch { id, label, kind, detail }`. A mismatch means a widget changed appearance without `mark_dirty`, a tick request or a captured event. Run it in tests (see `tests/reuse_verify.rs`, which drives every gallery section); it costs a full frame, so keep it off in production.
+- Paint into a recording canvas with fills, not `Canvas::clear`: a group containing a surface clear cannot be captured as a reusable fragment.
+
+```rust
+let expanded = Component::new(false);          // lives beside the model
+// in Application::view:
+let body = self.lazy.view((self.doc_rev, expanded.revision()), || build_body());
+let body = expanded.view(body, |open, local| match local {
+    Local::Toggle => { *open = !*open; None }     // purely local
+    Local::Save(text) => Some(Msg::Save(text)),   // forwarded to the app
+});
+```
+
 ## 5. Golden Rules & Common AI Anti-Patterns
 
 | Do This | Never Do This |
@@ -294,6 +325,17 @@ TLS comes from the operating system (Network.framework on macOS, SChannel on Win
 | Return `Result` / handle `Option` safely | Calling `.unwrap()` or `.expect()` in `src/` |
 
 ---
+
+## 5a. Developer Tools: Debug Overlay & Inspector (`rusty_gui::devtools`)
+
+Both tools are opt-in, painted **directly into the scene after the frame** (layer `devtools::LAYER`, above every app layer) and never take part in layout, reuse or invalidation. They are styled only from theme tokens and are themselves accessible: each panel is a real `LayoutNode` tree (readable text lines, `Status` live region for the inspector) that appears in `host.accessibility_tree()` and passes `probe::audit_tree`.
+
+| Tool | API | Keyboard |
+|---|---|---|
+| Debug overlay: frame time p50/p95/p99 over a rolling 120-frame window, primitives, draw calls, reuse counters (painted/reused/moved subtrees, layouts, skipped reconciles) | `host.set_debug_overlay(bool)`, `toggle_debug_overlay()`, `frame_times()`, `devtools_layout()` | `devtools::TOGGLE_DEBUG_OVERLAY` (`ctrl-shift-d`) |
+| Inspector: hover/click picks the element under the pointer; shows id, role, accessible name/role/states, bounds, padding, layout constraints, reuse status and live `probe::audit_tree` findings of that subtree with each offending rect outlined and numbered | `host.set_inspector(bool)`, `toggle_inspector()`, `inspect(id)`, `inspector()`, `inspector_report() -> InspectorReport` | `devtools::TOGGLE_INSPECTOR` (`ctrl-shift-i`); while active: `↑` parent, `↓` first child, `←`/`→` sibling, `Esc` clears the selection then leaves |
+
+Install the two default bindings with `host.install_devtools_bindings()` (it extends any bindings you already set via `set_keybindings`; `devtools::default_bindings()` returns them for custom keymaps). While the inspector is active, pointer events and the walking keys are consumed by it, so clicking never triggers the app. Findings name nodes by label, so the outlines mark every node in the subtree carrying that label. See `examples/inspector.rs` (`--snapshot out.png [--light] [--overlay]`, or run the live window) and `tests/devtools.rs`.
 
 ## 6. The 4-Step AI Self-Verification Loop
 
@@ -330,3 +372,43 @@ When generating or modifying ANY UI with `rusty-gui`, run this exact loop until 
 `tray::Tray`, `notify::Notifier`, `keystore::KeyStore`, `single_instance::acquire`, `safe_open::open_or_reveal`, `process::{kill_process_group, ExitWatch}` and the in-crate `dbus` client are std-only. Services report through an `events::EventSink<T>`; use `events::window_sink(&handle)` to receive them as `Event::User` and decode with `T::from_event(&event)` (tags `0x5247_0001` tray, `0x5247_0002` notifications, `0x5247_0003` launch requests). Keystore and notification calls block: run them off the UI thread. `Tray::spawn` on macOS must run on the main thread. Tests use `Tray::fake`, `Notifier::fake`, `MemoryKeyStore` and `dbus::fake::FakeBus`; tests that touch the real desktop are `#[ignore]`.
 
 System services (`platform::power`, `idle`, `metrics`, `permissions`) are std-only and blocking: call them from a worker thread, never the UI thread. Hold a `power::KeepAwake` for as long as the machine must stay up and drop it to release. `idle::idle_time()` is a point query. `metrics::Sampler` keeps the previous sample, so CPU, network, disk and per-process rates are `None` on its first call; a reading the OS cannot give is `None`, never zero, and `Machine::unavailable` says why. `permissions::status` never prompts; `request` shows the system prompt once and blocks for Microphone and Automation until the user answers. `crypto::{sha1, hmac_sha1, hotp, totp, TotpSecret}` exist for one-time passwords and legacy protocols only. `net::tls::upgrade` finishes an IMAP or SMTP `STARTTLS` exchange the caller already did on a `TcpStream`. See `examples/system_services.rs`.
+---
+
+## Deterministic async tests (`TestScheduler`)
+
+`rusty_gui::runtime::TestScheduler` runs tasks, blocking jobs and timers on the calling thread. A
+seeded generator chooses which ready unit runs next, so one seed always replays the same
+interleaving and different seeds explore different orders. Virtual time never moves on its own: it
+advances through `advance(dur)` or, in `run_to_quiescence` / `block_on`, by jumping to the next
+timer once everything is parked. Work that is parked with no timer left is reported as
+`SchedulerError::Deadlock`; a runaway loop hits `StepLimit`.
+
+```rust
+use rusty_gui::runtime::{with_scheduler, failing_seeds, TestScheduler};
+with_scheduler(|s| {                       // runs once per seed
+    let s2 = s.clone();
+    s.spawn(async move { s2.sleep(Duration::from_secs(5)).await; /* ... */ });
+    s.run_to_completion().unwrap();        // virtual time jumps, no real sleeping
+});
+```
+
+- **Seeds:** `seeds()` returns 16 fixed seeds by default. `SEED=<n>` replays one seed,
+  `ITERATIONS=<k>` runs seeds `0..k`, both give `SEED..SEED+k`. `for_each_seed` / `with_scheduler`
+  name the failing seed and print `replay with SEED=<n>`.
+- **Driver:** `RuntimeDriver::deterministic_seeded(seed)` returns `(driver, scheduler)`; `Task`s,
+  blocking work, `Task::after` and subscriptions all run on the scheduler. Use `advance_time` for
+  virtual time and `scheduler.trace_string()` / `trace_hash()` to compare schedules.
+- **Races:** `TestScheduler::fifo()` imitates a plain executor and hides ordering bugs.
+  `failing_seeds(0..64, body)` lists the seeds whose interleaving breaks a fixture (see
+  `tests/deterministic.rs`). Use `scheduler.yield_now()` to mark interleaving points.
+- **Panics in tasks** are contained by the executor; record a flag and assert after the run.
+
+## SVG (`rusty_gui::svg`, `Svg` widget)
+
+`SvgDocument::parse(src)` handles `svg`, `g`, `path` (full `d` grammar, arcs to cubics), `rect`
+(`rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `use` (local `href`), `transform`,
+presentation attributes and inline `style` (fill, stroke, widths, caps, joins, opacities,
+fill-rule). Gradients, filters, masks, clip paths, markers, text, `<style>` sheets and dash arrays
+are skipped and listed in `doc.warnings()`. `currentColor` is resolved to a theme token through
+`SvgTint` (`Text`, `Muted`, `Accent`, `Success`, `Warning`, `Danger`, `Info`). Build widgets with
+`Svg::new(doc, "alt text")` or `Svg::decorative(doc)`; rasters are cached per size, scale and tint.
