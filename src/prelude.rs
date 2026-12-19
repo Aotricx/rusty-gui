@@ -26,8 +26,10 @@ pub use crate::graphics::{
 };
 pub use crate::image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
 pub use crate::input::{
-    ActionId, CaptureManager, CursorIcon, FocusManager, HitBehavior, HitTestIndex, Hitbox,
-    KeyChord, Keymap, set_ime_document,
+    ActionId, BindingTarget, CaptureManager, ContextPredicate, CursorIcon, DispatchOutcome,
+    DispatchResult, FocusManager, FocusNode, FocusPath, HitBehavior, HitTestIndex, Hitbox,
+    KeyBinding, KeyBindings, KeyChord, KeyContext, KeyDispatcher, Keymap, Keystroke, Os,
+    Resolution, format_keystrokes, parse_keystrokes, set_ime_document,
 };
 pub use crate::ipc::{
     HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, RpcClient, RpcMessage,

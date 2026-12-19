@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use crate::error::{LayoutError, ReconcileError};
 use crate::event::Event;
 use crate::geometry::{Constraints, Rect, Size};
+use crate::input::{ActionId, KeyContext};
 use crate::layout::LayoutNode;
 use crate::paint::Canvas;
 use crate::tree::element::Element;
@@ -78,6 +79,12 @@ pub trait WidgetOperation {
     /// Visits a focusable widget node.
     fn focusable(&mut self, id: WidgetId, bounds: Rect, focused: bool) {
         let _ = (id, bounds, focused);
+    }
+
+    /// Visits a key scope: a node contributing a [`KeyContext`] and declaring handled actions.
+    /// Called between `enter_container` and the scope's children.
+    fn key_scope(&mut self, id: WidgetId, context: &KeyContext, actions: &[ActionId]) {
+        let _ = (id, context, actions);
     }
 
     /// Visits a widget's mutable type-erased state payload for custom operations.
@@ -178,5 +185,23 @@ pub trait DeclarativeWidget<M> {
         _layout: &LayoutNode,
         _operation: &mut dyn WidgetOperation,
     ) {
+    }
+
+    /// Runs the handler `target` declared for `action`, emitting its messages.
+    ///
+    /// Returns `true` when `target` (this widget or a descendant) handled the action. The default
+    /// searches the declarative children; [`KeyScope`](crate::widgets::KeyScope) overrides it.
+    fn invoke_action(
+        &self,
+        tree: &mut Tree,
+        target: WidgetId,
+        action: ActionId,
+        messages: &mut dyn MessageSink<M>,
+    ) -> bool {
+        let children = self.children();
+        children
+            .iter()
+            .zip(tree.children_mut())
+            .any(|(child, t)| child.invoke_action(t, target, action, messages))
     }
 }

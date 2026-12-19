@@ -194,6 +194,7 @@ pub mod dialog;
 pub mod drag_list;
 pub mod icon;
 pub mod image;
+pub mod key_scope;
 pub mod lazy;
 pub mod list;
 pub mod markdown;
@@ -250,6 +251,7 @@ pub use dialog::{
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
 pub use image::{ContentFit, Image};
+pub use key_scope::KeyScope;
 pub use lazy::Lazy;
 pub use list::{List, ListRow, ListRowItem, ListVariant};
 pub use markdown::MarkdownView;

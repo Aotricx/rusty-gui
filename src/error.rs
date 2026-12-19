@@ -183,3 +183,47 @@ impl fmt::Display for WindowError {
 }
 
 impl std::error::Error for WindowError {}
+
+/// Errors from parsing key contexts, context predicates, and keystroke strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyBindingError {
+    /// A key context string such as `"Editor mode=full"` was malformed.
+    InvalidContext {
+        /// Offending input.
+        input: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+    /// A context predicate such as `"Workspace > Editor && !readonly"` was malformed.
+    InvalidPredicate {
+        /// Offending input.
+        input: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+    /// A keystroke sequence such as `"cmd-k cmd-s"` was malformed.
+    InvalidKeystroke {
+        /// Offending input.
+        input: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+}
+
+impl fmt::Display for KeyBindingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidContext { input, reason } => {
+                write!(f, "invalid key context {input:?}: {reason}")
+            }
+            Self::InvalidPredicate { input, reason } => {
+                write!(f, "invalid context predicate {input:?}: {reason}")
+            }
+            Self::InvalidKeystroke { input, reason } => {
+                write!(f, "invalid keystroke {input:?}: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for KeyBindingError {}
