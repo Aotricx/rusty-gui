@@ -478,7 +478,7 @@ impl Widget for DiagramEditor {
                 return EventResponse::HANDLED_REPAINT;
             }
             Event::MultiClick { pos, .. } | Event::Scroll { pos, .. } if Self::over_chrome(&panels, *pos) => return EventResponse { handled: true, ..EventResponse::IGNORED },
-            Event::KeyDown { key: Key::Tab, modifiers } if ctx.is_focused(self.id) && self.canvas.state().editing_text().is_none() => {
+            Event::KeyDown { key: Key::Tab, modifiers, .. } if ctx.is_focused(self.id) && self.canvas.state().editing_text().is_none() => {
                 let total: usize = panels.iter().map(|p| p.items.iter().filter(|i| i.enabled).count()).sum();
                 let next = match (self.focus, modifiers.shift) {
                     (None, false) => Some(0),

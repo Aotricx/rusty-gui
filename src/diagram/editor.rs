@@ -2199,7 +2199,7 @@ impl DiagramState {
             Event::PointerUp { pos, .. } => self.pointer_up(*pos),
             Event::MultiClick { pos, button: MouseButton::Left, count: 2, .. } => self.double_click(*pos),
             Event::Scroll { pos, delta_x, delta_y, modifiers } => self.wheel(*pos, *delta_x, *delta_y, *modifiers),
-            Event::KeyDown { key, modifiers } => self.key_down(*key, *modifiers),
+            Event::KeyDown { key, modifiers, .. } => self.key_down(*key, *modifiers),
             Event::KeyUp { key: Key::Character(' '), .. } => {
                 self.space = false;
                 IGNORED
