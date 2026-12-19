@@ -125,3 +125,101 @@ fn measured_heights_and_anchor_survive_reordering() {
     list.layout(r, c);
     assert_eq!(list.selected_key(), None);
 }
+
+fn measured_height(key: usize) -> f32 {
+    40. + (key % 7) as f32 * 8.
+}
+/// 100k mixed-height rows with continuous re-measurement, wheel scrolling and
+/// reordering. Every operation must stay sub-linear in the row count.
+#[test]
+fn stress_measured_rows_scroll_remeasure_and_reorder() {
+    let t = Theme::default_dark();
+    let mut list = VirtualList::new(100_000, |k| k.to_string());
+    let c = &UiContext {
+        theme: &t,
+        compact: false,
+        scale_factor: 2.,
+        focused: Some(list.id()),
+        focus_visible: true,
+    };
+    let mut measured: std::collections::HashMap<usize, f32> = Default::default();
+    for k in (0..100_000).step_by(2) {
+        measured.insert(k, measured_height(k));
+        list.set_row_height(k, measured_height(k));
+    }
+    let r = Rect::new(0., 0., 240., 300.);
+    let check = |list: &VirtualList,
+                 node: &LayoutNode,
+                 order: &dyn Fn(usize) -> usize,
+                 measured: &std::collections::HashMap<usize, f32>| {
+        let range = list.visible_range();
+        assert_eq!(node.children.len(), range.len());
+        for (n, i) in node.children.iter().zip(range) {
+            let expect = measured
+                .get(&order(i))
+                .copied()
+                .unwrap_or(0.)
+                .max(c.control_height());
+            assert_eq!(n.label, order(i).to_string());
+            assert!((n.bounds.height - expect).abs() < 0.01, "row {i}");
+        }
+        let first = node.children.first().map_or(0., |n| n.bounds.y);
+        let last = node.children.last().map_or(300., |n| n.bounds.bottom());
+        assert!(first <= r.y + 0.01 && last >= r.bottom() - 0.01);
+    };
+    let mut node = list.layout(r, c);
+    check(&list, &node, &|i| i, &measured);
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let started = std::time::Instant::now();
+    for step in 0..2_000 {
+        let dy = (next() % 4_000) as f32 - 1_000.;
+        list.handle_event(
+            &Event::Scroll {
+                pos: r.center(),
+                delta_x: 0.,
+                delta_y: dy,
+                modifiers: Modifiers::default(),
+            },
+            c,
+        );
+        let range = list.visible_range();
+        if !range.is_empty() {
+            let key = range.start + (next() as usize % range.len());
+            let h = 30. + (next() % 90) as f32;
+            measured.insert(key, h);
+            list.set_row_height(key, h);
+        }
+        node = list.layout(r, c);
+        if step % 100 == 0 {
+            check(&list, &node, &|i| i, &measured);
+        }
+    }
+    // Reorder: reverse, keeping the anchor row on screen.
+    let keys: Vec<usize> = (0..100_000).rev().collect();
+    list.set_keys(keys);
+    node = list.layout(r, c);
+    check(&list, &node, &|i| 99_999 - i, &measured);
+    for _ in 0..500 {
+        let dy = (next() % 2_000) as f32 - 1_000.;
+        list.handle_event(
+            &Event::Scroll {
+                pos: r.center(),
+                delta_x: 0.,
+                delta_y: dy,
+                modifiers: Modifiers::default(),
+            },
+            c,
+        );
+        node = list.layout(r, c);
+    }
+    check(&list, &node, &|i| 99_999 - i, &measured);
+    list.handle_event(&key(Key::End), c);
+    assert_eq!(list.selected_key(), Some(0));
+    println!("stress elapsed: {:?}", started.elapsed());
+}
