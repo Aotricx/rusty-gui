@@ -149,6 +149,8 @@ pub(super) struct LiveState {
 
 #[derive(Default)]
 struct Host {
+    // Only opted-in windows. The value records whether user close ordered the window out.
+    hide_on_close: HashMap<WindowId, bool>,
     views: HashMap<usize, WindowId>,
     windows: HashMap<WindowId, Rc<RefCell<LiveState>>>,
 }
@@ -182,6 +184,37 @@ pub(super) fn live(view: Id) -> Option<Rc<RefCell<LiveState>>> {
     HOST.with_borrow(|host| host.windows.get(host.views.get(&(view as usize))?).cloned())
 }
 
+// NSWindow asks this only for a user close (including performClose:).
+// A direct close or application termination retains AppKit's usual lifecycle.
+extern "C" fn window_should_close(view: Id, _cmd: Sel, window: Id) -> Bool {
+    let hide = HOST.with_borrow_mut(|h| {
+        let id = *h.views.get(&(view as usize))?;
+        *h.hide_on_close.get_mut(&id)? = true;
+        Some(())
+    });
+    if hide.is_none() {
+        return YES;
+    }
+    unsafe { msg_void_id(window, sel("orderOut:"), ptr::null_mut()) };
+    NO
+}
+
+extern "C" fn app_reopen(_delegate: Id, _cmd: Sel, _app: Id, _visible: Bool) -> Bool {
+    // An overlay panel can remain visible when the primary window is hidden.
+    let hidden = HOST.with_borrow(|h| {
+        h.hide_on_close
+            .iter()
+            .filter_map(|(&id, &hidden)| hidden.then_some(id))
+            .min()
+    });
+    if let Some(id) = hidden {
+        if MacWindowExecutor.apply(id, WindowAction::Focus).is_ok() {
+            return NO;
+        }
+    }
+    YES
+}
+
 extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
     if let Some(state) = live(view) {
         let active = state
@@ -206,6 +239,7 @@ extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
     }
     let removed = HOST.with_borrow_mut(|host| {
         let id = host.views.remove(&(view as usize))?;
+        host.hide_on_close.remove(&id);
         host.windows.remove(&id)
     });
     drop(removed);
@@ -734,14 +768,19 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
             compact: window.compact,
             focus_visible: input.focus_visible,
         };
+        // Opted-in background windows keep pumping application work while a companion
+        // is key, even though ordinary keyboard and pointer input stays blocked.
+        let background = matches!(event, Event::Wake | Event::User(_))
+            && HOST.with_borrow(|h| h.hide_on_close.contains_key(&window.id));
         // A tray action or Finder drag can arrive while another app is key.
         // Deliver it without stealing focus or cancelling the pending focus restore.
-        let (resp, focus) =
-            if input.blurred && matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)) {
-                (widget.handle_event(event, &ctx), ctx.focused)
-            } else {
-                input.dispatch(widget.as_mut(), event, ctx)
-            };
+        let (resp, focus) = if input.blurred
+            && (background || matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)))
+        {
+            (widget.handle_event(event, &ctx), ctx.focused)
+        } else {
+            input.dispatch(widget.as_mut(), event, ctx)
+        };
         let focus_changed = focus != window.focused;
         window.focus(focus);
         let changed = (prev != input.cursor).then_some(input.cursor);
@@ -1409,7 +1448,12 @@ extern "C" fn view_key_up(this: Id, _cmd: Sel, event: Id) {
 }
 
 extern "C" fn app_should_terminate_after_last_window(_self: Id, _cmd: Sel, _app: Id) -> Bool {
-    YES
+    // Closing a companion while its owner is ordered out must not quit the app.
+    if HOST.with_borrow(|h| h.hide_on_close.values().any(|&hidden| hidden)) {
+        NO
+    } else {
+        YES
+    }
 }
 
 // AppKit offers Command shortcuts to performKeyEquivalent: before keyDown:.
@@ -1495,6 +1539,12 @@ pub(super) fn register_objc_classes() {
             ] {
                 class_addMethod(view, sel(name), method as *const c_void, c"v@:@".as_ptr());
             }
+            class_addMethod(
+                view,
+                sel("windowShouldClose:"),
+                window_should_close as *const c_void,
+                bool_arg.as_ptr(),
+            );
             super::macos_native::register(view, bool_arg);
             macos_input::register(view, bool_getter);
             macos_accessibility::register(view);
@@ -1507,6 +1557,17 @@ pub(super) fn register_objc_classes() {
                 sel("applicationShouldTerminateAfterLastWindowClosed:"),
                 app_should_terminate_after_last_window as *const c_void,
                 bool_arg.as_ptr(),
+            );
+            let reopen = if cfg!(target_arch = "aarch64") {
+                c"B@:@B"
+            } else {
+                c"c@:@c"
+            };
+            class_addMethod(
+                delegate,
+                sel("applicationShouldHandleReopen:hasVisibleWindows:"),
+                app_reopen as *const c_void,
+                reopen.as_ptr(),
             );
             objc_registerClassPair(delegate);
         }
@@ -1874,6 +1935,49 @@ impl MacWindowExecutor {
             ids
         })
     }
+    /// Keep a window alive on user close, including the close button and performClose:.
+    /// The window continues receiving wake and user events when inactive. Focus or a
+    /// Dock reopen brings it back. Disabling this policy also restores a hidden window.
+    /// Explicit [`WindowAction::Close`] and application Quit still close normally.
+    pub fn set_hide_on_close(&mut self, id: WindowId, enabled: bool) -> Result<(), WindowError> {
+        Self::view(id)?;
+        let restore = HOST.with_borrow_mut(|h| {
+            if enabled {
+                h.hide_on_close.entry(id).or_insert(false);
+                false
+            } else {
+                h.hide_on_close.remove(&id) == Some(true)
+            }
+        });
+        if restore {
+            self.apply(id, WindowAction::Focus)?;
+        }
+        Ok(())
+    }
+
+    /// Request the same close AppKit performs when the user clicks the close button.
+    pub fn perform_close(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let view = Self::view(id)?;
+        unsafe {
+            msg_void_id(
+                msg_id(view, sel("window")),
+                sel("performClose:"),
+                ptr::null_mut(),
+            )
+        };
+        Ok(())
+    }
+
+    /// Whether AppKit has this window ordered on screen, even if another window covers it.
+    pub fn is_visible(&self, id: WindowId) -> Result<bool, WindowError> {
+        let view = Self::view(id)?;
+        unsafe {
+            let flag: unsafe extern "C" fn(Id, Sel) -> Bool =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            Ok(flag(msg_id(view, sel("window")), sel("isVisible")) != NO)
+        }
+    }
+
     /// Open a new window with application-provided contents.
     pub fn open_content(
         &mut self,
@@ -1976,6 +2080,13 @@ impl WindowCommandExecutor for MacWindowExecutor {
                 }
                 WindowAction::RequestRedraw => msg_void_bool(view, sel("setNeedsDisplay:"), YES),
                 WindowAction::Focus => {
+                    let hidden = HOST.with_borrow_mut(|h| {
+                        h.hide_on_close.get_mut(&id).is_some_and(std::mem::take)
+                    });
+                    if hidden {
+                        let app = msg_id(cls("NSApplication"), sel("sharedApplication"));
+                        msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+                    }
                     msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut())
                 }
                 WindowAction::SetChrome(chrome) => set_chrome(view, window, &state, chrome),
