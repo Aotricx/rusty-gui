@@ -342,8 +342,7 @@ pub(crate) fn render_scene_rgba(
                 usize => BGRA8, usize => w as usize, usize => h as usize, Bool => NO);
             cpu_accessible(desc);
             send!(desc, "setUsage:", (), usize => 5);
-            let target =
-                Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))?;
+            let target = Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))?;
             let command = msg_id(queue.0, sel("commandBuffer"));
             encode_scene(command, program.0, target.0, [w as f32, h as f32], time)?;
             if send!(target.0, "storageMode", usize) == 1 {

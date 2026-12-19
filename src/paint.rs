@@ -12,6 +12,8 @@ mod blit;
 pub(crate) use blit::render_layer;
 mod gpu_scene;
 pub use gpu_scene::GpuScene;
+mod layers;
+pub use layers::{CpuBackdrop, composite_bgra};
 mod blur;
 mod damage;
 mod dashed;
