@@ -119,7 +119,7 @@ impl PickList {
         let pad = ctx.theme.spacing.s1;
         let gap = ctx.theme.spacing.s2;
         let row = ctx.control_height();
-        let spacing = row_gap(ctx);
+        let spacing = super::option_gap(ctx);
         let desired = (row + spacing) * self.options.len() as f32 - spacing + 2. * pad;
         let (above, space) = if let Some(v) = self.viewport {
             let top = r.y - v.y - gap;
@@ -180,7 +180,7 @@ impl PickList {
             .unwrap_or_default()
             .inset(Insets::all(ctx.theme.spacing.s1));
         let h = ctx.control_height();
-        let stride = h + row_gap(ctx);
+        let stride = h + super::option_gap(ctx);
         let first = self.first;
         (0..self.visible).map(move |i| {
             (

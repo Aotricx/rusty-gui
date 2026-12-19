@@ -695,22 +695,25 @@ fn pick_list_touch_spacing_and_exact_edges() {
             audit(&n, v, &c);
             let a = rect(&n, "A");
             let b = rect(&n, "B");
-            assert_eq!(b.y - a.bottom(), if compact { 8. } else { 0. });
+            assert_eq!(b.y - a.bottom(), if compact { 8. } else { 4. });
             assert_eq!(a.height, c.control_height());
             click(&mut p, Rect::new(a.x, a.bottom(), 0., 0.), &c);
+            assert!(p.is_open());
+            assert_eq!(p.selected(), Some(0));
             if compact {
-                assert!(p.is_open());
                 assert_eq!(n.children[0].children.len(), 2);
                 wheel(&mut p, b.center(), 0., 52., &c);
                 assert_eq!(rect(&p.layout(r, &c), "B"), a);
                 click(&mut p, a, &c);
+            } else {
+                click(&mut p, b, &c);
             }
             assert_eq!(p.selected(), Some(1));
         }
     }
 }
 #[test]
-fn menu_exact_edge_belongs_to_next_row() {
+fn menu_gap_is_inert_and_row_start_is_inclusive() {
     let t = Theme::default_dark();
     let c = context(&t, false);
     let mut m = MenuButton::new(
@@ -720,7 +723,13 @@ fn menu_exact_edge_belongs_to_next_row() {
     let r = Rect::new(16.5, 8., 180., 32.);
     m.layout(r, &c);
     click(&mut m, r, &c);
-    let b = rect(&m.layout(r, &c), "B");
+    let layout = m.layout(r, &c);
+    let a = rect(&layout, "A");
+    let b = rect(&layout, "B");
+    assert_eq!(b.y - a.bottom(), t.spacing.s1);
+    click(&mut m, Rect::new(a.x, a.bottom(), 0., 0.), &c);
+    assert!(m.is_open());
+    assert_eq!(m.take_activated(), None);
     click(&mut m, Rect::new(b.x, b.y, 0., 0.), &c);
     assert_eq!(m.take_activated().as_deref(), Some("b"));
 }

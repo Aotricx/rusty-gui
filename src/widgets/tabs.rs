@@ -402,9 +402,8 @@ impl Widget for Tabs {
         }
         if !pill {
             let width = t.focus_width;
-            let inset = t.spacing.s1.min(r.width * 0.15);
             c.fill_rounded_rect(
-                Rect::new(r.x + inset, r.bottom() - width, r.width - 2. * inset, width),
+                Rect::new(r.x, r.bottom() - width, r.width, width),
                 CornerRadii::all(t.radii.pill),
                 t.palette.accent_ink,
             );
@@ -816,15 +815,8 @@ impl Widget for DocumentTabs {
                 );
             }
             if i == self.active {
-                let inset_x = t.radii.md.max(s.s3);
-                let bar_w = (pill.width - 2. * inset_x).max(s.s2);
                 c.fill_rounded_rect(
-                    Rect::new(
-                        pill.center().x - bar_w * 0.5,
-                        pill.bottom() - t.focus_width - s.s0_5,
-                        bar_w,
-                        t.focus_width,
-                    ),
+                    Rect::new(r.x, r.bottom() - t.focus_width, r.width, t.focus_width),
                     CornerRadii::all(t.radii.pill),
                     p.accent_ink,
                 );

@@ -168,6 +168,15 @@ fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center:
     c.pop_clip();
 }
 
+// Space between independently highlighted popup options.
+fn option_gap(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.spacing.touch_gap
+    } else {
+        ctx.theme.spacing.s1
+    }
+}
+
 fn copy_size(ctx: &UiContext<'_>) -> f32 {
     if ctx.compact {
         ctx.theme.type_scale.copy_lg
