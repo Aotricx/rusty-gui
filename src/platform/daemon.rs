@@ -19,7 +19,7 @@
 //! adopted by the system.
 //!
 //! # Finding and talking
-//! Each daemon has a record file `<dir>/<name>.json` holding its pid, a random token and
+//! Each daemon has a record file `<dir>/<name>.json` holding its pid, its start time, a random token and
 //! the endpoint it listens on. The token is also placed in the daemon's environment
 //! (`RUSTY_GUI_DAEMON_TOKEN`), so [`DaemonDir::find`] proves the pid still is *that* daemon
 //! through the [process table](super::proctable) and never a recycled pid (on Windows,
@@ -190,6 +190,12 @@ pub struct DaemonRecord {
     pub name: String,
     /// Process id (also its process group id on Unix).
     pub pid: u32,
+    /// When the process started, in milliseconds since the Unix epoch (see
+    /// [`ProcessInfo::start_time_ms`](super::proctable::ProcessInfo::start_time_ms)), read
+    /// right after it was spawned. With the pid it identifies one process for good, on
+    /// Windows too, where the environment token cannot be read. `None` for a record written
+    /// before this field existed or when the platform cannot tell.
+    pub started: Option<u64>,
     /// Random identity token, also in the daemon's environment.
     pub token: String,
     /// Where it listens, once it has published.
@@ -203,6 +209,9 @@ impl DaemonRecord {
             ("pid".into(), JsonValue::Number(f64::from(self.pid))),
             ("token".into(), JsonValue::String(self.token.clone())),
         ];
+        if let Some(started) = self.started {
+            fields.push(("started".into(), JsonValue::Number(started as f64)));
+        }
         if let Some(e) = &self.endpoint {
             fields.push(("endpoint".into(), JsonValue::String(e.encode())));
         }
@@ -213,6 +222,10 @@ impl DaemonRecord {
         Some(Self {
             name: v.get("name")?.as_str()?.to_string(),
             pid: u32::try_from(v.get("pid")?.as_i64()?).ok()?,
+            started: v
+                .get("started")
+                .and_then(JsonValue::as_i64)
+                .and_then(|t| u64::try_from(t).ok()),
             token: v.get("token")?.as_str()?.to_string(),
             endpoint: v
                 .get("endpoint")
@@ -338,6 +351,7 @@ impl DaemonDir {
         let mut record = DaemonRecord {
             name: name.to_string(),
             pid: 0,
+            started: None,
             token,
             endpoint: None,
         };
@@ -359,6 +373,11 @@ impl DaemonDir {
             }
         };
         record.pid = pid;
+        record.started = super::proctable::list(None).ok().and_then(|all| {
+            all.iter()
+                .find(|p| p.pid == pid)
+                .and_then(|p| p.start_time_ms)
+        });
         // Only the daemon's own writes may add the endpoint, so merge after it spoke.
         let published = rx.recv_timeout(ready_timeout).unwrap_or(false);
         let stored = fs::read_to_string(&path)
@@ -427,7 +446,9 @@ fn is_that_daemon(record: &DaemonRecord) -> bool {
     use super::proctable::{Marker, list};
     list(Some(TOKEN_ENV)).is_ok_and(|all| {
         all.iter().any(|p| {
-            p.pid == record.pid && matches!(&p.marker, Marker::Value(v) if *v == record.token)
+            p.pid == record.pid
+                && matches!(&p.marker, Marker::Value(v) if *v == record.token)
+                && same_start(record, p.start_time_ms)
         })
     })
 }
@@ -436,7 +457,20 @@ fn is_that_daemon(record: &DaemonRecord) -> bool {
 fn is_that_daemon(record: &DaemonRecord) -> bool {
     // Environments are not readable on Windows: the pid must exist and not be a zombie
     // of an older run (record files are removed whenever `find` sees the pid missing).
-    super::proctable::list(None).is_ok_and(|all| all.iter().any(|p| p.pid == record.pid))
+    super::proctable::list(None).is_ok_and(|all| {
+        all.iter()
+            .any(|p| p.pid == record.pid && same_start(record, p.start_time_ms))
+    })
+}
+
+/// Whether the process that now has the record's pid started when the record says. A
+/// record without a start time, or a platform that cannot tell, matches on the pid (and on
+/// Unix the token) alone.
+fn same_start(record: &DaemonRecord, now: Option<u64>) -> bool {
+    match (record.started, now) {
+        (Some(then), Some(now)) => then == now,
+        _ => true,
+    }
 }
 
 #[cfg(unix)]
