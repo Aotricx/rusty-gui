@@ -200,6 +200,7 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 
 ## Widget & Subsystem Catalog
 
+- **Code views:** `CodeEditor`, `DiffView`, `CommitGraph`
 - **Inputs & Pickers:** `Button`, `IconButton`, `TextBox`, `TextEditor`, `SearchField`, `ComboBox`, `PickList` (layer-aware dropdown), `DatePicker`, `Checkbox`, `Radio`, `Switch`, `Slider`, `VerticalSlider`, `ColorPicker`, `ThemeSelector`
 - **Navigation & Workspace:** `Tabs`, `DocumentTabs`, `TitleBar` (custom window chrome), `SegmentedControl`, `MenuBar`, `ContextMenu`, `MenuButton`, `Scrollable`, `VirtualList` (100k+ rows), `DragList`, `DropZone`, `PaneGrid`, `SplitView`, `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `Rule`, `Space`, `Themer`, `MouseArea`, `Hover`, `Opaque`, `Sensor`, `Lazy`, `Component`
 - **Motion & Animation:** `Spring` (analytical critically damped), `Keyframe`, `AnimationTimeline`, `stagger_delay`, `Interpolate` (`f32`, `Point`, `Color`, `Size`, `Rect`, `CornerRadii`), `Animated`, `Easing`, `Pace`, `SpringlessTransition`, `Fade`, `Slide` (`SlideDirection`), `Collapse`, `Crossfade`, `Transition`, smooth `Dialog`/`Sheet`/`PromptCard` (`open_animated`), smooth `Scrollable`/`VirtualList` scrolling

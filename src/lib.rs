@@ -12,13 +12,16 @@
 pub mod animation;
 pub mod civil;
 pub mod clipboard;
+pub mod code;
 pub mod color;
 pub mod core;
 pub mod crypto;
+pub mod diff;
 pub mod error;
 pub mod event;
 pub mod font;
 pub mod geometry;
+pub mod graph;
 pub mod graphics;
 pub mod image;
 pub mod input;
@@ -37,6 +40,7 @@ pub mod probe;
 pub mod renderer;
 pub mod runtime;
 pub mod scene;
+pub mod syntax;
 pub mod terminal;
 pub mod text;
 pub mod theme;
@@ -106,4 +110,5 @@ pub use widgets::{
     TileStrip, Timeline, TimelineEvent, TitleBar, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
     UptimeStrip, VerticalSlider, VirtualList,
 };
+pub use widgets::{CodeEditor, CommitGraph, DiffView};
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

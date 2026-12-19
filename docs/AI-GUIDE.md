@@ -36,6 +36,9 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
+| Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
+| File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click |
+| Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, live filtering, keyboard + pointer popup |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
@@ -139,6 +142,8 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
 
 ---
+
+> Code views draw on the `FontRole::Mono` family; call `font::set_family(FontRole::Mono, Some("Menlo"))` (or another installed fixed-pitch family) at startup, otherwise the interface font is used and columns will not align.
 
 ## 3. Design Token Cheatsheet (Never Hardcode Values!)
 
