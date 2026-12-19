@@ -102,3 +102,31 @@ fn touch_is_single_contact_and_obeys_cancellation() {
         SwipeEvent::Committed(SwipeDirection::Left)
     );
 }
+#[test]
+fn upward_swipes_opt_in_without_stealing_downward_pans() {
+    let start = Point::new(180., 120.);
+    let end = Point::new(181., 10.);
+    let mut swipe = Swipe::new().with_up(true);
+    swipe.event(&mouse(start, true), card());
+    assert_eq!(
+        swipe.event(&Event::PointerMove(end), card()),
+        SwipeEvent::Dragging
+    );
+    assert_eq!(swipe.offset_y(), -110.);
+    assert_eq!(swipe.armed(), Some(SwipeDirection::Up));
+    assert_eq!(
+        swipe.event(&mouse(end, false), card()),
+        SwipeEvent::Committed(SwipeDirection::Up)
+    );
+    swipe.event(&mouse(end, true), card());
+    assert_eq!(
+        swipe.event(&mouse(start, false), card()),
+        SwipeEvent::Ignored
+    );
+    let mut normal = Swipe::new();
+    normal.event(&mouse(start, true), card());
+    assert_eq!(
+        normal.event(&mouse(end, false), card()),
+        SwipeEvent::Ignored
+    );
+}
