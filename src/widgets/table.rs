@@ -201,7 +201,14 @@ impl Table {
             self.body.reveal(i);
         }
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
+    fn header_gap(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.spacing.touch_gap
+        } else {
+            ctx.theme.spacing.s2
+        }
+    }
+    fn row_gap(ctx: &UiContext<'_>) -> f32 {
         if ctx.compact {
             ctx.theme.spacing.touch_gap
         } else {
@@ -221,7 +228,7 @@ impl Table {
         }
     }
     fn per_line(&self, w: f32, ctx: &UiContext<'_>) -> usize {
-        let gap = Self::gap(ctx);
+        let gap = Self::header_gap(ctx);
         let min = if ctx.compact {
             ctx.control_height()
         } else {
@@ -333,14 +340,14 @@ impl Widget for Table {
         full(
             c,
             self.header_height(w, ctx)
-                + Rows::extent(self.rows.len(), self.row_height(w, ctx), Self::gap(ctx)),
+                + Rows::extent(self.rows.len(), self.row_height(w, ctx), Self::row_gap(ctx)),
             ctx.theme,
         )
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
         let p = &t.palette;
-        let gap = Self::gap(ctx);
+        let gap = Self::header_gap(ctx);
         let per = self.per_line(r.width, ctx);
         let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r).with_semantics(
             Semantics::new(AccessRole::Table).named(self.label.as_deref().unwrap_or("Data table")),
@@ -381,8 +388,12 @@ impl Widget for Table {
             y += ctx.control_height() + t.spacing.touch_gap;
         }
         let body = Rect::new(r.x, y.min(r.bottom()), r.width, r.bottom() - y);
-        self.body
-            .layout(body, self.rows.len(), self.row_height(r.width, ctx), gap);
+        self.body.layout(
+            body,
+            self.rows.len(),
+            self.row_height(r.width, ctx),
+            Self::row_gap(ctx),
+        );
         let mut viewport = self.body.node(self.id, "Rows");
         for i in self.body.visible() {
             let data = &self.rows[i];
