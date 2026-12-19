@@ -617,8 +617,8 @@ fn native_bitmap(text: &str, px: f32, weight: FontWeight, ink: [u8; 3]) -> Optio
 /// Paints mixed CoreText and TrueType runs at the supplied canvas scale. Returns
 /// false without painting when the ordinary TrueType renderer should take over.
 #[cfg(target_os = "macos")]
-pub fn draw_fallback_line(
-    canvas: &mut crate::Canvas<'_>,
+pub(crate) fn draw_fallback_line(
+    canvas: &mut impl crate::paint::TextSink,
     text: &str,
     origin: Point,
     font_size: f32,
@@ -685,13 +685,7 @@ pub fn draw_fallback_line(
                 width as f32 / scale,
                 height as f32 / scale,
             );
-            canvas.draw_image(
-                &rgba,
-                rect,
-                rect,
-                crate::CornerRadii::ZERO,
-                f32::from(color.a) / 255.,
-            );
+            canvas.draw_shared_image(&rgba, rect, f32::from(color.a) / 255.);
             x += advance / scale;
         } else {
             canvas.draw_text(span, Point::new(x, origin.y), font_size, weight, color);

@@ -5,8 +5,11 @@
 use crate::color::Color;
 use crate::font::{self, FontWeight};
 use crate::geometry::{CornerRadii, Point, Rect};
-use crate::scene::{ImageData, Shadow};
+use crate::scene::{
+    CirclePrim, ImageData, ImagePrim, LinePrim, Quad, SceneBuilder, Shadow, TextRun,
+};
 use crate::theme::ThemeMode;
+use std::sync::Arc;
 
 /// An RGBA8 pixel buffer rendered in physical pixels.
 #[derive(Debug, Clone)]
@@ -57,15 +60,18 @@ impl Pixmap {
     }
 }
 
-/// Immediate-mode 2D drawing surface over a `Pixmap` using logical pixel coordinates.
-pub struct Canvas<'a> {
+/// CPU rasterizing drawing surface over a `Pixmap` using logical pixel coordinates.
+///
+/// This is the pixel-producing half of [`Canvas`]; the CPU renderer replays recorded
+/// scenes through it, and `Canvas` delegates to it when it targets a pixmap.
+pub(crate) struct Raster<'a> {
     pixmap: &'a mut Pixmap,
     clip_stack: Vec<Rect>,
 }
 
-impl<'a> Canvas<'a> {
-    /// Creates a new canvas bound to `pixmap`.
-    pub fn new(pixmap: &'a mut Pixmap) -> Self {
+impl<'a> Raster<'a> {
+    /// Creates a new rasterizer bound to `pixmap`.
+    pub(crate) fn new(pixmap: &'a mut Pixmap) -> Self {
         let full = Rect::new(
             0.0,
             0.0,
@@ -247,11 +253,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Fills an axis-aligned rectangle with `color`.
-    pub fn fill_rect(&mut self, rect: Rect, color: Color) {
-        self.fill_rounded_rect(rect, CornerRadii::ZERO, color);
-    }
-
     /// Fills an anti-aliased rounded rectangle using an analytical signed distance field.
     pub fn fill_rounded_rect(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
         if color.a == 0 || rect.is_empty() {
@@ -377,26 +378,6 @@ impl<'a> Canvas<'a> {
                 }
             }
         }
-    }
-
-    /// Draws a standard accessible focus ring outside `rect` (`offset` gap, `width` stroke).
-    pub fn draw_focus_ring(
-        &mut self,
-        rect: Rect,
-        radii: CornerRadii,
-        width: f32,
-        offset: f32,
-        color: Color,
-    ) {
-        let expansion = offset + width;
-        let outer = rect.inflate(expansion);
-        let outer_radii = CornerRadii {
-            top_left: radii.top_left + expansion,
-            top_right: radii.top_right + expansion,
-            bottom_right: radii.bottom_right + expansion,
-            bottom_left: radii.bottom_left + expansion,
-        };
-        self.stroke_rounded_rect(outer, outer_radii, width, color);
     }
 
     /// Draws a subtle layered elevation shadow behind `rect` (`level` in `1..=4`).
@@ -748,6 +729,332 @@ impl<'a> Canvas<'a> {
         self.pixmap.data[i + 1] = out.g;
         self.pixmap.data[i + 2] = out.b;
         self.pixmap.data[i + 3] = out.a;
+    }
+}
+
+/// Drawing surface in logical pixel coordinates with two interchangeable targets.
+///
+/// * **Pixmap target** ([`Pixmap::canvas`], [`Canvas::new`]) rasterizes immediately on the CPU
+///   with analytical SDF anti-aliasing.
+/// * **Recording target** ([`Canvas::record`]) appends the equivalent scene
+///   [`Primitive`](crate::scene::Primitive)s (`Quad`, `Shadow`, `TextRun`, `Line`, `Circle`,
+///   `Image`) to a [`SceneBuilder`] and clip push/pop to scene clips. Replaying that scene
+///   with [`CpuRenderer`](crate::renderer::CpuRenderer) reproduces the pixmap output, while GPU
+///   backends can consume the primitives directly.
+///
+/// Widgets use the same API for both; nothing is silently rasterized while recording.
+/// The only intentional exception is composite layers a widget builds itself on an offscreen
+/// pixmap (for example a cross-fade layer) — those reach the scene as one `Image` primitive.
+pub struct Canvas<'a> {
+    target: Target<'a>,
+}
+
+enum Target<'a> {
+    Pixmap(Raster<'a>),
+    Record(Recorder<'a>),
+}
+
+struct Recorder<'a> {
+    scene: &'a mut SceneBuilder,
+    clip_stack: Vec<Rect>,
+}
+
+impl<'a> Canvas<'a> {
+    /// Creates a new canvas bound to `pixmap`.
+    pub fn new(pixmap: &'a mut Pixmap) -> Self {
+        Self {
+            target: Target::Pixmap(Raster::new(pixmap)),
+        }
+    }
+
+    /// Creates a canvas that records primitives into `scene` instead of rasterizing.
+    ///
+    /// `width` and `height` are the logical surface size and form the initial clip.
+    pub fn record(scene: &'a mut SceneBuilder, width: f32, height: f32) -> Self {
+        Self {
+            target: Target::Record(Recorder {
+                scene,
+                clip_stack: vec![Rect::new(0.0, 0.0, width, height)],
+            }),
+        }
+    }
+
+    /// Returns `true` when this canvas records scene primitives rather than pixels.
+    #[must_use]
+    pub fn is_recording(&self) -> bool {
+        matches!(self.target, Target::Record(_))
+    }
+
+    /// Returns the active clip rectangle in logical pixels.
+    #[must_use]
+    pub fn current_clip(&self) -> Rect {
+        match &self.target {
+            Target::Pixmap(r) => r.current_clip(),
+            Target::Record(r) => r.clip_stack.last().copied().unwrap_or(Rect::ZERO),
+        }
+    }
+
+    /// Pushes a new clip rectangle intersected with the current clip region.
+    pub fn push_clip(&mut self, rect: Rect) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.push_clip(rect),
+            Target::Record(r) => {
+                let current = r.clip_stack.last().copied().unwrap_or(Rect::ZERO);
+                r.clip_stack
+                    .push(current.intersection(&rect).unwrap_or(Rect::ZERO));
+                r.scene.push_clip(rect);
+            }
+        }
+    }
+
+    /// Restores the previous clip rectangle.
+    pub fn pop_clip(&mut self) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.pop_clip(),
+            Target::Record(r) => {
+                if r.clip_stack.len() > 1 {
+                    r.clip_stack.pop();
+                    r.scene.pop_clip();
+                }
+            }
+        }
+    }
+
+    /// Clears the entire surface to `color`. While recording this discards previously
+    /// recorded commands and sets the scene background.
+    pub fn clear(&mut self, color: Color) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.clear(color),
+            Target::Record(r) => r.scene.reset(color),
+        }
+    }
+
+    /// Overwrites the active clip with `color` (pixmap target only; recording scenes carry
+    /// their overwrite semantics in the scene background, so this is a no-op there).
+    pub(crate) fn clear_clip(&mut self, color: Color) {
+        if let Target::Pixmap(r) = &mut self.target {
+            r.clear_clip(color);
+        }
+    }
+
+    pub(crate) fn draw_custom_shadow(&mut self, shadow: &Shadow, offset: Point) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.draw_custom_shadow(shadow, offset),
+            Target::Record(r) => {
+                let mut shifted = *shadow;
+                shifted.bounds.x += offset.x;
+                shifted.bounds.y += offset.y;
+                r.scene.shadow(shifted);
+            }
+        }
+    }
+
+    /// Samples an RGBA image bilinearly over `mapping`, cropped to the rounded
+    /// destination `rect`. The mapping may be larger for center-cropped content.
+    ///
+    /// While recording, the pixels are copied into a shared buffer; prefer
+    /// [`Canvas::draw_shared_image`] when the caller already holds an `Arc<ImageData>`.
+    pub fn draw_image(
+        &mut self,
+        data: &ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.draw_image(data, mapping, rect, radii, opacity),
+            Target::Record(_) => {
+                self.draw_shared_image(&Arc::new(data.clone()), mapping, rect, radii, opacity);
+            }
+        }
+    }
+
+    /// Like [`Canvas::draw_image`] for shared pixel data; recording keeps the `Arc` so GPU
+    /// backends upload each texture once.
+    pub fn draw_shared_image(
+        &mut self,
+        data: &Arc<ImageData>,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.draw_image(data, mapping, rect, radii, opacity),
+            Target::Record(r) => {
+                if data.is_empty() || mapping.is_empty() || !opacity.is_finite() || opacity <= 0. {
+                    return;
+                }
+                let Some(visible) = mapping.intersection(&rect) else {
+                    return;
+                };
+                let mut prim = ImagePrim::new(visible, radii, opacity, Arc::clone(data));
+                if visible != mapping {
+                    prim = prim.with_mapping(mapping);
+                }
+                r.scene.image(prim);
+            }
+        }
+    }
+
+    /// Fills an axis-aligned rectangle with `color`.
+    pub fn fill_rect(&mut self, rect: Rect, color: Color) {
+        self.fill_rounded_rect(rect, CornerRadii::ZERO, color);
+    }
+
+    /// Fills an anti-aliased rounded rectangle using an analytical signed distance field.
+    pub fn fill_rounded_rect(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.fill_rounded_rect(rect, radii, color),
+            Target::Record(r) => {
+                if color.a != 0 && !rect.is_empty() {
+                    r.scene.quad(Quad::filled(rect, radii, color));
+                }
+            }
+        }
+    }
+
+    /// Strokes an inner-aligned anti-aliased rounded rectangle border.
+    pub fn stroke_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        stroke_width: f32,
+        color: Color,
+    ) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.stroke_rounded_rect(rect, radii, stroke_width, color),
+            Target::Record(r) => {
+                if color.a != 0 && stroke_width > 0.0 && !rect.is_empty() {
+                    r.scene
+                        .quad(Quad::stroked(rect, radii, color, stroke_width));
+                }
+            }
+        }
+    }
+
+    /// Draws a standard accessible focus ring outside `rect` (`offset` gap, `width` stroke).
+    pub fn draw_focus_ring(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        width: f32,
+        offset: f32,
+        color: Color,
+    ) {
+        let expansion = offset + width;
+        let outer = rect.inflate(expansion);
+        let outer_radii = CornerRadii {
+            top_left: radii.top_left + expansion,
+            top_right: radii.top_right + expansion,
+            bottom_right: radii.bottom_right + expansion,
+            bottom_left: radii.bottom_left + expansion,
+        };
+        self.stroke_rounded_rect(outer, outer_radii, width, color);
+    }
+
+    /// Draws a subtle layered elevation shadow behind `rect` (`level` in `1..=4`).
+    pub fn draw_elevation_shadow(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        level: u8,
+        mode: ThemeMode,
+    ) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.draw_elevation_shadow(rect, radii, level, mode),
+            Target::Record(r) => {
+                if level != 0 && !rect.is_empty() {
+                    r.scene.elevation_shadow(rect, radii, level, mode);
+                }
+            }
+        }
+    }
+
+    /// Draws an anti-aliased line segment between `a` and `b`.
+    pub fn draw_line(&mut self, a: Point, b: Point, width: f32, color: Color) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.draw_line(a, b, width, color),
+            Target::Record(r) => {
+                if color.a != 0 && width > 0.0 {
+                    r.scene.line(LinePrim::new(a, b, width, color));
+                }
+            }
+        }
+    }
+
+    /// Draws an anti-aliased filled circle.
+    pub fn fill_circle(&mut self, center: Point, radius: f32, color: Color) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.fill_circle(center, radius, color),
+            Target::Record(r) => {
+                if color.a != 0 && radius > 0.0 {
+                    r.scene.circle(CirclePrim::new(center, radius, color));
+                }
+            }
+        }
+    }
+
+    /// Renders a single line of anti-aliased text starting at top-left `origin`.
+    pub fn draw_text(
+        &mut self,
+        text: &str,
+        origin: Point,
+        font_size: f32,
+        weight: FontWeight,
+        color: Color,
+    ) {
+        match &mut self.target {
+            Target::Pixmap(r) => r.draw_text(text, origin, font_size, weight, color),
+            Target::Record(r) => {
+                if color.a != 0 && !text.is_empty() && font_size > 0.0 {
+                    r.scene
+                        .text(TextRun::new(text, origin, font_size, weight, color));
+                }
+            }
+        }
+    }
+}
+
+/// The subset of drawing calls used by mixed-font text painting, implemented by both the
+/// rasterizer and [`Canvas`] so fallback glyph runs work for pixmap and recording targets.
+pub(crate) trait TextSink {
+    /// Draws one single-font text span.
+    fn draw_text(&mut self, text: &str, origin: Point, size: f32, weight: FontWeight, color: Color);
+    /// Draws a shared color-glyph bitmap over `rect`.
+    fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32);
+}
+
+impl TextSink for Raster<'_> {
+    fn draw_text(
+        &mut self,
+        text: &str,
+        origin: Point,
+        size: f32,
+        weight: FontWeight,
+        color: Color,
+    ) {
+        Raster::draw_text(self, text, origin, size, weight, color);
+    }
+    fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32) {
+        self.draw_image(data, rect, rect, CornerRadii::ZERO, opacity);
+    }
+}
+
+impl TextSink for Canvas<'_> {
+    fn draw_text(
+        &mut self,
+        text: &str,
+        origin: Point,
+        size: f32,
+        weight: FontWeight,
+        color: Color,
+    ) {
+        Canvas::draw_text(self, text, origin, size, weight, color);
+    }
+    fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32) {
+        Canvas::draw_shared_image(self, data, rect, rect, CornerRadii::ZERO, opacity);
     }
 }
 

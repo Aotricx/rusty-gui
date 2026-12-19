@@ -464,9 +464,10 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
             canvas.push_clip(clip);
             canvas.fill_rect(clip, ctx.theme.palette.surface);
             self.second.paint(&mut canvas, &second);
-            if let Some(image) = ImageData::new(width, height, layer.data) {
+            if let Some(image) = ImageData::new(width, height, layer.data).map(std::sync::Arc::new)
+            {
                 let mapping = Rect::new(0., 0., width as f32 / scale, height as f32 / scale);
-                c.draw_image(&image, mapping, clip, CornerRadii::ZERO, p);
+                c.draw_shared_image(&image, mapping, clip, CornerRadii::ZERO, p);
             }
         }
         c.pop_clip();

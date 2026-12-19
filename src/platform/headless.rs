@@ -7,9 +7,11 @@ use std::path::Path;
 use crate::event::{Event, EventResponse};
 use crate::geometry::{Insets, Rect};
 use crate::layout::LayoutNode;
-use crate::paint::Pixmap;
+use crate::paint::{Canvas, Pixmap};
 use crate::png;
 use crate::probe::{self, ProbeFinding};
+use crate::renderer::CpuRenderer;
+use crate::scene::{Scene, SceneBuilder};
 use crate::theme::Theme;
 use crate::widget::{UiContext, Widget, WidgetId};
 
@@ -165,6 +167,28 @@ impl<W: Widget> HeadlessHost<W> {
             canvas.clear(self.theme.palette.bg);
             self.widget.paint(&mut canvas, &ctx);
         }
+        pixmap
+    }
+
+    /// Lays out the widget and records its paint pass as a primitive [`Scene`]
+    /// (no CPU rasterization), exactly as the native GPU path consumes it.
+    pub fn record_scene(&mut self) -> Scene {
+        self.layout();
+        let mut builder = SceneBuilder::with_background(self.theme.palette.bg);
+        {
+            let ctx = self.context();
+            let mut canvas = Canvas::record(&mut builder, self.width as f32, self.height as f32);
+            self.widget.paint(&mut canvas, &ctx);
+        }
+        builder.finish()
+    }
+
+    /// Records the widget into a scene and rasterizes that scene with the CPU renderer.
+    /// Pixel-identical to [`HeadlessHost::render`].
+    pub fn render_via_scene(&mut self) -> Pixmap {
+        let scene = self.record_scene();
+        let mut pixmap = Pixmap::new(self.width, self.height, self.scale_factor);
+        CpuRenderer::replay_to_canvas(&scene, &mut pixmap.canvas());
         pixmap
     }
 

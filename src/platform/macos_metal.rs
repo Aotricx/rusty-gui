@@ -409,7 +409,18 @@ impl Frame {
                     i.radii = corners(image.radii, scale);
                     i.params[3] = 1.;
                     i.fill = [1., 1., 1., image.opacity];
-                    i.uv = [0., 0., 1., 1.];
+                    let map = image.mapped_rect();
+                    i.uv = if map.is_empty() {
+                        [0., 0., 1., 1.]
+                    } else {
+                        let (dst, w, h) = (image.bounds, map.width, map.height);
+                        [
+                            (dst.x - map.x) / w,
+                            (dst.y - map.y) / h,
+                            (dst.right() - map.x) / w,
+                            (dst.bottom() - map.y) / h,
+                        ]
+                    };
                     Kind::Image(index)
                 }
                 Primitive::TextRun(run) => {

@@ -190,6 +190,15 @@ impl SceneBuilder {
     /// `rect` is specified in the current local coordinate space (translated by the active
     /// transform). The previous clip is always restored when `draw` returns.
     pub fn with_clip<R>(&mut self, rect: Rect, draw: impl FnOnce(&mut Self) -> R) -> R {
+        self.push_clip(rect);
+        let result = draw(self);
+        self.pop_clip();
+        result
+    }
+
+    /// Imperative clip push used by [`crate::Canvas`]'s recording target, which mirrors the
+    /// pixmap canvas push/pop API. Every push is matched by the canvas's own pop.
+    pub(crate) fn push_clip(&mut self, rect: Rect) {
         let parent_id = self.current_clip();
         let offset = self.current_translation();
         let world_rect = if rect_is_finite(rect) && !rect.is_empty() && point_is_finite(offset) {
@@ -215,9 +224,20 @@ impl SceneBuilder {
             parent: Some(parent_id),
         });
         self.clip_stack.push(id);
-        let result = draw(self);
-        self.clip_stack.pop();
-        result
+    }
+
+    /// Restores the clip active before the matching [`SceneBuilder::push_clip`].
+    pub(crate) fn pop_clip(&mut self) {
+        if self.clip_stack.len() > 1 {
+            self.clip_stack.pop();
+        }
+    }
+
+    /// Discards every recorded command and sets a new background, mirroring a full-surface
+    /// overwrite of a pixmap.
+    pub(crate) fn reset(&mut self, background: Color) {
+        self.commands.clear();
+        self.background = background;
     }
 
     /// Executes `draw` with an additional 2D translation composed onto the current transform.

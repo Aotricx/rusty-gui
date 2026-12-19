@@ -493,6 +493,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         metal,
         ..
     } = &mut *state;
+    let mut recorded = None;
     if let Some(widget) = widget {
         let ctx = UiContext {
             theme: &window.theme,
@@ -505,18 +506,25 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             window.viewport.inset(Insets::all(window.theme.spacing.s6)),
             &ctx,
         ));
-        let mut canvas = pixmap.canvas();
-        canvas.clear(window.theme.palette.bg);
-        widget.paint(&mut canvas, &ctx);
+        // Record the widget as real primitives. Metal draws them directly; the CPU
+        // fallback below replays the very same scene, so both paths stay identical.
+        let mut recorder = crate::scene::SceneBuilder::with_background(window.theme.palette.bg);
+        {
+            let mut canvas = crate::Canvas::record(&mut recorder, size.width, size.height);
+            widget.paint(&mut canvas, &ctx);
+        }
+        recorded = Some(recorder.finish());
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
+    // An explicit window scene takes precedence over the widget's recorded scene.
+    let scene = window.scene.as_ref().or(recorded.as_ref());
     if let Some(renderer) = metal {
-        if renderer.present(window.scene.as_ref(), pixmap, bounds) {
+        if renderer.present(scene, pixmap, bounds) {
             return;
         }
     }
-    if let Some(scene) = &window.scene {
+    if let Some(scene) = scene {
         CpuRenderer::replay_to_canvas(scene, &mut pixmap.canvas());
     }
     unsafe {
