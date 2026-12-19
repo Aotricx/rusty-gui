@@ -131,3 +131,16 @@ fn a_sink_that_declines_gets_the_fallback_picture() {
     assert!(took.iter().all(|t| !*t), "{took:?}");
     assert_eq!(sink.images, 1, "the CPU picture went to the sink");
 }
+
+#[test]
+fn a_scene_renders_on_the_gpu_where_there_is_one() {
+    let Some(rgba) = SCENE.render_rgba(8, 4, 0.5) else {
+        // No GPU scene host on this platform, or no device on this machine.
+        return;
+    };
+    assert_eq!(rgba.len(), 8 * 4 * 4);
+    // Row 0 is the top: GLSL-style y runs up, so the top-left pixel has the largest green.
+    assert_eq!(rgba[..4], [16, 223, 128, 255]);
+    let bottom_right = &rgba[(3 * 8 + 7) * 4..][..4];
+    assert_eq!(bottom_right, [239, 32, 128, 255]);
+}

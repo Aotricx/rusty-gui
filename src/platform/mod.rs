@@ -166,6 +166,8 @@ pub fn run_windows(
 #[cfg(target_os = "macos")]
 mod macos_metal;
 #[cfg(target_os = "macos")]
+pub(crate) use macos_metal::render_scene_rgba as render_gpu_scene;
+#[cfg(target_os = "macos")]
 mod macos_panel;
 
 use crate::{

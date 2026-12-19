@@ -21,3 +21,22 @@ pub struct GpuScene {
     /// The Metal Shading Language source.
     pub msl: &'static str,
 }
+
+impl GpuScene {
+    /// Renders the scene once on the system GPU at `width` by `height` pixels and `time`
+    /// seconds, as RGBA8 with row 0 at the top: what a GPU host would composite. `None` when
+    /// this platform has no GPU scene host, no device is available or the GPU rejects the
+    /// program. Meant for tests and previews that compare the shader with a CPU twin.
+    #[must_use]
+    pub fn render_rgba(&self, width: u32, height: u32, time: f32) -> Option<Vec<u8>> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::platform::render_gpu_scene(self, width, height, time)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (width, height, time);
+            None
+        }
+    }
+}

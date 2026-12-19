@@ -319,6 +319,59 @@ fn encode_scene(command: Id, pipeline: Id, target: Id, size: [f32; 2], time: f32
     Some(())
 }
 
+/// Renders `scene` once at `w` by `h` pixels and `time` seconds on the system GPU and reads it
+/// back as RGBA8 (row 0 is the top). `None` without a Metal device or when the program is
+/// rejected.
+pub(crate) fn render_scene_rgba(
+    scene: &crate::paint::GpuScene,
+    w: u32,
+    h: u32,
+    time: f32,
+) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    unsafe {
+        let pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new")))?;
+        let result = (|| {
+            let device = Owned::new(MTLCreateSystemDefaultDevice())?;
+            let program = scene_pipeline(device.0, scene.msl)?;
+            let queue = Owned::new(msg_id(device.0, sel("newCommandQueue")))?;
+            let desc = send!(
+                cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                usize => BGRA8, usize => w as usize, usize => h as usize, Bool => NO);
+            cpu_accessible(desc);
+            send!(desc, "setUsage:", (), usize => 5);
+            let target =
+                Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))?;
+            let command = msg_id(queue.0, sel("commandBuffer"));
+            encode_scene(command, program.0, target.0, [w as f32, h as f32], time)?;
+            if send!(target.0, "storageMode", usize) == 1 {
+                let blit = msg_id(command, sel("blitCommandEncoder"));
+                msg_void_id(blit, sel("synchronizeResource:"), target.0);
+                msg_void(blit, sel("endEncoding"));
+            }
+            msg_void(command, sel("commit"));
+            msg_void(command, sel("waitUntilCompleted"));
+            if send!(command, "status", usize) != 4 {
+                return None;
+            }
+            let mut bytes = vec![0u8; w as usize * h as usize * 4];
+            send!(
+                target.0, "getBytes:bytesPerRow:fromRegion:mipmapLevel:", (),
+                *mut u8 => bytes.as_mut_ptr(), usize => w as usize * 4,
+                Region => Region { origin: [0, 0, 0], size: [w as usize, h as usize, 1] },
+                usize => 0);
+            for px in bytes.chunks_exact_mut(4) {
+                px.swap(0, 2); // BGRA to RGBA
+            }
+            Some(bytes)
+        })();
+        drop(pool);
+        result
+    }
+}
+
 fn color(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.)
 }
