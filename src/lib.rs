@@ -86,7 +86,10 @@ pub use graphics::Transform2D;
 pub use image::{
     ImageError, decode as decode_image, decode_bmp, decode_jpeg, decode_png, decode_ppm,
 };
-pub use input::{PointerInfo, PointerKind, RouteItem, Router, pointer_info, with_pointer_info};
+pub use input::{
+    PointerInfo, PointerKind, RouteItem, Router, Swipe, SwipeDirection, SwipeEvent, pointer_info,
+    with_pointer_info,
+};
 pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
 pub use offscreen::{render_to_pixmap, render_widget};
 pub use paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
