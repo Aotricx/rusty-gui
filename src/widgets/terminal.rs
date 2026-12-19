@@ -1,9 +1,14 @@
-//! Interactive VT100/ANSI terminal widget backed by `crate::terminal`.
+//! Interactive terminal widget backed by `crate::terminal`: selection, search, links, mouse
+//! reporting, IME, scrollback and damage-driven repainting.
 use crate::clipboard::{Clipboard, SystemClipboard};
-use crate::font::{self, FontWeight};
+use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use crate::terminal::{
-    Cell, CursorStyle, Pty, TermColor, TerminalState, encode_key, grid::ordered,
+    Cell, ClipboardAccess, CursorStyle, Link, Match, MouseMode, MouseReport, Pty, Selection,
+    SelectionKind, Snapshot, TermColor, TermEvent, TerminalState,
 };
 use crate::theme_presets::data_color;
 use crate::{
@@ -12,10 +17,14 @@ use crate::{
     WidgetRole,
 };
 
+mod boxdraw;
+
 const BLINK_MS: f32 = 530.;
+/// Output bytes consumed per event, bounding the time one frame spends parsing.
+const READ_BUDGET: usize = 1 << 20;
 type Pos = (usize, usize);
 
-fn resolve(c: TermColor, default: Color, t: &Theme) -> Color {
+fn base_color(c: TermColor, default: Color, t: &Theme) -> Color {
     let p = &t.palette;
     match c {
         TermColor::Default => default,
@@ -49,6 +58,12 @@ fn resolve(c: TermColor, default: Color, t: &Theme) -> Color {
     }
 }
 
+/// The theme's 16 ANSI colors as the terminal paints them (black…white, then bright).
+#[must_use]
+pub fn ansi_palette(t: &Theme) -> [Color; 16] {
+    std::array::from_fn(|i| base_color(TermColor::Ansi(i as u8), t.palette.text, t))
+}
+
 // Preserve the requested ink whenever possible. Search the shortest blend
 // toward the higher-contrast endpoint, testing quantized colors.
 fn readable(ink: Color, paper: Color) -> Color {
@@ -72,18 +87,36 @@ fn readable(ink: Color, paper: Color) -> Color {
     high
 }
 
-/// Resolve ANSI/xterm/truecolor, inverse and faint attributes into an AA
-/// foreground/background pair for this theme.
-pub fn cell_colors(cell: &Cell, t: &Theme) -> (Color, Color) {
-    let mut fg = resolve(cell.fg, t.palette.text, t);
-    let mut bg = resolve(cell.bg, t.palette.surface_sunken, t);
-    if cell.flags.inverse {
+fn colors(cell: &Cell, t: &Theme, state: Option<&TerminalState>, reverse: bool) -> (Color, Color) {
+    let over = |c: TermColor| match (c, state) {
+        (TermColor::Ansi(n) | TermColor::Indexed(n), Some(s)) => s
+            .palette_override(n)
+            .map_or(c, |(r, g, b)| TermColor::Rgb(r, g, b)),
+        _ => c,
+    };
+    let mut fg = base_color(over(cell.fg), t.palette.text, t);
+    let mut bg = base_color(over(cell.bg), t.palette.surface_sunken, t);
+    if cell.flags.inverse != reverse {
         std::mem::swap(&mut fg, &mut bg);
     }
     if cell.flags.dim {
         fg = fg.mix(bg, 0.35);
     }
+    if cell.flags.hidden {
+        fg = bg;
+        return (fg, bg);
+    }
     (readable(fg, bg), bg)
+}
+
+/// Resolve ANSI/xterm/truecolor, inverse and faint attributes into an AA
+/// foreground/background pair for this theme.
+pub fn cell_colors(cell: &Cell, t: &Theme) -> (Color, Color) {
+    colors(cell, t, None, false)
+}
+
+fn srgb(c: Color) -> (u8, u8, u8) {
+    (c.r, c.g, c.b)
 }
 
 /// Terminal viewport with optional PTY. Without a PTY, collect encoded keyboard
@@ -101,12 +134,38 @@ pub struct Terminal {
     font_size: f32,
     offset: usize,
     wheel: f32,
-    selection: Option<(Pos, Pos)>,
-    drag: Option<Pos>,
+    selection: Option<Selection>,
+    drag: Option<Selection>,
+    drag_scroll: isize,
     hovered: bool,
     disabled: bool,
     blink: f32,
+    search: Option<Search>,
+    preedit: Option<String>,
+    hover_link: Option<Link>,
+    activations: Vec<Link>,
+    events: Vec<TermEvent>,
+    button: Option<u8>,
+    last_cell: Option<Pos>,
+    /// The monospace family keeps every ASCII advance equal, so runs may be drawn at once.
+    fixed_pitch: bool,
+    advances: RefCell<Advances>,
 }
+
+/// Glyph advances for fonts that are not fixed-pitch, so each cell can center its glyph.
+#[derive(Default)]
+struct Advances {
+    key: (u64, u32),
+    widths: HashMap<(char, bool), f32>,
+}
+
+struct Search {
+    query: String,
+    case_sensitive: bool,
+    matches: Vec<Match>,
+    current: Option<usize>,
+}
+
 impl Default for Terminal {
     fn default() -> Self {
         Self::new()
@@ -130,15 +189,40 @@ impl Terminal {
             wheel: 0.,
             selection: None,
             drag: None,
+            drag_scroll: 0,
             hovered: false,
             disabled: false,
             blink: 0.,
+            search: None,
+            preedit: None,
+            hover_link: None,
+            activations: Vec::new(),
+            events: Vec::new(),
+            button: None,
+            last_cell: None,
+            fixed_pitch: true,
+            advances: RefCell::new(Advances::default()),
         }
     }
     /// Attach an owned byte transport.
     pub fn with_pty(mut self, pty: impl Pty + 'static) -> Self {
         self.pty = Some(Box::new(pty));
         self.sync_size();
+        self
+    }
+    /// Override the system clipboard, for example for an isolated headless host.
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = Box::new(clipboard);
+        self
+    }
+    /// Cap scrollback at `lines` rows.
+    pub fn with_scrollback(mut self, lines: usize) -> Self {
+        self.state.set_scrollback_limit(lines);
+        self
+    }
+    /// Choose what programs may do to the clipboard with OSC 52. Denied by default.
+    pub fn with_clipboard_access(mut self, access: ClipboardAccess) -> Self {
+        self.state.set_clipboard_access(access);
         self
     }
 
@@ -148,11 +232,6 @@ impl Terminal {
                 self.error = Some(e);
             }
         }
-    }
-    /// Override the system clipboard, for example for an isolated headless host.
-    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
-        self.clipboard = Box::new(clipboard);
-        self
     }
     /// Current screen, modes and history.
     pub fn state(&self) -> &TerminalState {
@@ -166,6 +245,15 @@ impl Terminal {
     pub fn take_error(&mut self) -> Option<std::io::Error> {
         self.error.take()
     }
+    /// Title, working-directory and bell notifications since the last call. Clipboard
+    /// requests are handled by the widget itself.
+    pub fn take_events(&mut self) -> Vec<TermEvent> {
+        std::mem::take(&mut self.events)
+    }
+    /// Links the user activated (Ctrl or Cmd click). The host decides how to open them.
+    pub fn take_link_activations(&mut self) -> Vec<Link> {
+        std::mem::take(&mut self.activations)
+    }
     /// Whether a selection drag is active.
     pub fn is_pressed(&self) -> bool {
         self.drag.is_some()
@@ -177,16 +265,39 @@ impl Terminal {
             self.drag = None;
             self.selection = None;
             self.hovered = false;
+            self.hover_link = None;
         }
     }
     /// Distance from the live screen, in rows.
     pub fn scroll_offset(&self) -> usize {
         self.offset
     }
+    /// Scroll to the live screen.
+    pub fn scroll_to_bottom(&mut self) {
+        self.offset = 0;
+    }
     /// Current selection, including any rows in history.
     pub fn selected_text(&self) -> String {
         self.selection
-            .map_or_else(String::new, |(a, b)| self.state.extract(a, b))
+            .map_or_else(String::new, |s| s.text(&self.state))
+    }
+    /// The active selection.
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+    /// Select scrollback and screen.
+    pub fn select_all(&mut self) {
+        let last = self.state.scrollback_len() + self.state.rows() - 1;
+        self.selection = Some(Selection {
+            anchor: (0, 0),
+            head: (self.state.cols() - 1, last),
+            kind: SelectionKind::Simple,
+        });
+    }
+    /// Drop the selection.
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+        self.drag = None;
     }
     /// Logical bounds of a viewport cell after layout.
     pub fn cell_rect(&self, col: usize, row: usize) -> Rect {
@@ -197,6 +308,102 @@ impl Terminal {
             self.cell.height,
         )
     }
+    /// The monospace family in use, or `None` for the built-in default.
+    pub fn font_family(&self) -> Option<String> {
+        font::family_name(FontRole::Mono)
+    }
+    /// Capture the full terminal state for reattach or transfer.
+    pub fn serialize(&self) -> Snapshot {
+        self.state.serialize()
+    }
+    /// Replace the terminal contents with `snapshot`, keeping the configured scrollback cap.
+    pub fn restore(&mut self, snapshot: &Snapshot) {
+        let limit = self.state.scrollback_limit();
+        let access = self.state.clipboard;
+        self.state = TerminalState::restore(snapshot, limit);
+        self.state.set_clipboard_access(access);
+        self.offset = 0;
+        self.selection = None;
+        self.drag = None;
+        self.search = None;
+        self.sync_size();
+    }
+
+    /// Highlight every occurrence of `query`, returning how many were found. An empty query
+    /// clears the search.
+    pub fn set_search(&mut self, query: &str, case_sensitive: bool) -> usize {
+        if query.is_empty() {
+            self.search = None;
+            return 0;
+        }
+        let matches = self.state.search(query, case_sensitive);
+        let n = matches.len();
+        self.search = Some(Search {
+            query: query.to_string(),
+            case_sensitive,
+            matches,
+            current: None,
+        });
+        if n > 0 {
+            self.step_search(true);
+        }
+        n
+    }
+    /// Remove search highlights.
+    pub fn clear_search(&mut self) {
+        self.search = None;
+    }
+    /// Number of highlighted matches.
+    pub fn search_count(&self) -> usize {
+        self.search.as_ref().map_or(0, |s| s.matches.len())
+    }
+    /// The match the viewport is parked on.
+    pub fn search_current(&self) -> Option<Match> {
+        let s = self.search.as_ref()?;
+        s.matches.get(s.current?).copied()
+    }
+    /// Move to the next match after the current one (the newest first), scrolling it into view.
+    pub fn search_next(&mut self) {
+        self.step_search(true);
+    }
+    /// Move to the previous match, scrolling it into view.
+    pub fn search_prev(&mut self) {
+        self.step_search(false);
+    }
+    fn step_search(&mut self, forward: bool) {
+        let Some(s) = &mut self.search else { return };
+        let n = s.matches.len();
+        if n == 0 {
+            return;
+        }
+        // Forward walks toward newer output; with no current match, start at the newest.
+        s.current = Some(match (s.current, forward) {
+            (None, _) => n - 1,
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+        });
+        let row = s.matches[s.current.unwrap_or(0)].start.1;
+        let history = self.state.scrollback_len();
+        let rows = self.state.rows();
+        if row < history.saturating_sub(self.offset) || row >= history - self.offset + rows {
+            // Center the match.
+            self.offset = (history + rows / 2).saturating_sub(row).min(history);
+        }
+    }
+    fn refresh_search(&mut self) {
+        if let Some(s) = &mut self.search {
+            let current = s.current.and_then(|i| s.matches.get(i)).copied();
+            s.matches = self.state.search(&s.query, s.case_sensitive);
+            s.current = current.and_then(|m| s.matches.iter().position(|x| *x == m));
+        }
+    }
+
+    /// Send `text` as a paste, bracketed when the program asked for it.
+    pub fn paste(&mut self, text: &str) {
+        let bytes = self.state.encode_paste(text);
+        self.send(&bytes);
+    }
+
     /// Feed output while keeping a scrolled viewport anchored to its content.
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
         let old = self.state.scrolled;
@@ -215,33 +422,48 @@ impl Terminal {
             }
             let lost = (history + added).saturating_sub(new);
             if lost != 0 {
-                let adjust = |(x, y): Pos| y.checked_sub(lost).map(|row| (x, row));
-                self.selection = self
-                    .selection
-                    .and_then(|(a, b)| Some((adjust(a)?, adjust(b)?)));
+                let adjust = |s: Selection| {
+                    Some(Selection {
+                        anchor: (s.anchor.0, s.anchor.1.checked_sub(lost)?),
+                        head: (s.head.0, s.head.1.checked_sub(lost)?),
+                        ..s
+                    })
+                };
+                self.selection = self.selection.and_then(adjust);
                 self.drag = self.drag.and_then(adjust);
             }
         }
+        self.serve_state();
+        self.refresh_search();
     }
-    fn hit(&self, p: Point) -> Pos {
-        let x = ((p.x - self.content.x) / self.cell.width) as usize;
-        let y = ((p.y - self.content.y) / self.cell.height) as usize;
-        (
-            x.min(self.state.cols() - 1),
-            self.state.scrollback_len() - self.offset + y.min(self.state.rows() - 1),
-        )
-    }
-    fn extend(&mut self, p: Point) {
-        if let Some(a) = self.drag {
-            let b = self.hit(p);
-            self.selection = (a != b).then_some((a, b));
+
+    /// Deliver the terminal's replies and handle its clipboard and notification events.
+    fn serve_state(&mut self) {
+        let replies = self.state.take_responses();
+        if !replies.is_empty() {
+            self.write(&replies);
+        }
+        for event in self.state.take_events() {
+            match event {
+                TermEvent::ClipboardWrite(text) => {
+                    let _ = self.clipboard.write_text(&text);
+                }
+                TermEvent::ClipboardRead => {
+                    let text = self
+                        .clipboard
+                        .read_text()
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    self.state.reply_clipboard(&text);
+                    let replies = self.state.take_responses();
+                    self.write(&replies);
+                }
+                other => self.events.push(other),
+            }
         }
     }
-    fn send(&mut self, bytes: &[u8]) {
-        self.selection = None;
-        self.offset = 0;
-        self.wheel = 0.;
-        self.blink = 0.;
+    fn write(&mut self, bytes: &[u8]) {
         if let Some(pty) = &mut self.pty {
             if let Err(e) = pty.write_all(bytes) {
                 self.error = Some(e);
@@ -251,7 +473,40 @@ impl Terminal {
         }
     }
 
-    fn key(&mut self, key: Key, m: Modifiers) -> bool {
+    fn hit(&self, p: Point) -> Pos {
+        let (col, row) = self.viewport_cell(p);
+        (col, self.state.scrollback_len() - self.offset + row)
+    }
+    fn viewport_cell(&self, p: Point) -> Pos {
+        let x = ((p.x - self.content.x) / self.cell.width).max(0.) as usize;
+        let y = ((p.y - self.content.y) / self.cell.height).max(0.) as usize;
+        (x.min(self.state.cols() - 1), y.min(self.state.rows() - 1))
+    }
+    fn extend(&mut self, p: Point) {
+        if let Some(mut drag) = self.drag {
+            drag.head = self.hit(p);
+            let empty = drag.kind == SelectionKind::Simple && drag.anchor == drag.head;
+            self.drag = Some(drag);
+            self.selection = (!empty).then_some(drag);
+        }
+    }
+    fn send(&mut self, bytes: &[u8]) {
+        self.selection = None;
+        self.offset = 0;
+        self.wheel = 0.;
+        self.blink = 0.;
+        self.write(bytes);
+    }
+    fn reporting(&self, m: Modifiers) -> bool {
+        self.state.modes().mouse != MouseMode::None && !m.shift
+    }
+    fn report(&mut self, report: MouseReport) {
+        if let Some(bytes) = self.state.encode_mouse(report) {
+            self.write(&bytes);
+        }
+    }
+
+    fn key(&mut self, key: Key, m: Modifiers, keypad: bool) -> bool {
         if let Key::Character(c) = key {
             if m.meta || m.ctrl {
                 match c.to_ascii_lowercase() {
@@ -261,25 +516,20 @@ impl Terminal {
                     }
                     'v' => {
                         if let Ok(Some(text)) = self.clipboard.read_text() {
-                            if self.state.bracketed_paste() {
-                                // A pasted ESC must not terminate the paste early.
-                                let text = text.replace(['\x1b', '\u{9b}'], "");
-                                self.send(format!("\x1b[200~{text}\x1b[201~").as_bytes());
-                            } else {
-                                self.send(text.as_bytes());
-                            }
+                            self.paste(&text);
                         }
+                        return true;
+                    }
+                    'a' if m.meta && !m.ctrl => {
+                        self.select_all();
                         return true;
                     }
                     _ => (),
                 }
             }
-            if !m.ctrl {
-                return false;
-            }
         }
         let history = self.state.scrollback_len();
-        if m.shift {
+        if m.shift && !m.ctrl && !m.alt && !m.meta {
             match key {
                 Key::PageUp => self.offset = (self.offset + self.state.rows()).min(history),
                 Key::PageDown => self.offset = self.offset.saturating_sub(self.state.rows()),
@@ -288,7 +538,10 @@ impl Terminal {
                 Key::ArrowUp | Key::ArrowDown | Key::ArrowRight | Key::ArrowLeft => {
                     let (x, y) = self.state.cursor();
                     let start = (x, y + history - self.offset);
-                    let (a, (x, y)) = self.selection.unwrap_or((start, start));
+                    let sel = self
+                        .selection
+                        .unwrap_or_else(|| Selection::new(start, SelectionKind::Simple));
+                    let (x, y) = sel.head;
                     let b = match key {
                         Key::ArrowLeft => (x.saturating_sub(1), y),
                         Key::ArrowRight => ((x + 1).min(self.state.cols() - 1), y),
@@ -299,16 +552,16 @@ impl Terminal {
                         history.saturating_sub(b.1),
                         history + self.state.rows() - 1 - b.1,
                     );
-                    self.selection = Some((a, b));
+                    self.selection = Some(Selection { head: b, ..sel });
                 }
-                _ => return self.send_key(key, m),
+                _ => return self.send_key(key, m, keypad),
             }
             return true;
         }
-        self.send_key(key, m)
+        self.send_key(key, m, keypad)
     }
-    fn send_key(&mut self, key: Key, m: Modifiers) -> bool {
-        if let Some(bytes) = encode_key(key, m) {
+    fn send_key(&mut self, key: Key, m: Modifiers, keypad: bool) -> bool {
+        if let Some(bytes) = self.state.encode_key_at(key, m, keypad) {
             self.send(&bytes);
             true
         } else {
@@ -321,8 +574,8 @@ impl Terminal {
         match event {
             Event::PointerDown {
                 pos,
-                button: MouseButton::Left,
-                ..
+                button,
+                modifiers,
             } => {
                 if !self.bounds.contains(*pos) {
                     self.drag = None;
@@ -332,142 +585,480 @@ impl Terminal {
                         ..EventResponse::IGNORED
                     };
                 }
-                self.drag = Some(self.hit(*pos));
-                self.selection = None;
                 self.blink = 0.;
                 self.hovered = true;
                 r.request_focus = true;
                 r.cursor = Some(CursorIcon::Text);
+                let code = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Middle => 1,
+                    MouseButton::Right => 2,
+                };
+                if self.reporting(*modifiers) {
+                    let (col, row) = self.viewport_cell(*pos);
+                    self.button = Some(code);
+                    self.last_cell = Some((col, row));
+                    self.report(MouseReport {
+                        button: Some(code),
+                        col,
+                        row,
+                        modifiers: *modifiers,
+                        motion: false,
+                        release: false,
+                    });
+                    return r;
+                }
+                if *button != MouseButton::Left {
+                    return r;
+                }
+                let at = self.hit(*pos);
+                if (modifiers.ctrl || modifiers.meta)
+                    && let Some(link) = self.state.link_at(at.0, at.1)
+                {
+                    self.activations.push(link);
+                    return r;
+                }
+                let kind = if modifiers.alt {
+                    SelectionKind::Block
+                } else {
+                    SelectionKind::Simple
+                };
+                self.drag = Some(Selection::new(at, kind));
+                self.selection = None;
+            }
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count,
+                modifiers,
+            } if self.bounds.contains(*pos) && !self.reporting(*modifiers) => {
+                let kind = if *count == 2 {
+                    SelectionKind::Word
+                } else {
+                    SelectionKind::Line
+                };
+                let at = self.hit(*pos);
+                let sel = Selection::new(at, kind);
+                self.drag = Some(sel);
+                self.selection = Some(sel);
+                r.request_focus = true;
             }
             Event::PointerMove(pos) => {
                 let was = self.hovered;
                 self.hovered = self.bounds.contains(*pos);
+                let mode = self.state.modes().mouse;
+                let cell = self.viewport_cell(*pos);
+                if mode != MouseMode::None
+                    && self.hovered
+                    && (mode == MouseMode::Motion
+                        || (mode == MouseMode::Drag && self.button.is_some()))
+                    && (self.button.is_some() || self.focus_report_ok())
+                    && self.last_cell != Some(cell)
+                {
+                    self.last_cell = Some(cell);
+                    self.report(MouseReport {
+                        button: self.button,
+                        col: cell.0,
+                        row: cell.1,
+                        modifiers: Modifiers::default(),
+                        motion: true,
+                        release: false,
+                    });
+                    r.handled = self.button.is_some();
+                    r.needs_repaint = false;
+                    r.cursor = Some(CursorIcon::Default);
+                    return r;
+                }
                 self.extend(*pos);
+                self.drag_scroll = if self.drag.is_none() {
+                    0
+                } else if pos.y < self.content.y {
+                    1
+                } else if pos.y >= self.content.bottom() {
+                    -1
+                } else {
+                    0
+                };
+                let link = if self.hovered && self.drag.is_none() && self.button.is_none() {
+                    let at = self.hit(*pos);
+                    self.state.link_at(at.0, at.1)
+                } else {
+                    None
+                };
+                let link_changed = link != self.hover_link;
+                self.hover_link = link;
                 r.handled = self.is_pressed();
-                r.needs_repaint = r.handled || was != self.hovered;
-                r.cursor = self.hovered.then_some(CursorIcon::Text);
+                r.needs_repaint = r.handled || was != self.hovered || link_changed;
+                r.cursor = self.hovered.then_some(if self.hover_link.is_some() {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Text
+                });
+                r.request_tick = self.drag_scroll != 0;
             }
             Event::PointerUp {
                 pos,
-                button: MouseButton::Left,
-                ..
-            } if self.is_pressed() => {
+                button,
+                modifiers,
+            } if self.button.is_some() || (*button == MouseButton::Left && self.is_pressed()) => {
+                if let Some(code) = self.button.take() {
+                    let (col, row) = self.viewport_cell(*pos);
+                    self.report(MouseReport {
+                        button: Some(code),
+                        col,
+                        row,
+                        modifiers: *modifiers,
+                        motion: false,
+                        release: true,
+                    });
+                    return r;
+                }
                 self.extend(*pos);
                 self.drag = None;
+                self.drag_scroll = 0;
                 self.hovered = self.bounds.contains(*pos);
                 r.cursor = self.hovered.then_some(CursorIcon::Text);
             }
-            Event::Scroll { pos, delta_y, .. } if self.bounds.contains(*pos) => {
+            Event::Scroll {
+                pos,
+                delta_y,
+                modifiers,
+                ..
+            } if self.bounds.contains(*pos) => {
                 self.wheel -= delta_y / self.cell.height;
                 let lines = self.wheel.trunc() as isize;
                 self.wheel -= lines as f32;
-                self.offset = self
-                    .offset
-                    .saturating_add_signed(lines)
-                    .min(self.state.scrollback_len());
-                self.extend(*pos);
+                let up = lines > 0;
+                let n = lines.unsigned_abs();
+                if n == 0 {
+                    return r;
+                }
+                if self.reporting(*modifiers) {
+                    let (col, row) = self.viewport_cell(*pos);
+                    for _ in 0..n {
+                        self.report(MouseReport {
+                            button: Some(if up { 64 } else { 65 }),
+                            col,
+                            row,
+                            modifiers: *modifiers,
+                            motion: false,
+                            release: false,
+                        });
+                    }
+                } else if let Some(keys) = self.state.encode_wheel_as_keys(up, n) {
+                    self.write(&keys);
+                } else {
+                    self.offset = self
+                        .offset
+                        .saturating_add_signed(lines)
+                        .min(self.state.scrollback_len());
+                    self.extend(*pos);
+                }
             }
             Event::KeyDown { key: Key::Tab, .. } if !focused => r.request_focus = true,
-            Event::KeyDown { key, modifiers } if focused => {
-                if !self.key(*key, *modifiers) {
+            Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            } if focused => {
+                if !self.key(*key, *modifiers, *keypad) {
                     return EventResponse::IGNORED;
                 }
             }
-            Event::TextInput(text) | Event::Ime(ImeEvent::Commit { text, .. }) if focused => {
-                self.send(text.as_bytes())
+            Event::TextInput(text) if focused => {
+                self.preedit = None;
+                self.send(text.as_bytes());
             }
+            Event::Ime(ime) if focused => match ime {
+                ImeEvent::Preedit { text, .. } => {
+                    self.preedit = (!text.is_empty()).then(|| text.clone());
+                }
+                ImeEvent::Commit { text, .. } => {
+                    self.preedit = None;
+                    self.send(text.as_bytes());
+                }
+                ImeEvent::Start => (),
+                ImeEvent::End | ImeEvent::Cancel => self.preedit = None,
+            },
             Event::FocusLost => {
                 self.hovered = false;
                 self.drag = None;
+                self.drag_scroll = 0;
+                self.button = None;
                 self.blink = 0.;
+                self.preedit = None;
+                self.hover_link = None;
+                if let Some(b) = self.state.encode_focus(false) {
+                    self.write(&b);
+                }
             }
-            Event::FocusGained => self.blink = 0.,
+            Event::FocusGained => {
+                self.blink = 0.;
+                if let Some(b) = self.state.encode_focus(true) {
+                    self.write(&b);
+                }
+            }
             _ => return EventResponse::IGNORED,
         }
         r
+    }
+    fn focus_report_ok(&self) -> bool {
+        self.state.modes().mouse == MouseMode::Motion
+    }
+
+    /// Width of `text` in the current font; single characters are cached per font and size.
+    fn advance(&self, ch: char, text: &str, bold: bool, weight: FontWeight) -> f32 {
+        if text.chars().count() != 1 {
+            return font::measure_text(text, self.font_size, weight).width;
+        }
+        let key = (font::generation(), self.font_size.to_bits());
+        let mut cache = self.advances.borrow_mut();
+        if cache.key != key {
+            cache.key = key;
+            cache.widths.clear();
+        }
+        *cache
+            .widths
+            .entry((ch, bold))
+            .or_insert_with(|| font::measure_text(text, self.font_size, weight).width)
     }
 
     fn paint_grid(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let p = &t.palette;
-        let top = self.state.scrollback_len() - self.offset;
+        let scale = ctx.scale_factor;
+        let px = 1. / scale;
+        let snap = |v: f32| (v * scale).round() / scale;
+        let history = self.state.scrollback_len();
+        let top = history - self.offset;
+        let ((cx, cy), cursor_on) = self.state.view_cursor();
         let show_cursor = ctx.is_focused(self.id)
             && !self.disabled
             && self.offset == 0
-            && self.state.cursor_visible()
-            && (t.motion.reduced || self.blink < BLINK_MS);
-        let range = self.selection.map(|(a, b)| ordered(a, b));
+            && cursor_on
+            && (t.motion.reduced || !self.state.cursor_blink() || self.blink < BLINK_MS);
+        let cursor_style = self.state.cursor_style();
+        let reverse = self.state.modes().reverse_video;
         let stroke = t.focus_width;
+        let light = (self.font_size / 14. * scale).round().max(1.) / scale;
+        let current = self.search_current();
+        let link = self.hover_link.as_ref();
         c.push_clip(self.content);
+        let mut run = String::new();
         for y in 0..self.state.rows() {
             let row = top + y;
-            let line = self.state.line(row);
-            for (x, cell) in line.iter().take(self.state.cols()).enumerate() {
-                let cursor = show_cursor && self.state.cursor() == (x, y);
-                let selected = range
-                    .is_some_and(|((ax, ay), (bx, by))| ((ay, ax)..=(by, bx)).contains(&(row, x)));
-                if !cursor
-                    && !selected
-                    && cell.ch == ' '
-                    && !cell.flags.inverse
-                    && !cell.flags.underline
-                    && cell.bg == TermColor::Default
-                {
-                    continue;
+            let cells = self.state.view_row(row);
+            let row_top = snap(self.content.y + y as f32 * self.cell.height);
+            let row_bottom = snap(self.content.y + (y + 1) as f32 * self.cell.height);
+            let edge = |x: usize| snap(self.content.x + x as f32 * self.cell.width);
+            let cols = self.state.cols().min(cells.len());
+            // Resolve colors per cell once.
+            let look = |x: usize, cell: &Cell| {
+                let cursor = show_cursor && (cx, cy) == (x, y);
+                let selected = self
+                    .selection
+                    .is_some_and(|s| s.contains(&self.state, x, row));
+                let found = self
+                    .search
+                    .as_ref()
+                    .is_some_and(|s| s.matches.iter().any(|m| m.contains(x, row)));
+                let is_current = current.is_some_and(|m| m.contains(x, row));
+                let (mut ink, mut paper) = colors(cell, t, Some(&self.state), reverse);
+                if found {
+                    paper = if is_current { p.accent } else { p.selected };
+                    ink = readable(if is_current { p.accent_text } else { p.text }, paper);
                 }
-                // Snap shared edges, never the advance: fractional adjacent
-                // fills would otherwise each blend against the surface.
-                let logical = self.cell_rect(x, y);
-                let snap = |v: f32| (v * ctx.scale_factor).round() / ctx.scale_factor;
-                let left = snap(logical.x);
-                let upper = snap(logical.y);
-                let rect = Rect::new(
-                    left,
-                    upper,
-                    snap(logical.right()) - left,
-                    snap(logical.bottom()) - upper,
-                );
-                let (mut ink, mut paper) = cell_colors(cell, t);
                 if selected {
                     paper = p.accent;
                     ink = readable(p.accent_text, paper);
                 }
-                if cursor && self.state.cursor_style() == CursorStyle::Block {
+                if cursor && cursor_style == CursorStyle::Block {
                     std::mem::swap(&mut ink, &mut paper);
+                    ink = readable(ink, paper);
+                }
+                (ink, paper, cursor)
+            };
+            // Backgrounds, merged into runs of equal paper.
+            let mut x = 0;
+            while x < cols {
+                let (_, paper, _) = look(x, &cells[x]);
+                let mut end = x + 1;
+                while end < cols && look(end, &cells[end]).1 == paper {
+                    end += 1;
                 }
                 if paper != p.surface_sunken {
-                    c.fill_rect(rect, paper);
+                    let (l, r) = (edge(x), edge(end));
+                    c.fill_rect(Rect::new(l, row_top, r - l, row_bottom - row_top), paper);
                 }
-                if cell.ch != ' ' {
-                    let weight = if cell.flags.bold {
-                        FontWeight::SemiBold
+                x = end;
+            }
+            // Glyphs: runs of plain ASCII share one draw call; the rest are placed per cell.
+            let mut x = 0;
+            while x < cols {
+                let cell = cells[x];
+                if cell.width == 0 || (cell.ch == ' ' && cell.cluster == 0) {
+                    x += 1;
+                    continue;
+                }
+                let (ink, paper, _) = look(x, &cell);
+                let weight = if cell.flags.bold {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Regular
+                };
+                let italic = cell.flags.italic;
+                let fixed = self.fixed_pitch;
+                let plain =
+                    |c: &Cell| fixed && c.ch.is_ascii_graphic() && c.cluster == 0 && c.width == 1;
+                if plain(&cell) {
+                    run.clear();
+                    let mut end = x;
+                    while end < cols {
+                        let n = &cells[end];
+                        let (nink, _, _) = look(end, n);
+                        let same = n.flags.bold == cell.flags.bold
+                            && n.flags.italic == italic
+                            && nink == ink;
+                        if n.ch == ' ' && end + 1 < cols && plain(&cells[end + 1]) && end > x {
+                            // Interior blanks keep the run together when styled alike.
+                            let (a, _, _) = look(end + 1, &cells[end + 1]);
+                            if a == ink
+                                && cells[end + 1].flags.bold == cell.flags.bold
+                                && cells[end + 1].flags.italic == italic
+                                && same
+                            {
+                                run.push(' ');
+                                end += 1;
+                                continue;
+                            }
+                        }
+                        if !plain(n) || !same {
+                            break;
+                        }
+                        run.push(n.ch);
+                        end += 1;
+                    }
+                    let origin = Point::new(edge(x), self.content.y + y as f32 * self.cell.height);
+                    if italic {
+                        c.draw_text_styled(
+                            &run,
+                            origin,
+                            self.font_size,
+                            weight,
+                            ink,
+                            (FontRole::Mono, FontStyle::Italic),
+                        );
                     } else {
-                        FontWeight::Regular
-                    };
-                    let mut buf = [0; 4];
-                    let text = cell.ch.encode_utf8(&mut buf);
-                    let size = font::measure_text(text, self.font_size, weight);
-                    let origin = Point::new(
-                        logical.center().x - size.width / 2.,
-                        logical.center().y - size.height / 2.,
-                    );
-                    c.draw_text(text, origin, self.font_size, weight, ink);
+                        c.draw_text(&run, origin, self.font_size, weight, ink);
+                    }
+                    x = end;
+                    continue;
                 }
+                let w = usize::from(cell.width).max(1);
+                let rect = Rect::new(
+                    edge(x),
+                    row_top,
+                    edge(x + w) - edge(x),
+                    row_bottom - row_top,
+                );
+                if boxdraw::draw(c, cell.ch, rect, ink, paper, px, light) {
+                    x += w;
+                    continue;
+                }
+                let mut text = String::new();
+                text.push(cell.ch);
+                text.push_str(self.state.cluster(&cell));
+                let width = self.advance(cell.ch, &text, cell.flags.bold, weight);
+                let logical = self.cell_rect(x, y);
+                let origin = Point::new(
+                    logical.x + (self.cell.width * w as f32 - width) / 2.,
+                    logical.y,
+                );
+                if italic {
+                    c.draw_text_styled(
+                        &text,
+                        origin,
+                        self.font_size,
+                        weight,
+                        ink,
+                        (FontRole::Mono, FontStyle::Italic),
+                    );
+                } else {
+                    c.draw_text(&text, origin, self.font_size, weight, ink);
+                }
+                x += w;
+            }
+            // Decorations and cursor shapes.
+            for (x, cell) in cells.iter().enumerate().take(cols) {
+                if cell.width == 0 {
+                    continue;
+                }
+                let (ink, _, cursor) = look(x, cell);
+                let w = usize::from(cell.width).max(1);
+                let rect = Rect::new(
+                    edge(x),
+                    row_top,
+                    edge(x + w) - edge(x),
+                    row_bottom - row_top,
+                );
+                let linked = link.is_some_and(|l| {
+                    ((l.start.1, l.start.0)..=(l.end.1, l.end.0)).contains(&(row, x))
+                });
                 if cell.flags.underline
-                    || (cursor && self.state.cursor_style() == CursorStyle::Underline)
+                    || linked
+                    || (cursor && cursor_style == CursorStyle::Underline)
                 {
                     c.fill_rect(
                         Rect::new(rect.x, rect.bottom() - stroke, rect.width, stroke),
                         ink,
                     );
                 }
-                if cursor && self.state.cursor_style() == CursorStyle::Bar {
+                if cell.flags.strike {
+                    c.fill_rect(
+                        Rect::new(
+                            rect.x,
+                            snap(rect.center().y),
+                            rect.width,
+                            px.max(stroke / 2.),
+                        ),
+                        ink,
+                    );
+                }
+                if cursor && cursor_style == CursorStyle::Bar {
                     c.fill_rect(Rect::new(rect.x, rect.y, stroke, rect.height), ink);
                 }
             }
         }
+        // Cursor on an empty or hidden cell still needs its shape.
+        if show_cursor && cy < self.state.rows() && cx < self.state.cols() {
+            let cell = self
+                .state
+                .view_row(history + cy)
+                .get(cx)
+                .copied()
+                .unwrap_or_default();
+            if cell.ch == ' ' && cell.cluster == 0 && cursor_style == CursorStyle::Block {
+                // Already filled by the background pass (paper swapped); nothing more to do.
+            }
+        }
+        if let Some(text) = &self.preedit {
+            let rect = self.cell_rect(cx, cy);
+            let size = font::measure_text(text, self.font_size, FontWeight::Regular);
+            let w = size.width.min(self.content.right() - rect.x);
+            c.fill_rect(Rect::new(rect.x, rect.y, w, rect.height), p.surface_raised);
+            c.draw_text(
+                text,
+                Point::new(rect.x, rect.y),
+                self.font_size,
+                FontWeight::Regular,
+                readable(p.text, p.surface_raised),
+            );
+            c.fill_rect(
+                Rect::new(rect.x, rect.bottom() - stroke, w, stroke),
+                p.accent_ink,
+            );
+        }
         c.pop_clip();
-        let history = self.state.scrollback_len();
         if history > 0 {
             let h = self.content.height;
             let thumb = (h * self.state.rows() as f32 / (history + self.state.rows()) as f32)
@@ -489,27 +1080,36 @@ impl Widget for Terminal {
         self.id
     }
     fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
-        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+        font::with_text_style(FontRole::Mono, FontStyle::Normal, || {
             let size = font::measure_text("M", super::copy_size(ctx), FontWeight::Regular);
             let pad = ctx.theme.spacing.s4 * 2.;
             constraints.constrain(Size::new(size.width * 80. + pad, size.height * 24. + pad))
         })
     }
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+        font::with_text_style(FontRole::Mono, FontStyle::Normal, || {
             let t = ctx.theme;
             let padding = Insets::all(t.spacing.s4);
             self.bounds = bounds;
             self.content = bounds.inset(padding);
             self.font_size = super::copy_size(ctx);
             self.cell = font::measure_text("M", self.font_size, FontWeight::Regular);
+            let narrow = font::measure_text("iiiiiiii", self.font_size, FontWeight::Regular).width;
+            let wide = font::measure_text("MMMMMMMM", self.font_size, FontWeight::Regular).width;
+            self.fixed_pitch = (narrow - wide).abs() < 0.05;
             let cols = ((self.content.width / self.cell.width) as usize).max(1);
             let rows = ((self.content.height / self.cell.height) as usize).max(1);
+            let ansi = ansi_palette(t).map(srgb);
+            self.state
+                .set_theme_colors(ansi, srgb(t.palette.text), srgb(t.palette.surface_sunken));
             if (cols, rows) != (self.state.cols(), self.state.rows()) {
                 self.selection = None;
                 self.drag = None;
+                self.offset = self.offset.min(self.state.scrollback_len());
                 self.state.resize(cols, rows);
+                self.offset = self.offset.min(self.state.scrollback_len());
                 self.sync_size();
+                self.refresh_search();
             }
             LayoutNode::new(self.id, "Terminal", WidgetRole::Control, bounds)
                 .with_padding(padding)
@@ -519,7 +1119,7 @@ impl Widget for Terminal {
         })
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+        font::with_text_style(FontRole::Mono, FontStyle::Normal, || {
             let t = ctx.theme;
             let p = &t.palette;
             let radii = CornerRadii::all(t.radii.md);
@@ -537,7 +1137,9 @@ impl Widget for Terminal {
             } else {
                 (p.border, t.focus_width / 2.)
             };
-            c.fill_rounded_rect(self.bounds, radii, p.surface_sunken);
+            let reverse = self.state.modes().reverse_video;
+            let surface = if reverse { p.text } else { p.surface_sunken };
+            c.fill_rounded_rect(self.bounds, radii, surface);
             c.stroke_rounded_rect(self.bounds, radii, width, border);
             self.paint_grid(c, ctx);
         });
@@ -549,19 +1151,57 @@ impl Widget for Terminal {
         } else {
             self.interact(event, focused)
         };
-        if let Some(pty) = &mut self.pty {
-            r.request_tick = pty.needs_poll();
-            let bytes = pty.try_read();
-            if !bytes.is_empty() {
-                self.feed_bytes(&bytes);
+        if let Event::Tick { dt_ms } = event {
+            if self.state.tick(*dt_ms) {
                 r.needs_repaint = true;
             }
+            if self.drag_scroll != 0 && self.drag.is_some() {
+                let history = self.state.scrollback_len();
+                self.offset = self
+                    .offset
+                    .saturating_add_signed(self.drag_scroll)
+                    .min(history);
+                if let Some(mut d) = self.drag {
+                    let row = if self.drag_scroll > 0 {
+                        history - self.offset
+                    } else {
+                        history - self.offset + self.state.rows() - 1
+                    };
+                    d.head = (d.head.0, row);
+                    self.drag = Some(d);
+                    self.selection = Some(d);
+                }
+                r.needs_repaint = true;
+                r.request_tick = true;
+            }
+        }
+        if self.pty.is_some() {
+            let mut fed = 0;
+            while fed < READ_BUDGET {
+                let bytes = self.pty.as_mut().map(|p| p.try_read()).unwrap_or_default();
+                if bytes.is_empty() {
+                    break;
+                }
+                fed += bytes.len();
+                self.feed_bytes(&bytes);
+            }
+            let polling = self.pty.as_mut().is_some_and(|p| p.needs_poll());
+            r.request_tick |= polling || fed >= READ_BUDGET;
+            if fed > 0 && !self.state.is_synchronized() {
+                self.state.take_damage();
+                r.needs_repaint = true;
+            }
+        }
+        if self.state.is_synchronized() {
+            // The frame is held back; the watchdog needs ticks to release it.
+            r.request_tick = true;
         }
         if (focused || r.request_focus)
             && !r.release_focus
             && !self.disabled
             && !ctx.theme.motion.reduced
             && self.state.cursor_visible()
+            && self.state.cursor_blink()
             && self.offset == 0
             && !matches!(event, Event::FocusLost)
         {
@@ -573,5 +1213,15 @@ impl Widget for Terminal {
             }
         }
         r
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !ctx.is_focused(self.id) || self.disabled {
+            return None;
+        }
+        let (x, y) = self.state.cursor();
+        Some(self.cell_rect(x, y))
+    }
+    fn wants_tick(&self) -> bool {
+        self.state.is_synchronized() || self.drag_scroll != 0
     }
 }

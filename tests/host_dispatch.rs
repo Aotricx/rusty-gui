@@ -206,7 +206,14 @@ fn tick_stops_on_idle_release_blur_and_close() {
     a.dispatch(&Event::FocusGained);
     assert_eq!(a.focused, Some(a.widget.id()));
     let key = Key::Character('c');
-    assert!(!a.dispatch(&Event::KeyDown { key, modifiers }).handled);
+    assert!(
+        !a.dispatch(&Event::KeyDown {
+            keypad: false,
+            key,
+            modifiers
+        })
+        .handled
+    );
     assert!(a.dispatch(&Event::KeyUp { key, modifiers }).handled);
     b.close();
     assert!(b.step_tick(16.).is_none());
@@ -362,6 +369,7 @@ fn pointer_click_hides_focus_ring_on_sparkline_and_textbox_until_tab() {
 
     // Tabbing turns keyboard focus rings back on.
     chart.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers::default(),
     });

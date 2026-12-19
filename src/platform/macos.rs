@@ -11,7 +11,7 @@ use crate::{
     WindowError, WindowId,
     renderer::CpuRenderer,
     scene::Scene,
-    window::{WindowAction, WindowCommandExecutor, WindowSettings, WindowState},
+    window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings, WindowState},
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -112,15 +112,10 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn CGImageRelease(image: *mut c_void);
     fn CGContextDrawImage(ctx: *mut c_void, rect: NSRect, image: *mut c_void);
+    fn CGContextClearRect(ctx: *mut c_void, rect: NSRect);
 }
 
-/// Native window contents. Recorded scenes bypass legacy CPU widget painting.
-pub enum WindowContent {
-    /// Interactive widget with a software canvas.
-    Widget(Box<dyn Widget>),
-    /// Immutable display list rendered at the window's backing scale.
-    Scene(Scene),
-}
+pub use super::WindowContent;
 
 pub(super) struct LiveState {
     pub(super) input: HostInput,
@@ -307,7 +302,20 @@ fn key_from_keycode(keycode: u16, first_char: Option<char>) -> Key {
         124 => Key::ArrowRight,
         125 => Key::ArrowDown,
         126 => Key::ArrowUp,
-        109 => Key::Character('\u{f70d}'), // NSF10FunctionKey
+        // F1-F12 and Insert (the Help key) as NSFunctionKey private-use characters.
+        122 => Key::Character('\u{f704}'),
+        120 => Key::Character('\u{f705}'),
+        99 => Key::Character('\u{f706}'),
+        118 => Key::Character('\u{f707}'),
+        96 => Key::Character('\u{f708}'),
+        97 => Key::Character('\u{f709}'),
+        98 => Key::Character('\u{f70a}'),
+        100 => Key::Character('\u{f70b}'),
+        101 => Key::Character('\u{f70c}'),
+        109 => Key::Character('\u{f70d}'),
+        103 => Key::Character('\u{f70e}'),
+        111 => Key::Character('\u{f70f}'),
+        114 => Key::Character('\u{f727}'),
         _ => match first_char {
             Some(c) if !c.is_control() => Key::Character(c),
             _ => Key::Unknown,
@@ -550,7 +558,11 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             focus_visible: input.focus_visible,
         };
         let mut canvas = pixmap.canvas();
-        canvas.clear(window.theme.palette.bg);
+        canvas.clear(if matches!(window.kind, WindowKind::Panel(_)) {
+            crate::Color::TRANSPARENT
+        } else {
+            window.theme.palette.bg
+        });
         widget.paint(&mut canvas, &ctx);
         drop(canvas);
         if let Some(handle) = handle {
@@ -559,6 +571,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
+    let panel = matches!(window.kind, WindowKind::Panel(_));
     if let Some(renderer) = metal {
         if renderer.present(window.scene.as_ref(), pixmap, bounds) {
             return;
@@ -607,6 +620,10 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             0,
         );
         if !image.is_null() {
+            if panel {
+                // Translucent panel pixels must replace, not accumulate over, the last frame.
+                CGContextClearRect(cg_ctx, bounds);
+            }
             CGContextDrawImage(cg_ctx, bounds, image);
             CGImageRelease(image);
         }
@@ -785,7 +802,15 @@ fn event_text(event: Id, name: &str) -> String {
     }
 }
 
-fn keystroke(event: Id) -> (Key, Modifiers) {
+/// Whether a macOS key code is on the numeric keypad.
+fn is_keypad_keycode(code: u16) -> bool {
+    matches!(
+        code,
+        65 | 67 | 69 | 71 | 75 | 76 | 78 | 81 | 82..=89 | 91 | 92
+    )
+}
+
+fn keystroke(event: Id) -> (Key, Modifiers, bool) {
     let code = unsafe { msg_u16(event, sel("keyCode")) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     (
@@ -796,11 +821,12 @@ fn keystroke(event: Id) -> (Key, Modifiers) {
                 .next(),
         ),
         mods,
+        is_keypad_keycode(code),
     )
 }
 
 extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, keypad) = keystroke(event);
     let marked = macos_input::has_mark(this);
     if marked && key == Key::Escape {
         macos_input::cancel(this);
@@ -808,7 +834,14 @@ extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
     }
     // Candidate navigation and confirmation belong to the input method first.
     if (!marked || modifiers.meta || modifiers.ctrl)
-        && dispatch_live_event(this, &Event::KeyDown { key, modifiers })
+        && dispatch_live_event(
+            this,
+            &Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            },
+        )
     {
         return;
     }
@@ -817,7 +850,7 @@ extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
     }
 }
 extern "C" fn view_key_up(this: Id, _cmd: Sel, event: Id) {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, _) = keystroke(event);
     dispatch_live_event(this, &Event::KeyUp { key, modifiers });
 }
 
@@ -828,9 +861,16 @@ extern "C" fn app_should_terminate_after_last_window(_self: Id, _cmd: Sel, _app:
 // AppKit offers Command shortcuts to performKeyEquivalent: before keyDown:.
 // Consume only editing shortcuts so other application/menu commands still work.
 extern "C" fn view_key_equivalent(this: Id, _cmd: Sel, event: Id) -> Bool {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, keypad) = keystroke(event);
     (editing_shortcut(key, modifiers)
-        && dispatch_live_event(this, &Event::KeyDown { key, modifiers })) as Bool
+        && dispatch_live_event(
+            this,
+            &Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            },
+        )) as Bool
 }
 
 pub(super) fn register_objc_classes() {
@@ -922,10 +962,15 @@ pub fn run_windows(
     if unsafe { pthread_main_np() } == 0 {
         return Err("AppKit requires the main thread".into());
     }
-    let mut windows = windows.into_iter().peekable();
-    if windows.peek().is_none() {
+    let windows: Vec<_> = windows.into_iter().collect();
+    if windows.is_empty() {
         return Ok(());
     }
+    // An app made only of passive panels never takes the focus from what the person is using.
+    let activates = windows.iter().any(|(settings, _)| match settings.kind {
+        WindowKind::Normal => true,
+        WindowKind::Panel(style) => style.focusable,
+    });
     register_objc_classes();
     unsafe {
         let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
@@ -937,10 +982,13 @@ pub fn run_windows(
         let _ = msg_bool_isize(app, sel("setActivationPolicy:"), 0);
         let delegate = msg_id(cls("RustyGuiAppDelegate"), sel("new"));
         msg_void_id(app, sel("setDelegate:"), delegate);
-        let result =
-            windows.try_for_each(|(config, content)| open_window(config, content).map(|_| ()));
+        let result = windows
+            .into_iter()
+            .try_for_each(|(config, content)| open_window(config, content).map(|_| ()));
         if result.is_ok() {
-            msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+            if activates {
+                msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+            }
             msg_void(app, sel("run"));
         }
         let views = HOST.with_borrow(|host| host.views.keys().copied().collect::<Vec<_>>());
@@ -1048,6 +1096,8 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
     let min = config.min_size;
     let resizable = config.resizable;
     let chrome = config.chrome;
+    let kind = config.kind;
+    let position = config.position;
     let mut state = WindowState::new(config);
     let id = state.id;
     let size = state.viewport.size();
@@ -1068,16 +1118,25 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         }
     };
     unsafe {
+        let origin = position.map_or(NSPoint { x: 120.0, y: 120.0 }, |at| {
+            super::macos_panel::cocoa_origin(at, f64::from(size.height))
+        });
         let rect = NSRect {
-            origin: NSPoint { x: 120.0, y: 120.0 },
+            origin,
             size: NSSize {
                 width: f64::from(size.width),
                 height: f64::from(size.height),
             },
         };
         // Titled (1) | Closable (2) | Miniaturizable (4) | Resizable (8) = 15
-        let style_mask: usize = 1 | 2 | 4 | if resizable { 8 } else { 0 };
-        let window_alloc = msg_id(cls("NSWindow"), sel("alloc"));
+        let (class, style_mask) = match kind {
+            WindowKind::Normal => (cls("NSWindow"), 1 | 2 | 4 | if resizable { 8 } else { 0 }),
+            WindowKind::Panel(style) => (
+                super::macos_panel::class(style.focusable),
+                super::macos_panel::style_mask(&style),
+            ),
+        };
+        let window_alloc = msg_id(class, sel("alloc"));
         let init_win: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, Bool) -> Id =
             std::mem::transmute(objc_msgSend as *const c_void);
         let window = init_win(
@@ -1135,10 +1194,16 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         if !ns_bg.is_null() {
             msg_void_id(window, sel("setBackgroundColor:"), ns_bg);
         }
-        msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
-        super::macos_chrome::apply(window, &chrome, bg_color);
-
-        msg_void(window, sel("center"));
+        match kind {
+            WindowKind::Normal => {
+                msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
+                super::macos_chrome::apply(window, &chrome, bg_color);
+            }
+            WindowKind::Panel(style) => super::macos_panel::configure(window, &style),
+        }
+        if position.is_none() {
+            msg_void(window, sel("center"));
+        }
         msg_void_bool(window, sel("setAcceptsMouseMovedEvents:"), YES);
 
         let view_alloc = msg_id(cls("RustyGuiView"), sel("alloc"));
@@ -1183,10 +1248,17 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
             std::mem::transmute(objc_msgSend as *const c_void);
         first(window, sel("makeFirstResponder:"), view);
         dispatch_live_event(view, &Event::Resize(size));
-        msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut());
+        match kind {
+            WindowKind::Panel(style) if !style.focusable => {
+                msg_void(window, sel("orderFrontRegardless"));
+            }
+            _ => msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut()),
+        }
         msg_void_bool(view, sel("setNeedsDisplay:"), YES);
         // AppKit lays the traffic lights out once the window is on screen; move them after.
-        super::macos_chrome::layout_controls(window, &chrome);
+        if kind == WindowKind::Normal {
+            super::macos_chrome::layout_controls(window, &chrome);
+        }
     }
     Ok(id)
 }
@@ -1307,6 +1379,19 @@ impl WindowCommandExecutor for MacWindowExecutor {
                     msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut())
                 }
                 WindowAction::SetChrome(chrome) => set_chrome(view, window, &state, chrome),
+                WindowAction::MoveTo(point) => super::macos_panel::move_to(window, point),
+                WindowAction::SetClickThrough(value) => {
+                    let mut s = state.try_borrow_mut().map_err(|_| {
+                        WindowError::CreationFailed("Window is dispatching an event".into())
+                    })?;
+                    let WindowKind::Panel(style) = &mut s.window.kind else {
+                        return Err(WindowError::CreationFailed(
+                            "Only panel windows can be click-through".into(),
+                        ));
+                    };
+                    style.click_through = value;
+                    super::macos_panel::set_click_through(window, value);
+                }
                 WindowAction::Minimize => msg_void_id(window, sel("miniaturize:"), ptr::null_mut()),
                 WindowAction::Maximize => {
                     if flag(window, sel("isZoomed")) == NO {
@@ -1329,6 +1414,20 @@ impl WindowCommandExecutor for MacWindowExecutor {
 mod tests {
     use super::*;
     use crate::input::committed_text;
+
+    #[test]
+    fn keypad_keys_are_recognised_by_key_code() {
+        // 0-9, decimal, multiply, plus, divide, minus, equals and Enter.
+        for code in [
+            82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 65, 67, 69, 75, 78, 81, 76,
+        ] {
+            assert!(is_keypad_keycode(code), "keycode {code}");
+        }
+        // The main-block digits, Return, arrows and F-keys are not keypad keys.
+        for code in [18, 19, 29, 36, 24, 27, 123, 126, 122] {
+            assert!(!is_keypad_keycode(code), "keycode {code}");
+        }
+    }
 
     #[test]
     fn shortcuts_use_unmodified_characters_and_option_commits_text() {

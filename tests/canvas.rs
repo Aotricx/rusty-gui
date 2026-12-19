@@ -138,6 +138,7 @@ fn captured_drag_crosses_bounds_keyboard_clears_and_probes_pass() {
             assert_eq!(h.render().pixel(350, (2. * pos.y) as u32), theme.palette.bg);
             assert_eq!(h.widget.cache().hits(), 1);
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Escape,
                 modifiers: Default::default(),
             });

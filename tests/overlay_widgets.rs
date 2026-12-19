@@ -30,6 +30,7 @@ fn rect(node: &LayoutNode, name: &str) -> Rect {
 fn key(w: &mut impl Widget, k: Key, c: &UiContext<'_>) -> EventResponse {
     w.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key: k,
             modifiers: Modifiers::default(),
         },
@@ -630,6 +631,7 @@ fn popup_wheels_accumulate_pixels_without_horizontal_motion_or_wrap() {
             ..c
         };
         let enter = Event::KeyDown {
+            keypad: false,
             key: Key::Enter,
             modifiers: Modifiers::default(),
         };
@@ -660,6 +662,7 @@ fn popup_wheels_accumulate_pixels_without_horizontal_motion_or_wrap() {
         run(0., 31., 1, "0");
         w.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key: Key::Escape,
                 modifiers: Modifiers::default(),
             },

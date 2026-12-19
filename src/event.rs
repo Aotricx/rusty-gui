@@ -199,6 +199,9 @@ pub enum Event {
         key: Key,
         /// Active modifiers.
         modifiers: Modifiers,
+        /// The key is on the numeric keypad (digits, operators, `Enter`, decimal point).
+        /// `key` is the same as for the main block so shortcuts and text entry are unchanged.
+        keypad: bool,
     },
     /// Key released.
     KeyUp {

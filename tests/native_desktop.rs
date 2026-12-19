@@ -72,6 +72,7 @@ fn items() -> Vec<MenuItem> {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -107,6 +108,7 @@ fn context_menu_layers_actions_and_geometry() {
             assert_eq!(h.widget.take_action(), None);
             assert_eq!(layers.borrow().top_interactive(), None);
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Character('\u{f70d}'),
                 modifiers: Modifiers {
                     shift: true,
@@ -205,6 +207,7 @@ fn modal_blocks_context_trigger_and_shortcut() {
         dismiss_on_outside: true,
     });
     let shortcut = Event::KeyDown {
+        keypad: false,
         key: Key::Character('r'),
         modifiers: Modifiers {
             alt: true,

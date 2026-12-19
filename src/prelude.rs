@@ -67,8 +67,9 @@ pub use crate::runtime::{
 };
 pub use crate::scene::{Damage, DamageTracker, DrawCommand, Primitive, Quad, Scene, SceneBuilder};
 pub use crate::terminal::{
-    Cell, CellFlags, CursorStyle, MemoryPty, Pty, TermColor, TerminalGrid, TerminalState,
-    encode_key,
+    Cell, CellFlags, ClipboardAccess, CursorStyle, Link, LinkKind, MemoryPty, Modes, MouseEncoding,
+    MouseMode, MouseReport, Pty, SelectionKind, Snapshot, TermColor, TermEvent, TerminalGrid,
+    TerminalState, encode_key,
 };
 pub use crate::text::{Edit, EditorState, Movement, Selection, TextBuffer, TextLayout, WrapMode};
 pub use crate::theme::{

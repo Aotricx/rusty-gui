@@ -293,6 +293,7 @@ fn up(p: Point) -> Event {
 
 fn key(k: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers::default(),
     }
@@ -300,6 +301,7 @@ fn key(k: Key) -> Event {
 
 fn shift_tab() -> Event {
     Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers {
             shift: true,

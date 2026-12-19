@@ -3,6 +3,10 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod memory;
+#[cfg(target_os = "windows")]
+pub mod windows;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub mod x11;
 
 use crate::error::ClipboardError;
 
@@ -49,12 +53,18 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0
 /// Default system clipboard for the current target platform.
 ///
 /// On macOS this delegates to AppKit's `NSPasteboard.generalPasteboard` via zero-dependency
-/// Objective-C FFI. On other platforms it falls back cleanly to [`MemoryClipboard`].
+/// Objective-C FFI, on Windows `OpenClipboard` with `CF_UNICODETEXT`, and on other unixes the
+/// X11 `CLIPBOARD` selection (text only; X11 needs a display, so use [`MemoryClipboard`] in
+/// headless tests). Other targets fall back to [`MemoryClipboard`].
 #[derive(Debug, Default)]
 pub struct SystemClipboard {
     #[cfg(target_os = "macos")]
     inner: macos::MacOsClipboard,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    inner: windows::WindowsClipboard,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    inner: x11::X11Clipboard,
+    #[cfg(not(any(unix, target_os = "windows")))]
     inner: MemoryClipboard,
 }
 
@@ -68,7 +78,19 @@ impl SystemClipboard {
                 inner: macos::MacOsClipboard::new(),
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                inner: windows::WindowsClipboard,
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            Self {
+                inner: x11::X11Clipboard::new(),
+            }
+        }
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             Self {
                 inner: MemoryClipboard::new(),

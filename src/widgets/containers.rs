@@ -243,6 +243,7 @@ impl Widget for Group {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !result.handled && c.is_focused(self.id) {

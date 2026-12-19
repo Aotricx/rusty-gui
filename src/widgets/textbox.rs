@@ -906,7 +906,7 @@ impl<const M: bool> Widget for TextField<M> {
                     ..EventResponse::HANDLED_REPAINT
                 };
             }
-            Event::KeyDown { key, modifiers } if focused => {
+            Event::KeyDown { key, modifiers, .. } if focused => {
                 if !self.key(*key, *modifiers) {
                     return EventResponse {
                         request_tick: self.wants_tick(focused, ctx),

@@ -69,6 +69,7 @@ fn main() {
             host.dispatch(&ev);
         }
         host.dispatch(&Event::KeyDown {
+            keypad: false,
             key: Key::ArrowDown,
             modifiers: Modifiers::default(),
         });

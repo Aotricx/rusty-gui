@@ -223,6 +223,7 @@ fn title_bar_keyboard_focus_and_activation() {
     let chrome = WindowChrome::custom(40.).with_controls_style(ControlsStyle::Glyphs);
     let mut host = bar(chrome, &handle);
     let key = |key| Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     };

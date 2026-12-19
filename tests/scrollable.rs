@@ -422,6 +422,7 @@ fn horizontal_rail_and_keyboard_paging() {
         assert!(
             view.handle_event(
                 &Event::KeyDown {
+                    keypad: false,
                     key,
                     modifiers: Default::default()
                 },

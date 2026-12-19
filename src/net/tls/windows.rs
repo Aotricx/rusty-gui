@@ -293,6 +293,20 @@ pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Strea
             crate::ipc::IpcError::Io(e) => TlsError::Io(e),
             _ => TlsError::InvalidInput("cannot resolve host"),
         })?;
+    handshake(tcp, host, config)
+}
+
+/// Runs the SChannel handshake over an already connected socket.
+pub(super) fn handshake(
+    tcp: TcpStream,
+    host: &str,
+    config: &TlsConfig,
+) -> Result<Stream, TlsError> {
+    if !config.root_ders().is_empty() {
+        return Err(TlsError::InvalidInput(
+            "custom root certificates are not supported by the SChannel backend",
+        ));
+    }
     tcp.set_read_timeout(Some(config.io_timeout()))?;
     tcp.set_write_timeout(Some(config.io_timeout()))?;
     let _ = tcp.set_nodelay(true);

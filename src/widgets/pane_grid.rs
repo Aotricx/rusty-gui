@@ -333,7 +333,7 @@ impl Widget for PaneGrid {
                 ..EventResponse::HANDLED_REPAINT
             };
         }
-        if let Event::KeyDown { key, modifiers } = *e {
+        if let Event::KeyDown { key, modifiers, .. } = *e {
             if c.is_focused(self.id) {
                 if key == Key::Tab {
                     let ids: Vec<_> = self

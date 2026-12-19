@@ -228,6 +228,7 @@ impl Studio {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             let n = controls.len();
@@ -616,8 +617,13 @@ fn studio_controls_drive_all_tracks_and_return_to_idle() {
             host.step_tick(90.);
             assert!(host.audit().is_empty());
             assert!(host.widget.transition.progress() < 0.72);
-            let key = |key| Event::KeyDown { key, modifiers };
+            let key = |key| Event::KeyDown {
+                keypad: false,
+                key,
+                modifiers,
+            };
             host.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Tab,
                 modifiers: Modifiers {
                     shift: true,

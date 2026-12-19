@@ -36,6 +36,9 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
+| Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
+| File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click |
+| Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, live filtering, keyboard + pointer popup |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
@@ -77,7 +80,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Styled text + links | `RichText` | `RichText::new(vec![TextSpan::new("...").bold(), TextSpan::link("id", "Docs")])`, `take_activated_link()` |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, blockquotes, links, tasks, embedded `CodeBlock`s |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
-| VT100/ANSI Terminal | `Terminal` | `Terminal::new(cols, rows)` or `Terminal::with_pty(pty)`, ANSI/256/TrueColor, scrollback, copy/paste |
+| Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). Use a fixed-pitch family: `font::set_family(FontRole::Mono, ..)`. Headless-test via `TerminalState::feed_bytes` |
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer("...")` |
 | Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")]).with_variant(ListVariant::Inset \| Default \| Dense)` |
 | Sortable data table | `Table` | `Table::new(columns, rows)`, column sort + keyboard nav |
@@ -119,6 +122,10 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Installed fonts and a user-chosen family | `font::installed_families()` (names + faces), `font::set_family(FontRole::Ui, Some("Inter"))`, `FontRole::Mono` for `Terminal` / `CodeBlock`, `None` restores defaults, `font::apply_settings(&FontSettings { ui, mono })`; then `handle.request_redraw()`. Missing glyphs fall back to the built-in faces; `FontWeight::Bold`, `font::with_text_style(role, FontStyle::Italic, ..)`, `Canvas::draw_text_styled` |
 | Custom title bar | `WindowConfig::desktop(..).with_chrome(WindowChrome::custom(40.).with_controls_side(ControlsSide::Left).with_controls_style(ControlsStyle::Circles).with_title_bar_color(Some(c)))` (a custom bar gets the whole window, no outer padding), draw it with `TitleBar::new(title, chrome, handle.clone())`, change it live with `handle.set_chrome(..)`, `handle.set_title(..)`, `handle.request_control(WindowControl::Minimize)`. Per-platform behaviour: `platform::chrome` module docs. Headless: `host.title()`, `host.chrome()`, `host.take_control_requests()` after `pump_wakes()` |
 | Read pixels of the presented frame (eyedropper) | `handle.set_frame_capture(true)`, then `handle.read_pixel(pos)` / `handle.last_frame()`; `HeadlessHost::read_pixel` / `last_frame`; `Canvas::read_pixel`, `Pixmap::read_logical` |
+| Host-grade child processes | `PtyCommand::new("/bin/sh").args(["-c", "..."]).cwd(d).env(k, v).size(120, 40)`; `NativePty::spawn_command(&cmd, Some(waker))` (`PosixPty` / Windows `ConPty`); `pid()`, `signal_group(PtySignal::Term \| Int \| Kill)`, `exit_status()`, `wait_exit(t)`, `try_read()` / `wait_output(t)` (bounded queue, backpressure, never drops), waker fires on output and exit |
+| Find processes again after a restart | `proctable::find_by_marker("MYAPP_TAG", value)`, `proctable::list(Some(var))`, `listening_ports_of(pid)`, `capabilities()` says what the OS hides (SIP binaries and other users are `Marker::Unreadable`; Windows has no argv/cwd/env) |
+| Process that outlives the app | `DaemonDir::new(dir)?.spawn("name", DaemonCommand::new(exe).inherit(fd), timeout)`; the daemon calls `daemon::publish_endpoint(&Endpoint::Unix(path))`; later `dir.find("name")` and `dir.connect("name")` |
+| Watch a folder tree | `Watcher::new(root, Duration::from_millis(150), window_sink(&handle))`; widgets decode `WatchEvent::from_event(&ev)`; `rescan` means re-read the tree |
 | Wake a window from any thread | `let h = WindowHandle::new(); run_window(config.with_handle(h.clone()), w)`; then `h.wake()`, `h.request_redraw()`, `h.post_user_event(tag, data)`, `h.post_event(ev)`, `h.waker()` (an `Arc<dyn Fn() + Send + Sync>`); widgets receive `Event::Wake` / `Event::User`. Headless: `host.handle()` + `host.pump_wakes()` |
 | Non-blocking file dialogs | `FileDialog::new().pick_file_async(&handle)` -> `DialogRequestId`; result arrives as `Event::FileDialog(FileDialogEvent { request, outcome })`; `pick_*_channel(Some(&handle))` returns a `Receiver` instead |
 | Animation discovered in layout | `fn wants_tick(&self) -> bool` on `Widget` (default `false`); hosts poll it after every layout pass; containers forward to children |
@@ -135,6 +142,8 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
 
 ---
+
+> Code views draw on the `FontRole::Mono` family; call `font::set_family(FontRole::Mono, Some("Menlo"))` (or another installed fixed-pitch family) at startup, otherwise the interface font is used and columns will not align.
 
 ## 3. Design Token Cheatsheet (Never Hardcode Values!)
 
@@ -315,3 +324,5 @@ When generating or modifying ANY UI with `rusty-gui`, run this exact loop until 
 ## Desktop services (`rusty_gui::platform`)
 
 `tray::Tray`, `notify::Notifier`, `keystore::KeyStore`, `single_instance::acquire`, `safe_open::open_or_reveal`, `process::{kill_process_group, ExitWatch}` and the in-crate `dbus` client are std-only. Services report through an `events::EventSink<T>`; use `events::window_sink(&handle)` to receive them as `Event::User` and decode with `T::from_event(&event)` (tags `0x5247_0001` tray, `0x5247_0002` notifications, `0x5247_0003` launch requests). Keystore and notification calls block: run them off the UI thread. `Tray::spawn` on macOS must run on the main thread. Tests use `Tray::fake`, `Notifier::fake`, `MemoryKeyStore` and `dbus::fake::FakeBus`; tests that touch the real desktop are `#[ignore]`.
+
+System services (`platform::power`, `idle`, `metrics`, `permissions`) are std-only and blocking: call them from a worker thread, never the UI thread. Hold a `power::KeepAwake` for as long as the machine must stay up and drop it to release. `idle::idle_time()` is a point query. `metrics::Sampler` keeps the previous sample, so CPU, network, disk and per-process rates are `None` on its first call; a reading the OS cannot give is `None`, never zero, and `Machine::unavailable` says why. `permissions::status` never prompts; `request` shows the system prompt once and blocks for Microphone and Automation until the user answers. `crypto::{sha1, hmac_sha1, hotp, totp, TotpSecret}` exist for one-time passwords and legacy protocols only. `net::tls::upgrade` finishes an IMAP or SMTP `STARTTLS` exchange the caller already did on a `TcpStream`. See `examples/system_services.rs`.

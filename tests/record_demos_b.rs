@@ -242,7 +242,11 @@ impl<W: Widget> Recording<W> {
 
     fn key(&mut self, key: Key) -> Result {
         let modifiers = Modifiers::default();
-        self.host.dispatch(&Event::KeyDown { key, modifiers });
+        self.host.dispatch(&Event::KeyDown {
+            keypad: false,
+            key,
+            modifiers,
+        });
         self.hold(2)?;
         self.host.dispatch(&Event::KeyUp { key, modifiers });
         self.hold(8)
@@ -383,7 +387,11 @@ fn record_native_input() -> Result {
             shift: ch == '-',
             ..Default::default()
         };
-        r.host.dispatch(&Event::KeyDown { key, modifiers });
+        r.host.dispatch(&Event::KeyDown {
+            keypad: false,
+            key,
+            modifiers,
+        });
         r.host.dispatch(&Event::TextInput(text.into()));
         r.hold(4)?;
         r.host.dispatch(&Event::KeyUp { key, modifiers });
@@ -414,6 +422,7 @@ fn record_native_input() -> Result {
         ..Default::default()
     };
     r.host.dispatch(&Event::KeyDown {
+        keypad: false,
         key: select,
         modifiers,
     });
@@ -545,6 +554,7 @@ fn record_terminal() -> Result {
     r.host.widget.feed_bytes(b"\x1b[2J\x1b[H");
     r.host.widget.feed_bytes(prompt.as_bytes());
     r.host.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers::default(),
     });

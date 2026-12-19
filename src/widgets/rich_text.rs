@@ -647,7 +647,9 @@ impl Widget for RichText {
                     ..ignored
                 }
             }
-            Event::KeyDown { key, modifiers: m } if ctx.is_focused(self.id) => {
+            Event::KeyDown {
+                key, modifiers: m, ..
+            } if ctx.is_focused(self.id) => {
                 match key {
                     Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'c') => {
                         let _ = self.editor.copy(&mut *self.clipboard);

@@ -49,6 +49,7 @@ fn key(w: &mut dyn Widget, ctx: &UiContext<'_>, key: Key) {
     };
     let r = w.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key,
             modifiers: Modifiers::default(),
         },

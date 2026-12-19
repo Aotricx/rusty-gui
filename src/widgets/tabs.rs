@@ -883,7 +883,7 @@ impl Widget for DocumentTabs {
                 self.down = None;
                 self.hover = None;
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => match key {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => match key {
                 Key::Delete if !self.items.is_empty() => self.activate(Action::Close(self.active)),
                 Key::Character('t' | 'T') if modifiers.ctrl || modifiers.meta => {
                     self.activate(Action::Add)

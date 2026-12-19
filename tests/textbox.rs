@@ -9,6 +9,7 @@ use rusty_gui::{
 
 fn key_down(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -453,7 +454,11 @@ fn field(value: &str) -> HeadlessHost<TextBox> {
 }
 
 fn modified(key: Key, modifiers: Modifiers) -> Event {
-    Event::KeyDown { key, modifiers }
+    Event::KeyDown {
+        keypad: false,
+        key,
+        modifiers,
+    }
 }
 
 #[test]

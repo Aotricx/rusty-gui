@@ -36,6 +36,37 @@ pub(in crate::platform) mod desktop {
         handle: Option<WindowHandle>,
         native_pointer: Option<PointerInfo>,
         updates: crate::platform::WindowUpdates,
+        kind: crate::window::WindowKind,
+        scene: Option<crate::scene::Scene>,
+    }
+
+    /// The widget behind a scene window: it has nothing to lay out or handle.
+    struct SceneWindow;
+
+    impl Widget for SceneWindow {
+        fn id(&self) -> WidgetId {
+            WidgetId::from_raw(0x0005_ce4e)
+        }
+        fn measure(&self, c: crate::Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::ZERO)
+        }
+        fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+            crate::LayoutNode::new(self.id(), "Scene", crate::WidgetRole::Container, bounds)
+        }
+        fn paint(&self, _: &mut crate::Canvas<'_>, _: &UiContext<'_>) {}
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+            crate::EventResponse::default()
+        }
+    }
+
+    /// Premultiplies alpha while swapping to BGRA, the layout of ARGB visuals and layered
+    /// windows.
+    fn rgba_to_premultiplied_bgra(src: &[u8], dst: &mut [u8]) {
+        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+            let a = u32::from(s[3]);
+            let mul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+            d.copy_from_slice(&[mul(s[2]), mul(s[1]), mul(s[0]), s[3]]);
+        }
     }
 
     fn surface(width: u32, height: u32) -> Result<Pixmap, String> {
@@ -77,9 +108,77 @@ pub(in crate::platform) mod desktop {
                 last_tick: None,
                 dirty: true,
                 updates: Default::default(),
+                kind: crate::window::WindowKind::Normal,
+                scene: None,
             };
             host.dispatch(Event::Resize(host.size()));
             Ok(host)
+        }
+
+        /// Opens a host for a window described by `settings` showing `content`.
+        pub(in crate::platform) fn with_content(
+            settings: crate::window::WindowSettings,
+            content: crate::platform::WindowContent,
+        ) -> Result<Self, String> {
+            let kind = settings.kind;
+            let config = WindowConfig {
+                title: settings.title,
+                width: settings.width,
+                height: settings.height,
+                theme: settings.theme,
+                compact: settings.compact,
+                handle: settings.handle,
+                chrome: settings.chrome,
+            };
+            let mut host = match content {
+                crate::platform::WindowContent::Widget(widget) => {
+                    let mut host = Self::new(config, SceneWindow)?;
+                    host.focus = Some(widget.id());
+                    host.widget = widget;
+                    host.dispatch(Event::Resize(host.size()));
+                    host
+                }
+                crate::platform::WindowContent::Scene(scene) => {
+                    let mut host = Self::new(config, SceneWindow)?;
+                    host.scene = Some(scene);
+                    host
+                }
+            };
+            host.kind = kind;
+            Ok(host)
+        }
+
+        /// Normal window or overlay panel.
+        pub(in crate::platform) fn kind(&self) -> crate::window::WindowKind {
+            self.kind
+        }
+
+        /// Replaces the panel behaviour after a runtime change.
+        pub(in crate::platform) fn set_kind(&mut self, kind: crate::window::WindowKind) {
+            self.kind = kind;
+            self.dirty = true;
+        }
+
+        /// A copy of the last painted frame (RGBA, straight alpha).
+        pub(in crate::platform) fn frame(&mut self) -> Pixmap {
+            self.paint();
+            self.pixmap.clone()
+        }
+
+        /// Replaces the window chrome.
+        pub(in crate::platform) fn set_chrome(&mut self, chrome: crate::platform::WindowChrome) {
+            self.config.chrome = chrome;
+            self.dirty = true;
+        }
+
+        /// Asks for a repaint.
+        pub(in crate::platform) fn invalidate(&mut self) {
+            self.dirty = true;
+        }
+
+        /// Whether the window is a transparent overlay panel.
+        fn is_panel(&self) -> bool {
+            matches!(self.kind, crate::window::WindowKind::Panel(_))
         }
 
         fn size(&self) -> Size {
@@ -180,8 +279,16 @@ pub(in crate::platform) mod desktop {
                 bounds.inset(Insets::all(ctx.theme.spacing.s6))
             };
             self.widget.layout(content, &ctx);
+            let panel = self.is_panel();
             let mut canvas = self.pixmap.canvas();
-            canvas.clear(ctx.theme.palette.bg);
+            canvas.clear(if panel {
+                crate::Color::TRANSPARENT
+            } else {
+                ctx.theme.palette.bg
+            });
+            if let Some(scene) = &self.scene {
+                crate::renderer::CpuRenderer::replay_to_canvas(scene, &mut canvas);
+            }
             self.widget.paint(&mut canvas, &ctx);
             drop(canvas);
             if let Some(handle) = &self.handle {
@@ -193,10 +300,46 @@ pub(in crate::platform) mod desktop {
                 self.last_tick.get_or_insert_with(Instant::now);
             }
             self.bgra.resize(self.pixmap.data.len(), 0);
-            super::rgba_to_bgra(&self.pixmap.data, &mut self.bgra);
+            if panel {
+                rgba_to_premultiplied_bgra(&self.pixmap.data, &mut self.bgra);
+            } else {
+                super::rgba_to_bgra(&self.pixmap.data, &mut self.bgra);
+            }
             self.dirty = false;
             (w, h, &mut self.bgra)
         }
+    }
+
+    #[test]
+    fn premultiplied_bgra_scales_colour_by_alpha() {
+        let mut out = [0u8; 8];
+        rgba_to_premultiplied_bgra(&[200, 100, 50, 128, 10, 20, 30, 255], &mut out);
+        assert_eq!(out, [25, 50, 100, 128, 30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn panel_hosts_paint_transparent_and_normal_hosts_opaque() -> Result<(), String> {
+        use crate::{
+            Theme,
+            platform::WindowContent,
+            window::{PanelStyle, WindowKind, WindowSettings},
+        };
+        let theme = Theme::default_dark();
+        let mut settings =
+            WindowSettings::from(WindowConfig::desktop("Panel", 40, 30, theme.clone()));
+        settings.kind = WindowKind::Panel(PanelStyle::overlay());
+        let scene = crate::scene::Scene::empty(crate::Color::TRANSPARENT);
+        let mut panel = Host::with_content(settings, WindowContent::Scene(scene))?;
+        assert!(matches!(panel.kind(), WindowKind::Panel(_)));
+        let (w, h, pixels) = panel.paint();
+        assert_eq!((w, h), (40, 30));
+        assert!(pixels.chunks_exact(4).all(|p| p == [0, 0, 0, 0]));
+
+        let settings = WindowSettings::from(WindowConfig::desktop("Normal", 40, 30, theme));
+        let scene = crate::scene::Scene::empty(crate::Color::rgb(10, 20, 30));
+        let mut normal = Host::with_content(settings, WindowContent::Scene(scene))?;
+        assert!(normal.paint().2.chunks_exact(4).all(|p| p[3] == 255));
+        Ok(())
     }
 
     #[test]
@@ -221,6 +364,7 @@ pub(in crate::platform) mod desktop {
                 assert_eq!(host.paint().2.len(), 320 * 120 * 4);
                 assert!(!host.dirty);
                 host.dispatch(Event::KeyDown {
+                    keypad: false,
                     key: Key::Tab,
                     modifiers: Default::default(),
                 });
@@ -253,6 +397,20 @@ pub(in crate::platform) mod desktop {
 #[cfg(not(target_os = "windows"))]
 use crate::{Key, Modifiers, MouseButton, Point};
 
+/// Whether an X11 keysym is a keypad key (`KP_Space` through `KP_Equal`, including the
+/// `KP_Home`..`KP_Delete` navigation keys and `KP_Enter`).
+#[cfg(not(target_os = "windows"))]
+#[must_use]
+pub fn is_keypad_keysym(keysym: u32) -> bool {
+    (0xff80..=0xffbd).contains(&keysym)
+}
+
+/// Private-use character for function key `index` (0 is F1), matching macOS `NSFunctionKey`.
+#[cfg(not(target_os = "windows"))]
+fn function_key_char(index: u32) -> char {
+    char::from_u32(0xf704 + index).unwrap_or('\u{f704}')
+}
+
 /// Converts navigation, editing, keypad, Latin-1 and Unicode X11 key symbols.
 #[cfg(not(target_os = "windows"))]
 #[must_use]
@@ -271,6 +429,9 @@ pub fn translate_keysym(keysym: u32) -> Key {
         0xff52 | 0xff97 => Key::ArrowUp,
         0xff53 | 0xff98 => Key::ArrowRight,
         0xff54 | 0xff99 => Key::ArrowDown,
+        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
+        0xffbe..=0xffc9 => Key::Character(function_key_char(keysym - 0xffbe)),
+        0xff63 => Key::Character('\u{f727}'),
         0xff80 => Key::Character(' '),
         0xffbd => Key::Character('='),
         0xffaa..=0xffb9 => Key::Character((keysym as u8 - 0x80) as char),
@@ -319,21 +480,25 @@ pub fn detect_multiclick(
 }
 
 #[cfg(target_os = "linux")]
-pub use x11::run_window;
+pub use x11::{X11WindowExecutor, run_window, run_windows};
 
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{
         desktop::{FRAME_MS, Host, WHEEL_STEP},
-        detect_multiclick, translate_keysym, translate_modifiers,
+        detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
     };
     use crate::{
-        Event, Key, MouseButton, Point, Widget, WindowConfig,
+        Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
-        platform::WindowControl,
+        platform::{WindowContent, WindowControl},
+        scene::Scene,
+        window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
+    use std::rc::Rc;
+    use std::sync::Arc;
     use std::time::Duration;
 
     type Handle = *mut c_void;
@@ -553,39 +718,134 @@ mod x11 {
         XSendEvent(Handle, Xid, i32, c_long, *mut XEvent) -> i32;
         XUngrabPointer(Handle, c_ulong) -> i32;
         XIconifyWindow(Handle, Xid, i32) -> i32;
+        XCreateWindow(Handle, Xid, i32, i32, u32, u32, u32, i32, u32, Handle, c_ulong, *mut SetWindowAttributes) -> Xid;
+        XMatchVisualInfo(Handle, i32, i32, i32, *mut VisualInfo) -> i32;
+        XCreateColormap(Handle, Xid, Handle, i32) -> Xid;
+        XFreeColormap(Handle, Xid) -> i32;
+        XMoveWindow(Handle, Xid, i32, i32) -> i32;
+        XResizeWindow(Handle, Xid, u32, u32) -> i32;
+        XRaiseWindow(Handle, Xid) -> i32;
+        XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
     }
 
-    struct Window {
-        x: Xlib,
-        display: Handle,
-        id: Xid,
-        gc: Handle,
+    /// `XSetWindowAttributes`.
+    #[repr(C)]
+    struct SetWindowAttributes {
+        background_pixmap: Xid,
+        background_pixel: c_ulong,
+        border_pixmap: Xid,
+        border_pixel: c_ulong,
+        bit_gravity: i32,
+        win_gravity: i32,
+        backing_store: i32,
+        backing_planes: c_ulong,
+        backing_pixel: c_ulong,
+        save_under: i32,
+        event_mask: c_long,
+        do_not_propagate: c_long,
+        override_redirect: i32,
+        colormap: Xid,
+        cursor: Xid,
+    }
+
+    /// `XVisualInfo`.
+    #[repr(C)]
+    struct VisualInfo {
         visual: Handle,
-        depth: u32,
-        protocols: Xid,
-        delete: Xid,
+        visual_id: c_ulong,
+        screen: i32,
+        depth: i32,
+        class: i32,
+        red_mask: c_ulong,
+        green_mask: c_ulong,
+        blue_mask: c_ulong,
+        colormap_size: i32,
+        bits_per_rgb: i32,
+    }
+
+    /// `XWMHints`.
+    #[repr(C)]
+    struct WmHints {
+        flags: c_long,
+        input: i32,
+        initial_state: i32,
+        icon_pixmap: Xid,
+        icon_window: Xid,
+        icon_x: i32,
+        icon_y: i32,
+        icon_mask: Xid,
+        window_group: Xid,
+    }
+
+    /// The Shape extension (libXext), used for the input region of click-through panels.
+    struct Xext {
+        _library: Library,
+        combine_rectangles:
+            unsafe extern "C" fn(Handle, Xid, i32, i32, i32, *const c_void, i32, i32, i32),
+        combine_mask: unsafe extern "C" fn(Handle, Xid, i32, i32, i32, Xid, i32),
+    }
+
+    impl Xext {
+        fn load() -> Option<Self> {
+            let handle = [c"libXext.so.6", c"libXext.so"]
+                .into_iter()
+                .map(|name| unsafe { dlopen(name.as_ptr(), 2) })
+                .find(|ptr| !ptr.is_null())?;
+            let library = Library(handle);
+            let find = |name: &std::ffi::CStr| {
+                let ptr = unsafe { dlsym(handle, name.as_ptr()) };
+                (!ptr.is_null()).then_some(ptr)
+            };
+            let rectangles = find(c"XShapeCombineRectangles")?;
+            let mask = find(c"XShapeCombineMask")?;
+            // dlsym returns the address of the named C function with the declared signature.
+            unsafe {
+                Some(Self {
+                    combine_rectangles: std::mem::transmute::<
+                        Handle,
+                        unsafe extern "C" fn(
+                            Handle,
+                            Xid,
+                            i32,
+                            i32,
+                            i32,
+                            *const c_void,
+                            i32,
+                            i32,
+                            i32,
+                        ),
+                    >(rectangles),
+                    combine_mask: std::mem::transmute::<
+                        Handle,
+                        unsafe extern "C" fn(Handle, Xid, i32, i32, i32, Xid, i32),
+                    >(mask),
+                    _library: library,
+                })
+            }
+        }
+    }
+
+    /// One connection to the X server, shared by every window of the application.
+    struct Conn {
+        x: Xlib,
+        xext: Option<Xext>,
+        display: Handle,
         screen: i32,
         root: Xid,
+        protocols: Xid,
+        delete: Xid,
     }
 
-    impl Drop for Window {
+    impl Drop for Conn {
         fn drop(&mut self) {
-            // Null/zero handles also cover partial initialization.
             unsafe {
-                if !self.gc.is_null() {
-                    (self.x.XFreeGC)(self.display, self.gc);
-                }
-                if self.id != 0 {
-                    (self.x.XDestroyWindow)(self.display, self.id);
-                }
                 (self.x.XCloseDisplay)(self.display);
             }
         }
     }
 
-    impl Window {
-        fn open(config: &WindowConfig) -> Result<Self, String> {
-            let title = CString::new(config.title.replace('\0', "")).map_err(|e| e.to_string())?;
+    impl Conn {
+        fn open() -> Result<Rc<Self>, String> {
             let x = Xlib::load()?;
             unsafe {
                 let display = (x.XOpenDisplay)(null());
@@ -593,54 +853,235 @@ mod x11 {
                     return Err("Cannot open X11 display. Check DISPLAY or use platform::headless::HeadlessHost.".into());
                 }
                 let screen = (x.XDefaultScreen)(display);
-                let mut window = Self {
-                    display,
-                    id: 0,
-                    gc: null_mut(),
-                    visual: (x.XDefaultVisual)(display, screen),
-                    depth: (x.XDefaultDepth)(display, screen) as u32,
+                Ok(Rc::new(Self {
+                    xext: Xext::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
+                    root: (x.XRootWindow)(display, screen),
                     screen,
-                    root: 0,
-                    x,
-                };
-                let x = &window.x;
-                let root = (x.XRootWindow)(display, screen);
-                window.root = root;
-                let x = &window.x;
-                let id = (x.XCreateSimpleWindow)(
                     display,
-                    root,
-                    0,
-                    0,
-                    config.width,
-                    config.height,
-                    0,
-                    0,
-                    0,
-                );
+                    x,
+                }))
+            }
+        }
+    }
+
+    /// One native window on the shared connection.
+    struct Window {
+        c: Rc<Conn>,
+        id: Xid,
+        gc: Handle,
+        visual: Handle,
+        depth: u32,
+        colormap: Xid,
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            // Null/zero handles also cover partial initialization.
+            unsafe {
+                if !self.gc.is_null() {
+                    (self.c.x.XFreeGC)(self.c.display, self.gc);
+                }
+                if self.id != 0 {
+                    (self.c.x.XDestroyWindow)(self.c.display, self.id);
+                }
+                if self.colormap != 0 {
+                    (self.c.x.XFreeColormap)(self.c.display, self.colormap);
+                }
+                (self.c.x.XFlush)(self.c.display);
+            }
+        }
+    }
+
+    const INPUT_MASK: c_long = 0xf | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21);
+
+    impl Window {
+        /// Opens a window. A panel gets a 32-bit ARGB visual so its transparent pixels show
+        /// what is behind it (the desktop needs a compositing manager for that), the
+        /// `_NET_WM_WINDOW_TYPE_DOCK` type with always-on-top, skip-taskbar and sticky
+        /// states, and no decorations.
+        fn open(c: &Rc<Conn>, settings: &WindowSettings) -> Result<Self, String> {
+            let title =
+                CString::new(settings.title.replace('\0', "")).map_err(|e| e.to_string())?;
+            let (x, display) = (&c.x, c.display);
+            let panel = match settings.kind {
+                WindowKind::Panel(style) => Some(style),
+                WindowKind::Normal => None,
+            };
+            let at = settings
+                .position
+                .map_or((0, 0), |p| (p.x as i32, p.y as i32));
+            unsafe {
+                let mut window = Self {
+                    c: Rc::clone(c),
+                    id: 0,
+                    gc: null_mut(),
+                    visual: (x.XDefaultVisual)(display, c.screen),
+                    depth: (x.XDefaultDepth)(display, c.screen) as u32,
+                    colormap: 0,
+                };
+                let id = if panel.is_some() {
+                    let mut info = std::mem::zeroed::<VisualInfo>();
+                    // TrueColor = 4. A 32-bit TrueColor visual carries per-pixel alpha.
+                    if (x.XMatchVisualInfo)(display, c.screen, 32, 4, &mut info) == 0 {
+                        return Err(
+                            "The X server has no 32-bit ARGB visual for transparent panels.".into(),
+                        );
+                    }
+                    window.visual = info.visual;
+                    window.depth = 32;
+                    window.colormap = (x.XCreateColormap)(display, c.root, info.visual, 0);
+                    let mut attributes = std::mem::zeroed::<SetWindowAttributes>();
+                    attributes.colormap = window.colormap;
+                    attributes.event_mask = INPUT_MASK;
+                    // CWBackPixel | CWBorderPixel | CWEventMask | CWColormap
+                    (x.XCreateWindow)(
+                        display,
+                        c.root,
+                        at.0,
+                        at.1,
+                        settings.width,
+                        settings.height,
+                        0,
+                        32,
+                        1, // InputOutput
+                        info.visual,
+                        (1 << 1) | (1 << 3) | (1 << 11) | (1 << 13),
+                        &mut attributes,
+                    )
+                } else {
+                    (x.XCreateSimpleWindow)(
+                        display,
+                        c.root,
+                        at.0,
+                        at.1,
+                        settings.width,
+                        settings.height,
+                        0,
+                        0,
+                        0,
+                    )
+                };
                 if id == 0 {
                     return Err("Could not create X11 window".into());
                 }
                 window.id = id;
                 (x.XStoreName)(display, id, title.as_ptr());
-                (x.XSetWMProtocols)(display, id, &mut window.delete, 1);
-                // Key/button press and release, motion, exposure, structure and focus.
-                const MASK: c_long = 0xf | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21);
-                (x.XSelectInput)(display, id, MASK);
+                let mut delete = c.delete;
+                (x.XSetWMProtocols)(display, id, &mut delete, 1);
+                (x.XSelectInput)(display, id, INPUT_MASK);
                 window.gc = (x.XCreateGC)(display, id, 0, null_mut());
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
                 }
-                window.decorate(config.chrome.is_custom());
-                (window.x.XMapWindow)(display, id);
+                match panel {
+                    Some(style) => {
+                        window.decorate(true);
+                        window.set_panel_hints(&style);
+                        window.set_click_through(style.click_through);
+                    }
+                    None => window.decorate(settings.chrome.is_custom()),
+                }
+                (x.XMapWindow)(display, id);
+                if settings.position.is_some() {
+                    // Some window managers place a new window; ask again once it is mapped.
+                    (x.XMoveWindow)(display, id, at.0, at.1);
+                }
+                (x.XFlush)(display);
                 Ok(window)
             }
         }
 
+        /// Window type, stacking and focus hints of an overlay panel.
+        fn set_panel_hints(&self, style: &PanelStyle) {
+            let atom_list = |names: &[&std::ffi::CStr]| -> Vec<Xid> {
+                names.iter().map(|name| self.atom(name)).collect()
+            };
+            let set_atoms = |property: &std::ffi::CStr, atoms: &[Xid]| unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    self.atom(property),
+                    4, // XA_ATOM
+                    32,
+                    0,
+                    atoms.as_ptr().cast(),
+                    atoms.len() as i32,
+                );
+            };
+            set_atoms(
+                c"_NET_WM_WINDOW_TYPE",
+                &atom_list(&[c"_NET_WM_WINDOW_TYPE_DOCK"]),
+            );
+            let mut states = vec![
+                c"_NET_WM_STATE_ABOVE",
+                c"_NET_WM_STATE_SKIP_TASKBAR",
+                c"_NET_WM_STATE_SKIP_PAGER",
+            ];
+            if style.all_spaces {
+                states.push(c"_NET_WM_STATE_STICKY");
+            }
+            set_atoms(c"_NET_WM_STATE", &atom_list(&states));
+            if style.all_spaces {
+                // 0xFFFFFFFF: on every desktop.
+                let all: [c_long; 1] = [0xffff_ffff];
+                unsafe {
+                    (self.c.x.XChangeProperty)(
+                        self.c.display,
+                        self.id,
+                        self.atom(c"_NET_WM_DESKTOP"),
+                        6, // XA_CARDINAL
+                        32,
+                        0,
+                        all.as_ptr().cast(),
+                        1,
+                    );
+                }
+            }
+            // InputHint (1): `input` false keeps the panel from taking the keyboard focus.
+            let mut hints = WmHints {
+                flags: 1,
+                input: i32::from(style.focusable),
+                initial_state: 0,
+                icon_pixmap: 0,
+                icon_window: 0,
+                icon_x: 0,
+                icon_y: 0,
+                icon_mask: 0,
+                window_group: 0,
+            };
+            unsafe { (self.c.x.XSetWMHints)(self.c.display, self.id, &mut hints) };
+        }
+
+        /// Gives the window an empty input region (pointer events pass through to the windows
+        /// below) or restores the default one, with the Shape extension.
+        fn set_click_through(&self, through: bool) {
+            let Some(ext) = &self.c.xext else { return };
+            const SHAPE_INPUT: i32 = 2;
+            const SHAPE_SET: i32 = 0;
+            unsafe {
+                if through {
+                    (ext.combine_rectangles)(
+                        self.c.display,
+                        self.id,
+                        SHAPE_INPUT,
+                        0,
+                        0,
+                        null(),
+                        0,
+                        SHAPE_SET,
+                        0,
+                    );
+                } else {
+                    (ext.combine_mask)(self.c.display, self.id, SHAPE_INPUT, 0, 0, 0, SHAPE_SET);
+                }
+                (self.c.x.XFlush)(self.c.display);
+            }
+        }
+
         fn atom(&self, name: &std::ffi::CStr) -> Xid {
-            unsafe { (self.x.XInternAtom)(self.display, name.as_ptr(), 0) }
+            unsafe { (self.c.x.XInternAtom)(self.c.display, name.as_ptr(), 0) }
         }
 
         /// Shows or removes the window manager's decorations through `_MOTIF_WM_HINTS`
@@ -650,8 +1091,8 @@ mod x11 {
             let hints: [c_long; 5] = [2, 0, if custom { 0 } else { 1 }, 0, 0];
             let property = self.atom(c"_MOTIF_WM_HINTS");
             unsafe {
-                (self.x.XChangeProperty)(
-                    self.display,
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
                     self.id,
                     property,
                     property,
@@ -670,7 +1111,7 @@ mod x11 {
                         kind: CLIENT_MESSAGE,
                         serial: 0,
                         sent: 1,
-                        display: self.display,
+                        display: self.c.display,
                         window: self.id,
                     },
                     message_type: self.atom(kind),
@@ -681,19 +1122,19 @@ mod x11 {
             // SubstructureNotify | SubstructureRedirect so the window manager receives it.
             const MASK: c_long = (1 << 19) | (1 << 20);
             unsafe {
-                (self.x.XSendEvent)(self.display, target, 0, MASK, &mut event);
-                (self.x.XFlush)(self.display);
+                (self.c.x.XSendEvent)(self.c.display, target, 0, MASK, &mut event);
+                (self.c.x.XFlush)(self.c.display);
             }
         }
 
         /// Starts a window-manager move that follows the pointer (`_NET_WM_MOVERESIZE`).
         fn begin_move(&self, root_x: i32, root_y: i32) {
             unsafe {
-                (self.x.XUngrabPointer)(self.display, 0);
+                (self.c.x.XUngrabPointer)(self.c.display, 0);
             }
             // Direction 8 = move, button 1, source indication 1 = normal application.
             self.client_message(
-                self.root,
+                self.c.root,
                 c"_NET_WM_MOVERESIZE",
                 [root_x as c_long, root_y as c_long, 8, 1, 1],
             );
@@ -704,7 +1145,7 @@ mod x11 {
         fn apply(&self, updates: crate::platform::WindowUpdates) -> bool {
             if let Some(title) = updates.title {
                 if let Ok(title) = CString::new(title.replace('\0', "")) {
-                    unsafe { (self.x.XStoreName)(self.display, self.id, title.as_ptr()) };
+                    unsafe { (self.c.x.XStoreName)(self.c.display, self.id, title.as_ptr()) };
                 }
             }
             if let Some(chrome) = updates.chrome {
@@ -715,21 +1156,21 @@ mod x11 {
                 match control {
                     WindowControl::Close => close = true,
                     WindowControl::Minimize => unsafe {
-                        (self.x.XIconifyWindow)(self.display, self.id, self.screen);
+                        (self.c.x.XIconifyWindow)(self.c.display, self.id, self.c.screen);
                     },
                     WindowControl::ToggleMaximize => {
                         let vertical = self.atom(c"_NET_WM_STATE_MAXIMIZED_VERT");
                         let horizontal = self.atom(c"_NET_WM_STATE_MAXIMIZED_HORZ");
                         // _NET_WM_STATE_TOGGLE = 2.
                         self.client_message(
-                            self.root,
+                            self.c.root,
                             c"_NET_WM_STATE",
                             [2, vertical as c_long, horizontal as c_long, 1, 0],
                         );
                     }
                 }
             }
-            unsafe { (self.x.XFlush)(self.display) };
+            unsafe { (self.c.x.XFlush)(self.c.display) };
             close
         }
 
@@ -738,8 +1179,8 @@ mod x11 {
             unsafe {
                 // ZPixmap, 32-bit scanline padding. Ask Xlib for the native
                 // layout before attaching Rust storage to the image.
-                let image = (self.x.XCreateImage)(
-                    self.display,
+                let image = (self.c.x.XCreateImage)(
+                    self.c.display,
                     self.visual,
                     self.depth,
                     2,
@@ -757,17 +1198,17 @@ mod x11 {
                     || (*image).stride != (w * 4) as i32
                     || ((*image).red, (*image).green, (*image).blue) != (0xff0000, 0xff00, 0xff)
                 {
-                    (self.x.XDestroyImage)(image);
+                    (self.c.x.XDestroyImage)(image);
                     return Err(
                         "X11 requires a 32-bit RGB ZPixmap visual. Use HeadlessHost.".into(),
                     );
                 }
                 (*image).order = 0; // BGRA bytes encode 0xAARRGGBB least significant byte first.
                 (*image).data = pixels.as_mut_ptr().cast();
-                (self.x.XPutImage)(self.display, self.id, self.gc, image, 0, 0, 0, 0, w, h);
+                (self.c.x.XPutImage)(self.c.display, self.id, self.gc, image, 0, 0, 0, 0, w, h);
                 (*image).data = null_mut();
-                (self.x.XDestroyImage)(image);
-                (self.x.XFlush)(self.display);
+                (self.c.x.XDestroyImage)(image);
+                (self.c.x.XFlush)(self.c.display);
             }
             Ok(())
         }
@@ -785,10 +1226,10 @@ mod x11 {
                 CursorIcon::Crosshair => 34,
             };
             unsafe {
-                let cursor = (self.x.XCreateFontCursor)(self.display, shape);
+                let cursor = (self.c.x.XCreateFontCursor)(self.c.display, shape);
                 if cursor != 0 {
-                    (self.x.XDefineCursor)(self.display, self.id, cursor);
-                    (self.x.XFreeCursor)(self.display, cursor);
+                    (self.c.x.XDefineCursor)(self.c.display, self.id, cursor);
+                    (self.c.x.XFreeCursor)(self.c.display, cursor);
                 }
             }
         }
@@ -797,7 +1238,7 @@ mod x11 {
             let mut bytes = [0u8; 64];
             let mut symbol = 0;
             let n = unsafe {
-                (self.x.XLookupString)(
+                (self.c.x.XLookupString)(
                     &mut input,
                     bytes.as_mut_ptr().cast(),
                     bytes.len() as i32,
@@ -806,10 +1247,15 @@ mod x11 {
                 )
             };
             let key = translate_keysym(symbol as u32);
+            let keypad = is_keypad_keysym(symbol as u32);
             let modifiers = translate_modifiers(input.state);
             if input.header.kind == KEY_RELEASE {
                 host.dispatch(Event::KeyUp { key, modifiers });
-            } else if !host.dispatch(Event::KeyDown { key, modifiers }) {
+            } else if !host.dispatch(Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            }) {
                 // Core XLookupString can return Latin-1 or no bytes for a Unicode keysym.
                 let mut scalar = [0; 4];
                 let text = match std::str::from_utf8(&bytes[..n as usize]) {
@@ -823,127 +1269,6 @@ mod x11 {
                     host.dispatch(Event::TextInput(text));
                 }
             }
-        }
-
-        fn run(&mut self, mut host: Host) -> Result<(), String> {
-            let mut last = None;
-            let mut cursor = CursorIcon::Default;
-            let wake = std::sync::Arc::new(WakePipe::new()?);
-            if let Some(handle) = host.handle() {
-                let notifier = std::sync::Arc::clone(&wake);
-                handle.bind(std::sync::Arc::new(move || notifier.poke()));
-            }
-            let mut fds = [
-                PollFd {
-                    fd: unsafe { (self.x.XConnectionNumber)(self.display) },
-                    events: 1, // POLLIN
-                    revents: 0,
-                },
-                PollFd {
-                    fd: wake.read,
-                    events: 1,
-                    revents: 0,
-                },
-            ];
-            'running: loop {
-                // Bound batches so sustained pointer traffic cannot starve frames.
-                for _ in 0..64 {
-                    let mut event = XEvent { pad: [0; 24] };
-                    // XNextEvent initializes the union member selected by kind.
-                    unsafe {
-                        if (self.x.XPending)(self.display) == 0 {
-                            break;
-                        }
-                        (self.x.XNextEvent)(self.display, &mut event);
-                        match event.kind {
-                            EXPOSE => host.dirty = true,
-                            CONFIGURE => {
-                                let e = event.configure;
-                                if e.width > 0 && e.height > 0 {
-                                    host.resize(e.width as u32, e.height as u32)?;
-                                }
-                            }
-                            FOCUS_IN => {
-                                host.dispatch(Event::FocusGained);
-                            }
-                            FOCUS_OUT => {
-                                last = None;
-                                host.dispatch(Event::FocusLost);
-                            }
-                            MOTION => {
-                                host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
-                                host.dispatch(Event::PointerMove(Point::new(
-                                    event.input.x as f32,
-                                    event.input.y as f32,
-                                )));
-                            }
-                            BUTTON_PRESS | BUTTON_RELEASE => {
-                                if let Some((x, y)) = button(&mut host, event.input, &mut last) {
-                                    self.begin_move(x, y);
-                                }
-                            }
-                            KEY_PRESS | KEY_RELEASE => self.key(&mut host, event.input),
-                            CLIENT_MESSAGE
-                                if event.client.message_type == self.protocols
-                                    && event.client.format == 32
-                                    && event.client.data[0] as Xid == self.delete =>
-                            {
-                                break 'running;
-                            }
-                            DESTROY => {
-                                self.id = 0;
-                                break 'running;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                host.pump_wakes();
-                let updates = host.take_updates();
-                if !updates.is_empty() && self.apply(updates) {
-                    break 'running;
-                }
-                if host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
-                    host.tick();
-                }
-                if cursor != host.input.cursor {
-                    cursor = host.input.cursor;
-                    self.cursor(cursor);
-                }
-                if host.dirty {
-                    self.present(&mut host)?;
-                }
-
-                // Drawing can enqueue events in Xlib's userspace queue.
-                if unsafe { (self.x.XPending)(self.display) } > 0 {
-                    continue;
-                }
-                let timeout = host.last_tick.map_or(-1, |last| {
-                    FRAME
-                        .saturating_sub(last.elapsed())
-                        .as_nanos()
-                        .div_ceil(1_000_000) as i32
-                });
-                if unsafe { poll(fds.as_mut_ptr().cast::<c_void>(), 2, timeout) } < 0 {
-                    let error = std::io::Error::last_os_error();
-                    if error.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(format!("X11 poll: {error}"));
-                    }
-                }
-                // Drain before the next `pump_wakes` so a poke racing with the drain is
-                // never lost: queued work is always taken after the pipe is emptied.
-                if fds[1].revents != 0 {
-                    wake.drain();
-                    fds[1].revents = 0;
-                }
-            }
-            if let Some(handle) = host.handle() {
-                handle.close();
-            }
-            if !host.input.blurred {
-                host.dispatch(Event::FocusLost);
-            }
-            Ok(())
         }
     }
 
@@ -1029,16 +1354,378 @@ mod x11 {
         None
     }
 
+    /// One open window: its native half, its host and its per-window input state.
+    struct Slot {
+        id: WindowId,
+        window: Window,
+        host: Host,
+        last: Option<(u32, Point, MouseButton, u8)>,
+        cursor: CursorIcon,
+        closing: bool,
+    }
+
+    type Deferred = Box<dyn FnOnce(&mut X11WindowExecutor) + Send>;
+
+    static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
+    /// Write end of the running loop's wake pipe, or -1 when no loop runs.
+    static WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+    /// Owns every window of an X11 event loop and runs commands against them. Obtain one
+    /// inside the loop through [`X11WindowExecutor::defer`].
+    pub struct X11WindowExecutor {
+        conn: Rc<Conn>,
+        slots: Vec<Slot>,
+        wake: Arc<WakePipe>,
+    }
+
+    impl X11WindowExecutor {
+        fn connect() -> Result<Self, String> {
+            let wake = Arc::new(WakePipe::new()?);
+            WAKE_FD.store(wake.write, std::sync::atomic::Ordering::SeqCst);
+            Ok(Self {
+                conn: Conn::open()?,
+                slots: Vec::new(),
+                wake,
+            })
+        }
+
+        /// Schedules `callback` on the event-loop thread after the current event batch. Call
+        /// from any thread while the loop runs.
+        pub fn defer<F: FnOnce(&mut Self) + Send + 'static>(callback: F) {
+            if let Ok(mut queue) = DEFERRED.lock() {
+                queue.push(Box::new(callback));
+            }
+            let fd = WAKE_FD.load(std::sync::atomic::Ordering::SeqCst);
+            if fd >= 0 {
+                let byte = 1u8;
+                unsafe { write(fd, (&byte as *const u8).cast(), 1) };
+            }
+        }
+
+        /// IDs of the open windows, in opening order.
+        pub fn ids(&self) -> Vec<WindowId> {
+            self.slots.iter().map(|s| s.id).collect()
+        }
+
+        /// Opens a window showing `content`.
+        pub fn open_content(
+            &mut self,
+            settings: WindowSettings,
+            content: WindowContent,
+        ) -> Result<WindowId, WindowError> {
+            if settings.width == 0
+                || settings.height == 0
+                || settings.width > u16::MAX.into()
+                || settings.height > u16::MAX.into()
+            {
+                return Err(WindowError::CreationFailed(
+                    "Invalid X11 window dimensions".into(),
+                ));
+            }
+            let id = settings.id.unwrap_or_else(WindowId::next);
+            let window =
+                Window::open(&self.conn, &settings).map_err(WindowError::CreationFailed)?;
+            let host =
+                Host::with_content(settings, content).map_err(WindowError::CreationFailed)?;
+            if let Some(handle) = host.handle() {
+                let wake = Arc::clone(&self.wake);
+                handle.bind(Arc::new(move || wake.poke()));
+            }
+            self.slots.push(Slot {
+                id,
+                window,
+                host,
+                last: None,
+                cursor: CursorIcon::Default,
+                closing: false,
+            });
+            Ok(id)
+        }
+
+        fn slot(&mut self, id: WindowId) -> Result<&mut Slot, WindowError> {
+            self.slots
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or(WindowError::UnknownWindow(id.0))
+        }
+
+        fn run_deferred(&mut self) {
+            let callbacks = match DEFERRED.lock() {
+                Ok(mut queue) => std::mem::take(&mut *queue),
+                Err(_) => return,
+            };
+            for callback in callbacks {
+                callback(self);
+            }
+        }
+
+        /// Routes one X event to the window it belongs to.
+        fn route(&mut self, event: &XEvent) -> Result<(), String> {
+            // Every event type shares the header prefix.
+            let target = unsafe { event.input.header.window };
+            let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
+                return Ok(());
+            };
+            let Slot {
+                window,
+                host,
+                last,
+                closing,
+                ..
+            } = slot;
+            unsafe {
+                match event.kind {
+                    EXPOSE => host.invalidate(),
+                    CONFIGURE => {
+                        let e = event.configure;
+                        if e.width > 0 && e.height > 0 {
+                            host.resize(e.width as u32, e.height as u32)?;
+                        }
+                    }
+                    FOCUS_IN => {
+                        host.dispatch(Event::FocusGained);
+                    }
+                    FOCUS_OUT => {
+                        *last = None;
+                        host.dispatch(Event::FocusLost);
+                    }
+                    MOTION => {
+                        host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
+                        host.dispatch(Event::PointerMove(Point::new(
+                            event.input.x as f32,
+                            event.input.y as f32,
+                        )));
+                    }
+                    BUTTON_PRESS | BUTTON_RELEASE => {
+                        if let Some((x, y)) = button(host, event.input, last) {
+                            window.begin_move(x, y);
+                        }
+                    }
+                    KEY_PRESS | KEY_RELEASE => window.key(host, event.input),
+                    CLIENT_MESSAGE
+                        if event.client.message_type == window.c.protocols
+                            && event.client.format == 32
+                            && event.client.data[0] as Xid == window.c.delete =>
+                    {
+                        *closing = true;
+                    }
+                    DESTROY => {
+                        window.id = 0;
+                        *closing = true;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        /// Runs per-window work after the events: wakes, updates, ticks, cursor and painting.
+        fn service(&mut self) -> Result<(), String> {
+            for slot in &mut self.slots {
+                slot.host.pump_wakes();
+                let updates = slot.host.take_updates();
+                if !updates.is_empty() && slot.window.apply(updates) {
+                    slot.closing = true;
+                }
+                if slot.host.last_tick.is_some_and(|t| t.elapsed() >= FRAME) {
+                    slot.host.tick();
+                }
+                if slot.cursor != slot.host.input.cursor {
+                    slot.cursor = slot.host.input.cursor;
+                    slot.window.cursor(slot.cursor);
+                }
+                if slot.host.dirty && !slot.closing {
+                    slot.window.present(&mut slot.host)?;
+                }
+            }
+            self.close_finished();
+            Ok(())
+        }
+
+        fn close_finished(&mut self) {
+            let (closing, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.slots)
+                .into_iter()
+                .partition(|s| s.closing);
+            self.slots = open;
+            for mut slot in closing {
+                if let Some(handle) = slot.host.handle() {
+                    handle.close();
+                }
+                if !slot.host.input.blurred {
+                    slot.host.dispatch(Event::FocusLost);
+                }
+            }
+        }
+
+        fn run(&mut self) -> Result<(), String> {
+            let mut fds = [
+                PollFd {
+                    fd: unsafe { (self.conn.x.XConnectionNumber)(self.conn.display) },
+                    events: 1, // POLLIN
+                    revents: 0,
+                },
+                PollFd {
+                    fd: self.wake.read,
+                    events: 1,
+                    revents: 0,
+                },
+            ];
+            while !self.slots.is_empty() {
+                self.run_deferred();
+                // Bound batches so sustained pointer traffic cannot starve frames.
+                for _ in 0..64 {
+                    let mut event = XEvent { pad: [0; 24] };
+                    // XNextEvent initializes the union member selected by kind.
+                    unsafe {
+                        if (self.conn.x.XPending)(self.conn.display) == 0 {
+                            break;
+                        }
+                        (self.conn.x.XNextEvent)(self.conn.display, &mut event);
+                    }
+                    self.route(&event)?;
+                }
+                self.service()?;
+
+                // Drawing can enqueue events in Xlib's userspace queue.
+                if unsafe { (self.conn.x.XPending)(self.conn.display) } > 0 {
+                    continue;
+                }
+                let timeout = self
+                    .slots
+                    .iter()
+                    .filter_map(|s| s.host.last_tick)
+                    .map(|last| {
+                        FRAME
+                            .saturating_sub(last.elapsed())
+                            .as_nanos()
+                            .div_ceil(1_000_000) as i32
+                    })
+                    .min()
+                    .unwrap_or(-1);
+                if unsafe { poll(fds.as_mut_ptr().cast::<c_void>(), 2, timeout) } < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(format!("X11 poll: {error}"));
+                    }
+                }
+                // Drain before the next `pump_wakes` so a poke racing with the drain is
+                // never lost: queued work is always taken after the pipe is emptied.
+                if fds[1].revents != 0 {
+                    self.wake.drain();
+                    fds[1].revents = 0;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for X11WindowExecutor {
+        fn drop(&mut self) {
+            WAKE_FD.store(-1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl WindowCommandExecutor for X11WindowExecutor {
+        fn create(&mut self, settings: WindowSettings) -> Result<WindowId, WindowError> {
+            let scene = Scene::empty(settings.theme.palette.bg);
+            self.open_content(settings, WindowContent::Scene(scene))
+        }
+
+        fn screenshot(&mut self, id: WindowId) -> Result<Pixmap, WindowError> {
+            Ok(self.slot(id)?.host.frame())
+        }
+
+        fn apply(&mut self, id: WindowId, action: WindowAction) -> Result<(), WindowError> {
+            let slot = self.slot(id)?;
+            let (c, win) = (Rc::clone(&slot.window.c), slot.window.id);
+            let flush = || unsafe { (c.x.XFlush)(c.display) };
+            match action {
+                WindowAction::Close => slot.closing = true,
+                WindowAction::Resize(size) => unsafe {
+                    (c.x.XResizeWindow)(c.display, win, size.width as u32, size.height as u32);
+                    flush();
+                },
+                WindowAction::SetTitle(title) => {
+                    let title = CString::new(title)
+                        .map_err(|e| WindowError::CreationFailed(e.to_string()))?;
+                    unsafe { (c.x.XStoreName)(c.display, win, title.as_ptr()) };
+                    flush();
+                }
+                WindowAction::Focus => {
+                    unsafe { (c.x.XRaiseWindow)(c.display, win) };
+                    // _NET_ACTIVE_WINDOW, source indication 1 = normal application.
+                    slot.window
+                        .client_message(c.root, c"_NET_ACTIVE_WINDOW", [1, 0, 0, 0, 0]);
+                }
+                WindowAction::RequestRedraw => slot.host.invalidate(),
+                WindowAction::SetFullscreen(on) => {
+                    let fullscreen = slot.window.atom(c"_NET_WM_STATE_FULLSCREEN");
+                    slot.window.client_message(
+                        c.root,
+                        c"_NET_WM_STATE",
+                        [i64::from(on) as c_long, fullscreen as c_long, 0, 1, 0],
+                    );
+                }
+                WindowAction::SetChrome(chrome) => {
+                    slot.window.decorate(chrome.is_custom());
+                    slot.host.set_chrome(chrome);
+                    flush();
+                }
+                WindowAction::Minimize => unsafe {
+                    (c.x.XIconifyWindow)(c.display, win, c.screen);
+                },
+                WindowAction::Maximize => {
+                    let vertical = slot.window.atom(c"_NET_WM_STATE_MAXIMIZED_VERT");
+                    let horizontal = slot.window.atom(c"_NET_WM_STATE_MAXIMIZED_HORZ");
+                    // _NET_WM_STATE_ADD = 1.
+                    slot.window.client_message(
+                        c.root,
+                        c"_NET_WM_STATE",
+                        [1, vertical as c_long, horizontal as c_long, 1, 0],
+                    );
+                }
+                WindowAction::MoveTo(point) => unsafe {
+                    (c.x.XMoveWindow)(c.display, win, point.x as i32, point.y as i32);
+                    flush();
+                },
+                WindowAction::SetClickThrough(through) => {
+                    let WindowKind::Panel(mut style) = slot.host.kind() else {
+                        return Err(WindowError::CreationFailed(
+                            "Only panel windows can be click-through".into(),
+                        ));
+                    };
+                    style.click_through = through;
+                    slot.host.set_kind(WindowKind::Panel(style));
+                    slot.window.set_click_through(through);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Opens X11 windows and runs their event loop until the last one closes. Requires the
+    /// X11 runtime and a display. Windows may be normal or overlay panels.
+    pub fn run_windows(
+        windows: impl IntoIterator<Item = (WindowSettings, WindowContent)>,
+    ) -> Result<(), String> {
+        let mut windows = windows.into_iter().peekable();
+        if windows.peek().is_none() {
+            return Ok(());
+        }
+        let mut executor = X11WindowExecutor::connect()?;
+        for (settings, content) in windows {
+            executor
+                .open_content(settings, content)
+                .map_err(|e| e.to_string())?;
+        }
+        executor.run()
+    }
+
     /// Opens an X11 window, blocking until closed. Requires the X11 runtime and a display.
     pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
-        if config.width == 0
-            || config.height == 0
-            || config.width > u16::MAX.into()
-            || config.height > u16::MAX.into()
-        {
-            return Err("Invalid X11 window dimensions".into());
-        }
-        let mut window = Window::open(&config)?;
-        window.run(Host::new(config, widget)?)
+        run_windows([(
+            WindowSettings::from(config),
+            WindowContent::Widget(Box::new(widget)),
+        )])
     }
 }

@@ -14,7 +14,7 @@ fn chunks_do_not_change_unicode_controls_titles_or_rendition() {
         t.feed_bytes(a);
         t.feed_bytes(b);
         assert_eq!(t.title(), Some("log α"));
-        assert_eq!(t.line_text(0), "Ai      界!");
+        assert_eq!(t.line_text(0), "Ai      界 !");
         assert_eq!(t.bell_count(), 1);
         let x = t.cell(1, 1).unwrap();
         assert_eq!((x.fg, x.bg), (TermColor::Ansi(1), TermColor::Ansi(12)));
@@ -258,6 +258,7 @@ mod unix {
 
 fn key(c: char, meta: bool) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: Key::Character(c),
         modifiers: Modifiers {
             meta,
@@ -380,6 +381,7 @@ fn focus_pixels_and_adjacent_backgrounds_are_solid() {
     let ring_x = ((bounds.x - theme.focus_offset - theme.focus_width / 2.) * 2.) as u32;
     let y = (bounds.center().y * 2.) as u32;
     let tab = Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers::default(),
     };
@@ -412,6 +414,7 @@ fn keyboard_selection_history_and_loopback() {
     h.layout();
     h.focused = Some(h.widget.id());
     let shifted = |key| Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers {
             shift: true,

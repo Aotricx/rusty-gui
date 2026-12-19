@@ -28,6 +28,7 @@ fn up(pos: Point) -> Event {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -200,6 +201,7 @@ fn editor_drag_word_line_and_clipboard_history() {
         assert_eq!(h.widget.selected_text(), selected);
     }
     let cmd = |c, shift| Event::KeyDown {
+        keypad: false,
         key: Key::Character(c),
         modifiers: Modifiers {
             ctrl: true,
