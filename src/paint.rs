@@ -1315,16 +1315,26 @@ impl<'a> Canvas<'a> {
                 u32::from(color.g) * a + 128,
                 u32::from(color.b) * a + 128,
             ];
+            // Over empty pixels the source is the result; over translucent ones a flat area of
+            // equal pixels (a panel over a panel) repeats the previous answer.
+            let empty = [color.r, color.g, color.b, color.a];
+            let mut last: Option<([u8; 4], [u8; 4])> = None;
             for chunk in self.pixmap.data[start..end].chunks_exact_mut(4) {
                 if chunk[3] == 255 {
                     for c in 0..3 {
                         let t = src[c] + u32::from(chunk[c]) * inv;
                         chunk[c] = ((t + (t >> 8)) >> 8) as u8;
                     }
+                } else if chunk[3] == 0 {
+                    chunk.copy_from_slice(&empty);
+                } else if let Some((_, to)) = last.filter(|(from, _)| from[..] == chunk[..]) {
+                    chunk.copy_from_slice(&to);
                 } else {
-                    let dst = Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]);
-                    let out = color.blend_over(dst);
-                    chunk.copy_from_slice(&[out.r, out.g, out.b, out.a]);
+                    let from = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                    let out = color.blend_over(Color::rgba(from[0], from[1], from[2], from[3]));
+                    let to = [out.r, out.g, out.b, out.a];
+                    chunk.copy_from_slice(&to);
+                    last = Some((from, to));
                 }
             }
         }
