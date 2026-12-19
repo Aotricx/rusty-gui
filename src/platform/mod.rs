@@ -2,6 +2,7 @@
 //! built directly on system libraries with zero third-party crate dependencies.
 
 pub mod chrome;
+pub mod daemon;
 pub mod dbus;
 pub mod dialogs;
 pub mod events;
@@ -13,10 +14,12 @@ pub mod notify;
 pub mod permissions;
 pub mod power;
 pub mod process;
+pub mod proctable;
 pub mod safe_open;
 pub mod single_instance;
 pub mod tray;
 pub mod wake;
+pub mod watch;
 #[cfg(windows)]
 pub(crate) mod win32;
 

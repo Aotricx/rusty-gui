@@ -5,9 +5,13 @@ mod parser;
 pub mod pty;
 
 pub use grid::{Cell, CellFlags, CursorStyle, TermColor, TerminalGrid, TerminalState};
+#[cfg(windows)]
+pub use pty::ConPty;
 #[cfg(unix)]
 pub use pty::PosixPty;
-pub use pty::{MemoryPty, Pty};
+pub use pty::{
+    MemoryPty, NativePty, OUTPUT_QUEUE_BYTES, Pty, PtyCommand, PtyExit, PtySignal, PtyWaker,
+};
 
 use crate::{Key, Modifiers};
 

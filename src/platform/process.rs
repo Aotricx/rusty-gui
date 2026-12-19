@@ -36,9 +36,47 @@ pub enum WatchStrategy {
 }
 
 #[cfg(unix)]
-pub use unix::{ExitInterrupt, ExitWatch, kill_process_group, release_process_group};
+pub use unix::{
+    ExitInterrupt, ExitWatch, kill_process_group, release_process_group, signal_process_group,
+};
+#[cfg(windows)]
+pub(crate) use windows_impl::Job;
 #[cfg(windows)]
 pub use windows_impl::{ExitInterrupt, ExitWatch, kill_process_group, release_process_group};
+
+/// Asks every process in group `pgid` to terminate: `SIGTERM` on Unix; on Windows, which has
+/// no polite group request, the job is terminated like [`kill_process_group`].
+///
+/// # Errors
+/// As [`kill_process_group`].
+pub fn terminate_process_group(pgid: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        signal_process_group(pgid, GroupSignal::Term)
+    }
+    #[cfg(windows)]
+    {
+        kill_process_group(pgid)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pgid;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// A signal that can be sent to a whole process group with [`signal_process_group`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupSignal {
+    /// Polite termination request (`SIGTERM`).
+    Term,
+    /// Interrupt, like Ctrl+C (`SIGINT`).
+    Int,
+    /// Hang-up (`SIGHUP`).
+    Hup,
+    /// Unconditional kill (`SIGKILL`).
+    Kill,
+}
 
 /// Starts `cmd` as the leader of a new process group, so that [`kill_process_group`] with
 /// the returned child's id ends it and all of its descendants. On Windows the child is
@@ -72,7 +110,7 @@ pub fn spawn_group_leader(cmd: &mut Command) -> io::Result<Child> {
 
 #[cfg(unix)]
 mod unix {
-    use super::{WaitOutcome, WatchStrategy};
+    use super::{GroupSignal, WaitOutcome, WatchStrategy};
     use std::ffi::c_int;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -138,9 +176,24 @@ mod unix {
     /// # Errors
     /// `InvalidInput` as above, `NotFound` when no such group exists, otherwise the OS error.
     pub fn kill_process_group(pgid: u32) -> io::Result<()> {
+        signal_process_group(pgid, GroupSignal::Kill)
+    }
+
+    /// Sends `signal` to every process in group `pgid` (`kill(-pgid, signal)`), with the
+    /// same validation and errors as [`kill_process_group`].
+    ///
+    /// # Errors
+    /// `InvalidInput`, `NotFound` when no such group exists, otherwise the OS error.
+    pub fn signal_process_group(pgid: u32, signal: GroupSignal) -> io::Result<()> {
         let pgid = check_pid(pgid)?;
+        let number = match signal {
+            GroupSignal::Hup => 1,
+            GroupSignal::Int => 2,
+            GroupSignal::Kill => SIGKILL,
+            GroupSignal::Term => 15,
+        };
         // SAFETY: plain syscall; the negated id is a validated process group.
-        if unsafe { kill(-pgid, SIGKILL) } == 0 {
+        if unsafe { kill(-pgid, number) } == 0 {
             return Ok(());
         }
         let err = io::Error::last_os_error();
@@ -621,41 +674,65 @@ mod windows_impl {
         JOBS.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
+    /// A kill-on-close job object.
+    pub(crate) struct Job(Owned);
+    impl Job {
+        /// Creates an anonymous job whose processes die when it is closed.
+        pub(crate) fn new() -> io::Result<Self> {
+            // SAFETY: null attributes and name create an anonymous job.
+            let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if job.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = Owned(job);
+            let limits = ExtendedLimits {
+                basic: BasicLimits {
+                    limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    ..BasicLimits::default()
+                },
+                ..ExtendedLimits::default()
+            };
+            // SAFETY: `limits` is a live, correctly laid out JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&raw const limits).cast(),
+                    std::mem::size_of::<ExtendedLimits>() as u32,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Job(job))
+        }
+        /// Adds the process behind `process` to the job.
+        pub(crate) fn assign(&self, process: Handle) -> io::Result<()> {
+            // SAFETY: both handles are valid for the call.
+            if unsafe { AssignProcessToJobObject((self.0).0, process) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        /// Terminates every process in the job.
+        pub(crate) fn terminate(&self) -> io::Result<()> {
+            // SAFETY: valid job handle.
+            if unsafe { TerminateJobObject((self.0).0, 1) } != 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        }
+    }
+
     /// Puts a freshly spawned child into its own kill-on-close job object.
     pub(super) fn adopt(child: &Child) -> io::Result<()> {
-        // SAFETY: null attributes and name create an anonymous job.
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let job = Owned(job);
-        let limits = ExtendedLimits {
-            basic: BasicLimits {
-                limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                ..BasicLimits::default()
-            },
-            ..ExtendedLimits::default()
-        };
-        // SAFETY: `limits` is a live, correctly laid out JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
-        let ok = unsafe {
-            SetInformationJobObject(
-                job.0,
-                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
-                (&raw const limits).cast(),
-                std::mem::size_of::<ExtendedLimits>() as u32,
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: both handles are valid for the call.
-        if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let job = Job::new()?;
+        job.assign(child.as_raw_handle())?;
         jobs()
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(child.id(), job);
+            .insert(child.id(), job.0);
         Ok(())
     }
 
