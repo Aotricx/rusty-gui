@@ -33,6 +33,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
+| Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. See `examples/action_strip.rs`. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |

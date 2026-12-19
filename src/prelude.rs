@@ -92,8 +92,8 @@ pub use crate::tree::{
 };
 pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use crate::widgets::{
-    ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AgentAvatar, AgentCard,
-    ArtifactAction, ArtifactCard, ArtifactKind, Avatar, AvatarSize, AvatarStatus, Badge,
+    ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AgentAvatar,
+    AgentCard, ArtifactAction, ArtifactCard, ArtifactKind, Avatar, AvatarSize, AvatarStatus, Badge,
     BalancedGrid, Bars, Button, ButtonSize, ButtonVariant, Card, CardVariant, ChainOfThought,
     ChainStep, Checkbox, Checkpoint, Chip, Citation, CodeBlock, Collapse, ColorPicker, Column,
     ColumnAlign, ComboBox, Component, Confirmation, ConfirmationState, Container, ContentFit,

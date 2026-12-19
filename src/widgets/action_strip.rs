@@ -1,0 +1,339 @@
+//! Keyed toolbar controls for standalone and composite widgets.
+
+use crate::{FontWeight, WidgetRole, prelude::*, widgets::draw_icon};
+use std::collections::HashMap;
+
+struct Part {
+    key: String,
+    label: String,
+    icon: Option<IconName>,
+    rect: Rect,
+    on: bool,
+}
+/// A keyed row of buttons. Use the action builder for a standalone toolbar.
+/// Composite widgets can call start, add, nodes and event for custom placement.
+pub struct ActionStrip {
+    id: WidgetId,
+    gap: f32,
+    pending: Option<String>,
+    items: Vec<(String, String, Option<IconName>, bool)>,
+    parts: Vec<Part>,
+    ids: HashMap<String, WidgetId>,
+    /// Current key, including an optional external field.
+    pub focus: String,
+    /// Whether focus was set through keyboard navigation.
+    pub keyboard: bool,
+    hover: String,
+    pressed: String,
+}
+impl Default for ActionStrip {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl ActionStrip {
+    /// Empty strip with no active controls.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            gap: Theme::default_dark().spacing.s2,
+            pending: None,
+            items: vec![],
+            parts: vec![],
+            ids: HashMap::new(),
+            focus: String::new(),
+            keyboard: false,
+            pressed: String::new(),
+            hover: String::new(),
+        }
+    }
+    /// Append a labelled button. Keys must be unique. An empty key displays static text.
+    #[must_use]
+    pub fn action(
+        mut self,
+        key: &str,
+        label: &str,
+        icon: Option<IconName>,
+        selected: bool,
+    ) -> Self {
+        self.items.push((key.into(), label.into(), icon, selected));
+        self
+    }
+    /// Consume the most recent activation from standalone event dispatch.
+    pub fn take_action(&mut self) -> Option<String> {
+        self.pending.take()
+    }
+    /// Set the spacing between trailing icons in a composite layout.
+    pub fn set_gap(&mut self, gap: f32) {
+        self.gap = gap.max(0.)
+    }
+
+    /// Clear placement for a new layout pass, retaining stable control IDs.
+    pub fn start(&mut self) {
+        self.parts.clear()
+    }
+    /// Place a keyed button or an unkeyed label in a custom rectangle.
+    pub fn add(&mut self, key: &str, label: &str, rect: Rect, icon: Option<IconName>, on: bool) {
+        if rect.is_empty() {
+            return;
+        }
+        self.ids.entry(key.into()).or_insert_with(WidgetId::next);
+        self.parts.push(Part {
+            key: key.into(),
+            label: label.into(),
+            icon,
+            rect,
+            on,
+        });
+    }
+    /// Place as many trailing icon buttons as fit and return the remaining right edge.
+    pub fn tools(&mut self, r: Rect, actions: &[(&str, &str, IconName)]) -> f32 {
+        let mut x = r.right();
+        let start = self.parts.len();
+        for (k, l, i) in actions.iter().rev() {
+            if x - r.height < r.x {
+                break;
+            }
+            x -= r.height;
+            self.add(k, l, Rect::new(x, r.y, r.height, r.height), Some(*i), false);
+            x -= self.gap
+        }
+        self.parts[start..].reverse();
+        x
+    }
+    /// Interactive layout nodes for the current placement.
+    pub fn nodes(&self) -> Vec<LayoutNode> {
+        self.parts
+            .iter()
+            .filter(|p| !p.key.is_empty())
+            .map(|p| {
+                LayoutNode::new(
+                    self.ids[&p.key],
+                    p.label.clone(),
+                    WidgetRole::Control,
+                    p.rect,
+                )
+                .with_interactive(true)
+            })
+            .collect()
+    }
+    /// Paint the current placement, including its local keyboard focus.
+    pub fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        for part in &self.parts {
+            let r = part.rect;
+            let corner = CornerRadii::all(t.radii.md);
+            let live = !part.key.is_empty();
+            let ink = if part.on { p.accent_ink } else { p.text };
+            if live {
+                if self.pressed == part.key {
+                    c.fill_rounded_rect(r, corner, p.press)
+                } else if part.on {
+                    c.fill_rounded_rect(r, corner, p.selected)
+                } else if self.hover == part.key {
+                    c.fill_rounded_rect(r, corner, p.hover)
+                }
+                if self.focus == part.key && self.keyboard {
+                    c.draw_focus_ring(r, corner, t.focus_width, t.focus_offset, p.focus)
+                }
+            }
+            c.push_clip(r);
+            let mut x = r.x + t.spacing.s2;
+            let icon_only = part.icon.is_some() && r.width <= r.height;
+            if let Some(icon) = part.icon {
+                let left = if icon_only {
+                    r.center().x - t.spacing.s2
+                } else {
+                    x
+                };
+                draw_icon(
+                    c,
+                    Rect::new(
+                        left,
+                        r.center().y - t.spacing.s2,
+                        t.spacing.s4,
+                        t.spacing.s4,
+                    ),
+                    icon,
+                    1.5,
+                    ink,
+                );
+                x += t.spacing.s6
+            }
+            if !icon_only {
+                let label = Rect::new(x, r.y, (r.right() - x - t.spacing.s2).max(0.), r.height);
+                let size = if ctx.compact {
+                    t.type_scale.copy_lg
+                } else {
+                    t.type_scale.copy
+                };
+                super::label(
+                    c,
+                    label,
+                    &fit(&part.label, size, label.width),
+                    size,
+                    ink,
+                    false,
+                );
+            }
+            c.pop_clip()
+        }
+    }
+    fn hit(&self, pos: Point) -> String {
+        self.parts
+            .iter()
+            .find(|p| p.rect.contains_half_open(pos))
+            .map_or_else(String::new, |p| p.key.clone())
+    }
+    /// Route a composite event with optional external field keys after the buttons. An empty returned key requests a repaint.
+    pub fn event(&mut self, e: &Event, fields: &[&str]) -> Option<String> {
+        match e {
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if !self.pressed.is_empty() => {
+                self.pressed.clear();
+                return Some(String::new());
+            }
+            Event::PointerMove(pos) => {
+                let hit = self.hit(*pos);
+                if hit != self.hover {
+                    self.hover = hit;
+                    return Some(String::new());
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.keyboard = false;
+                self.pressed = self.hit(*pos);
+                if !self.pressed.is_empty() {
+                    self.focus = self.pressed.clone();
+                    return Some(String::new());
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if !self.pressed.is_empty() => {
+                let key = std::mem::take(&mut self.pressed);
+                return Some(if key == self.hit(*pos) {
+                    key
+                } else {
+                    String::new()
+                });
+            }
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+                ..
+            } => {
+                self.keyboard = true;
+                let mut order = self
+                    .parts
+                    .iter()
+                    .map(|p| p.key.as_str())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>();
+                order.extend_from_slice(fields);
+                if !order.is_empty() {
+                    let i = order.iter().position(|k| *k == self.focus).map_or(0, |i| {
+                        if modifiers.shift {
+                            (i + order.len() - 1) % order.len()
+                        } else {
+                            (i + 1) % order.len()
+                        }
+                    });
+                    self.focus = order[i].into();
+                    return Some(String::new());
+                }
+            }
+            Event::KeyDown {
+                key: Key::Enter | Key::Character(' '),
+                ..
+            } if self
+                .parts
+                .iter()
+                .any(|p| !p.key.is_empty() && p.key == self.focus) =>
+            {
+                return Some(self.focus.clone());
+            }
+            _ => {}
+        }
+        None
+    }
+    /// Build the context for an external field on this focus chain.
+    pub fn local<'a>(&self, ctx: &UiContext<'a>, key: &str, id: WidgetId) -> UiContext<'a> {
+        UiContext {
+            focused: (self.focus == key).then_some(id),
+            focus_visible: self.keyboard,
+            ..*ctx
+        }
+    }
+}
+fn fit(text: &str, size: f32, width: f32) -> String {
+    let fits = |s: &str| crate::font::measure_text(s, size, FontWeight::Medium).width <= width;
+    if fits(text) {
+        return text.into();
+    }
+    let chars: Vec<_> = text.chars().collect();
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&(chars[..mid].iter().collect::<String>() + "…")) {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    chars[..lo].iter().collect::<String>() + "…"
+}
+impl Widget for ActionStrip {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        Size::new(c.max_width, ctx.control_height().min(c.max_height))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.start();
+        self.gap = if ctx.compact {
+            ctx.theme.spacing.touch_gap
+        } else {
+            ctx.theme.spacing.s2
+        };
+        let h = ctx.control_height().min(r.height);
+        let n = self.items.len().max(1) as f32;
+        let w = ((r.width + self.gap) / n - self.gap).max(0.);
+        for i in 0..self.items.len() {
+            let (k, l, icon, selected) = self.items[i].clone();
+            self.add(
+                &k,
+                &l,
+                Rect::new(r.x + (w + self.gap) * i as f32, r.y, w, h),
+                icon,
+                selected,
+            );
+        }
+        LayoutNode::new(self.id, "Actions", WidgetRole::Container, r).with_children(self.nodes())
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.paint(c, ctx)
+    }
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        if let Some(key) = self.event(e, &[]) {
+            if !key.is_empty() {
+                self.pending = Some(key)
+            }
+            EventResponse {
+                request_focus: matches!(e, Event::PointerDown { .. } | Event::KeyDown { .. }),
+                ..EventResponse::HANDLED_REPAINT
+            }
+        } else {
+            EventResponse::IGNORED
+        }
+    }
+}

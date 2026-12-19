@@ -254,6 +254,8 @@ pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
 pub use balanced_grid::BalancedGrid;
+mod action_strip;
+pub use action_strip::ActionStrip;
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use card::{Card, CardVariant, Tile, TileStrip};
 pub use code_block::CodeBlock;
