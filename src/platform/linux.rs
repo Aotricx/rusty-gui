@@ -127,6 +127,42 @@ pub(in crate::platform) mod desktop {
             }
         }
 
+        /// Lays out the widget tree for the Windows UI Automation provider, returning the root
+        /// node and the focused widget (`None` while the window is inactive).
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn accessibility_layout(
+            &mut self,
+        ) -> (crate::LayoutNode, Option<WidgetId>) {
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let size = self.presenter.surface().physical_size();
+            let bounds = Rect::new(0., 0., size.width as f32, size.height as f32);
+            let root = self
+                .widget
+                .layout(bounds.inset(Insets::all(ctx.theme.spacing.s6)), &ctx);
+            (root, self.focus.filter(|_| !self.input.blurred))
+        }
+
+        /// Performs an assistive-technology action exactly like the equivalent input.
+        #[cfg(target_os = "windows")]
+        pub(in crate::platform) fn perform_accessibility_action(
+            &mut self,
+            target: WidgetId,
+            action: &crate::AccessAction,
+            center: crate::Point,
+        ) {
+            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let (response, focus) =
+                self.input
+                    .perform_action(self.widget.as_mut(), target, action, center, ctx);
+            self.dirty |= response.needs_repaint || self.focus != focus;
+            self.focus = focus;
+            if self.input.armed {
+                self.last_tick.get_or_insert_with(Instant::now);
+            } else {
+                self.last_tick = None;
+            }
+        }
+
         /// Lays out, records the widget as a scene, re-renders only the damaged tiles and
         /// converts only the damaged rectangles to BGRA. See [`Host::damage_rects`].
         pub(in crate::platform) fn render(&mut self) -> Result<(), String> {

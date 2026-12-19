@@ -12,6 +12,8 @@ pub mod linux;
 
 #[cfg(target_os = "windows")]
 pub mod windows;
+#[cfg(target_os = "windows")]
+mod windows_accessibility;
 
 use crate::theme::Theme;
 use crate::widget::Widget;
