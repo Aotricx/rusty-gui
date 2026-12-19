@@ -247,6 +247,26 @@ fn table_header_gaps_separate_sort_targets_without_spacing_desktop_rows() {
     }
 }
 #[test]
+fn table_divider_spans_the_gap_below_the_final_header_line() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for width in [220, 368] {
+                let mut h = HeadlessHost::new(table(), theme.clone(), width, 460, 2., compact);
+                let findings = h.audit();
+                assert!(findings.is_empty(), "{findings:?}");
+                let n = h.layout();
+                let bottom = n.children[2].bounds.bottom();
+                let body = n.children[3].bounds;
+                let image = h.render();
+                let y = ((bottom + body.y) * 0.5 * h.scale_factor) as u32;
+                for x in (body.x * h.scale_factor) as u32..(body.right() * h.scale_factor) as u32 {
+                    assert_eq!(image.pixel(x, y), theme.palette.border_subtle);
+                }
+            }
+        }
+    }
+}
+#[test]
 fn table_navigation_and_stacked_labels() {
     for compact in [true, false] {
         let mut h = host(table(), compact);

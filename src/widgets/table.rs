@@ -489,7 +489,16 @@ impl Widget for Table {
             }
             label(c, slot, &col.header, t.type_scale.label, p.text, false);
         }
-        c.push_clip(self.body.bounds);
+        let body = self.body.bounds;
+        if let Some(last) = self.headers.last() {
+            let h = t.focus_width * 0.5;
+            let gap = body.y - last.bounds.bottom();
+            if gap >= h && body.height > 0. {
+                let y = body.y - (gap + h) * 0.5;
+                c.fill_rect(Rect::new(body.x, y, body.width, h), p.border_subtle);
+            }
+        }
+        c.push_clip(body);
         for i in self.body.visible() {
             let style = self.row_style(i, ctx);
             let bg = style.fill;
