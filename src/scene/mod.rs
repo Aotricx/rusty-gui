@@ -2,11 +2,15 @@
 
 pub mod batch;
 pub mod damage;
+pub mod order;
 pub mod primitive;
 pub mod recorder;
 
 pub use batch::{Batch, BatchKey, BlendMode, PipelineKind, batch_key_for};
 pub use damage::{Damage, DamageTracker};
+pub use order::{
+    BoundsIndex, DrawClass, PlannedBatch, RenderPlan, assign_levels, sequential_draw_calls,
+};
 pub use primitive::{
     CirclePrim, ImageData, ImagePrim, LinePrim, MAX_IMAGE_BYTES, Primitive, Quad, Shadow, TextRun,
     TextureId,

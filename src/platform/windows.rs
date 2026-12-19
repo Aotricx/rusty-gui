@@ -62,6 +62,7 @@ mod win32 {
     use crate::{
         DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, Widget, WindowConfig,
         input::{CursorIcon, committed_text},
+        renderer::{PixelRect, crop_rect},
     };
     use std::cell::RefCell;
     use std::ffi::{OsString, c_void};
@@ -295,6 +296,8 @@ mod win32 {
         text: Utf16Input,
         timer: bool,
         error: Option<String>,
+        /// Reused staging buffer for the damaged sub-rectangle handed to GDI.
+        scratch: Vec<u8>,
     }
 
     // One blocking message pump per calling thread. Never hold an exclusive
@@ -309,32 +312,58 @@ mod win32 {
                 let mut paint: Paint = std::mem::zeroed();
                 let dc = BeginPaint(self.hwnd, &mut paint);
                 if !dc.is_null() {
-                    let (w, h, data) = self.host.paint();
-                    let (w, h) = (w as i32, h as i32);
-                    let info = BitmapInfoHeader {
-                        size: size_of::<BitmapInfoHeader>() as u32,
-                        width: w,
-                        height: -h,
-                        planes: 1,
-                        bits: 32,
-                        ..Default::default()
-                    };
-                    // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
-                    StretchDIBits(
-                        dc,
-                        0,
-                        0,
-                        w,
-                        h,
-                        0,
-                        0,
-                        w,
-                        h,
-                        data.as_ptr().cast(),
-                        &info,
-                        0,
-                        0x00cc0020,
-                    );
+                    // Normally rendered in `sync`; this only covers state changed since.
+                    if self.host.dirty {
+                        if let Err(error) = self.host.render() {
+                            self.error = Some(error);
+                        }
+                    }
+                    let (w, h, data) = self.host.pixels();
+                    // GDI reports the invalid region's bounding box: present only that part.
+                    let x0 = paint.rect.left.clamp(0, w as i32) as u32;
+                    let y0 = paint.rect.top.clamp(0, h as i32) as u32;
+                    let x1 = paint.rect.right.clamp(0, w as i32) as u32;
+                    let y1 = paint.rect.bottom.clamp(0, h as i32) as u32;
+                    if x0 < x1 && y0 < y1 {
+                        let area = PixelRect {
+                            x: x0,
+                            y: y0,
+                            width: x1 - x0,
+                            height: y1 - y0,
+                        };
+                        let full = area.width == w && area.height == h;
+                        let pixels: *const c_void = if full {
+                            data.as_ptr().cast()
+                        } else {
+                            // Tightly packed copy: no ambiguity about DIB source origin.
+                            crop_rect(data, w, &area, &mut self.scratch);
+                            self.scratch.as_ptr().cast()
+                        };
+                        let info = BitmapInfoHeader {
+                            size: size_of::<BitmapInfoHeader>() as u32,
+                            width: area.width as i32,
+                            height: -(area.height as i32),
+                            planes: 1,
+                            bits: 32,
+                            ..Default::default()
+                        };
+                        // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
+                        StretchDIBits(
+                            dc,
+                            area.x as i32,
+                            area.y as i32,
+                            area.width as i32,
+                            area.height as i32,
+                            0,
+                            0,
+                            area.width as i32,
+                            area.height as i32,
+                            pixels,
+                            &info,
+                            0,
+                            0x00cc0020,
+                        );
+                    }
                 }
                 EndPaint(self.hwnd, &paint);
             }
@@ -354,7 +383,22 @@ mod win32 {
                     }
                 }
                 if self.host.dirty {
-                    InvalidateRect(self.hwnd, null(), 0);
+                    // Re-render only damaged tiles now, then invalidate just those rectangles
+                    // so WM_PAINT blits sub-rectangles instead of the whole client area.
+                    match self.host.render() {
+                        Ok(()) => {
+                            for r in self.host.damage_rects() {
+                                let rect = Rect {
+                                    left: r.x as i32,
+                                    top: r.y as i32,
+                                    right: (r.x + r.width) as i32,
+                                    bottom: (r.y + r.height) as i32,
+                                };
+                                InvalidateRect(self.hwnd, &rect, 0);
+                            }
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
                 }
                 let captured = GetCapture() == self.hwnd;
                 if self.host.input.capture.captured().is_some() {
@@ -618,6 +662,7 @@ mod win32 {
                 timer: false,
                 text: Utf16Input::default(),
                 error: None,
+                scratch: Vec::new(),
             };
             window.sync();
             WINDOW.set(Some(window));
