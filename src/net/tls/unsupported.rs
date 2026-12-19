@@ -5,6 +5,16 @@ use std::time::Duration;
 
 pub(super) struct Stream;
 
+pub(super) fn handshake(
+    _: std::net::TcpStream,
+    _: &str,
+    _: &TlsConfig,
+) -> Result<Stream, TlsError> {
+    Err(TlsError::Unavailable(
+        "no TLS backend for this platform".into(),
+    ))
+}
+
 pub(super) fn connect(_: &str, _: u16, _: &TlsConfig) -> Result<Stream, TlsError> {
     Err(TlsError::Unavailable(
         "no TLS backend for this platform".into(),

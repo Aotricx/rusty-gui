@@ -1332,3 +1332,145 @@ fn field_of_jwk_d(key: &P256SecretKey) -> String {
     let d = base64url_decode(field(&jwk, "d")).expect("d decodes");
     hex_encode(&d)
 }
+
+#[test]
+fn sha1_and_hmac_sha1_vectors() {
+    assert_eq!(
+        hex_encode(&sha1(b"abc")),
+        "a9993e364706816aba3e25717850c26c9cd0d89d"
+    );
+    assert_eq!(
+        hex_encode(&sha1(b"")),
+        "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    );
+    let long = sha1(&vec![b'a'; 1_000_000]);
+    assert_eq!(
+        hex_encode(&long),
+        "34aa973cd4c4daa4f61eeb2bdbad27316534016f"
+    );
+    // RFC 2202 cases 1, 2 and 6 (key longer than a block).
+    assert_eq!(
+        hex_encode(&hmac_sha1(&[0x0b; 20], b"Hi There")),
+        "b617318655057264e28bc0b6fb378c8ef146be00"
+    );
+    assert_eq!(
+        hex_encode(&hmac_sha1(b"Jefe", b"what do ya want for nothing?")),
+        "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+    );
+    assert_eq!(
+        hex_encode(&hmac_sha1(
+            &[0xaa; 80],
+            b"Test Using Larger Than Block-Size Key - Hash Key First"
+        )),
+        "aa4ae5e15272d00e95705637ce8a3b55ed402112"
+    );
+    let data = pattern(300, 3);
+    for split in [0, 1, 63, 64, 65, 200] {
+        let mut s = Sha1::new();
+        s.update(&data[..split]);
+        s.update(&data[split..]);
+        assert_eq!(s.finalize(), sha1(&data));
+    }
+}
+
+#[test]
+fn hotp_rfc4226_vectors() {
+    let key = b"12345678901234567890";
+    let want = [
+        "755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871",
+        "520489",
+    ];
+    for (counter, code) in want.iter().enumerate() {
+        assert_eq!(hotp(key, counter as u64, 6).expect("digits"), *code);
+    }
+    assert!(hotp(key, 0, 0).is_err());
+    assert!(hotp(key, 0, 10).is_err());
+}
+
+#[test]
+fn totp_rfc6238_sha1_vectors() {
+    let key = b"12345678901234567890";
+    for (time, code) in [
+        (59u64, "94287082"),
+        (1111111109, "07081804"),
+        (1111111111, "14050471"),
+        (1234567890, "89005924"),
+        (2000000000, "69279037"),
+        (20000000000, "65353130"),
+    ] {
+        assert_eq!(totp(key, time, 30, 8).expect("totp"), code);
+    }
+    assert!(totp(key, 1, 0, 6).is_err());
+}
+
+#[test]
+fn totp_secret_parsing_matches_the_sdk_forms() {
+    let secret = base32_encode(b"12345678901234567890");
+    assert_eq!(secret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    let plain = TotpSecret::parse("gezd gnbv-gy3t qojq GEZDGNBVGY3TQOJQ====").expect("base32");
+    assert_eq!(plain.code_at(59), "287082");
+    let uri = TotpSecret::parse(&format!(
+        "otpauth://totp/Acme:ada@example.com?secret={secret}&issuer=Acme&digits=8"
+    ))
+    .expect("uri");
+    assert_eq!(uri.code_at(59), "94287082");
+    assert!(TotpSecret::parse("").is_err());
+    assert!(TotpSecret::parse("not base32!1").is_err());
+    assert!(TotpSecret::parse("otpauth://hotp/x?secret=GEZDGNBV").is_err());
+    assert!(TotpSecret::parse("otpauth://totp/x?secret=GEZDGNBV&algorithm=SHA256").is_err());
+    assert_eq!(
+        base32_decode(&base32_encode(&pattern(33, 1))).expect("round trip"),
+        pattern(33, 1)
+    );
+}
+
+#[test]
+fn x25519_rfc7748_vectors() {
+    let k = arr::<32>("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    let u = arr::<32>("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    let out = X25519SecretKey::from_bytes(k)
+        .diffie_hellman(&X25519PublicKey::from_bytes(u))
+        .expect("dh");
+    assert_eq!(
+        hex_encode(&out),
+        "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"
+    );
+    let alice = X25519SecretKey::from_bytes(arr(
+        "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+    ));
+    let bob = X25519SecretKey::from_bytes(arr(
+        "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+    ));
+    assert_eq!(
+        hex_encode(&alice.public_key().to_bytes()),
+        "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+    );
+    assert_eq!(
+        hex_encode(&bob.public_key().to_bytes()),
+        "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
+    );
+    let ab = alice.diffie_hellman(&bob.public_key()).expect("ab");
+    assert_eq!(ab, bob.diffie_hellman(&alice.public_key()).expect("ba"));
+    assert_eq!(
+        hex_encode(&ab),
+        "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+    );
+}
+
+#[test]
+fn x25519_der_round_trip_and_low_order_rejection() {
+    let mut rng = TestRandom::new(b"x25519");
+    let key = X25519SecretKey::generate(&mut rng).expect("generate");
+    let again = X25519SecretKey::from_pkcs8_der(&key.to_pkcs8_der()).expect("pkcs8");
+    assert_eq!(key.public_key(), again.public_key());
+    let spki = key.public_key().to_spki_der();
+    assert_eq!(spki.len(), 44);
+    assert_eq!(
+        X25519PublicKey::from_spki_der(&spki).expect("spki"),
+        key.public_key()
+    );
+    assert!(X25519PublicKey::from_spki_der(&spki[1..]).is_err());
+    assert!(X25519SecretKey::from_pkcs8_der(&[0; 48]).is_err());
+    let zero = X25519PublicKey::from_bytes([0; 32]);
+    assert!(key.diffie_hellman(&zero).is_err());
+}

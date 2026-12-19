@@ -22,6 +22,12 @@
 - `Router` for container event, focus and hover routing.
 - `civil`: TZif parsing, local UTC offset and date formatting.
 - Add `rusty_gui::crypto`: SHA-2, HMAC, HKDF, AES-256-GCM, P-256 (ECDSA with RFC 6979, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, DEFLATE/gzip/zlib and OS randomness, with no dependencies.
+- `platform::power::KeepAwake`: RAII keep-awake (IOPMAssertion on macOS, a logind inhibitor lock held through `systemd-inhibit` on Linux, `SetThreadExecutionState` on a dedicated thread on Windows), released on drop.
+- `platform::idle::idle_time` / `idle_seconds`: system-wide user idle time (IOHIDSystem `HIDIdleTime`; X11 MIT-SCREEN-SAVER or the Mutter / KDE session-bus idle monitors on Linux; `GetLastInputInfo` on Windows).
+- `platform::metrics::Sampler`: CPU per core and total, memory and swap, disks and disk IO, network throughput, battery, temperatures, fans, GPU utilisation, thermal state and per-process CPU and memory by pid, with absent readings reported as `None` plus a reason in `Machine::unavailable`.
+- `platform::permissions`: privacy status, request and System Settings deep links for Screen Recording, Accessibility, Microphone, per-app Automation and Full Disk Access (macOS; the Windows microphone consent switch; "not applicable" elsewhere).
+- `crypto`: `Sha1`, `sha1`, `hmac_sha1`, RFC 4226 `hotp`, RFC 6238 `totp`, `TotpSecret` (base32 and `otpauth://` parsing), `base32_encode` / `base32_decode`, and X25519 (`X25519SecretKey`, `X25519PublicKey`, RFC 7748, SPKI and PKCS#8 DER) for the vault's device key wrap.
+- `net::tls::upgrade` (STARTTLS): upgrades an already connected, already used `TcpStream` to TLS with the same chain and host verification as `connect`, for IMAP and SMTP. OpenSSL uses `SSL_set_fd`, SChannel drives the handshake over the socket, and macOS (Network.framework cannot adopt a descriptor) carries the socket through a one-shot loopback relay with the server name and trust checked against the real host.
 
 ## 0.1.0 — Initial open-source release
 
