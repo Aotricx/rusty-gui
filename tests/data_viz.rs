@@ -137,6 +137,62 @@ fn meter_tracks_segments_parts_and_marker() {
     assert_eq!(d.pixel(123, 24), p.surface);
 }
 #[test]
+fn meter_parts_leave_clear_gaps_at_share_boundaries() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let ctx = UiContext {
+                compact,
+                ..context(&t)
+            };
+            let p = &t.palette;
+            let mut meter = Meter::new(1.).with_parts(
+                [(0.4, p.success), (0.28, p.warning), (0.16, p.info)]
+                    .map(|(fraction, color)| MeterPart { fraction, color })
+                    .to_vec(),
+            );
+            let bounds = Rect::new(0., 0., 200., 24.);
+            let findings = audit_tree(&meter.layout(bounds, &ctx), bounds, compact);
+            assert!(findings.is_empty(), "{findings:#?}");
+            let pix = draw(&mut meter, &ctx, 200, 24);
+            let half_gap = (t.spacing.s1 * ctx.scale_factor * 0.5) as u32;
+            for (x, left, right) in [
+                (160, p.success, p.warning),
+                (272, p.warning, p.info),
+                (336, p.info, p.border_subtle),
+            ] {
+                for col in x - half_gap..x + half_gap {
+                    assert_eq!(pix.pixel(col, 24), p.surface);
+                }
+                assert_eq!(pix.pixel(x - half_gap - 2, 24), left);
+                assert_eq!(pix.pixel(x + half_gap + 1, 24), right);
+            }
+        }
+    }
+}
+#[test]
+fn meter_keeps_small_shares_and_does_not_double_existing_slot_gaps() {
+    let t = Theme::default_dark();
+    let ctx = context(&t);
+    let p = &t.palette;
+    let mut meter = Meter::new(0.).with_parts(
+        [(0.48, p.success), (0.04, p.warning), (0.6, p.info)]
+            .map(|(fraction, color)| MeterPart { fraction, color })
+            .to_vec(),
+    );
+    let pix = draw(&mut meter, &ctx, 100, 24);
+    assert_eq!(pix.pixel(100, 24), p.warning);
+    assert!(!contains(&pix, p.border_subtle));
+
+    let mut slots = Meter::new(0.).with_segments(2).with_parts(vec![MeterPart {
+        fraction: 0.5,
+        color: p.success,
+    }]);
+    let pix = draw(&mut slots, &ctx, 100, 24);
+    assert_eq!(pix.pixel(97, 24), p.success);
+    assert_eq!(pix.pixel(100, 24), p.surface);
+    assert_eq!(pix.pixel(102, 24), p.border_subtle);
+}
+#[test]
 fn bars_cross_both_thresholds() {
     let t = Theme::default_light();
     let ctx = context(&t);

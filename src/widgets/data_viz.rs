@@ -270,17 +270,22 @@ impl DisplayWidget for Meter {
         let count = self.segments.min((r.width / s.s1).floor().max(1.) as usize);
         let gap = s.s0_5;
         let pitch = (r.width + gap) / count as f32;
-        let fraction = self.fraction.value(t);
-        let single = [MeterPart {
-            fraction,
-            color: load_tone(fraction, 0.75, 0.9, t),
-        }];
-        let parts = if self.parts.is_empty() {
-            &single[..]
+        // Multipart meters paint unused capacity as a final share so the
+        // spaces between rounded ends reveal the actual surface beneath.
+        let multipart = !self.parts.is_empty();
+        let tail = if multipart {
+            MeterPart {
+                fraction: 1.,
+                color: p.border_subtle,
+            }
         } else {
-            &self.parts
+            let fraction = self.fraction.value(t);
+            MeterPart {
+                fraction,
+                color: load_tone(fraction, 0.75, 0.9, t),
+            }
         };
-        let mut index = 0;
+        let mut parts = self.parts.iter().chain([&tail]).peekable();
         let mut start = 0.;
         for i in 0..count {
             let slot = Rect::new(r.x + i as f32 * pitch, y, pitch - gap, h);
@@ -289,18 +294,30 @@ impl DisplayWidget for Meter {
             } else {
                 t.radii.xs.min(gap)
             });
-            c.fill_rounded_rect(slot, corners, p.border_subtle);
-            while let Some(part) = parts.get(index) {
+            if !multipart {
+                c.fill_rounded_rect(slot, corners, p.border_subtle);
+            }
+            while let Some(part) = parts.peek() {
                 let end = unit(start + unit(part.fraction));
-                let x = slot.x + unit(start * count as f32 - i as f32) * slot.width;
-                let right = slot.x + unit(end * count as f32 - i as f32) * slot.width;
+                let mut x = slot.x + unit(start * count as f32 - i as f32) * slot.width;
+                let mut right = slot.x + unit(end * count as f32 - i as f32) * slot.width;
+                if multipart && right > x {
+                    // Trim only interior edges. Keep at least half of tiny shares.
+                    let inset = (s.s1 * 0.5).min((right - x) * 0.25);
+                    if x > slot.x {
+                        x += inset;
+                    }
+                    if right < slot.right() {
+                        right -= inset;
+                    }
+                }
                 if right > x {
                     c.fill_rounded_rect(Rect::new(x, y, right - x, h), corners, part.color);
                 }
                 if end * count as f32 > (i + 1) as f32 {
                     break;
                 }
-                index += 1;
+                parts.next();
                 start = end;
             }
         }
