@@ -45,7 +45,9 @@ impl Rig {
     }
     fn themed(scene: Scene, theme: Theme, compact: bool) -> Self {
         let mut editor = DiagramEditor::with_scene(scene);
-        editor.state_mut().set_clipboard(Box::new(Shared::default()));
+        editor
+            .state_mut()
+            .set_clipboard(Box::new(Shared::default()));
         editor.state_mut().seed_ids(7);
         let mut h = HeadlessHost::new(editor, theme, 1000, 640, 1., compact);
         let b = h.layout().bounds;
@@ -114,7 +116,11 @@ impl Rig {
     /// Drags between window-relative canvas pixels, which do not follow the scroll.
     fn drag_screen(&mut self, from: P, to: P) {
         let pt = |p: P| self.win(p.0 as f32, p.1 as f32);
-        let (a, m, b) = (pt(from), pt(((from.0 + to.0) / 2., (from.1 + to.1) / 2.)), pt(to));
+        let (a, m, b) = (
+            pt(from),
+            pt(((from.0 + to.0) / 2., (from.1 + to.1) / 2.)),
+            pt(to),
+        );
         self.h.dispatch(&Event::PointerDown {
             pos: a,
             button: MouseButton::Left,
@@ -205,10 +211,18 @@ fn rectangle_ellipse_and_diamond_tools_create_the_dragged_box() {
         assert_eq!(els.len(), 1, "{tool:?}");
         let e = els[0];
         assert_eq!(e.kind, kind);
-        assert!(near(e.x, 400., 0.01) && near(e.y, 200., 0.01), "{:?}", bbox(e));
+        assert!(
+            near(e.x, 400., 0.01) && near(e.y, 200., 0.01),
+            "{:?}",
+            bbox(e)
+        );
         assert!(near(e.width, 160., 0.01) && near(e.height, 100., 0.01));
         assert_ne!(e.seed, 0, "every element has its own sketch seed");
-        assert_eq!(r.st().selection(), [e.id.clone()], "new element is selected");
+        assert_eq!(
+            r.st().selection(),
+            [e.id.clone()],
+            "new element is selected"
+        );
         assert_eq!(r.st().tool(), Tool::Select, "tool returns to select");
     }
 }
@@ -324,7 +338,11 @@ fn text_editing_moves_the_caret_deletes_and_takes_input_method_text() {
         selection: None,
         replacement: None,
     }));
-    assert_eq!(r.live()[0].text, "aXcd", "pre-edit text stays out of the document");
+    assert_eq!(
+        r.live()[0].text,
+        "aXcd",
+        "pre-edit text stays out of the document"
+    );
     r.h.dispatch(&Event::Ime(ImeEvent::Commit {
         text: "あ".into(),
         replacement: None,
@@ -341,11 +359,23 @@ fn double_clicking_a_shape_edits_its_bound_label() {
     assert!(r.st().editing_text().is_some());
     r.h.dispatch(&Event::TextInput("Box".into()));
     r.key(Key::Escape);
-    let label = r.live().into_iter().find(|e| e.kind == ElementKind::Text).unwrap().clone();
+    let label = r
+        .live()
+        .into_iter()
+        .find(|e| e.kind == ElementKind::Text)
+        .unwrap()
+        .clone();
     assert_eq!(label.container_id.as_deref(), Some("a"));
-    assert!(r.el("a").bound_elements.iter().any(|(id, t)| *id == label.id && t == "text"));
+    assert!(
+        r.el("a")
+            .bound_elements
+            .iter()
+            .any(|(id, t)| *id == label.id && t == "text")
+    );
     let c = r.el("a").center();
-    assert!(near(label.x + label.width / 2., c.0, 1.) && near(label.y + label.height / 2., c.1, 1.));
+    assert!(
+        near(label.x + label.width / 2., c.0, 1.) && near(label.y + label.height / 2., c.1, 1.)
+    );
 }
 
 #[test]
@@ -353,18 +383,34 @@ fn the_image_tool_asks_for_a_file_and_inserted_pictures_keep_their_bytes() {
     let mut r = Rig::new(empty_scene());
     r.tool(Tool::Image);
     r.click((500., 300.));
-    assert!(r.messages().iter().any(|m| matches!(m, DiagramMessage::ImageRequested(_))));
+    assert!(
+        r.messages()
+            .iter()
+            .any(|m| matches!(m, DiagramMessage::ImageRequested(_)))
+    );
     let sources: [(&[u8], &str); 3] = [
         (include_bytes!("fixtures/baseline-40x24.jpg"), "image/jpeg"),
-        (include_bytes!("fixtures/progressive-40x24.jpg"), "image/jpeg"),
+        (
+            include_bytes!("fixtures/progressive-40x24.jpg"),
+            "image/jpeg",
+        ),
         (include_bytes!("fixtures/baseline-40x24.png"), "image/png"),
     ];
     for (bytes, mime) in sources {
-        assert!(r.h.widget.state_mut().insert_image(bytes, Some(Point::new(500., 300.))));
+        assert!(
+            r.h.widget
+                .state_mut()
+                .insert_image(bytes, Some(Point::new(500., 300.)))
+        );
         let img = r.live().last().unwrap().clone();
         assert_eq!(img.kind, ElementKind::Image);
         assert!(near(img.width / img.height, 40. / 24., 0.01));
-        let file = r.scene().files.iter().find(|f| Some(&f.id) == img.file_id.as_ref()).unwrap();
+        let file = r
+            .scene()
+            .files
+            .iter()
+            .find(|f| Some(&f.id) == img.file_id.as_ref())
+            .unwrap();
         assert!(file.data_url.starts_with(&format!("data:{mime};base64,")));
     }
     assert!(!r.h.widget.state_mut().insert_image(b"not an image", None));
@@ -404,7 +450,10 @@ fn an_unfilled_shape_is_hit_on_its_outline_only() {
     let mut r = Rig::new(s);
     r.focus();
     r.click((460., 240.));
-    assert!(r.st().selection().is_empty(), "the hollow inside is empty canvas");
+    assert!(
+        r.st().selection().is_empty(),
+        "the hollow inside is empty canvas"
+    );
     r.click((460., 201.));
     assert_eq!(r.st().selection(), ["a"], "the outline selects it");
 }
@@ -433,7 +482,12 @@ fn moving_snaps_to_other_edges_and_shows_guides() {
     r.move_to((460., 240. + 137.));
     let top = r.el("a").y;
     assert!(near(top, 340., 0.01), "snapped to b's top edge, got {top}");
-    assert!(r.st().guides().iter().any(|g| !g.vertical && near(g.at, 340., 0.01)));
+    assert!(
+        r.st()
+            .guides()
+            .iter()
+            .any(|g| !g.vertical && near(g.at, 340., 0.01))
+    );
     r.up_at((460., 377.));
     assert!(r.st().guides().is_empty(), "guides vanish on release");
     // With snapping off the same move stays where the pointer put it.
@@ -477,7 +531,11 @@ fn resize_handles_scale_the_box_and_shift_keeps_the_ratio() {
     r.drag(corner, (corner.0 + 90., corner.1 + 5.));
     r.shift(false);
     let e = r.el("a");
-    assert!(near(e.width / e.height, 1.5, 0.02), "ratio kept: {}", e.width / e.height);
+    assert!(
+        near(e.width / e.height, 1.5, 0.02),
+        "ratio kept: {}",
+        e.width / e.height
+    );
 }
 
 #[test]
@@ -523,7 +581,11 @@ fn groups_select_and_move_together_and_ungroup_releases_them() {
     assert_eq!(r.el("a").group_ids.len(), 1);
     r.click((300., 500.));
     r.click((460., 240.));
-    assert_eq!(r.st().selection().len(), 2, "clicking one member selects the group");
+    assert_eq!(
+        r.st().selection().len(),
+        2,
+        "clicking one member selects the group"
+    );
     r.drag((460., 240.), (470., 250.));
     assert!(near(r.el("a").x, 410., 0.5) && near(r.el("b").x, 650., 0.5));
     r.mods.shift = true;
@@ -544,7 +606,13 @@ fn stacking_commands_reorder_the_selection() {
         e
     });
     let mut r = Rig::new(s);
-    let order = |r: &Rig| r.scene().elements.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    let order = |r: &Rig| {
+        r.scene()
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(order(&r), ["a", "b", "c"]);
     r.select(&["a"]);
     r.h.widget.state_mut().reorder(ZOrder::Forward);
@@ -626,7 +694,10 @@ fn edits_notify_the_owner() {
     let m = r.messages();
     assert!(m.contains(&DiagramMessage::Changed), "{m:?}");
     assert!(m.contains(&DiagramMessage::SelectionChanged));
-    assert!(m.iter().any(|m| matches!(m, DiagramMessage::ToolChanged(_))));
+    assert!(
+        m.iter()
+            .any(|m| matches!(m, DiagramMessage::ToolChanged(_)))
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -638,12 +709,33 @@ fn arrows_bind_to_shapes_and_follow_them() {
     let mut r = Rig::new(two_boxes());
     r.tool(Tool::Arrow);
     r.drag((460., 240.), (690., 370.));
-    let arrow = r.live().into_iter().find(|e| e.kind == ElementKind::Arrow).unwrap().clone();
-    assert_eq!(arrow.start_binding.as_ref().map(|b| b.element_id.as_str()), Some("a"));
-    assert_eq!(arrow.end_binding.as_ref().map(|b| b.element_id.as_str()), Some("b"));
-    assert!(r.el("a").bound_elements.iter().any(|(id, t)| *id == arrow.id && t == "arrow"));
+    let arrow = r
+        .live()
+        .into_iter()
+        .find(|e| e.kind == ElementKind::Arrow)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        arrow.start_binding.as_ref().map(|b| b.element_id.as_str()),
+        Some("a")
+    );
+    assert_eq!(
+        arrow.end_binding.as_ref().map(|b| b.element_id.as_str()),
+        Some("b")
+    );
+    assert!(
+        r.el("a")
+            .bound_elements
+            .iter()
+            .any(|(id, t)| *id == arrow.id && t == "arrow")
+    );
     let tip = |r: &Rig| {
-        let a = r.live().into_iter().find(|e| e.kind == ElementKind::Arrow).unwrap().clone();
+        let a = r
+            .live()
+            .into_iter()
+            .find(|e| e.kind == ElementKind::Arrow)
+            .unwrap()
+            .clone();
         let p = a.points.last().unwrap();
         (a.x + p.0, a.y + p.1)
     };
@@ -654,11 +746,19 @@ fn arrows_bind_to_shapes_and_follow_them() {
     r.key(Key::ArrowRight);
     r.shift(false);
     let after = tip(&r);
-    assert!(after.0 > before.0 + 5., "end follows the moved shape: {before:?} -> {after:?}");
+    assert!(
+        after.0 > before.0 + 5.,
+        "end follows the moved shape: {before:?} -> {after:?}"
+    );
     // Deleting the shape frees the arrow.
     r.select(&["b"]);
     r.key(Key::Delete);
-    let a = r.live().into_iter().find(|e| e.kind == ElementKind::Arrow).unwrap().clone();
+    let a = r
+        .live()
+        .into_iter()
+        .find(|e| e.kind == ElementKind::Arrow)
+        .unwrap()
+        .clone();
     assert!(a.end_binding.is_none());
 }
 
@@ -674,7 +774,10 @@ fn the_hand_tool_space_and_the_wheel_pan_the_view() {
     r.tool(Tool::Hand);
     r.drag_screen((300., 300.), (350., 340.));
     let s1 = r.st().scroll();
-    assert!(near(s1.0 - s0.0, 50., 0.01) && near(s1.1 - s0.1, 40., 0.01), "{s0:?} {s1:?}");
+    assert!(
+        near(s1.0 - s0.0, 50., 0.01) && near(s1.1 - s0.1, 40., 0.01),
+        "{s0:?} {s1:?}"
+    );
     assert_eq!(r.live().len(), 2, "panning draws nothing");
     r.ch('v');
     // Space-drag in select tool.
@@ -727,7 +830,11 @@ fn zoom_keeps_the_point_under_the_pointer_fixed_and_fit_shows_everything() {
     for e in r.live() {
         let tl = st.to_screen((e.x, e.y));
         let br = st.to_screen((e.x + e.width, e.y + e.height));
-        assert!(tl.x >= 0. && tl.y >= 0. && br.x <= 1000. && br.y <= 640., "{} fits", e.id);
+        assert!(
+            tl.x >= 0. && tl.y >= 0. && br.x <= 1000. && br.y <= 640.,
+            "{} fits",
+            e.id
+        );
     }
     assert!((0.1..=30.).contains(&st.zoom()));
 }
@@ -740,7 +847,10 @@ fn drawing_works_at_any_zoom_in_scene_units() {
     r.drag((300., 150.), (400., 210.));
     let e = r.live()[0].clone();
     assert!(near(e.x, 300., 0.01) && near(e.width, 100., 0.01) && near(e.height, 60., 0.01));
-    assert!(near(f64::from(r.at((e.x, e.y)).x - r.origin.x), 600., 0.01), "screen = scene * zoom");
+    assert!(
+        near(f64::from(r.at((e.x, e.y)).x - r.origin.x), 600., 0.01),
+        "screen = scene * zoom"
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -772,7 +882,10 @@ fn style_changes_apply_to_the_selection_and_to_new_elements() {
     r.tool(Tool::Rectangle);
     r.drag((600., 450.), (680., 510.));
     let new = r.live().last().unwrap().clone();
-    assert_eq!(new.stroke_color, "#e03131", "new elements use the current style");
+    assert_eq!(
+        new.stroke_color, "#e03131",
+        "new elements use the current style"
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -803,7 +916,11 @@ fn a_pasted_excalidraw_scene_arrives_with_fresh_ids_and_is_selected() {
     assert_ne!(new.id, "a", "ids are fresh so nothing collides");
     assert_eq!(r.st().selection(), [new.id.clone()]);
     assert!(!r.h.widget.state_mut().paste_scene("not json", None));
-    assert!(!r.h.widget.state_mut().paste_scene(r#"{"type":"excalidraw/clipboard","elements":[]}"#, None));
+    assert!(
+        !r.h.widget
+            .state_mut()
+            .paste_scene(r#"{"type":"excalidraw/clipboard","elements":[]}"#, None)
+    );
 }
 
 #[test]
@@ -815,7 +932,11 @@ fn seeds_stay_with_an_element_through_move_resize_and_undo() {
     r.select(&["a"]);
     let c = (400. + 40. + 120. + 6., 200. + 60. + 80. + 6.);
     r.drag(c, (c.0 + 30., c.1 + 30.));
-    assert_eq!(r.el("a").seed, seed, "the sketch is the same shape, only moved and scaled");
+    assert_eq!(
+        r.el("a").seed,
+        seed,
+        "the sketch is the same shape, only moved and scaled"
+    );
     r.cmd('z');
     assert_eq!(r.el("a").seed, seed);
 }
@@ -830,12 +951,19 @@ fn four_mode_audits_are_clean_and_every_mode_renders() {
         for compact in [false, true] {
             let mut r = Rig::themed(Scene::parse(FIXTURE).unwrap(), theme.clone(), compact);
             let findings = r.h.audit();
-            assert!(findings.is_empty(), "{:?} compact={compact}: {findings:?}", theme.mode);
+            assert!(
+                findings.is_empty(),
+                "{:?} compact={compact}: {findings:?}",
+                theme.mode
+            );
             r.select(&["rect1", "ell1"]);
             let findings = r.h.audit();
             assert!(findings.is_empty(), "with a selection: {findings:?}");
             let pm = r.h.render();
-            assert!(pm.data.chunks(4).any(|p| p[..3] != pm.data[..3]), "not blank");
+            assert!(
+                pm.data.chunks(4).any(|p| p[..3] != pm.data[..3]),
+                "not blank"
+            );
         }
     }
 }
