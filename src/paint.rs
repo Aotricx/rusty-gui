@@ -11,9 +11,12 @@ use crate::theme::ThemeMode;
 mod blit;
 pub(crate) use blit::render_layer;
 mod blur;
+mod damage;
 mod dashed;
 mod text_wrap;
 
+pub(crate) use damage::Hash64;
+pub use damage::{BackdropSink, FrameDamage, FramePainter, LayeredFrame, Tracker};
 pub use text_wrap::{TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 
 /// An RGBA8 pixel buffer rendered in physical pixels.
@@ -116,6 +119,14 @@ pub struct Canvas<'a> {
     clip_stack: Vec<Rect>,
     /// Logical coordinate of the pixmap's top-left corner (zero for window canvases).
     origin: Point,
+    /// When set, drawing calls are recorded here instead of rasterised (see [`FramePainter`]).
+    tracker: Option<&'a mut Tracker>,
+    /// While tracking a layered frame: receives the backdrop section.
+    sink: Option<&'a mut dyn BackdropSink>,
+    /// Painting the foreground of a layered frame: backdrop calls are skipped.
+    layered: bool,
+    /// Currently inside the skipped backdrop section.
+    skip: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -138,6 +149,142 @@ impl<'a> Canvas<'a> {
             pixmap,
             clip_stack: vec![full],
             origin,
+            tracker: None,
+            sink: None,
+            layered: false,
+            skip: false,
+        }
+    }
+
+    /// Sends the backdrop section of a tracked layered frame to `sink`.
+    #[must_use]
+    pub fn with_sink(mut self, sink: &'a mut dyn BackdropSink) -> Self {
+        self.sink = Some(sink);
+        self
+    }
+
+    /// Marks the start of the window backdrop: a full-window fill and image. Hosts that
+    /// composite the backdrop under the foreground themselves take these calls (see
+    /// [`FramePainter::paint_layered`]); everywhere else this changes nothing.
+    pub fn begin_backdrop(&mut self) {
+        if let Some(t) = self.tracker.as_deref_mut() {
+            t.set_backdrop(true);
+        }
+        if self.layered {
+            self.skip = true;
+        }
+    }
+
+    /// Marks the end of the backdrop and the start of everything drawn over it.
+    pub fn begin_foreground(&mut self) {
+        if let Some(t) = self.tracker.as_deref_mut() {
+            t.set_backdrop(false);
+        }
+        self.skip = false;
+    }
+
+    /// Whether calls are intercepted (tracked or skipped) instead of rasterised.
+    fn hooked(&self) -> bool {
+        self.tracker.is_some() || self.skip
+    }
+
+    /// Whether a tracked call belongs to the backdrop section.
+    fn in_backdrop(&self) -> bool {
+        self.tracker.as_deref().is_some_and(|t| t.in_backdrop)
+    }
+
+    /// A canvas over `pixmap` (only its size is read) that records every drawing call into
+    /// `tracker` and rasterises nothing.
+    pub fn tracking(pixmap: &'a mut Pixmap, tracker: &'a mut Tracker) -> Self {
+        let mut canvas = Self::with_origin(pixmap, Point::ZERO);
+        canvas.tracker = Some(tracker);
+        canvas
+    }
+
+    /// Records a drawing call when tracking: `bounds` (pixmap-local logical) is what it may
+    /// touch and `op` its hash. `true` means the caller must not rasterise.
+    fn track(&mut self, bounds: Rect, op: Hash64) -> bool {
+        if self.skip {
+            return true;
+        }
+        let clip = self.local_clip();
+        match self.tracker.as_deref_mut() {
+            Some(t) if t.in_backdrop => {
+                t.backdrop_unsupported();
+                true
+            }
+            Some(t) => {
+                t.record(bounds, clip, op.finish());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A backdrop fill goes to the sink, or makes the frame unlayerable without one.
+    fn backdrop_fill(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        let mut h = Hash64::new(13);
+        h.rect(rect)
+            .f32(radii.top_left)
+            .f32(radii.top_right)
+            .f32(radii.bottom_right)
+            .f32(radii.bottom_left)
+            .color(color);
+        match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
+            (Some(sink), Some(t)) => {
+                sink.fill(rect, radii, color);
+                t.backdrop_op(h);
+            }
+            (_, Some(t)) => t.backdrop_unsupported(),
+            _ => {}
+        }
+    }
+
+    /// A backdrop image goes to the sink, or makes the frame unlayerable without one.
+    fn backdrop_image(
+        &mut self,
+        data: &ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        let mut h = Hash64::new(14);
+        h.u64(data.texture_id().0)
+            .rect(mapping)
+            .rect(rect)
+            .f32(opacity)
+            .f32(radii.top_left)
+            .f32(radii.top_right)
+            .f32(radii.bottom_right)
+            .f32(radii.bottom_left);
+        match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
+            (Some(sink), Some(t)) => {
+                sink.image(data, mapping, rect, radii, opacity);
+                t.backdrop_op(h);
+            }
+            (_, Some(t)) => t.backdrop_unsupported(),
+            _ => {}
+        }
+    }
+
+    /// [`Self::track`] for sibling modules.
+    fn track_bounds(&mut self, bounds: Rect, op: Hash64) -> bool {
+        self.track(bounds, op)
+    }
+
+    /// Tracking only: notes a call that reads the pixels beneath it, so the frame is repainted
+    /// in full. `true` means the caller must not rasterise.
+    fn track_opaque(&mut self) -> bool {
+        if self.skip {
+            return true;
+        }
+        match self.tracker.as_deref_mut() {
+            Some(t) => {
+                t.mark_opaque();
+                true
+            }
+            None => false,
         }
     }
 
@@ -199,6 +346,12 @@ impl<'a> Canvas<'a> {
 
     /// Clears the entire pixmap to `color`.
     pub fn clear(&mut self, color: Color) {
+        let full = Rect::new(0.0, 0.0, 1.0e6, 1.0e6);
+        let mut h = Hash64::new(2);
+        h.color(color);
+        if self.track(full, h) {
+            return;
+        }
         for chunk in self.pixmap.data.chunks_exact_mut(4) {
             chunk[0] = color.r;
             chunk[1] = color.g;
@@ -231,6 +384,9 @@ impl<'a> Canvas<'a> {
     }
 
     pub(crate) fn clear_clip(&mut self, color: Color) {
+        if self.track_opaque() {
+            return;
+        }
         if let Some(r) = self.pixel_bounds(self.local_clip()) {
             let w = self.pixmap.width as usize;
             for y in r.y0..r.y1 {
@@ -246,6 +402,25 @@ impl<'a> Canvas<'a> {
 
     pub(crate) fn draw_custom_shadow(&mut self, shadow: &Shadow, offset: Point) {
         let offset = self.rel_pt(offset);
+        if self.hooked() {
+            let mut h = Hash64::new(3);
+            h.rect(shadow.bounds)
+                .f32(offset.x)
+                .f32(offset.y)
+                .f32(shadow.offset.x)
+                .f32(shadow.offset.y)
+                .f32(shadow.blur_radius)
+                .f32(shadow.spread)
+                .color(shadow.color);
+            let r = shadow.bounds;
+            let pad = shadow.blur_radius
+                + shadow.spread.abs()
+                + shadow.offset.x.abs().max(shadow.offset.y.abs())
+                + 2.0;
+            let bounds = Rect::new(r.x + offset.x, r.y + offset.y, r.width, r.height).inflate(pad);
+            self.track(bounds, h);
+            return;
+        }
         self.draw_custom_shadow_local(shadow, offset);
     }
 
@@ -313,6 +488,23 @@ impl<'a> Canvas<'a> {
         opacity: f32,
     ) {
         let (mapping, rect) = (self.rel(mapping), self.rel(rect));
+        if self.hooked() {
+            if self.in_backdrop() {
+                self.backdrop_image(data, mapping, rect, radii, opacity);
+                return;
+            }
+            let mut h = Hash64::new(4);
+            h.u64(data.texture_id().0)
+                .rect(mapping)
+                .rect(rect)
+                .f32(opacity)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left);
+            self.track(rect, h);
+            return;
+        }
         self.draw_image_local(data, mapping, rect, radii, opacity);
     }
 
@@ -457,6 +649,21 @@ impl<'a> Canvas<'a> {
     /// Fills an anti-aliased rounded rectangle using an analytical signed distance field.
     pub fn fill_rounded_rect(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
         let rect = self.rel(rect);
+        if self.hooked() {
+            if self.in_backdrop() {
+                self.backdrop_fill(rect, radii, color);
+                return;
+            }
+            let mut h = Hash64::new(5);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .color(color);
+            self.track(rect, h);
+            return;
+        }
         self.fill_rounded_rect_local(rect, radii, color);
     }
 
@@ -543,6 +750,18 @@ impl<'a> Canvas<'a> {
         color: Color,
     ) {
         let rect = self.rel(rect);
+        if self.hooked() {
+            let mut h = Hash64::new(6);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .f32(stroke_width)
+                .color(color);
+            self.track(rect.inflate(stroke_width), h);
+            return;
+        }
         self.stroke_rounded_rect_local(rect, radii, stroke_width, color);
     }
 
@@ -651,6 +870,18 @@ impl<'a> Canvas<'a> {
         mode: ThemeMode,
     ) {
         let rect = self.rel(rect);
+        if self.hooked() {
+            let mut h = Hash64::new(7);
+            h.rect(rect)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .u64(u64::from(level))
+                .u64(mode as u64);
+            self.track(rect.inflate(44.0), h);
+            return;
+        }
         self.draw_elevation_shadow_local(rect, radii, level, mode);
     }
 
@@ -742,6 +973,20 @@ impl<'a> Canvas<'a> {
     /// Draws an anti-aliased line segment between `a` and `b`.
     pub fn draw_line(&mut self, a: Point, b: Point, width: f32, color: Color) {
         let (a, b) = (self.rel_pt(a), self.rel_pt(b));
+        if self.hooked() {
+            let mut h = Hash64::new(8);
+            h.f32(a.x)
+                .f32(a.y)
+                .f32(b.x)
+                .f32(b.y)
+                .f32(width)
+                .color(color);
+            let x0 = a.x.min(b.x);
+            let y0 = a.y.min(b.y);
+            let bounds = Rect::new(x0, y0, (a.x - b.x).abs(), (a.y - b.y).abs());
+            self.track(bounds.inflate(width + 1.0), h);
+            return;
+        }
         self.draw_line_local(a, b, width, color);
     }
 
@@ -791,6 +1036,13 @@ impl<'a> Canvas<'a> {
     /// Draws an anti-aliased filled circle.
     pub fn fill_circle(&mut self, center: Point, radius: f32, color: Color) {
         let center = self.rel_pt(center);
+        if self.hooked() {
+            let mut h = Hash64::new(9);
+            h.f32(center.x).f32(center.y).f32(radius).color(color);
+            let r = radius.abs() + 1.0;
+            self.track(Rect::new(center.x - r, center.y - r, 2.0 * r, 2.0 * r), h);
+            return;
+        }
         self.fill_circle_local(center, radius, color);
     }
 
@@ -859,6 +1111,26 @@ impl<'a> Canvas<'a> {
         color: Color,
     ) {
         if color.a == 0 || text.is_empty() || font_size <= 0.0 {
+            return;
+        }
+        if self.hooked() {
+            let at = self.rel_pt(origin);
+            let size = font::measure_text(text, font_size, weight);
+            let mut h = Hash64::new(10);
+            h.str(text)
+                .f32(at.x)
+                .f32(at.y)
+                .f32(font_size)
+                .u64(weight as u64)
+                .color(color)
+                .u64(font::tracking_key());
+            let bounds = Rect::new(
+                at.x - 2.0,
+                at.y - 2.0,
+                size.width + font_size * 0.5 + 4.0,
+                size.height.max(font_size * 1.5) + 4.0,
+            );
+            self.track(bounds, h);
             return;
         }
         let scale = self.pixmap.scale_factor;

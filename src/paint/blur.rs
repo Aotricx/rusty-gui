@@ -369,6 +369,9 @@ impl Canvas<'_> {
         if !radius.is_finite() || radius <= 0.0 || rect.is_empty() {
             return;
         }
+        if self.track_opaque() {
+            return;
+        }
         let rect = self.rel(rect);
         let scale = self.pixmap.scale_factor;
         let full = Rect::new(
