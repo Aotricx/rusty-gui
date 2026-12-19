@@ -106,7 +106,10 @@ pub struct Rough {
 impl Rough {
     /// Creates a generator whose output depends only on `seed` and `options`.
     pub fn new(seed: u32, options: RoughOptions) -> Self {
-        Self { rng: Rng::new(seed), o: options }
+        Self {
+            rng: Rng::new(seed),
+            o: options,
+        }
     }
 
     fn offset(&mut self, min: f64, max: f64, gain: f64) -> f64 {
@@ -140,7 +143,10 @@ impl Rough {
         let mut ops = Vec::with_capacity(2);
         if mv {
             let s = if overlay { half } else { off };
-            ops.push(Op::Move((a.0 + self.jitter(s, gain), a.1 + self.jitter(s, gain))));
+            ops.push(Op::Move((
+                a.0 + self.jitter(s, gain),
+                a.1 + self.jitter(s, gain),
+            )));
         }
         let c1 = (
             mid_x + a.0 + (b.0 - a.0) * diverge + self.jitter(half, gain),
@@ -150,7 +156,10 @@ impl Rough {
             mid_x + a.0 + 2. * (b.0 - a.0) * diverge + self.jitter(half, gain),
             mid_y + a.1 + 2. * (b.1 - a.1) * diverge + self.jitter(half, gain),
         );
-        let end = (b.0 + self.jitter(spread, gain), b.1 + self.jitter(spread, gain));
+        let end = (
+            b.0 + self.jitter(spread, gain),
+            b.1 + self.jitter(spread, gain),
+        );
         ops.push(Op::Curve(c1, c2, end));
         ops
     }
@@ -270,11 +279,22 @@ impl Rough {
         ops
     }
 
-    fn ellipse_points(&mut self, inc: f64, c: P, rx: f64, ry: f64, offset: f64, overlap: f64) -> Vec<P> {
+    fn ellipse_points(
+        &mut self,
+        inc: f64,
+        c: P,
+        rx: f64,
+        ry: f64,
+        offset: f64,
+        overlap: f64,
+    ) -> Vec<P> {
         let rad = self.jitter(0.5, 1.) - PI / 2.;
         let mut pts = Vec::new();
         let (j1, j2) = (self.jitter(offset, 1.), self.jitter(offset, 1.));
-        pts.push((j1 + c.0 + 0.9 * rx * (rad - inc).cos(), j2 + c.1 + 0.9 * ry * (rad - inc).sin()));
+        pts.push((
+            j1 + c.0 + 0.9 * rx * (rad - inc).cos(),
+            j2 + c.1 + 0.9 * ry * (rad - inc).sin(),
+        ));
         let end = TAU + rad - 0.01;
         let mut a = rad;
         while a < end {
@@ -297,7 +317,10 @@ impl Rough {
         let mut rx = (w / 2.).abs();
         let mut ry = (h / 2.).abs();
         let psq = (TAU * ((rx * rx + ry * ry) / 2.).sqrt()).sqrt();
-        let steps = self.o.curve_step_count.max(self.o.curve_step_count / 200f64.sqrt() * psq);
+        let steps = self
+            .o
+            .curve_step_count
+            .max(self.o.curve_step_count / 200f64.sqrt() * psq);
         let inc = TAU / steps;
         let fit = 1. - self.o.curve_fitting;
         rx += self.jitter(rx * fit, 1.);
@@ -445,7 +468,10 @@ pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
                 let p = Point::new(a.x + (b.x - a.x) * t / len, a.y + (b.y - a.y) * t / len);
                 if drawing {
                     cur.push(p);
-                    out.push(Polyline { points: std::mem::take(&mut cur), closed: false });
+                    out.push(Polyline {
+                        points: std::mem::take(&mut cur),
+                        closed: false,
+                    });
                 } else {
                     cur.push(p);
                 }
@@ -458,7 +484,10 @@ pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
             }
         }
         if cur.len() > 1 {
-            out.push(Polyline { points: cur, closed: false });
+            out.push(Polyline {
+                points: cur,
+                closed: false,
+            });
         }
     }
     out
@@ -470,7 +499,11 @@ pub fn corner_radius(e: &Element) -> f64 {
     let min = e.width.abs().min(e.height.abs());
     if r.kind == 3 {
         let fixed = r.value.unwrap_or(32.);
-        if min <= fixed / 0.25 { min * 0.25 } else { fixed }
+        if min <= fixed / 0.25 {
+            min * 0.25
+        } else {
+            fixed
+        }
     } else {
         r.value.unwrap_or(min * 0.25)
     }
@@ -496,7 +529,10 @@ pub fn round_points(pts: &[P], radius: f64) -> Vec<P> {
         for k in 0..=6 {
             let t = f64::from(k) / 6.;
             let (u, v) = (1. - t, t);
-            out.push((u * u * a.0 + 2. * u * v * p.0 + v * v * b.0, u * u * a.1 + 2. * u * v * p.1 + v * v * b.1));
+            out.push((
+                u * u * a.0 + 2. * u * v * p.0 + v * v * b.0,
+                u * u * a.1 + 2. * u * v * p.1 + v * v * b.1,
+            ));
         }
     }
     out
@@ -516,14 +552,22 @@ pub struct Sketch {
 fn box_polygon(e: &Element) -> Vec<P> {
     let (x, y, w, h) = (e.x, e.y, e.width, e.height);
     match e.kind {
-        ElementKind::Diamond => vec![(x + w / 2., y), (x + w, y + h / 2.), (x + w / 2., y + h), (x, y + h / 2.)],
+        ElementKind::Diamond => vec![
+            (x + w / 2., y),
+            (x + w, y + h / 2.),
+            (x + w / 2., y + h),
+            (x, y + h / 2.),
+        ],
         _ => vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
     }
 }
 
 /// Absolute points of a linear element.
 pub fn absolute_points(e: &Element) -> Vec<P> {
-    e.points.iter().map(|&(px, py)| (e.x + px, e.y + py)).collect()
+    e.points
+        .iter()
+        .map(|&(px, py)| (e.x + px, e.y + py))
+        .collect()
 }
 
 fn ellipse_polygon(e: &Element) -> Vec<P> {
@@ -543,13 +587,21 @@ pub fn sketch_element(e: &Element) -> Sketch {
     let filled = e.background_color != "transparent" && !e.background_color.is_empty();
     let kind = FillKind::parse(&e.fill_style);
     let fill_with = |r: &mut Rough, poly: &[P]| {
-        if kind == FillKind::Solid { (kind, r.solid_polygon(poly)) } else { (kind, r.hatch(poly, kind)) }
+        if kind == FillKind::Solid {
+            (kind, r.solid_polygon(poly))
+        } else {
+            (kind, r.hatch(poly, kind))
+        }
     };
     match &e.kind {
         ElementKind::Rectangle | ElementKind::Diamond => {
             let poly = box_polygon(e);
             let radius = corner_radius(e);
-            let radius = if e.kind == ElementKind::Diamond { radius * 0.8 } else { radius };
+            let radius = if e.kind == ElementKind::Diamond {
+                radius * 0.8
+            } else {
+                radius
+            };
             if filled {
                 s.fill = Some(fill_with(&mut r, &round_points(&poly, radius)));
             }
@@ -620,11 +672,18 @@ fn arrowhead(r: &mut Rough, s: &mut Sketch, kind: &str, tip: P, from: P, stroke:
         }
         "triangle" | "triangle_outline" => {
             let poly = [tip, at(size, size * 0.4), at(size, -size * 0.4)];
-            s.heads.push((r.linear_path(&poly, true), kind == "triangle"));
+            s.heads
+                .push((r.linear_path(&poly, true), kind == "triangle"));
         }
         "diamond" | "diamond_outline" => {
-            let poly = [tip, at(size / 2., size / 2.), at(size, 0.), at(size / 2., -size / 2.)];
-            s.heads.push((r.linear_path(&poly, true), kind == "diamond"));
+            let poly = [
+                tip,
+                at(size / 2., size / 2.),
+                at(size, 0.),
+                at(size / 2., -size / 2.),
+            ];
+            s.heads
+                .push((r.linear_path(&poly, true), kind == "diamond"));
         }
         _ => {
             let (a, b) = (at(size, size * 0.36), at(size, -size * 0.36));

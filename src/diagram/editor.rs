@@ -4,7 +4,7 @@
 
 use super::geom::{self, hit, local_box, pivot, raw_bounds, rot, union_bounds};
 use super::history::{History, Snapshot};
-use super::render::{ImageCache, draw_element, measure_text_block, themed, parse_color};
+use super::render::{ImageCache, draw_element, measure_text_block, parse_color, themed};
 use super::rough::P;
 use super::scene::{Binding, Element, ElementKind, FileEntry, Roundness, Scene};
 use crate::clipboard::{Clipboard, MemoryClipboard};
@@ -14,8 +14,8 @@ use crate::graphics::{
 };
 use crate::theme::ThemeMode;
 use crate::{
-    Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers,
-    MouseButton, Point, Rect, Size, Theme, font,
+    Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers, MouseButton, Point,
+    Rect, Size, Theme, font,
 };
 
 /// The active tool.
@@ -47,8 +47,17 @@ pub enum Tool {
 impl Tool {
     /// Every tool in toolbar order.
     pub const ALL: [Tool; 11] = [
-        Tool::Select, Tool::Hand, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow,
-        Tool::Line, Tool::Freedraw, Tool::Text, Tool::Image, Tool::Eraser,
+        Tool::Select,
+        Tool::Hand,
+        Tool::Rectangle,
+        Tool::Diamond,
+        Tool::Ellipse,
+        Tool::Arrow,
+        Tool::Line,
+        Tool::Freedraw,
+        Tool::Text,
+        Tool::Image,
+        Tool::Eraser,
     ];
     /// Human-readable name.
     pub fn label(self) -> &'static str {
@@ -213,7 +222,16 @@ pub enum Handle {
     Rotate,
 }
 impl Handle {
-    const RESIZE: [Handle; 8] = [Handle::NW, Handle::N, Handle::NE, Handle::E, Handle::SE, Handle::S, Handle::SW, Handle::W];
+    const RESIZE: [Handle; 8] = [
+        Handle::NW,
+        Handle::N,
+        Handle::NE,
+        Handle::E,
+        Handle::SE,
+        Handle::S,
+        Handle::SW,
+        Handle::W,
+    ];
     fn dir(self) -> (f64, f64) {
         match self {
             Handle::NW => (-1., -1.),
@@ -243,15 +261,47 @@ pub struct Guide {
 #[derive(Clone, Debug)]
 enum Interaction {
     None,
-    Pan { from: Point, scroll: P },
-    Marquee { from: P, to: P, base: Vec<String> },
-    Move { from: P, originals: Vec<(String, f64, f64)>, bounds: (f64, f64, f64, f64), moved: bool, toggle: Option<String> },
-    Resize { handle: Handle, originals: Vec<Element>, frame: OrientedBox, pad: f64 },
-    Rotate { originals: Vec<Element>, center: P, start: f64 },
-    Create { id: String, from: P },
-    Draw { id: String },
-    Vertex { id: String, index: usize },
-    Multi { id: String },
+    Pan {
+        from: Point,
+        scroll: P,
+    },
+    Marquee {
+        from: P,
+        to: P,
+        base: Vec<String>,
+    },
+    Move {
+        from: P,
+        originals: Vec<(String, f64, f64)>,
+        bounds: (f64, f64, f64, f64),
+        moved: bool,
+        toggle: Option<String>,
+    },
+    Resize {
+        handle: Handle,
+        originals: Vec<Element>,
+        frame: OrientedBox,
+        pad: f64,
+    },
+    Rotate {
+        originals: Vec<Element>,
+        center: P,
+        start: f64,
+    },
+    Create {
+        id: String,
+        from: P,
+    },
+    Draw {
+        id: String,
+    },
+    Vertex {
+        id: String,
+        index: usize,
+    },
+    Multi {
+        id: String,
+    },
     Erase,
 }
 
@@ -274,8 +324,14 @@ struct Handled {
     status: bool,
     redraw: bool,
 }
-const HANDLED: Handled = Handled { status: true, redraw: true };
-const IGNORED: Handled = Handled { status: false, redraw: false };
+const HANDLED: Handled = Handled {
+    status: true,
+    redraw: true,
+};
+const IGNORED: Handled = Handled {
+    status: false,
+    redraw: false,
+};
 
 /// Everything the editor remembers between events.
 pub struct DiagramState {
@@ -468,11 +524,17 @@ impl DiagramState {
 
     /// Screen point of a scene point.
     pub fn to_screen(&self, p: P) -> Point {
-        Point::new(((p.0 + self.scroll.0) * self.zoom) as f32, ((p.1 + self.scroll.1) * self.zoom) as f32)
+        Point::new(
+            ((p.0 + self.scroll.0) * self.zoom) as f32,
+            ((p.1 + self.scroll.1) * self.zoom) as f32,
+        )
     }
     /// Scene point under a screen point.
     pub fn to_scene(&self, p: Point) -> P {
-        (f64::from(p.x) / self.zoom - self.scroll.0, f64::from(p.y) / self.zoom - self.scroll.1)
+        (
+            f64::from(p.x) / self.zoom - self.scroll.0,
+            f64::from(p.y) / self.zoom - self.scroll.1,
+        )
     }
 
     /// Switches tool, committing text and dropping the selection for drawing tools.
@@ -496,7 +558,12 @@ impl DiagramState {
     }
     /// Selects every visible element.
     pub fn select_all(&mut self) {
-        let ids = self.scene.visible().filter(|e| !e.locked && e.container_id.is_none()).map(|e| e.id.clone()).collect();
+        let ids = self
+            .scene
+            .visible()
+            .filter(|e| !e.locked && e.container_id.is_none())
+            .map(|e| e.id.clone())
+            .collect();
         self.set_selection(ids);
     }
 
@@ -509,7 +576,10 @@ impl DiagramState {
     }
     /// Scrolls the view by a screen offset.
     pub fn pan_by(&mut self, dx: f32, dy: f32) {
-        self.scroll = (self.scroll.0 + f64::from(dx) / self.zoom, self.scroll.1 + f64::from(dy) / self.zoom);
+        self.scroll = (
+            self.scroll.0 + f64::from(dx) / self.zoom,
+            self.scroll.1 + f64::from(dy) / self.zoom,
+        );
     }
     /// Zooms around the center of the view.
     pub fn zoom_by(&mut self, factor: f64) {
@@ -526,7 +596,11 @@ impl DiagramState {
         let b = if self.selection.is_empty() {
             union_bounds(self.scene.visible())
         } else {
-            union_bounds(self.scene.visible().filter(|e| self.selection.contains(&e.id)))
+            union_bounds(
+                self.scene
+                    .visible()
+                    .filter(|e| self.selection.contains(&e.id)),
+            )
         };
         let Some((x0, y0, x1, y1)) = b else {
             self.zoom = 1.;
@@ -536,13 +610,22 @@ impl DiagramState {
         let margin = 48.;
         let (w, h) = ((x1 - x0).max(1.), (y1 - y0).max(1.));
         let (vw, vh) = (f64::from(self.view.width), f64::from(self.view.height));
-        let z = ((vw - 2. * margin) / w).min((vh - 2. * margin) / h).clamp(0.1, 1.);
+        let z = ((vw - 2. * margin) / w)
+            .min((vh - 2. * margin) / h)
+            .clamp(0.1, 1.);
         self.zoom = z;
-        self.scroll = (vw / (2. * z) - (x0 + x1) / 2., vh / (2. * z) - (y0 + y1) / 2.);
+        self.scroll = (
+            vw / (2. * z) - (x0 + x1) / 2.,
+            vh / (2. * z) - (y0 + y1) / 2.,
+        );
     }
     /// Turns the grid on (20 units) or off.
     pub fn toggle_grid(&mut self) {
-        self.scene.app_state.grid_size = if self.scene.app_state.grid_size.is_some() { None } else { Some(20.) };
+        self.scene.app_state.grid_size = if self.scene.app_state.grid_size.is_some() {
+            None
+        } else {
+            Some(20.)
+        };
     }
     /// Turns snapping to other elements on or off.
     pub fn set_snap_to_objects(&mut self, on: bool) {
@@ -568,7 +651,9 @@ impl DiagramState {
         let ids = self.with_bound_text(&self.selection.clone());
         self.edit(|s| {
             for id in &ids {
-                let Some(e) = s.scene.element_mut(id) else { continue };
+                let Some(e) = s.scene.element_mut(id) else {
+                    continue;
+                };
                 let text = e.kind == ElementKind::Text;
                 match &prop {
                     StyleProp::StrokeColor(c) => e.stroke_color = c.clone(),
@@ -579,7 +664,14 @@ impl DiagramState {
                     StyleProp::Roughness(r) if !text => e.roughness = *r,
                     StyleProp::Opacity(o) => e.opacity = *o,
                     StyleProp::Rounded(r) if !text => {
-                        e.roundness = if *r { Some(Roundness { kind: if e.kind.is_linear() { 2 } else { 3 }, value: None }) } else { None };
+                        e.roundness = if *r {
+                            Some(Roundness {
+                                kind: if e.kind.is_linear() { 2 } else { 3 },
+                                value: None,
+                            })
+                        } else {
+                            None
+                        };
                     }
                     StyleProp::FontSize(v) if text => e.font_size = *v,
                     _ => continue,
@@ -603,8 +695,13 @@ impl DiagramState {
             let is = |e: &Element| sel.contains(&e.id);
             match how {
                 ZOrder::Front | ZOrder::Back => {
-                    let (a, b): (Vec<Element>, Vec<Element>) = std::mem::take(els).into_iter().partition(|e| is(e));
-                    *els = if how == ZOrder::Front { b.into_iter().chain(a).collect() } else { a.into_iter().chain(b).collect() };
+                    let (a, b): (Vec<Element>, Vec<Element>) =
+                        std::mem::take(els).into_iter().partition(|e| is(e));
+                    *els = if how == ZOrder::Front {
+                        b.into_iter().chain(a).collect()
+                    } else {
+                        a.into_iter().chain(b).collect()
+                    };
                 }
                 ZOrder::Forward => {
                     for i in (0..els.len()).rev() {
@@ -652,7 +749,11 @@ impl DiagramState {
     }
     /// Dissolves the outermost group of the selection.
     pub fn ungroup(&mut self) {
-        let outer: Vec<String> = self.selection.iter().filter_map(|id| self.scene.element(id)?.group_ids.last().cloned()).collect();
+        let outer: Vec<String> = self
+            .selection
+            .iter()
+            .filter_map(|id| self.scene.element(id)?.group_ids.last().cloned())
+            .collect();
         if outer.is_empty() {
             return;
         }
@@ -684,7 +785,11 @@ impl DiagramState {
             return;
         }
         let copies = self.clone_elements(&sel, (10., 10.));
-        let ids: Vec<String> = copies.iter().filter(|e| e.container_id.is_none()).map(|e| e.id.clone()).collect();
+        let ids: Vec<String> = copies
+            .iter()
+            .filter(|e| e.container_id.is_none())
+            .map(|e| e.id.clone())
+            .collect();
         self.edit(|s| s.scene.elements.extend(copies));
         self.set_selection(ids);
     }
@@ -726,9 +831,19 @@ impl DiagramState {
     /// Adds an image (PNG, JPEG, BMP or PPM bytes) centered at `at` (scene units, or the
     /// view center). Returns `false` when the bytes cannot be decoded.
     pub fn insert_image(&mut self, bytes: &[u8], at: Option<Point>) -> bool {
-        let Ok(data) = crate::image::decode(bytes) else { return false };
+        let Ok(data) = crate::image::decode(bytes) else {
+            return false;
+        };
         let data = std::sync::Arc::new(data);
-        let mime = if bytes.starts_with(&[0x89, b'P']) { "image/png" } else if bytes.starts_with(&[0xff, 0xd8]) { "image/jpeg" } else if bytes.starts_with(b"BM") { "image/bmp" } else { "image/x-portable-pixmap" };
+        let mime = if bytes.starts_with(&[0x89, b'P']) {
+            "image/png"
+        } else if bytes.starts_with(&[0xff, 0xd8]) {
+            "image/jpeg"
+        } else if bytes.starts_with(b"BM") {
+            "image/bmp"
+        } else {
+            "image/x-portable-pixmap"
+        };
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for b in bytes {
             hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
@@ -752,7 +867,9 @@ impl DiagramState {
         self.images.insert(file_id.clone(), data);
         self.edit(|s| {
             if !s.scene.files.iter().any(|f| f.id == file_id) {
-                s.scene.files.push(FileEntry::from_bytes(file_id.clone(), mime, bytes));
+                s.scene
+                    .files
+                    .push(FileEntry::from_bytes(file_id.clone(), mime, bytes));
             }
             s.scene.elements.push(e);
         });
@@ -764,8 +881,15 @@ impl DiagramState {
     /// Replaces the content with the elements of a copied scene (Excalidraw clipboard
     /// JSON or a scene document), as "New from clipboard" does.
     pub fn paste_scene(&mut self, text: &str, at: Option<P>) -> bool {
-        let Ok(scene) = Scene::parse(text) else { return false };
-        let ids: Vec<String> = scene.elements.iter().filter(|e| !e.is_deleted).map(|e| e.id.clone()).collect();
+        let Ok(scene) = Scene::parse(text) else {
+            return false;
+        };
+        let ids: Vec<String> = scene
+            .elements
+            .iter()
+            .filter(|e| !e.is_deleted)
+            .map(|e| e.id.clone())
+            .collect();
         if ids.is_empty() {
             return false;
         }
@@ -782,7 +906,11 @@ impl DiagramState {
         let copies = self.clone_elements(&ids, (dx, dy));
         self.scene.elements = holder;
         let files = scene.files;
-        let sel: Vec<String> = copies.iter().filter(|e| e.container_id.is_none()).map(|e| e.id.clone()).collect();
+        let sel: Vec<String> = copies
+            .iter()
+            .filter(|e| e.container_id.is_none())
+            .map(|e| e.id.clone())
+            .collect();
         self.edit(|s| {
             s.scene.elements.extend(copies);
             for f in files {
@@ -846,11 +974,18 @@ impl DiagramState {
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot { elements: self.scene.elements.clone(), selection: self.selection.clone() }
+        Snapshot {
+            elements: self.scene.elements.clone(),
+            selection: self.selection.clone(),
+        }
     }
     fn restore(&mut self, s: Snapshot) {
         self.scene.elements = s.elements;
-        self.selection = s.selection.into_iter().filter(|id| self.scene.element(id).is_some_and(|e| !e.is_deleted)).collect();
+        self.selection = s
+            .selection
+            .into_iter()
+            .filter(|id| self.scene.element(id).is_some_and(|e| !e.is_deleted))
+            .collect();
         self.text = None;
         self.interaction = Interaction::None;
         self.revision += 1;
@@ -883,7 +1018,10 @@ impl DiagramState {
     fn with_bound_text(&self, ids: &[String]) -> Vec<String> {
         let mut out: Vec<String> = ids.to_vec();
         for e in self.scene.visible() {
-            if e.kind == ElementKind::Text && e.container_id.as_ref().is_some_and(|c| ids.contains(c)) && !out.contains(&e.id) {
+            if e.kind == ElementKind::Text
+                && e.container_id.as_ref().is_some_and(|c| ids.contains(c))
+                && !out.contains(&e.id)
+            {
                 out.push(e.id.clone());
             }
         }
@@ -892,9 +1030,13 @@ impl DiagramState {
     fn expand_groups(&self, ids: Vec<String>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for id in ids {
-            let Some(e) = self.scene.element(&id) else { continue };
+            let Some(e) = self.scene.element(&id) else {
+                continue;
+            };
             let id = e.container_id.clone().unwrap_or(id);
-            let Some(e) = self.scene.element(&id) else { continue };
+            let Some(e) = self.scene.element(&id) else {
+                continue;
+            };
             if let Some(g) = e.group_ids.last() {
                 for m in self.scene.visible() {
                     if m.group_ids.contains(g) && m.container_id.is_none() && !out.contains(&m.id) {
@@ -927,8 +1069,14 @@ impl DiagramState {
         }
         if st.rounded {
             e.roundness = match kind {
-                ElementKind::Rectangle | ElementKind::Diamond => Some(Roundness { kind: 3, value: None }),
-                ElementKind::Arrow | ElementKind::Line => Some(Roundness { kind: 2, value: None }),
+                ElementKind::Rectangle | ElementKind::Diamond => Some(Roundness {
+                    kind: 3,
+                    value: None,
+                }),
+                ElementKind::Arrow | ElementKind::Line => Some(Roundness {
+                    kind: 2,
+                    value: None,
+                }),
                 _ => None,
             };
         }
@@ -942,7 +1090,13 @@ impl DiagramState {
     }
 
     fn clone_elements(&mut self, ids: &[String], offset: P) -> Vec<Element> {
-        let src: Vec<Element> = self.scene.elements.iter().filter(|e| ids.contains(&e.id) && !e.is_deleted).cloned().collect();
+        let src: Vec<Element> = self
+            .scene
+            .elements
+            .iter()
+            .filter(|e| ids.contains(&e.id) && !e.is_deleted)
+            .cloned()
+            .collect();
         let mut map: Vec<(String, String)> = Vec::new();
         let mut groups: Vec<(String, String)> = Vec::new();
         for e in &src {
@@ -963,8 +1117,16 @@ impl DiagramState {
             e.seed = self.new_seed();
             e.x += offset.0;
             e.y += offset.1;
-            e.group_ids = e.group_ids.iter().filter_map(|g| groups.iter().find(|(o, _)| o == g).map(|(_, n)| n.clone())).collect();
-            e.bound_elements = e.bound_elements.iter().filter_map(|(b, t)| Some((remap(b)?, t.clone()))).collect();
+            e.group_ids = e
+                .group_ids
+                .iter()
+                .filter_map(|g| groups.iter().find(|(o, _)| o == g).map(|(_, n)| n.clone()))
+                .collect();
+            e.bound_elements = e
+                .bound_elements
+                .iter()
+                .filter_map(|(b, t)| Some((remap(b)?, t.clone())))
+                .collect();
             e.container_id = e.container_id.as_deref().and_then(remap);
             e.frame_id = None;
             e.index = None;
@@ -1001,8 +1163,15 @@ impl DiagramState {
     }
 
     fn refit_text(&mut self, id: &str) {
-        let container = self.scene.element(id).and_then(|e| e.container_id.clone()).and_then(|c| self.scene.element(&c)).map(|c| (c.center(), c.angle));
-        let Some(e) = self.scene.element_mut(id) else { return };
+        let container = self
+            .scene
+            .element(id)
+            .and_then(|e| e.container_id.clone())
+            .and_then(|c| self.scene.element(&c))
+            .map(|c| (c.center(), c.angle));
+        let Some(e) = self.scene.element_mut(id) else {
+            return;
+        };
         if e.kind != ElementKind::Text {
             return;
         }
@@ -1033,14 +1202,27 @@ impl DiagramState {
 
     /// Re-attaches arrows to moved or resized shapes and re-centers their text.
     fn update_bindings(&mut self, changed: &[String]) {
-        let texts: Vec<String> = self.scene.visible().filter(|e| e.kind == ElementKind::Text && e.container_id.as_ref().is_some_and(|c| changed.contains(c))).map(|e| e.id.clone()).collect();
+        let texts: Vec<String> = self
+            .scene
+            .visible()
+            .filter(|e| {
+                e.kind == ElementKind::Text
+                    && e.container_id.as_ref().is_some_and(|c| changed.contains(c))
+            })
+            .map(|e| e.id.clone())
+            .collect();
         for t in texts {
             self.refit_text(&t);
         }
         let arrows: Vec<String> = self
             .scene
             .visible()
-            .filter(|e| e.kind == ElementKind::Arrow && [&e.start_binding, &e.end_binding].iter().any(|b| b.as_ref().is_some_and(|b| changed.contains(&b.element_id))))
+            .filter(|e| {
+                e.kind == ElementKind::Arrow
+                    && [&e.start_binding, &e.end_binding]
+                        .iter()
+                        .any(|b| b.as_ref().is_some_and(|b| changed.contains(&b.element_id)))
+            })
             .map(|e| e.id.clone())
             .collect();
         for a in arrows {
@@ -1049,8 +1231,14 @@ impl DiagramState {
     }
 
     fn retarget_arrow(&mut self, id: &str, only: &[String]) {
-        let Some(arrow) = self.scene.element(id).cloned() else { return };
-        let mut abs: Vec<P> = arrow.points.iter().map(|&(x, y)| (arrow.x + x, arrow.y + y)).collect();
+        let Some(arrow) = self.scene.element(id).cloned() else {
+            return;
+        };
+        let mut abs: Vec<P> = arrow
+            .points
+            .iter()
+            .map(|&(x, y)| (arrow.x + x, arrow.y + y))
+            .collect();
         if abs.len() < 2 {
             return;
         }
@@ -1060,7 +1248,9 @@ impl DiagramState {
             if !only.contains(&b.element_id) {
                 continue;
             }
-            let Some(shape) = self.scene.element(&b.element_id) else { continue };
+            let Some(shape) = self.scene.element(&b.element_id) else {
+                continue;
+            };
             let toward = if end == 0 { abs[1] } else { abs[n - 2] };
             abs[end] = geom::edge_point(shape, toward, b.gap);
         }
@@ -1076,17 +1266,38 @@ impl DiagramState {
             .elements
             .iter()
             .rev()
-            .find(|e| !e.is_deleted && e.kind.is_bindable() && e.container_id.is_none() && e.id != arrow_id && geom::near_shape(e, p, tol))
+            .find(|e| {
+                !e.is_deleted
+                    && e.kind.is_bindable()
+                    && e.container_id.is_none()
+                    && e.id != arrow_id
+                    && geom::near_shape(e, p, tol)
+            })
             .map(|e| e.id.clone());
-        let old = self.scene.element(arrow_id).and_then(|a| if is_end { a.end_binding.clone() } else { a.start_binding.clone() });
+        let old = self.scene.element(arrow_id).and_then(|a| {
+            if is_end {
+                a.end_binding.clone()
+            } else {
+                a.start_binding.clone()
+            }
+        });
         if let Some(o) = old {
             if let Some(s) = self.scene.element_mut(&o.element_id) {
                 s.bound_elements.retain(|(b, _)| b != arrow_id);
             }
         }
-        let binding = target.as_ref().map(|t| Binding { element_id: t.clone(), focus: 0., gap: 4., extras: Vec::new() });
+        let binding = target.as_ref().map(|t| Binding {
+            element_id: t.clone(),
+            focus: 0.,
+            gap: 4.,
+            extras: Vec::new(),
+        });
         if let Some(a) = self.scene.element_mut(arrow_id) {
-            if is_end { a.end_binding = binding } else { a.start_binding = binding }
+            if is_end {
+                a.end_binding = binding
+            } else {
+                a.start_binding = binding
+            }
         }
         if let Some(t) = target {
             if let Some(s) = self.scene.element_mut(&t) {
@@ -1097,17 +1308,32 @@ impl DiagramState {
     }
 
     fn unbind_arrows_not_in(&mut self, moving: &[String]) {
-        let arrows: Vec<String> = self.scene.visible().filter(|e| e.kind == ElementKind::Arrow && moving.contains(&e.id)).map(|e| e.id.clone()).collect();
+        let arrows: Vec<String> = self
+            .scene
+            .visible()
+            .filter(|e| e.kind == ElementKind::Arrow && moving.contains(&e.id))
+            .map(|e| e.id.clone())
+            .collect();
         for id in arrows {
             for is_end in [false, true] {
-                let b = self.scene.element(&id).and_then(|a| if is_end { a.end_binding.clone() } else { a.start_binding.clone() });
+                let b = self.scene.element(&id).and_then(|a| {
+                    if is_end {
+                        a.end_binding.clone()
+                    } else {
+                        a.start_binding.clone()
+                    }
+                });
                 if let Some(b) = b {
                     if !moving.contains(&b.element_id) {
                         if let Some(s) = self.scene.element_mut(&b.element_id) {
                             s.bound_elements.retain(|(x, _)| x != &id);
                         }
                         if let Some(a) = self.scene.element_mut(&id) {
-                            if is_end { a.end_binding = None } else { a.start_binding = None }
+                            if is_end {
+                                a.end_binding = None
+                            } else {
+                                a.start_binding = None
+                            }
                         }
                     }
                 }
@@ -1167,23 +1393,39 @@ impl DiagramState {
             }
             self.refit_text(&id);
         }
-        self.text = Some(TextEdit { id, caret: 0, preedit: None });
+        self.text = Some(TextEdit {
+            id,
+            caret: 0,
+            preedit: None,
+        });
         self.caret_on = true;
         self.tool = Tool::Select;
     }
     fn edit_text_of(&mut self, id: &str) {
-        let Some(e) = self.scene.element(id) else { return };
+        let Some(e) = self.scene.element(id) else {
+            return;
+        };
         let caret = e.text.chars().count();
         self.checkpoint();
-        self.text = Some(TextEdit { id: id.to_owned(), caret, preedit: None });
+        self.text = Some(TextEdit {
+            id: id.to_owned(),
+            caret,
+            preedit: None,
+        });
         self.caret_on = true;
     }
     /// Ends text editing: empty text is removed, otherwise the text is selected.
     pub fn commit_text(&mut self) {
         let Some(t) = self.text.take() else { return };
-        let empty = self.scene.element(&t.id).is_none_or(|e| e.text.trim().is_empty());
+        let empty = self
+            .scene
+            .element(&t.id)
+            .is_none_or(|e| e.text.trim().is_empty());
         if empty {
-            let container = self.scene.element(&t.id).and_then(|e| e.container_id.clone());
+            let container = self
+                .scene
+                .element(&t.id)
+                .and_then(|e| e.container_id.clone());
             self.scene.elements.retain(|e| e.id != t.id);
             if let Some(c) = container {
                 if let Some(s) = self.scene.element_mut(&c) {
@@ -1198,12 +1440,21 @@ impl DiagramState {
     }
     fn text_insert(&mut self, s: &str) {
         let Some(t) = &mut self.text else { return };
-        let Some(e) = self.scene.element_mut(&t.id) else { return };
-        let clean: String = s.chars().filter(|c| *c == '\n' || (!c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(c))).collect();
+        let Some(e) = self.scene.element_mut(&t.id) else {
+            return;
+        };
+        let clean: String = s
+            .chars()
+            .filter(|c| *c == '\n' || (!c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(c)))
+            .collect();
         if clean.is_empty() {
             return;
         }
-        let at = e.text.char_indices().nth(t.caret).map_or(e.text.len(), |(i, _)| i);
+        let at = e
+            .text
+            .char_indices()
+            .nth(t.caret)
+            .map_or(e.text.len(), |(i, _)| i);
         e.text.insert_str(at, &clean);
         e.original_text = e.text.clone();
         t.caret += clean.chars().count();
@@ -1215,7 +1466,9 @@ impl DiagramState {
     }
     fn text_delete(&mut self, backward: bool) {
         let Some(t) = &mut self.text else { return };
-        let Some(e) = self.scene.element_mut(&t.id) else { return };
+        let Some(e) = self.scene.element_mut(&t.id) else {
+            return;
+        };
         let chars: Vec<char> = e.text.chars().collect();
         let at = if backward {
             if t.caret == 0 {
@@ -1229,7 +1482,12 @@ impl DiagramState {
             }
             t.caret
         };
-        e.text = chars.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, c)| *c).collect();
+        e.text = chars
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != at)
+            .map(|(_, c)| *c)
+            .collect();
         e.original_text = e.text.clone();
         e.touch();
         let id = t.id.clone();
@@ -1238,10 +1496,22 @@ impl DiagramState {
     }
     fn text_move(&mut self, key: Key, shift_line: bool) {
         let Some(t) = &mut self.text else { return };
-        let Some(e) = self.scene.element(&t.id) else { return };
+        let Some(e) = self.scene.element(&t.id) else {
+            return;
+        };
         let chars: Vec<char> = e.text.chars().collect();
-        let line_start = |c: usize| chars[..c].iter().rposition(|&ch| ch == '\n').map_or(0, |i| i + 1);
-        let line_end = |c: usize| chars[c..].iter().position(|&ch| ch == '\n').map_or(chars.len(), |i| c + i);
+        let line_start = |c: usize| {
+            chars[..c]
+                .iter()
+                .rposition(|&ch| ch == '\n')
+                .map_or(0, |i| i + 1)
+        };
+        let line_end = |c: usize| {
+            chars[c..]
+                .iter()
+                .position(|&ch| ch == '\n')
+                .map_or(chars.len(), |i| c + i)
+        };
         match key {
             Key::ArrowLeft => t.caret = t.caret.saturating_sub(1),
             Key::ArrowRight => t.caret = (t.caret + 1).min(chars.len()),
@@ -1280,7 +1550,12 @@ impl DiagramState {
             Key::Enter => self.text_insert("\n"),
             Key::Backspace => self.text_delete(true),
             Key::Delete => self.text_delete(false),
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End => self.text_move(key, m.shift),
+            Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::Home
+            | Key::End => self.text_move(key, m.shift),
             Key::Character(c) if is_cmd(m) => match c.to_ascii_lowercase() {
                 'v' => {
                     if let Ok(Some(t)) = self.clipboard.read_text() {
@@ -1302,17 +1577,30 @@ impl DiagramState {
 // ---------------------------------------------------------------------------------------
 impl DiagramState {
     fn selected_elements(&self) -> Vec<&Element> {
-        self.scene.visible().filter(|e| self.selection.contains(&e.id)).collect()
+        self.scene
+            .visible()
+            .filter(|e| self.selection.contains(&e.id))
+            .collect()
     }
     fn selection_box(&self) -> Option<OrientedBox> {
         let sel = self.selected_elements();
         match sel.as_slice() {
             [] => None,
             [e] if e.kind.is_linear() => None,
-            [e] => Some(OrientedBox { center: pivot(e), w: e.width.max(1.), h: e.height.max(1.), angle: e.angle }),
+            [e] => Some(OrientedBox {
+                center: pivot(e),
+                w: e.width.max(1.),
+                h: e.height.max(1.),
+                angle: e.angle,
+            }),
             many => {
                 let (x0, y0, x1, y1) = union_bounds(many.iter().copied())?;
-                Some(OrientedBox { center: ((x0 + x1) / 2., (y0 + y1) / 2.), w: (x1 - x0).max(1.), h: (y1 - y0).max(1.), angle: 0. })
+                Some(OrientedBox {
+                    center: ((x0 + x1) / 2., (y0 + y1) / 2.),
+                    w: (x1 - x0).max(1.),
+                    h: (y1 - y0).max(1.),
+                    angle: 0.,
+                })
             }
         }
     }
@@ -1390,11 +1678,19 @@ impl DiagramState {
         }
         if let Some((_, x)) = bx {
             p.0 = x;
-            self.guides.push(Guide { vertical: true, at: x, span: (p.1 - 40., p.1 + 40.) });
+            self.guides.push(Guide {
+                vertical: true,
+                at: x,
+                span: (p.1 - 40., p.1 + 40.),
+            });
         }
         if let Some((_, y)) = by {
             p.1 = y;
-            self.guides.push(Guide { vertical: false, at: y, span: (p.0 - 40., p.0 + 40.) });
+            self.guides.push(Guide {
+                vertical: false,
+                at: y,
+                span: (p.0 - 40., p.0 + 40.),
+            });
         }
         p
     }
@@ -1445,10 +1741,18 @@ impl DiagramState {
         }
         let (dx, dy) = (best.0.unwrap_or(0.), best.1.unwrap_or(0.));
         if best.0.is_some() {
-            self.guides.push(Guide { vertical: true, at: at.0, span: (b.1 + dy - 30., b.3 + dy + 30.) });
+            self.guides.push(Guide {
+                vertical: true,
+                at: at.0,
+                span: (b.1 + dy - 30., b.3 + dy + 30.),
+            });
         }
         if best.1.is_some() {
-            self.guides.push(Guide { vertical: false, at: at.1, span: (b.0 + dx - 30., b.2 + dx + 30.) });
+            self.guides.push(Guide {
+                vertical: false,
+                at: at.1,
+                span: (b.0 + dx - 30., b.2 + dx + 30.),
+            });
         }
         (dx, dy)
     }
@@ -1469,8 +1773,13 @@ impl DiagramState {
             }
         }
         self.commit_text();
-        if button == MouseButton::Middle || (button == MouseButton::Left && (self.space || self.tool == Tool::Hand)) {
-            self.interaction = Interaction::Pan { from: pos, scroll: self.scroll };
+        if button == MouseButton::Middle
+            || (button == MouseButton::Left && (self.space || self.tool == Tool::Hand))
+        {
+            self.interaction = Interaction::Pan {
+                from: pos,
+                scroll: self.scroll,
+            };
             return HANDLED;
         }
         if button != MouseButton::Left {
@@ -1505,7 +1814,9 @@ impl DiagramState {
                 self.interaction = Interaction::Draw { id };
             }
             Tool::Text => {
-                let hit = self.hit_test(p).and_then(|id| self.scene.element(&id).cloned());
+                let hit = self
+                    .hit_test(p)
+                    .and_then(|id| self.scene.element(&id).cloned());
                 match hit {
                     Some(e) if e.kind == ElementKind::Text => self.edit_text_of(&e.id),
                     _ => self.begin_text(p, None),
@@ -1537,14 +1848,30 @@ impl DiagramState {
 
     fn select_down(&mut self, pos: Point, p: P, m: Modifiers) {
         if let Some(h) = self.hit_handle(pos) {
-            let Some(b) = self.selection_box() else { return };
+            let Some(b) = self.selection_box() else {
+                return;
+            };
             let ids = self.selection.clone();
-            let originals: Vec<Element> = self.scene.visible().filter(|e| ids.contains(&e.id)).cloned().collect();
+            let originals: Vec<Element> = self
+                .scene
+                .visible()
+                .filter(|e| ids.contains(&e.id))
+                .cloned()
+                .collect();
             self.checkpoint();
             self.interaction = if h == Handle::Rotate {
-                Interaction::Rotate { originals, center: b.center, start: (p.1 - b.center.1).atan2(p.0 - b.center.0) }
+                Interaction::Rotate {
+                    originals,
+                    center: b.center,
+                    start: (p.1 - b.center.1).atan2(p.0 - b.center.0),
+                }
             } else {
-                Interaction::Resize { handle: h, originals, frame: b, pad: HANDLE_PAD / self.zoom }
+                Interaction::Resize {
+                    handle: h,
+                    originals,
+                    frame: b,
+                    pad: HANDLE_PAD / self.zoom,
+                }
             };
             return;
         }
@@ -1572,21 +1899,44 @@ impl DiagramState {
                 if m.alt {
                     let ids = self.with_bound_text(&self.selection.clone());
                     let copies = self.clone_elements(&ids, (0., 0.));
-                    let sel: Vec<String> = copies.iter().filter(|e| e.container_id.is_none()).map(|e| e.id.clone()).collect();
+                    let sel: Vec<String> = copies
+                        .iter()
+                        .filter(|e| e.container_id.is_none())
+                        .map(|e| e.id.clone())
+                        .collect();
                     self.scene.elements.extend(copies);
                     self.set_selection(sel);
                 }
                 let ids = self.with_bound_text(&self.selection.clone());
-                let originals = ids.iter().filter_map(|i| self.scene.element(i)).map(|e| (e.id.clone(), e.x, e.y)).collect();
-                let bounds = union_bounds(self.scene.visible().filter(|e| ids.contains(&e.id))).unwrap_or((0., 0., 0., 0.));
-                self.interaction = Interaction::Move { from: p, originals, bounds, moved: false, toggle };
+                let originals = ids
+                    .iter()
+                    .filter_map(|i| self.scene.element(i))
+                    .map(|e| (e.id.clone(), e.x, e.y))
+                    .collect();
+                let bounds = union_bounds(self.scene.visible().filter(|e| ids.contains(&e.id)))
+                    .unwrap_or((0., 0., 0., 0.));
+                self.interaction = Interaction::Move {
+                    from: p,
+                    originals,
+                    bounds,
+                    moved: false,
+                    toggle,
+                };
             }
             None => {
-                let base = if m.shift { self.selection.clone() } else { Vec::new() };
+                let base = if m.shift {
+                    self.selection.clone()
+                } else {
+                    Vec::new()
+                };
                 if !m.shift {
                     self.set_selection(Vec::new());
                 }
-                self.interaction = Interaction::Marquee { from: p, to: p, base };
+                self.interaction = Interaction::Marquee {
+                    from: p,
+                    to: p,
+                    base,
+                };
             }
         }
     }
@@ -1596,7 +1946,11 @@ impl DiagramState {
         let p = self.to_scene(pos);
         match self.interaction.clone() {
             Interaction::None => {
-                let hover = if self.tool == Tool::Select && self.text.is_none() { self.hit_test(p) } else { None };
+                let hover = if self.tool == Tool::Select && self.text.is_none() {
+                    self.hit_test(p)
+                } else {
+                    None
+                };
                 if hover != self.hover {
                     self.hover = hover;
                     return HANDLED;
@@ -1604,13 +1958,25 @@ impl DiagramState {
                 IGNORED
             }
             Interaction::Pan { from, scroll } => {
-                self.scroll = (scroll.0 + f64::from(pos.x - from.x) / self.zoom, scroll.1 + f64::from(pos.y - from.y) / self.zoom);
+                self.scroll = (
+                    scroll.0 + f64::from(pos.x - from.x) / self.zoom,
+                    scroll.1 + f64::from(pos.y - from.y) / self.zoom,
+                );
                 HANDLED
             }
             Interaction::Marquee { from, base, .. } => {
-                let r = (from.0.min(p.0), from.1.min(p.1), from.0.max(p.0), from.1.max(p.1));
+                let r = (
+                    from.0.min(p.0),
+                    from.1.min(p.1),
+                    from.0.max(p.0),
+                    from.1.max(p.1),
+                );
                 let mut ids = base.clone();
-                for e in self.scene.visible().filter(|e| !e.locked && e.container_id.is_none()) {
+                for e in self
+                    .scene
+                    .visible()
+                    .filter(|e| !e.locked && e.container_id.is_none())
+                {
                     let b = raw_bounds(e);
                     if b.0 >= r.0 && b.1 >= r.1 && b.2 <= r.2 && b.3 <= r.3 {
                         ids.push(e.id.clone());
@@ -1620,7 +1986,13 @@ impl DiagramState {
                 self.set_selection(ids);
                 HANDLED
             }
-            Interaction::Move { from, originals, bounds, moved, toggle } => {
+            Interaction::Move {
+                from,
+                originals,
+                bounds,
+                moved,
+                toggle,
+            } => {
                 let ids: Vec<String> = originals.iter().map(|o| o.0.clone()).collect();
                 let mut d = (p.0 - from.0, p.1 - from.1);
                 if !moved && (d.0.abs() + d.1.abs()) * self.zoom < 2. {
@@ -1630,9 +2002,18 @@ impl DiagramState {
                     self.unbind_arrows_not_in(&ids);
                 }
                 if m.shift {
-                    if d.0.abs() > d.1.abs() { d.1 = 0. } else { d.0 = 0. }
+                    if d.0.abs() > d.1.abs() {
+                        d.1 = 0.
+                    } else {
+                        d.0 = 0.
+                    }
                 }
-                let moved_box = (bounds.0 + d.0, bounds.1 + d.1, bounds.2 + d.0, bounds.3 + d.1);
+                let moved_box = (
+                    bounds.0 + d.0,
+                    bounds.1 + d.1,
+                    bounds.2 + d.0,
+                    bounds.3 + d.1,
+                );
                 let s = self.snap_move(moved_box, &ids);
                 d = (d.0 + s.0, d.1 + s.1);
                 for (id, x, y) in &originals {
@@ -1642,14 +2023,29 @@ impl DiagramState {
                     }
                 }
                 self.update_bindings(&ids);
-                self.interaction = Interaction::Move { from, originals, bounds, moved: true, toggle };
+                self.interaction = Interaction::Move {
+                    from,
+                    originals,
+                    bounds,
+                    moved: true,
+                    toggle,
+                };
                 HANDLED
             }
-            Interaction::Resize { handle, originals, frame, pad } => {
+            Interaction::Resize {
+                handle,
+                originals,
+                frame,
+                pad,
+            } => {
                 self.resize_to(handle, &originals, frame, pad, p, m);
                 HANDLED
             }
-            Interaction::Rotate { originals, center, start } => {
+            Interaction::Rotate {
+                originals,
+                center,
+                start,
+            } => {
                 self.rotate_to(&originals, center, start, p, m);
                 HANDLED
             }
@@ -1675,7 +2071,8 @@ impl DiagramState {
                 if let Some(e) = self.scene.element_mut(&id) {
                     let c = pivot(e);
                     let q = rot(q, c, -e.angle);
-                    let mut abs: Vec<P> = e.points.iter().map(|&(x, y)| (e.x + x, e.y + y)).collect();
+                    let mut abs: Vec<P> =
+                        e.points.iter().map(|&(x, y)| (e.x + x, e.y + y)).collect();
                     if let Some(slot) = abs.get_mut(index) {
                         *slot = q;
                     }
@@ -1702,7 +2099,9 @@ impl DiagramState {
     }
 
     fn create_to(&mut self, id: &str, from: P, to: P, m: Modifiers) {
-        let Some(e) = self.scene.element_mut(id) else { return };
+        let Some(e) = self.scene.element_mut(id) else {
+            return;
+        };
         let (mut dx, mut dy) = (to.0 - from.0, to.1 - from.1);
         if e.kind.is_linear() {
             if m.shift {
@@ -1746,12 +2145,19 @@ impl DiagramState {
     }
 
     fn finish_multi(&mut self) {
-        let Interaction::Multi { id } = self.interaction.clone() else { return };
+        let Interaction::Multi { id } = self.interaction.clone() else {
+            return;
+        };
         self.interaction = Interaction::None;
         if let Some(e) = self.scene.element_mut(&id) {
             // Drop the pending point and any duplicate left by the double click.
             e.points.pop();
-            while e.points.len() > 2 && e.points.windows(2).last().is_some_and(|w| (w[0].0 - w[1].0).hypot(w[0].1 - w[1].1) < 1.) {
+            while e.points.len() > 2
+                && e.points
+                    .windows(2)
+                    .last()
+                    .is_some_and(|w| (w[0].0 - w[1].0).hypot(w[0].1 - w[1].1) < 1.)
+            {
                 e.points.pop();
             }
             e.fit_to_points();
@@ -1760,14 +2166,23 @@ impl DiagramState {
     }
 
     fn finish_linear(&mut self, id: &str) {
-        let long = self.scene.element(id).is_some_and(|e| e.points.len() >= 2 && e.points.last().is_some_and(|l| l.0.hypot(l.1) > 0.5));
+        let long = self.scene.element(id).is_some_and(|e| {
+            e.points.len() >= 2 && e.points.last().is_some_and(|l| l.0.hypot(l.1) > 0.5)
+        });
         if !long {
             self.scene.elements.retain(|e| e.id != id);
             self.finish();
             return;
         }
-        if self.scene.element(id).is_some_and(|e| e.kind == ElementKind::Arrow) {
-            let end = self.scene.element(id).and_then(|e| e.points.last().map(|&(x, y)| (e.x + x, e.y + y)));
+        if self
+            .scene
+            .element(id)
+            .is_some_and(|e| e.kind == ElementKind::Arrow)
+        {
+            let end = self
+                .scene
+                .element(id)
+                .and_then(|e| e.points.last().map(|&(x, y)| (e.x + x, e.y + y)));
             if let Some(end) = end {
                 self.bind_endpoint(id, true, end);
             }
@@ -1790,7 +2205,12 @@ impl DiagramState {
             Interaction::Move { moved, toggle, .. } => {
                 if !moved {
                     if let Some(id) = toggle {
-                        let rest: Vec<String> = self.selection.iter().filter(|s| **s != id).cloned().collect();
+                        let rest: Vec<String> = self
+                            .selection
+                            .iter()
+                            .filter(|s| **s != id)
+                            .cloned()
+                            .collect();
                         self.selection.clear();
                         self.set_selection(rest);
                     }
@@ -1799,9 +2219,16 @@ impl DiagramState {
             }
             Interaction::Resize { .. } | Interaction::Rotate { .. } => self.finish(),
             Interaction::Create { id, .. } => {
-                let (small, linear, kind) = self.scene.element(&id).map_or((true, false, ElementKind::Rectangle), |e| {
-                    (e.width * self.zoom < 3. && e.height * self.zoom < 3., e.kind.is_linear(), e.kind.clone())
-                });
+                let (small, linear, kind) =
+                    self.scene
+                        .element(&id)
+                        .map_or((true, false, ElementKind::Rectangle), |e| {
+                            (
+                                e.width * self.zoom < 3. && e.height * self.zoom < 3.,
+                                e.kind.is_linear(),
+                                e.kind.clone(),
+                            )
+                        });
                 if linear && small {
                     if let Some(e) = self.scene.element_mut(&id) {
                         e.points = vec![(0., 0.), (0., 0.)];
@@ -1831,7 +2258,10 @@ impl DiagramState {
                 self.finish();
             }
             Interaction::Vertex { id, index } => {
-                let is_arrow = self.scene.element(&id).is_some_and(|e| e.kind == ElementKind::Arrow);
+                let is_arrow = self
+                    .scene
+                    .element(&id)
+                    .is_some_and(|e| e.kind == ElementKind::Arrow);
                 let n = self.scene.element(&id).map_or(0, |e| e.points.len());
                 if is_arrow && n >= 2 && (index == 0 || index == n - 1) {
                     let q = self.snap(p, std::slice::from_ref(&id));
@@ -1854,7 +2284,15 @@ impl DiagramState {
         HANDLED
     }
 
-    fn resize_to(&mut self, handle: Handle, originals: &[Element], frame: OrientedBox, pad: f64, p: P, m: Modifiers) {
+    fn resize_to(
+        &mut self,
+        handle: Handle,
+        originals: &[Element],
+        frame: OrientedBox,
+        pad: f64,
+        p: P,
+        m: Modifiers,
+    ) {
         let c = frame.center;
         let local = rot(p, c, -frame.angle);
         let (lx, ly) = (local.0 - c.0, local.1 - c.1);
@@ -1872,10 +2310,19 @@ impl DiagramState {
             t = ly + pad;
         }
         if m.alt {
-            if hx > 0. { l = -r } else if hx < 0. { r = -l }
-            if hy > 0. { t = -b } else if hy < 0. { b = -t }
+            if hx > 0. {
+                l = -r
+            } else if hx < 0. {
+                r = -l
+            }
+            if hy > 0. {
+                t = -b
+            } else if hy < 0. {
+                b = -t
+            }
         }
-        let keep_ratio = (m.shift && hx != 0. && hy != 0.) || originals.iter().any(|e| e.kind == ElementKind::Image) && hx != 0. && hy != 0.;
+        let keep_ratio = (m.shift && hx != 0. && hy != 0.)
+            || originals.iter().any(|e| e.kind == ElementKind::Image) && hx != 0. && hy != 0.;
         if keep_ratio {
             let s = ((r - l) / w).abs().max(((b - t) / h).abs());
             let (nw, nh) = (w * s, h * s);
@@ -1885,7 +2332,11 @@ impl DiagramState {
                 t = -nh / 2.;
                 b = nh / 2.;
             } else {
-                if hx > 0. { r = l + nw } else { l = r - nw }
+                if hx > 0. {
+                    r = l + nw
+                } else {
+                    l = r - nw
+                }
                 if hy > 0. { b = t + nh } else { t = b - nh }
             }
         }
@@ -1902,7 +2353,9 @@ impl DiagramState {
         let mut ids = Vec::new();
         for o in originals {
             ids.push(o.id.clone());
-            let Some(e) = self.scene.element_mut(&o.id) else { continue };
+            let Some(e) = self.scene.element_mut(&o.id) else {
+                continue;
+            };
             if e.kind.is_linear() {
                 let oc = pivot(o);
                 let first = (o.x - c.0, o.y - c.1);
@@ -1914,7 +2367,11 @@ impl DiagramState {
                 e.fit_to_points();
             } else {
                 let oc = o.center();
-                let rel = if single { (0., 0.) } else { (oc.0 - c.0, oc.1 - c.1) };
+                let rel = if single {
+                    (0., 0.)
+                } else {
+                    (oc.0 - c.0, oc.1 - c.1)
+                };
                 e.width = o.width * sx;
                 e.height = o.height * sy;
                 if e.kind == ElementKind::Text {
@@ -1925,9 +2382,21 @@ impl DiagramState {
             }
             e.touch();
         }
-        let texts: Vec<String> = ids.iter().filter(|id| self.scene.element(id).is_some_and(|e| e.kind == ElementKind::Text)).cloned().collect();
+        let texts: Vec<String> = ids
+            .iter()
+            .filter(|id| {
+                self.scene
+                    .element(id)
+                    .is_some_and(|e| e.kind == ElementKind::Text)
+            })
+            .cloned()
+            .collect();
         for t in &texts {
-            if self.scene.element(t).is_some_and(|e| e.container_id.is_none()) {
+            if self
+                .scene
+                .element(t)
+                .is_some_and(|e| e.container_id.is_none())
+            {
                 self.refit_text(t);
             }
         }
@@ -1938,14 +2407,20 @@ impl DiagramState {
         let a = (p.1 - center.1).atan2(p.0 - center.0);
         let mut delta = a - start;
         if m.shift {
-            let base = if originals.len() == 1 { originals[0].angle } else { 0. };
+            let base = if originals.len() == 1 {
+                originals[0].angle
+            } else {
+                0.
+            };
             let snapped = ((base + delta) / PI15).round() * PI15;
             delta = snapped - base;
         }
         let mut ids = Vec::new();
         for o in originals {
             ids.push(o.id.clone());
-            let Some(e) = self.scene.element_mut(&o.id) else { continue };
+            let Some(e) = self.scene.element_mut(&o.id) else {
+                continue;
+            };
             e.angle = (o.angle + delta).rem_euclid(std::f64::consts::TAU);
             if originals.len() > 1 {
                 let oc = pivot(o);
@@ -1991,10 +2466,17 @@ impl DiagramState {
                 }
             }
         }
-        match self.hit_test(p).and_then(|id| self.scene.element(&id).cloned()) {
+        match self
+            .hit_test(p)
+            .and_then(|id| self.scene.element(&id).cloned())
+        {
             Some(e) if e.kind == ElementKind::Text => self.edit_text_of(&e.id),
             Some(e) if e.kind.is_bindable() && e.kind != ElementKind::Image => {
-                let bound = e.bound_elements.iter().find(|(_, t)| t == "text").map(|(id, _)| id.clone());
+                let bound = e
+                    .bound_elements
+                    .iter()
+                    .find(|(_, t)| t == "text")
+                    .map(|(id, _)| id.clone());
                 match bound {
                     Some(t) => self.edit_text_of(&t),
                     None => {
@@ -2034,7 +2516,12 @@ impl DiagramState {
         if ids.is_empty() {
             return false;
         }
-        let elements: Vec<Element> = self.scene.visible().filter(|e| ids.contains(&e.id)).cloned().collect();
+        let elements: Vec<Element> = self
+            .scene
+            .visible()
+            .filter(|e| ids.contains(&e.id))
+            .cloned()
+            .collect();
         let files = self
             .scene
             .files
@@ -2042,7 +2529,12 @@ impl DiagramState {
             .filter(|f| elements.iter().any(|e| e.file_id.as_ref() == Some(&f.id)))
             .cloned()
             .collect();
-        let doc = Scene { elements, files, doc_type: "excalidraw/clipboard".into(), ..Scene::default() };
+        let doc = Scene {
+            elements,
+            files,
+            doc_type: "excalidraw/clipboard".into(),
+            ..Scene::default()
+        };
         self.clipboard.write_text(&doc.to_json_string()).is_ok()
     }
     fn paste(&mut self) {
@@ -2098,7 +2590,12 @@ impl DiagramState {
                     if e.kind == ElementKind::Text {
                         self.edit_text_of(&e.id);
                     } else if e.kind.is_bindable() && e.kind != ElementKind::Image {
-                        match e.bound_elements.iter().find(|(_, t)| t == "text").map(|(i, _)| i.clone()) {
+                        match e
+                            .bound_elements
+                            .iter()
+                            .find(|(_, t)| t == "text")
+                            .map(|(i, _)| i.clone())
+                        {
                             Some(t) => self.edit_text_of(&t),
                             None => {
                                 let c = e.center();
@@ -2144,8 +2641,16 @@ impl DiagramState {
                 '=' | '+' => self.zoom_by(1.1),
                 '-' | '_' => self.zoom_by(1. / 1.1),
                 '\'' => self.toggle_grid(),
-                ']' | '}' => self.reorder(if m.shift { ZOrder::Front } else { ZOrder::Forward }),
-                '[' | '{' => self.reorder(if m.shift { ZOrder::Back } else { ZOrder::Backward }),
+                ']' | '}' => self.reorder(if m.shift {
+                    ZOrder::Front
+                } else {
+                    ZOrder::Forward
+                }),
+                '[' | '{' => self.reorder(if m.shift {
+                    ZOrder::Back
+                } else {
+                    ZOrder::Backward
+                }),
                 _ => return IGNORED,
             },
             Key::Character(c) if m.shift && (c == '!' || c == '1') => self.zoom_to_fit_all(),
@@ -2154,7 +2659,9 @@ impl DiagramState {
                 let _ = c;
                 return IGNORED;
             }
-            Key::Character(c) if c.eq_ignore_ascii_case(&'q') => self.tool_locked = !self.tool_locked,
+            Key::Character(c) if c.eq_ignore_ascii_case(&'q') => {
+                self.tool_locked = !self.tool_locked
+            }
             Key::Character(c) => match Tool::from_key(c) {
                 Some(t) if !m.shift => self.set_tool(t),
                 _ => return IGNORED,
@@ -2176,7 +2683,9 @@ impl DiagramState {
                 let at = self.to_scene(pos);
                 let mut any = false;
                 for path in paths {
-                    let Ok(meta) = std::fs::metadata(path) else { continue };
+                    let Ok(meta) = std::fs::metadata(path) else {
+                        continue;
+                    };
                     if meta.len() > 25 * 1024 * 1024 {
                         continue;
                     }
@@ -2187,20 +2696,41 @@ impl DiagramState {
                 if any { HANDLED } else { IGNORED }
             }
             DropPayload::Text(text) => {
-                if self.paste_scene(text, Some(self.to_scene(pos))) { HANDLED } else { IGNORED }
+                if self.paste_scene(text, Some(self.to_scene(pos))) {
+                    HANDLED
+                } else {
+                    IGNORED
+                }
             }
         }
     }
 
     fn handle(&mut self, event: &Event) -> Handled {
         match event {
-            Event::PointerDown { pos, button, modifiers } => self.pointer_down(*pos, *button, *modifiers),
+            Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            } => self.pointer_down(*pos, *button, *modifiers),
             Event::PointerMove(pos) => self.pointer_move(*pos, self.drag_mods),
             Event::PointerUp { pos, .. } => self.pointer_up(*pos),
-            Event::MultiClick { pos, button: MouseButton::Left, count: 2, .. } => self.double_click(*pos),
-            Event::Scroll { pos, delta_x, delta_y, modifiers } => self.wheel(*pos, *delta_x, *delta_y, *modifiers),
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count: 2,
+                ..
+            } => self.double_click(*pos),
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } => self.wheel(*pos, *delta_x, *delta_y, *modifiers),
             Event::KeyDown { key, modifiers, .. } => self.key_down(*key, *modifiers),
-            Event::KeyUp { key: Key::Character(' '), .. } => {
+            Event::KeyUp {
+                key: Key::Character(' '),
+                ..
+            } => {
                 self.space = false;
                 IGNORED
             }
@@ -2212,7 +2742,11 @@ impl DiagramState {
                 match ime {
                     ImeEvent::Preedit { text, .. } => {
                         if let Some(t) = &mut self.text {
-                            t.preedit = if text.is_empty() { None } else { Some(text.clone()) };
+                            t.preedit = if text.is_empty() {
+                                None
+                            } else {
+                                Some(text.clone())
+                            };
                         }
                     }
                     ImeEvent::Commit { text, .. } => self.text_insert(text),
@@ -2225,7 +2759,11 @@ impl DiagramState {
                 }
                 HANDLED
             }
-            Event::FileDrop { phase: DragPhase::Drop, pos, payload: Some(payload) } => self.drop_files(*pos, payload),
+            Event::FileDrop {
+                phase: DragPhase::Drop,
+                pos,
+                payload: Some(payload),
+            } => self.drop_files(*pos, payload),
             Event::FocusLost => {
                 self.space = false;
                 self.commit_text();
@@ -2251,7 +2789,10 @@ fn rect_path(r: Rect) -> crate::graphics::Path {
 impl DiagramState {
     fn canvas_color(&self, theme: &Theme) -> Color {
         let bg = &self.scene.app_state.view_background_color;
-        if bg.eq_ignore_ascii_case("#ffffff") || bg.eq_ignore_ascii_case("#fff") || bg == "transparent" {
+        if bg.eq_ignore_ascii_case("#ffffff")
+            || bg.eq_ignore_ascii_case("#fff")
+            || bg == "transparent"
+        {
             theme.palette.bg
         } else {
             themed(parse_color(bg), theme.mode == ThemeMode::Dark)
@@ -2262,7 +2803,8 @@ impl DiagramState {
         let dark = theme.mode == ThemeMode::Dark;
         frame.fill(&rect_path(bounds), Fill::new(self.canvas_color(theme)));
         self.draw_grid(frame, theme, bounds);
-        let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32).then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
+        let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
+            .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
         let editing = self.text.as_ref();
         frame.with_clip(bounds, |frame| {
             frame.with_transform(view, |f| {
@@ -2277,9 +2819,14 @@ impl DiagramState {
                     if let Some(t) = editing.filter(|t| t.id == e.id) {
                         shown = e.clone();
                         if let Some(pre) = &t.preedit {
-                            let at = shown.text.char_indices().nth(t.caret).map_or(shown.text.len(), |(i, _)| i);
+                            let at = shown
+                                .text
+                                .char_indices()
+                                .nth(t.caret)
+                                .map_or(shown.text.len(), |(i, _)| i);
                             shown.text.insert_str(at, pre);
-                            let (w, h) = measure_text_block(&shown.text, shown.font_size, shown.line_height);
+                            let (w, h) =
+                                measure_text_block(&shown.text, shown.font_size, shown.line_height);
                             shown.width = w;
                             shown.height = h;
                         }
@@ -2304,12 +2851,14 @@ impl DiagramState {
         let mut b = PathBuilder::new();
         let mut x = ox;
         while x < bounds.width {
-            b.move_to(Point::new(x, 0.)).line_to(Point::new(x, bounds.height));
+            b.move_to(Point::new(x, 0.))
+                .line_to(Point::new(x, bounds.height));
             x += step;
         }
         let mut y = oy;
         while y < bounds.height {
-            b.move_to(Point::new(0., y)).line_to(Point::new(bounds.width, y));
+            b.move_to(Point::new(0., y))
+                .line_to(Point::new(bounds.width, y));
             y += step;
         }
         frame.stroke(&b.build(), Stroke::new(1., color));
@@ -2317,15 +2866,29 @@ impl DiagramState {
 
     fn draw_overlay(&self, frame: &mut Frame, theme: &Theme) {
         let accent = theme.palette.accent;
-        let line = Stroke { width: 1.5, color: accent, join: LineJoin::Round, cap: LineCap::Round };
+        let line = Stroke {
+            width: 1.5,
+            color: accent,
+            join: LineJoin::Round,
+            cap: LineCap::Round,
+        };
         // Guides.
         for g in &self.guides {
             let (a, b) = if g.vertical {
-                (self.to_screen((g.at, g.span.0)), self.to_screen((g.at, g.span.1)))
+                (
+                    self.to_screen((g.at, g.span.0)),
+                    self.to_screen((g.at, g.span.1)),
+                )
             } else {
-                (self.to_screen((g.span.0, g.at)), self.to_screen((g.span.1, g.at)))
+                (
+                    self.to_screen((g.span.0, g.at)),
+                    self.to_screen((g.span.1, g.at)),
+                )
             };
-            frame.stroke(&PathBuilder::new().move_to(a).line_to(b).build(), Stroke::new(1., accent));
+            frame.stroke(
+                &PathBuilder::new().move_to(a).line_to(b).build(),
+                Stroke::new(1., accent),
+            );
         }
         // Selection outlines.
         let sel = self.selected_elements();
@@ -2336,31 +2899,63 @@ impl DiagramState {
             let c = pivot(e);
             let (x0, y0, x1, y1) = local_box(e);
             let pad = 3. / self.zoom;
-            let corners = [(x0 - pad, y0 - pad), (x1 + pad, y0 - pad), (x1 + pad, y1 + pad), (x0 - pad, y1 + pad)];
+            let corners = [
+                (x0 - pad, y0 - pad),
+                (x1 + pad, y0 - pad),
+                (x1 + pad, y1 + pad),
+                (x0 - pad, y1 + pad),
+            ];
             let mut b = PathBuilder::new();
             for (i, q) in corners.iter().enumerate() {
                 let s = self.to_screen(rot(*q, c, e.angle));
-                if i == 0 { b.move_to(s) } else { b.line_to(s) };
+                if i == 0 {
+                    b.move_to(s)
+                } else {
+                    b.line_to(s)
+                };
             }
-            frame.stroke(&b.close().build(), Stroke { width: 1., color: accent.with_alpha(0.55), ..line });
+            frame.stroke(
+                &b.close().build(),
+                Stroke {
+                    width: 1.,
+                    color: accent.with_alpha(0.55),
+                    ..line
+                },
+            );
         }
         if let Some(b) = self.selection_box() {
             let pad = HANDLE_PAD / self.zoom;
             let corners = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(dx, dy)| {
-                self.to_screen(rot((b.center.0 + dx * (b.w / 2. + pad), b.center.1 + dy * (b.h / 2. + pad)), b.center, b.angle))
+                self.to_screen(rot(
+                    (
+                        b.center.0 + dx * (b.w / 2. + pad),
+                        b.center.1 + dy * (b.h / 2. + pad),
+                    ),
+                    b.center,
+                    b.angle,
+                ))
             });
             let mut pb = PathBuilder::new();
-            pb.move_to(corners[0]).line_to(corners[1]).line_to(corners[2]).line_to(corners[3]).close();
+            pb.move_to(corners[0])
+                .line_to(corners[1])
+                .line_to(corners[2])
+                .line_to(corners[3])
+                .close();
             frame.stroke(&pb.build(), line);
             let size = if self.touch { 12. } else { 8. };
             for h in Handle::RESIZE.into_iter().chain([Handle::Rotate]) {
                 let s = self.to_screen(self.handle_point(&b, h));
                 if h == Handle::Rotate {
-                    frame.fill(&PathBuilder::new().circle(s, size / 2. + 1.).build(), Fill::new(theme.palette.surface));
+                    frame.fill(
+                        &PathBuilder::new().circle(s, size / 2. + 1.).build(),
+                        Fill::new(theme.palette.surface),
+                    );
                     frame.stroke(&PathBuilder::new().circle(s, size / 2. + 1.).build(), line);
                 } else {
                     let r = Rect::new(s.x - size / 2., s.y - size / 2., size, size);
-                    let path = PathBuilder::new().rounded_rect(r, theme.radii.xs.min(2.)).build();
+                    let path = PathBuilder::new()
+                        .rounded_rect(r, theme.radii.xs.min(2.))
+                        .build();
                     frame.fill(&path, Fill::new(theme.palette.surface));
                     frame.stroke(&path, line);
                 }
@@ -2382,7 +2977,12 @@ impl DiagramState {
         // Marquee.
         if let Interaction::Marquee { from, to, .. } = &self.interaction {
             let (a, b) = (self.to_screen(*from), self.to_screen(*to));
-            let r = Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs());
+            let r = Rect::new(
+                a.x.min(b.x),
+                a.y.min(b.y),
+                (a.x - b.x).abs(),
+                (a.y - b.y).abs(),
+            );
             frame.fill(&rect_path(r), Fill::new(accent.with_alpha(0.12)));
             frame.stroke(&rect_path(r), Stroke::new(1., accent));
         }
@@ -2392,13 +2992,23 @@ impl DiagramState {
                 let mut shown = e.clone();
                 let mut caret = t.caret;
                 if let Some(pre) = &t.preedit {
-                    let at = shown.text.char_indices().nth(t.caret).map_or(shown.text.len(), |(i, _)| i);
+                    let at = shown
+                        .text
+                        .char_indices()
+                        .nth(t.caret)
+                        .map_or(shown.text.len(), |(i, _)| i);
                     shown.text.insert_str(at, pre);
                     caret += pre.chars().count();
                 }
                 let (x, y, h) = caret_geometry(&shown, caret);
                 let (a, b) = (self.to_screen((x, y)), self.to_screen((x, y + h)));
-                frame.stroke(&PathBuilder::new().move_to(a).line_to(b).build(), Stroke::new(1.5, themed(parse_color(&e.stroke_color), theme.mode == ThemeMode::Dark)));
+                frame.stroke(
+                    &PathBuilder::new().move_to(a).line_to(b).build(),
+                    Stroke::new(
+                        1.5,
+                        themed(parse_color(&e.stroke_color), theme.mode == ThemeMode::Dark),
+                    ),
+                );
             }
         }
     }
@@ -2411,7 +3021,13 @@ pub struct DiagramProgram;
 impl CanvasProgram<DiagramMessage> for DiagramProgram {
     type State = DiagramState;
 
-    fn update(&self, st: &mut DiagramState, event: &Event, bounds: Rect, ctx: &mut CanvasEventContext<'_, DiagramMessage>) -> EventStatus {
+    fn update(
+        &self,
+        st: &mut DiagramState,
+        event: &Event,
+        bounds: Rect,
+        ctx: &mut CanvasEventContext<'_, DiagramMessage>,
+    ) -> EventStatus {
         st.view = bounds.size();
         let r = st.handle(event);
         for m in st.drain_messages() {
@@ -2420,7 +3036,11 @@ impl CanvasProgram<DiagramMessage> for DiagramProgram {
         if r.redraw {
             ctx.request_redraw();
         }
-        if r.status { EventStatus::Captured } else { EventStatus::Ignored }
+        if r.status {
+            EventStatus::Captured
+        } else {
+            EventStatus::Ignored
+        }
     }
 
     fn draw(&self, st: &DiagramState, frame: &mut Frame, theme: &Theme, bounds: Rect) {
@@ -2441,4 +3061,3 @@ impl CanvasProgram<DiagramMessage> for DiagramProgram {
         }
     }
 }
-

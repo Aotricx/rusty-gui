@@ -1,4 +1,4 @@
-//! Baseline JPEG decoding: a real encoder's output against its source, plus hand-built streams.
+//! Baseline and progressive JPEG decoding: real encoder output against its source and its lossless transcode, plus hand-built streams.
 use rusty_gui::{ImageError, decode_image, decode_jpeg, decode_png};
 
 #[test]
@@ -121,23 +121,76 @@ fn crops_partial_edge_blocks() {
     assert_eq!(image.rgba()[((8 * 13) + 12) * 4], 168);
 }
 
+/// A lossless baseline-to-progressive transcode holds identical coefficients, so both
+/// decodes must agree exactly; this pins spectral selection and successive approximation.
 #[test]
-fn rejects_truncated_progressive_and_garbage_input() {
+fn progressive_decodes_exactly_like_its_baseline_twin() {
+    let pairs: [(&[u8], &[u8]); 4] = [
+        (
+            include_bytes!("fixtures/baseline-40x24.jpg"),
+            include_bytes!("fixtures/progressive-40x24.jpg"),
+        ),
+        (
+            include_bytes!("fixtures/baseline-444-40x24.jpg"),
+            include_bytes!("fixtures/progressive-444-restart-40x24.jpg"),
+        ),
+        (
+            include_bytes!("fixtures/baseline-gray-40x24.jpg"),
+            include_bytes!("fixtures/progressive-gray-40x24.jpg"),
+        ),
+        (
+            include_bytes!("fixtures/baseline-37x21.jpg"),
+            include_bytes!("fixtures/progressive-37x21.jpg"),
+        ),
+    ];
+    for (i, (baseline, progressive)) in pairs.iter().enumerate() {
+        let a = decode_jpeg(baseline).unwrap();
+        let b = decode_jpeg(progressive).unwrap();
+        assert_eq!((a.width(), a.height()), (b.width(), b.height()), "pair {i}");
+        assert_eq!(a.rgba(), b.rgba(), "pair {i}");
+    }
+}
+
+#[test]
+fn edge_sizes_and_grayscale_keep_their_dimensions() {
+    let odd = decode_image(include_bytes!("fixtures/progressive-37x21.jpg")).unwrap();
+    assert_eq!((odd.width(), odd.height()), (37, 21));
+    let gray = decode_jpeg(include_bytes!("fixtures/progressive-gray-40x24.jpg")).unwrap();
+    assert!(gray.rgba().chunks(4).all(|p| p[0] == p[1] && p[1] == p[2]));
+}
+
+#[test]
+fn truncated_progressive_streams_are_errors_not_panics() {
+    let good = include_bytes!("fixtures/progressive-40x24.jpg");
+    for cut in (2..good.len()).step_by(37) {
+        let _ = decode_jpeg(&good[..cut]);
+    }
+    assert!(decode_jpeg(&good[..good.len() - 40]).is_err());
+}
+
+#[test]
+fn corrupted_entropy_data_never_panics() {
+    let good = include_bytes!("fixtures/progressive-444-restart-40x24.jpg");
+    for at in (200..good.len()).step_by(7) {
+        let mut bad = good.to_vec();
+        bad[at] ^= 0x5a;
+        let _ = decode_jpeg(&bad);
+    }
+}
+
+#[test]
+fn arithmetic_lossless_and_garbage_input_are_rejected() {
     let good = flat_gray(8, 8, &[5], 0);
     assert_eq!(
         decode_jpeg(&good[..good.len() - 12]).unwrap_err(),
         ImageError::Invalid
     );
-    let mut progressive = good.clone();
-    let at = progressive
-        .windows(2)
-        .position(|w| w == [0xff, 0xc0])
-        .unwrap();
-    progressive[at + 1] = 0xc2;
-    assert_eq!(
-        decode_jpeg(&progressive).unwrap_err(),
-        ImageError::Unsupported
-    );
+    for sof in [0xc3u8, 0xc9, 0xca] {
+        let mut other = good.clone();
+        let at = other.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        other[at + 1] = sof;
+        assert_eq!(decode_jpeg(&other).unwrap_err(), ImageError::Unsupported);
+    }
     assert!(decode_jpeg(b"\xff\xd8\xff\xd9").is_err());
     assert!(decode_jpeg(&[0xff, 0xd8, 0xff]).is_err());
 }

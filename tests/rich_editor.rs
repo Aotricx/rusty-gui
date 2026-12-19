@@ -37,16 +37,31 @@ fn focused(mut h: HeadlessHost<RichTextEditor>) -> HeadlessHost<RichTextEditor> 
     h
 }
 fn down(pos: Point) -> Event {
-    Event::PointerDown { pos, button: MouseButton::Left, modifiers: Modifiers::default() }
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
 }
 fn up(pos: Point) -> Event {
-    Event::PointerUp { pos, button: MouseButton::Left, modifiers: Modifiers::default() }
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
 }
 fn key(key: Key, m: Modifiers) -> Event {
-    Event::KeyDown { key, modifiers: m, keypad: false }
+    Event::KeyDown {
+        key,
+        modifiers: m,
+        keypad: false,
+    }
 }
 fn primary() -> Modifiers {
-    Modifiers { meta: true, ..Default::default() }
+    Modifiers {
+        meta: true,
+        ..Default::default()
+    }
 }
 fn typed(h: &mut HeadlessHost<RichTextEditor>, text: &str) {
     h.dispatch(&Event::TextInput(text.into()));
@@ -59,12 +74,20 @@ fn md(h: &HeadlessHost<RichTextEditor>) -> String {
 fn four_mode_audits_are_clean_and_render_is_not_blank() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
-            let mut h = host(RichTextEditor::new().with_markdown(DOC), theme.clone(), compact);
+            let mut h = host(
+                RichTextEditor::new().with_markdown(DOC),
+                theme.clone(),
+                compact,
+            );
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             h.focused = Some(h.widget.id());
             let pm = h.render();
             assert!(pm.data.chunks(4).any(|p| p[..3] != pm.data[..3]));
-            let mut empty = host(RichTextEditor::new().with_placeholder("Details"), theme.clone(), compact);
+            let mut empty = host(
+                RichTextEditor::new().with_placeholder("Details"),
+                theme.clone(),
+                compact,
+            );
             assert!(empty.audit().is_empty());
             let _ = empty.render();
         }
@@ -104,7 +127,14 @@ fn formatting_shortcuts_toggle_marks_blocks_and_undo() {
     assert_eq!(md(&h), "**word**");
     h.dispatch(&key(Key::Character('i'), primary()));
     h.dispatch(&key(Key::Character('u'), primary()));
-    h.dispatch(&key(Key::Character('x'), Modifiers { meta: true, shift: true, ..Default::default() }));
+    h.dispatch(&key(
+        Key::Character('x'),
+        Modifiers {
+            meta: true,
+            shift: true,
+            ..Default::default()
+        },
+    ));
     h.dispatch(&key(Key::Character('e'), primary()));
     let doc = h.widget.doc().blocks[0].runs[0].marks.clone();
     assert!(doc.bold && doc.italic && doc.underline && doc.strike && doc.code);
@@ -114,11 +144,32 @@ fn formatting_shortcuts_toggle_marks_blocks_and_undo() {
     h.dispatch(&key(Key::Character('z'), primary()));
     h.dispatch(&key(Key::Character('z'), primary()));
     assert_eq!(md(&h), "word");
-    h.dispatch(&key(Key::Character('z'), Modifiers { meta: true, shift: true, ..Default::default() }));
+    h.dispatch(&key(
+        Key::Character('z'),
+        Modifiers {
+            meta: true,
+            shift: true,
+            ..Default::default()
+        },
+    ));
     assert_eq!(md(&h), "**word**");
-    h.dispatch(&key(Key::Character('8'), Modifiers { meta: true, shift: true, ..Default::default() }));
+    h.dispatch(&key(
+        Key::Character('8'),
+        Modifiers {
+            meta: true,
+            shift: true,
+            ..Default::default()
+        },
+    ));
     assert_eq!(md(&h), "- **word**");
-    h.dispatch(&key(Key::Character('1'), Modifiers { meta: true, alt: true, ..Default::default() }));
+    h.dispatch(&key(
+        Key::Character('1'),
+        Modifiers {
+            meta: true,
+            alt: true,
+            ..Default::default()
+        },
+    ));
     assert_eq!(h.widget.doc().blocks[0].kind, BlockKind::Heading(1));
 }
 
@@ -131,8 +182,26 @@ fn list_keys_indent_and_markdown_shortcuts_start_blocks() {
     typed(&mut h, "b");
     assert!(h.dispatch(&key(Key::Tab, Modifiers::default())).handled);
     assert_eq!(md(&h), "- a\n  - b");
-    assert!(h.dispatch(&key(Key::Tab, Modifiers { shift: true, ..Default::default() })).handled);
-    assert!(!h.dispatch(&key(Key::Tab, Modifiers { shift: true, ..Default::default() })).handled);
+    assert!(
+        h.dispatch(&key(
+            Key::Tab,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            }
+        ))
+        .handled
+    );
+    assert!(
+        !h.dispatch(&key(
+            Key::Tab,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            }
+        ))
+        .handled
+    );
     h.dispatch(&key(Key::Enter, primary()));
     assert_eq!(md(&h), "- a\n- b");
 }
@@ -156,13 +225,23 @@ fn arrow_keys_home_end_and_vertical_motion_follow_wrapped_lines() {
     let end_of_line = h.widget.editor().selection().head.offset;
     h.dispatch(&key(Key::ArrowUp, Modifiers::default()));
     assert!(h.widget.editor().selection().head.offset < end_of_line);
-    h.dispatch(&key(Key::ArrowDown, Modifiers { meta: true, ..Default::default() }));
+    h.dispatch(&key(
+        Key::ArrowDown,
+        Modifiers {
+            meta: true,
+            ..Default::default()
+        },
+    ));
     assert_eq!(h.widget.editor().selection().head, h.widget.doc().end());
 }
 
 #[test]
 fn drag_selects_double_click_selects_a_word_and_shift_extends() {
-    let mut h = focused(host(RichTextEditor::new().with_markdown("alpha beta gamma"), Theme::default_dark(), false));
+    let mut h = focused(host(
+        RichTextEditor::new().with_markdown("alpha beta gamma"),
+        Theme::default_dark(),
+        false,
+    ));
     let r = h.layout().bounds;
     let y = r.y + 14.;
     h.dispatch(&down(Point::new(r.x + 14., y)));
@@ -170,31 +249,64 @@ fn drag_selects_double_click_selects_a_word_and_shift_extends() {
     h.dispatch(&up(Point::new(r.x + 60., y)));
     assert!(!h.widget.editor().selection().is_collapsed());
     assert!(h.widget.editor().selected_text().starts_with("al"));
-    h.dispatch(&Event::MultiClick { pos: Point::new(r.x + 14., y), button: MouseButton::Left, count: 2, modifiers: Modifiers::default() });
+    h.dispatch(&Event::MultiClick {
+        pos: Point::new(r.x + 14., y),
+        button: MouseButton::Left,
+        count: 2,
+        modifiers: Modifiers::default(),
+    });
     assert_eq!(h.widget.editor().selected_text(), "alpha");
-    h.dispatch(&Event::MultiClick { pos: Point::new(r.x + 14., y), button: MouseButton::Left, count: 3, modifiers: Modifiers::default() });
+    h.dispatch(&Event::MultiClick {
+        pos: Point::new(r.x + 14., y),
+        button: MouseButton::Left,
+        count: 3,
+        modifiers: Modifiers::default(),
+    });
     assert_eq!(h.widget.editor().selected_text(), "alpha beta gamma");
 }
 
 #[test]
 fn copy_writes_markdown_and_html_and_paste_reads_html_first() {
     let clip = Shared::default();
-    let mut h = focused(host(RichTextEditor::new().with_markdown("one **two** three").with_clipboard(clip.clone()), Theme::default_dark(), false));
+    let mut h = focused(host(
+        RichTextEditor::new()
+            .with_markdown("one **two** three")
+            .with_clipboard(clip.clone()),
+        Theme::default_dark(),
+        false,
+    ));
     h.dispatch(&key(Key::Character('a'), primary()));
     h.dispatch(&key(Key::Character('c'), primary()));
     assert_eq!(clip.0.borrow().as_deref(), Some("one **two** three"));
-    assert!(clip.0.borrow_mut().read_html().unwrap().unwrap().contains("<strong>two</strong>"));
+    assert!(
+        clip.0
+            .borrow_mut()
+            .read_html()
+            .unwrap()
+            .unwrap()
+            .contains("<strong>two</strong>")
+    );
     h.dispatch(&key(Key::Character('x'), primary()));
     assert_eq!(md(&h), "");
     h.dispatch(&key(Key::Character('v'), primary()));
     assert_eq!(md(&h), "one **two** three");
     // Foreign HTML pastes with its formatting; plain-paste drops it.
-    clip.0.borrow_mut().write_rich("x y", "<p>x <em>y</em></p><ul><li>z</li></ul>").unwrap();
+    clip.0
+        .borrow_mut()
+        .write_rich("x y", "<p>x <em>y</em></p><ul><li>z</li></ul>")
+        .unwrap();
     h.dispatch(&key(Key::Character('a'), primary()));
     h.dispatch(&key(Key::Character('v'), primary()));
     assert_eq!(md(&h), "x *y*\n\n- z");
     h.dispatch(&key(Key::Character('a'), primary()));
-    h.dispatch(&key(Key::Character('v'), Modifiers { meta: true, shift: true, ..Default::default() }));
+    h.dispatch(&key(
+        Key::Character('v'),
+        Modifiers {
+            meta: true,
+            shift: true,
+            ..Default::default()
+        },
+    ));
     assert_eq!(md(&h), "x y");
 }
 
@@ -202,7 +314,11 @@ fn copy_writes_markdown_and_html_and_paste_reads_html_first() {
 fn plain_text_paste_keeps_lines_without_reading_markdown() {
     let clip = Shared::default();
     clip.0.borrow_mut().write_text("a *b*\nc").unwrap();
-    let mut h = focused(host(RichTextEditor::new().with_clipboard(clip), Theme::default_dark(), false));
+    let mut h = focused(host(
+        RichTextEditor::new().with_clipboard(clip),
+        Theme::default_dark(),
+        false,
+    ));
     h.dispatch(&key(Key::Character('v'), primary()));
     assert_eq!(h.widget.doc().plain_text(), "a *b*\nc");
     assert_eq!(h.widget.doc().blocks.len(), 2);
@@ -210,28 +326,51 @@ fn plain_text_paste_keeps_lines_without_reading_markdown() {
 
 #[test]
 fn input_method_preedit_stays_out_of_the_document_until_commit() {
-    let mut h = focused(host(RichTextEditor::new().with_markdown("ab"), Theme::default_dark(), false));
+    let mut h = focused(host(
+        RichTextEditor::new().with_markdown("ab"),
+        Theme::default_dark(),
+        false,
+    ));
     h.dispatch(&key(Key::ArrowLeft, Modifiers::default()));
     h.dispatch(&Event::Ime(ImeEvent::Start));
-    h.dispatch(&Event::Ime(ImeEvent::Preedit { text: "にほ".into(), selection: Some(0..6), replacement: None }));
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "にほ".into(),
+        selection: Some(0..6),
+        replacement: None,
+    }));
     assert_eq!(h.widget.doc().plain_text(), "ab");
     let rect = h.widget.ime_cursor_rect(&h.context()).unwrap();
     assert!(rect.height > 0.);
     h.render();
-    h.dispatch(&Event::Ime(ImeEvent::Commit { text: "日本".into(), replacement: None }));
+    h.dispatch(&Event::Ime(ImeEvent::Commit {
+        text: "日本".into(),
+        replacement: None,
+    }));
     h.dispatch(&Event::Ime(ImeEvent::End));
     assert_eq!(h.widget.doc().plain_text(), "a日本b");
-    h.dispatch(&Event::Ime(ImeEvent::Preedit { text: "x".into(), selection: None, replacement: None }));
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "x".into(),
+        selection: None,
+        replacement: None,
+    }));
     h.dispatch(&Event::Ime(ImeEvent::Cancel));
     assert_eq!(h.widget.doc().plain_text(), "a日本b");
-    h.dispatch(&Event::Ime(ImeEvent::Preedit { text: "y".into(), selection: None, replacement: None }));
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "y".into(),
+        selection: None,
+        replacement: None,
+    }));
     h.dispatch(&Event::FocusLost);
     assert_eq!(h.widget.doc().plain_text(), "a日本b");
 }
 
 #[test]
 fn clicking_a_task_box_toggles_it_and_only_the_box() {
-    let mut h = host(RichTextEditor::new().with_markdown("- [ ] todo\n- [ ] more"), Theme::default_dark(), false);
+    let mut h = host(
+        RichTextEditor::new().with_markdown("- [ ] todo\n- [ ] more"),
+        Theme::default_dark(),
+        false,
+    );
     let r = h.layout().bounds;
     let box_at = Point::new(r.x + 12. + 12., r.y + 6. + 8.);
     h.dispatch(&down(box_at));
@@ -245,15 +384,29 @@ fn clicking_a_task_box_toggles_it_and_only_the_box() {
 
 #[test]
 fn modifier_click_activates_only_safe_links() {
-    let mut h = host(RichTextEditor::new().with_markdown("[ok](https://example.com) [bad](javascript:x)"), Theme::default_dark(), false);
+    let mut h = host(
+        RichTextEditor::new().with_markdown("[ok](https://example.com) [bad](javascript:x)"),
+        Theme::default_dark(),
+        false,
+    );
     let r = h.layout().bounds;
     let at = Point::new(r.x + 12. + 6., r.y + 6. + 8.);
     h.dispatch(&down(at));
     h.dispatch(&up(at));
     assert_eq!(h.widget.take_activated_link(), None);
-    h.dispatch(&Event::PointerDown { pos: at, button: MouseButton::Left, modifiers: primary() });
-    assert_eq!(h.widget.take_activated_link().as_deref(), Some("https://example.com"));
-    assert_eq!(h.dispatch(&Event::PointerMove(at)).cursor, Some(input::CursorIcon::Pointer));
+    h.dispatch(&Event::PointerDown {
+        pos: at,
+        button: MouseButton::Left,
+        modifiers: primary(),
+    });
+    assert_eq!(
+        h.widget.take_activated_link().as_deref(),
+        Some("https://example.com")
+    );
+    assert_eq!(
+        h.dispatch(&Event::PointerMove(at)).cursor,
+        Some(input::CursorIcon::Pointer)
+    );
     h.dispatch(&key(Key::Character('k'), primary()));
     assert!(h.widget.take_link_request());
     assert!(!h.widget.take_link_request());
@@ -263,11 +416,26 @@ fn modifier_click_activates_only_safe_links() {
 fn mentions_open_filter_accept_and_dismiss_on_the_layer_stack() {
     let layers: Rc<RefCell<LayerStack>> = Rc::default();
     let people = vec![
-        Mention { id: "u1".into(), label: "Ada Lovelace".into() },
-        Mention { id: "u2".into(), label: "Grace Hopper".into() },
-        Mention { id: "u3".into(), label: "Alan Turing".into() },
+        Mention {
+            id: "u1".into(),
+            label: "Ada Lovelace".into(),
+        },
+        Mention {
+            id: "u2".into(),
+            label: "Grace Hopper".into(),
+        },
+        Mention {
+            id: "u3".into(),
+            label: "Alan Turing".into(),
+        },
     ];
-    let mut h = focused(host(RichTextEditor::new().with_layers(layers.clone()).with_people(people), Theme::default_dark(), false));
+    let mut h = focused(host(
+        RichTextEditor::new()
+            .with_layers(layers.clone())
+            .with_people(people),
+        Theme::default_dark(),
+        false,
+    ));
     typed(&mut h, "hi @a");
     assert!(h.widget.overlay_bounds().is_some());
     assert_eq!(layers.borrow().top_interactive(), Some(h.widget.id()));
@@ -275,7 +443,10 @@ fn mentions_open_filter_accept_and_dismiss_on_the_layer_stack() {
     typed(&mut h, "d");
     h.dispatch(&key(Key::Enter, Modifiers::default()));
     assert_eq!(h.widget.doc().plain_text(), "hi @Ada Lovelace ");
-    assert_eq!(h.widget.doc().mentions(), vec![("u1".to_string(), "@Ada Lovelace".to_string())]);
+    assert_eq!(
+        h.widget.doc().mentions(),
+        vec![("u1".to_string(), "@Ada Lovelace".to_string())]
+    );
     assert!(h.widget.overlay_bounds().is_none());
     assert_eq!(layers.borrow().top_interactive(), None);
     // Escape closes only the list; the text stays.
@@ -304,7 +475,11 @@ fn mentions_open_filter_accept_and_dismiss_on_the_layer_stack() {
 
 #[test]
 fn caret_blinks_on_demand_and_stays_solid_with_reduced_motion() {
-    let mut h = focused(host(RichTextEditor::new().with_markdown("x"), Theme::default_dark(), false));
+    let mut h = focused(host(
+        RichTextEditor::new().with_markdown("x"),
+        Theme::default_dark(),
+        false,
+    ));
     assert!(h.dispatch(&Event::Tick { dt_ms: 16. }).request_tick);
     assert!(h.dispatch(&Event::Tick { dt_ms: 600. }).needs_repaint);
     assert!(!h.dispatch(&Event::FocusLost).request_tick);
@@ -313,7 +488,10 @@ fn caret_blinks_on_demand_and_stays_solid_with_reduced_motion() {
     calm.motion.reduced = true;
     let mut r = focused(host(RichTextEditor::new(), calm, false));
     assert!(!r.dispatch(&Event::Tick { dt_ms: 600. }).request_tick);
-    assert!(!r.dispatch(&key(Key::Character('b'), primary())).request_tick);
+    assert!(
+        !r.dispatch(&key(Key::Character('b'), primary()))
+            .request_tick
+    );
 }
 
 #[test]
@@ -328,11 +506,31 @@ fn disabled_editor_ignores_input() {
 
 #[test]
 fn scrolling_clamps_and_keeps_the_caret_in_view() {
-    let long: String = (0..60).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n\n");
-    let mut h = focused(host(RichTextEditor::new().with_markdown(&long), Theme::default_dark(), false));
+    let long: String = (0..60)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut h = focused(host(
+        RichTextEditor::new().with_markdown(&long),
+        Theme::default_dark(),
+        false,
+    ));
     let r = h.layout().bounds;
-    assert!(h.dispatch(&Event::Scroll { pos: r.center(), delta_x: 0., delta_y: 400., modifiers: Modifiers::default() }).handled);
-    h.dispatch(&Event::Scroll { pos: r.center(), delta_x: 0., delta_y: 1.0e6, modifiers: Modifiers::default() });
+    assert!(
+        h.dispatch(&Event::Scroll {
+            pos: r.center(),
+            delta_x: 0.,
+            delta_y: 400.,
+            modifiers: Modifiers::default()
+        })
+        .handled
+    );
+    h.dispatch(&Event::Scroll {
+        pos: r.center(),
+        delta_x: 0.,
+        delta_y: 1.0e6,
+        modifiers: Modifiers::default(),
+    });
     h.render();
     h.dispatch(&key(Key::ArrowDown, primary()));
     h.dispatch(&key(Key::ArrowUp, primary()));

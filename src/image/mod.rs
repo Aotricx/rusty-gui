@@ -1,4 +1,4 @@
-//! Bounded decoders for portable pixmaps, Windows bitmaps, non-interlaced PNG and baseline JPEG.
+//! Bounded decoders for portable pixmaps, Windows bitmaps, non-interlaced PNG and baseline and progressive JPEG.
 //! Input and RGBA output are each limited to [`MAX_IMAGE_BYTES`].
 mod inflate;
 mod jpeg;

@@ -2,7 +2,9 @@
 
 use super::rough::{self, Op, P, dash, ops_to_path, sketch_element};
 use super::scene::{Element, ElementKind, Scene};
-use crate::graphics::{Fill, Frame, ImageInstance, LineCap, LineJoin, PathBuilder, Stroke, Transform2D};
+use crate::graphics::{
+    Fill, Frame, ImageInstance, LineCap, LineJoin, PathBuilder, Stroke, Transform2D,
+};
 use crate::scene::ImageData;
 use crate::{Color, FontWeight, Point, Rect, font};
 use std::collections::HashMap;
@@ -46,7 +48,9 @@ pub fn measure_text_block(text: &str, font_size: f64, line_height: f64) -> (f64,
     let mut w = 0f64;
     let mut n = 0;
     for line in text.split('\n') {
-        w = w.max(f64::from(font::measure_text(line, font_size as f32, FontWeight::Regular).width));
+        w = w.max(f64::from(
+            font::measure_text(line, font_size as f32, FontWeight::Regular).width,
+        ));
         n += 1;
     }
     (w, n as f64 * font_size * line_height)
@@ -74,13 +78,19 @@ pub fn element_bounds(e: &Element) -> (f64, f64, f64, f64) {
 
 /// Union of the bounds of all visible elements.
 pub fn scene_bounds(scene: &Scene) -> Option<(f64, f64, f64, f64)> {
-    scene.visible().map(element_bounds).reduce(|a, b| {
-        (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
-    })
+    scene
+        .visible()
+        .map(element_bounds)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
 fn stroke_style(e: &Element, color: Color) -> Stroke {
-    Stroke { width: e.stroke_width as f32, color, join: LineJoin::Round, cap: LineCap::Round }
+    Stroke {
+        width: e.stroke_width as f32,
+        color,
+        join: LineJoin::Round,
+        cap: LineCap::Round,
+    }
 }
 
 /// Dash pattern `(on, off)` for a stroke style, or `None` for solid.
@@ -127,7 +137,15 @@ fn draw_sketch(frame: &mut Frame, e: &Element, dark: bool) {
             frame.fill(&path, Fill::new(bg));
         } else if bg.a > 0 {
             let w = (e.stroke_width / 2.).max(0.5) as f32;
-            frame.stroke(&path, Stroke { width: w, color: bg, join: LineJoin::Round, cap: LineCap::Round });
+            frame.stroke(
+                &path,
+                Stroke {
+                    width: w,
+                    color: bg,
+                    join: LineJoin::Round,
+                    cap: LineCap::Round,
+                },
+            );
         }
     }
     stroke_ops(frame, e, &sk.outline, stroke);
@@ -135,7 +153,10 @@ fn draw_sketch(frame: &mut Frame, e: &Element, dark: bool) {
         if *filled {
             frame.fill(&ops_to_path(ops), Fill::new(stroke));
         }
-        let solid = Element { stroke_style: "solid".into(), ..e.clone() };
+        let solid = Element {
+            stroke_style: "solid".into(),
+            ..e.clone()
+        };
         stroke_ops(frame, &solid, ops, stroke);
     }
 }
@@ -157,7 +178,12 @@ fn draw_freedraw(frame: &mut Frame, e: &Element, dark: bool) {
         (base * (0.55 + 0.45 * p)).max(0.5)
     };
     if pts.len() == 1 {
-        let path = PathBuilder::new().circle(Point::new(first.0 as f32, first.1 as f32), (base * 0.8) as f32).build();
+        let path = PathBuilder::new()
+            .circle(
+                Point::new(first.0 as f32, first.1 as f32),
+                (base * 0.8) as f32,
+            )
+            .build();
         frame.fill(&path, Fill::new(color));
         return;
     }
@@ -169,8 +195,14 @@ fn draw_freedraw(frame: &mut Frame, e: &Element, dark: bool) {
         let l = dx.hypot(dy).max(1e-9);
         let (nx, ny) = (-dy / l, dx / l);
         let r = radius(i);
-        left.push(Point::new((pts[i].0 + nx * r) as f32, (pts[i].1 + ny * r) as f32));
-        right.push(Point::new((pts[i].0 - nx * r) as f32, (pts[i].1 - ny * r) as f32));
+        left.push(Point::new(
+            (pts[i].0 + nx * r) as f32,
+            (pts[i].1 + ny * r) as f32,
+        ));
+        right.push(Point::new(
+            (pts[i].0 - nx * r) as f32,
+            (pts[i].1 - ny * r) as f32,
+        ));
     }
     let mut b = PathBuilder::new();
     b.move_to(left[0]);
@@ -182,8 +214,14 @@ fn draw_freedraw(frame: &mut Frame, e: &Element, dark: bool) {
     }
     b.close();
     let n = pts.len();
-    b.circle(Point::new(pts[0].0 as f32, pts[0].1 as f32), radius(0) as f32);
-    b.circle(Point::new(pts[n - 1].0 as f32, pts[n - 1].1 as f32), radius(n - 1) as f32);
+    b.circle(
+        Point::new(pts[0].0 as f32, pts[0].1 as f32),
+        radius(0) as f32,
+    );
+    b.circle(
+        Point::new(pts[n - 1].0 as f32, pts[n - 1].1 as f32),
+        radius(n - 1) as f32,
+    );
     frame.fill(&b.build(), Fill::new(color));
 }
 
@@ -203,7 +241,13 @@ fn draw_text(frame: &mut Frame, e: &Element, dark: bool) {
             _ => e.x as f32,
         };
         let y = e.y as f32 + i as f32 * step + slot;
-        frame.text(crate::graphics::CanvasText::new(*line, Point::new(x, y), size, FontWeight::Regular, color));
+        frame.text(crate::graphics::CanvasText::new(
+            *line,
+            Point::new(x, y),
+            size,
+            FontWeight::Regular,
+            color,
+        ));
     }
 }
 
@@ -216,7 +260,11 @@ fn draw_image(frame: &mut Frame, e: &Element, images: &ImageCache, dark: bool) {
             let flip = Transform2D::translate(-(cx as f32), -(cy as f32))
                 .then(Transform2D::scale(e.scale.0 as f32, e.scale.1 as f32))
                 .then(Transform2D::translate(cx as f32, cy as f32));
-            let data = if e.opacity < 100. { Arc::new(fade(data, e.opacity)) } else { data.clone() };
+            let data = if e.opacity < 100. {
+                Arc::new(fade(data, e.opacity))
+            } else {
+                data.clone()
+            };
             frame.with_transform(flip, |f| f.image(ImageInstance { bounds: rect, data }));
         }
         None => {

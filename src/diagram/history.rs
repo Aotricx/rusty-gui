@@ -23,7 +23,11 @@ pub struct History {
 }
 impl Default for History {
     fn default() -> Self {
-        Self { undo: Vec::new(), redo: Vec::new(), limit: 200 }
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            limit: 200,
+        }
     }
 }
 impl History {

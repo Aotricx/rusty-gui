@@ -39,15 +39,24 @@ pub fn raw_bounds(e: &Element) -> (f64, f64, f64, f64) {
 }
 
 /// Union of the raw bounds of several elements.
-pub fn union_bounds<'a>(items: impl IntoIterator<Item = &'a Element>) -> Option<(f64, f64, f64, f64)> {
-    items.into_iter().map(raw_bounds).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+pub fn union_bounds<'a>(
+    items: impl IntoIterator<Item = &'a Element>,
+) -> Option<(f64, f64, f64, f64)> {
+    items
+        .into_iter()
+        .map(raw_bounds)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
 /// Distance from `p` to the segment `a`-`b`.
 pub fn seg_distance(p: P, a: P, b: P) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let l2 = dx * dx + dy * dy;
-    let t = if l2 == 0. { 0. } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0., 1.) };
+    let t = if l2 == 0. {
+        0.
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0., 1.)
+    };
     (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
 }
 
@@ -88,7 +97,12 @@ fn is_filled(e: &Element) -> bool {
 pub fn outline_polygon(e: &Element) -> Vec<P> {
     let (x, y, w, h) = (e.x, e.y, e.width, e.height);
     match e.kind {
-        ElementKind::Diamond => vec![(x + w / 2., y), (x + w, y + h / 2.), (x + w / 2., y + h), (x, y + h / 2.)],
+        ElementKind::Diamond => vec![
+            (x + w / 2., y),
+            (x + w, y + h / 2.),
+            (x + w / 2., y + h),
+            (x, y + h / 2.),
+        ],
         ElementKind::Ellipse => (0..64)
             .map(|i| {
                 let a = std::f64::consts::TAU * f64::from(i) / 64.;
@@ -105,19 +119,30 @@ pub fn hit(e: &Element, p: P, tol: f64) -> bool {
     let reach = tol + e.stroke_width / 2.;
     match e.kind {
         ElementKind::Text | ElementKind::Image => {
-            local.0 >= e.x - tol / 2. && local.0 <= e.x + e.width + tol / 2. && local.1 >= e.y - tol / 2. && local.1 <= e.y + e.height + tol / 2.
+            local.0 >= e.x - tol / 2.
+                && local.0 <= e.x + e.width + tol / 2.
+                && local.1 >= e.y - tol / 2.
+                && local.1 <= e.y + e.height + tol / 2.
         }
         ElementKind::Line | ElementKind::Arrow | ElementKind::Freedraw => {
             let pts: Vec<P> = e.points.iter().map(|&(a, b)| (e.x + a, e.y + b)).collect();
-            let wide = if e.kind == ElementKind::Freedraw { reach + 2. } else { reach };
+            let wide = if e.kind == ElementKind::Freedraw {
+                reach + 2.
+            } else {
+                reach
+            };
             if poly_distance(local, &pts, false) <= wide {
                 return true;
             }
-            e.kind == ElementKind::Line && is_filled(e) && pts.len() > 2 && inside_polygon(local, &pts)
+            e.kind == ElementKind::Line
+                && is_filled(e)
+                && pts.len() > 2
+                && inside_polygon(local, &pts)
         }
         _ => {
             let poly = outline_polygon(e);
-            (is_filled(e) && inside_polygon(local, &poly)) || poly_distance(local, &poly, true) <= reach
+            (is_filled(e) && inside_polygon(local, &poly))
+                || poly_distance(local, &poly, true) <= reach
         }
     }
 }
@@ -130,8 +155,16 @@ pub fn boundary_distance(e: &Element, dir: P) -> f64 {
         ElementKind::Ellipse => 1. / ((dx / w).powi(2) + (dy / h).powi(2)).sqrt(),
         ElementKind::Diamond => 1. / (dx.abs() / w + dy.abs() / h),
         _ => {
-            let tx = if dx.abs() < 1e-9 { f64::MAX } else { w / dx.abs() };
-            let ty = if dy.abs() < 1e-9 { f64::MAX } else { h / dy.abs() };
+            let tx = if dx.abs() < 1e-9 {
+                f64::MAX
+            } else {
+                w / dx.abs()
+            };
+            let ty = if dy.abs() < 1e-9 {
+                f64::MAX
+            } else {
+                h / dy.abs()
+            };
             tx.min(ty)
         }
     }

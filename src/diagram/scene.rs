@@ -91,7 +91,12 @@ impl ElementKind {
     pub fn is_bindable(&self) -> bool {
         matches!(
             self,
-            Self::Rectangle | Self::Diamond | Self::Ellipse | Self::Text | Self::Image | Self::Frame
+            Self::Rectangle
+                | Self::Diamond
+                | Self::Ellipse
+                | Self::Text
+                | Self::Image
+                | Self::Frame
         )
     }
 }
@@ -283,7 +288,11 @@ impl Element {
         for &(px, py) in &self.points {
             b = (b.0.min(px), b.1.min(py), b.2.max(px), b.3.max(py));
         }
-        if self.points.is_empty() { (0., 0., 0., 0.) } else { b }
+        if self.points.is_empty() {
+            (0., 0., 0., 0.)
+        } else {
+            b
+        }
     }
 
     /// Resets `width`/`height` to the extent of the points (linear elements).
@@ -503,7 +512,12 @@ impl Element {
         e.bound_elements = match f.take("boundElements") {
             Some(JsonValue::Array(a)) => a
                 .iter()
-                .filter_map(|b| Some((b.get("id")?.as_str()?.to_owned(), b.get("type")?.as_str()?.to_owned())))
+                .filter_map(|b| {
+                    Some((
+                        b.get("id")?.as_str()?.to_owned(),
+                        b.get("type")?.as_str()?.to_owned(),
+                    ))
+                })
                 .collect(),
             _ => Vec::new(),
         };
@@ -640,7 +654,10 @@ impl Element {
             ElementKind::Image => {
                 put("fileId", opt_text(&self.file_id));
                 put("status", opt_text(&self.status));
-                put("scale", JsonValue::Array(vec![num(self.scale.0), num(self.scale.1)]));
+                put(
+                    "scale",
+                    JsonValue::Array(vec![num(self.scale.0), num(self.scale.1)]),
+                );
             }
             _ => {}
         }
@@ -687,7 +704,9 @@ impl Scene {
         let mut files = Vec::new();
         if let Some(JsonValue::Object(entries)) = f.take("files") {
             for (key, value) in entries {
-                let Some(mut e) = fields(&value) else { continue };
+                let Some(mut e) = fields(&value) else {
+                    continue;
+                };
                 files.push(FileEntry {
                     id: e.opt_string("id").unwrap_or(key),
                     mime_type: e.string("mimeType", "application/octet-stream"),
@@ -718,7 +737,10 @@ impl Scene {
             JsonValue::Array(self.elements.iter().map(Element::to_json).collect()),
         ));
         let a = &self.app_state;
-        let mut app = vec![("viewBackgroundColor".to_owned(), text(&a.view_background_color))];
+        let mut app = vec![(
+            "viewBackgroundColor".to_owned(),
+            text(&a.view_background_color),
+        )];
         app.push(("gridSize".into(), a.grid_size.map_or(JsonValue::Null, num)));
         if let Some(x) = a.scroll_x {
             app.push(("scrollX".into(), num(x)));
@@ -727,7 +749,10 @@ impl Scene {
             app.push(("scrollY".into(), num(y)));
         }
         if let Some(z) = a.zoom {
-            app.push(("zoom".into(), JsonValue::Object(vec![("value".into(), num(z))])));
+            app.push((
+                "zoom".into(),
+                JsonValue::Object(vec![("value".into(), num(z))]),
+            ));
         }
         app.extend(a.extras.iter().cloned());
         doc.push(("appState".into(), JsonValue::Object(app)));

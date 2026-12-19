@@ -16,9 +16,11 @@ pub mod rough;
 pub mod scene;
 mod widget;
 
-pub use editor::{DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style, StyleProp, Tool, ZOrder};
+pub use editor::{
+    DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style, StyleProp, Tool, ZOrder,
+};
 pub use export::{ExportOptions, decode_images, export_png, export_svg};
 pub use history::{History, Snapshot};
 pub use render::{ImageCache, draw_element, draw_scene, element_bounds, scene_bounds};
-pub use widget::{BACKGROUND_COLORS, DiagramEditor, STROKE_COLORS};
 pub use scene::{AppState, Binding, Element, ElementKind, FileEntry, Roundness, Scene, SceneError};
+pub use widget::{BACKGROUND_COLORS, DiagramEditor, STROKE_COLORS};
