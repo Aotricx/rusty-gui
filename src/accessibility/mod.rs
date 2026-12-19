@@ -17,7 +17,7 @@
 //! * [`LivePoliteness`] — live-region announcements.
 //! * [`AccessActionKind`] — the actions an element advertises.
 //!
-//! # Porting to other platforms (design notes, not implemented)
+//! # Porting to other platforms (design notes)
 //!
 //! **Windows UI Automation.** Implement one `IRawElementProviderSimple` /
 //! `IRawElementProviderFragment` per [`AccessibilityNode`], keyed by `WidgetId`. `AccessRole`
@@ -28,7 +28,8 @@
 //! [`AccessibilityChange`] maps to `UiaRaiseAutomationEvent` / `UiaRaiseAutomationPropertyChangedEvent`
 //! and `UIA_LiveRegionChangedEventId` for live announcements.
 //!
-//! **Linux AT-SPI.** Export each node on the accessibility bus as an `org.a11y.atspi.Accessible`
+//! **Linux AT-SPI** (implemented in `platform::atspi`, over the in-house `platform::dbus`
+//! client; opt out with `RUSTY_GUI_A11Y=0`). Exports each node on the accessibility bus as an `org.a11y.atspi.Accessible`
 //! object whose path embeds the `WidgetId`; roles map to `ATSPI_ROLE_*`, states to the
 //! `StateSet` bitfield, `value` to the `Value` / `Text` interfaces, and `actions` to the `Action`
 //! interface. Changes map to `ChildrenChanged`, `PropertyChange`, `StateChanged`,
