@@ -179,6 +179,13 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
         self.clock.as_ref()
     }
 
+    /// Returns a shared handle to the runtime [`Clock`] for components that must stay on the
+    /// same (possibly virtual) timeline, such as the key sequence dispatcher.
+    #[must_use]
+    pub fn shared_clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
     /// Returns the current instant according to the runtime clock.
     #[must_use]
     pub fn now(&self) -> Instant {

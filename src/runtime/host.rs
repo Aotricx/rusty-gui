@@ -6,13 +6,16 @@ use crate::{
     error::{Error, RenderError},
     event::{Event, EventResponse, Key},
     geometry::{Constraints, Point, Rect, Size},
-    input::{FocusManager, FocusableEntry},
+    input::{
+        ActionId, DispatchOutcome, FocusManager, FocusNode, FocusPath, FocusableEntry, KeyBindings,
+        KeyContext, KeyDispatcher, Keystroke,
+    },
     layout::{LayoutNode, WidgetRole},
     paint::{Canvas, Pixmap},
     renderer::{CpuRenderer, CpuSurface, PhysicalSize, Renderer},
     scene::{Damage, Scene, SceneBuilder},
     theme::Theme,
-    tree::Tree,
+    tree::{Tree, WidgetOperation},
     widget::{UiContext, Widget, WidgetId},
 };
 use std::{cell::Cell, time::Duration};
@@ -33,6 +36,7 @@ pub struct ApplicationHost<A: Application> {
     compact: bool,
     paint_pending: Cell<bool>,
     theme_override: Option<Theme>,
+    keys: Option<KeyDispatcher>,
 }
 impl<A: Application> ApplicationHost<A> {
     /// Creates a window using the real-time executor and clock.
@@ -56,6 +60,7 @@ impl<A: Application> ApplicationHost<A> {
             compact: false,
             paint_pending: Cell::new(true),
             theme_override: None,
+            keys: None,
         }
     }
     /// Forces a theme for previews and snapshot comparisons.
@@ -108,9 +113,14 @@ impl<A: Application> ApplicationHost<A> {
         {
             RedrawRequest::NextFrame
         } else {
-            self.driver
+            let timers = self
+                .driver
                 .next_deadline()
-                .map_or(RedrawRequest::None, RedrawRequest::At)
+                .map_or(RedrawRequest::None, RedrawRequest::At);
+            match self.keys.as_ref().and_then(KeyDispatcher::deadline) {
+                Some(at) => timers.merge(RedrawRequest::At(at)),
+                None => timers,
+            }
         }
     }
     fn updated(&mut self, count: usize) -> usize {
@@ -134,6 +144,7 @@ impl<A: Application> ApplicationHost<A> {
         let before = self.driver.now();
         let n = self.driver.advance_time(delta);
         self.updated(n);
+        self.flush_expired_keys();
         let elapsed = self.driver.now().saturating_duration_since(before);
         if self.tree.needs_tick() && !elapsed.is_zero() {
             self.dispatch(&Event::Tick {
@@ -198,8 +209,146 @@ impl<A: Application> ApplicationHost<A> {
             self.layout = None;
         }
     }
-    /// Routes input through subscriptions and the reconciled root, then processes one turn.
+    /// Installs key bindings. Key presses are then resolved against the context stack of the
+    /// [`KeyScope`](crate::widgets::KeyScope)s above the focused widget before the focused
+    /// widget sees them, using the runtime clock for sequence timeouts. Without bindings the
+    /// host behaves exactly as before.
+    pub fn set_keybindings(&mut self, bindings: KeyBindings) {
+        self.keys = Some(KeyDispatcher::with_clock(
+            bindings,
+            self.driver.shared_clock(),
+        ));
+    }
+    /// Removes installed key bindings, abandoning any pending sequence.
+    pub fn clear_keybindings(&mut self) {
+        self.keys = None;
+    }
+    /// Installed key bindings.
+    pub fn keybindings(&self) -> Option<&KeyBindings> {
+        self.keys.as_ref().map(KeyDispatcher::bindings)
+    }
+    /// Key scopes from the root to the focused widget (or the root when nothing is focused),
+    /// with the actions each declares.
+    pub fn focus_path(&mut self) -> FocusPath {
+        self.refresh_layout();
+        let Some(layout) = self.layout.as_ref() else {
+            return FocusPath::new();
+        };
+        let mut chain = Vec::new();
+        let found = self
+            .focus
+            .focused()
+            .is_some_and(|id| ancestors(layout, id, &mut chain));
+        if !found {
+            chain = vec![layout.id];
+        }
+        let mut collect = ScopeCollector::default();
+        self.driver
+            .app()
+            .view(self.window)
+            .operate(&mut self.tree, layout, &mut collect);
+        let mut path = FocusPath::new();
+        for id in chain {
+            if let Some(node) = collect.scopes.iter().find(|n| n.id == Some(id)) {
+                path.push(node.clone());
+            }
+        }
+        path
+    }
+    /// Whether the focused widget's scope chain handles `action` (for enabling menu items).
+    pub fn is_action_available(&mut self, action: ActionId) -> bool {
+        self.focus_path().is_action_available(action)
+    }
+    /// All actions handled along the focus path, leaf-first (for menus and command palettes).
+    pub fn available_actions(&mut self) -> Vec<ActionId> {
+        self.focus_path().available_actions()
+    }
+    /// Display label (`⌘K ⌘S` / `Ctrl+K Ctrl+S`) of the best binding for `action` at the
+    /// current focus.
+    pub fn shortcut_label(&mut self, action: ActionId) -> Option<String> {
+        let stack = self.focus_path().contexts();
+        self.keys
+            .as_ref()?
+            .bindings()
+            .shortcut_label(action, &stack)
+    }
+    fn flush_expired_keys(&mut self) {
+        let Some(keys) = self.keys.as_mut() else {
+            return;
+        };
+        for k in keys.poll() {
+            self.dispatch_inner(&Event::KeyDown {
+                key: k.key,
+                modifiers: k.modifiers,
+            });
+        }
+    }
+    /// Resolves a key press through the keymap. `None` means keys are not installed or the
+    /// event is not a key press.
+    fn dispatch_key(&mut self, event: &Event) -> Option<EventResponse> {
+        let Event::KeyDown { key, modifiers } = event else {
+            if matches!(event, Event::PointerDown { .. } | Event::FocusLost) {
+                if let Some(keys) = self.keys.as_mut() {
+                    keys.cancel();
+                }
+            }
+            return None;
+        };
+        self.keys.as_ref()?;
+        let keystroke = Keystroke::from_event(*key, *modifiers)?;
+        let path = self.focus_path();
+        let stack = path.contexts();
+        let result = self.keys.as_mut()?.dispatch(keystroke, &stack);
+        let mut response = EventResponse::IGNORED;
+        for k in &result.replay {
+            // The current key of an unhandled result is the final replay entry.
+            let replayed = Event::KeyDown {
+                key: k.key,
+                modifiers: k.modifiers,
+            };
+            response = response.merge(self.dispatch_inner(&replayed));
+        }
+        match result.outcome {
+            DispatchOutcome::Unhandled => Some(response),
+            DispatchOutcome::Pending => Some(EventResponse {
+                handled: true,
+                ..response
+            }),
+            DispatchOutcome::Matched(action) => {
+                let mut messages = Vec::new();
+                let delivered = {
+                    let view = self.driver.app().view(self.window);
+                    path.handlers_for(action).into_iter().any(|target| {
+                        view.invoke_action(&mut self.tree, target, action, &mut messages)
+                    })
+                };
+                if !delivered {
+                    return Some(response.merge(self.dispatch_inner(event)));
+                }
+                for msg in messages {
+                    self.driver.send(msg);
+                }
+                self.step();
+                self.refresh_layout();
+                self.tree.mark_dirty(Invalidation::PAINT);
+                Some(response.merge(EventResponse {
+                    handled: true,
+                    needs_repaint: true,
+                    request_tick: self.tree.needs_tick() || self.driver.has_pending_work(),
+                    ..EventResponse::IGNORED
+                }))
+            }
+        }
+    }
+    /// Routes input through key bindings (when installed), subscriptions and the reconciled
+    /// root, then processes one turn.
     pub fn dispatch(&mut self, event: &Event) -> EventResponse {
+        match self.dispatch_key(event) {
+            Some(response) => response,
+            None => self.dispatch_inner(event),
+        }
+    }
+    fn dispatch_inner(&mut self, event: &Event) -> EventResponse {
         self.driver.dispatch_event(event);
         self.refresh_layout();
         let before = self.focus.focused();
@@ -337,6 +486,28 @@ fn register(node: &mut LayoutNode, x: f32, y: f32, focus: &mut FocusManager) {
     }
     for child in &mut node.children {
         register(child, x, y, focus);
+    }
+}
+/// Collects layout ids from the root down to `target`; false (and unchanged) when absent.
+fn ancestors(node: &LayoutNode, target: WidgetId, chain: &mut Vec<WidgetId>) -> bool {
+    chain.push(node.id);
+    if node.id == target || node.children.iter().any(|c| ancestors(c, target, chain)) {
+        return true;
+    }
+    chain.pop();
+    false
+}
+#[derive(Default)]
+struct ScopeCollector {
+    scopes: Vec<FocusNode>,
+}
+impl WidgetOperation for ScopeCollector {
+    fn key_scope(&mut self, id: WidgetId, context: &KeyContext, actions: &[ActionId]) {
+        self.scopes.push(FocusNode {
+            id: Some(id),
+            context: context.clone(),
+            actions: actions.to_vec(),
+        });
     }
 }
 fn hit(node: &LayoutNode, pos: Point) -> Option<WidgetId> {
