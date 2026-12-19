@@ -40,7 +40,7 @@ impl ActivityState {
             Self::Failed => "Failed",
         }
     }
-    fn ink(self, t: &Theme) -> Color {
+    pub(super) fn ink(self, t: &Theme) -> Color {
         let p = t.palette;
         match self {
             Self::Idle | Self::Queued => p.muted,
@@ -902,6 +902,27 @@ impl AgentCard {
     pub fn with_elapsed(mut self, text: impl Into<String>) -> Self {
         self.elapsed = text.into();
         self
+    }
+    /// Changes the lifecycle state shown by the status pill.
+    pub fn set_state(&mut self, state: ActivityState) {
+        self.pill.set_state(state);
+    }
+    /// Updates the completion percentage, or `None` for indeterminate work.
+    pub fn set_progress(&mut self, percent: Option<u8>) {
+        self.progress.set_progress(percent);
+    }
+    /// Replaces the last activity line.
+    pub fn set_activity(&mut self, text: impl Into<String>) {
+        self.activity = text.into();
+    }
+    /// Replaces the formatted elapsed clock.
+    pub fn set_elapsed(&mut self, text: impl Into<String>) {
+        self.elapsed = text.into();
+    }
+    /// Current lifecycle state.
+    #[must_use]
+    pub fn state(&self) -> ActivityState {
+        self.pill.state
     }
     /// Consumes an activation request.
     pub fn take_open_requested(&mut self) -> bool {

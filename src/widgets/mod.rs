@@ -177,6 +177,7 @@ fn copy_size(ctx: &UiContext<'_>) -> f32 {
 }
 
 pub mod activity;
+pub mod agent;
 pub mod animated;
 pub mod avatar;
 pub mod badge;
@@ -229,6 +230,11 @@ pub mod virtual_list;
 
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
+};
+pub use agent::{
+    ChainOfThought, ChainStep, Checkpoint, Confirmation, ConfirmationState, Decision, Plan,
+    PlanStep, Queue, QueueItem, QueueMove, QueueSection, Reasoning, RiskLevel, Subagent, TaskItem,
+    TaskList, ThinkingKind, ThinkingState, ToolCall, ToolState,
 };
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
