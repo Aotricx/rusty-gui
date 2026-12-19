@@ -206,3 +206,42 @@ fn unreadable_processes_do_not_fail_the_listing() {
         }
     }
 }
+
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().expect("clock").as_millis() as u64
+}
+
+#[test]
+fn start_time_is_reported_for_every_process_and_never_changes() {
+    assert_eq!(proctable::capabilities().start_time, Support::Full);
+    let first = proctable::list(None).expect("table");
+    assert!(first.iter().all(|p| p.start_time_ms.is_some()));
+    let me = std::process::id();
+    let mine = |list: &[proctable::ProcessInfo]| {
+        list.iter()
+            .find(|p| p.pid == me)
+            .and_then(|p| p.start_time_ms)
+    };
+    let started = mine(&first).expect("own start time");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(mine(&proctable::list(None).expect("table")), Some(started));
+    // Linux counts from the whole-second boot time, so allow a second either way.
+    assert!(started <= now_ms() + 1000);
+}
+
+#[test]
+fn start_time_places_a_fresh_child_at_its_spawn_instant() {
+    let before = now_ms();
+    let mut child = Command::new("sleep").arg("60").spawn().expect("spawn");
+    let after = now_ms();
+    let listed = proctable::list(None).expect("table");
+    let start = listed
+        .iter()
+        .find(|p| p.pid == child.id())
+        .and_then(|p| p.start_time_ms)
+        .expect("child start time");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(start + 1100 >= before, "{start} vs spawn at {before}");
+    assert!(start <= after + 1100, "{start} vs spawn done at {after}");
+}

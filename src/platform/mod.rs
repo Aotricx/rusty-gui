@@ -18,6 +18,7 @@ pub mod power;
 pub mod process;
 pub mod proctable;
 pub mod safe_open;
+pub mod signals;
 pub mod single_instance;
 pub mod synth;
 pub mod tray;

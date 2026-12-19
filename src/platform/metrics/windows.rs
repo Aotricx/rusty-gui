@@ -31,6 +31,29 @@ impl FileTime {
     }
 }
 
+/// Creation time of process `pid` in Unix milliseconds; `None` when the process is gone or
+/// refuses a limited-information handle (protected processes, other users').
+pub(crate) fn process_start_time_ms(pid: u32) -> Option<u64> {
+    /// 100 ns ticks between 1601-01-01 (FILETIME) and 1970-01-01.
+    const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+    // PROCESS_QUERY_LIMITED_INFORMATION
+    // SAFETY: opens a process for limited queries; failure is reported as `None`.
+    let h = unsafe { OpenProcess(0x1000, 0, pid) };
+    if h.is_null() {
+        return None;
+    }
+    let h = Owned(h);
+    let (mut created, mut exit, mut kernel, mut user) = (
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+    );
+    // SAFETY: four valid FILETIME out-pointers.
+    let ok = unsafe { GetProcessTimes(h.0, &mut created, &mut exit, &mut kernel, &mut user) };
+    (ok != 0).then(|| created.as_u64().saturating_sub(FILETIME_UNIX_EPOCH) / 10_000)
+}
+
 #[repr(C)]
 struct MemoryStatusEx {
     length: u32,
