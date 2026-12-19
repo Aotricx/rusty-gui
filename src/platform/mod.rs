@@ -1,6 +1,7 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+pub mod capture;
 pub mod chrome;
 pub mod daemon;
 pub mod dbus;
@@ -10,6 +11,7 @@ pub mod headless;
 pub mod idle;
 pub mod keystore;
 pub mod metrics;
+pub mod mic;
 pub mod notify;
 pub mod permissions;
 pub mod power;
@@ -17,6 +19,7 @@ pub mod process;
 pub mod proctable;
 pub mod safe_open;
 pub mod single_instance;
+pub mod synth;
 pub mod tray;
 pub mod wake;
 pub mod watch;
@@ -96,6 +99,14 @@ impl WindowConfig {
     }
 }
 
+/// What a native window shows.
+pub enum WindowContent {
+    /// Interactive widget with a software canvas.
+    Widget(Box<dyn Widget>),
+    /// Immutable display list rendered at the window's backing scale.
+    Scene(crate::scene::Scene),
+}
+
 /// Runs a live native window on supported desktop platforms (macOS AppKit/Metal,
 /// Linux X11, and Windows Win32 via zero-dependency system FFI).
 ///
@@ -124,8 +135,36 @@ pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Resul
     }
 }
 
+/// Opens several native windows (normal windows and overlay panels, see
+/// [`WindowKind`](crate::window::WindowKind)) in one event loop and returns when the last one
+/// closes. Windows opened later go through the platform's executor
+/// (`MacWindowExecutor`, `X11WindowExecutor` or `Win32WindowExecutor`).
+pub fn run_windows(
+    windows: impl IntoIterator<Item = (crate::window::WindowSettings, WindowContent)>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::run_windows(windows)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::run_windows(windows)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::run_windows(windows)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = windows;
+        Err("Live native windowing is not implemented for this target OS.".to_string())
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos_metal;
+#[cfg(target_os = "macos")]
+mod macos_panel;
 
 use crate::{
     Event, EventResponse, UiContext, WidgetId,

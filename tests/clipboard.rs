@@ -110,10 +110,17 @@ fn system_clipboard_constructs_and_reads_safely() {
 
     #[cfg(not(target_os = "macos"))]
     {
-        sys.write_text("fallback test").expect("write fallback");
-        assert_eq!(
-            sys.read_text().expect("read fallback"),
-            Some("fallback test".to_string())
-        );
+        // The system clipboard is real on X11 and Windows; with no display it reports
+        // `Unavailable` instead of pretending.
+        match sys.write_text("fallback test") {
+            Ok(()) => assert_eq!(
+                sys.read_text().expect("read back"),
+                Some("fallback test".to_string())
+            ),
+            Err(e) => assert!(
+                matches!(e, rusty_gui::ClipboardError::Unavailable(_)),
+                "{e:?}"
+            ),
+        }
     }
 }
