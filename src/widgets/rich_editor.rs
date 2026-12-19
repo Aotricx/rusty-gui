@@ -14,6 +14,7 @@ use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
 use crate::richtext::{
     Block, BlockKind, Doc, Editor, ImageSyntax, Mark, Marks, Pos, Selection, html, markdown,
+    prosemirror,
 };
 use crate::scene::ImageData;
 use crate::text::{StyleRun, TextLayout, TextPosition, WrapMode};
@@ -194,6 +195,34 @@ impl RichTextEditor {
         self.scroll_y = 0.;
         self.preedit = None;
         self.close_suggestions();
+    }
+    /// Replaces the document with an HTML fragment, clearing undo history.
+    pub fn set_html(&mut self, source: &str) {
+        self.set_doc(html::parse(source));
+    }
+    /// Replaces the document with ProseMirror JSON text. Returns `false`, leaving the document
+    /// untouched, when the text is not a `doc` node.
+    pub fn set_prosemirror(&mut self, source: &str) -> bool {
+        match prosemirror::parse_str(source) {
+            Some(doc) => {
+                self.set_doc(doc);
+                true
+            }
+            None => false,
+        }
+    }
+    /// Replaces the document, clearing undo history.
+    pub fn set_doc(&mut self, doc: Doc) {
+        self.editor.set_doc(doc);
+        self.seen_revision = self.editor.revision();
+        self.scroll_y = 0.;
+        self.preedit = None;
+        self.close_suggestions();
+    }
+    /// The document as ProseMirror JSON text.
+    #[must_use]
+    pub fn prosemirror(&self) -> String {
+        prosemirror::render_string(self.editor.doc())
     }
     /// The document as Markdown.
     #[must_use]
@@ -411,9 +440,12 @@ impl RichTextEditor {
                 } else {
                     build()
                 };
-                let mut h = layout.size.height.max(font::line_height(size));
+                let text_h = layout.size.height.max(font::line_height(size));
+                let mut h = text_h;
                 if block.kind.is_list() && matches!(block.kind, BlockKind::Task { .. }) {
                     h = h.max(Self::target(ctx));
+                    // Text sits centered beside the box in a touch-sized row.
+                    geo.top = top + (h - text_h) * 0.5;
                 }
                 geo.height = h + 2. * top;
                 geo.layout = Some(layout);
@@ -852,6 +884,15 @@ fn push_seg(g: &mut Geo, piece: &str, marks: &Marks, preedit: bool) {
     });
 }
 
+/// Fill of code and picture wells. Light themes share one tone between the editor and the raised
+/// surface, so they step up to the lightest surface to stay visible.
+fn inset_fill(t: &Theme) -> Color {
+    match t.mode {
+        crate::ThemeMode::Dark => t.palette.surface_raised,
+        crate::ThemeMode::Light => t.palette.surface,
+    }
+}
+
 fn ink(preferred: Color, bg: Color, t: &Theme) -> Color {
     if preferred.contrast_ratio(bg) >= 4.5 {
         preferred
@@ -978,8 +1019,8 @@ impl Widget for RichTextEditor {
                     c.fill_rounded_rect(bar, CornerRadii::all(t.spacing.s0_5), p.border_strong);
                 }
                 BlockKind::Code { .. } => {
-                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), p.surface_raised);
-                    text_fill = p.surface_raised;
+                    c.fill_rounded_rect(row, CornerRadii::all(t.radii.sm), inset_fill(t));
+                    text_fill = inset_fill(t);
                 }
                 BlockKind::Rule => {
                     c.fill_rect(
@@ -998,7 +1039,7 @@ impl Widget for RichTextEditor {
                             }
                         }
                         _ => {
-                            c.fill_rounded_rect(r, CornerRadii::all(t.radii.sm), p.surface_raised);
+                            c.fill_rounded_rect(r, CornerRadii::all(t.radii.sm), inset_fill(t));
                             c.stroke_rounded_rect(r, CornerRadii::all(t.radii.sm), 1., p.border);
                             let label = if alt.is_empty() { "Image" } else { alt };
                             let m =
@@ -1011,7 +1052,7 @@ impl Widget for RichTextEditor {
                                 ),
                                 t.type_scale.label,
                                 FontWeight::Regular,
-                                ink(p.muted, p.surface_raised, t),
+                                ink(p.muted, inset_fill(t), t),
                             );
                         }
                     }
@@ -1146,7 +1187,7 @@ impl Widget for RichTextEditor {
                     );
                     let mut bg = text_fill;
                     if m.code {
-                        bg = p.surface_raised;
+                        bg = inset_fill(t);
                         c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
                     } else if m.mention.is_some() {
                         bg = p.accent_soft;

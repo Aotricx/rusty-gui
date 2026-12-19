@@ -18,6 +18,12 @@ fn inline(block: &Block, out: &mut String) {
     for run in &block.runs {
         let m = &run.marks;
         let mut close = Vec::new();
+        if let Some(id) = &m.mention {
+            out.push_str("<span data-mention=\"");
+            escape(id, out);
+            out.push_str("\">");
+            close.push("</span>");
+        }
         if let Some(url) = &m.link {
             out.push_str("<a href=\"");
             escape(url, out);
@@ -386,6 +392,11 @@ impl Builder {
                         .starts_with("javascript:")
                 }) {
                     m.link = Some(url.to_owned());
+                }
+            }
+            "span" => {
+                if let Some(id) = attr(attrs, "data-mention").filter(|i| !i.is_empty()) {
+                    m.mention = Some(id.to_owned());
                 }
             }
             _ => {}
