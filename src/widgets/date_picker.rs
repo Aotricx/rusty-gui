@@ -134,7 +134,7 @@ impl SimpleDate {
             day: self.day.clamp(1, Self::days_in_month(year, month)),
         }
     }
-    fn today() -> Self {
+    pub(super) fn today() -> Self {
         let days = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -184,6 +184,7 @@ pub struct DatePicker {
     days: [Control; 31],
     weekdays: [Rect; 7],
     header: Rect,
+    marked: Vec<SimpleDate>,
 }
 impl Default for DatePicker {
     fn default() -> Self {
@@ -213,6 +214,7 @@ impl DatePicker {
             days: std::array::from_fn(|_| Control::new()),
             weekdays: [Rect::ZERO; 7],
             header: Rect::ZERO,
+            marked: vec![],
         }
     }
     /// Sets the accessible name of the date field, normally its visible label (`"Due date"`).
@@ -296,15 +298,7 @@ impl DatePicker {
         SimpleDate::days_in_month(self.cursor.year, self.cursor.month) as usize
     }
     fn position(&mut self, ctx: &UiContext<'_>) {
-        let s = ctx.theme.spacing;
-        let h = ctx.control_height();
-        let pad = s.s2;
-        let gap = if ctx.compact { s.touch_gap } else { s.s1 };
-        let weekday_h = ctx.theme.control_heights.xs;
-        let size = Size::new(
-            h * 7. + gap * 6. + pad * 2.,
-            h * 7. + gap * 6. + weekday_h + pad * 2.,
-        );
+        let size = Self::month_size(ctx);
         let mut anchor = self.anchor;
         if self.is_invalid() {
             anchor.height = self.error_box.bottom() - anchor.y
@@ -316,6 +310,29 @@ impl DatePicker {
             AnchorPlacement::BottomStart,
             ctx,
         );
+        if self.arrange_month(r, ctx) {
+            self.popup = Some(r);
+            self.layer
+                .register(LayerKind::Popover, vec![self.anchor, r], true);
+        } else {
+            self.close()
+        }
+    }
+    fn month_size(ctx: &UiContext<'_>) -> Size {
+        let s = ctx.theme.spacing;
+        let h = ctx.control_height();
+        let pad = s.s2;
+        let gap = if ctx.compact { s.touch_gap } else { s.s1 };
+        let weekday_h = ctx.theme.control_heights.xs;
+        Size::new(
+            h * 7. + gap * 6. + pad * 2.,
+            h * 7. + gap * 6. + weekday_h + pad * 2.,
+        )
+    }
+    fn arrange_month(&mut self, r: Rect, ctx: &UiContext<'_>) -> bool {
+        let h = ctx.control_height();
+        let pad = ctx.theme.spacing.s2;
+        let weekday_h = ctx.theme.control_heights.xs;
         // Preserve touch targets. Compress gutters only when seven columns
         // cannot fit with full spacing on the smallest phones.
         let spare = (r.width - h * 7.).max(0.);
@@ -328,12 +345,8 @@ impl DatePicker {
         let dx = (inner.width - h) / 6.;
         let dy = (inner.height - h - weekday_h) / 6.;
         if dx < h || dy < h {
-            self.close();
-            return;
+            return false;
         }
-        self.popup = Some(r);
-        self.layer
-            .register(LayerKind::Popover, vec![self.anchor, r], true);
         let header = r.inset(Insets::all(pad));
         self.prev.bounds = Rect::new(header.x, header.y, h, h);
         self.next.bounds = Rect::new(header.right() - h, header.y, h, h);
@@ -360,6 +373,7 @@ impl DatePicker {
                 Rect::ZERO
             };
         }
+        true
     }
     fn navigate(&mut self, k: Key, ctx: &UiContext<'_>) -> bool {
         let d = self.cursor;
@@ -381,14 +395,16 @@ impl DatePicker {
         for cell in &mut self.days {
             cell.reset()
         }
-        self.position(ctx);
+        if self.is_open() {
+            self.position(ctx);
+        }
         true
     }
     fn paint_button(c: &mut Canvas<'_>, button: &Control, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let p = &t.palette;
         let r = button.bounds;
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(t.radii.control());
         let fill = if button.pressed {
             p.press
         } else if button.hovered {
@@ -488,32 +504,7 @@ impl Widget for DatePicker {
             self.position(ctx)
         }
         if let Some(popup) = self.popup {
-            let mut calendar = LayoutNode::new(self.popup_id, "Month", WidgetRole::Overlay, popup)
-                .with_semantics(Semantics::new(AccessRole::Group).named("Choose a date"))
-                .with_contrast(p.text, p.surface_overlay, false);
-            for (b, name) in [(&self.prev, "Previous month"), (&self.next, "Next month")] {
-                calendar.children.push(
-                    LayoutNode::new(b.id, name, WidgetRole::Control, b.bounds).with_contrast(
-                        p.text,
-                        p.surface_control,
-                        false,
-                    ),
-                );
-            }
-            let chosen = self.date();
-            for (i, d) in self.days[..self.count()].iter().enumerate() {
-                let day = i as u8 + 1;
-                let selected = chosen == Some(SimpleDate { day, ..self.cursor });
-                let (fg, bg) = if selected {
-                    (p.accent_text, p.accent)
-                } else {
-                    (p.text, p.surface_overlay)
-                };
-                calendar.children.push(
-                    LayoutNode::new(d.id, day.to_string(), WidgetRole::Control, d.bounds)
-                        .with_contrast(fg, bg, false),
-                );
-            }
+            let calendar = self.month_node(self.popup_id, WidgetRole::Overlay, popup, ctx);
             root.children.push(calendar)
         }
         root
@@ -556,57 +547,7 @@ impl Widget for DatePicker {
             )
         }
         let Some(popup) = self.popup else { return };
-        surface(c, popup, CornerRadii::all(t.radii.lg), 3, ctx);
-        for (button, sign) in [(&self.prev, -1.), (&self.next, 1.)] {
-            Self::paint_button(c, button, ctx);
-            let mid = button.bounds.center();
-            for dy in [-s.s1, s.s1] {
-                c.draw_line(
-                    Point::new(mid.x - sign * s.s0_5, mid.y + dy),
-                    Point::new(mid.x + sign * s.s0_5, mid.y),
-                    t.focus_width,
-                    p.text,
-                )
-            }
-        }
-        let title = format!(
-            "{} {}",
-            MONTHS[self.cursor.month as usize - 1],
-            self.cursor.year
-        );
-        label(c, self.header, &title, t.type_scale.copy_lg, p.text, true);
-        for (text, r) in WEEK.iter().zip(self.weekdays) {
-            label(c, r, text, t.type_scale.label, p.muted, true)
-        }
-        let chosen = self.date();
-        for (i, day) in self.days[..self.count()].iter().enumerate() {
-            let date = SimpleDate {
-                day: i as u8 + 1,
-                ..self.cursor
-            };
-            let selected = Some(date) == chosen;
-            let inset = if ctx.compact { s.s2 } else { s.s1 };
-            let r = day.bounds.inset(Insets::all(inset));
-            let radii = CornerRadii::all(t.radii.lg).inner(inset);
-            if date == self.cursor && ctx.is_focus_visible(self.id()) {
-                c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus)
-            }
-            let bg = if selected {
-                p.accent
-            } else if day.pressed {
-                p.press
-            } else if day.hovered {
-                p.hover
-            } else {
-                p.surface_overlay
-            };
-            c.fill_rounded_rect(r, radii, bg);
-            let ink = if selected { p.accent_text } else { p.text };
-            if day.pressed {
-                c.stroke_rounded_rect(r, radii, t.focus_width, ink)
-            }
-            label(c, r, &date.day.to_string(), copy_size(ctx), ink, true);
-        }
+        self.paint_month(c, popup, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focus = EventResponse {
@@ -693,5 +634,236 @@ impl Widget for DatePicker {
             }
         }
         response.merge(result)
+    }
+}
+
+impl DatePicker {
+    fn month_node(
+        &self,
+        id: WidgetId,
+        role: WidgetRole,
+        popup: Rect,
+        ctx: &UiContext<'_>,
+    ) -> LayoutNode {
+        let p = &ctx.theme.palette;
+        let mut calendar = LayoutNode::new(id, "Month", role, popup)
+            .with_semantics(Semantics::new(AccessRole::Group).named("Choose a date"))
+            .with_contrast(p.text, p.surface_overlay, false);
+        for (b, name) in [(&self.prev, "Previous month"), (&self.next, "Next month")] {
+            calendar.children.push(
+                LayoutNode::new(b.id, name, WidgetRole::Control, b.bounds)
+                    .with_semantics(Semantics::new(AccessRole::Button).named(name))
+                    .with_contrast(p.text, p.surface_control, false),
+            );
+        }
+        let chosen = self.date();
+        for (i, d) in self.days[..self.count()].iter().enumerate() {
+            let day = i as u8 + 1;
+            let selected = chosen == Some(SimpleDate { day, ..self.cursor });
+            let (fg, bg) = if selected {
+                (p.accent_text, p.accent)
+            } else {
+                (p.text, p.surface_overlay)
+            };
+            calendar.children.push(
+                LayoutNode::new(d.id, day.to_string(), WidgetRole::Control, d.bounds)
+                    .with_semantics(
+                        Semantics::new(AccessRole::Button)
+                            .named(SimpleDate { day, ..self.cursor }.format_iso())
+                            .selected(selected)
+                            .described(
+                                if self
+                                    .marked
+                                    .binary_search(&SimpleDate { day, ..self.cursor })
+                                    .is_ok()
+                                {
+                                    "Has events"
+                                } else {
+                                    ""
+                                },
+                            ),
+                    )
+                    .with_contrast(fg, bg, false),
+            );
+        }
+
+        calendar
+    }
+    fn paint_month(&self, c: &mut Canvas<'_>, popup: Rect, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let s = t.spacing;
+        if self.is_open() {
+            surface(c, popup, CornerRadii::all(t.radii.lg), 3, ctx)
+        } else {
+            let corners = CornerRadii::all(t.radii.lg);
+            c.fill_rounded_rect(popup, corners, p.surface_overlay);
+            c.stroke_rounded_rect(popup, corners, t.focus_width * 0.5, p.border);
+        }
+        for (button, sign) in [(&self.prev, -1.), (&self.next, 1.)] {
+            Self::paint_button(c, button, ctx);
+            let mid = button.bounds.center();
+            for dy in [-s.s1, s.s1] {
+                c.draw_line(
+                    Point::new(mid.x - sign * s.s0_5, mid.y + dy),
+                    Point::new(mid.x + sign * s.s0_5, mid.y),
+                    t.focus_width,
+                    p.text,
+                )
+            }
+        }
+        let title = format!(
+            "{} {}",
+            MONTHS[self.cursor.month as usize - 1],
+            self.cursor.year
+        );
+        label(c, self.header, &title, t.type_scale.copy_lg, p.text, true);
+        for (text, r) in WEEK.iter().zip(self.weekdays) {
+            label(c, r, text, t.type_scale.label, p.muted, true)
+        }
+        let chosen = self.date();
+        for (i, day) in self.days[..self.count()].iter().enumerate() {
+            let date = SimpleDate {
+                day: i as u8 + 1,
+                ..self.cursor
+            };
+            let selected = Some(date) == chosen;
+            let inset = if ctx.compact { s.s2 } else { s.s1 };
+            let r = day.bounds.inset(Insets::all(inset));
+            let radii = CornerRadii::all(if t.radii.circle {
+                t.radii.pill
+            } else {
+                t.radii.lg
+            })
+            .inner(inset);
+            if date == self.cursor && ctx.is_focus_visible(self.id()) {
+                c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus)
+            }
+            let bg = if selected {
+                p.accent
+            } else if day.pressed {
+                p.press
+            } else if day.hovered {
+                p.hover
+            } else {
+                p.surface_overlay
+            };
+            c.fill_rounded_rect(r, radii, bg);
+            let ink = if selected { p.accent_text } else { p.text };
+            if day.pressed {
+                c.stroke_rounded_rect(r, radii, t.focus_width, ink)
+            }
+            label(c, r, &date.day.to_string(), copy_size(ctx), ink, true);
+            if self.marked.binary_search(&date).is_ok() {
+                c.fill_circle(Point::new(r.center().x, r.bottom() + s.s1), s.s0_5, p.text)
+            }
+        }
+    }
+}
+
+/// A persistent, Sunday-first month calendar. Arrow keys move the cursor,
+/// Page Up and Page Down change month, and Enter selects the highlighted day.
+pub struct Calendar {
+    grid: DatePicker,
+    bounds: Rect,
+}
+impl Default for Calendar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Calendar {
+    /// Selects today's date in UTC initially.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut grid = DatePicker::new();
+        grid.set_date(grid.cursor);
+        Self {
+            grid,
+            bounds: Rect::ZERO,
+        }
+    }
+    /// Indicate days containing events without changing the selection.
+    #[must_use]
+    pub fn with_events(mut self, dates: impl IntoIterator<Item = SimpleDate>) -> Self {
+        self.grid.marked = dates.into_iter().collect();
+        self.grid.marked.sort_unstable();
+        self.grid.marked.dedup();
+        self
+    }
+    /// Initializes the selection and the visible month.
+    #[must_use]
+    pub fn with_date(mut self, date: SimpleDate) -> Self {
+        self.set_date(date);
+        self
+    }
+    /// Selects a valid day and reveals its month.
+    pub fn set_date(&mut self, date: SimpleDate) {
+        self.grid.set_date(date)
+    }
+    /// Committed selection, independent of month navigation.
+    #[must_use]
+    pub fn date(&self) -> SimpleDate {
+        self.grid.date().unwrap_or(self.grid.cursor)
+    }
+    /// Day highlighted for keyboard navigation.
+    #[must_use]
+    pub fn cursor(&self) -> SimpleDate {
+        self.grid.cursor()
+    }
+}
+impl Widget for Calendar {
+    fn id(&self) -> WidgetId {
+        self.grid.id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        c.constrain(DatePicker::month_size(ctx))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        if !self.grid.arrange_month(r, ctx) {
+            self.bounds = Rect::ZERO;
+            return LayoutNode::new(self.id(), "Calendar", WidgetRole::Container, r);
+        }
+        self.bounds = r;
+        let mut node = self
+            .grid
+            .month_node(self.id(), WidgetRole::Container, r, ctx);
+        node.label = "Calendar".into();
+        node
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if !self.bounds.is_empty() {
+            self.grid.paint_month(c, self.bounds, ctx)
+        }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if matches!(action, crate::AccessAction::Press) {
+            let grid = &self.grid;
+            let hit = [&grid.prev, &grid.next]
+                .into_iter()
+                .chain(grid.days[..grid.count()].iter())
+                .find(|control| control.id == target)
+                .map(|control| control.bounds.center());
+            if let Some(pos) = hit {
+                return crate::widget::pointer_action(self, pos, ctx);
+            }
+        }
+        crate::widget::keyboard_action(self, target, action, ctx)
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.bounds.is_empty() {
+            return EventResponse::IGNORED;
+        }
+        if let Event::KeyDown { key, .. } = e {
+            if ctx.is_focused(self.id()) && self.grid.navigate(*key, ctx) {
+                return EventResponse::HANDLED_REPAINT;
+            }
+        }
+        self.grid.calendar_events(e, ctx)
     }
 }

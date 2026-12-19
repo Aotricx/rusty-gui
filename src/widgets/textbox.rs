@@ -49,6 +49,7 @@ pub struct TextField<const MULTILINE: bool> {
     disabled: bool,
     error: bool,
     hovered: bool,
+    pub(super) embedded: bool,
     bounds: Rect,
     text_rect: Rect,
 }
@@ -78,6 +79,7 @@ impl<const M: bool> TextField<M> {
             disabled: false,
             error: false,
             hovered: false,
+            embedded: false,
             bounds: Rect::ZERO,
             text_rect: Rect::ZERO,
         }
@@ -312,7 +314,9 @@ impl<const M: bool> TextField<M> {
 
     fn fill_color(&self, ctx: &UiContext<'_>) -> Color {
         let p = &ctx.theme.palette;
-        if self.disabled {
+        if self.embedded {
+            p.surface
+        } else if self.disabled {
             p.bg
         } else {
             p.surface_sunken
@@ -344,6 +348,28 @@ impl<const M: bool> TextField<M> {
         }
     }
 
+    pub(super) fn height_at_width(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        let padding = self.compute_padding(ctx);
+        let available = (width - padding.left - padding.right).max(0.);
+        let size = super::copy_size(ctx);
+        let caret = ctx.theme.focus_width * 0.75;
+        if let Some(layout) = &self.layout {
+            if self.text_rect.width == available
+                && self.caret_width == caret
+                && layout.font_size == size
+            {
+                return layout.size.height;
+            }
+        }
+        TextLayout::wrapped(
+            self.value(),
+            size,
+            FontWeight::Regular,
+            (available - caret).max(0.),
+        )
+        .size
+        .height
+    }
     fn reflow(&mut self, size: f32) {
         let limit = M.then_some((self.text_rect.width - self.caret_width).max(0.));
         let wrap = if M { WrapMode::Word } else { WrapMode::None };
@@ -633,22 +659,24 @@ impl<const M: bool> Widget for TextField<M> {
             return;
         }
         let t = ctx.theme;
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(if M { t.radii.md } else { t.radii.control() });
 
-        if ctx.is_focus_visible(self.id) && !self.disabled {
-            canvas.draw_focus_ring(
-                self.bounds,
-                radii,
-                t.focus_width,
-                t.focus_offset,
-                t.palette.focus,
-            );
+        if !self.embedded {
+            if ctx.is_focus_visible(self.id) && !self.disabled {
+                canvas.draw_focus_ring(
+                    self.bounds,
+                    radii,
+                    t.focus_width,
+                    t.focus_offset,
+                    t.palette.focus,
+                );
+            }
+
+            let fill = self.fill_color(ctx);
+            let (border_color, border_width) = self.border_style(ctx);
+            canvas.fill_rounded_rect(self.bounds, radii, fill);
+            canvas.stroke_rounded_rect(self.bounds, radii, border_width, border_color);
         }
-
-        let fill = self.fill_color(ctx);
-        let (border_color, border_width) = self.border_style(ctx);
-        canvas.fill_rounded_rect(self.bounds, radii, fill);
-        canvas.stroke_rounded_rect(self.bounds, radii, border_width, border_color);
 
         if self.show_error_indicator() {
             self.paint_error_indicator(canvas, ctx);

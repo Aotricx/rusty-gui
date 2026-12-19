@@ -56,7 +56,7 @@ fn query_keyboard_and_pointer() {
         let rows = &n.children.last().unwrap().children;
         assert_eq!(
             rows[1].bounds.y - rows[0].bounds.bottom(),
-            if c.compact { 8. } else { 0. }
+            if c.compact { 8. } else { 4. }
         );
         w.handle_event(&key(Key::ArrowDown), c);
         w.handle_event(&key(Key::Enter), c);

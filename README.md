@@ -150,8 +150,14 @@ Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 5-section component gallery with live theme switching
+# Launch the interactive 9-section component gallery with live theme switching
 cargo run --release --example gallery
+
+# Open a workspace page, optionally using --light, --compact, --circle or --lively
+cargo run --release --example gallery -- --section composers --lively
+cargo run --release --example gallery -- --section files
+cargo run --release --example gallery -- --section calendar
+cargo run --release --example gallery -- --section email
 
 # Explore the Motion Studio, beginner starter app, or System Monitor dashboard
 cargo run --release --example animations
@@ -164,6 +170,19 @@ cargo clippy --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo test
 ```
+
+### Workspace widgets
+
+The **Themes** page offers Circle for fully rounded single-line controls and three motion settings. Standard keeps the existing transitions. Lively adds pointer feedback and page and menu entrances. Off settles transitions immediately.
+
+| Page | Components and behavior |
+| --- | --- |
+| Composers | `Composer` combines the editor, choices, chips and action buttons in Workspace, Command and Minimal layouts. Press Shift+Enter for a new line. The plus button stages a sample file. Click its name to preview it or the close icon to remove it. |
+| Files | `ArtifactCard` previews images, source, Markdown, plain text and tables. Open toggles the preview height. |
+| Calendar | `Calendar` drives a day or week `Agenda`. Select Sample day to see overlapping invitations. `Availability` combines busy intervals and proposes local times. |
+| Email | `EmailView` renders decoded plain text or a structural subset of HTML, with links, quoted history and attachments. Images in HTML display alt text. |
+
+The samples use local data. The host handles file access, message delivery, audio capture, calendar synchronization and meeting links. Use `AdaptivePanel::new(label, widget)` to replace a panel that exceeds its height budget with a pill. Set its viewport, share the host layer stack and paint open panels last.
 
 ### Headless 2× PNG Snapshots & Demo GIFs (No Display Required)
 

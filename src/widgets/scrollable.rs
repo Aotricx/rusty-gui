@@ -136,6 +136,9 @@ impl<W: Widget> Scrollable<W> {
         self.size = Some(size);
         self
     }
+    pub(super) fn focus_content(&mut self) {
+        self.child_focus = true;
+    }
     /// Current offset and clamped extents.
     pub fn state(&self) -> ScrollState {
         self.state

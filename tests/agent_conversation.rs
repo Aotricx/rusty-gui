@@ -1046,6 +1046,9 @@ fn model_selector_groups_filters_and_selects() {
             find(&n, "Acme").is_some() && find(&n, "Lovelace").is_some(),
             "provider groups"
         );
+        let first = find(&n, "Acme Fast").unwrap().bounds;
+        let next = find(&n, "Acme Pro").unwrap().bounds;
+        assert_eq!(next.y - first.bottom(), if c.compact { 8. } else { 4. });
         assert_eq!(w.visible_models().len(), 4);
         // Type to filter (search field receives text).
         w.handle_event(&Event::TextInput("max".into()), c);

@@ -212,13 +212,6 @@ impl ModelSelector {
     fn row_h(ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
     }
-    fn row_gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            0.
-        }
-    }
     fn row_height(&self, i: usize, ctx: &UiContext<'_>) -> f32 {
         match self.rows[i] {
             Row::Header(_) => Self::header_h(ctx),
@@ -226,14 +219,14 @@ impl ModelSelector {
         }
     }
     fn content_h(&self, ctx: &UiContext<'_>) -> f32 {
-        let g = Self::row_gap(ctx);
+        let g = crate::widgets::option_gap(ctx);
         (0..self.rows.len())
             .map(|i| self.row_height(i, ctx) + g)
             .sum::<f32>()
             - if self.rows.is_empty() { 0. } else { g }
     }
     fn row_top(&self, i: usize, ctx: &UiContext<'_>) -> f32 {
-        let g = Self::row_gap(ctx);
+        let g = crate::widgets::option_gap(ctx);
         (0..i).map(|k| self.row_height(k, ctx) + g).sum()
     }
     fn popup_width(ctx: &UiContext<'_>) -> f32 {
@@ -491,7 +484,7 @@ impl Widget for ModelSelector {
         let p = &t.palette;
         let s = t.spacing;
         let r = self.trigger;
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(t.radii.control());
         let size = crate::widgets::copy_size(ctx);
         if ctx.is_focus_visible(self.id) && !self.disabled {
             c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);

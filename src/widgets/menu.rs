@@ -186,12 +186,11 @@ impl MenuButton {
         }
     }
     fn gap_before(&self, i: usize, ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact
-            && i > 0
+        if i > 0
             && matches!(self.items[i - 1].1, MenuItem::Action { .. })
             && matches!(self.items[i].1, MenuItem::Action { .. })
         {
-            ctx.theme.spacing.touch_gap
+            super::option_gap(ctx)
         } else {
             0.
         }

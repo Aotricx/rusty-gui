@@ -1,15 +1,19 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
-const SECTIONS: [(&str, &str); 5] = [
+const SECTIONS: [(&str, &str); 9] = [
     ("themes", "Themes"),
     ("controls", "Controls"),
     ("surfaces", "Surfaces"),
     ("data", "Data & Activity"),
     ("overlays", "Overlays"),
+    ("composers", "Composers"),
+    ("files", "Files"),
+    ("calendar", "Calendar"),
+    ("email", "Email"),
 ];
 type Layers = Rc<RefCell<LayerStack>>;
 
@@ -17,10 +21,13 @@ fn navigation(section: &str, short: bool) -> Tabs {
     Tabs::new(
         SECTIONS
             .iter()
-            .zip(["Style", "Input", "Cards", "Data", "Layers"])
+            .zip([
+                "Style", "Input", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail",
+            ])
             .map(|(&(id, label), abbr)| TabItem::new(id, if short { abbr } else { label }))
             .collect(),
     )
+    .with_columns(if short { 5 } else { SECTIONS.len() })
     .with_selected(section)
     .with_label("Gallery sections")
 }
@@ -123,6 +130,20 @@ fn parts(t: &Theme) -> Meter {
 pub(crate) struct Samples {
     pub(crate) selector: ThemeSelector,
     pub(crate) picker: ColorPicker,
+    drafts: [Composer; 4],
+    feedback: Badge,
+    permission: AdaptivePanel<Confirmation>,
+    files: [ArtifactCard; 4],
+    file_status: Badge,
+    next_file: usize,
+    mail: EmailView,
+    mail_status: Badge,
+    month: Calendar,
+    today: Button,
+    sample_day: Button,
+    agenda: Agenda,
+    availability: Availability,
+    meeting_status: Badge,
     preview: ProgressBar,
     advance: Button,
     restart: Button,
@@ -167,7 +188,40 @@ impl Samples {
         if let Some(d) = SimpleDate::new(2026, 6, 18) {
             date.set_date(d);
         }
+        let day = date.date().unwrap_or_else(|| Calendar::new().date());
+        let mut drafts = [
+            ComposerStyle::Workspace,
+            ComposerStyle::Command,
+            ComposerStyle::Minimal,
+            ComposerStyle::Minimal,
+        ]
+        .map(|style| Composer::new(style).with_layers(layers.clone()));
+        drafts[1].set_generating(true);
+        drafts[3] = Composer::new(ComposerStyle::Minimal)
+            .with_placeholder("Write a reply")
+            .with_layers(layers.clone())
+            .with_audio(false)
+            .with_footer(false);
+        let meetings = workspace::meetings(day);
         Self {
+            drafts,
+            feedback: Badge::new("Local demo"),
+            permission: AdaptivePanel::new("Review request", workspace::permission())
+                .with_height_limit(theme.control_heights.touch)
+                .with_layers(layers.clone()),
+            files: workspace::cards(theme),
+            file_status: Badge::new("Four local samples"),
+            next_file: 0,
+            mail: workspace::mail(),
+            mail_status: Badge::new("Local preview"),
+            month: Calendar::new()
+                .with_date(day)
+                .with_events(meetings.iter().map(Meeting::date)),
+            today: Button::new("Today"),
+            sample_day: Button::new("Sample day"),
+            availability: Availability::new(day, &meetings),
+            agenda: Agenda::new(day, meetings),
+            meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(ThemeSelection {
                 mode: theme.mode,
                 ..Default::default()
@@ -279,10 +333,16 @@ enum Item {
     ),
 }
 macro_rules! linked {
+    ($field:ident[$index:literal]) => {
+        Item::Linked(|s| &s.$field[$index], |s| &mut s.$field[$index])
+    };
     ($field:ident) => {
         Item::Linked(|s| &s.$field, |s| &mut s.$field)
     };
 }
+#[path = "gallery/workspace.rs"]
+mod workspace;
+
 fn sample(w: impl Widget + 'static) -> Item {
     Item::Owned(Box::new(w))
 }
@@ -999,7 +1059,8 @@ pub(crate) struct GalleryApp {
     body_id: WidgetId,
     pub(crate) active_theme: Theme,
     pub(crate) samples: Samples,
-    pages: [Page; 5],
+    entrance: Animated<f32>,
+    pages: [Page; SECTIONS.len()],
     header: PageHeader,
     badge: Badge,
     mode: Button,
@@ -1028,7 +1089,18 @@ impl GalleryApp {
             body_id: WidgetId::next(),
             samples: Samples::new(&active_theme, &layers),
             active_theme,
-            pages: [themes(), controls(), surfaces(), data(), overlays()],
+            entrance: Animated::new(1., Pace::Normal, Easing::EaseOutCubic),
+            pages: [
+                themes(),
+                controls(),
+                surfaces(),
+                data(),
+                overlays(),
+                workspace::composers(),
+                workspace::files(),
+                workspace::calendar(),
+                workspace::email(),
+            ],
             header: PageHeader::new("rusty-gui Gallery"),
             badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
             mode: mode_button(mode),
@@ -1074,8 +1146,13 @@ impl GalleryApp {
             Some(&s.pick)
         } else if s.date.is_open() {
             Some(&s.date)
+        } else if s.permission.is_open() {
+            Some(&s.permission)
         } else {
-            None
+            s.drafts
+                .iter()
+                .find(|w| w.is_open())
+                .map(|w| w as &dyn Widget)
         }
     }
     fn sync_theme(&mut self) {
@@ -1131,6 +1208,10 @@ impl GalleryApp {
             self.samples.menu.close();
             self.samples.pick.close();
             self.samples.date.close();
+            self.samples.permission.close();
+            for composer in &mut self.samples.drafts {
+                composer.close();
+            }
         }
         self.sync_theme();
         let ctx = UiContext {
@@ -1186,6 +1267,146 @@ impl GalleryApp {
                     self.focus = Some(s.ask.id());
                 }
             }
+            5 | 8 => {
+                let mut preview = None;
+                let mut reply = false;
+                if page == 8 {
+                    if let Some(action) = s.mail.take_action() {
+                        let status = match action {
+                            EmailAction::Attachment(i) => {
+                                preview =
+                                    Some([workspace::NAMES[0], workspace::NAMES[2]][i].to_owned());
+                                "Preview"
+                            }
+                            EmailAction::Link(url) => {
+                                s.mail_status = Badge::new(url);
+                                return EventResponse::HANDLED_REPAINT;
+                            }
+                            EmailAction::Reply => {
+                                reply = true;
+                                "Reply to Ada"
+                            }
+                            EmailAction::ReplyAll => {
+                                reply = true;
+                                "Reply to everyone"
+                            }
+                            EmailAction::Forward => {
+                                reply = true;
+                                "Forward message"
+                            }
+                        };
+                        s.mail_status = Badge::new(status);
+                    }
+                }
+                if reply {
+                    self.focus = Some(s.drafts[3].id());
+                    self.scroll = self.max_scroll;
+                }
+                if let Some(decision) = s.permission.content_mut().take_decision() {
+                    s.feedback = Badge::new(match decision {
+                        Decision::Approve => "Approved",
+                        Decision::Deny => "Denied",
+                        Decision::AlwaysAllow => "Always allowed",
+                    })
+                    .with_live(LivePoliteness::Polite);
+                    s.permission.close();
+                    *s.permission.content_mut() = workspace::permission();
+                }
+                for (i, draft) in s.drafts.iter_mut().enumerate() {
+                    let Some(action) = draft.take_action() else {
+                        continue;
+                    };
+                    let status = match action {
+                        ComposerAction::Attach => {
+                            let name = workspace::NAMES[s.next_file % workspace::NAMES.len()];
+                            s.next_file += 1;
+                            draft.add_attachment(name);
+                            "File attached"
+                        }
+                        ComposerAction::Preview(name) => {
+                            preview = Some(name);
+                            "Preview"
+                        }
+                        ComposerAction::Send(_) => {
+                            draft.set_generating(true);
+                            "Simulating response"
+                        }
+                        ComposerAction::Queue(_) => "Queued locally",
+                        ComposerAction::Stop => {
+                            draft.set_generating(false);
+                            "Stopped"
+                        }
+                        ComposerAction::Voice => "Voice chat requested",
+                        ComposerAction::Dictate => "Dictation requested",
+                    };
+                    let badge = Badge::new(status).with_live(LivePoliteness::Polite);
+                    if i == 3 {
+                        s.mail_status = badge
+                    } else {
+                        s.feedback = badge
+                    }
+                }
+                if let Some(name) = preview {
+                    if let Some(index) = s.files.iter().position(|f| f.title() == name) {
+                        s.files.swap(0, index);
+                        s.files[0].set_preview_height(ctx.theme.spacing.s8 * 10.);
+                        self.tabs = navigation("files", self.short);
+                        self.focus = Some(s.files[0].id());
+                        self.scroll = 0.;
+                        extra = EventResponse::HANDLED_REPAINT;
+                    }
+                }
+            }
+            6 => {
+                for f in &mut s.files {
+                    for action in f.take_actions() {
+                        let status = match action {
+                            ArtifactAction::Open => {
+                                let unit = ctx.theme.spacing.s8;
+                                let expand = f.preview_bounds().height < unit * 8.;
+                                f.set_preview_height(if expand { unit * 10. } else { unit * 6. });
+                                if expand { "Expanded" } else { "Compact" }
+                            }
+                            ArtifactAction::Copy => "Copy requested",
+                            ArtifactAction::Download => "Download requested",
+                        };
+                        s.file_status = Badge::new(format!("{}   ·   {}", f.title(), status));
+                    }
+                }
+            }
+            7 => {
+                if s.today.was_clicked() {
+                    s.month.set_date(Calendar::new().date())
+                }
+                if s.sample_day.was_clicked() {
+                    if let Some(day) = SimpleDate::new(2026, 6, 18) {
+                        s.month.set_date(day)
+                    }
+                }
+                let day = s.month.date();
+                let action = s.agenda.take_action();
+                if day != s.agenda.date() || action.is_some() {
+                    s.agenda.set_date(day);
+                    s.availability.update(day, s.agenda.meetings());
+                    s.meeting_status = Badge::new("Local time");
+                }
+                if let Some(slot) = s.availability.take_selection() {
+                    s.meeting_status = Badge::new(format!(
+                        "Proposed   {:02}:{:02} – {:02}:{:02}",
+                        slot.start / 60,
+                        slot.start % 60,
+                        slot.end / 60,
+                        slot.end % 60
+                    ));
+                }
+                if let Some(action) = action {
+                    s.meeting_status = Badge::new(match action {
+                        AgendaAction::Join(_) => "Join requested".to_owned(),
+                        AgendaAction::Respond(_, answer) => format!("{answer:?} locally"),
+                    })
+                    .with_live(LivePoliteness::Polite);
+                }
+            }
             _ => {}
         }
         extra
@@ -1211,7 +1432,7 @@ impl Widget for GalleryApp {
         let t = ctx.theme;
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
-        let short = window.width < 680.;
+        let short = window.width < 1040.;
         if short != self.short {
             let tabs = navigation(self.tabs.selected().unwrap_or("themes"), short);
             if self.focus == Some(self.tabs.id()) {
@@ -1247,7 +1468,11 @@ impl Widget for GalleryApp {
             x,
             y + h + s.s3,
             width,
-            ctx.control_height().max(t.control_heights.lg),
+            if short {
+                self.tabs.measure(limits(width), ctx).height
+            } else {
+                ctx.control_height().max(t.control_heights.lg)
+            },
         );
         let mut root = LayoutNode::new(self.id, "Gallery", WidgetRole::Container, window)
             .with_children(vec![
@@ -1260,6 +1485,19 @@ impl Widget for GalleryApp {
         let top = nav.bottom() + s.s1;
         self.body = Rect::new(window.x, top, window.width, window.bottom() - top);
         let page = self.page();
+        let centered = matches!(page, 5 | 8);
+        let single = single || centered;
+        let available = width;
+        let width = if centered {
+            width.min(s.s8 * 25.)
+        } else {
+            width
+        };
+        let x = x + (available - width) * 0.5;
+        for w in &mut self.samples.drafts {
+            w.set_viewport(self.body)
+        }
+        self.samples.permission.set_viewport(self.body);
         let gap = if single { s.s4 } else { s.s6 };
         let column = if single { width } else { (width - gap) * 0.5 };
         self.samples.menu.set_viewport(self.body);
@@ -1353,6 +1591,12 @@ impl Widget for GalleryApp {
         if let Some(w) = popup {
             w.paint(c, ctx);
         }
+        if t.motion.is_lively() && self.entrance.active() {
+            c.fill_rect(
+                b,
+                t.palette.bg.with_alpha((1. - self.entrance.value()) * 0.45),
+            );
+        }
         c.pop_clip();
         if self.max_scroll > 0. {
             let h = b.height * b.height / (b.height + self.max_scroll);
@@ -1412,6 +1656,21 @@ impl Widget for GalleryApp {
             None => EventResponse::IGNORED,
         }
     }
+    fn ime_cursor_rect(&self, host: &UiContext<'_>) -> Option<Rect> {
+        let ctx = UiContext {
+            theme: &self.active_theme,
+            focused: self.focused(),
+            ..*host
+        };
+        self.pages[self.page()]
+            .iter()
+            .flatten()
+            .flat_map(|p| &p.rows)
+            .flat_map(|r| &r.items)
+            .map(|i| i.get(&self.samples))
+            .find(|w| ctx.is_focused(w.id()))
+            .and_then(|w| w.ime_cursor_rect(&ctx))
+    }
     fn handle_event(&mut self, e: &Event, host: &UiContext<'_>) -> EventResponse {
         let page = self.page();
         let ctx = &UiContext {
@@ -1456,6 +1715,10 @@ impl Widget for GalleryApp {
                     &mut s.menu
                 } else if id == s.date.id() {
                     &mut s.date
+                } else if id == s.permission.id() {
+                    &mut s.permission
+                } else if let Some(d) = s.drafts.iter_mut().find(|d| d.id() == id) {
+                    d
                 } else {
                     &mut s.pick
                 };
@@ -1573,6 +1836,20 @@ impl Widget for GalleryApp {
             }
         }
         response = response.merge(self.actions(host));
+        let motion = &self.active_theme.motion;
+        if !motion.is_lively() || matches!(e, Event::KeyDown { .. } | Event::FocusLost) {
+            self.entrance.snap_to(1.)
+        } else if self.page() != page {
+            self.entrance.snap_to(0.);
+            self.entrance.set_target(1., motion);
+        }
+        if self.entrance.active() {
+            if let Event::Tick { dt_ms } = e {
+                self.entrance.advance(*dt_ms, motion);
+            }
+            response.needs_repaint = true;
+            response.request_tick |= self.entrance.active();
+        }
         EventResponse {
             request_focus: self.focus.is_some() && host.focused != Some(self.id),
             release_focus: self.focus.is_none() && host.focused == Some(self.id),
@@ -1583,34 +1860,54 @@ impl Widget for GalleryApp {
 
 /// Run the desktop gallery or save an audited two-times snapshot.
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run("themes")
+}
+/// Start at the requested page, allowing the command line to override it.
+pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let mut section = "themes".to_owned();
+    let mut section = default.to_owned();
     let mut mode = ThemeMode::Dark;
     let mut snapshot = None;
+    let mut compact = false;
+    let mut circle = false;
+    let mut lively = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(args.next().ok_or("Missing PNG path")?),
             "--light" => mode = ThemeMode::Light,
+            "--compact" => compact = true,
+            "--circle" => circle = true,
+            "--lively" => lively = true,
             "--section" => {
                 section = args
                     .next()
                     .filter(|name| SECTIONS.iter().any(|&(id, _)| id == name))
-                    .ok_or("Choose themes, controls, surfaces, data or overlays")?
+                    .ok_or("Unknown gallery section")?
             }
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    let gallery = GalleryApp::new(&section, mode);
+    let mut gallery = GalleryApp::new(&section, mode);
+    if circle || lively {
+        let mut settings = gallery.samples.selector.selection().clone();
+        if circle {
+            settings.corners = CornerStyle::Circle
+        }
+        settings.lively_motion = lively;
+        gallery.active_theme = settings.build_theme();
+        gallery.samples.selector = ThemeSelector::new().with_selection(settings);
+    }
+    let width = if compact { 390 } else { WIDTH };
     let theme = gallery.active_theme.clone();
     if let Some(path) = snapshot {
-        let mut host = HeadlessHost::new(gallery, theme, WIDTH, HEIGHT, 2., false)
+        let mut host = HeadlessHost::new(gallery, theme, width, HEIGHT, 2., compact)
             .with_padding(Insets::all(0.));
         let findings = host.audit();
         assert!(findings.is_empty(), "{findings:#?}");
         host.render_to_png(path)?;
     } else {
         run_window(
-            WindowConfig::desktop("rusty-gui Gallery", WIDTH, HEIGHT, theme),
+            WindowConfig::desktop("rusty-gui Gallery", width, HEIGHT, theme),
             gallery,
         )?;
     }

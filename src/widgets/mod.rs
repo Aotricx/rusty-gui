@@ -13,6 +13,7 @@ struct Control {
     disabled: bool,
     hovered: bool,
     pressed: bool,
+    lift: crate::Animated<f32>,
 }
 
 impl Control {
@@ -23,20 +24,51 @@ impl Control {
             disabled: false,
             hovered: false,
             pressed: false,
+            lift: crate::Animated::new(0., crate::Pace::Fast, crate::Easing::EaseOutCubic),
         }
     }
 
     fn reset(&mut self) {
         self.pressed = false;
         self.hovered = false;
+        self.lift.snap_to(0.);
     }
 
+    // Paint translation only. The hit region and measured bounds stay fixed.
+    fn visual(&self, ctx: &UiContext<'_>) -> Rect {
+        let mut r = self.bounds;
+        if ctx.theme.motion.is_lively() && !ctx.is_focus_visible(self.id) {
+            r.y -= ctx.theme.spacing.s0_5 * self.lift.value();
+        }
+        r
+    }
+    fn interact(&mut self, event: &Event, ctx: &UiContext<'_>) -> (EventResponse, bool) {
+        let (response, clicked) = self.handle(event, ctx);
+        if !ctx.theme.motion.is_lively()
+            || self.disabled
+            || matches!(event, Event::KeyDown { .. } | Event::FocusLost)
+        {
+            self.lift.snap_to(0.);
+            return (response, clicked);
+        }
+        let target = f32::from(self.hovered && !self.pressed);
+        if !self.lift.active() && self.lift.value() == target {
+            return (response, clicked);
+        }
+        (
+            response.merge(button::animate(&mut self.lift, target, event, ctx, false)),
+            clicked,
+        )
+    }
     fn focus(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.focus_shape(c, ctx, CornerRadii::all(ctx.theme.radii.control()));
+    }
+    fn focus_shape(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, radii: CornerRadii) {
         let t = ctx.theme;
         if !self.disabled && ctx.is_focus_visible(self.id) {
             c.draw_focus_ring(
                 self.bounds,
-                CornerRadii::all(t.radii.md),
+                radii,
                 t.focus_width,
                 t.focus_offset,
                 t.palette.focus,
@@ -168,6 +200,15 @@ fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center:
     c.pop_clip();
 }
 
+// Space between independently highlighted popup options.
+fn option_gap(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.spacing.touch_gap
+    } else {
+        ctx.theme.spacing.s1
+    }
+}
+
 fn copy_size(ctx: &UiContext<'_>) -> f32 {
     if ctx.compact {
         ctx.theme.type_scale.copy_lg
@@ -177,6 +218,8 @@ fn copy_size(ctx: &UiContext<'_>) -> f32 {
 }
 
 pub mod activity;
+pub mod adaptive_panel;
+pub mod agenda;
 pub mod agent;
 pub mod animated;
 pub mod avatar;
@@ -187,12 +230,14 @@ pub mod code_block;
 pub mod color_picker;
 pub mod combo_box;
 pub mod component;
+pub mod composer;
 pub mod containers;
 pub mod context_menu;
 pub mod data_viz;
 pub mod date_picker;
 pub mod dialog;
 pub mod drag_list;
+pub mod email;
 pub mod icon;
 pub mod image;
 pub mod key_scope;
@@ -231,6 +276,8 @@ pub mod virtual_list;
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
 };
+pub use adaptive_panel::AdaptivePanel;
+pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
 pub use agent::{
     ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
     ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,
@@ -252,17 +299,19 @@ pub use code_block::CodeBlock;
 pub use color_picker::{ColorPicker, hsb_to_rgb, is_valid_hex, rgb_to_hsb, step_hue, step_shade};
 pub use combo_box::ComboBox;
 pub use component::Component;
+pub use composer::{Composer, ComposerAction, ComposerSetting, ComposerStyle};
 pub use containers::{Column, Container, Grid, Responsive, Row, Stack};
 pub use context_menu::{ContextMenu, MenuBar};
 pub use data_viz::{
     Bars, DualRing, Heatmap, Meter, MeterPart, RingGauge, Skeleton, SkeletonText, Sparkline,
     StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone,
 };
-pub use date_picker::{DatePicker, SimpleDate};
+pub use date_picker::{Calendar, DatePicker, SimpleDate};
 pub use dialog::{
     Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
 };
 pub use drag_list::{DragItem, DragList, DropZone};
+pub use email::{EmailAction, EmailView};
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
 pub use image::{ContentFit, Image};
 pub use key_scope::KeyScope;

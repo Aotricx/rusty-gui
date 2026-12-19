@@ -29,7 +29,17 @@ thread_local! {
     static CONFIG: Cell<(usize, bool)> = const { Cell::new((0, true)) };
     static SIZE: Cell<(u32, u32)> = const { Cell::new((1200, 840)) };
 }
-const SECTIONS: [&str; 5] = ["themes", "controls", "surfaces", "data", "overlays"];
+const SECTIONS: [&str; 9] = [
+    "themes",
+    "controls",
+    "surfaces",
+    "data",
+    "overlays",
+    "composers",
+    "files",
+    "calendar",
+    "email",
+];
 
 struct Gal;
 impl DeclarativeWidget<()> for Gal {

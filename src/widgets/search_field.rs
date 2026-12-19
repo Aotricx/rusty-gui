@@ -172,7 +172,7 @@ impl Widget for SearchField {
         let t = ctx.theme;
         let s = t.spacing;
         let p = &t.palette;
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(t.radii.control());
         let disabled = self.field.is_disabled();
         if ctx.is_focus_visible(self.id) && !disabled {
             focus(c, self.bounds, radii, ctx);

@@ -471,3 +471,28 @@ fn hue_track_edges_have_subpixel_coverage() {
     let edge = (x..x + 16).any(|i| (1..255).contains(&pixels.pixel(i, y).a));
     assert!(edge, "expected antialiasing at hue endcap");
 }
+
+#[test]
+fn document_underline_spans_title_and_close_even_on_hover() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let ctx = context(&t, compact);
+            let mut docs = documents();
+            let r = Rect::new(16., 16., 480., ctx.control_height());
+            let n = docs.layout(r, &ctx);
+            assert!(audit_tree(&n, Rect::new(0., 0., 512., 80.), compact).is_empty());
+            let close = docs.close_bounds(0);
+            docs.handle_event(&Event::PointerMove(close.center()), &ctx);
+            let mut pix = Pixmap::new(512, 80, 2.);
+            docs.paint(&mut pix.canvas(), &ctx);
+            let y = ((r.bottom() - t.focus_width * 0.5) * 2.) as u32;
+            for x in [
+                r.x + t.spacing.s0_5,
+                close.center().x,
+                close.right() - t.spacing.s0_5,
+            ] {
+                assert_eq!(pix.pixel((x * 2.) as u32, y), t.palette.accent_ink);
+            }
+        }
+    }
+}

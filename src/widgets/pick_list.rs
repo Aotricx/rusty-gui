@@ -12,6 +12,7 @@ use std::{cell::RefCell, rc::Rc};
 #[derive(Debug)]
 pub struct PickList {
     control: Control,
+    entrance: super::dialog::Entrance,
     options: Vec<(WidgetId, String)>,
     selected: Option<usize>,
     active: usize,
@@ -25,6 +26,8 @@ pub struct PickList {
     menu: Option<Rect>,
     menu_id: WidgetId,
     label: Option<String>,
+    quiet: bool,
+    icon: Option<crate::IconName>,
 }
 impl PickList {
     /// Creates a list with its first item selected. Empty lists cannot open.
@@ -36,6 +39,7 @@ impl PickList {
             .collect();
         Self {
             control: Control::new(),
+            entrance: super::dialog::Entrance::settled(),
             selected: (!options.is_empty()).then_some(0),
             options,
             active: 0,
@@ -49,6 +53,8 @@ impl PickList {
             menu: None,
             menu_id: WidgetId::next(),
             label: None,
+            quiet: false,
+            icon: None,
         }
     }
     /// Sets the accessible name, normally the visible label of the field (`"Team"`).
@@ -56,6 +62,30 @@ impl PickList {
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
+    }
+    /// Hides the idle trigger fill and border for use on a toolbar.
+    #[must_use]
+    pub fn with_quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
+        self
+    }
+    /// Places a symbol before the selected value.
+    #[must_use]
+    pub fn with_icon(mut self, icon: crate::IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Width needed for the longest option, its selection indicator and the trigger.
+    #[must_use]
+    pub fn preferred_width(&self, ctx: &UiContext<'_>) -> f32 {
+        let s = ctx.theme.spacing;
+        let width = self
+            .options
+            .iter()
+            .map(|(_, name)| super::card::width(name, copy_size(ctx)))
+            .fold(0_f32, f32::max);
+        let pad = if self.icon.is_some() { s.s4 + s.s2 } else { 0. };
+        (width.ceil() + (2. * s.s3 + s.s5 + pad).max(2. * s.s6)).max(ctx.control_height())
     }
     /// Connects the list to a shared stack before opening.
     #[must_use]
@@ -119,7 +149,7 @@ impl PickList {
         let pad = ctx.theme.spacing.s1;
         let gap = ctx.theme.spacing.s2;
         let row = ctx.control_height();
-        let spacing = row_gap(ctx);
+        let spacing = super::option_gap(ctx);
         let desired = (row + spacing) * self.options.len() as f32 - spacing + 2. * pad;
         let (above, space) = if let Some(v) = self.viewport {
             let top = r.y - v.y - gap;
@@ -167,6 +197,7 @@ impl PickList {
 
     /// Dismisses the listbox without committing the active row.
     pub fn close(&mut self) {
+        self.entrance = super::dialog::Entrance::settled();
         self.wheel = RowWheel::default();
         if self.menu.take().is_some() {
             self.layers.borrow_mut().remove(self.id());
@@ -180,7 +211,7 @@ impl PickList {
             .unwrap_or_default()
             .inset(Insets::all(ctx.theme.spacing.s1));
         let h = ctx.control_height();
-        let stride = h + row_gap(ctx);
+        let stride = h + super::option_gap(ctx);
         let first = self.first;
         (0..self.visible).map(move |i| {
             (
@@ -353,25 +384,41 @@ impl Widget for PickList {
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let p = &t.palette;
-        let r = self.control.bounds;
+        let r = self.control.visual(ctx);
         let s = t.spacing;
         let (ink, fill) = self.trigger_colors(ctx);
         self.control.focus(c, ctx);
-        let radii = CornerRadii::all(t.radii.md);
-        c.fill_rounded_rect(r, radii, fill);
-        c.stroke_rounded_rect(
-            r,
-            radii,
-            t.focus_width * 0.5,
-            if self.control.hovered {
-                p.border_strong
-            } else {
-                p.border
-            },
-        );
+        let radii = CornerRadii::all(t.radii.control());
+        if !self.quiet || self.control.hovered || self.control.pressed {
+            c.fill_rounded_rect(r, radii, fill);
+            if !self.quiet {
+                c.stroke_rounded_rect(
+                    r,
+                    radii,
+                    t.focus_width * 0.5,
+                    if self.control.hovered {
+                        p.border_strong
+                    } else {
+                        p.border
+                    },
+                );
+            }
+        }
         let size = copy_size(ctx);
         if let Some(i) = self.selected {
             let mut text = r.inset(Insets::symmetric(s.s3, 0.));
+            if let Some(icon) = self.icon {
+                let side = s.s4;
+                super::icon::symbol(
+                    c,
+                    Rect::new(text.x, r.center().y - side * 0.5, side, side),
+                    icon,
+                    ink,
+                    ctx,
+                );
+                text.x += side + s.s2;
+                text.width -= side + s.s2;
+            }
             text.width = (text.width - s.s5).max(0.);
             label(c, text, &self.options[i].1, size, ink, false);
         }
@@ -386,7 +433,16 @@ impl Widget for PickList {
                 ink,
             );
         }
-        self.paint_popup(c, ctx);
+        if let Some(menu) = self.menu {
+            if t.motion.is_lively() {
+                self.entrance
+                    .paint_popup(c, self.control.bounds, menu, ctx, |c, _| {
+                        self.paint_popup(c, ctx)
+                    });
+            } else {
+                self.paint_popup(c, ctx)
+            }
+        }
     }
     fn handle_accessibility_action(
         &mut self,
@@ -419,6 +475,23 @@ impl Widget for PickList {
         }
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let open = self.is_open();
+        let response = self.input(event, ctx);
+        if !self.is_open() {
+            return response;
+        }
+        if !ctx.theme.motion.is_lively() || matches!(event, Event::KeyDown { .. }) {
+            self.entrance = super::dialog::Entrance::settled();
+            return response;
+        }
+        if !open && matches!(event, Event::PointerUp { .. }) {
+            self.entrance = super::dialog::Entrance::start(crate::Pace::Normal)
+        }
+        response.merge(self.entrance.advance(event, ctx))
+    }
+}
+impl PickList {
+    fn input(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.control.disabled || self.options.is_empty() {
             return EventResponse::IGNORED;
         }
@@ -538,7 +611,7 @@ impl Widget for PickList {
             self.open(ctx);
             return EventResponse::HANDLED_REPAINT;
         }
-        let (resp, activated) = self.control.handle(event, ctx);
+        let (resp, activated) = self.control.interact(event, ctx);
         if activated {
             if self.is_open() {
                 self.close();

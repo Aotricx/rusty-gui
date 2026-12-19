@@ -288,7 +288,7 @@ impl Widget for Chip {
         let t = ctx.theme;
         let p = &t.palette;
         let (fg, bg) = self.colors(t);
-        let r = self.control.bounds;
+        let r = self.control.visual(ctx);
         let radius = CornerRadii::all(t.radii.pill);
         if ctx.is_focus_visible(self.id()) && !self.is_disabled() {
             focus(c, r, radius, t);
@@ -321,7 +321,7 @@ impl Widget for Chip {
         );
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        let (response, click) = self.control.handle(e, ctx);
+        let (response, click) = self.control.interact(e, ctx);
         self.selected ^= click;
         response.merge(animate_hover(&self.control, &mut self.hover_anim, e, ctx))
     }

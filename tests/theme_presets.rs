@@ -200,6 +200,7 @@ fn keyboard_roves_groups_edits_hex_and_activates_reset() {
     changed(&mut h);
     assert_eq!(h.widget.selection().corners, CornerStyle::Square);
     key(&mut h, Key::Tab);
+    key(&mut h, Key::Tab);
     key(&mut h, Key::End);
     changed(&mut h);
     assert_eq!(h.widget.selection().density, Density::Compact);
@@ -248,8 +249,8 @@ fn full_card_exposes_all_targets_and_passes_probes() {
             let mut h = host(mode, compact, width);
             h.focused = Some(h.widget.id());
             let root = h.layout();
-            assert_eq!(target(&mut h, "Soft").y, target(&mut h, "Round").y);
-            assert_eq!(root.children.iter().filter(|n| n.interactive).count(), 21);
+            assert_eq!(target(&mut h, "Round").y, target(&mut h, "Circle").y);
+            assert_eq!(root.children.iter().filter(|n| n.interactive).count(), 25);
             assert!(
                 root.children
                     .iter()
@@ -275,7 +276,14 @@ fn short_card_scrolls_to_keyboard_focus_and_rejects_clipped_clicks() {
     assert!(!h.viewport().contains(offscreen));
     assert!(!h.dispatch(&press(offscreen)).handled);
     h.focused = Some(h.widget.id());
-    for name in ["Light", "Soft", "Comfortable", "TextBox", "Reset"] {
+    for name in [
+        "Light",
+        "Soft",
+        "Standard",
+        "Comfortable",
+        "TextBox",
+        "Reset",
+    ] {
         key(&mut h, Key::Tab);
         let pos = target(&mut h, name);
         assert!(h.viewport().contains(pos), "{name}");
@@ -413,4 +421,30 @@ fn invalid_draft_preserves_the_last_valid_color_and_preset_change_clears_it() {
     assert_eq!(h.widget.selection().custom_accent, None);
     click(&mut h, "Ocean");
     assert!(!h.widget.take_changed());
+}
+
+#[test]
+fn circle_controls_and_motion_can_be_changed_independently() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for compact in [false, true] {
+            let mut h = host(mode, compact, 620);
+            click(&mut h, "Circle");
+            changed(&mut h);
+            assert_eq!(h.theme.radii.control(), h.theme.radii.pill);
+            assert!(h.theme.radii.xl < h.theme.radii.pill);
+            for (name, lively, reduced) in [
+                ("Lively", true, false),
+                ("Off", false, true),
+                ("Standard", false, false),
+            ] {
+                click(&mut h, name);
+                changed(&mut h);
+                assert_eq!(h.theme.motion.is_lively(), lively);
+                assert_eq!(h.theme.motion.reduced, reduced);
+                h.theme.motion.reduced = true;
+                assert!(!h.theme.motion.is_lively());
+                h.theme = h.widget.active_theme();
+            }
+        }
+    }
 }

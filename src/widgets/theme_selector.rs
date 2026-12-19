@@ -13,6 +13,9 @@ enum Action {
     Preset(usize),
     Mode(ThemeMode),
     Corners(CornerStyle),
+    Off,
+    Standard,
+    Lively,
     Density(Density),
     Hex,
     Reset,
@@ -24,6 +27,9 @@ impl Action {
             Self::Preset(i) => s.preset_index == i,
             Self::Mode(m) => s.mode == m,
             Self::Corners(c) => s.corners == c,
+            Self::Off => s.reduced_motion,
+            Self::Standard => !s.reduced_motion && !s.lively_motion,
+            Self::Lively => !s.reduced_motion && s.lively_motion,
             Self::Density(d) => s.density == d,
             Self::Hex | Self::Reset => false,
         }
@@ -70,10 +76,14 @@ impl OptionTile {
         let p = &t.palette;
         let s = t.spacing;
         let c = &self.control;
-        let r = c.bounds;
-        let radii = CornerRadii::all(t.radii.md);
+        let r = c.visual(ctx);
+        let radii = CornerRadii::all(if matches!(self.action, Action::Preset(_)) {
+            t.radii.md
+        } else {
+            t.radii.control()
+        });
         let (ink, fill) = self.colors(ctx);
-        c.focus(canvas, ctx);
+        c.focus_shape(canvas, ctx, radii);
         canvas.fill_rounded_rect(r, radii, fill);
         let border = if c.disabled {
             p.border_subtle
@@ -188,7 +198,7 @@ pub struct ThemeSelector {
     bounds: Rect,
     selection: ThemeSelection,
     changed: bool,
-    groups: [Group; 5],
+    groups: [Group; 6],
     hex: TextBox,
     reset: Button,
     focus: Action,
@@ -238,6 +248,15 @@ impl ThemeSelector {
                         Tile::new("Sharp", Corners(CornerStyle::Sharp)),
                         Tile::new("Soft", Corners(CornerStyle::Soft)),
                         Tile::new("Round", Corners(CornerStyle::Round)),
+                        Tile::new("Circle", Corners(CornerStyle::Circle)),
+                    ],
+                ),
+                Group::new(
+                    "Motion",
+                    vec![
+                        Tile::new("Off", Action::Off),
+                        Tile::new("Standard", Action::Standard),
+                        Tile::new("Lively", Action::Lively),
                     ],
                 ),
                 Group::new(
@@ -319,6 +338,10 @@ impl ThemeSelector {
             }
             Action::Mode(m) => self.selection.mode = m,
             Action::Corners(c) => self.selection.corners = c,
+            Action::Off | Action::Standard | Action::Lively => {
+                self.selection.reduced_motion = action == Action::Off;
+                self.selection.lively_motion = action == Action::Lively;
+            }
             Action::Density(d) => self.selection.density = d,
             Action::Reset => {
                 self.selection.custom_accent = None;
@@ -652,7 +675,7 @@ impl Widget for ThemeSelector {
         response = response.merge(reset);
         let mut action = self.reset.was_clicked().then_some(Action::Reset);
         for tile in self.groups.iter_mut().flat_map(|g| &mut g.tiles) {
-            let (result, clicked) = tile.control.handle(event, &child);
+            let (result, clicked) = tile.control.interact(event, &child);
             if result.request_focus {
                 self.focus = tile.action;
             }

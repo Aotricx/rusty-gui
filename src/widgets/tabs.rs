@@ -228,6 +228,7 @@ impl TabItem {
 /// Mutually exclusive page navigation with immediate keyboard selection.
 #[derive(Debug)]
 pub struct Tabs {
+    columns: usize,
     id: WidgetId,
     items: Vec<TabItem>,
     ids: Vec<WidgetId>,
@@ -247,6 +248,7 @@ impl Tabs {
     pub fn new(items: Vec<TabItem>) -> Self {
         Self {
             id: WidgetId::next(),
+            columns: usize::MAX,
             ids: items.iter().map(|_| WidgetId::next()).collect(),
             items,
             variant: TabsVariant::default(),
@@ -258,6 +260,19 @@ impl Tabs {
             hover: None,
             down: None,
             label: None,
+        }
+    }
+    /// Wrap underline tabs at a fixed number of columns on narrow screens.
+    #[must_use]
+    pub fn with_columns(mut self, columns: usize) -> Self {
+        self.columns = columns.max(1);
+        self
+    }
+    fn columns(&self) -> usize {
+        if self.variant == TabsVariant::Pill {
+            self.items.len().max(1)
+        } else {
+            self.columns.min(self.items.len()).max(1)
         }
     }
     /// Chooses the presentation.
@@ -293,7 +308,25 @@ impl Tabs {
     /// Hit target of a page in the last layout.
     #[must_use]
     pub fn tab_bounds(&self, i: usize) -> Rect {
-        row_slot(self.bounds, i, self.items.len(), self.gap)
+        if i >= self.items.len() {
+            return Rect::ZERO;
+        }
+        let cols = self.columns();
+        let rows = self.items.len().div_ceil(cols);
+        let row = i / cols;
+        let pitch = (self.bounds.height + self.gap) / rows as f32;
+        let band = Rect::new(
+            self.bounds.x,
+            self.bounds.y + row as f32 * pitch,
+            self.bounds.width,
+            pitch - self.gap,
+        );
+        row_slot(
+            band,
+            i % cols,
+            cols.min(self.items.len() - row * cols),
+            self.gap,
+        )
     }
     fn hit(&self, p: Point) -> Option<usize> {
         (0..self.items.len()).find(|&i| self.tab_bounds(i).contains_half_open(p))
@@ -330,10 +363,11 @@ impl Widget for Tabs {
             .iter()
             .map(|a| a.caption().width(ctx))
             .fold(target(ctx), f32::max);
-        let count = self.items.len();
+        let count = self.columns();
+        let rows = self.items.len().div_ceil(count).max(1);
         c.constrain(Size::new(
             width * count as f32 + tab_gap(ctx) * count.saturating_sub(1) as f32,
-            ctx.control_height(),
+            ctx.control_height() * rows as f32 + tab_gap(ctx) * rows.saturating_sub(1) as f32,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -382,7 +416,11 @@ impl Widget for Tabs {
         if self.items.is_empty() {
             return;
         }
-        let r = indicator_slot(self.tab_bounds(0), self.gap, &self.slide, self.active, ctx);
+        let r = if self.columns() < self.items.len() {
+            self.tab_bounds(self.active)
+        } else {
+            indicator_slot(self.tab_bounds(0), self.gap, &self.slide, self.active, ctx)
+        };
         if pill {
             c.fill_rounded_rect(
                 r.inset(Insets::all(pad)),
@@ -402,9 +440,8 @@ impl Widget for Tabs {
         }
         if !pill {
             let width = t.focus_width;
-            let inset = t.spacing.s1.min(r.width * 0.15);
             c.fill_rounded_rect(
-                Rect::new(r.x + inset, r.bottom() - width, r.width - 2. * inset, width),
+                Rect::new(r.x, r.bottom() - width, r.width, width),
                 CornerRadii::all(t.radii.pill),
                 t.palette.accent_ink,
             );
@@ -426,6 +463,10 @@ impl Widget for Tabs {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let response = self.interact(e, ctx);
+        if self.columns() < self.items.len() {
+            self.slide.snap_to(self.active as f32);
+            return response;
+        }
         animate_slide(&mut self.slide, self.active, e, ctx, response)
     }
 }
@@ -816,15 +857,8 @@ impl Widget for DocumentTabs {
                 );
             }
             if i == self.active {
-                let inset_x = t.radii.md.max(s.s3);
-                let bar_w = (pill.width - 2. * inset_x).max(s.s2);
                 c.fill_rounded_rect(
-                    Rect::new(
-                        pill.center().x - bar_w * 0.5,
-                        pill.bottom() - t.focus_width - s.s0_5,
-                        bar_w,
-                        t.focus_width,
-                    ),
+                    Rect::new(r.x, r.bottom() - t.focus_width, r.width, t.focus_width),
                     CornerRadii::all(t.radii.pill),
                     p.accent_ink,
                 );

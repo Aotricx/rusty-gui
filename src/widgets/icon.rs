@@ -68,6 +68,12 @@ pub enum IconName {
     Stop,
     /// Sparkles symbol.
     Sparkles,
+    /// Microphone for dictation.
+    Microphone,
+    /// Voice waveform.
+    Waveform,
+    /// Laptop computer.
+    Laptop,
     /// Arrow up symbol.
     ArrowUp,
     /// Arrow down symbol.
@@ -289,6 +295,36 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             path(c, &[(18, 2), (18, 8)]);
             path(c, &[(15, 5), (21, 5)]);
         }
+        Microphone => {
+            outline(c, 9., 2., 6., 13., 3.);
+            path(
+                c,
+                &[
+                    (5, 11),
+                    (5, 13),
+                    (6, 16),
+                    (9, 18),
+                    (12, 19),
+                    (15, 18),
+                    (18, 16),
+                    (19, 13),
+                    (19, 11),
+                ],
+            );
+            path(c, &[(12, 19), (12, 22)]);
+        }
+        Waveform => {
+            for (x, h) in [(3, 2), (8, 7), (12, 10), (16, 5), (21, 2)] {
+                path(c, &[(x, 12 - h), (x, 12 + h)]);
+            }
+        }
+        Laptop => {
+            outline(c, 3., 4., 18., 13., 2.);
+            path(
+                c,
+                &[(3, 17), (1, 19), (2, 20), (22, 20), (23, 19), (21, 17)],
+            );
+        }
         ArrowUp | ArrowDown => {
             let (y, end) = if icon == ArrowUp { (4, 20) } else { (20, 4) };
             path(c, &[(12, end), (12, y)]);
@@ -373,6 +409,7 @@ pub struct IconButton {
     label: String,
     size: IconButtonSize,
     variant: IconButtonVariant,
+    round: bool,
     pressed: bool,
     clicked: bool,
     icon: Rect,
@@ -388,6 +425,7 @@ impl IconButton {
             label: label.into(),
             size: IconButtonSize::default(),
             variant: IconButtonVariant::default(),
+            round: false,
             pressed: false,
             clicked: false,
             icon: Rect::ZERO,
@@ -404,6 +442,12 @@ impl IconButton {
     #[must_use]
     pub fn with_variant(mut self, v: IconButtonVariant) -> Self {
         self.variant = v;
+        self
+    }
+    /// Uses a circular surface and focus ring.
+    #[must_use]
+    pub fn with_round(mut self, round: bool) -> Self {
+        self.round = round;
         self
     }
     /// Initializes the toggle state.
@@ -504,11 +548,17 @@ impl Widget for IconButton {
             .with_contrast(ink, bg, true)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        self.control.focus(c, ctx);
         let t = ctx.theme;
         let (ink, bg, border) = self.colors(ctx);
-        let r = self.control.bounds;
-        let radii = CornerRadii::all(t.radii.md);
+        let r = self.control.visual(ctx);
+        let radii = CornerRadii::all(if self.round {
+            t.radii.pill
+        } else {
+            t.radii.control()
+        });
+        if !self.is_disabled() && ctx.is_focus_visible(self.id()) {
+            c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, t.palette.focus);
+        }
         if bg.a != 0 {
             c.fill_rounded_rect(r, radii, bg);
         }
@@ -520,10 +570,12 @@ impl Widget for IconButton {
             };
             c.stroke_rounded_rect(r, radii, width, color);
         }
-        symbol(c, self.icon, self.name, ink, ctx);
+        let mut icon = self.icon;
+        icon.y += r.y - self.control.bounds.y;
+        symbol(c, icon, self.name, ink, ctx);
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        let (response, clicked) = self.control.handle(e, ctx);
+        let (response, clicked) = self.control.interact(e, ctx);
         self.clicked |= clicked;
         response.merge(animate_hover(&self.control, &mut self.hover_anim, e, ctx))
     }

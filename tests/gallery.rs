@@ -80,6 +80,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("surfaces", "Table"),
                 ("data", "ActivityRail"),
                 ("overlays", "Open dialog"),
+                ("composers", "Composer"),
+                ("files", "ArtifactCard"),
+                ("calendar", "Agenda"),
+                ("email", "EmailView"),
             ] {
                 let mut host = mount(section, mode, compact);
                 let top = bounds(&mut host, example);
@@ -352,10 +356,86 @@ fn compact_navigation_reveals_the_focused_control_and_preserves_input() {
     key(&mut h, Key::Tab);
     key(&mut h, Key::Tab);
     key(&mut h, Key::Tab);
-    for _ in 0..5 {
+    for _ in 0..6 {
         key(&mut h, Key::Tab);
     }
     assert!(bounds(&mut h, "Reset").bottom() <= 580.);
     key(&mut h, Key::Tab);
     assert!(bounds(&mut h, "Continue").bottom() <= 580.);
+}
+
+#[test]
+fn staged_files_open_previews_without_losing_the_draft() {
+    let mut h = mount("composers", ThemeMode::Dark, false);
+    press(&mut h, "Attach file");
+    press(&mut h, "coast.png");
+    bounds(&mut h, "Open coast.png");
+    press(&mut h, "Composers");
+    press(&mut h, "Remove coast.png");
+    assert!(h.audit().is_empty());
+}
+
+#[test]
+fn review_pill_exposes_each_action_and_returns_to_the_same_place() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            let mut h = mount("composers", mode, compact);
+            scroll(&mut h, 10000.);
+            let pill = bounds(&mut h, "Review request");
+            press(&mut h, "Review request");
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            for name in ["Deny", "Always allow", "Approve"] {
+                let button = bounds(&mut h, name);
+                assert!(
+                    button.bottom() < h.viewport().bottom()
+                        && button.y > bounds(&mut h, "Tabs").bottom()
+                );
+            }
+            press(&mut h, "Approve");
+            assert!(find(&h.layout(), "Approve").is_none());
+            assert_eq!(bounds(&mut h, "Review request"), pill);
+        }
+    }
+}
+#[test]
+fn lively_page_change_settles_without_idle_ticks_and_off_is_instant() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    press(&mut h, "Lively");
+    press(&mut h, "Calendar");
+    assert!(h.is_tick_armed());
+    h.step_tick(250.);
+    assert!(!h.is_tick_armed());
+    press(&mut h, "Themes");
+    press(&mut h, "Off");
+    press(&mut h, "Calendar");
+    assert!(!h.is_tick_armed());
+}
+
+#[test]
+#[ignore = "Two-times snapshots of interactive gallery states"]
+fn inspect_gallery_interactions() {
+    std::fs::create_dir_all(".private/evidence").unwrap();
+    for (mode, label) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
+        for (page, control) in [
+            ("controls", "PickList"),
+            ("composers", "Review request"),
+            ("calendar", "Field review"),
+            ("composers", "Attach file"),
+        ] {
+            let mut h = mount(page, mode, false);
+            h.scale_factor = 2.;
+            press(&mut h, control);
+            if page == "controls" {
+                let row = bounds(&mut h, "Research");
+                h.dispatch(&Event::PointerMove(row.center()));
+            }
+            h.step_tick(250.);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            h.render_to_png(format!(
+                ".private/evidence/{}-{label}.png",
+                control.replace(' ', "-")
+            ))
+            .unwrap();
+        }
+    }
 }
