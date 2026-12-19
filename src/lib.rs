@@ -17,6 +17,7 @@ pub mod color;
 pub mod core;
 pub mod crypto;
 pub mod diff;
+pub mod graph;
 pub mod error;
 pub mod event;
 pub mod font;
@@ -109,5 +110,5 @@ pub use widgets::{
     TileStrip, Timeline, TimelineEvent, TitleBar, Tone, Toolbar, Tooltip, Transition, UptimeStatus,
     UptimeStrip, VerticalSlider, VirtualList,
 };
-pub use widgets::{CodeEditor, DiffView};
+pub use widgets::{CodeEditor, CommitGraph, DiffView};
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

@@ -184,6 +184,7 @@ pub mod balanced_grid;
 pub mod button;
 pub mod card;
 pub mod code_block;
+pub mod commit_graph;
 pub mod code_editor;
 pub(crate) mod code_surface;
 pub mod color_picker;
@@ -252,6 +253,7 @@ pub use data_viz::{
 pub use date_picker::{DatePicker, SimpleDate};
 pub use code_editor::CodeEditor;
 pub use diff_view::DiffView;
+pub use commit_graph::CommitGraph;
 pub use dialog::{
     Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
 };
