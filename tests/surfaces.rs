@@ -209,6 +209,64 @@ fn stable_sort_restores_source_order_and_preserves_selected_id() {
     assert!(!h.dispatch(&down(n.children[2].bounds.center())).handled);
 }
 #[test]
+fn table_header_gaps_separate_sort_targets_without_spacing_desktop_rows() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut h = HeadlessHost::new(table(), theme.clone(), 368, 420, 2., compact);
+            let findings = h.audit();
+            assert!(findings.is_empty(), "{findings:?}");
+            let n = h.layout();
+            let gap = if compact {
+                theme.spacing.touch_gap
+            } else {
+                theme.spacing.s2
+            };
+            for pair in n.children[..3].windows(2) {
+                let left = pair[0].bounds;
+                let right = pair[1].bounds;
+                assert!((right.x - left.right() - gap).abs() < 0.01);
+                let between = Point::new(left.right() + gap / 2., left.center().y);
+                h.dispatch(&down(between));
+                h.dispatch(&up(between));
+                assert_eq!(h.widget.sort(), None);
+            }
+            let rows = &n.children[3].children;
+            if !compact {
+                assert_eq!(rows[0].bounds.bottom(), rows[1].bounds.y);
+                for (cell, header) in rows[0].children.iter().zip(&n.children) {
+                    assert_eq!(cell.bounds.x, header.bounds.x);
+                    assert_eq!(cell.bounds.width, header.bounds.width);
+                }
+            }
+            click(&mut h, n.children[1].bounds.center());
+            assert_eq!(h.widget.sort().map(|s| s.column), Some(1));
+            h.dispatch(&key(Key::ArrowLeft));
+            h.dispatch(&key(Key::Enter));
+            assert_eq!(h.widget.sort().map(|s| s.column), Some(0));
+        }
+    }
+}
+#[test]
+fn table_divider_spans_the_gap_below_the_final_header_line() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for width in [220, 368] {
+                let mut h = HeadlessHost::new(table(), theme.clone(), width, 460, 2., compact);
+                let findings = h.audit();
+                assert!(findings.is_empty(), "{findings:?}");
+                let n = h.layout();
+                let bottom = n.children[2].bounds.bottom();
+                let body = n.children[3].bounds;
+                let image = h.render();
+                let y = ((bottom + body.y) * 0.5 * h.scale_factor) as u32;
+                for x in (body.x * h.scale_factor) as u32..(body.right() * h.scale_factor) as u32 {
+                    assert_eq!(image.pixel(x, y), theme.palette.border_subtle);
+                }
+            }
+        }
+    }
+}
+#[test]
 fn table_navigation_and_stacked_labels() {
     for compact in [true, false] {
         let mut h = host(table(), compact);
@@ -549,10 +607,15 @@ fn header_boundaries_activate_only_one_sort() {
     let mut h = host(table(), false);
     let n = h.layout();
     let r = n.children[0].bounds;
-    assert_eq!(r.right(), n.children[1].bounds.x);
+    let next = n.children[1].bounds;
     click(&mut h, Point::new(r.right() - 0.25, r.center().y));
     assert_eq!(h.widget.sort().map(|s| s.column), Some(0));
-    click(&mut h, Point::new(r.right(), r.center().y));
+    let edge = Point::new(r.right(), r.center().y);
+    let before = h.widget.sort();
+    h.dispatch(&down(edge));
+    h.dispatch(&up(edge));
+    assert_eq!(h.widget.sort(), before);
+    click(&mut h, Point::new(next.x, next.center().y));
     assert_eq!(h.widget.sort().map(|s| s.column), Some(1));
 }
 #[test]

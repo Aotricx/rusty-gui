@@ -201,7 +201,14 @@ impl Table {
             self.body.reveal(i);
         }
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
+    fn header_gap(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.spacing.touch_gap
+        } else {
+            ctx.theme.spacing.s2
+        }
+    }
+    fn row_gap(ctx: &UiContext<'_>) -> f32 {
         if ctx.compact {
             ctx.theme.spacing.touch_gap
         } else {
@@ -221,7 +228,7 @@ impl Table {
         }
     }
     fn per_line(&self, w: f32, ctx: &UiContext<'_>) -> usize {
-        let gap = Self::gap(ctx);
+        let gap = Self::header_gap(ctx);
         let min = if ctx.compact {
             ctx.control_height()
         } else {
@@ -333,14 +340,14 @@ impl Widget for Table {
         full(
             c,
             self.header_height(w, ctx)
-                + Rows::extent(self.rows.len(), self.row_height(w, ctx), Self::gap(ctx)),
+                + Rows::extent(self.rows.len(), self.row_height(w, ctx), Self::row_gap(ctx)),
             ctx.theme,
         )
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
         let p = &t.palette;
-        let gap = Self::gap(ctx);
+        let gap = Self::header_gap(ctx);
         let per = self.per_line(r.width, ctx);
         let mut root = LayoutNode::new(self.id, "Table", WidgetRole::Container, r).with_semantics(
             Semantics::new(AccessRole::Table).named(self.label.as_deref().unwrap_or("Data table")),
@@ -381,8 +388,12 @@ impl Widget for Table {
             y += ctx.control_height() + t.spacing.touch_gap;
         }
         let body = Rect::new(r.x, y.min(r.bottom()), r.width, r.bottom() - y);
-        self.body
-            .layout(body, self.rows.len(), self.row_height(r.width, ctx), gap);
+        self.body.layout(
+            body,
+            self.rows.len(),
+            self.row_height(r.width, ctx),
+            Self::row_gap(ctx),
+        );
         let mut viewport = self.body.node(self.id, "Rows");
         for i in self.body.visible() {
             let data = &self.rows[i];
@@ -478,7 +489,16 @@ impl Widget for Table {
             }
             label(c, slot, &col.header, t.type_scale.label, p.text, false);
         }
-        c.push_clip(self.body.bounds);
+        let body = self.body.bounds;
+        if let Some(last) = self.headers.last() {
+            let h = t.focus_width * 0.5;
+            let gap = body.y - last.bounds.bottom();
+            if gap >= h && body.height > 0. {
+                let y = body.y - (gap + h) * 0.5;
+                c.fill_rect(Rect::new(body.x, y, body.width, h), p.border_subtle);
+            }
+        }
+        c.push_clip(body);
         for i in self.body.visible() {
             let style = self.row_style(i, ctx);
             let bg = style.fill;
