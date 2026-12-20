@@ -435,8 +435,23 @@ impl ThemeSelector {
             return;
         };
         let root = self.layout(self.bounds, ctx);
-        if let Some(node) = root.children.iter().find(|n| n.id == id) {
-            let r = node.bounds.inflate(ctx.theme.spacing.s2);
+        if let Some(index) = root.children.iter().position(|n| n.id == id) {
+            let gap = ctx.theme.spacing.s2;
+            let mut r = root.children[index].bounds.inflate(gap);
+            // On backwards traversal include the group title whenever it fits
+            // alongside the target. Tall grids still prioritize the focus ring.
+            if let Some(heading) = root.children[..index]
+                .iter()
+                .rev()
+                .find(|n| n.role == WidgetRole::Text)
+            {
+                let top = heading.bounds.y - gap;
+                let height = r.bottom() - top;
+                if height <= self.bounds.height {
+                    r.y = top;
+                    r.height = height;
+                }
+            }
             let delta = (r.bottom() - self.bounds.bottom()).max(0.) + (r.y - self.bounds.y).min(0.);
             self.scroll_by(delta, ctx);
         }
@@ -592,14 +607,18 @@ impl Widget for ThemeSelector {
         canvas.fill_rounded_rect(self.bounds, radii, p.surface);
         canvas.push_clip(self.bounds);
         for group in &self.groups {
-            label(
-                canvas,
-                group.heading,
-                group.title,
-                t.type_scale.copy,
-                p.muted,
-                false,
-            );
+            // A scroll edge can bisect a group heading. Leave the
+            // partial line clear until it can be read as a whole.
+            if group.heading.y >= self.bounds.y && group.heading.bottom() <= self.bounds.bottom() {
+                label(
+                    canvas,
+                    group.heading,
+                    group.title,
+                    t.type_scale.copy,
+                    p.muted,
+                    false,
+                );
+            }
             for tile in &group.tiles {
                 tile.paint(
                     canvas,

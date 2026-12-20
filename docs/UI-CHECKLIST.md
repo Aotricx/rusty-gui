@@ -1,35 +1,36 @@
-# UI Checklist
+# UI checklist
 
-Run this checklist for every new widget, screen, and visual change before calling the work done.
+Use this for every widget, screen and visual change. The [design system](UI-DESIGN.md) defines the tokens and [research guide](UI-RESEARCH.md) explains the decisions.
 
-## Automated Gates (zero warnings / zero findings)
+## Behavior and geometry
 
-- [ ] `cargo fmt --check` clean
-- [ ] `cargo clippy --all-targets -- -D warnings` clean (zero `unwrap`/`expect` in `src/`, zero `missing_docs`, MSRV 1.85 compatible)
-- [ ] `cargo test` green, including `tests/zero_deps.rs` and `tests/theme_contrast.rs`
-- [ ] `probe::audit_tree` returns **zero findings** across all four combinations:
-  - Dark mode (`Theme::default_dark()`) × Desktop (`compact = false`)
-  - Dark mode (`Theme::default_dark()`) × Compact (`compact = true`, verifying `>= 44px` hit targets & `>= 8px` gaps)
-  - Light mode (`Theme::default_light()`) × Desktop (`compact = false`)
-  - Light mode (`Theme::default_light()`) × Compact (`compact = true`)
+- [ ] Write failing interaction and geometry tests first. Cover the action, cancellation, disabled state, keyboard path and focus restoration.
+- [ ] Run `probe::audit_tree` with zero findings for dark and light themes, each with `compact` false and true. Repeat density-sensitive layouts with `Density::Comfortable` and `Density::Compact`. Density and touch mode are independent.
+- [ ] Test the narrowest supported width, wrapping breakpoint and wide layout. Include 320 and 390 logical pixels for phone layouts. Try the first, middle and last scroll positions, an open overlay and an onscreen keyboard.
+- [ ] Check target width **and** height. Use at least 24px on desktop and 44px on touch. Assert the 8px `spacing.touch_gap` explicitly. The geometry probe checks size and overlap but cannot infer every intended gap.
+- [ ] Verify that adjacent targets use `Rect::contains_half_open`, a gap activates neither neighbor and the final action still works after wrapping or scrolling. Check visible content in scroll viewports separately.
 
-## Geometry, Focus & Visual Rules
+## Appearance
 
-1. **Tokens only.** No literal colors, radii, or magic spacing — draw everything from `ctx.theme` and `theme_presets::data_color`.
-2. **Mathematical centering.** Center text and icons via `font::measure_text` and `Rect` math — never guessed offsets.
-3. **Concentric nested corners.** Inner fills, selection highlights, thumbs, and overlays use `CornerRadii::inner(inset)`.
-4. **Clear state hierarchy.** Idle, hovered, active/pressed, focused, disabled, and error states are visibly distinct and never rely on color alone.
-5. **`:focus-visible` discipline.** Draw outer focus rings (`2px` at `2px` offset in `palette.focus`) only when `ctx.is_focus_visible(self.id())` (keyboard traversal), never on mouse clicks for non-text controls. Text inputs highlight their own border (`1.5px` `palette.focus`) + blinking caret on pointer focus.
-6. **Half-open adjacent hit testing.** Use `Rect::contains_half_open` for adjacent rows, cells, tabs, and segments.
-7. **Clean text clipping.** Long text clips strictly inside its padded content box (`canvas.push_clip` / `pop_clip`) and scrolls cleanly — never bleeds over borders.
-8. **Breathing room.** Adjacent rounded controls keep explicit token gaps (`spacing.s1`–`s2` on desktop, `spacing.touch_gap` on compact); indicators never collide with rounded corner curves or text descenders.
+- [ ] Use theme tokens for colors, sizes, corners, motion and spacing. Check 12px metadata and labels, 14px product copy and 16px reading copy. Measure the actual font and weight. Center short text and icons in their bounds.
+- [ ] Reserve fixed actions, badges, sort indicators, indentation and gaps before measuring the label. Try long names, missing metadata, multiline content and a short message with large attachments. Keep full values accessible when previews collapse.
+- [ ] Align table headers and cells, with a continuous rule below the last header line. Separate rounded rows. Extend the active underline across its tab and close action. Show scroll fades only where content remains hidden.
+- [ ] Keep resting light surfaces to paper and inset fills. Prefer one enclosing frame. Use `control_border(hovered)` for a structural outline, `field_border(hovered)` for an essential input edge and `border_subtle` for quiet rules. Check 1px default strokes and 1.5px active field strokes.
+- [ ] Inspect `radii.control()` with Circle selected. Use `parent_radii.inner(inset)` for inset shapes. Check that press feedback stays inside the outline.
+- [ ] Check actual composited text at 4.5:1 or higher and essential UI cues at 3:1 or higher. Distinguish selection, active, disabled, invalid and loading states with cues beyond color.
 
-## Visual Inspection (Mandatory)
+## Interaction and motion
 
-- [ ] Render both Dark and Light 2× PNG snapshots (`cargo run --example <name> -- --snapshot .private/evidence/<name>-dark.png` and `--light`).
-- [ ] **Open and inspect every rendered PNG** (do not just check exit status):
-  - crisp anti-aliased typography and icons
-  - balanced horizontal & vertical padding
-  - zero overlapping elements, corner notches, clipped text, or clipped focus rings
-  - clean contrast in both dark and light modes
-- [ ] Verify interactive behavior via pointer + keyboard tests (and live native preview `cargo run --release --example <name>` where applicable).
+- [ ] Show press feedback on pointer down. Keep focus, selection and caret moves immediate. Show the 2px outer ring at 2px offset on keyboard focus. Check that a pointer-focused input retains its editing edge.
+- [ ] Verify Tab and Shift+Tab, arrow keys, Escape, outside presses and focus return. Check the first and last items in clipped panels. Confirm the active control is visible above overlays and the keyboard.
+- [ ] Reverse a transition midway. Check 120/180/240ms timing, bounded progress and exact completion. Verify that idle or hidden animations request no more frames.
+- [ ] Try Off, Standard and Lively. Change system reduced motion during a transition and with a modal open. Confirm immediate completion, steady carets, readable static progress and restoration of the application choice.
+
+## Verification and evidence
+
+- [ ] Run the relevant focused checks first. See the [builder guide](AI-GUIDE.md) for coverage by test target.
+- [ ] Run `./scripts/dev.sh check-all` before integration. Require clean formatting, warning-free Clippy and passing tests, including `zero_deps`. Keep Rust 1.85 compatibility, document public APIs and avoid `unwrap` and `expect` in `src/`.
+- [ ] Render dark and light 2× PNGs via `./scripts/dev.sh snapshot <example> --snapshot .private/evidence/<example>-dark.png`. Repeat with a distinct light filename and `--light`. Include compact layouts where supported.
+- [ ] Open **every** rendered PNG. Inspect alignment, spacing, typography, borders, contrast, clipped descenders, focus rings and visible scroll edges. Exercise the live desktop example with `./scripts/dev.sh preview <example>` where applicable.
+- [ ] For web changes run the [browser checks](PORTABLE.md#site-delivery-and-validation) in ordinary and adaptive modes. Inspect zoom, reflow, text spacing, forced colors, keyboard access and the [semantic HTML page](SITES.md). Verify native touch and assistive technology on target devices where applicable.
+- [ ] Record the viewport, theme, density, inputs, evidence and any unverified platforms or states. Identify which results came from probes, screenshots, a browser or a physical device.

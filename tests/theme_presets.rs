@@ -486,3 +486,71 @@ fn light_presets_share_two_resting_fills_and_distinct_interaction_states() {
         assert_eq!(node.contrast.unwrap().bg, p.surface_sunken);
     }
 }
+
+#[test]
+fn scrolled_selector_paints_only_complete_headings_and_reveals_them_with_focus() {
+    use rusty_gui::scene::Primitive;
+
+    fn shows_density(host: &mut Host) -> bool {
+        host.record_scene().commands.iter().any(
+            |command| matches!(&command.primitive, Primitive::TextRun(run) if run.text == "Density"),
+        )
+    }
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            let mut h = host(mode, compact, 380);
+            let card = h.layout();
+            let heading = card
+                .children
+                .iter()
+                .find(|n| n.label == "Density")
+                .unwrap()
+                .bounds;
+            h.height = (heading.center().y + h.padding.bottom).ceil() as u32;
+            assert!(h.audit().is_empty());
+            assert!(!shows_density(&mut h));
+            h.focused = Some(h.widget.id());
+            for _ in 0..4 {
+                key(&mut h, Key::Tab);
+            }
+            assert!(shows_density(&mut h));
+            let target = target(&mut h, "Comfortable");
+            assert!(h.viewport().contains(target));
+            h.height = 164;
+            let card = h.layout();
+            let heading = card
+                .children
+                .iter()
+                .find(|n| n.label == "Density")
+                .unwrap()
+                .bounds;
+            // A wheel can land midway through a label at either end of the card.
+            h.dispatch(&Event::Scroll {
+                pos: card.bounds.center(),
+                delta_y: heading.center().y - card.bounds.y,
+                delta_x: 0.,
+                modifiers: Modifiers::default(),
+            });
+            let scrolled = h.layout();
+            let top = scrolled
+                .children
+                .iter()
+                .find(|n| n.label == "Density")
+                .unwrap()
+                .bounds;
+            assert!(top.y < card.bounds.y && top.bottom() > card.bounds.y);
+            assert!(!shows_density(&mut h));
+            key(&mut h, Key::Tab);
+            h.dispatch(&Event::KeyDown {
+                key: Key::Tab,
+                modifiers: Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+            });
+            assert!(shows_density(&mut h));
+            assert!(h.audit().is_empty());
+        }
+    }
+}

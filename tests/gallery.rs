@@ -88,8 +88,14 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("files", "ArtifactCard"),
                 ("calendar", "Agenda"),
                 ("email", "EmailView"),
+                ("runs", "AgentRuns"),
             ] {
                 let mut host = mount(section, mode, compact);
+                if compact && section == "runs" {
+                    // This shorter example fits a tall phone. Exercise both
+                    // scroll limits on a shorter screen as well.
+                    host.height = 540;
+                }
                 let top = bounds(&mut host, example);
                 let nav = bounds(&mut host, "Tabs");
                 for delta in [0., 10000.] {
@@ -518,8 +524,11 @@ fn search_open_tabs_and_teammates_without_changing_documents_on_dismiss() {
 fn add_documents(h: &mut Host, count: usize) {
     for _ in 0..count {
         let tree = h.layout();
-        let strip = find(&tree, "Documents").unwrap();
-        let pos = find(strip, "New document").unwrap().bounds.center();
+        let strip = find(&tree, "Documents").unwrap_or_else(|| panic!("Missing document strip"));
+        let pos = find(strip, "New document")
+            .unwrap_or_else(|| panic!("Missing new document button"))
+            .bounds
+            .center();
         click_at(h, "New document", pos);
     }
 }
@@ -575,6 +584,7 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
                     "files",
                     "calendar",
                     "email",
+                    "runs",
                 ] {
                     let mut host = mount(section, mode, compact);
                     host.width = width;

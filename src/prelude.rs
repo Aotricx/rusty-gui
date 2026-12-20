@@ -110,7 +110,10 @@ pub use crate::widgets::{
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
     VoiceCaption, VoiceEvent, VoiceSession,
 };
-pub use crate::widgets::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
+pub use crate::widgets::{
+    AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
+    AgentRunsVariant,
+};
 pub use crate::window::{
     AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor,
     WindowRegistry, WindowSettings, WindowState,

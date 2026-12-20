@@ -19,3 +19,7 @@ I opened the individual X posts below and compared each suggestion with the fiel
 The same 2,200 comparisons as the initial guide produced zero below-threshold combinations after separating field edges from card borders and correcting status ink against all surfaces. The minimum required input edge changed from 1.380 to 3.148. The hover edge changed from 1.778 to 5.237. The minimum success text ratio rose from 4.400 to 4.701. Main text, secondary text, accent ink and focus retained their original minima. These are generated token ratios, before any application-specific compositing.
 
 For review, run `./scripts/dev.sh test --test ui_foundations -- --nocapture`, then inspect rendered fields alongside structural panels in both modes. The [W3C non-text contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html) explains why a quiet structural frame and a stronger field boundary can coexist.
+
+## Overflow and tab strips
+
+[HeroUI scroll shadows](https://heroui.com/en/docs/react/components/scroll-shadow) identify directions with hidden content. [Horizontal scroll fades](https://www.shadcn.io/ui/radix/scroll-fade) illustrate the same behavior. Test the visible range rather than the position of the selected item. When the first tab is visible, only the right edge can fade. In the middle, both edges fade. With the last tab visible, only the left edge can fade. Remove both cues when everything fits or a search field replaces the strip. Keep the close icon, selection underline and fixed actions legible.

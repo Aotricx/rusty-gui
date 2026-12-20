@@ -1,7 +1,7 @@
 import { mount } from './host.mjs';
 const root = document.getElementById('gallery');
 const query = new URLSearchParams(location.search);
-const pages = ['themes','controls','surfaces','data','overlays','composers','files','calendar','email'];
+const pages = ['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs'];
 try {
     const host = await mount(root, new URL('./portable.wasm',import.meta.url), {
         route:pages.includes(query.get('section')) ? query.get('section') : 'controls',

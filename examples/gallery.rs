@@ -1,10 +1,13 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
+#[path = "agent_runs.rs"]
+mod agent_runs;
+
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
-const SECTIONS: [(&str, &str); 9] = [
+const SECTIONS: [(&str, &str); 10] = [
     ("themes", "Themes"),
     ("controls", "Controls"),
     ("surfaces", "Surfaces"),
@@ -14,6 +17,7 @@ const SECTIONS: [(&str, &str); 9] = [
     ("files", "Files"),
     ("calendar", "Calendar"),
     ("email", "Email"),
+    ("runs", "Runs"),
 ];
 type Layers = Rc<RefCell<LayerStack>>;
 
@@ -23,6 +27,7 @@ fn navigation(section: &str, short: bool) -> Tabs {
             .iter()
             .zip([
                 "Style", "Input", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail",
+                "Runs",
             ])
             .map(|(&(id, label), abbr)| TabItem::new(id, if short { abbr } else { label }))
             .collect(),
@@ -1130,6 +1135,13 @@ impl GalleryApp {
                 workspace::files(),
                 workspace::calendar(),
                 workspace::email(),
+                [
+                    vec![panel(
+                        "",
+                        vec![single(agent_runs::AgentRunsShowcase::new())],
+                    )],
+                    vec![],
+                ],
             ],
             header: PageHeader::new("rusty-gui Gallery"),
             badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
@@ -1528,7 +1540,7 @@ impl Widget for GalleryApp {
         let previous_body = self.body;
         self.body = Rect::new(window.x, top, window.width, (window.bottom() - top).max(0.));
         let page = self.page();
-        let centered = matches!(page, 5 | 8);
+        let centered = matches!(page, 5 | 8 | 9);
         let single = single || centered;
         let available = width;
         let width = if centered {
@@ -1925,7 +1937,7 @@ impl Widget for GalleryApp {
                         key: Key::PageDown | Key::PageUp,
                         ..
                     }
-                    | Event::Resize { .. }
+                    | Event::Resize(_)
             )
         {
             response.request_tick = true;

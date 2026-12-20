@@ -323,16 +323,16 @@ pub use activity::{
 pub use adaptive_panel::AdaptivePanel;
 pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
 pub use agent::{
-    ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
-    ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,
-    Decision, EffortLevel, FileChange, FileNode, FileTree, IndicatorSize, IndicatorStyle,
-    InlineCitation, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole,
-    ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan, PlanStep, PromptInput, Queue,
-    QueueItem, QueueMove, QueueSection, Rating, Reasoning, ReasoningEffort, RiskLevel, SecureInput,
-    Sources, StackFrame, StackTrace, StatusFilter, StreamingText, Subagent, Submission,
-    Suggestions, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, TextResponse, ThinkingKind, ThinkingState, ToolCall, ToolState, UsageLevel,
-    VoiceCaption, VoiceEvent, VoiceSession,
+    ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,
+    ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState,
+    ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree,
+    IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent,
+    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan,
+    PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating, Reasoning,
+    ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace, StatusFilter,
+    StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList, TestCase,
+    TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState,
+    ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
 pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};

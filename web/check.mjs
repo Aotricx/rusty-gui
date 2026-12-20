@@ -27,7 +27,7 @@ function press(label){
     api.rg_frame();
 }
 for (const compact of [0,1]) for (const dark of [0,1]) {
-    for(const page of ['themes','controls','surfaces','data','overlays','composers','files','calendar','email']){
+    for(const page of ['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs']){
         send(page,api.rg_route);
         api.rg_init(dark,1);
         api.rg_resize(compact?390:1200,844,2,compact);
@@ -53,6 +53,14 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
         assert(nodes().length>5);
         press(dark?'Light mode':'Dark mode');
         assert(nodes().some(n=>n.label===(dark?'Dark mode':'Light mode')));
+        if(page==='runs'){
+            press('Expand view');
+            press('Research');
+            assert(nodes().some(n=>n.label==='Research'&&n.interactive));
+            press('Controls view');
+            press('Retry Tests');
+            assert(nodes().some(n=>n.label==='Stop Tests' && n.interactive));
+        }
         if(page==='controls' && !compact){
             press('Search tabs');
             send('sket'); api.rg_event(9,0,0,0,0,0);
@@ -64,4 +72,4 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
         api.rg_destroy();
     }
 }
-console.log('36 WASM gallery cases passed');
+console.log('40 WASM gallery cases passed');
