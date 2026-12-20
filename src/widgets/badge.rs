@@ -42,7 +42,10 @@ impl Tone {
     }
     fn colors(self, t: &Theme) -> (Color, Color) {
         let fg = self.color(t);
-        let bg = t.palette.surface.mix(fg, 0.09);
+        let bg = match (self, t.mode) {
+            (Self::Neutral, crate::ThemeMode::Light) => t.palette.surface_sunken,
+            _ => t.palette.surface.mix(fg, 0.09),
+        };
         (ink(fg, bg, t), bg)
     }
 }

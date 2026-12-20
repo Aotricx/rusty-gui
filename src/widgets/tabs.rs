@@ -57,6 +57,15 @@ pub(super) fn indicator_slot(
     first
 }
 
+// On a pale track the white selection needs a visible edge, even at rest.
+pub(super) fn paint_thumb(c: &mut Canvas<'_>, rect: Rect, radii: CornerRadii, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    c.fill_rounded_rect(rect, radii, t.palette.surface_control);
+    if t.mode == crate::ThemeMode::Light {
+        c.stroke_rounded_rect(rect, radii, t.focus_width * 0.5, t.palette.muted);
+    }
+}
+
 pub(super) fn animate_slide(
     slide: &mut Animated<f32>,
     index: usize,
@@ -450,11 +459,7 @@ impl Widget for Tabs {
             indicator_slot(self.tab_bounds(0), self.gap, &self.slide, self.active, ctx)
         };
         if pill {
-            c.fill_rounded_rect(
-                r.inset(Insets::all(pad)),
-                radius.inner(pad),
-                t.palette.surface_control,
-            );
+            paint_thumb(c, r.inset(Insets::all(pad)), radius.inner(pad), ctx);
         }
         if let Some(i) = self.hover {
             if !pill || i != self.active || self.down == Some(i) {

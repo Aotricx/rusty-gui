@@ -416,7 +416,10 @@ fn audit_and_render_all_controls() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
             let pixels = render(&theme, compact);
-            assert_ne!(pixels.pixel(100, 48), theme.palette.bg);
+            // The selected thumb can share the canvas color. Check both sides of its edge.
+            assert_eq!(pixels.pixel(100, 34), theme.palette.surface_sunken);
+            assert_eq!(pixels.pixel(100, 48), theme.palette.surface_control);
+            assert_ne!(pixels.pixel(100, 34), pixels.pixel(100, 48));
             if std::env::var_os("RICH_CONTROLS_SNAPSHOTS").is_some() {
                 std::fs::create_dir_all(".private/evidence").unwrap_or_else(|e| panic!("{e}"));
                 png::write_png(
@@ -542,6 +545,33 @@ fn hover_and_press_fills_leave_a_clear_lane_above_tab_underlines() {
                 };
                 check(&mut docs, slot, slot.center());
             }
+        }
+    }
+}
+
+#[test]
+fn selected_light_pills_have_a_visible_edge_on_the_recessed_track() {
+    let theme = Theme::default_light();
+    for compact in [false, true] {
+        let ctx = context(&theme, compact);
+        for mut w in [
+            Box::new(segments()) as Box<dyn Widget>,
+            Box::new(tabs(TabsVariant::Pill)),
+        ] {
+            let size = w.measure(Constraints::loose(Size::new(440., 80.)), &ctx);
+            let root = w.layout(Rect::new(0., 0., 440., size.height), &ctx);
+            assert!(audit_tree(&root, Rect::new(0., 0., 440., 80.), compact).is_empty());
+            let mut pixels = Pixmap::new(440, 80, 2.);
+            w.paint(&mut pixels.canvas(), &ctx);
+            let x = (root.children[0].bounds.center().x * 2.) as u32;
+            let track = pixels.pixel(x, 1);
+            assert_eq!(track, theme.palette.surface_sunken);
+            assert!(
+                (2..(theme.spacing.s1_5 * 2.) as u32)
+                    .any(|y| { pixels.pixel(x, y).contrast_ratio(track) >= 3. }),
+                "missing selection edge on {}",
+                root.label
+            );
         }
     }
 }
