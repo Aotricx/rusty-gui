@@ -101,6 +101,8 @@ input:focus,textarea:focus,select:focus {
 }
 textarea { resize:vertical; border-radius:min(var(--control),var(--radius)) }
 select { cursor:pointer }
+/* WebKit's native popup ignores min-height. Keep its arrow and scale with text. */
+select:not([multiple]):not([size]) { height:var(--target) }
 button {
   font-weight:650;
   background:var(--accent);
