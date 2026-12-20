@@ -722,13 +722,20 @@ mod windows_impl {
             let done = event(1)?;
             let stop = std::sync::Arc::new(event(1)?);
             let stop_for_thread = stop.clone();
+            // Creating a directory handle does not start notifications. Do not
+            // let callers mutate the tree until the first read is outstanding.
+            let (ready, started) = std::sync::mpsc::channel();
             let thread = std::thread::Builder::new()
                 .name("file-watch".into())
-                .spawn(move || run(dir, done, stop_for_thread, root, debounce, sink))?;
-            Ok(Self {
+                .spawn(move || run(dir, done, stop_for_thread, root, debounce, sink, ready))?;
+            let watcher = Self {
                 stop,
                 thread: Some(thread),
-            })
+            };
+            started
+                .recv()
+                .map_err(|_| io::Error::other("file watcher stopped during startup"))??;
+            Ok(watcher)
         }
     }
 
@@ -739,7 +746,9 @@ mod windows_impl {
         root: PathBuf,
         debounce: Duration,
         sink: EventSink<WatchEvent>,
+        ready: std::sync::mpsc::Sender<io::Result<()>>,
     ) {
+        let mut ready = Some(ready);
         // DWORD-aligned buffer, as the API requires.
         let mut buf = vec![0u32; 16 * 1024];
         let mut pending = Pending::new();
@@ -765,9 +774,15 @@ mod windows_impl {
                     )
                 };
                 if ok == 0 {
+                    if let Some(tx) = ready.take() {
+                        let _ = tx.send(Err(io::Error::last_os_error()));
+                    }
                     return;
                 }
                 armed = true;
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(Ok(()));
+                }
             }
             let ms = pending.timeout(debounce).map_or(INFINITE, |d| {
                 (d.as_millis().min(u128::from(INFINITE - 1)) as u32).saturating_add(1)
