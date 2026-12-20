@@ -765,8 +765,10 @@ impl DocumentTabs {
     }
     fn title_insets(ctx: &UiContext<'_>) -> Insets {
         let s = ctx.theme.spacing;
+        // Compact close targets already have a full touch gap. Keep both
+        // title insets symmetric so wide system fonts still fit beside the dot.
         Insets {
-            left: s.s3,
+            left: if ctx.compact { s.s1 } else { s.s3 },
             right: s.s1,
             ..Insets::ZERO
         }

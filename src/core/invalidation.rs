@@ -1,6 +1,6 @@
 //! Dirty flags and demand-driven redraw scheduling requests.
 
-use std::time::Instant;
+use crate::runtime::Instant;
 
 /// Tracks which pipeline passes must re-run for a window or subtree.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

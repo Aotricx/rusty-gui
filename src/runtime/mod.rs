@@ -27,6 +27,13 @@ pub mod task;
 pub mod timer;
 pub mod worker;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+pub use browser::Instant;
+
 pub use application::{Application, ApplicationHost, ReactiveApp, RuntimeConfig};
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use deterministic::{

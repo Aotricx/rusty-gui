@@ -1511,7 +1511,8 @@ impl Widget for GalleryApp {
             ]);
         self.stops = vec![(self.tabs.id(), nav), (self.mode.id(), mode)];
         let top = nav.bottom() + s.s1;
-        self.body = Rect::new(window.x, top, window.width, window.bottom() - top);
+        let previous_body = self.body;
+        self.body = Rect::new(window.x, top, window.width, (window.bottom() - top).max(0.));
         let page = self.page();
         let centered = matches!(page, 5 | 8);
         let single = single || centered;
@@ -1573,6 +1574,28 @@ impl Widget for GalleryApp {
             }
         }
         self.max_scroll = (bottom + self.scroll - window.bottom()).max(0.);
+        // The on-screen keyboard may shrink the viewport after the user taps
+        // an editor. Reveal it once per resize, without fighting manual scroll.
+        if previous_body != self.body && self.body.height > 0. {
+            if let Some((_, field)) = self
+                .stops
+                .iter()
+                .skip(2)
+                .find(|(id, _)| Some(*id) == self.focus)
+            {
+                let mut target = field.inflate(s.s2);
+                if target.height > self.body.height {
+                    target = self.ime_cursor_rect(host).unwrap_or(*field).inflate(s.s2);
+                }
+                let delta = (target.y - self.body.y).min(0.)
+                    + (target.bottom() - self.body.bottom()).max(0.);
+                let next = (self.scroll + delta).clamp(0., self.max_scroll);
+                if (next - self.scroll).abs() > 0.01 {
+                    self.scroll = next;
+                    return self.layout(r, host);
+                }
+            }
+        }
         if self.scroll > self.max_scroll + 0.01 {
             self.scroll = self.max_scroll;
             return self.layout(r, host);
@@ -1870,6 +1893,7 @@ impl Widget for GalleryApp {
             }
         }
         response = response.merge(self.actions(host));
+        self.active_theme.motion.reduced |= host.theme.motion.reduced;
         let motion = &self.active_theme.motion;
         if !motion.is_lively() || matches!(e, Event::KeyDown { .. } | Event::FocusLost) {
             self.entrance.snap_to(1.)
