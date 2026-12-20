@@ -192,3 +192,26 @@ fn example_links_to_all_gallery_sections_without_a_script() {
     assert!(!markup.contains("wasm"));
     let _entry = example::main;
 }
+
+#[test]
+fn keyboard_and_adaptive_site_styles_follow_theme() {
+    let mut theme = Theme::default_dark();
+    theme.motion.reduced = true;
+    theme.focus_width = 3.;
+    theme.focus_offset = 4.;
+    let page = Page::new("Site", "Site", [Block::code("long words")]).with_theme(&theme);
+    let css = page.stylesheet();
+    assert!(css.contains("--ring:3px") && css.contains("--offset:4px"));
+    assert!(css.contains("--speed:0ms"));
+    assert!(css.contains(&format!(
+        "--strong:{}",
+        theme.palette.field_border(false).to_hex()
+    )));
+    assert!(css.contains(&format!(
+        "--field-hover:{}",
+        theme.palette.field_border(true).to_hex()
+    )));
+    assert!(css.contains("--input-stroke:2.25px"));
+    assert!(css.contains("forced-colors:active") && css.contains("ButtonText"));
+    assert!(css.contains("white-space:pre-wrap"));
+}

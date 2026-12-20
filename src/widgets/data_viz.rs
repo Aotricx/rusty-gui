@@ -1433,16 +1433,24 @@ impl DisplayWidget for Timeline {
 display_widget!(Timeline);
 
 pub(super) fn advance(phase: &mut f32, event: &Event, t: &Theme) -> EventResponse {
+    let period = t.motion.slow_ms * 6.;
+    if t.motion.reduced || !period.is_finite() || period <= 0. || matches!(event, Event::FocusLost)
+    {
+        return EventResponse::IGNORED;
+    }
+    let mut response = EventResponse {
+        // Calm themes remain manually driven. A lively loading indicator
+        // requests frames on entry and keeps its clock across input events.
+        request_tick: t.motion.is_lively(),
+        ..EventResponse::IGNORED
+    };
     if let Event::Tick { dt_ms } = event {
-        if !t.motion.reduced && dt_ms.is_finite() && *dt_ms > 0. && t.motion.slow_ms > 0. {
-            *phase = (*phase + dt_ms / (t.motion.slow_ms * 6.)).fract();
-            return EventResponse {
-                needs_repaint: true,
-                ..EventResponse::IGNORED
-            };
+        if dt_ms.is_finite() && *dt_ms > 0. {
+            *phase = (*phase + dt_ms / period).fract();
+            response.needs_repaint = true;
         }
     }
-    EventResponse::IGNORED
+    response
 }
 /// A loading placeholder with a gently traveling highlight.
 #[derive(Debug)]
@@ -1521,6 +1529,9 @@ impl DisplayWidget for SkeletonText {
         chart_size(ctx.theme, ctx.theme.spacing.s5 * self.lines as f32)
     }
     fn tick(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.lines == 0 {
+            return EventResponse::IGNORED;
+        }
         self.block.tick(e, ctx)
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, ctx: &UiContext<'_>) {

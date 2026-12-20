@@ -433,7 +433,7 @@ impl Widget for PickList {
                     if self.control.disabled {
                         p.border_subtle
                     } else {
-                        p.control_border(self.control.hovered)
+                        p.field_border(self.control.hovered)
                     },
                 );
             }

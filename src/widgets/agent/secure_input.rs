@@ -31,6 +31,7 @@ pub struct SecureInput {
     value: String,
     revealed: bool,
     disabled: bool,
+    hovered: bool,
     cur: Part,
     bounds: Rect,
     field: Rect,
@@ -74,6 +75,7 @@ impl SecureInput {
             value: String::new(),
             revealed: false,
             disabled: false,
+            hovered: false,
             cur: Part::Field,
             bounds: Rect::ZERO,
             field: Rect::ZERO,
@@ -294,7 +296,7 @@ impl Widget for SecureInput {
         } else if focused && self.cur == Part::Field {
             (p.focus, t.input_border_width())
         } else {
-            (p.border, t.border_width())
+            (p.field_border(self.hovered), t.border_width())
         };
         if ctx.is_focus_visible(self.id) && !self.disabled && self.cur == Part::Field {
             c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);
@@ -390,13 +392,12 @@ impl Widget for SecureInput {
         let repaint = EventResponse::HANDLED_REPAINT;
         let focused = ctx.is_focused(self.id);
         match e {
-            Event::PointerMove(_) => {
+            Event::PointerMove(pos) => {
                 let (mut r, _) = self.targets.handle(e, self.id, ctx, true);
-                if self.bounds.contains_half_open(match e {
-                    Event::PointerMove(p) => *p,
-                    _ => crate::Point::ZERO,
-                }) && r.cursor.is_none()
-                {
+                let hovered = self.bounds.contains_half_open(*pos);
+                r.needs_repaint |= hovered != self.hovered;
+                self.hovered = hovered;
+                if hovered && r.cursor.is_none() {
                     r.cursor = Some(CursorIcon::Text);
                 }
                 return r;

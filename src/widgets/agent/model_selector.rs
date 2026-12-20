@@ -506,7 +506,7 @@ impl Widget for ModelSelector {
             if self.disabled {
                 p.border_subtle
             } else {
-                p.control_border(self.hover_trigger)
+                p.field_border(self.hover_trigger)
             },
         );
         text_in(

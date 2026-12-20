@@ -182,8 +182,51 @@ macro_rules! control_accessors {
 }
 
 fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center: bool) {
-    let weight = FontWeight::Medium;
-    let measured = font::measure_text(text, size, weight);
+    line_label(c, r, text, size, FontWeight::Medium, ink, center);
+}
+
+// Only allocate on overflow. Measure whole prefixes, including the ellipsis, so
+// browser/native shaping and kerning stay in sync with the final paint command.
+fn line_label(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    ink: Color,
+    center: bool,
+) {
+    if r.is_empty() || text.is_empty() {
+        return;
+    }
+    let mut measured = font::measure_text(text, size, weight);
+    let mut short = String::new();
+    let display = if measured.width > r.width + f32::EPSILON * r.right().abs() {
+        let mut start = 0;
+        let mut end = text.len();
+        while start < end {
+            let boundary = crate::text::clamp_to_grapheme_boundary(text, start + (end - start) / 2);
+            let next = crate::text::next_grapheme(text, boundary);
+            short.clear();
+            short.push_str(&text[..next]);
+            short.push('…');
+            if font::measure_text(&short, size, weight).width <= r.width {
+                start = next;
+            } else {
+                end = boundary;
+            }
+        }
+        short.clear();
+        short.push_str(text[..start].trim_end());
+        short.push('…');
+        measured = font::measure_text(&short, size, weight);
+        if measured.width > r.width {
+            return;
+        }
+        &short
+    } else {
+        text
+    };
     let x = if center {
         r.x + (r.width - measured.width).max(0.) * 0.5
     } else {
@@ -191,7 +234,7 @@ fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center:
     };
     c.push_clip(r);
     c.draw_text(
-        text,
+        display,
         Point::new(x, r.center().y - measured.height * 0.5),
         size,
         weight,
@@ -221,6 +264,7 @@ pub mod activity;
 pub mod adaptive_panel;
 pub mod agenda;
 pub mod agent;
+pub mod agent_run_model;
 pub mod animated;
 pub mod avatar;
 pub mod badge;
@@ -279,17 +323,18 @@ pub use activity::{
 pub use adaptive_panel::AdaptivePanel;
 pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
 pub use agent::{
-    ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
-    ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,
-    Decision, EffortLevel, FileChange, FileNode, FileTree, IndicatorSize, IndicatorStyle,
-    InlineCitation, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole,
-    ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan, PlanStep, PromptInput, Queue,
-    QueueItem, QueueMove, QueueSection, Rating, Reasoning, ReasoningEffort, RiskLevel, SecureInput,
-    Sources, StackFrame, StackTrace, StatusFilter, StreamingText, Subagent, Submission,
-    Suggestions, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, TextResponse, ThinkingKind, ThinkingState, ToolCall, ToolState, UsageLevel,
-    VoiceCaption, VoiceEvent, VoiceSession,
+    ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,
+    ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState,
+    ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree,
+    IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent,
+    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan,
+    PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating, Reasoning,
+    ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace, StatusFilter,
+    StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList, TestCase,
+    TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState,
+    ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
+pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};

@@ -170,6 +170,7 @@ mod win32 {
 
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn SystemParametersInfoW(action: u32, ui: u32, data: *mut c_void, flags: u32) -> i32;
         fn RegisterClassW(class: *const Class) -> u16;
         fn AdjustWindowRect(rect: *mut Rect, style: u32, menu: i32) -> i32;
         fn CreateWindowExW(
@@ -248,7 +249,18 @@ mod win32 {
     const WM_CHAR: u32 = 0x102;
     const WM_SYSKEYDOWN: u32 = 0x104;
     const WM_SYSKEYUP: u32 = 0x105;
+    const WM_SETTINGCHANGE: u32 = 0x1a;
     const WM_TIMER: u32 = 0x113;
+
+    fn reduced_motion() -> Option<bool> {
+        const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+        let mut enabled = 1i32;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes a single Win32 BOOL.
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+        };
+        (ok != 0).then_some(enabled == 0)
+    }
     const WM_MOUSEMOVE: u32 = 0x200;
     const WM_LBUTTONDOWN: u32 = 0x201;
     const WM_LBUTTONUP: u32 = 0x202;
@@ -576,6 +588,12 @@ mod win32 {
                     cursor(prev);
                     return Some(1);
                 }
+                WM_SETTINGCHANGE => {
+                    if let Some(reduced) = reduced_motion() {
+                        self.host.update_motion(reduced);
+                    }
+                    result = None;
+                }
                 WM_TIMER if w == TIMER && self.timer => self.host.tick(),
                 WM_SETFOCUS => {
                     self.host.dispatch(Event::FocusGained);
@@ -724,7 +742,7 @@ mod win32 {
             bottom: config.height as i32,
             ..Default::default()
         };
-        let host = Host::new(config, widget)?;
+        let host = Host::new(config, widget, reduced_motion().unwrap_or(false))?;
         let _apartment = ComApartment(ax::initialize_thread());
         unsafe {
             let instance = GetModuleHandleW(null());

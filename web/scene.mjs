@@ -3,13 +3,29 @@ export function font(size,weight) {
     return weight + ' ' + size + 'px system-ui, sans-serif';
 }
 
+// The browser cannot restyle pixels already drawn on a canvas. In forced
+// colors, keep images intact and resolve paint to the user's two system inks.
+// This split is where black and white offer equal WCAG contrast.
+function light(argb) {
+    const channel=shift=>{
+        const s=((argb>>>shift)&255)/255;
+        return s<=0.04045?s/12.92:((s+0.055)/1.055)**2.4;
+    };
+    const y=0.2126*channel(16)+0.7152*channel(8)+0.0722*channel(0);
+    return y+0.05>=Math.sqrt(1.05*0.05);
+}
+
 export function renderer(ctx,decode) {
     const colors = new Map(), images = new Map();
-    let bytes = 0;
+    let bytes = 0, palette, lightPaper;
     function css(argb) {
         let result = colors.get(argb);
         if (!result) {
-            result = '#' + ((argb << 8 | argb >>> 24) >>> 0).toString(16).padStart(8,'0');
+            if(palette) {
+                const base=light(argb)===lightPaper?palette.paper:palette.ink;
+                const opacity=argb>>>24;
+                result=opacity===255?base:'color-mix(in srgb, '+base+' '+opacity*100/255+'%, transparent)';
+            } else result = '#' + ((argb << 8 | argb >>> 24) >>> 0).toString(16).padStart(8,'0');
             if (colors.size >= 1024) colors.clear();
             colors.set(argb,result);
         }
@@ -38,8 +54,22 @@ export function renderer(ctx,decode) {
         bytes+=rgba.byteLength;
         return canvas;
     }
-    return function paint(buffer,ptr,len,scale,api) {
+    return function paint(buffer,ptr,len,scale,api,systemPalette) {
         const view=new DataView(buffer,ptr,len);
+        // A root widget may paint over the recorded background after an
+        // in-app theme toggle. Follow its first opaque full-surface fill.
+        if (systemPalette) {
+            const firstQuad=len>=100 && view.getUint32(4,true)===1
+                && view.getFloat32(28,true)<=0 && view.getFloat32(32,true)<=0
+                && view.getFloat32(36,true)*scale>=ctx.canvas.width-1
+                && view.getFloat32(40,true)*scale>=ctx.canvas.height-1
+                && (view.getUint32(60,true)>>>24)===255;
+            const mode=light(view.getUint32(firstQuad?60:0,true));
+            if(mode!==lightPaper)colors.clear();
+            lightPaper=mode;
+        }
+        if(palette!==systemPalette)colors.clear();
+        palette=systemPalette;
         ctx.setTransform(1,0,0,1,0,0);
         ctx.fillStyle=css(view.getUint32(0,true));
         ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
@@ -76,10 +106,11 @@ export function renderer(ctx,decode) {
                 case 1:
                     if (u(14)>>>24) { path();ctx.fillStyle=css(u(14));ctx.fill(); }
                     if (f(16)>0 && u(15)>>>24) {
-                        path(f(16)/2);ctx.lineWidth=f(16);ctx.strokeStyle=css(u(15));ctx.stroke();
+                        path(f(16)/2);ctx.lineWidth=f(16);ctx.strokeStyle=palette?.ink??css(u(15));ctx.stroke();
                     }
                     break;
                 case 2: {
+                    if(palette)break;
                     ctx.save();
                     path();ctx.rect(f(2),f(3),f(4),f(5));ctx.clip('evenodd');
                     ctx.shadowColor=css(u(14));ctx.shadowBlur=scale*f(18);

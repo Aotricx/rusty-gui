@@ -1069,11 +1069,12 @@ impl Widget for AgentCard {
         c.pop_clip();
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        if self.spinning() && matches!(e, Event::Tick { .. }) {
-            return self.progress.handle_event(e, ctx);
-        }
         let (response, activated) = self.control.handle(e, ctx);
         self.open |= activated;
-        response
+        if self.spinning() {
+            response.merge(self.progress.handle_event(e, ctx))
+        } else {
+            response
+        }
     }
 }

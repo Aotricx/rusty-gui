@@ -3,6 +3,16 @@ use rusty_gui::{scene::ImageData, *};
 use std::sync::Arc;
 
 fn check_edge(w: &mut dyn Widget, ctx: &UiContext<'_>, hover: bool) {
+    let p = ctx.theme.palette;
+    check_outline(
+        w,
+        ctx,
+        hover,
+        if hover { p.border_strong } else { p.border },
+    );
+}
+
+fn check_outline(w: &mut dyn Widget, ctx: &UiContext<'_>, hover: bool, edge: Color) {
     let view = Rect::new(0., 0., 400., 240.);
     let size = w.measure(Constraints::loose(Size::new(360., 200.)), ctx);
     let r = Rect::from_origin_size(Point::new(16., 16.), size);
@@ -14,8 +24,7 @@ fn check_edge(w: &mut dyn Widget, ctx: &UiContext<'_>, hover: bool) {
         w.handle_event(&Event::PointerMove(r.center()), ctx);
     }
     w.paint(&mut image.canvas(), ctx);
-    let p = ctx.theme.palette;
-    let edge = if hover { p.border_strong } else { p.border };
+
     let x = (r.center().x * 2.) as u32;
     let y = (r.y * 2.) as u32;
     for dy in 0..2 {
@@ -43,9 +52,6 @@ fn controls_and_surfaces_share_the_same_neutral_frame() {
             let source = || Citation::new("Notes", "https://example.com", "Field notes");
             let mut controls: Vec<Box<dyn Widget>> = vec![
                 Box::new(Button::new("Open")),
-                Box::new(TextBox::new().with_label("Subject")),
-                Box::new(SearchField::new()),
-                Box::new(PickList::new(["Design", "Research"]).with_label("Team")),
                 Box::new(Suggestions::new(["Review changes"])),
                 Box::new(InlineCitation::new(1, source())),
                 Box::new(DropZone::new("Upload").with_browse(true)),
@@ -55,7 +61,16 @@ fn controls_and_surfaces_share_the_same_neutral_frame() {
                 check_edge(w.as_mut(), &ctx, false);
                 check_edge(w.as_mut(), &ctx, true);
             }
-            check_edge(&mut SecureInput::new("Key"), &ctx, false);
+            let mut fields: Vec<Box<dyn Widget>> = vec![
+                Box::new(TextBox::new().with_label("Subject")),
+                Box::new(SearchField::new()),
+                Box::new(PickList::new(["Design", "Research"]).with_label("Team")),
+                Box::new(SecureInput::new("Key")),
+            ];
+            for field in &mut fields {
+                check_outline(field.as_mut(), &ctx, false, theme.palette.field_edge);
+                check_outline(field.as_mut(), &ctx, true, theme.palette.muted);
+            }
             check_edge(
                 &mut Image::new(Arc::new(ImageData::from_solid(120, 80, Color::WHITE))),
                 &ctx,

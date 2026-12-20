@@ -184,7 +184,7 @@ impl Widget for SearchField {
             (p.focus, t.input_border_width())
         } else {
             (
-                p.control_border(self.field.is_hovered() || self.clear.hovered),
+                p.field_border(self.field.is_hovered() || self.clear.hovered),
                 t.border_width(),
             )
         };

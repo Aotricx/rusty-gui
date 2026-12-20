@@ -15,7 +15,7 @@ pub fn rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
 pub(in crate::platform) mod desktop {
     use crate::{
         Canvas, Event, Insets, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
-        platform::HostInput,
+        platform::{HostInput, motion::MotionPreference},
         renderer::{DamagePresenter, PhysicalSize, PixelRect, rgba_to_bgra_rects},
         scene::SceneBuilder,
     };
@@ -27,6 +27,7 @@ pub(in crate::platform) mod desktop {
     pub(in crate::platform) struct Host {
         widget: Box<dyn Widget>,
         config: WindowConfig,
+        preference: MotionPreference,
         focus: Option<WidgetId>,
         pub(in crate::platform) input: HostInput,
         pub(in crate::platform) last_tick: Option<Instant>,
@@ -58,14 +59,18 @@ pub(in crate::platform) mod desktop {
 
     impl Host {
         pub(in crate::platform) fn new(
-            config: WindowConfig,
+            mut config: WindowConfig,
             widget: impl Widget + 'static,
+            system_reduced: bool,
         ) -> Result<Self, String> {
+            let preference = MotionPreference::new(&config.theme);
+            preference.apply(&mut config.theme, system_reduced);
             let presenter = surface(config.width, config.height)?;
             let mut host = Self {
                 focus: Some(widget.id()),
                 widget: Box::new(widget),
                 config,
+                preference,
                 presenter,
                 bgra: Vec::new(),
                 rects: Vec::new(),
@@ -75,6 +80,13 @@ pub(in crate::platform) mod desktop {
             };
             host.dispatch(Event::Resize(host.size()));
             Ok(host)
+        }
+
+        pub(in crate::platform) fn update_motion(&mut self, reduced: bool) {
+            if self.preference.apply(&mut self.config.theme, reduced) {
+                self.dirty = true;
+                self.dispatch(Event::Tick { dt_ms: 0. });
+            }
         }
 
         fn size(&self) -> Size {
@@ -277,7 +289,7 @@ pub(in crate::platform) mod desktop {
                 config.compact = compact;
                 let field = TextBox::new().with_label("Project name");
                 let id = field.id();
-                let mut host = Host::new(config, field)?;
+                let mut host = Host::new(config, field, false)?;
                 assert_eq!(host.focus, Some(id));
                 assert!(!host.input.focus_visible);
                 let ctx = context(&host.config, host.focus, false);
@@ -485,6 +497,13 @@ mod x11 {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
+    struct Property {
+        header: Header,
+        atom: Xid,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Client {
         header: Header,
         message_type: Xid,
@@ -495,9 +514,11 @@ mod x11 {
     #[repr(C)]
     union XEvent {
         kind: i32,
+        header: Header,
         input: Input,
         configure: Configure,
         client: Client,
+        property: Property,
         pad: [c_long; 24],
     }
 
@@ -545,6 +566,11 @@ mod x11 {
 
     xlib! {
         XOpenDisplay(*const c_char) -> Handle;
+        XGetSelectionOwner(Handle,Xid) -> Xid;
+        XGrabServer(Handle) -> i32;
+        XUngrabServer(Handle) -> i32;
+        XGetWindowProperty(Handle,Xid,Xid,c_long,c_long,i32,Xid,*mut Xid,*mut i32,*mut c_ulong,*mut c_ulong,*mut *mut u8) -> i32;
+        XFree(Handle) -> i32;
         XCloseDisplay(Handle) -> i32;
         XDefaultScreen(Handle) -> i32;
         XRootWindow(Handle, i32) -> Xid;
@@ -581,6 +607,10 @@ mod x11 {
         depth: u32,
         protocols: Xid,
         delete: Xid,
+        settings_selection: Xid,
+        settings_property: Xid,
+        manager_atom: Xid,
+        manager: Xid,
     }
 
     impl Drop for Window {
@@ -608,6 +638,8 @@ mod x11 {
                     return Err("Cannot open X11 display. Check DISPLAY or use platform::headless::HeadlessHost.".into());
                 }
                 let screen = (x.XDefaultScreen)(display);
+                let selection =
+                    CString::new(format!("_XSETTINGS_S{screen}")).map_err(|e| e.to_string())?;
                 let mut window = Self {
                     display,
                     id: 0,
@@ -616,6 +648,10 @@ mod x11 {
                     depth: (x.XDefaultDepth)(display, screen) as u32,
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
+                    settings_selection: (x.XInternAtom)(display, selection.as_ptr(), 0),
+                    settings_property: (x.XInternAtom)(display, c"_XSETTINGS_SETTINGS".as_ptr(), 0),
+                    manager_atom: (x.XInternAtom)(display, c"MANAGER".as_ptr(), 0),
+                    manager: 0,
                     x,
                 };
                 let x = &window.x;
@@ -640,12 +676,70 @@ mod x11 {
                 // Key/button press and release, motion, exposure, structure and focus.
                 const MASK: c_long = 0xf | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21);
                 (x.XSelectInput)(display, id, MASK);
+                // ICCCM manager-selection announcements go to the root.
+                (x.XSelectInput)(display, root, 1 << 17);
                 window.gc = (x.XCreateGC)(display, id, 0, null_mut());
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
                 }
                 (x.XMapWindow)(display, id);
                 Ok(window)
+            }
+        }
+
+        fn reduced_motion(&mut self) -> bool {
+            let x = &self.x;
+            let d = self.display;
+            let (mut actual, mut format, mut len, mut remaining, mut data) =
+                (0, 0, 0, 0, null_mut());
+            // SAFETY: keep the owner alive across subscription and bounded
+            // property read. Release the server before parsing or dispatching.
+            unsafe {
+                (x.XGrabServer)(d);
+                let owner = (x.XGetSelectionOwner)(d, self.settings_selection);
+                if owner == 0 || owner == self.id {
+                    self.manager = 0;
+                    (x.XUngrabServer)(d);
+                    (x.XFlush)(d);
+                    return false;
+                }
+                if owner != self.manager {
+                    (x.XSelectInput)(d, owner, (1 << 17) | (1 << 22)); // structure and property changes
+                    self.manager = owner;
+                }
+                // XGetWindowProperty counts 32-bit units. Limit input to 256 KiB.
+                let property = self.settings_property;
+                let status = (x.XGetWindowProperty)(
+                    d,
+                    owner,
+                    property,
+                    0,
+                    65536,
+                    0,
+                    property,
+                    &mut actual,
+                    &mut format,
+                    &mut len,
+                    &mut remaining,
+                    &mut data,
+                );
+                (x.XUngrabServer)(d);
+                (x.XFlush)(d);
+                if data.is_null() {
+                    return false;
+                }
+                let reduced = status == 0
+                    && actual == property
+                    && format == 8
+                    && remaining == 0
+                    && len <= 262144
+                    && crate::platform::motion::xsettings_reduced(std::slice::from_raw_parts(
+                        data,
+                        len as usize,
+                    ))
+                    .unwrap_or(false);
+                (x.XFree)(data.cast());
+                reduced
             }
         }
 
@@ -790,7 +884,7 @@ mod x11 {
                         (self.x.XNextEvent)(self.display, &mut event);
                         match event.kind {
                             EXPOSE => host.invalidate_all(),
-                            CONFIGURE => {
+                            CONFIGURE if event.header.window == self.id => {
                                 let e = event.configure;
                                 if e.width > 0 && e.height > 0 {
                                     host.resize(e.width as u32, e.height as u32)?;
@@ -820,7 +914,21 @@ mod x11 {
                             {
                                 break 'running;
                             }
-                            DESTROY => {
+                            CLIENT_MESSAGE
+                                if event.client.message_type == self.manager_atom
+                                    && event.client.format == 32
+                                    && event.client.data[1] as Xid == self.settings_selection =>
+                            {
+                                host.update_motion(self.reduced_motion());
+                            }
+                            PROPERTY_NOTIFY | DESTROY
+                                if event.header.window == self.manager
+                                    && (event.kind == DESTROY
+                                        || event.property.atom == self.settings_property) =>
+                            {
+                                host.update_motion(self.reduced_motion());
+                            }
+                            DESTROY if event.header.window == self.id => {
                                 self.id = 0;
                                 break 'running;
                             }
@@ -882,6 +990,7 @@ mod x11 {
     const EXPOSE: i32 = 12;
     const DESTROY: i32 = 17;
     const CONFIGURE: i32 = 22;
+    const PROPERTY_NOTIFY: i32 = 28;
     const CLIENT_MESSAGE: i32 = 33;
     const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
 
@@ -947,6 +1056,7 @@ mod x11 {
             return Err("Invalid X11 window dimensions".into());
         }
         let mut window = Window::open(&config)?;
-        window.run(Host::new(config, widget)?)
+        let reduced = window.reduced_motion();
+        window.run(Host::new(config, widget, reduced)?)
     }
 }

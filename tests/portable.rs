@@ -144,3 +144,45 @@ fn compact_tabs_fit_two_documents_with_wide_system_metrics() {
     );
     assert!(app.host.audit().is_empty());
 }
+
+#[test]
+fn portable_motion_merges_app_and_system_reductions_and_rearms() {
+    for app_quiet in [false, true] {
+        let mut theme = Theme::default_light();
+        theme.motion.reduced = app_quiet;
+        theme.motion.lively = true;
+        let mut app = PortableHost::new(Skeleton::new(), theme);
+        app.event(20, 0., 0., 0., 0., 0);
+        app.resize(240., 48., 2., false);
+        assert_eq!(app.frame() & 4 != 0, !app_quiet);
+        assert_eq!(app.event(20, 0., 0., 1., 0., 0) & 4, 0);
+        assert_eq!(app.frame() & 4, 0);
+        assert_eq!(app.event(20, 0., 0., 0., 0., 0) & 4 != 0, !app_quiet);
+        assert_eq!(app.host.theme.motion.reduced, app_quiet);
+    }
+}
+
+#[test]
+fn agent_status_reaches_portable_accessibility_clients() {
+    let app = gallery::GalleryApp::new("runs", ThemeMode::Light);
+    let mut host = PortableHost::new(app, Theme::default_light());
+    host.resize(390., 844., 2., true);
+    host.frame();
+    let json = ipc::parse_json(std::str::from_utf8(host.access()).unwrap()).unwrap();
+    let research = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n.get("label").and_then(|s| s.as_str()) == Some("Research"))
+        .unwrap();
+    let description = research
+        .get("description")
+        .and_then(|s| s.as_str())
+        .unwrap_or_default();
+    assert!(
+        description.contains("Running")
+            && description.contains("Verify dates")
+            && description.contains("00:04"),
+        "{description:?}"
+    );
+}

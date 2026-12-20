@@ -122,12 +122,14 @@ pub struct PortableHost<W: Widget> {
     next: u32,
     caret: Option<Rect>,
     clip: String,
+    preference: super::motion::MotionPreference,
     reduced: fn(&mut W, bool),
 }
 impl<W: Widget> PortableHost<W> {
     /// Creates a pending surface. Set dimensions with [Self::resize] before presentation.
     pub fn new(widget: W, theme: Theme) -> Self {
         Self {
+            preference: super::motion::MotionPreference::new(&theme),
             host: HeadlessHost::new(widget, theme, 1, 1, 1., false).with_padding(Insets::all(0.)),
             dirty: true,
             stream: vec![],
@@ -270,9 +272,17 @@ impl<W: Widget> PortableHost<W> {
                 self.host.perform_accessibility_action(id, &action)
             }
             20 => {
-                self.host.theme.motion.reduced = a != 0.;
-                (self.reduced)(&mut self.host.widget, a != 0.);
-                EventResponse::HANDLED_REPAINT
+                let changed = self.preference.apply(&mut self.host.theme, a != 0.);
+                (self.reduced)(&mut self.host.widget, self.host.theme.motion.reduced);
+                // Re-evaluate active animation demand immediately, but don't lay out
+                // an unmounted surface at the placeholder size during rg_init.
+                if changed && self.host.current_layout().is_some() {
+                    self.host
+                        .dispatch(&Event::Tick { dt_ms: 0. })
+                        .merge(EventResponse::HANDLED_REPAINT)
+                } else {
+                    EventResponse::HANDLED_REPAINT
+                }
             }
             _ => {
                 let event = match kind {
@@ -462,6 +472,9 @@ impl<W: Widget> PortableHost<W> {
                         .unwrap_or_default()
                 )
             );
+            if let Some(description) = &n.description {
+                let _ = write!(s, ",\"description\":{}", quote(description.clone()));
+            }
             for (key, value) in [
                 ("checked", n.states.checked.map(|t| t == Toggled::True)),
                 ("selected", n.states.selected),

@@ -2,6 +2,7 @@
 import { renderer, font } from './scene.mjs';
 import { accessibility } from './access.mjs';
 
+let nextHelpId=0;
 export async function mount(root,url,{route='',dark=false}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
@@ -10,7 +11,14 @@ export async function mount(root,url,{route='',dark=false}={}) {
     canvas.setAttribute('aria-label',root.getAttribute('aria-label')||'Application');
     editor.tabIndex=-1; editor.autocomplete='off';editor.spellcheck=false;
     editor.setAttribute('aria-label','Text input');
-    surface.append(canvas,tree,editor);
+    const help=document.createElement('span'), unit=document.createElement('span');
+    help.hidden=true;
+    help.id='rg-help-'+(++nextHelpId);
+    help.textContent='Use Tab and Shift+Tab to move between controls. Press Escape, then Tab to leave the application.';
+    canvas.setAttribute('aria-describedby',help.id);
+    editor.setAttribute('aria-describedby',help.id);
+    unit.className='rg-unit';
+    surface.append(canvas,tree,editor,help,unit);
     const ctx=canvas.getContext('2d',{alpha:false});
     if (!ctx) throw Error('Canvas 2D unavailable');
     const measure=document.createElement('canvas').getContext('2d');
@@ -47,6 +55,9 @@ export async function mount(root,url,{route='',dark=false}={}) {
         new Uint8Array(api.memory.buffer,ptr,bytes.length).set(bytes);
         return true;
     }
+    const forced=matchMedia('(forced-colors: active)');
+    const coarse=matchMedia('(pointer: coarse)');
+    let zoomX=1, zoomY=1, systemPalette;
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
     if(!write(route,api.rg_route)) throw Error('Route too long');
     api.rg_init(+dark,+motion.matches);
@@ -72,7 +83,7 @@ export async function mount(root,url,{route='',dark=false}={}) {
         flags=api.rg_frame();
         if(flags&2) {
             const ptr=api.rg_data(),len=api.rg_size();
-            paint(api.memory.buffer,ptr,len,scale,api);
+            paint(api.memory.buffer,ptr,len,scale,api,systemPalette);
             const current=api.rg_access_revision();
             if(current!==revision){
                 nodes=JSON.parse(string(api.rg_access(),api.rg_access_size()));
@@ -80,7 +91,7 @@ export async function mount(root,url,{route='',dark=false}={}) {
             }
             editing=!!(flags&8);
             if(editing) {
-                editor.style.left=api.rg_caret(0)+'px';editor.style.top=api.rg_caret(1)+'px';
+                editor.style.left=api.rg_caret(0)*zoomX+'px';editor.style.top=api.rg_caret(1)*zoomY+'px';
                 editor.setAttribute('aria-label',nodes.find(n=>n.focused&&/Box$/.test(n.role))?.label||'Text input');
             }
             if(surface.contains(document.activeElement) && !composition && !tree.contains(document.activeElement)){
@@ -97,15 +108,24 @@ export async function mount(root,url,{route='',dark=false}={}) {
         draw(); last=scheduled?now:0;
     }
     function resize() {
-        const w=surface.clientWidth,h=surface.clientHeight;
-        if(!w || !h || disposed)return;
-        scale=Math.max(1,Math.min(4,devicePixelRatio||1,Math.sqrt(16000000/(w*h))));
+        const width=surface.clientWidth, height=surface.clientHeight;
+        if(!width || !height || disposed)return;
+        // Scale all geometry with the root text preference, keeping at least
+        // one compact viewport. Browser page zoom and pinch remain available.
+        const zoom=Math.max(1,Math.min(unit.getBoundingClientRect().width/16,width/320,height/320));
+        const w=Math.round(width/zoom), h=Math.round(height/zoom);
+        zoomX=width/w;zoomY=height/h;
+        scale=Math.max(1,Math.min(4,(devicePixelRatio||1)*zoom,Math.sqrt(16000000/(w*h))));
         canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
-        flags=api.rg_resize(w,h,scale,+(w<600||matchMedia('(pointer:coarse)').matches));
+        tree.style.width=w+'px';tree.style.height=h+'px';
+        tree.style.transform='scale('+zoomX+','+zoomY+')';
+        const style=forced.matches?getComputedStyle(surface):null;
+        systemPalette=style?{ink:style.color,paper:style.backgroundColor}:null;
+        flags=api.rg_resize(w,h,scale,+(w<600||coarse.matches));
         draw();
     }
     const mods=e=>+e.shiftKey|(+e.ctrlKey<<1)|(+e.altKey<<2)|(+e.metaKey<<3);
-    const point=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
+    const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)/zoomX,(e.clientY-r.top)/zoomY];};
     const key=(k,name,e)=>send(k,0,0,0,0,e?mods(e):0,name);
     const text=s=>send(9,0,0,0,0,0,s);
     function stopInertia(){
@@ -175,7 +195,7 @@ export async function mount(root,url,{route='',dark=false}={}) {
     on(canvas,'contextmenu',e=>{if(send(18,...point(e))&1)e.preventDefault();});
     on(canvas,'wheel',e=>{
         if(e.ctrlKey)return; // preserve browser zoom
-        const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight:1;
+        const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight/zoomY:1/zoomY;
         if(!wheelEnd)send(5,x,y);
         const horizontal=e.shiftKey&&!e.deltaX;
         const result=send(4,x,y,(horizontal?e.deltaY:e.deltaX)*unit,horizontal?0:e.deltaY*unit,mods(e));
@@ -219,7 +239,12 @@ export async function mount(root,url,{route='',dark=false}={}) {
         else request();
     });
     on(window,'resize',resize);
-    on(motion,'change',()=>send(20,0,0,+motion.matches));
+    on(motion,'change',()=>{
+        if(motion.matches)stopInertia();
+        send(20,0,0,+motion.matches);
+    });
+    on(forced,'change',resize);
+    on(coarse,'change',resize);
     const observer=new ResizeObserver(resize);
     const previous=[...root.childNodes];
     root.replaceChildren(surface);
@@ -229,7 +254,7 @@ export async function mount(root,url,{route='',dark=false}={}) {
         cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);api.rg_destroy();
         if(surface.parentNode===root)root.replaceChildren(...previous);
     }
-    try {resize();observer.observe(surface);}
+    try {resize();observer.observe(surface);observer.observe(unit);}
     catch(error){destroy();throw error;}
     return {destroy};
 }

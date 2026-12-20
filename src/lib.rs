@@ -121,4 +121,8 @@ pub use widgets::{
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
     VoiceCaption, VoiceEvent, VoiceSession,
 };
+pub use widgets::{
+    AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
+    AgentRunsVariant,
+};
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};
