@@ -94,7 +94,7 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("browser", "FileBrowser"),
             ] {
                 let mut host = mount(section, mode, compact);
-                if compact && matches!(section, "runs" | "desktop") {
+                if compact && matches!(section, "runs" | "desktop" | "browser") {
                     // This shorter example fits a tall phone. Exercise both
                     // scroll limits on a shorter screen as well.
                     host.height = 540;
@@ -786,6 +786,23 @@ fn gallery_tabs_reserve_the_full_label_and_padding() {
                 item.label,
                 item.bounds.width
             );
+        }
+    }
+}
+
+#[test]
+fn browser_keeps_its_footer_above_the_fold() {
+    for (compact, w, h) in [(true, 390, 840), (false, 1200, 840)] {
+        let mut host = mount("browser", ThemeMode::Light, compact);
+        host.width = w;
+        host.height = h;
+        let area = bounds(&mut host, "FileBrowser");
+        assert!(area.bottom() <= host.viewport().bottom(), "{area:?}");
+        assert!(bounds(&mut host, "Open").bottom() <= area.bottom());
+        if !compact {
+            let tree = host.layout();
+            let sidebar = find(&tree, "FileTree").unwrap();
+            assert!(sidebar.children.last().unwrap().bounds.bottom() <= sidebar.bounds.bottom());
         }
     }
 }

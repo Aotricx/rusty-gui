@@ -363,6 +363,7 @@ fn cover(theme: &Theme, layers: &Layers) -> Overlay {
 
 enum Item {
     Owned(Box<dyn Widget>),
+    Browser(Box<FileBrowser>),
     // An ambient sample only consumes events while inside the scroll viewport.
     Ambient(Box<dyn Widget>, Rect),
     Linked(
@@ -390,12 +391,14 @@ impl Item {
     fn get<'a>(&'a self, s: &'a Samples) -> &'a dyn Widget {
         match self {
             Self::Owned(w) | Self::Ambient(w, _) => w.as_ref(),
+            Self::Browser(w) => w.as_ref(),
             Self::Linked(get, _) => get(s),
         }
     }
     fn get_mut<'a>(&'a mut self, s: &'a mut Samples) -> &'a mut dyn Widget {
         match self {
             Self::Owned(w) | Self::Ambient(w, _) => w.as_mut(),
+            Self::Browser(w) => w.as_mut(),
             Self::Linked(_, get) => get(s),
         }
     }
@@ -1027,6 +1030,12 @@ impl Panel {
                     if widget.id() == samples.selector.id() {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
+                    if matches!(item, Item::Browser(_)) {
+                        // The browser scrolls its own content. Keep the footer on screen
+                        // whenever the toolbar and a usable preview will both fit.
+                        c.max_height =
+                            (viewport_height - 2. * s.s5).max(t.control_heights.touch * 12.);
+                    }
                     widget.measure(c, ctx)
                 })
                 .collect::<Vec<_>>();
@@ -1624,7 +1633,10 @@ impl Widget for GalleryApp {
         let page = self.page();
         // Build thumbnails only on the first visit. Keep the user's place on later visits.
         if page == 12 && self.pages[page][0].is_empty() {
-            self.pages[page][0].push(panel("", vec![full(sample(browser::sample(t)))]));
+            self.pages[page][0].push(panel(
+                "",
+                vec![full(Item::Browser(Box::new(browser::sample(t))))],
+            ));
         }
         let centered = matches!(page, 5 | 8 | 9 | 10);
         let single = single || centered || page == 12;

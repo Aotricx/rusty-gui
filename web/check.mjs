@@ -89,8 +89,8 @@ function checkBrowser(compact){
     assert.equal(option().h,height);
     press(image,'ListBoxOption');
     assert(option().selected);
-    if(compact){
-        // The footer is below the fold on touch. Scroll the surrounding page
+    if(compact && find('Open','Button').y+find('Open','Button').h>844){
+        // A short viewport can put the footer below the fold. Scroll the surrounding page
         // using the breadcrumb, which lies outside the inner file viewport.
         const crumb=find('Atlas','Button');
         api.rg_event(4,crumb.x+crumb.w/2,crumb.y+crumb.h/2,0,crumb.y,0);

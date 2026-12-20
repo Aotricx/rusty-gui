@@ -599,10 +599,7 @@ impl Widget for FileBrowser {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let unit = ctx.theme.control_heights.touch;
-        c.constrain(Size::new(
-            unit * 26.,
-            unit * if ctx.compact { 15. } else { 14. },
-        ))
+        c.constrain(Size::new(unit * 26., unit * 15.))
     }
     fn layout(&mut self, b: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = b;

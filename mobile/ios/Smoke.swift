@@ -94,7 +94,10 @@ extension Surface {
             times.sort()
             print("2x scroll (\(samples) frames), p50 \(times[samples/2]) ms p95 \(times[57]) ms")
             send(.endScroll, start)
+            fflush(stdout)
             for label in ["Tree", "Runs", "Code", "Desk", "Mail", "Dates", "Files", "Chat", "Layers", "Data", "Cards", "Style", "Input"] {
+                print("Testing gallery tab",label)
+                fflush(stdout)
                 let tree = try Node.read()
                 guard let node = tree.first(where: { $0.label == label && $0.role == "Tab" }) else {
                     fatalError("Missing tab \(label)")
@@ -115,6 +118,9 @@ extension Surface {
                     }) else { fatalError("Missing file option") }
                     tap(photo)
                     send(.keyDown, text: "Enter")
+                    prepare()
+                    // The toolbar may need to scroll into view on a short screen.
+                    send(.scroll, CGPoint(x: list.rect.midX, y: list.rect.midY), b: bounds.height)
                     prepare()
                     let preview = try Node.read()
                     precondition(preview.contains { $0.label == "Image zoom" })
