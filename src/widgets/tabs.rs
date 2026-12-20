@@ -57,12 +57,18 @@ pub(super) fn indicator_slot(
     first
 }
 
+pub(super) fn paint_track(c: &mut Canvas<'_>, r: Rect, radius: CornerRadii, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    c.fill_rounded_rect(r, radius, t.palette.surface_sunken);
+    c.stroke_rounded_rect(r, radius, t.border_width(), t.palette.border);
+}
+
 // On a pale track the white selection needs a visible edge, even at rest.
 pub(super) fn paint_thumb(c: &mut Canvas<'_>, rect: Rect, radii: CornerRadii, ctx: &UiContext<'_>) {
     let t = ctx.theme;
     c.fill_rounded_rect(rect, radii, t.palette.surface_control);
     if t.mode == crate::ThemeMode::Light {
-        c.stroke_rounded_rect(rect, radii, t.focus_width * 0.5, t.palette.muted);
+        c.stroke_rounded_rect(rect, radii, t.border_width(), t.palette.muted);
     }
 }
 
@@ -448,7 +454,7 @@ impl Widget for Tabs {
             focus(c, self.bounds, radius, ctx);
         }
         if pill {
-            c.fill_rounded_rect(self.bounds, radius, t.palette.surface_sunken);
+            paint_track(c, self.bounds, radius, ctx);
         }
         if self.items.is_empty() {
             return;

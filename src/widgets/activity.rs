@@ -754,9 +754,13 @@ impl Widget for ActivityRail {
                 if selected {
                     t.focus_width
                 } else {
-                    t.focus_width * 0.5
+                    t.border_width()
                 },
-                if selected { p.focus } else { p.border_strong },
+                if selected {
+                    p.focus
+                } else {
+                    p.control_border(self.hover == Some(last))
+                },
             );
             label(c, stop, "Stop", t.type_scale.copy, p.text, true);
             footer.width = (stop.x - footer.x - s.s2).max(0.);
@@ -1017,9 +1021,15 @@ impl Widget for AgentCard {
             if self.is_pressed() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             },
-            if working { p.accent_ink } else { p.border },
+            if working {
+                p.accent_ink
+            } else if self.is_disabled() {
+                p.border_subtle
+            } else {
+                p.control_border(self.is_hovered())
+            },
         );
         let (title, _, body, ring_box) = self.slots(ctx);
         c.push_clip(r);

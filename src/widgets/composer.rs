@@ -639,15 +639,17 @@ impl Widget for Composer {
         c.fill_rounded_rect(frame, radius, p.surface);
         let border = if editing {
             p.focus
-        } else if self.editor.is_hovered() {
-            p.border_strong
         } else {
-            p.border
+            p.control_border(self.editor.is_hovered())
         };
         c.stroke_rounded_rect(
             frame,
             radius,
-            t.focus_width * if editing { 0.75 } else { 0.5 },
+            if editing {
+                t.input_border_width()
+            } else {
+                t.border_width()
+            },
             border,
         );
         if editing && ctx.is_focus_visible(self.id) {

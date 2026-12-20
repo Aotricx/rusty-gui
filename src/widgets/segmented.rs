@@ -3,8 +3,8 @@
 use super::{
     icon::IconName,
     tabs::{
-        Caption, FOCUS, animate_slide, focus, gap, indicator_slot, navigate, paint_thumb, row_slot,
-        slide_at, target,
+        Caption, FOCUS, animate_slide, focus, gap, indicator_slot, navigate, paint_thumb,
+        paint_track, row_slot, slide_at, target,
     },
 };
 use crate::{
@@ -56,7 +56,7 @@ impl SegmentOption {
     }
 }
 
-/// A single raised selection on a shared, borderless track.
+/// A single raised selection on a shared, outlined track.
 #[derive(Debug)]
 pub struct SegmentedControl {
     id: WidgetId,
@@ -208,7 +208,7 @@ impl Widget for SegmentedControl {
         if self.active.is_some() && ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
         }
-        c.fill_rounded_rect(self.bounds, radius, ctx.theme.palette.surface_sunken);
+        paint_track(c, self.bounds, radius, ctx);
         let pad = Insets::all(Self::pad(ctx));
         if let Some(i) = self.hover.filter(|&i| Some(i) != self.active) {
             c.fill_rounded_rect(

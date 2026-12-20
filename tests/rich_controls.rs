@@ -564,10 +564,11 @@ fn selected_light_pills_have_a_visible_edge_on_the_recessed_track() {
             let mut pixels = Pixmap::new(440, 80, 2.);
             w.paint(&mut pixels.canvas(), &ctx);
             let x = (root.children[0].bounds.center().x * 2.) as u32;
-            let track = pixels.pixel(x, 1);
+            assert_eq!(pixels.pixel(x, 1), theme.palette.border);
+            let track = pixels.pixel(x, 3);
             assert_eq!(track, theme.palette.surface_sunken);
             assert!(
-                (2..(theme.spacing.s1_5 * 2.) as u32)
+                (4..(theme.spacing.s1_5 * 2.) as u32)
                     .any(|y| { pixels.pixel(x, y).contrast_ratio(track) >= 3. }),
                 "missing selection edge on {}",
                 root.label

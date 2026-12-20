@@ -319,12 +319,12 @@ impl PickList {
             let radii = CornerRadii::all(t.radii.lg);
             c.draw_elevation_shadow(menu, radii, 3, t.mode);
             c.fill_rounded_rect(menu, radii, p.surface_overlay);
-            c.stroke_rounded_rect(menu, radii, t.focus_width * 0.5, p.border);
+            c.stroke_rounded_rect(menu, radii, t.border_width(), p.border);
             for (i, row) in self.rows(ctx) {
                 let radius = radii.inner(s.s1);
                 c.fill_rounded_rect(row, radius, self.row_color(i, ctx));
                 if !self.empty_feedback && self.active == i {
-                    c.stroke_rounded_rect(row, radius, t.focus_width * 0.5, p.muted);
+                    c.stroke_rounded_rect(row, radius, t.border_width(), p.muted);
                 }
                 if self.selected == Some(i) {
                     c.fill_circle(Point::new(row.x + s.s3, row.center().y), s.s1, p.accent_ink);
@@ -425,11 +425,11 @@ impl Widget for PickList {
                 c.stroke_rounded_rect(
                     r,
                     radii,
-                    t.focus_width * 0.5,
-                    if self.control.hovered {
-                        p.border_strong
+                    t.border_width(),
+                    if self.control.disabled {
+                        p.border_subtle
                     } else {
-                        p.border
+                        p.control_border(self.control.hovered)
                     },
                 );
             }

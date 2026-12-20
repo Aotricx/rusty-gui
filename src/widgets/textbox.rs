@@ -327,15 +327,16 @@ impl<const M: bool> TextField<M> {
         let p = &ctx.theme.palette;
         let focused = ctx.is_focused(self.id) && !self.disabled;
         if self.disabled {
-            (p.border_subtle, 1.0)
+            (p.border_subtle, ctx.theme.border_width())
         } else if self.error {
-            (p.danger, 1.5)
+            (p.danger, ctx.theme.input_border_width())
         } else if focused {
-            (p.focus, 1.5)
-        } else if self.is_pressed() || self.hovered {
-            (p.border_strong, 1.0)
+            (p.focus, ctx.theme.input_border_width())
         } else {
-            (p.border, 1.0)
+            (
+                p.control_border(self.is_pressed() || self.hovered),
+                ctx.theme.border_width(),
+            )
         }
     }
 

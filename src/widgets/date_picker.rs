@@ -413,7 +413,7 @@ impl DatePicker {
             p.surface_control
         };
         c.fill_rounded_rect(r, radii, fill);
-        c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, p.border);
+        c.stroke_rounded_rect(r, radii, t.border_width(), p.control_border(button.hovered));
     }
     fn calendar_events(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let inactive = UiContext {
@@ -698,7 +698,7 @@ impl DatePicker {
         } else {
             let corners = CornerRadii::all(t.radii.lg);
             c.fill_rounded_rect(popup, corners, p.surface_overlay);
-            c.stroke_rounded_rect(popup, corners, t.focus_width * 0.5, p.border);
+            c.stroke_rounded_rect(popup, corners, t.border_width(), p.border);
         }
         for (button, sign) in [(&self.prev, -1.), (&self.next, 1.)] {
             Self::paint_button(c, button, ctx);

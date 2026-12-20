@@ -44,6 +44,13 @@ Use the semantic surface token for each level so themes can share fills without 
 
 In dark mode, subtle surface stepping and crisp borders do the heavy lifting because shadows alone disappear on dark backgrounds.
 
+### Borders
+
+- Framed controls, cards, media and tracks use `theme.border_width()` (1 logical px) and `palette.border`. Use `palette.control_border(hovered)` for a stronger hover edge at the same width.
+- Reserve `border_subtle` for dividers, disabled controls and secondary details. Ghost actions remain unframed at rest.
+- Focused or invalid inputs use `theme.input_border_width()` (1.5 logical px) with `focus` or `danger`. Keep the outer keyboard focus ring separate.
+- Selection marks, pressed controls and live indicators may use stronger strokes. Keep their edges inside their bounds.
+
 ## 3. Geometry, Spacing, and Nested Radii
 
 - **4px spacing rhythm** (`theme.spacing`): `2`, `4`, `6`, `8`, `12`, `16`, `20`, `24`, `32`.

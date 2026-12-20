@@ -622,7 +622,7 @@ impl Widget for MessageActions {
                 c.fill_rounded_rect(rect, radii, fill);
             }
             if selected {
-                c.stroke_rounded_rect(rect, radii, t.focus_width * 0.5, p.border_strong);
+                c.stroke_rounded_rect(rect, radii, t.border_width(), p.border_strong);
             }
             let ink = if !self.targets.enabled[i] {
                 p.muted

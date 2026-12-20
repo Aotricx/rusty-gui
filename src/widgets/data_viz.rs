@@ -810,7 +810,7 @@ impl Widget for StatTile {
         let r = self.frame.bounds;
         let corners = CornerRadii::all(t.radii.lg);
         c.fill_rounded_rect(r, corners, p.surface);
-        c.stroke_rounded_rect(r, corners, t.focus_width * 0.5, p.border);
+        c.stroke_rounded_rect(r, corners, t.border_width(), p.border);
         let inner = r.inset(Insets::all(t.spacing.s3));
         let h = t.control_heights.xs;
         let size = t.type_scale.label;

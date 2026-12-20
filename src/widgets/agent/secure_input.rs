@@ -290,11 +290,11 @@ impl Widget for SecureInput {
         let radii = CornerRadii::all(t.radii.md);
         let focused = ctx.is_focused(self.id);
         let (border, bw) = if self.disabled {
-            (p.border_subtle, 1.)
+            (p.border_subtle, t.border_width())
         } else if focused && self.cur == Part::Field {
-            (p.focus, 1.5)
+            (p.focus, t.input_border_width())
         } else {
-            (p.border, 1.)
+            (p.border, t.border_width())
         };
         if ctx.is_focus_visible(self.id) && !self.disabled && self.cur == Part::Field {
             c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);

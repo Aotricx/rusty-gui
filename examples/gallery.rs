@@ -321,7 +321,7 @@ impl Samples {
     }
 }
 fn cover(theme: &Theme, layers: &Layers) -> Overlay {
-    Overlay::new(OverlayTone::Scrim, theme.radii.xl, theme.focus_width * 0.5)
+    Overlay::new(OverlayTone::Scrim, theme.radii.xl, theme.border_width())
         .with_layers(layers.clone())
 }
 
@@ -915,7 +915,7 @@ impl Widget for Swatches {
             let radii = CornerRadii::all(t.radii.sm);
             c.fill_rounded_rect(cell, radii, color);
             if color.contrast_ratio(p.surface) < 1.2 {
-                c.stroke_rounded_rect(cell, radii, t.focus_width * 0.5, p.border);
+                c.stroke_rounded_rect(cell, radii, t.border_width(), p.border);
             }
         }
     }
@@ -1042,7 +1042,7 @@ impl Panel {
         if let Some(title) = &self.title {
             let radius = CornerRadii::all(t.radii.xl);
             c.fill_rounded_rect(self.rect, radius, t.palette.surface);
-            c.stroke_rounded_rect(self.rect, radius, t.focus_width * 0.5, t.palette.border);
+            c.stroke_rounded_rect(self.rect, radius, t.border_width(), t.palette.border);
             title.paint(c, ctx);
         }
         for item in self.rows.iter().flat_map(|row| &row.items) {
@@ -1574,7 +1574,7 @@ impl Widget for GalleryApp {
         self.tabs.paint(c, ctx);
         let b = self.body;
         c.fill_rect(
-            Rect::new(b.x, b.y, b.width, t.focus_width * 0.5),
+            Rect::new(b.x, b.y, b.width, t.border_width()),
             t.palette.border_subtle,
         );
         let popup = self.popup();

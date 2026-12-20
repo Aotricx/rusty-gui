@@ -542,7 +542,7 @@ impl Widget for PromptInput {
         for (i, rect) in self.chip_rects.iter().enumerate() {
             let name = &self.attachments[i];
             c.fill_rounded_rect(*rect, radii, p.surface_sunken);
-            c.stroke_rounded_rect(*rect, radii, t.focus_width * 0.5, p.border_subtle);
+            c.stroke_rounded_rect(*rect, radii, t.border_width(), p.border);
             let icon = Rect::new(rect.x + s.s2, rect.center().y - s.s2, s.s4, s.s4);
             crate::widgets::icon::symbol(c, icon, IconName::File, p.muted, ctx);
             let text = Rect::new(
@@ -612,7 +612,7 @@ impl Widget for PromptInput {
         };
         c.fill_rounded_rect(send, radii, fill);
         if !self.send_enabled() {
-            c.stroke_rounded_rect(send, radii, t.focus_width * 0.5, p.border_subtle);
+            c.stroke_rounded_rect(send, radii, t.border_width(), p.border_subtle);
         }
         let icon = if self.generating {
             IconName::Stop

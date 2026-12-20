@@ -180,11 +180,7 @@ impl Button {
             active,
             false,
         );
-        let border = if self.is_hovered() {
-            p.border_strong
-        } else {
-            p.border
-        };
+        let border = p.control_border(self.is_hovered());
         match self.variant {
             ButtonVariant::Primary => (
                 p.accent_text,
@@ -254,7 +250,7 @@ impl Widget for Button {
             let width = if self.is_pressed() && self.is_hovered() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             };
             c.stroke_rounded_rect(r, radii, width, color);
         }

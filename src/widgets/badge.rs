@@ -299,10 +299,10 @@ impl Widget for Chip {
         c.fill_rounded_rect(r, radius, bg);
         let stroke = if self.selected {
             ink(p.accent_ink, bg, t)
-        } else if self.is_hovered() {
-            p.border_strong
+        } else if self.is_disabled() {
+            p.border_subtle
         } else {
-            p.border
+            p.control_border(self.is_hovered())
         };
         c.stroke_rounded_rect(
             r,
@@ -310,7 +310,7 @@ impl Widget for Chip {
             if self.selected || self.is_pressed() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             },
             stroke,
         );
@@ -600,7 +600,7 @@ impl Widget for EmptyState {
             );
             let radii = CornerRadii::all(t.radii.sm);
             c.fill_rounded_rect(card, radii, p.surface);
-            c.stroke_rounded_rect(card, radii, t.focus_width * 0.5, p.border_strong);
+            c.stroke_rounded_rect(card, radii, t.border_width(), p.border);
             for (i, w) in [(s.s2, s.s6), (s.s4, s.s4)] {
                 c.fill_rounded_rect(
                     Rect::new(card.x + s.s2, card.y + i, w, s.s1),

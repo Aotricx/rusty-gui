@@ -195,7 +195,7 @@ pub(super) fn surface(
     let t = ctx.theme;
     c.draw_elevation_shadow(r, radii, elevation, t.mode);
     c.fill_rounded_rect(r, radii, t.palette.surface_overlay);
-    c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, t.palette.border);
+    c.stroke_rounded_rect(r, radii, t.border_width(), t.palette.border);
 }
 
 /// Maximum dialog width on a desktop.
