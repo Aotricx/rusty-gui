@@ -612,11 +612,11 @@ impl Terminal {
                     return r;
                 }
                 let at = self.hit(*pos);
-                if (modifiers.ctrl || modifiers.meta)
-                    && let Some(link) = self.state.link_at(at.0, at.1)
-                {
-                    self.activations.push(link);
-                    return r;
+                if modifiers.ctrl || modifiers.meta {
+                    if let Some(link) = self.state.link_at(at.0, at.1) {
+                        self.activations.push(link);
+                        return r;
+                    }
                 }
                 let kind = if modifiers.alt {
                     SelectionKind::Block

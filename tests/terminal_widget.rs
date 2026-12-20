@@ -248,6 +248,55 @@ fn alternate_screen_wheel_sends_cursor_keys_and_scrollback_scrolls_otherwise() {
 }
 
 #[test]
+fn modified_link_presses_respect_selection_and_mouse_reporting() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let (mut h, pty, _) = host(theme.clone(), compact);
+            output(
+                &mut h,
+                &pty,
+                b"\x1b]8;;https://example.com\x07docs\x1b]8;;\x07 text",
+            );
+            assert!(h.audit().is_empty());
+            let link = at(&h, 1, 0);
+            let text = at(&h, 6, 0);
+            let ctrl = Modifiers { ctrl: true, ..NONE };
+            let meta = Modifiers { meta: true, ..NONE };
+
+            for mods in [ctrl, meta] {
+                assert!(
+                    h.dispatch(&down(link, MouseButton::Left, mods))
+                        .request_focus
+                );
+                assert!(!h.widget.is_pressed());
+                let links = h.widget.take_link_activations();
+                assert_eq!(links.len(), 1);
+                assert_eq!(links[0].target, "https://example.com");
+                h.dispatch(&up(link, MouseButton::Left, mods));
+                assert!(h.widget.take_link_activations().is_empty());
+            }
+
+            for (point, mods) in [(link, NONE), (text, ctrl), (text, meta)] {
+                h.dispatch(&down(point, MouseButton::Left, mods));
+                assert!(h.widget.is_pressed(), "expected a selection drag");
+                h.dispatch(&up(point, MouseButton::Left, mods));
+            }
+            h.dispatch(&down(link, MouseButton::Right, ctrl));
+            h.dispatch(&up(link, MouseButton::Right, ctrl));
+            assert!(h.widget.take_link_activations().is_empty());
+            assert_eq!(pty.take(), "");
+
+            // When the program requests mouse input it owns modified clicks too.
+            output(&mut h, &pty, b"\x1b[?1000h\x1b[?1006h");
+            h.dispatch(&down(link, MouseButton::Left, ctrl));
+            h.dispatch(&up(link, MouseButton::Left, ctrl));
+            assert_eq!(pty.take(), "\x1b[<16;2;1M\x1b[<16;2;1m");
+            assert!(h.widget.take_link_activations().is_empty());
+        }
+    }
+}
+
+#[test]
 fn double_triple_alt_click_selection_and_link_activation() {
     let (mut h, pty, clip) = host(Theme::default_dark(), false);
     output(
