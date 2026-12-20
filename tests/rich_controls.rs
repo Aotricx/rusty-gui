@@ -576,3 +576,174 @@ fn selected_light_pills_have_a_visible_edge_on_the_recessed_track() {
         }
     }
 }
+
+#[test]
+fn overflow_fades_follow_hidden_documents_and_clear_on_resize() {
+    for t in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            let ctx = context(&t, compact);
+            let mut docs = DocumentTabs::new(
+                (0..8)
+                    .map(|i| DocumentTab::new(i.to_string(), format!("Note {i}")))
+                    .collect(),
+            );
+            let r = Rect::new(16., 16., 440., ctx.control_height());
+            let viewport = Rect::new(0., 0., 500., 100.);
+            let check = |w: &mut DocumentTabs, left: bool, right: bool| {
+                let n = w.layout(r, &ctx);
+                let findings = audit_tree(&n, viewport, compact);
+                assert!(findings.is_empty(), "{findings:?}");
+                let mut image = Pixmap::new(500, 100, 2.);
+                w.paint(&mut image.canvas(), &ctx);
+                let y = (r.center().y * 2.) as u32;
+                let first = n
+                    .children
+                    .iter()
+                    .find(|n| n.label.starts_with("Note "))
+                    .unwrap()
+                    .bounds
+                    .x;
+                let last = n
+                    .children
+                    .iter()
+                    .rev()
+                    .find(|n| n.label.starts_with("Close Note "))
+                    .unwrap()
+                    .bounds
+                    .right();
+                for (x, step, expected) in [(first, 1., left), (last, -1., right)] {
+                    let alpha = |d: f32| image.pixel(((x + step * d) * 2.) as u32, y).a;
+                    if expected {
+                        assert!(
+                            alpha(1.) > alpha(5.),
+                            "no fade at {x}: {} {}",
+                            alpha(1.),
+                            alpha(5.)
+                        );
+                    } else {
+                        assert_eq!(alpha(1.), 0);
+                    }
+                }
+            };
+            check(&mut docs, false, true);
+            let scroll = Event::Scroll {
+                pos: r.center(),
+                delta_x: 1.,
+                delta_y: 0.,
+                modifiers: Modifiers::default(),
+            };
+            docs.handle_event(&scroll, &ctx);
+            check(&mut docs, true, true);
+            for _ in 0..8 {
+                docs.handle_event(&scroll, &ctx);
+            }
+            check(&mut docs, true, false);
+            assert_eq!(docs.selected(), Some("0"));
+            let wide = Rect::new(r.x, r.y, 1500., r.height);
+            docs.layout(wide, &ctx);
+            assert!(!docs.tab_bounds(0).is_empty() && !docs.tab_bounds(7).is_empty());
+            let mut image = Pixmap::new(1540, 100, 2.);
+            docs.paint(&mut image.canvas(), &ctx);
+            let x = docs.close_bounds(7).right() - 1.;
+            assert_eq!(
+                image.pixel((x * 2.) as u32, (r.center().y * 2.) as u32).a,
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_trackpad_accumulates_motion_and_ignores_the_release_delta() {
+    let theme = Theme::default_light();
+    let ctx = context(&theme, false);
+    let mut w = DocumentTabs::new(
+        (0..12)
+            .map(|i| DocumentTab::new(i.to_string(), format!("Draft {i}")))
+            .collect(),
+    );
+    let r = Rect::new(8., 8., 480., ctx.control_height());
+    w.layout(r, &ctx);
+    let pos = r.center();
+    let scroll = |delta_x, delta_y| Event::Scroll {
+        pos,
+        delta_x,
+        delta_y,
+        modifiers: Modifiers::default(),
+    };
+    w.handle_event(
+        &Event::ScrollPhase {
+            pos,
+            phase: ScrollPhase::Began,
+        },
+        &ctx,
+    );
+    let small = scroll(ctx.control_height() * 0.5, -1.);
+    let event = w.handle_event(&small, &ctx);
+    assert!(event.handled && !event.needs_repaint);
+    assert!(!w.tab_bounds(0).is_empty());
+    w.handle_event(&small, &ctx);
+    assert!(w.tab_bounds(0).is_empty());
+    assert!(!w.tab_bounds(1).is_empty());
+    w.handle_event(&scroll(0., 0.), &ctx);
+    w.handle_event(
+        &Event::ScrollPhase {
+            pos,
+            phase: ScrollPhase::Ended,
+        },
+        &ctx,
+    );
+    assert!(w.tab_bounds(0).is_empty());
+    w.handle_event(&scroll(0., -1.), &ctx);
+    assert!(!w.tab_bounds(0).is_empty());
+    assert_eq!(w.selected(), Some("0"));
+}
+
+#[test]
+fn tab_dropdown_routes_layer_accessibility_and_outside_presses() {
+    let theme = Theme::default_light();
+    let layers = std::rc::Rc::new(std::cell::RefCell::new(LayerStack::new()));
+    let mut w = documents().with_layers(layers.clone());
+    let ctx = focus(&mut w, context(&theme, false));
+    let r = Rect::new(16., 280., 320., ctx.control_height());
+    let view = Rect::new(0., 0., 360., 340.);
+    w.set_viewport(view);
+    let tree = w.layout(r, &ctx);
+    let trigger = tree
+        .children
+        .iter()
+        .find(|n| n.label == "Search tabs")
+        .unwrap()
+        .id;
+    assert!(
+        w.handle_accessibility_action(trigger, &AccessAction::Press, &ctx)
+            .handled
+    );
+    let tree = w.layout(r, &ctx);
+    let field = &tree.children[0];
+    assert_eq!(layers.borrow().top_interactive(), Some(field.id));
+    assert!(audit_tree(&tree, view, false).is_empty());
+    assert!(
+        w.handle_accessibility_action(field.id, &AccessAction::SetValueText("pla".into()), &ctx)
+            .handled
+    );
+    let tree = w.layout(r, &ctx);
+    let popup = tree.children[0]
+        .children
+        .iter()
+        .find(|n| n.label == "Listbox")
+        .unwrap();
+    assert!(popup.bounds.bottom() < r.y);
+    let row = &popup.children[0];
+    assert_eq!(row.label, "Plan");
+    assert!(
+        w.handle_accessibility_action(row.id, &AccessAction::Press, &ctx)
+            .handled
+    );
+    assert_eq!(w.selected(), Some("b"));
+    assert!(!w.is_open() && layers.borrow().top_interactive().is_none());
+    press(&mut w, &ctx, Key::ArrowDown);
+    pointer(&mut w, &ctx, Point::new(4., 4.), MouseButton::Left, true);
+    assert!(!w.is_open() && layers.borrow().top_interactive().is_none());
+    assert_eq!(w.selected(), Some("b"));
+}

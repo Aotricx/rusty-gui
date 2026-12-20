@@ -249,6 +249,10 @@ impl PickList {
             )
         })
     }
+    pub(super) fn option_bounds(&self, id: WidgetId, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.rows(ctx)
+            .find_map(|(i, r)| (self.options[i].0 == id).then_some(r))
+    }
     fn row_at(&self, pos: Point, ctx: &UiContext<'_>) -> Option<usize> {
         if self.empty_feedback {
             return None;

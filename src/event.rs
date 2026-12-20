@@ -197,7 +197,7 @@ pub enum Event {
     Scroll {
         /// Logical pointer position.
         pos: Point,
-        /// Horizontal scroll delta (positive scrolls content right / viewport left).
+        /// Horizontal viewport delta (positive reveals content to the right).
         delta_x: f32,
         /// Vertical scroll delta (positive scrolls down).
         delta_y: f32,
