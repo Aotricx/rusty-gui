@@ -89,15 +89,13 @@ impl OptionTile {
             p.border_subtle
         } else if selected {
             p.accent
-        } else if c.hovered {
-            p.border_strong
         } else {
-            p.border
+            p.control_border(c.hovered)
         };
         let weight = if selected || c.pressed {
             t.focus_width
         } else {
-            t.focus_width * 0.5
+            t.border_width()
         };
         canvas.stroke_rounded_rect(r, radii, weight, border);
         let mut text = r.inset(Insets::symmetric(s.s2, 0.));
@@ -614,7 +612,7 @@ impl Widget for ThemeSelector {
         self.hex.paint(canvas, &child);
         self.reset.paint(canvas, &child);
         canvas.pop_clip();
-        canvas.stroke_rounded_rect(self.bounds, radii, t.focus_width * 0.5, p.border);
+        canvas.stroke_rounded_rect(self.bounds, radii, t.border_width(), p.border);
     }
 
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {

@@ -486,12 +486,7 @@ impl Widget for Message {
             MessageRole::User => {
                 let r = shift(plan.bubble, dx, dy);
                 c.fill_rounded_rect(r, CornerRadii::all(t.radii.xl), p.surface_raised);
-                c.stroke_rounded_rect(
-                    r,
-                    CornerRadii::all(t.radii.xl),
-                    t.focus_width * 0.5,
-                    p.border_subtle,
-                );
+                c.stroke_rounded_rect(r, CornerRadii::all(t.radii.xl), t.border_width(), p.border);
             }
             MessageRole::System => {
                 let r = shift(plan.bubble, dx, dy);
@@ -579,7 +574,7 @@ impl Widget for Message {
             let r = shift(*rect, dx, dy);
             let radii = CornerRadii::all(t.radii.md);
             c.fill_rounded_rect(r, radii, p.surface_sunken);
-            c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, p.border_subtle);
+            c.stroke_rounded_rect(r, radii, t.border_width(), p.border);
             let is_more = name.starts_with('+') && name.len() <= 4;
             let mut x = r.x + s.s2;
             if !is_more {

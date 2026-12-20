@@ -166,12 +166,8 @@ impl Widget for Suggestions {
             c.stroke_rounded_rect(
                 r,
                 radii,
-                t.focus_width * 0.5,
-                if self.targets.hover == Some(i) {
-                    p.border_strong
-                } else {
-                    p.border_subtle
-                },
+                t.border_width(),
+                p.control_border(self.targets.hover == Some(i)),
             );
             text_in(
                 c,

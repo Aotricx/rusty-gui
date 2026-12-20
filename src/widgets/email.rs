@@ -258,7 +258,7 @@ impl Widget for EmailView {
         let t = ctx.theme;
         let radii = CornerRadii::all(t.radii.xl);
         c.fill_rounded_rect(self.bounds, radii, t.palette.surface);
-        c.stroke_rounded_rect(self.bounds, radii, t.focus_width * 0.5, t.palette.border);
+        c.stroke_rounded_rect(self.bounds, radii, t.border_width(), t.palette.border);
         let child = self.context(ctx);
         self.reader.paint(c, &child);
         for (button, _) in &self.buttons {

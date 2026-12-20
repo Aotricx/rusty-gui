@@ -242,7 +242,16 @@ impl Widget for DragList {
             let r = self.row(i);
             let (fg, bg) = self.colors(i, ctx);
             c.fill_rounded_rect(r, radii, bg);
-            c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, p.border_subtle);
+            c.stroke_rounded_rect(
+                r,
+                radii,
+                t.border_width(),
+                if self.control.disabled {
+                    p.border_subtle
+                } else {
+                    p.control_border(self.hover == Some(i))
+                },
+            );
             c.push_clip(r);
             let mut text = r.inset(Insets::symmetric(s.s3, 0.));
             let y = r.center().y;
@@ -504,7 +513,14 @@ impl Widget for DropZone {
         let (border, width) = if self.over {
             (p.accent_ink, t.focus_width)
         } else {
-            (p.border_strong, t.focus_width * 0.5)
+            (
+                if self.control.disabled {
+                    p.border_subtle
+                } else {
+                    p.control_border(self.control.hovered)
+                },
+                t.border_width(),
+            )
         };
         c.stroke_rounded_rect(r, radii, width, border);
         let mut text = r.inset(Insets::symmetric(s.s4, 0.));

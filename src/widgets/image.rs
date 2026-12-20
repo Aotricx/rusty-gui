@@ -98,13 +98,13 @@ impl Widget for Image {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = self.natural();
-        let border = ctx.theme.focus_width;
+        let border = 2. * ctx.theme.border_width();
         c.constrain(Size::new(s.width + border, s.height + border))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         let t = ctx.theme;
-        let inner = r.inflate(-t.focus_width * 0.5);
+        let inner = r.inflate(-t.border_width());
         let mut node = LayoutNode::new(
             self.id,
             self.alt.as_deref().unwrap_or("Image"),
@@ -121,7 +121,7 @@ impl Widget for Image {
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
-        let border = t.focus_width * 0.5;
+        let border = t.border_width();
         let radii = self.radii.unwrap_or(CornerRadii::all(t.radii.lg));
         let inner = self.bounds.inflate(-border);
         c.fill_rounded_rect(self.bounds, radii, t.palette.surface_sunken);
@@ -145,7 +145,7 @@ impl Widget for Image {
                 self.opacity,
             );
         }
-        c.stroke_rounded_rect(self.bounds, radii, border, t.palette.border_subtle);
+        c.stroke_rounded_rect(self.bounds, radii, border, t.palette.border);
     }
     fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED

@@ -41,7 +41,7 @@ pub(crate) fn chevron(c: &mut Canvas<'_>, center: Point, open: bool, color: Colo
 pub(crate) fn panel(c: &mut Canvas<'_>, r: Rect, t: &Theme) -> CornerRadii {
     let radii = CornerRadii::all(t.radii.lg);
     c.fill_rounded_rect(r, radii, t.palette.surface);
-    c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, t.palette.border);
+    c.stroke_rounded_rect(r, radii, t.border_width(), t.palette.border);
     radii.inner(t.spacing.s1)
 }
 
@@ -152,7 +152,7 @@ pub(crate) fn command(
     } else if look.active {
         (t.focus_width, p.border_strong)
     } else {
-        (t.focus_width * 0.5, p.border)
+        (t.border_width(), p.control_border(look.hover))
     };
     c.stroke_rounded_rect(r, corners, w, color);
     let size = t.type_scale.label;

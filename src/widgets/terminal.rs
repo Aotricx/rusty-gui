@@ -534,13 +534,11 @@ impl Widget for Terminal {
             c.draw_focus_ring(self.bounds, radii, t.focus_width, t.focus_offset, p.focus);
         }
         let (border, width) = if self.disabled {
-            (p.border_subtle, t.focus_width / 2.)
+            (p.border_subtle, t.border_width())
         } else if active && !keyboard {
-            (p.focus, t.focus_width * 0.75)
-        } else if self.hovered {
-            (p.border_strong, t.focus_width * 0.75)
+            (p.focus, t.input_border_width())
         } else {
-            (p.border, t.focus_width / 2.)
+            (p.control_border(self.hovered), t.border_width())
         };
         c.fill_rounded_rect(self.bounds, radii, p.surface_sunken);
         c.stroke_rounded_rect(self.bounds, radii, width, border);

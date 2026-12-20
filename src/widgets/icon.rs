@@ -502,8 +502,7 @@ impl IconButton {
         let border = match self.variant {
             Danger => Some(p.danger),
             Ghost if !self.pressed && !down => None,
-            _ if self.is_hovered() || self.pressed => Some(p.border_strong),
-            _ => Some(p.border),
+            _ => Some(p.control_border(self.is_hovered() || self.pressed)),
         };
         let ink = if self.variant == Danger && p.danger.contrast_ratio(bg) >= 3. {
             p.danger
@@ -566,7 +565,7 @@ impl Widget for IconButton {
             let width = if self.pressed || self.is_pressed() && self.is_hovered() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             };
             c.stroke_rounded_rect(r, radii, width, color);
         }

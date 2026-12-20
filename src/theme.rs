@@ -235,6 +235,18 @@ pub struct Palette {
     pub accent_scale: Scale,
 }
 
+impl Palette {
+    /// Outline for an enabled, neutral control. Hover changes only its color.
+    #[must_use]
+    pub const fn control_border(&self, hovered: bool) -> Color {
+        if hovered {
+            self.border_strong
+        } else {
+            self.border
+        }
+    }
+}
+
 /// Radius scale tokens in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Radii {
@@ -482,6 +494,18 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Standard inner stroke for framed controls and surfaces, 1 logical px by default.
+    #[must_use]
+    pub fn border_width(&self) -> f32 {
+        self.focus_width * 0.5
+    }
+
+    /// Active editing or validation stroke, 1.5 logical px by default.
+    #[must_use]
+    pub fn input_border_width(&self) -> f32 {
+        self.focus_width * 0.75
+    }
+
     /// Generates a complete contrast-verified theme from a single accent hex color.
     #[must_use]
     pub fn generate(

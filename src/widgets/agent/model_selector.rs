@@ -502,11 +502,11 @@ impl Widget for ModelSelector {
         c.stroke_rounded_rect(
             r,
             radii,
-            t.focus_width * 0.5,
-            if self.hover_trigger {
-                p.border_strong
+            t.border_width(),
+            if self.disabled {
+                p.border_subtle
             } else {
-                p.border
+                p.control_border(self.hover_trigger)
             },
         );
         text_in(
@@ -604,7 +604,7 @@ impl Widget for ModelSelector {
                         c.stroke_rounded_rect(
                             b,
                             CornerRadii::all(t.radii.pill),
-                            t.focus_width * 0.5,
+                            t.border_width(),
                             p.border_subtle,
                         );
                         text_in(c, b, cap, label, FontWeight::Medium, p.text, true);

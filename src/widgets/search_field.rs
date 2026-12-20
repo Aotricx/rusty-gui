@@ -179,13 +179,14 @@ impl Widget for SearchField {
         }
         let focused = ctx.is_focused(self.id) && !disabled;
         let (border, border_width) = if disabled {
-            (p.border_subtle, t.focus_width * 0.5)
+            (p.border_subtle, t.border_width())
         } else if focused {
-            (p.focus, 1.5)
-        } else if self.field.is_hovered() || self.clear.hovered {
-            (p.border_strong, t.focus_width * 0.5)
+            (p.focus, t.input_border_width())
         } else {
-            (p.border, t.focus_width * 0.5)
+            (
+                p.control_border(self.field.is_hovered() || self.clear.hovered),
+                t.border_width(),
+            )
         };
         c.fill_rounded_rect(
             self.bounds,
