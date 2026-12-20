@@ -195,9 +195,14 @@ fn quoted(s: &str, quote: char) -> usize {
     s.len()
 }
 
+/// Characters a shell word may contain besides letters and digits: flags, paths and addresses
+/// such as `--release`, `./scripts/web.sh` and `https://example.com/a.git` are one word each.
+const SHELL_WORD: &str = "-/.~+@%:,";
+
 fn lex(lang: Language, mut s: &str, block: &mut bool) -> Vec<HighlightSpan> {
     use TokenKind::*;
     let mut out = Vec::new();
+    let shell = lang == Language::Shell;
     let slash = matches!(
         lang,
         Language::Rust | Language::JavaScript | Language::TypeScript | Language::Json
@@ -249,10 +254,16 @@ fn lex(lang: Language, mut s: &str, block: &mut bool) -> Vec<HighlightSpan> {
                 n += 1;
             }
             (Number, n)
-        } else if ch.is_alphabetic() || ch == '_' || ch == '$' {
-            let n = s
-                .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-                .unwrap_or(s.len());
+        } else if ch.is_alphabetic() || ch == '_' || ch == '$' || (shell && SHELL_WORD.contains(ch))
+        {
+            // `#` starts a shell comment only at the start of a word.
+            let inside = |c: char| {
+                c.is_alphanumeric()
+                    || c == '_'
+                    || c == '$'
+                    || (shell && (c == '#' || SHELL_WORD.contains(c)))
+            };
+            let n = s.find(|c: char| !inside(c)).unwrap_or(s.len());
             let kind = identifier(lang, &s[..n], &s[n..]);
             (kind, n + usize::from(kind == Macro))
         } else if "+-*/=<>!&|%^~?".contains(ch) {

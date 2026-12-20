@@ -47,6 +47,21 @@ fn blocks_and_spans() {
 }
 
 #[test]
+fn table_cells_unescape_pipes_inside_code_spans() {
+    let doc =
+        parse("| Call | Note |\n| --- | --- |\n| `A \\| B` | x \\| y |\n| `C \\\\ D` | \\* |");
+    let Block::Table { rows, .. } = &doc.blocks[0] else {
+        panic!("{doc:?}")
+    };
+    // A pipe must be escaped to stay inside a cell, so the backslash is not content.
+    assert_eq!(rows[0][0], [Inline::Code("A | B".into())]);
+    assert_eq!(rows[0][1], [Inline::Text("x | y".into())]);
+    // Every other backslash keeps its meaning: literal in code, an escape in text.
+    assert_eq!(rows[1][0], [Inline::Code("C \\\\ D".into())]);
+    assert_eq!(rows[1][1], [Inline::Text("*".into())]);
+}
+
+#[test]
 fn tables_and_fences() {
     let doc = parse(
         "| Name | Unit | Qty |\n| :--- | :---: | ---: |\n| a\\|b | **kg** | 2 |\n````rs extra\n  let x = 1;\n```\n````\n~~~json\n{}",
@@ -86,6 +101,60 @@ fn malformed_sources_and_unsafe_schemes() {
     for chunk in ["[", "*_λ", "🦀\\", "é](", "> ", "`", "**[🔥](x)"] {
         let _ = parse(&chunk.repeat(5000));
     }
+}
+
+#[test]
+fn shell_words_keep_flags_paths_and_addresses_whole() {
+    use TokenKind::*;
+    let tokens = |line: &str| {
+        highlight_line(Language::Shell, line)
+            .into_iter()
+            .filter(|span| !span.text.trim().is_empty())
+            .map(|span| (span.text, span.kind))
+            .collect::<Vec<_>>()
+    };
+    let owned = |expected: &[(&str, TokenKind)]| {
+        expected
+            .iter()
+            .map(|(text, kind)| ((*text).to_owned(), *kind))
+            .collect::<Vec<_>>()
+    };
+    // Dashes, slashes, dots and colons belong to the word they are written in.
+    assert_eq!(
+        tokens("cargo run --release -- ./scripts/web.sh https://example.com/a.git#main"),
+        owned(&[
+            ("cargo", Plain),
+            ("run", Plain),
+            ("--release", Plain),
+            ("--", Plain),
+            ("./scripts/web.sh", Plain),
+            ("https://example.com/a.git#main", Plain),
+        ])
+    );
+    // What controls the shell still stands out.
+    assert_eq!(
+        tokens("if make -j4 2>&1 | tee ~/out.log; then echo \"ok\" # done"),
+        owned(&[
+            ("if", Keyword),
+            ("make", Plain),
+            ("-j4", Plain),
+            ("2", Number),
+            (">", Operator),
+            ("&", Operator),
+            ("1", Number),
+            ("|", Operator),
+            ("tee", Plain),
+            ("~/out.log", Plain),
+            (";", Punctuation),
+            ("then", Keyword),
+            ("echo", Plain),
+            ("\"ok\"", String),
+            ("# done", Comment),
+        ])
+    );
+    // Other languages keep their operators.
+    let rust = highlight_line(Language::Rust, "a - b / c");
+    assert_eq!(rust.iter().filter(|span| span.kind == Operator).count(), 2);
 }
 
 #[test]
