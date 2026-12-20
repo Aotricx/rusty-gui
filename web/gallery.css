@@ -1,0 +1,8 @@
+html, body { margin:0; height:100%; overflow:hidden; font:1rem system-ui,sans-serif }
+#gallery { position:absolute; inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+#gallery p { margin:2rem }
+.rg-surface { position:relative; width:100%; height:100%; overflow:hidden; isolation:isolate; overscroll-behavior:contain }
+.rg-surface canvas { display:block; width:100%; height:100%; touch-action:none; outline:none }
+.rg-tree, .rg-editor { position:absolute; inset:0; pointer-events:none; opacity:0; overflow:hidden }
+.rg-tree > * { position:absolute; margin:0; padding:0; border:none; overflow:hidden }
+.rg-editor { inset:auto; resize:none; font:16px system-ui; width:1px; height:1px; margin:0; padding:0; border:none }

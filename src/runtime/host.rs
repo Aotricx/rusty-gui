@@ -5,6 +5,7 @@ use crate::devtools::{
     self, FrameTimes, Inspector, InspectorReport, OverlaySnapshot, inspector as inspect, overlay,
     panel::IdPool,
 };
+use crate::runtime::Instant;
 use crate::{
     core::{Invalidation, RedrawRequest, WindowId},
     error::{Error, RenderError},
@@ -28,7 +29,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// One application driver and persistent tree for a native or headless window.

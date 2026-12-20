@@ -20,7 +20,7 @@
 
 <br>
 
-`rusty-gui` builds an entire cross-platform desktop UI stack from scratch on **Rust `std` and thin OS FFI** — with **strictly zero third-party crates** in `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`. Everything from perceptual OKLCH theme generation, calm bounce-free animations, and pure-Rust TrueType rasterization to Metal GPU rendering, Markdown syntax highlighting, a VT100 terminal emulator, and automated geometry/contrast probing lives in one fast-compiling crate.
+`rusty-gui` builds a cross-platform UI stack on **Rust `std` and thin OS FFI** — with **strictly zero third-party crates** in `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`. Everything from perceptual OKLCH theme generation, calm bounce-free animations, and pure-Rust TrueType rasterization to Metal GPU rendering, Markdown syntax highlighting, a VT100 terminal emulator, and automated geometry/contrast probing lives in one fast-compiling crate.
 
 <p align="center">
   <img src="docs/assets/demos/dashboard.gif" alt="rusty-gui System Monitor Dashboard" width="100%">
@@ -30,6 +30,12 @@
 </p>
 
 ---
+
+## Browser and native mobile
+
+[Build and embed a web application](docs/PORTABLE.md) or [export HTML and CSS](docs/SITES.md).
+Run `./scripts/web.sh` with the Rust WebAssembly target and Node installed to create the site and interactive gallery in `.private/www`.
+The same Rust gallery runs on [iOS](mobile/ios/README.md) and [Android](mobile/android/README.md).
 
 ## Interactive Demo Gallery
 
@@ -235,6 +241,9 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 | **macOS** | Pure `extern "C"` AppKit, Metal GPU (with CPU fallback), CoreText emoji/CJK, `NSTextInputClient` IME, `NSMenu`/`NSOpenPanel`/`NSDraggingDestination`, Accessibility bridge | Native CI & offscreen Metal GPU verified |
 | **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; live X11 testing welcome |
 | **Windows** | Pure `extern "system"` Win32 (`user32` / `gdi32` / `shell32`) GDI windowing + `WM_DROPFILES` | Native Windows CI verified; live window testing welcome |
+| **Web** | WebAssembly + Canvas 2D + accessibility DOM, semantic HTML/CSS | Node and Chrome checks |
+| **iOS** | UIKit, Core Graphics, Core Text | Simulator smoke test and unsigned arm64 device build |
+| **Android** | Android Canvas and JNI | ARM64 and x86_64 APK builds, device test script |
 | **Headless (All OS)** | `HeadlessHost` 64×64 tiled CPU renderer, PNG export, `probe::audit_tree` | Verified on Linux, macOS & Windows CI |
 
 ---

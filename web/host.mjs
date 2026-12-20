@@ -1,0 +1,235 @@
+// Framework entry. A mount owns one isolated WASM instance, scene and event loop.
+import { renderer, font } from './scene.mjs';
+import { accessibility } from './access.mjs';
+
+export async function mount(root,url,{route='',dark=false}={}) {
+    const surface=document.createElement('div'), canvas=document.createElement('canvas');
+    const editor=document.createElement('textarea'), tree=document.createElement('div');
+    surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
+    canvas.tabIndex=0; canvas.setAttribute('role','application');
+    canvas.setAttribute('aria-label',root.getAttribute('aria-label')||'Application');
+    editor.tabIndex=-1; editor.autocomplete='off';editor.spellcheck=false;
+    editor.setAttribute('aria-label','Text input');
+    surface.append(canvas,tree,editor);
+    const ctx=canvas.getContext('2d',{alpha:false});
+    if (!ctx) throw Error('Canvas 2D unavailable');
+    const measure=document.createElement('canvas').getContext('2d');
+    const encoder=new TextEncoder(), decoder=new TextDecoder();
+    const decode=bytes=>decoder.decode(bytes);
+    const paint=renderer(ctx,decode);
+    let api;
+    const string=(ptr,n)=>decode(new Uint8Array(api.memory.buffer,ptr,n));
+    let wake, due=Infinity;
+    const imports={env:{
+        rg_wake_after(delay){
+            const deadline=performance.now()+delay;
+            if(deadline>=due)return;
+            due=deadline;
+            clearTimeout(wake);
+            wake=setTimeout(()=>{ due=Infinity;send(28); },Math.min(delay,2147483647));
+        },
+        rg_measure(ptr,len,size,weight) {
+            measure.font=font(size,weight);
+            return measure.measureText(string(ptr,len)).width;
+        },
+        rg_epoch_days:()=>Math.floor(Date.now()/86400000),
+        rg_now_ms:()=>performance.now()
+    }};
+    const response=await fetch(url,{credentials:'same-origin'});
+    if (!response.ok) throw Error('WASM load failed: '+response.status);
+    const streaming=WebAssembly.instantiateStreaming && response.headers.get('Content-Type')?.split(';')[0]==='application/wasm';
+    const result=await (streaming?WebAssembly.instantiateStreaming(response,imports):
+        WebAssembly.instantiate(await response.arrayBuffer(),imports));
+    api=result.instance.exports;
+    function write(text,allocate=api.rg_buffer) {
+        const bytes=encoder.encode(text), ptr=allocate(bytes.length);
+        if (!ptr && bytes.length) return false;
+        new Uint8Array(api.memory.buffer,ptr,bytes.length).set(bytes);
+        return true;
+    }
+    const motion=matchMedia('(prefers-reduced-motion: reduce)');
+    if(!write(route,api.rg_route)) throw Error('Route too long');
+    api.rg_init(+dark,+motion.matches);
+    const events=new AbortController();
+    const on=(target,name,f,opts={})=>target.addEventListener(name,f,{...opts,signal:events.signal});
+    let scheduled=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
+    let click, escapeTab=false;
+    let composition=false, editing=false, drag, inertia=0;
+    const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
+    function request() {
+        if(!(flags&6)||scheduled||disposed||document.hidden)return;
+        scheduled=requestAnimationFrame(frame);
+    }
+    function send(kind,x=0,y=0,a=0,b=0,mods=0,text='') {
+        if(disposed || (text && !write(text)))return 0;
+        flags=api.rg_event(kind,x,y,a,b,mods);
+        if(kind===1)canvas.style.cursor=cursors[api.rg_cursor()]||'default';
+        request();
+        return flags;
+    }
+    const sync=accessibility(tree,send);
+    function draw(){
+        flags=api.rg_frame();
+        if(flags&2) {
+            const ptr=api.rg_data(),len=api.rg_size();
+            paint(api.memory.buffer,ptr,len,scale,api);
+            const current=api.rg_access_revision();
+            if(current!==revision){
+                nodes=JSON.parse(string(api.rg_access(),api.rg_access_size()));
+                sync(nodes);revision=current;
+            }
+            editing=!!(flags&8);
+            if(editing) {
+                editor.style.left=api.rg_caret(0)+'px';editor.style.top=api.rg_caret(1)+'px';
+                editor.setAttribute('aria-label',nodes.find(n=>n.focused&&/Box$/.test(n.role))?.label||'Text input');
+            }
+            if(surface.contains(document.activeElement) && !composition && !tree.contains(document.activeElement)){
+                const active=editing?editor:canvas;
+                if(document.activeElement!==active)active.focus({preventScroll:true});
+            }
+        }
+        flags &= ~2;
+        request();
+    }
+    function frame(now){
+        scheduled=0;
+        if(flags&4) flags=api.rg_event(0,0,0,last?Math.min(64,now-last):0,0,0);
+        draw(); last=scheduled?now:0;
+    }
+    function resize() {
+        const w=surface.clientWidth,h=surface.clientHeight;
+        if(!w || !h || disposed)return;
+        scale=Math.max(1,Math.min(4,devicePixelRatio||1,Math.sqrt(16000000/(w*h))));
+        canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+        flags=api.rg_resize(w,h,scale,+(w<600||matchMedia('(pointer:coarse)').matches));
+        draw();
+    }
+    const mods=e=>+e.shiftKey|(+e.ctrlKey<<1)|(+e.altKey<<2)|(+e.metaKey<<3);
+    const point=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
+    const key=(k,name,e)=>send(k,0,0,0,0,e?mods(e):0,name);
+    const text=s=>send(9,0,0,0,0,0,s);
+    function stopInertia(){
+        if(inertia) {cancelAnimationFrame(inertia);inertia=0;send(6);}
+    }
+    on(canvas,'pointerdown',e=>{
+        if(!e.isPrimary)return;
+        e.preventDefault();stopInertia();
+        const [x,y]=point(e);
+        const touch=e.pointerType==='touch';
+        const slide=touch && nodes.some(n=>n.role==='Slider'&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
+        drag={x,y,px:x,py:y,time:e.timeStamp,touch,slide,scroll:false,vx:0,vy:0};
+        if(canvas.hasPointerCapture(e.pointerId)||e.isTrusted)canvas.setPointerCapture(e.pointerId);
+        if(!editing)canvas.focus({preventScroll:true});
+        if(!touch||slide) {
+            send(2,x,y,e.button,0,mods(e));
+            const repeat=click&&click.button===e.button&&e.timeStamp-click.at<450&&Math.hypot(x-click.x,y-click.y)<5;
+            click={x,y,button:e.button,at:e.timeStamp,count:repeat?click.count+1:1};
+            if(click.count>1)send(19,x,y,e.button,click.count,mods(e));
+        }
+    });
+    on(canvas,'pointermove',e=>{
+        if(!e.isPrimary)return;
+        const [x,y]=point(e);
+        if(drag?.touch&&!drag.slide) {
+            const d=drag;
+            if(!d.scroll) {
+                if(Math.hypot(x-d.x,y-d.y)<7)return;
+                d.scroll=true; d.horizontal=Math.abs(x-d.x)>Math.abs(y-d.y);
+                send(5,d.x,d.y);
+            }
+            const dt=Math.max(1,e.timeStamp-d.time);
+            const dx=d.horizontal?d.px-x:0, dy=d.horizontal?0:d.py-y;
+            send(4,d.x,d.y,dx,dy);
+            d.vx=dx/dt;d.vy=dy/dt;d.px=x;d.py=y;d.time=e.timeStamp;
+        }else send(1,x,y);
+    });
+    function release(e){
+        if(!drag||!e.isPrimary)return;
+        const [x,y]=point(e), d=drag;
+        drag=null;
+        const cancel=e.type!=='pointerup';
+        if(d.scroll){
+            if(cancel||motion.matches||e.timeStamp-d.time>75)return send(6,d.x,d.y);
+            let prev=performance.now();
+            function coast(now){
+                const dt=Math.max(1,Math.min(now-prev,32));prev=now;
+                const decay=Math.exp(-dt/230);
+                d.vx*=decay;d.vy*=decay;
+                if(Math.hypot(d.vx,d.vy)<0.025)return stopInertia();
+                send(4,d.x,d.y,d.vx*dt,d.vy*dt);
+                inertia=requestAnimationFrame(coast);
+            }
+            inertia=requestAnimationFrame(coast);
+            return;
+        }
+        if(d.touch&&!d.slide){
+            if(cancel)return;
+            send(2,d.x,d.y,0,0,mods(e));
+        }
+        send(3,cancel?-1:x,cancel?-1:y,e.button,0,mods(e));
+        // Mobile keyboards require focus inside a trusted gesture.
+        if(!cancel){draw();(editing?editor:canvas).focus({preventScroll:true});}
+    }
+    on(canvas,'pointerup',release);on(canvas,'pointercancel',release);
+    on(canvas,'pointerleave',()=>{if(!drag)send(1,-1,-1);});
+    on(canvas,'contextmenu',e=>{if(send(18,...point(e))&1)e.preventDefault();});
+    on(canvas,'wheel',e=>{
+        if(e.ctrlKey)return; // preserve browser zoom
+        const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight:1;
+        if(!wheelEnd)send(5,x,y);
+        const horizontal=e.shiftKey&&!e.deltaX;
+        const result=send(4,x,y,(horizontal?e.deltaY:e.deltaX)*unit,horizontal?0:e.deltaY*unit,mods(e));
+        if(result&1)e.preventDefault();
+        clearTimeout(wheelEnd);
+        wheelEnd=setTimeout(()=>{wheelEnd=0;send(6,x,y);},110);
+    },{passive:false});
+    on(surface,'keydown',e=>{
+        if(e.isComposing||composition)return;
+        if((e.metaKey||e.ctrlKey)&&/^[cvx]$/i.test(e.key))return;
+        // Escape followed by Tab exits even applications with cyclic navigation.
+        if(e.key==='Tab'&&escapeTab){escapeTab=false;return;}
+        const r=key(7,e.key,e);
+        escapeTab=e.key==='Escape'&&!(r&1);
+        if(r&1)e.preventDefault();
+        if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
+    });
+    on(surface,'keyup',e=>{if(!e.isComposing)key(8,e.key,e);});
+    on(editor,'compositionstart',()=>{composition=true;send(10);});
+    on(editor,'compositionupdate',e=>send(11,0,0,0,0,0,e.data));
+    on(editor,'compositionend',e=>{composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
+    on(editor,'beforeinput',e=>{
+        if(e.isComposing||composition||!e.cancelable)return;
+        const command={deleteContentBackward:'Backspace',deleteContentForward:'Delete',insertLineBreak:'Enter',insertParagraph:'Enter'}[e.inputType];
+        if(command){e.preventDefault();key(7,command);}
+        else if(e.inputType==='insertText'&&e.data){e.preventDefault();text(e.data);}
+    });
+    on(editor,'input',e=>{if(!composition&&!e.isComposing){if(editor.value)text(editor.value);editor.value='';}});
+    for(const op of ['copy','cut','paste'])on(surface,op,e=>{
+        if(!e.clipboardData)return;
+        const result=send(op==='paste'?23:op==='copy'?24:25,0,0,0,0,0,op==='paste'?e.clipboardData.getData('text/plain'):'');
+        if(result&1){
+            if(op!=='paste')e.clipboardData.setData('text/plain',string(api.rg_clip(),api.rg_clip_size()));
+            e.preventDefault();
+        }
+    });
+    on(surface,'focusin',e=>{if(!surface.contains(e.relatedTarget))send(15);});
+    on(surface,'focusout',e=>{if(!surface.contains(e.relatedTarget)){stopInertia();drag=null;send(14);}});
+    on(document,'visibilitychange',()=>{
+        if(document.hidden){stopInertia();cancelAnimationFrame(scheduled);scheduled=last=0;}
+        else request();
+    });
+    on(window,'resize',resize);
+    on(motion,'change',()=>send(20,0,0,+motion.matches));
+    const observer=new ResizeObserver(resize);
+    const previous=[...root.childNodes];
+    root.replaceChildren(surface);
+    function destroy(){
+        if(disposed)return;
+        disposed=true;clearTimeout(wake);events.abort();observer.disconnect();clearTimeout(wheelEnd);
+        cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);api.rg_destroy();
+        if(surface.parentNode===root)root.replaceChildren(...previous);
+    }
+    try {resize();observer.observe(surface);}
+    catch(error){destroy();throw error;}
+    return {destroy};
+}

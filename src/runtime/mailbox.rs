@@ -1,10 +1,11 @@
 //! Thread-safe runtime mailbox with coalesced host wakeups and bounded drain budgets.
 
+use crate::runtime::Instant;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Events delivered from background tasks, timers, subscriptions, and UI loops into the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,7 +254,11 @@ impl<M> RuntimeMailbox<M> {
     /// `timeout` elapses.
     ///
     /// Returns `true` if the mailbox is non-empty when returning.
+    /// On WebAssembly this returns immediately to avoid blocking the browser.
     pub fn wait_for_event(&self, timeout: Duration) -> bool {
+        if cfg!(target_arch = "wasm32") {
+            return !self.is_empty();
+        }
         let queue = self
             .inner
             .queue

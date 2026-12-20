@@ -1,13 +1,14 @@
 //! Deadline-ordered timer queue and background [`TimerThread`] built on [`BinaryHeap`] and
 //! [`Condvar`].
 
+use crate::runtime::Instant;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A recurrence must be representable and advance even on coarse clocks.
 pub(super) fn recurring_deadline(now: Instant, interval: Duration) -> Option<Instant> {
@@ -367,7 +368,7 @@ impl fmt::Debug for TimerThread {
 }
 
 impl TimerThread {
-    /// Spawns a new [`TimerThread`].
+    /// Spawns a new [`TimerThread`]. On WebAssembly, call `poll_once` on the event loop.
     #[must_use]
     pub fn new() -> Self {
         let inner = Arc::new(TimerThreadInner {
@@ -380,6 +381,12 @@ impl TimerThread {
             stopping: AtomicBool::new(false),
         });
 
+        if cfg!(target_arch = "wasm32") {
+            return Self {
+                inner,
+                handle: Mutex::new(None),
+            };
+        }
         let shared = Arc::clone(&inner);
         let builder = thread::Builder::new().name("rusty-gui-timer".to_string());
         let handle = match builder.spawn(move || timer_loop(&shared)) {
@@ -561,43 +568,86 @@ fn timer_loop(inner: &TimerThreadInner) {
             }
         };
 
-        // Invoke timer callback completely outside the queue lock.
-        match ready {
-            ReadyTimer::OneShot { fired_at, callback } => {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                    callback(fired_at);
-                }));
-            }
-            ReadyTimer::Repeating {
-                id,
-                generation,
-                fired_at,
-                interval,
-                next_deadline,
-                mut callback,
-            } => {
-                let keep_going: bool =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(fired_at)))
-                        .unwrap_or_default();
+        invoke(inner, ready);
+    }
+}
 
-                if keep_going && !inner.stopping.load(Ordering::Acquire) {
-                    let mut state = inner.state.lock().unwrap_or_else(PoisonError::into_inner);
-                    state.in_flight_repeating.remove(&id);
-                    let was_cancelled = state.cancelled_in_flight.remove(&id);
-                    if !was_cancelled && !inner.stopping.load(Ordering::Acquire) {
-                        state.queue.finish_repeating(
-                            id,
-                            generation,
-                            interval,
-                            next_deadline,
-                            callback,
-                        );
-                    }
-                } else {
-                    let mut state = inner.state.lock().unwrap_or_else(PoisonError::into_inner);
-                    state.in_flight_repeating.remove(&id);
-                    state.cancelled_in_flight.remove(&id);
+#[cfg(target_arch = "wasm32")]
+impl TimerThread {
+    /// Earliest active browser deadline.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .queue
+            .next_deadline()
+    }
+
+    /// Run at most one due timer on the event loop without blocking.
+    /// Missed periodic ticks collapse to one when a background tab resumes.
+    pub fn poll_once(&self, now: Instant) -> bool {
+        let ready = {
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(mut ready) = state.queue.pop_next_ready(now) else {
+                return false;
+            };
+            if let ReadyTimer::Repeating {
+                id,
+                next_deadline,
+                interval,
+                ..
+            } = &mut ready
+            {
+                state.in_flight_repeating.insert(*id);
+                if *next_deadline <= now {
+                    *next_deadline = recurring_deadline(now, *interval).unwrap_or(*next_deadline);
                 }
+            }
+            ready
+        };
+        invoke(&self.inner, ready);
+        true
+    }
+}
+
+fn invoke(inner: &TimerThreadInner, ready: ReadyTimer) {
+    // Invoke timer callback completely outside the queue lock.
+    match ready {
+        ReadyTimer::OneShot { fired_at, callback } => {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                callback(fired_at);
+            }));
+        }
+        ReadyTimer::Repeating {
+            id,
+            generation,
+            fired_at,
+            interval,
+            next_deadline,
+            mut callback,
+        } => {
+            let keep_going: bool =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(fired_at)))
+                    .unwrap_or_default();
+
+            if keep_going && !inner.stopping.load(Ordering::Acquire) {
+                let mut state = inner.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.in_flight_repeating.remove(&id);
+                let was_cancelled = state.cancelled_in_flight.remove(&id);
+                if !was_cancelled && !inner.stopping.load(Ordering::Acquire) {
+                    state
+                        .queue
+                        .finish_repeating(id, generation, interval, next_deadline, callback);
+                }
+            } else {
+                let mut state = inner.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.in_flight_repeating.remove(&id);
+                state.cancelled_in_flight.remove(&id);
             }
         }
     }
@@ -653,6 +703,9 @@ impl TimerBackend {
 
     pub(crate) fn next_deterministic_deadline(&self) -> Option<Instant> {
         match self {
+            #[cfg(target_arch = "wasm32")]
+            Self::Threaded(thread) => thread.next_deadline(),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Threaded(_) => None,
             Self::Deterministic(queue) => queue
                 .lock()

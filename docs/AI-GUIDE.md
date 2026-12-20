@@ -5,6 +5,10 @@
 
 ---
 
+## Picking a platform
+
+Use [portable application hosts](PORTABLE.md) to share a root widget between the browser, iOS and Android. The [browser runtime](PORTABLE-RUNTIME.md) is cooperative. Use [semantic HTML and CSS](SITES.md) for static and server-rendered pages. Native desktop windows and headless snapshots use the APIs below.
+
 ## 1. The 30-Second Mental Model
 
 `rusty-gui` gives you **two complementary ways** to build UIs, both backed by the same OKLCH design system, TrueType/CoreText font engine, SDF 2D painter, Metal GPU / tiled CPU renderer, and automated geometry prober:

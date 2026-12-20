@@ -1,0 +1,497 @@
+//! Portable scene and input bridge for browser, Android, and UIKit hosts.
+//! The application and its drawing surfaces belong to the platform UI thread.
+mod exports;
+mod scene;
+use super::headless::HeadlessHost;
+use crate::{
+    ipc::{JsonValue, to_json_string},
+    *,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt::Write,
+};
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn utc_days() -> u64 {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn rg_epoch_days() -> f64;
+    }
+    // SAFETY: synchronous clock import, no pointers or callbacks.
+    unsafe { rg_epoch_days() as u64 }
+}
+
+type Textures = HashMap<u32, std::sync::Arc<crate::scene::ImageData>>;
+type Measure = fn(&str, f32, i32) -> f32;
+type Metrics = HashMap<(u32, i32), HashMap<String, f32>>;
+thread_local! {
+    static MEASURE:Cell<Option<Measure>>=const{Cell::new(None)};
+    static CACHE:RefCell<(usize,Metrics)>=RefCell::new((0,HashMap::new()));
+    static CLIP:RefCell<Option<Option<String>>>=const{RefCell::new(None)};
+}
+
+/// Registers a synchronous text measurement callback for the current UI thread.
+/// Call before constructing widgets, and clear it on teardown or font changes.
+pub fn set_measure(callback: Option<Measure>) {
+    MEASURE.set(callback);
+    CACHE.with_borrow_mut(|cache| *cache = (0, HashMap::new()));
+}
+pub(super) fn weight(w: FontWeight) -> i32 {
+    match w {
+        FontWeight::Regular => 400,
+        FontWeight::Medium => 500,
+        FontWeight::SemiBold => 600,
+    }
+}
+pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
+    let cb = MEASURE.get()?;
+    let key = (size.to_bits(), weight(w));
+    if let Some(width) = CACHE.with_borrow(|(_, fonts)| fonts.get(&key)?.get(text).copied()) {
+        return Some(width);
+    }
+    let n = cb(text, size, key.1);
+    if !n.is_finite() || n < 0. {
+        return None;
+    }
+    if text.len() <= 512 {
+        CACHE.with_borrow_mut(|(count, fonts)| {
+            if *count >= 4096 {
+                fonts.clear();
+                *count = 0;
+            }
+            fonts.entry(key).or_default().insert(text.to_owned(), n);
+            *count += 1;
+        });
+    }
+    Some(n)
+}
+
+pub(crate) fn read_clipboard() -> Option<Option<String>> {
+    CLIP.with_borrow(Clone::clone)
+}
+pub(crate) fn write_clipboard(text: &str) -> bool {
+    CLIP.with_borrow_mut(|slot| {
+        if let Some(s) = slot {
+            *s = Some(text.to_owned());
+            true
+        } else {
+            false
+        }
+    })
+}
+fn key(s: &str) -> Key {
+    match s {
+        "Enter" => Key::Enter,
+        "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "ArrowLeft" => Key::ArrowLeft,
+        "ArrowRight" => Key::ArrowRight,
+        "ArrowUp" => Key::ArrowUp,
+        "ArrowDown" => Key::ArrowDown,
+        "Tab" => Key::Tab,
+        "Escape" => Key::Escape,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        _ => s
+            .chars()
+            .next()
+            .filter(|c| c.len_utf8() == s.len())
+            .map_or(Key::Unknown, Key::Character),
+    }
+}
+/// A widget surface driven by the operating system's display clock.
+pub struct PortableHost<W: Widget> {
+    /// Shared focus, layout, and event machinery.
+    pub host: HeadlessHost<W>,
+    dirty: bool,
+    stream: Vec<u8>,
+    textures: Textures,
+    previous_focus: Option<WidgetId>,
+    document: Option<(WidgetId, (String, std::ops::Range<usize>))>,
+    doc_revision: u32,
+    editor_session: u32,
+    revision: u32,
+    access_dirty: bool,
+    text: Vec<u8>,
+    semantics: String,
+    ids: HashMap<WidgetId, u32>,
+    next: u32,
+    caret: Option<Rect>,
+    clip: String,
+    reduced: fn(&mut W, bool),
+}
+impl<W: Widget> PortableHost<W> {
+    /// Creates a pending surface. Set dimensions with [Self::resize] before presentation.
+    pub fn new(widget: W, theme: Theme) -> Self {
+        Self {
+            host: HeadlessHost::new(widget, theme, 1, 1, 1., false).with_padding(Insets::all(0.)),
+            dirty: true,
+            stream: vec![],
+            textures: HashMap::new(),
+            previous_focus: None,
+            document: None,
+            doc_revision: 0,
+            editor_session: 0,
+            revision: 0,
+            access_dirty: true,
+            text: vec![],
+            semantics: String::new(),
+            ids: HashMap::new(),
+            next: 1,
+            caret: None,
+            clip: String::new(),
+            reduced: |_, _| {},
+        }
+    }
+    /// Propagates reduced motion into applications with their own themes.
+    pub fn on_motion(mut self, callback: fn(&mut W, bool)) -> Self {
+        self.reduced = callback;
+        self
+    }
+    /// Limits input storage to one MiB per event. Larger requests return an empty slice.
+    pub fn buffer(&mut self, n: usize) -> &mut [u8] {
+        self.text.resize(if n <= 1 << 20 { n } else { 0 }, 0);
+        &mut self.text
+    }
+    /// Lookup a zero-copy texture for the current frame only.
+    pub fn texture(&self, id: u32) -> Option<&[u8]> {
+        self.textures.get(&id).map(|image| image.rgba())
+    }
+    /// Changes only when the serialized accessibility snapshot changes.
+    pub fn access_revision(&self) -> u32 {
+        self.revision
+    }
+    /// Last scene stream, in little-endian portable format v1.
+    pub fn data(&self) -> &[u8] {
+        &self.stream
+    }
+    /// UTF-8 accessibility snapshot for the last presented scene.
+    pub fn access(&self) -> &[u8] {
+        self.semantics.as_bytes()
+    }
+    /// Committed editor text and UTF-16 selection, available only for eligible fields.
+    pub fn document(&self) -> Option<(&str, std::ops::Range<usize>)> {
+        self.document
+            .as_ref()
+            .map(|(_, (text, selection))| (text.as_str(), selection.clone()))
+    }
+    /// Version of the active input document, including selection.
+    pub fn document_revision(&self) -> u32 {
+        self.doc_revision
+    }
+    /// Token for the current editor connection. Zero means no input context.
+    pub fn editor_id(&self) -> u32 {
+        if self.document.is_some() {
+            self.editor_session
+        } else {
+            0
+        }
+    }
+    /// Last copied text for an OS clipboard write.
+    pub fn copied(&self) -> &[u8] {
+        self.clip.as_bytes()
+    }
+    /// Logical insertion point of the focused editor.
+    pub fn caret(&self) -> Option<Rect> {
+        self.caret
+    }
+    fn flags(&self) -> i32 {
+        (i32::from(self.dirty) * 2)
+            | (i32::from(self.host.is_tick_armed()) * 4)
+            | (i32::from(self.caret.is_some()) * 8)
+    }
+    /// Updates dimensions without replacing the widget tree.
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32, compact: bool) -> i32 {
+        if ![width, height, scale]
+            .iter()
+            .all(|n| n.is_finite() && *n > 0.)
+        {
+            return self.flags();
+        }
+        let (w, h) = (
+            width.round().clamp(1., 16384.) as u32,
+            height.round().clamp(1., 16384.) as u32,
+        );
+        self.host.width = w;
+        self.host.height = h;
+        self.host.scale_factor = scale.clamp(1., 4.);
+        self.host.compact = compact;
+        self.host
+            .dispatch(&Event::Resize(Size::new(w as f32, h as f32)));
+        self.dirty = true;
+        self.flags()
+    }
+    /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8.
+    pub fn event(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
+        let take = || String::from_utf8_lossy(&self.text).into_owned();
+        let text = if self.text.is_empty() {
+            String::new()
+        } else {
+            take()
+        };
+        self.text.clear();
+        if ![x, y, a, b].iter().all(|n| n.is_finite()) {
+            return self.flags();
+        }
+        let modifiers = Modifiers {
+            shift: mods & 1 != 0,
+            ctrl: mods & 10 != 0,
+            alt: mods & 4 != 0,
+            meta: mods & 8 != 0,
+        };
+        let button = match a as i32 {
+            1 => MouseButton::Middle,
+            2 => MouseButton::Right,
+            _ => MouseButton::Left,
+        };
+        let pos = Point::new(x, y);
+        let r = match kind {
+            28 => self.host.dispatch(&Event::Tick { dt_ms: 0. }),
+            0 => self
+                .host
+                .step_tick(a.clamp(0., 100.))
+                .unwrap_or(EventResponse::IGNORED),
+            16 | 17 | 21 | 26 | 27 => {
+                let Some((&id, _)) = self.ids.iter().find(|(_, n)| **n == a as u32) else {
+                    return self.flags();
+                };
+                let action = match kind {
+                    16 => AccessAction::Press,
+                    17 => AccessAction::SetValueText(text),
+                    26 => AccessAction::Increment,
+                    27 => AccessAction::Decrement,
+                    _ => AccessAction::Focus,
+                };
+                self.access_dirty = true;
+                self.host.perform_accessibility_action(id, &action)
+            }
+            20 => {
+                self.host.theme.motion.reduced = a != 0.;
+                (self.reduced)(&mut self.host.widget, a != 0.);
+                EventResponse::HANDLED_REPAINT
+            }
+            _ => {
+                let event = match kind {
+                    1 => Event::PointerMove(pos),
+                    2 => Event::PointerDown {
+                        pos,
+                        button,
+                        modifiers,
+                    },
+                    3 => Event::PointerUp {
+                        pos,
+                        button,
+                        modifiers,
+                    },
+                    4 => Event::Scroll {
+                        pos,
+                        delta_x: a,
+                        delta_y: b,
+                        modifiers,
+                    },
+                    5 | 6 => Event::ScrollPhase {
+                        pos,
+                        phase: if kind == 5 {
+                            ScrollPhase::Began
+                        } else {
+                            ScrollPhase::Ended
+                        },
+                    },
+                    7 => Event::KeyDown {
+                        key: key(&text),
+                        modifiers,
+                    },
+                    8 => Event::KeyUp {
+                        key: key(&text),
+                        modifiers,
+                    },
+                    9 => Event::TextInput(text),
+                    10 => Event::Ime(ImeEvent::Start),
+                    11 => Event::Ime(ImeEvent::Preedit {
+                        text,
+                        selection: None,
+                        replacement: None,
+                    }),
+                    12 => Event::Ime(ImeEvent::Commit {
+                        text,
+                        replacement: None,
+                    }),
+                    13 => Event::Ime(ImeEvent::Cancel),
+                    14 => Event::FocusLost,
+                    15 => Event::FocusGained,
+                    18 => Event::ContextMenu { pos },
+                    19 => Event::MultiClick {
+                        pos,
+                        button,
+                        count: b as u8,
+                        modifiers,
+                    },
+                    22 => Event::Magnify { pos, delta: a },
+                    23..=25 => {
+                        self.clip.clear();
+                        CLIP.with_borrow_mut(|slot| *slot = Some((kind == 23).then_some(text)));
+                        Event::KeyDown {
+                            key: Key::Character(match kind {
+                                23 => 'v',
+                                24 => 'c',
+                                _ => 'x',
+                            }),
+                            modifiers: Modifiers {
+                                ctrl: true,
+                                meta: cfg!(target_os = "macos"),
+                                ..Default::default()
+                            },
+                        }
+                    }
+                    _ => return self.flags(),
+                };
+                let response = self.host.dispatch(&event);
+                if (23..=25).contains(&kind) {
+                    let content = CLIP.take().flatten();
+                    if kind != 23 {
+                        self.clip = content.unwrap_or_default();
+                    }
+                }
+                response
+            }
+        };
+        self.dirty |=
+            r.needs_repaint || r.request_focus || r.release_focus || kind == 14 || kind == 15;
+        self.flags() | i32::from(r.handled)
+    }
+    /// Produces at most one frame per call and skips idle work entirely.
+    pub fn frame(&mut self) -> i32 {
+        if !self.dirty {
+            return self.flags();
+        }
+        let (scene, changed) = self.host.record_with_changes();
+        scene::encode(
+            &mut self.stream,
+            &scene,
+            self.host.viewport(),
+            &mut self.textures,
+        );
+        let previous_caret = self.caret;
+        self.caret = None;
+        let document = crate::input::query_editor(|| {
+            if self.host.focused.is_some() {
+                self.caret = self.host.widget.ime_cursor_rect(&self.host.context());
+            }
+        })
+        .filter(|_| self.caret.is_some());
+        if self.document != document {
+            if self.document.as_ref().map(|d| d.0) != document.as_ref().map(|d| d.0) {
+                self.editor_session = self.editor_session.wrapping_add(1).max(1);
+            }
+            self.doc_revision = self.doc_revision.wrapping_add(1);
+            self.document = document;
+        }
+        if changed
+            || self.access_dirty
+            || self.previous_focus != self.host.focused
+            || self.caret != previous_caret
+        {
+            let previous = std::mem::take(&mut self.semantics);
+            self.snapshot();
+            if previous != self.semantics {
+                self.revision = self.revision.wrapping_add(1);
+            }
+            self.previous_focus = self.host.focused;
+            self.access_dirty = false;
+        }
+        self.dirty = false;
+        self.flags() | 2
+    }
+    fn snapshot(&mut self) {
+        let Some(layout) = self.host.current_layout() else {
+            return;
+        };
+        let tree = AccessibilityTree::from_layout(layout, self.host.focused);
+        let s = &mut self.semantics;
+        s.clear();
+        s.push('[');
+        let old = std::mem::take(&mut self.ids);
+        for n in tree.iter() {
+            let Some(r) = n.bounds.intersection(&self.host.viewport()) else {
+                continue;
+            };
+            if n.states.hidden {
+                continue;
+            }
+            let id = old.get(&n.id).copied().unwrap_or_else(|| {
+                let id = self.next;
+                self.next += 1;
+                id
+            });
+            self.ids.insert(n.id, id);
+            let focused = n.focused
+                || self.caret.is_some_and(|c| {
+                    n.bounds.contains(c.center())
+                        && matches!(
+                            n.access_role,
+                            AccessRole::TextBox
+                                | AccessRole::MultilineTextBox
+                                | AccessRole::SearchBox
+                                | AccessRole::ComboBox
+                        )
+                });
+            let quote = |s: String| to_json_string(&JsonValue::String(s));
+            if s.len() > 1 {
+                s.push(',');
+            }
+            let _ = write!(
+                s,
+                r#"{{"id":{id},"role":"{:?}","label":{},"x":{},"y":{},"w":{},"h":{},"disabled":{},"interactive":{},"focused":{},"value":{}"#,
+                n.access_role,
+                quote(n.label.clone()),
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+                n.states.disabled,
+                n.interactive,
+                focused,
+                quote(
+                    n.value
+                        .as_ref()
+                        .map(AccessValue::display)
+                        .unwrap_or_default()
+                )
+            );
+            for (key, value) in [
+                ("checked", n.states.checked.map(|t| t == Toggled::True)),
+                ("selected", n.states.selected),
+                ("expanded", n.states.expanded),
+            ] {
+                if let Some(v) = value {
+                    let _ = write!(s, ",\"{key}\":{v}");
+                }
+            }
+            s.push('}');
+        }
+        s.push(']');
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn now_ms() -> f64 {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn rg_now_ms() -> f64;
+    }
+    // SAFETY: a synchronous, argument-free monotonic clock import.
+    unsafe { rg_now_ms() }
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wake_after(delay_ms: f64) {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn rg_wake_after(delay: f64);
+    }
+    // SAFETY: schedules a later wake, never calls back synchronously.
+    unsafe { rg_wake_after(delay_ms) }
+}

@@ -121,6 +121,7 @@ impl Composition {
 
 type Document = (String, Range<usize>);
 thread_local! {
+    static PORTABLE: std::cell::RefCell<Option<Option<(crate::WidgetId, Document)>>> = const { std::cell::RefCell::new(None) };
     static DOCUMENT: std::cell::RefCell<Option<Option<Document>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -141,4 +142,23 @@ pub(crate) fn query_document(query: impl FnOnce()) -> Option<Document> {
     let prev = DOCUMENT.replace(Some(None));
     query();
     DOCUMENT.replace(prev).flatten()
+}
+
+/// Supply text only while responding to the corresponding input query.
+pub(crate) fn set_editor_document(id: crate::WidgetId, text: &str, selection: Range<usize>) {
+    set_ime_document(text, selection.clone());
+    if text.len() > 65536 {
+        return;
+    }
+    PORTABLE.with_borrow_mut(|slot| {
+        if let Some(out) = slot {
+            *out = utf8_to_utf16(text, selection).map(|range| (id, (text.to_owned(), range)));
+        }
+    });
+}
+
+pub(crate) fn query_editor(query: impl FnOnce()) -> Option<(crate::WidgetId, Document)> {
+    let prev = PORTABLE.replace(Some(None));
+    query();
+    PORTABLE.replace(prev).flatten()
 }
