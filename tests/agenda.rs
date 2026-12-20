@@ -84,3 +84,53 @@ fn time_finder_combines_busy_intervals_and_offers_selectable_openings() {
         }
     }
 }
+
+#[test]
+fn range_indicator_clears_the_button_and_keyboard_focus_ring() {
+    let date = SimpleDate::new(2026, 6, 18).unwrap();
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut h =
+                HeadlessHost::new(Agenda::new(date, vec![]), t.clone(), 390, 720, 2., compact);
+            h.focused = Some(h.widget.id());
+            for label in ["Day", "Week"] {
+                if label == "Week" {
+                    for key in [Key::Tab, Key::Enter] {
+                        h.dispatch(&Event::KeyDown {
+                            key,
+                            modifiers: Modifiers::default(),
+                        });
+                    }
+                    assert!(h.widget.is_week());
+                }
+                let tree = h.layout();
+                let button = tree
+                    .children
+                    .iter()
+                    .find(|n| n.label == label)
+                    .unwrap()
+                    .bounds;
+                let image = h.render();
+                let ring_edge = button.bottom() + t.focus_offset + t.focus_width;
+                let x = (button.center().x * 2.) as u32;
+                assert_ne!(
+                    image.pixel(x, (button.bottom() * 2.) as u32 - 1),
+                    t.palette.accent_ink
+                );
+                assert_eq!(
+                    image.pixel(x, (ring_edge * 2.) as u32 + 1),
+                    t.palette.surface
+                );
+                let y = ((ring_edge + t.spacing.s0_5 + t.focus_width * 0.5) * 2.) as u32;
+                for x in [
+                    button.x + t.spacing.s1,
+                    button.center().x,
+                    button.right() - t.spacing.s1,
+                ] {
+                    assert_eq!(image.pixel((x * 2.) as u32, y), t.palette.accent_ink);
+                }
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+            }
+        }
+    }
+}
