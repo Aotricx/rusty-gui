@@ -483,6 +483,9 @@ impl IconButton {
         use IconButtonVariant::*;
         let p = &ctx.theme.palette;
         if self.is_disabled() {
+            if self.variant == Ghost {
+                return (p.muted, p.bg.with_alpha(0.), None);
+            }
             return (p.muted, p.bg, Some(p.border_subtle));
         }
         let down = self.is_pressed() && self.is_hovered();

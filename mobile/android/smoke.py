@@ -54,6 +54,82 @@ def tap(node):
     adb("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
 
 
+def activate(label, controls):
+    node = find(label, controls)
+    assert node.get("enabled") == "true", f"{label} is disabled"
+    tap(node)
+    return nodes()
+
+
+def section(label, controls):
+    controls = activate(label, controls)
+    assert find(label, controls).get("selected") == "true", label
+    return controls
+
+
+def check_desktop(controls):
+    controls = section("Desk", controls)
+    find("Nova pointer", controls)
+    for action, state in (("Pause", "Agent paused"), ("Resume", "Agent working"),
+                          ("Take control", "You have control"), ("Hand back", "Agent working")):
+        controls = activate(action, controls)
+        assert find("Session controls", controls).get("text") == state, action
+        if action == "Take control":
+            find("You pointer", controls)
+            controls = activate("Local demo desktop", controls)
+            # A tap at the center is between the folders and the dock.
+            assert any("% × " in n.get("content-desc", "") for n in controls)
+        else:
+            find("Nova pointer", controls)
+    controls = activate("Next target", controls)
+    find("Target · Exports", controls)
+    capture("desktop")
+    return controls
+
+
+def check_threads(controls):
+    controls = section("Code", controls)
+    title = "Atlas, Review saved places,"
+    def row():
+        return next(n for n in controls if n.get("content-desc", "").startswith(title))
+    assert "Unread" in row().get("content-desc")
+    tap(row())
+    controls = nodes()
+    assert row().get("selected") == "true" and "Unread" not in row().get("content-desc")
+    return controls
+
+
+def file_item(label, controls):
+    # The footer repeats the selection as static text before the file rows.
+    return find(label, [n for n in controls if n.get("clickable") == "true"])
+
+
+def check_browser(controls):
+    controls = section("Tree", controls)
+    controls = activate("Folders", controls)
+    find("Folder tree", controls)
+    controls = activate("Folders", controls)
+    controls = activate("List view", controls)
+    controls = activate("Lagoon.png", controls)
+    item = file_item("Lagoon.png", controls)
+    assert item.get("selected") == "true"
+    # The footer may be below the fold. Enter opens the selected file, then
+    # Page Down reveals all preview controls without scrolling over the image.
+    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+    adb("shell", "input", "keyevent", "KEYCODE_PAGE_DOWN")
+    controls = nodes()
+    find("Close preview", controls)
+    controls = activate("Zoom in", controls)
+    assert find("Image zoom", controls).get("text") != "1.0×"
+    controls = activate("Fit image", controls)
+    assert find("Image zoom", controls).get("text") == "1.0×"
+    capture("file-preview")
+    controls = activate("Close preview", controls)
+    controls = activate("Grid view", controls)
+    assert height(file_item("Lagoon.png", controls)) > height(item)
+    return controls
+
+
 def capture(name):
     path = OUTPUT / (name + ".png")
     path.write_bytes(subprocess.check_output(["adb", "-s", serial, "exec-out", "screencap", "-p"]))
@@ -69,10 +145,11 @@ tap(before)
 controls = nodes()
 find("Light mode" if label == "Dark mode" else "Dark mode", controls)
 capture("after")
-for tab in ("Style", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail", "Input"):
-    tap(find(tab, controls))
-    controls = nodes()
-    assert find(tab, controls).get("selected") == "true", tab
+controls = check_desktop(controls)
+controls = check_threads(controls)
+controls = check_browser(controls)
+for tab in ("Style", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail", "Runs", "Input"):
+    controls = section(tab, controls)
 search = next(n for n in controls if n.get("class") == "android.widget.EditText")
 tap(search)
 adb("shell", "input", "text", "Rust")
@@ -85,13 +162,13 @@ controls = nodes()
 current = next(n for n in controls if n.get("class") == "android.widget.EditText")
 left, top, right, bottom = bounds(current)
 x, y = str((left+right)//2), str((top+bottom)//2)
-end = str(bounds(find("Mail", controls))[3] + height(current))
+end = str(bounds(find("Gallery sections", controls))[3] + height(current))
 adb("shell", "input", "swipe", x, y, x, end, "380")
 after = nodes()
 assert all(n.get("bounds") != current.get("bounds") for n in after), "Scroll had no effect"
 assert "mInputShown=true" not in adb("shell", "dumpsys", "input_method")
 capture("scrolled")
-print("Passed native launch, both themes, navigation, text input and scrolling")
+print("Passed native launch, themes, handoff, thread selection, previews, navigation, editing and scrolling")
 
 # Measure warm presentation separately from recording the Android display list.
 adb("shell", "dumpsys", "gfxinfo", PACKAGE, "reset")

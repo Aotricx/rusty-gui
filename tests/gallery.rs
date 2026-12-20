@@ -89,9 +89,12 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("calendar", "Agenda"),
                 ("email", "EmailView"),
                 ("runs", "AgentRuns"),
+                ("desktop", "DesktopView"),
+                ("code", "ThreadSidebar"),
+                ("browser", "FileBrowser"),
             ] {
                 let mut host = mount(section, mode, compact);
-                if compact && section == "runs" {
+                if compact && matches!(section, "runs" | "desktop" | "browser") {
                     // This shorter example fits a tall phone. Exercise both
                     // scroll limits on a shorter screen as well.
                     host.height = 540;
@@ -311,13 +314,7 @@ fn active_theme_reaches_every_page_and_window_gutter() {
     press(&mut h, "Round");
     press(&mut h, "Compact");
     press(&mut h, "Light mode");
-    for name in [
-        "Themes",
-        "Controls",
-        "Surfaces",
-        "Data & Activity",
-        "Overlays",
-    ] {
+    for name in ["Themes", "Controls", "Surfaces", "Activity", "Overlays"] {
         press(&mut h, name);
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             assert_eq!(h.widget.active_theme.mode, mode);
@@ -585,6 +582,9 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
                     "calendar",
                     "email",
                     "runs",
+                    "code",
+                    "desktop",
+                    "browser",
                 ] {
                     let mut host = mount(section, mode, compact);
                     host.width = width;
@@ -627,7 +627,7 @@ fn host_motion_override_is_reversible_even_during_modal_input() {
 fn loading_samples_only_animate_in_view() {
     let mut h = mount("themes", ThemeMode::Dark, false);
     press(&mut h, "Lively");
-    press(&mut h, "Data & Activity");
+    press(&mut h, "Activity");
     h.step_tick(250.);
     assert!(!h.is_tick_armed());
     let r = bounds(&mut h, "Skeleton");
@@ -691,6 +691,118 @@ fn startup_scrim_tracks_the_card_inside_its_border() {
                     "{mode:?} compact={compact} circle={circle}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn local_control_and_code_pages_are_interactive() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            let mut h = mount("desktop", mode, compact);
+            press(&mut h, "Next target");
+            for _ in 0..5 {
+                h.dispatch(&Event::Tick { dt_ms: 120. });
+            }
+            press(&mut h, "Pause");
+            press(&mut h, "Resume");
+            press(&mut h, "Take control");
+            assert!(find(&h.layout(), "DesktopView").unwrap().interactive);
+            press(&mut h, "DesktopView");
+            press(&mut h, "Hand back");
+            assert!(!find(&h.layout(), "DesktopView").unwrap().interactive);
+            press(&mut h, "Stop");
+            press(&mut h, "Restart");
+            bounds(&mut h, "Take control");
+            assert!(h.audit().is_empty());
+            let mut h = mount("code", mode, compact);
+            let before = find(&h.layout(), "ChangeReview").unwrap().id;
+            let row = find(&h.layout(), "ThreadSidebar").unwrap().children[2].bounds;
+            click_at(&mut h, "Review saved places", row.center());
+            assert_ne!(find(&h.layout(), "ChangeReview").unwrap().id, before);
+            let row = find(&h.layout(), "ThreadSidebar").unwrap().children[1].bounds;
+            click_at(&mut h, "Refine map controls", row.center());
+            assert_eq!(find(&h.layout(), "ChangeReview").unwrap().id, before);
+            assert!(h.audit().is_empty());
+        }
+    }
+}
+
+#[test]
+fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
+    for width in [320, 390, 1200] {
+        let mut h = mount("desktop", ThemeMode::Dark, width < 500);
+        h.width = width;
+        let screen = bounds(&mut h, "DesktopView");
+        for _ in 0..3 {
+            let scene = h.record_scene();
+            let text = |name: &str| {
+                scene
+                    .commands
+                    .iter()
+                    .find_map(|cmd| match &cmd.primitive {
+                        scene::Primitive::TextRun(t) if t.text == name => {
+                            Some(cmd.primitive.visual_bounds())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing native {name}"))
+            };
+            for name in ["Brief", "Maps", "Exports"] {
+                let label = text(name);
+                assert!(screen.contains(label.center()));
+                assert!(!text("Nova").inflate(4.).overlaps(&label, 0.));
+            }
+            press(&mut h, "Next target");
+            h.dispatch(&Event::Tick { dt_ms: 240. });
+        }
+    }
+}
+
+#[test]
+fn gallery_tabs_reserve_the_full_label_and_padding() {
+    for (width, compact) in [
+        (320, true),
+        (390, true),
+        (1040, false),
+        (1200, false),
+        (1360, true),
+    ] {
+        let mut h = mount("themes", ThemeMode::Light, compact);
+        h.width = width;
+        let tree = h.layout();
+        let t = &h.widget.active_theme;
+        let fs = if compact {
+            t.type_scale.copy_lg
+        } else {
+            t.type_scale.copy
+        };
+        for item in &find(&tree, "Tabs").unwrap().children {
+            let needed = font::measure_text(&item.label, fs, FontWeight::Medium).width
+                + 2. * (t.spacing.s1 + t.spacing.s0_5);
+            assert!(
+                item.bounds.width >= needed,
+                "{} at {width} needs {needed} got {}",
+                item.label,
+                item.bounds.width
+            );
+        }
+    }
+}
+
+#[test]
+fn browser_keeps_its_footer_above_the_fold() {
+    for (compact, w, h) in [(true, 390, 840), (false, 1200, 840)] {
+        let mut host = mount("browser", ThemeMode::Light, compact);
+        host.width = w;
+        host.height = h;
+        let area = bounds(&mut host, "FileBrowser");
+        assert!(area.bottom() <= host.viewport().bottom(), "{area:?}");
+        assert!(bounds(&mut host, "Open").bottom() <= area.bottom());
+        if !compact {
+            let tree = host.layout();
+            let sidebar = find(&tree, "FileTree").unwrap();
+            assert!(sidebar.children.last().unwrap().bounds.bottom() <= sidebar.bounds.bottom());
         }
     }
 }

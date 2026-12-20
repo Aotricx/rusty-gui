@@ -9,7 +9,10 @@ xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" target/ios/smoke/Gallery.app
 mkdir -p .private/evidence
-xcrun simctl launch --console "$device" org.rusty-gui.Gallery | tee .private/evidence/ios-smoke.log
-grep -q '^iOS checks passed' .private/evidence/ios-smoke.log
+xcrun simctl launch --console "$device" org.rusty-gui.Gallery 2>&1 | tee .private/evidence/ios-smoke.log
+if ! grep -q '^iOS checks passed' .private/evidence/ios-smoke.log; then
+    echo 'Gallery exited before reporting smoke success. See the simulator output above.' >&2
+    exit 1
+fi
 documents="$(xcrun simctl get_app_container "$device" org.rusty-gui.Gallery data)/Documents"
 cp "$documents/ios-0.png" "$documents/ios-1.png" .private/evidence/

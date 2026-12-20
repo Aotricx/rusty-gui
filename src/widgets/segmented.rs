@@ -218,7 +218,7 @@ impl Widget for SegmentedControl {
             );
         }
         if let Some(i) = self.active {
-            let r = indicator_slot(self.segment_bounds(0), self.gap, &self.slide, i, ctx);
+            let r = indicator_slot(self.segment_bounds(i), self.gap, &self.slide, i, ctx);
             paint_thumb(c, r.inset(pad), self.thumb_radii(ctx), ctx);
         }
         for (i, item) in self.options.iter().enumerate() {

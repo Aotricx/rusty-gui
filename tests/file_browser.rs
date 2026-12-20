@@ -1,0 +1,177 @@
+//! File browser navigation, async replies and responsive geometry.
+use rusty_gui::{platform::headless::HeadlessHost, *};
+
+fn browser() -> FileBrowser {
+    FileBrowser::new(
+        "Workspace",
+        vec![
+            BrowserEntry::folder(
+                "Projects",
+                vec![
+                    BrowserEntry::folder(
+                        "Session with a very long name",
+                        vec![BrowserEntry::file(
+                            "note.txt",
+                            "8 B",
+                            FileContent::Text("Hello".into()),
+                        )],
+                    ),
+                    BrowserEntry::file("Map.md", "20 B", FileContent::Markdown("# Survey".into())),
+                ],
+            ),
+            BrowserEntry::lazy_folder("Inbox"),
+            BrowserEntry::lazy_file("Readme.txt", "1 KB"),
+        ],
+    )
+}
+fn find<'a>(n: &'a LayoutNode, s: &str) -> Option<&'a LayoutNode> {
+    if n.label == s {
+        Some(n)
+    } else {
+        n.children.iter().find_map(|c| find(c, s))
+    }
+}
+fn key(h: &mut HeadlessHost<FileBrowser>, key: Key) {
+    h.dispatch(&Event::KeyDown {
+        key,
+        modifiers: Modifiers::default(),
+    });
+    h.layout();
+}
+fn click(h: &mut HeadlessHost<FileBrowser>, s: &str) {
+    let p = find(&h.layout(), s)
+        .unwrap_or_else(|| panic!("missing {s}"))
+        .bounds
+        .center();
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    h.dispatch(&Event::PointerDown {
+        pos: p,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::PointerUp {
+        pos: p,
+        button,
+        modifiers,
+    });
+    h.layout();
+}
+#[test]
+fn browse_history_branching_search_and_preview() {
+    let mut h = HeadlessHost::new(browser(), Theme::default_light(), 1050, 640, 2., false);
+    assert!(h.widget.open("Workspace/Projects"));
+    click(&mut h, "List view");
+    click(&mut h, "Search");
+    h.dispatch(&Event::TextInput("MAP".into()));
+    assert_eq!(h.widget.visible_count(), 1);
+    click(&mut h, "Clear search");
+    assert_eq!(h.widget.visible_count(), 2);
+    assert!(h.widget.open("Workspace/Projects/Map.md"));
+    assert!(h.widget.previewing().is_some());
+    click(&mut h, "Close preview");
+    assert!(h.widget.previewing().is_none());
+    click(&mut h, "Back");
+    assert_eq!(h.widget.current_path(), "Workspace");
+    click(&mut h, "Forward");
+    assert_eq!(h.widget.current_path(), "Workspace/Projects");
+    click(&mut h, "Up one folder");
+    assert!(h.widget.open("Workspace/Inbox"));
+    assert_eq!(
+        h.widget.take_request(),
+        Some(BrowserRequest::Folder("Workspace/Inbox".into()))
+    );
+    h.widget.supply_folder(
+        "Workspace/Inbox",
+        vec![BrowserEntry::lazy_file("Hello.txt", "16 B")],
+    );
+    assert_eq!(h.widget.visible_count(), 1);
+    assert!(!h.widget.forward());
+    assert!(h.widget.open("Workspace/Inbox/Hello.txt"));
+    assert_eq!(
+        h.widget.take_request(),
+        Some(BrowserRequest::Preview("Workspace/Inbox/Hello.txt".into()))
+    );
+    h.widget.open("Workspace/Readme.txt");
+    h.widget.supply_preview(
+        "Workspace/Inbox/Hello.txt",
+        FileContent::Text("late".into()),
+    );
+    assert_eq!(h.widget.previewing(), Some("Workspace/Readme.txt"));
+    key(&mut h, Key::Escape);
+    assert_eq!(h.widget.previewing(), None);
+}
+#[test]
+fn folder_tree_and_browser_audit_at_breakpoints() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for density in [Density::Compact, Density::Comfortable] {
+            for (w, compact) in [
+                (320, true),
+                (390, true),
+                (600, true),
+                (900, false),
+                (1200, false),
+            ] {
+                let t = ThemeSelection {
+                    mode,
+                    density,
+                    corners: CornerStyle::Circle,
+                    ..Default::default()
+                }
+                .build_theme();
+                let mut h = HeadlessHost::new(browser(), t, w, 660, 2., compact)
+                    .with_padding(Insets::all(12.));
+                for path in [
+                    "Workspace",
+                    "Workspace/Projects/Session with a very long name",
+                    "Workspace/Projects/Session with a very long name/note.txt",
+                ] {
+                    assert!(h.widget.open(path));
+                    let problems = h.audit();
+                    assert!(
+                        problems.is_empty(),
+                        "{w} {mode:?} {density:?} {path}: {problems:?}"
+                    );
+                    if w <= 390 {
+                        click(&mut h, "Folders");
+                        assert!(find(&h.layout(), "FileTree").is_some());
+                        assert!(h.audit().is_empty());
+                        click(&mut h, "Folders");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn loading_failure_can_be_retried_and_tree_tracks_directory() {
+    let mut h = HeadlessHost::new(
+        FileBrowser::lazy("Project"),
+        Theme::default_dark(),
+        1024,
+        680,
+        2.,
+        false,
+    );
+    assert_eq!(
+        h.widget.take_request(),
+        Some(BrowserRequest::Folder("Project".into()))
+    );
+    h.widget.fail_folder("Project", "Could not read folder");
+    assert!(find(&h.layout(), "Could not read folder").is_some());
+    h.widget.open("Project");
+    assert_eq!(
+        h.widget.take_request(),
+        Some(BrowserRequest::Folder("Project".into()))
+    );
+    h.widget.supply_folder(
+        "Project",
+        vec![BrowserEntry::folder(
+            "Design",
+            vec![BrowserEntry::file("Map.png", "10 KB", FileContent::Unknown)],
+        )],
+    );
+    assert!(h.widget.open("Project/Design"));
+    assert_eq!(find(&h.layout(), "FileTree").unwrap().children.len(), 3);
+}

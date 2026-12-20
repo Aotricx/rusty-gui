@@ -544,6 +544,18 @@ impl Widget for Terminal {
         c.stroke_rounded_rect(self.bounds, radii, width, border);
         self.paint_grid(c, ctx);
     }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !ctx.is_focused(self.id) || self.disabled {
+            return None;
+        }
+        // Terminal input is a byte stream. Keep the keyboard available in
+        // scrollback and when a terminal application hides the cursor.
+        let (x, y) = self.state.cursor();
+        let row = y
+            .saturating_add(self.offset)
+            .min(self.state.rows().saturating_sub(1));
+        self.cell_rect(x, row).intersection(&self.content)
+    }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focused = ctx.is_focused(self.id);
         let mut r = if self.disabled {

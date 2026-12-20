@@ -624,6 +624,12 @@ impl Widget for ModelSelector {
         }
         c.pop_clip();
     }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !ctx.is_focused(self.id) || self.disabled || !self.pop.is_open() || !self.pop.is_top() {
+            return None;
+        }
+        self.search.ime_cursor_rect(&self.sctx(ctx))
+    }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
         if self.disabled {

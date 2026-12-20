@@ -179,11 +179,16 @@ impl SecureInput {
             Part::Field => {}
         }
     }
-    fn caret_on(&self, ctx: &UiContext<'_>) -> bool {
-        ctx.is_focused(self.id)
-            && self.cur == Part::Field
-            && !self.disabled
-            && (ctx.theme.motion.reduced || self.blink < BLINK_MS)
+    fn text_area(&self, ctx: &UiContext<'_>) -> Rect {
+        let r = self.bounds;
+        let s = ctx.theme.spacing;
+        let text_right = self.targets.rects.first().map_or(r.right(), |q| q.x);
+        Rect::new(
+            r.x + s.s3,
+            r.y,
+            (text_right - r.x - s.s3 - s.s1).max(0.),
+            r.height,
+        )
     }
 }
 
@@ -312,13 +317,7 @@ impl Widget for SecureInput {
         );
         c.stroke_rounded_rect(r, radii, bw, border);
         let size = crate::widgets::copy_size(ctx);
-        let text_right = self.targets.rects.first().map_or(r.right(), |q| q.x);
-        let area = Rect::new(
-            r.x + s.s3,
-            r.y,
-            (text_right - r.x - s.s3 - s.s1).max(0.),
-            r.height,
-        );
+        let area = self.text_area(ctx);
         if self.value.is_empty() {
             text_in(
                 c,
@@ -348,13 +347,10 @@ impl Widget for SecureInput {
             );
             c.pop_clip();
         }
-        if self.caret_on(ctx) {
-            let w = text_w(&self.shown(), size, FontWeight::Regular).min(area.width - s.s1);
-            let h = font::line_height(size);
-            c.fill_rect(
-                Rect::new(area.x + w, r.center().y - h * 0.5, t.focus_width * 0.75, h),
-                p.text,
-            );
+        if ctx.theme.motion.reduced || self.blink < BLINK_MS {
+            if let Some(caret) = self.ime_cursor_rect(ctx) {
+                c.fill_rect(caret, p.text);
+            }
         }
         let inner = radii.inner(s.s0_5);
         for (i, k) in self.kinds.iter().enumerate() {
@@ -384,6 +380,25 @@ impl Widget for SecureInput {
                 c.draw_focus_ring(q, radii, t.focus_width, t.focus_offset, p.focus);
             }
         }
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !ctx.is_focused(self.id) || self.cur != Part::Field || self.disabled {
+            return None;
+        }
+        // Only publish the anchor. Never export a surrounding-text document,
+        // even when Show is active. Blinking affects paint alone.
+        let area = self.text_area(ctx);
+        let size = crate::widgets::copy_size(ctx);
+        let w = text_w(&self.shown(), size, FontWeight::Regular)
+            .min((area.width - ctx.theme.spacing.s1).max(0.));
+        let h = font::line_height(size);
+        Rect::new(
+            area.x + w,
+            area.center().y - h * 0.5,
+            ctx.theme.focus_width * 0.75,
+            h,
+        )
+        .intersection(&area)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.disabled {
