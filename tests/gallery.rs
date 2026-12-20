@@ -34,6 +34,26 @@ fn bounds(host: &mut Host, label: &str) -> Rect {
         .bounds
 }
 
+// Match the visible caption inside the navigation strip. Several pages
+// contain controls with the same name as a tab (for example Calendar).
+fn section_tab<'a>(root: &'a LayoutNode, route: &str) -> &'a LayoutNode {
+    let (_, full, short) = gallery::SECTIONS
+        .iter()
+        .find(|&&(id, _, _)| id == route)
+        .unwrap_or_else(|| panic!("Unknown section {route}"));
+    find(root, "Tabs")
+        .unwrap_or_else(|| panic!("Missing gallery navigation"))
+        .children
+        .iter()
+        .find(|tab| tab.label == *full || tab.label == *short)
+        .unwrap_or_else(|| panic!("Missing tab for {route}"))
+}
+
+fn press_tab(host: &mut Host, route: &str) {
+    let pos = section_tab(&host.layout(), route).bounds.center();
+    click_at(host, route, pos);
+}
+
 fn press(host: &mut Host, label: &str) {
     let pos = bounds(host, label).center();
     click_at(host, label, pos);
@@ -145,12 +165,12 @@ fn selector_picker_and_fixed_header_share_one_theme() {
         h.widget.active_theme.palette.accent,
         samples.selector.active_theme().palette.accent
     );
-    press(&mut h, "Controls");
+    press_tab(&mut h, "controls");
     press(&mut h, "Dark mode");
     assert_eq!(h.widget.active_theme.mode, ThemeMode::Dark);
     let image = h.render();
     assert_eq!(image.pixel(0, 0), h.widget.active_theme.palette.bg);
-    press(&mut h, "Themes");
+    press_tab(&mut h, "themes");
     press(&mut h, "Reset");
     assert_eq!(
         h.widget.samples.picker.hex(),
@@ -161,12 +181,12 @@ fn selector_picker_and_fixed_header_share_one_theme() {
 #[test]
 fn keyboard_navigation_and_live_progress() {
     let mut h = mount("themes", ThemeMode::Dark, false);
-    press(&mut h, "Themes");
+    press_tab(&mut h, "themes");
     key(&mut h, Key::ArrowRight);
     press(&mut h, "Slider");
     key(&mut h, Key::End);
     assert_eq!(h.widget.samples.progress.value(), 100.);
-    press(&mut h, "Surfaces");
+    press_tab(&mut h, "surfaces");
     press(&mut h, "Project");
     assert!(h.widget.samples.table.sort().is_some());
 }
@@ -314,16 +334,16 @@ fn active_theme_reaches_every_page_and_window_gutter() {
     press(&mut h, "Round");
     press(&mut h, "Compact");
     press(&mut h, "Light mode");
-    for name in ["Themes", "Controls", "Surfaces", "Activity", "Overlays"] {
-        press(&mut h, name);
+    for name in ["themes", "controls", "surfaces", "data", "overlays"] {
+        press_tab(&mut h, name);
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             assert_eq!(h.widget.active_theme.mode, mode);
             let findings = h.audit();
             assert!(findings.is_empty(), "{name} {mode:?}: {findings:#?}");
             let palette = h.widget.active_theme.palette;
             assert_eq!(
-                find(&h.layout(), name)
-                    .and_then(|n| n.contrast)
+                section_tab(&h.layout(), name)
+                    .contrast
                     .map(|sample| sample.fg),
                 Some(palette.accent_ink)
             );
@@ -377,7 +397,7 @@ fn staged_files_open_previews_without_losing_the_draft() {
     press(&mut h, "Attach file");
     press(&mut h, "coast.png");
     bounds(&mut h, "Open coast.png");
-    press(&mut h, "Composers");
+    press_tab(&mut h, "composers");
     press(&mut h, "Remove coast.png");
     assert!(h.audit().is_empty());
 }
@@ -408,13 +428,13 @@ fn review_pill_exposes_each_action_and_returns_to_the_same_place() {
 fn lively_page_change_settles_without_idle_ticks_and_off_is_instant() {
     let mut h = mount("themes", ThemeMode::Dark, false);
     press(&mut h, "Lively");
-    press(&mut h, "Calendar");
+    press_tab(&mut h, "calendar");
     assert!(h.is_tick_armed());
     h.step_tick(250.);
     assert!(!h.is_tick_armed());
-    press(&mut h, "Themes");
+    press_tab(&mut h, "themes");
     press(&mut h, "Off");
-    press(&mut h, "Calendar");
+    press_tab(&mut h, "calendar");
     assert!(!h.is_tick_armed());
 }
 
@@ -453,15 +473,15 @@ fn inspect_tab_and_model_spacing() {
     std::fs::create_dir_all(".private/evidence").unwrap();
     for (mode, label) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
         for (page, control) in [
-            ("Composers", "Model"),
-            ("Files", "Files"),
-            ("Controls", "Close Index"),
+            ("composers", "Model"),
+            ("files", "Files"),
+            ("controls", "Close Index"),
         ] {
             let mut h = mount("themes", mode, false);
             h.scale_factor = 2.;
             press(&mut h, "Iris");
             press(&mut h, "Circle");
-            press(&mut h, page);
+            press_tab(&mut h, page);
             if control == "Model" {
                 press(&mut h, control);
                 assert!(find(&h.layout(), "Reasoning").is_some());
@@ -627,7 +647,7 @@ fn host_motion_override_is_reversible_even_during_modal_input() {
 fn loading_samples_only_animate_in_view() {
     let mut h = mount("themes", ThemeMode::Dark, false);
     press(&mut h, "Lively");
-    press(&mut h, "Activity");
+    press_tab(&mut h, "data");
     h.step_tick(250.);
     assert!(!h.is_tick_armed());
     let r = bounds(&mut h, "Skeleton");
@@ -756,6 +776,29 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
             press(&mut h, "Next target");
             h.dispatch(&Event::Tick { dt_ms: 240. });
         }
+    }
+}
+
+#[test]
+fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let mut host = mount("themes", mode, false);
+        host.width = 1600;
+        press(&mut host, "Themes");
+        for width in [1040, 1200, 1600] {
+            host.width = width;
+            let tree = host.layout();
+            let tabs = find(&tree, "Tabs").unwrap();
+            assert!(
+                tabs.children
+                    .iter()
+                    .all(|tab| tab.bounds.y == tabs.bounds.y),
+                "unneeded second row at {width}"
+            );
+            assert!(host.audit().is_empty());
+        }
+        key(&mut host, Key::ArrowRight);
+        bounds(&mut host, "Slider");
     }
 }
 

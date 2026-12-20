@@ -12,7 +12,11 @@ fn create(dark: bool, _reduced: bool, route: &str) -> PortableHost<gallery::Gall
     } else {
         ThemeMode::Light
     };
-    let app = gallery::GalleryApp::new(if route.is_empty() { "controls" } else { route }, mode);
+    let section = gallery::SECTIONS
+        .iter()
+        .find(|(id, _, _)| *id == route)
+        .map_or("controls", |(id, _, _)| *id);
+    let app = gallery::GalleryApp::new(section, mode);
     let theme = app.active_theme.clone();
     PortableHost::new(app, theme)
         .on_motion(|app, reduced| app.active_theme.motion.reduced = reduced)
