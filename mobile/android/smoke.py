@@ -99,6 +99,11 @@ def check_threads(controls):
     return controls
 
 
+def file_item(label, controls):
+    # The footer repeats the selection as static text before the file rows.
+    return find(label, [n for n in controls if n.get("clickable") == "true"])
+
+
 def check_browser(controls):
     controls = section("Tree", controls)
     controls = activate("Folders", controls)
@@ -106,7 +111,7 @@ def check_browser(controls):
     controls = activate("Folders", controls)
     controls = activate("List view", controls)
     controls = activate("Lagoon.png", controls)
-    item = find("Lagoon.png", controls)
+    item = file_item("Lagoon.png", controls)
     assert item.get("selected") == "true"
     # The footer may be below the fold. Enter opens the selected file, then
     # Page Down reveals all preview controls without scrolling over the image.
@@ -121,7 +126,7 @@ def check_browser(controls):
     capture("file-preview")
     controls = activate("Close preview", controls)
     controls = activate("Grid view", controls)
-    assert height(find("Lagoon.png", controls)) > height(item)
+    assert height(file_item("Lagoon.png", controls)) > height(item)
     return controls
 
 
