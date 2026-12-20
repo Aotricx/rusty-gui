@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://aotricx.dev/rusty-gui/"><b>Documentation &amp; live demos</b></a> &nbsp;·&nbsp;
   <a href="#interactive-demo-gallery"><b>Demos</b></a> &nbsp;·&nbsp;
   <a href="#engine-architecture"><b>Architecture</b></a> &nbsp;·&nbsp;
   <a href="#design-system"><b>OKLCH Design System</b></a> &nbsp;·&nbsp;
@@ -260,6 +261,8 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 ---
 
 ## Documentation
+
+The [documentation site](https://aotricx.dev/rusty-gui/) has the guides, the widget catalog, every theme token, the API reference and the gallery running in the page. It is generated from this repository by [`scripts/docs.sh`](scripts/docs.sh), as [docs/SITES.md](docs/SITES.md#build-the-documentation-site) describes.
 
 - [docs/AI-GUIDE.md](docs/AI-GUIDE.md) — AI Builder's Handbook & Widget Picker
 - [AGENTS.md](AGENTS.md) — Contributor & AI Agent Engineering Rules

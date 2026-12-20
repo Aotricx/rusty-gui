@@ -233,6 +233,7 @@ pub(crate) struct Samples {
 }
 impl Samples {
     fn new(theme: &Theme, selection: ThemeSelection, layers: &Layers) -> Self {
+        let seed = BUILTIN_PRESETS[selection.preset_index].accent_hex;
         let hint = Button::new("Hover for help").with_variant(ButtonVariant::Ghost);
         let saved="Collect the latest survey notes.\nMark each observation on the coastal map.\n\nNext step: review the draft.".to_owned();
         let mut date = DatePicker::new()
@@ -279,10 +280,8 @@ impl Samples {
             agenda: Agenda::new(day, meetings),
             meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(selection),
-            picker: ColorPicker::new(
-                Color::from_hex(BUILTIN_PRESETS[0].accent_hex).unwrap_or(theme.palette.accent),
-            )
-            .with_label("Accent color"),
+            picker: ColorPicker::new(Color::from_hex(seed).unwrap_or(theme.palette.accent))
+                .with_label("Accent color"),
             preview: ProgressBar::new(60., 100.).with_label("Preview progress"),
             advance: primary("Continue"),
             restart: Button::new("Start over"),
@@ -1171,12 +1170,33 @@ pub(crate) struct GalleryApp {
 }
 impl GalleryApp {
     pub(crate) fn new(section: &str, mode: ThemeMode) -> Self {
-        Self::launch(section, mode, false, false)
+        Self::open(section, mode)
+    }
+
+    /// Opens a route such as `controls` or `controls@ember`: a section, then an optional preset.
+    ///
+    /// A page that embeds the gallery uses the preset to match its own theme. A missing or
+    /// unknown section opens the controls, and an unknown preset keeps the default.
+    pub(crate) fn open(route: &str, mode: ThemeMode) -> Self {
+        let (section, preset) = route.split_once('@').unwrap_or((route, ""));
+        let section = SECTIONS
+            .iter()
+            .find(|(id, _, _)| *id == section)
+            .map_or("controls", |(id, _, _)| *id);
+        let preset_index = BUILTIN_PRESETS
+            .iter()
+            .position(|candidate| candidate.id == preset)
+            .unwrap_or(0);
+        let selection = ThemeSelection {
+            preset_index,
+            mode,
+            corners: BUILTIN_PRESETS[preset_index].default_corners,
+            ..Default::default()
+        };
+        Self::themed(section, selection)
     }
 
     pub(crate) fn launch(section: &str, mode: ThemeMode, circle: bool, lively: bool) -> Self {
-        // Resolve startup options before constructing samples. The scrim
-        // stores the host card's radius and border when it is created.
         let mut selection = ThemeSelection {
             mode,
             lively_motion: lively,
@@ -1185,6 +1205,14 @@ impl GalleryApp {
         if circle {
             selection.corners = CornerStyle::Circle;
         }
+        Self::themed(section, selection)
+    }
+
+    fn themed(section: &str, selection: ThemeSelection) -> Self {
+        // Resolve startup options before constructing samples. The scrim
+        // stores the host card's radius and border when it is created.
+        let mode = selection.mode;
+        let preset = BUILTIN_PRESETS[selection.preset_index];
         let active_theme = selection.build_theme();
         let layers = Layers::default();
         Self {
@@ -1236,7 +1264,9 @@ impl GalleryApp {
             ],
             active_theme,
             header: PageHeader::new("rusty-gui Gallery"),
-            badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
+            badge: Badge::new(preset.name)
+                .with_dot(true)
+                .with_tone(Tone::Accent),
             mode: mode_button(mode),
             tabs: Navigation::Full.tabs(section),
             navigation: Navigation::Full,

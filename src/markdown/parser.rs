@@ -405,11 +405,13 @@ pub fn parse(source: &str) -> Document {
             Block::List { start, items }
         } else if let Some(alignments) = lines.peek().and_then(|l| table(line, l)) {
             lines.next();
+            // A pipe has to be escaped to stay inside a cell, even in a code span, so the
+            // backslash belongs to the table syntax and is removed before inline parsing.
             let parse_row = |s: &str| {
                 cells(s)
                     .into_iter()
                     .take(alignments.len())
-                    .map(spans)
+                    .map(|cell| spans(&cell.replace("\\|", "|")))
                     .collect()
             };
             let headers = parse_row(line);
