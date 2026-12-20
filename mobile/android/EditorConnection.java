@@ -1,6 +1,11 @@
 package org.rustygui.gallery;
 
+import android.os.Build;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.SurroundingText;
+import java.nio.charset.StandardCharsets;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -9,16 +14,118 @@ import static org.rustygui.gallery.Native.*;
 /** Composing text stays provisional until the IME commits it. */
 final class EditorConnection extends BaseInputConnection {
     private final RustView view;
-    private String marked;
+    private final int session;
+    private int version, start, end, candidateStart, candidateEnd;
+    private int lastStart, lastEnd, lastCandidateStart = -1, lastCandidateEnd = -1;
+    private boolean closed, changed;
+    private String marked, document;
 
-    EditorConnection(RustView view, EditorInfo out) {
+    EditorConnection(RustView view, int session) {
         super(view, true);
         this.view = view;
-        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-        out.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NONE;
+        this.session = session;
     }
 
+    void configure(EditorInfo out) {
+        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        out.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NONE;
+        if (refresh()) {
+            out.initialSelStart = lastStart = start;
+            out.initialSelEnd = lastEnd = end;
+            if (Build.VERSION.SDK_INT >= 30) out.setInitialSurroundingText(document);
+        } else {
+            // Unknown and sensitive inputs do not publish text or offsets.
+            out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            out.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            out.initialSelStart = out.initialSelEnd = -1;
+        }
+    }
+
+    private boolean active() { return !closed && view.current(this, session); }
+
+    private boolean refresh() {
+        if (session == 0 || !active()) {
+            document = null;
+            return false;
+        }
+        int next = Native.documentRevision();
+        if (document != null && !changed && version == next) return true;
+        version = next;
+        changed = false;
+        byte[] bytes = Native.document();
+        document = null;
+        if (bytes == null) return false;
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        start = Native.selection(0);
+        end = Native.selection(1);
+        if (start < 0 || end < start || end > text.length()) return false;
+        candidateStart = candidateEnd = -1;
+        if (marked != null) {
+            document = text.substring(0, start) + marked + text.substring(end);
+            candidateStart = start;
+            candidateEnd = start + marked.length();
+            start = end = candidateEnd;
+        } else {
+            document = text;
+        }
+        return true;
+    }
+
+    void synchronizeSelection(InputMethodManager ime) {
+        if (!refresh()) return;
+        if (start == lastStart && end == lastEnd && candidateStart == lastCandidateStart
+                && candidateEnd == lastCandidateEnd) return;
+        ime.updateSelection(view, start, end, candidateStart, candidateEnd);
+        lastStart = start;
+        lastEnd = end;
+        lastCandidateStart = candidateStart;
+        lastCandidateEnd = candidateEnd;
+    }
+
+    private int left(int count) {
+        int pos = start - Math.min(count, start);
+        if (pos < start && Character.isLowSurrogate(document.charAt(pos))) pos++;
+        return pos;
+    }
+    private int right(int count) {
+        int pos = end + Math.min(count, document.length()-end);
+        if (pos > end && Character.isHighSurrogate(document.charAt(pos-1))) pos--;
+        return pos;
+    }
+    @Override public CharSequence getTextBeforeCursor(int length, int flags) {
+        return length >= 0 && refresh() ? document.substring(left(length), start) : null;
+    }
+    @Override public CharSequence getTextAfterCursor(int length, int flags) {
+        return length >= 0 && refresh() ? document.substring(end, right(length)) : null;
+    }
+    @Override public CharSequence getSelectedText(int flags) {
+        return refresh() && start != end ? document.substring(start, end) : null;
+    }
+    @Override public SurroundingText getSurroundingText(int before, int after, int flags) {
+        if (before < 0 || after < 0 || !refresh()) return null;
+        int offset = left(before);
+        return new SurroundingText(document.substring(offset, right(after)), start-offset, end-offset, offset);
+    }
+    @Override public int getCursorCapsMode(int modes) {
+        return refresh() ? TextUtils.getCapsMode(document, start, modes) : 0;
+    }
+    @Override public boolean setSelection(int from, int to) {
+        return refresh() && from == start && to == end;
+    }
+    @Override public boolean setComposingRegion(int from, int to) { return false; }
+    @Override public boolean replaceText(int from, int to, CharSequence text, int position,
+                                         android.view.inputmethod.TextAttribute attributes) {
+        return false;
+    }
+    @Override public void closeConnection() {
+        if (closed) return;
+        closed = true;
+        document = marked = null;
+        super.closeConnection();
+    }
     @Override public boolean setComposingText(CharSequence text, int position) {
+        if (!active()) return false;
+        changed = true;
         if (marked == null) view.simple(IME_START);
         marked = text.toString();
         return view.text(PREEDIT, marked);
@@ -27,12 +134,14 @@ final class EditorConnection extends BaseInputConnection {
         return marked == null || commitText(marked, 1);
     }
     @Override public boolean commitText(CharSequence text, int position) {
+        if (!active()) return false;
+        changed = true;
         boolean composing = marked != null;
         marked = null;
         return view.text(composing ? COMMIT : INPUT, text);
     }
     @Override public boolean deleteSurroundingText(int before, int after) {
-        if (before < 0 || after < 0 || before > 4096 || after > 4096) return false;
+        if (!active() || before < 0 || after < 0 || before > 4096 || after > 4096) return false;
         for (int i=0; i<before; i++) view.key(KEY_DOWN, "Backspace", 0);
         for (int i=0; i<after; i++) view.key(KEY_DOWN, "Delete", 0);
         return true;
@@ -40,9 +149,10 @@ final class EditorConnection extends BaseInputConnection {
     @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
         return deleteSurroundingText(before, after);
     }
-    @Override public boolean sendKeyEvent(KeyEvent e) { return handle(view, e); }
-    @Override public boolean performEditorAction(int action) { return view.key(KEY_DOWN, "Enter", 0); }
+    @Override public boolean sendKeyEvent(KeyEvent e) { return active() && handle(view, e); }
+    @Override public boolean performEditorAction(int action) { return active() && view.key(KEY_DOWN, "Enter", 0); }
     @Override public boolean performContextMenuAction(int id) {
+        if (!active()) return false;
         if (id == android.R.id.selectAll) return view.key(KEY_DOWN, "a", 2);
         if (id == android.R.id.copy) return view.clipboard(COPY);
         if (id == android.R.id.cut) return view.clipboard(CUT);

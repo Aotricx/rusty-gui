@@ -25,6 +25,8 @@ Use an isolated emulator with the matching ABI. The test installs the APK, resta
 adb devices
 python3 mobile/android/smoke.py "$SERIAL" "$AVD_NAME"
 adb -s "$SERIAL" shell dumpsys gfxinfo org.rustygui.gallery framestats
+# Optional on API 31+ with the local debug APK installed
+mobile/android/test/ime.sh "$SERIAL" "$AVD_NAME"
 ```
 
 For meaningful timing, identify the graphics backend using `adb -s "$SERIAL" shell dumpsys SurfaceFlinger`. Measure scrolling after warmup, resetting counters with `dumpsys gfxinfo org.rustygui.gallery reset`. Check UI work from DrawStart to SyncQueued separately from GPU completion. Compare idle frame counts only with no focused caret or ongoing animation. A real device check is needed for deployment performance.
@@ -33,5 +35,5 @@ For meaningful timing, identify the graphics backend using `adb -s "$SERIAL" she
 
 * A single Activity owns a UI-thread Rust instance. Preserve the view when resizing or rotating. Pause stops animation requests and cancels captured gestures. Process death restarts the gallery. Persist application data separately.
 * Native Canvas consumes a borrowed direct buffer synchronously. Its lifetime ends at the next frame. Android measures text using the same Paint settings used for playback. Cached images are limited to 16 MiB. Canvas uses a fast path for uniform corners.
-* The view schedules redraws through Android frame callbacks on input, animation requests and kinetic scrolling. A virtual accessibility tree maps Rust IDs to screen bounds and actions. The keyboard bridge supports key events, composing text, commit, deletion and plain-text clipboard operations. It does not expose document-wide surrounding text or selection offsets to an IME.
+* The view schedules redraws through Android frame callbacks on input, animation requests and kinetic scrolling. A virtual accessibility tree maps Rust IDs to screen bounds and actions. The keyboard bridge supports key events, composing text, commit, deletion and plain-text clipboard operations. Ordinary editors publish surrounding text and UTF-16 selection offsets. Provisional composing text replaces the selection for IME reads. Secure fields, editors without an eligible document and documents over 64 KiB expose no context or offsets and disable personalized learning. Arbitrary IME selection changes, replacement ranges and composing regions are unsupported. The Rust editor controls caret placement after commits.
 * For a different app use the same Rust export macro with your root factory. Supply the resulting archive and adapt the sample navigation smoke test. Add required Android permissions explicitly in your app's manifest.

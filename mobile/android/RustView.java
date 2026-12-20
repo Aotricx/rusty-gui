@@ -27,6 +27,9 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private float startX, startY;
     private int button, lastScrollX, lastScrollY, background;
     private long lastFrame;
+    private int session;
+    private EditorConnection connection;
+    private boolean pendingInput;
 
     RustView(GalleryActivity context) {
         super(context);
@@ -79,6 +82,9 @@ final class RustView extends View implements Choreographer.FrameCallback {
         stopScroll();
         cancelPress();
         running = false;
+        if (connection != null) connection.closeConnection();
+        connection = null;
+        editing = false;
         simple(BLUR);
         schedule(0);
     }
@@ -123,7 +129,10 @@ final class RustView extends View implements Choreographer.FrameCallback {
     }
     private boolean accept(int flags) {
         schedule(flags);
-        if (running && (flags & DIRTY) != 0) invalidate();
+        if (running && (flags & DIRTY) != 0) {
+            pendingInput = true;
+            invalidate();
+        }
         return (flags & HANDLED) != 0;
     }
     boolean send(int kind, float x, float y, float a, float b, int mods, String text) {
@@ -138,17 +147,35 @@ final class RustView extends View implements Choreographer.FrameCallback {
     @Override protected void onDraw(Canvas canvas) {
         if (!running || closed) return;
         int flags = Native.frame();
+        pendingInput = false;
         int color = scene.draw(canvas, density);
         if (color != background) { background = color; activity.colors(color); }
         schedule(flags);
         tree.frame(density);
         boolean focused = (flags & EDITING) != 0;
-        if (focused != editing) {
+        int current = Native.editorId();
+        if (focused != editing || current != session) {
+            if (connection != null) connection.closeConnection();
+            connection = null;
+            session = current;
             editing = focused;
             ime.restartInput(this);
             if (editing) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
             else ime.hideSoftInputFromWindow(getWindowToken(), 0);
+        } else if (connection != null) {
+            connection.synchronizeSelection(ime);
         }
+    }
+
+    // Some keyboards query immediately after a commit, before the next draw.
+    // Resolve pending input once, then let onDraw present the same scene.
+    boolean current(EditorConnection candidate, int id) {
+        if (!running || closed || !editing || connection != candidate) return false;
+        if (pendingInput) {
+            schedule(Native.frame());
+            pendingInput = false;
+        }
+        return Native.editorId() == id;
     }
 
     private void cancelPress() {
@@ -237,7 +264,11 @@ final class RustView extends View implements Choreographer.FrameCallback {
     @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() { return tree; }
     @Override public boolean onCheckIsTextEditor() { return editing; }
     @Override public InputConnection onCreateInputConnection(EditorInfo out) {
-        return editing ? new EditorConnection(this, out) : null;
+        if (!editing || closed || !running) return null;
+        if (connection != null) connection.closeConnection();
+        connection = new EditorConnection(this, session);
+        connection.configure(out);
+        return connection;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         return EditorConnection.handle(this, e) || super.dispatchKeyEvent(e);

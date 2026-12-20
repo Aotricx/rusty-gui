@@ -15,6 +15,10 @@ final class Native {
     static native ByteBuffer commands();
     static native byte[] access();
     static native int revision();
+    static native int editorId();
+    static native int documentRevision();
+    static native int selection(int edge);
+    static native byte[] document();
     static native boolean upload(android.graphics.Bitmap target, int id, ByteBuffer data, int offset);
     static native byte[] clipboard();
 

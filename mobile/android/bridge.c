@@ -124,3 +124,21 @@ JNIEXPORT jboolean JNICALL NATIVE(upload)(JNIEnv *env, jclass cls UNUSED, jobjec
     }
     return AndroidBitmap_unlockPixels(env, target) == ANDROID_BITMAP_RESULT_SUCCESS;
 }
+
+extern int rg_document_size(void), rg_selection(int edge);
+extern unsigned rg_editor_id(void), rg_document_revision(void);
+extern const uint8_t *rg_document(void);
+
+JNIEXPORT jint JNICALL NATIVE(editorId)(JNIEnv *env UNUSED, jclass cls UNUSED) {
+    return (jint)rg_editor_id();
+}
+JNIEXPORT jint JNICALL NATIVE(documentRevision)(JNIEnv *env UNUSED, jclass cls UNUSED) {
+    return (jint)rg_document_revision();
+}
+JNIEXPORT jint JNICALL NATIVE(selection)(JNIEnv *env UNUSED, jclass cls UNUSED, jint edge) {
+    return rg_selection(edge);
+}
+JNIEXPORT jbyteArray JNICALL NATIVE(document)(JNIEnv *env, jclass cls UNUSED) {
+    if (!rg_editor_id() || rg_selection(0) < 0) return NULL;
+    return copy_bytes(env, rg_document(), rg_document_size());
+}
