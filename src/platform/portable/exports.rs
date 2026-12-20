@@ -1,0 +1,136 @@
+//! The exported surface is installed by the embedding application, never by a dependency.
+
+/// Export the v1 browser/mobile ABI for a root widget type and factory.
+/// The factory receives (dark, reduced motion, initial route) and returns a
+/// [PortableHost](crate::platform::portable::PortableHost). The caller supplies
+/// synchronous UTF-8 font measurement via the C function `rg_measure`.
+#[macro_export]
+macro_rules! export_portable {
+    ($widget:ty, $create:expr) => {
+        mod portable_exports {
+            use super::*;
+            use std::cell::RefCell;
+            use $crate::platform::portable::{PortableHost, set_measure};
+            type Host = PortableHost<$widget>;
+            thread_local! {
+                static APP:RefCell<Option<Host>>=const{RefCell::new(None)};
+                static ROUTE:RefCell<Vec<u8>>=const{RefCell::new(Vec::new())};
+            }
+            fn with<R: Default>(f: impl FnOnce(&mut Host) -> R) -> R {
+                APP.with_borrow_mut(|slot| slot.as_mut().map(f).unwrap_or_default())
+            }
+            fn measure(text: &str, size: f32, weight: i32) -> f32 {
+                #[cfg_attr(target_arch = "wasm32", link(wasm_import_module = "env"))]
+                unsafe extern "C" {
+                    fn rg_measure(ptr: *const u8, len: i32, size: f32, weight: i32) -> f32;
+                }
+                // SAFETY: the caller's synchronous host reads exactly len UTF-8 bytes;
+                // the string remains alive and immutable for the entire callback.
+                unsafe { rg_measure(text.as_ptr(), text.len() as i32, size, weight) }
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_route(len: u32) -> *mut u8 {
+                let len = len as usize;
+                ROUTE.with_borrow_mut(|buf| {
+                    buf.resize(len.min(1024), 0);
+                    if len > 1024 {
+                        std::ptr::null_mut()
+                    } else {
+                        buf.as_mut_ptr()
+                    }
+                })
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_init(dark: i32, reduced: i32) {
+                set_measure(Some(measure));
+                let route = ROUTE.take();
+                let mut host: Host = ($create)(
+                    dark != 0,
+                    reduced != 0,
+                    std::str::from_utf8(&route).unwrap_or_default(),
+                );
+                host.event(20, 0., 0., reduced as f32, 0., 0);
+                APP.set(Some(host));
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_resize(w: f32, h: f32, s: f32, c: i32) -> i32 {
+                with(|app| app.resize(w, h, s, c != 0))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_buffer(n: u32) -> *mut u8 {
+                with(|app| {
+                    let buf = app.buffer(n as usize);
+                    if buf.is_empty() {
+                        std::ptr::null_mut()
+                    } else {
+                        buf.as_mut_ptr()
+                    }
+                })
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_event(k: i32, x: f32, y: f32, a: f32, b: f32, m: i32) -> i32 {
+                with(|app| app.event(k, x, y, a, b, m))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_frame() -> i32 {
+                with(Host::frame)
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_size() -> i32 {
+                with(|app| app.data().len() as i32)
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_data() -> *const u8 {
+                with(|app| app.data().as_ptr())
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_texture(id: u32) -> *const u8 {
+                with(|app| {
+                    app.texture(id)
+                        .map_or(std::ptr::null(), |bytes| bytes.as_ptr())
+                })
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_texture_size(id: u32) -> i32 {
+                with(|app| app.texture(id).map_or(0, |bytes| bytes.len() as i32))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_access_revision() -> u32 {
+                with(|app| app.access_revision())
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_access_size() -> i32 {
+                with(|app| app.access().len() as i32)
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_access() -> *const u8 {
+                with(|app| app.access().as_ptr())
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_clip_size() -> i32 {
+                with(|app| app.copied().len() as i32)
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_clip() -> *const u8 {
+                with(|app| app.copied().as_ptr())
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_caret(axis: i32) -> f32 {
+                with(|app| {
+                    app.caret()
+                        .map_or(-1., |r| if axis == 0 { r.x } else { r.y })
+                })
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_cursor() -> i32 {
+                with(|app| app.host.cursor() as i32)
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_destroy() {
+                APP.set(None);
+                ROUTE.set(Vec::new());
+                set_measure(None);
+            }
+        }
+    };
+}

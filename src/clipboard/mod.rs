@@ -50,10 +50,16 @@ impl SystemClipboard {
 
 impl Clipboard for SystemClipboard {
     fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        if let Some(value) = crate::platform::portable::read_clipboard() {
+            return Ok(value);
+        }
         self.inner.read_text()
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        if crate::platform::portable::write_clipboard(text) {
+            return Ok(());
+        }
         self.inner.write_text(text)
     }
 }

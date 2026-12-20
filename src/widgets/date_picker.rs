@@ -9,11 +9,7 @@ use crate::{
     LayerStack, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, TextBox, UiContext,
     Widget, WidgetId, WidgetRole, overlay::AnchorPlacement,
 };
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{cell::RefCell, rc::Rc};
 
 /// Proleptic Gregorian date in the range 0001-01-01 through 9999-12-31.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -135,8 +131,11 @@ impl SimpleDate {
         }
     }
     pub(super) fn today() -> Self {
-        let days = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        #[cfg(target_arch = "wasm32")]
+        let days = crate::platform::portable::utc_days();
+        #[cfg(not(target_arch = "wasm32"))]
+        let days = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
             / 86400;

@@ -5,8 +5,9 @@
 //! equal depth the *later-bound* wins. [`KeyBindings::unbind`] (or [`BindingTarget::Unbound`])
 //! disables an inherited binding for the same keystrokes.
 
+use crate::runtime::Instant;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::{
     ActionId, ContextPredicate, KeyContext, Keystroke, Os, format_keystrokes, parse_keystrokes_for,

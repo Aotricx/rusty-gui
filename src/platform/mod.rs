@@ -3,6 +3,8 @@
 
 pub mod dialogs;
 pub mod headless;
+pub mod portable;
+pub mod site;
 
 #[cfg(target_os = "macos")]
 pub mod macos;

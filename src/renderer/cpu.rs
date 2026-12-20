@@ -1,6 +1,6 @@
 //! Tiled, damage-tracked CPU software renderer delegating core primitives to `crate::paint::Canvas`.
 
-use std::time::Instant;
+use crate::runtime::Instant;
 
 use crate::error::RenderError;
 use crate::geometry::{Point, Rect};
