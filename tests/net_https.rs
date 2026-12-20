@@ -7,7 +7,9 @@ use common::*;
 use rusty_gui::ipc::{HttpMethod, IpcError};
 use rusty_gui::net::tls::TlsConfig;
 use rusty_gui::net::{HttpsClient, RedirectPolicy, Request};
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(unix)]
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -377,6 +379,7 @@ fn tls_client(pki: &Pki) -> HttpsClient {
         .with_timeout(IO_TIMEOUT)
 }
 
+#[cfg(unix)]
 #[test]
 fn https_get_with_bearer_over_tls() {
     let Some(pki) = Pki::generate() else { return };
@@ -404,7 +407,7 @@ fn https_get_with_bearer_over_tls() {
 }
 
 #[test]
-fn https_rejects_untrusted_servers_and_never_downgrades_redirects() {
+fn https_rejects_untrusted_servers() {
     let Some(pki) = Pki::generate() else { return };
     // No extra root: the generated CA is unknown, so the request must fail.
     let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
@@ -413,7 +416,37 @@ fn https_rejects_untrusted_servers_and_never_downgrades_redirects() {
         .get(&format!("https://localhost:{}/", fake.port))
         .unwrap_err();
     assert!(matches!(err, IpcError::Io(_)), "{err:?}");
+}
 
+#[cfg(windows)]
+#[test]
+fn https_surfaces_schannel_custom_root_error_before_sending_a_request() {
+    use rusty_gui::net::tls::TlsError;
+    let Some(pki) = Pki::generate() else { return };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let req = Request::get(&format!("https://{}/", listener.local_addr().unwrap()))
+        .unwrap()
+        .with_bearer("tok");
+    let err = tls_client(&pki).send(&req).unwrap_err();
+    let IpcError::Io(err) = err else {
+        panic!("expected a TLS configuration error: {err:?}");
+    };
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(matches!(
+        err.get_ref().and_then(|e| e.downcast_ref::<TlsError>()),
+        Some(TlsError::InvalidInput(reason)) if reason.contains("custom root")
+    ));
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn https_never_downgrades_redirects() {
+    let Some(pki) = Pki::generate() else { return };
     // https -> http redirects are refused even when following is on and plain is allowed.
     let fake = TlsFake::start(&pki.localhost(), &[], |pipe| {
         let _ = read_head(pipe);
@@ -435,6 +468,7 @@ fn https_rejects_untrusted_servers_and_never_downgrades_redirects() {
     fake.finish();
 }
 
+#[cfg(unix)]
 #[test]
 fn https_redirect_to_another_tls_host_drops_the_token() {
     let Some(pki) = Pki::generate() else { return };

@@ -71,6 +71,7 @@ fn plain_phase(port: u16) -> TcpStream {
     s
 }
 
+#[cfg(unix)]
 fn echo(pipe: &mut ServerPipe) {
     let mut buf = [0u8; 256];
     while let Ok(n) = pipe.read(&mut buf) {
@@ -82,6 +83,7 @@ fn echo(pipe: &mut ServerPipe) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn plaintext_exchange_then_upgrade_then_encrypted_echo() {
     let Some(pki) = Pki::generate() else { return };
@@ -108,6 +110,7 @@ fn plaintext_exchange_then_upgrade_then_encrypted_echo() {
     fake.finish();
 }
 
+#[cfg(unix)]
 #[test]
 fn host_name_mismatch_is_rejected_after_the_plaintext_phase() {
     let Some(pki) = Pki::generate() else { return };
@@ -115,6 +118,18 @@ fn host_name_mismatch_is_rejected_after_the_plaintext_phase() {
     let port = starttls_server(fake.port, true);
     let err = tls::upgrade(plain_phase(port), "mail.example.com", &config(&pki)).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn schannel_rejects_custom_roots_after_the_plaintext_phase() {
+    let Some(pki) = Pki::generate() else { return };
+    let port = starttls_server(1, false);
+    let err = tls::upgrade(plain_phase(port), "localhost", &config(&pki)).unwrap_err();
+    assert!(
+        matches!(err, TlsError::InvalidInput(reason) if reason.contains("custom root")),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -128,9 +143,9 @@ fn untrusted_issuer_is_rejected() {
 
 #[test]
 fn handshake_times_out_when_the_server_never_answers() {
-    let Some(pki) = Pki::generate() else { return };
     let port = starttls_server(1, false);
-    let cfg = config(&pki).with_timeouts(Duration::from_millis(600), Duration::from_millis(600));
+    let cfg =
+        TlsConfig::new().with_timeouts(Duration::from_millis(600), Duration::from_millis(600));
     let started = Instant::now();
     let err = tls::upgrade(plain_phase(port), "localhost", &cfg).unwrap_err();
     assert!(matches!(err, TlsError::Timeout), "{err:?}");
