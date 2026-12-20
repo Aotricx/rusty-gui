@@ -640,7 +640,7 @@ impl Widget for Composer {
         let border = if editing {
             p.focus
         } else {
-            p.control_border(self.editor.is_hovered())
+            p.field_border(self.editor.is_hovered())
         };
         c.stroke_rounded_rect(
             frame,

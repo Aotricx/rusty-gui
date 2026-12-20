@@ -345,6 +345,8 @@ fn cover(theme: &Theme, layers: &Layers) -> Overlay {
 
 enum Item {
     Owned(Box<dyn Widget>),
+    // An ambient sample only consumes events while inside the scroll viewport.
+    Ambient(Box<dyn Widget>, Rect),
     Linked(
         fn(&Samples) -> &dyn Widget,
         fn(&mut Samples) -> &mut dyn Widget,
@@ -367,13 +369,13 @@ fn sample(w: impl Widget + 'static) -> Item {
 impl Item {
     fn get<'a>(&'a self, s: &'a Samples) -> &'a dyn Widget {
         match self {
-            Self::Owned(w) => w.as_ref(),
+            Self::Owned(w) | Self::Ambient(w, _) => w.as_ref(),
             Self::Linked(get, _) => get(s),
         }
     }
     fn get_mut<'a>(&'a mut self, s: &'a mut Samples) -> &'a mut dyn Widget {
         match self {
-            Self::Owned(w) => w.as_mut(),
+            Self::Owned(w) | Self::Ambient(w, _) => w.as_mut(),
             Self::Linked(_, get) => get(s),
         }
     }
@@ -755,7 +757,10 @@ fn data() -> Page {
             ),
             panel(
                 "Loading",
-                vec![single(Skeleton::new()), single(SkeletonText::new(3))],
+                vec![
+                    full(Item::Ambient(Box::new(Skeleton::new()), Rect::ZERO)),
+                    full(Item::Ambient(Box::new(SkeletonText::new(3)), Rect::ZERO)),
+                ],
             ),
         ],
         vec![
@@ -1023,6 +1028,9 @@ impl Panel {
                 let mut left = x;
                 for (item, size) in items[..line].iter_mut().zip(sizes) {
                     let r = Rect::new(left, y + (h - size.height) * 0.5, size.width, size.height);
+                    if let Item::Ambient(_, bounds) = item {
+                        *bounds = r;
+                    }
                     let widget = item.get_mut(samples);
                     let node = widget.layout(r, ctx);
                     if focusable(&node)
@@ -1181,6 +1189,10 @@ impl GalleryApp {
                 .map(|w| w as &dyn Widget)
         }
     }
+    fn sync_motion(&mut self, host: &UiContext<'_>) {
+        self.active_theme.motion.reduced =
+            host.theme.motion.reduced || self.samples.selector.selection().reduced_motion;
+    }
     fn sync_theme(&mut self) {
         let s = &mut self.samples;
         let switched = self.mode.was_clicked();
@@ -1242,6 +1254,7 @@ impl GalleryApp {
             }
         }
         self.sync_theme();
+        self.sync_motion(host);
         let ctx = UiContext {
             theme: &self.active_theme,
             focused: self.focus,
@@ -1449,6 +1462,7 @@ impl Widget for GalleryApp {
         c.constrain(Size::new(WIDTH as f32, HEIGHT as f32))
     }
     fn layout(&mut self, r: Rect, host: &UiContext<'_>) -> LayoutNode {
+        self.sync_motion(host);
         // The native widget host insets its root on all sides. Own the full
         // window, including that gutter, so sheets and scrims reach the edges.
         let window = r.inflate(r.x.min(r.y));
@@ -1672,6 +1686,7 @@ impl Widget for GalleryApp {
         action: &AccessAction,
         host: &UiContext<'_>,
     ) -> EventResponse {
+        self.sync_motion(host);
         let page = self.page();
         let ctx = &UiContext {
             theme: &self.active_theme,
@@ -1725,6 +1740,7 @@ impl Widget for GalleryApp {
             .and_then(|w| w.ime_cursor_rect(&ctx))
     }
     fn handle_event(&mut self, e: &Event, host: &UiContext<'_>) -> EventResponse {
+        self.sync_motion(host);
         let page = self.page();
         let ctx = &UiContext {
             theme: &self.active_theme,
@@ -1813,6 +1829,11 @@ impl Widget for GalleryApp {
                 .flat_map(|p| &mut p.rows)
                 .flat_map(|r| &mut r.items)
             {
+                if let Item::Ambient(_, bounds) = item {
+                    if bounds.intersection(&self.body).is_none() {
+                        continue;
+                    }
+                }
                 let w = item.get_mut(&mut self.samples);
                 if Some(w.id()) != popup {
                     response = response.merge(deliver(w, &routed));
@@ -1893,7 +1914,22 @@ impl Widget for GalleryApp {
             }
         }
         response = response.merge(self.actions(host));
-        self.active_theme.motion.reduced |= host.theme.motion.reduced;
+        // A scroll or resize can bring an idle loading sample into view. Check
+        // once after layout so newly visible indicators can request frames.
+        if self.active_theme.motion.is_lively()
+            && self.page() == 3
+            && matches!(
+                e,
+                Event::Scroll { .. }
+                    | Event::KeyDown {
+                        key: Key::PageDown | Key::PageUp,
+                        ..
+                    }
+                    | Event::Resize { .. }
+            )
+        {
+            response.request_tick = true;
+        }
         let motion = &self.active_theme.motion;
         if !motion.is_lively() || matches!(e, Event::KeyDown { .. } | Event::FocusLost) {
             self.entrance.snap_to(1.)

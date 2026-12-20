@@ -4,7 +4,8 @@ use crate::{
     UiContext, Widget, WidgetId,
 };
 
-/// Replaces only the theme while preserving focus, scale and input density.
+/// Replaces the theme while preserving focus, scale, input density and
+/// any inherited reduced-motion preference.
 pub struct Themer<W> {
     /// Retained subtree.
     pub child: W,
@@ -17,6 +18,17 @@ impl<W> Themer<W> {
         Self { child, theme }
     }
 }
+// Keep the common path borrowed. An ancestor can suppress motion without
+// overwriting the subtree's preference when normal motion returns.
+fn effective<'a>(theme: &'a Theme, ctx: &UiContext<'_>) -> std::borrow::Cow<'a, Theme> {
+    if ctx.theme.motion.reduced && !theme.motion.reduced {
+        let mut quiet = theme.clone();
+        quiet.motion.reduced = true;
+        std::borrow::Cow::Owned(quiet)
+    } else {
+        std::borrow::Cow::Borrowed(theme)
+    }
+}
 impl<W: Widget> Widget for Themer<W> {
     fn id(&self) -> WidgetId {
         self.child.id()
@@ -25,7 +37,7 @@ impl<W: Widget> Widget for Themer<W> {
         self.child.measure(
             l,
             &UiContext {
-                theme: &self.theme,
+                theme: &effective(&self.theme, c),
                 ..*c
             },
         )
@@ -34,7 +46,7 @@ impl<W: Widget> Widget for Themer<W> {
         self.child.layout(
             r,
             &UiContext {
-                theme: &self.theme,
+                theme: &effective(&self.theme, c),
                 ..*c
             },
         )
@@ -43,7 +55,7 @@ impl<W: Widget> Widget for Themer<W> {
         self.child.paint(
             canvas,
             &UiContext {
-                theme: &self.theme,
+                theme: &effective(&self.theme, c),
                 ..*c
             },
         )
@@ -52,7 +64,7 @@ impl<W: Widget> Widget for Themer<W> {
         self.child.handle_event(
             e,
             &UiContext {
-                theme: &self.theme,
+                theme: &effective(&self.theme, c),
                 ..*c
             },
         )
@@ -67,14 +79,14 @@ impl<W: Widget> Widget for Themer<W> {
             t,
             a,
             &UiContext {
-                theme: &self.theme,
+                theme: &effective(&self.theme, c),
                 ..*c
             },
         )
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.child.ime_cursor_rect(&UiContext {
-            theme: &self.theme,
+            theme: &effective(&self.theme, c),
             ..*c
         })
     }

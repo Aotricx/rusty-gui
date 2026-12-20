@@ -48,21 +48,7 @@ pub(super) fn text_in(
     ink: Color,
     center: bool,
 ) {
-    let m = font::measure_text(text, size, weight);
-    let x = if center {
-        r.x + (r.width - m.width).max(0.) * 0.5
-    } else {
-        r.x
-    };
-    c.push_clip(r);
-    c.draw_text(
-        text,
-        Point::new(x, r.center().y - m.height * 0.5),
-        size,
-        weight,
-        ink,
-    );
-    c.pop_clip();
+    crate::widgets::line_label(c, r, text, size, weight, ink, center);
 }
 
 /// Draws a square icon centered in `r`.

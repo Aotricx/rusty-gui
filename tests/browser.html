@@ -1,4 +1,5 @@
 <!doctype html>
+<html lang="en" data-adaptive="false">
 <meta charset="utf-8">
 <title>Portable host integration test</title>
 <link rel="stylesheet" href="./gallery.css">
@@ -10,6 +11,52 @@ const output=document.querySelector('output'), root=document.querySelector('main
 function assert(ok,msg){if(!ok)throw Error(msg);}
 const next=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 try {
+    if(document.documentElement.dataset.adaptive==='true'){
+        assert(matchMedia('(forced-colors:active)').matches,'missing forced colors');
+        assert(matchMedia('(prefers-reduced-motion:reduce)').matches,'missing reduced motion');
+    }
+    const preview=document.createElement('iframe');
+    preview.width=320;
+    preview.height=800;
+    preview.srcdoc=new TextDecoder().decode(Uint8Array.from(atob('SITE_BASE64'),c=>c.charCodeAt(0)));
+    const loaded=new Promise(resolve=>preview.onload=resolve);
+    document.body.prepend(preview);
+    await loaded;
+    const doc=preview.contentDocument;
+    const styles=el=>preview.contentWindow.getComputedStyle(el);
+    const select=doc.querySelector('select');
+    doc.querySelectorAll('details').forEach(d=>d.open=true);
+    const skip=doc.querySelector('.skip');
+    skip.focus();
+    assert(styles(skip).outlineStyle!=='none' && skip.getBoundingClientRect().top>=0,'skip focus invisible');
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches){
+        assert(styles(skip).transitionDuration==='0s','reduced motion link transition');
+    }
+    const baseline=parseFloat(styles(doc.body).fontSize);
+    assert(baseline>=16,'small reading size');
+    for (const [width,size] of [[320,16],[1280,32],[390,24],[1024,16]]) {
+        preview.width=width;
+        doc.documentElement.style.fontSize=size+'px';
+        await next();
+        assert(doc.documentElement.scrollWidth<=width,'site overflow '+width);
+        assert(parseFloat(styles(doc.body).fontSize)>=size,'ignored text scale');
+        for (const pre of doc.querySelectorAll('pre')) assert(pre.scrollWidth<=pre.clientWidth,'code clipping');
+        for (const el of doc.querySelectorAll('select,button,summary,a')) {
+            const box=el.getBoundingClientRect();
+            assert(box.height>=44 && box.width>=44,'touch target '+el.tagName);
+        }
+    }
+    const navLinks=Array.from(doc.querySelectorAll('nav a'));
+    assert(navLinks.every(a=>a.offsetTop===navLinks[0].offsetTop),'desktop nav unexpectedly wrapped');
+    assert(styles(select).borderStyle==='solid','select needs a real boundary');
+    assert(doc.querySelector('.skip').hash==='#content'&&doc.getElementById('content').tabIndex===-1,'skip destination');
+    const spacing=doc.createElement('style');
+    spacing.textContent='*{line-height:1.5!important;letter-spacing:0.12em!important;word-spacing:0.16em!important}p{margin-bottom:2em!important}';
+    doc.head.append(spacing);
+    preview.width=320;
+    await next();
+    assert(doc.documentElement.scrollWidth<=320,'spacing override overflow');
+    preview.remove();
     const host=await mount(root,'./portable.wasm',{route:'controls'});
     const canvas=root.querySelector('canvas');
     const node=label=>[...root.querySelectorAll('.rg-tree [aria-label]')].find(e=>e.getAttribute('aria-label')===label);
@@ -26,6 +73,32 @@ try {
     const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
     const commit=data=>editor.dispatchEvent(new InputEvent('beforeinput',{data,inputType:'insertText',cancelable:true,bubbles:true}));
     await next();
+    assert(getComputedStyle(canvas).touchAction.includes('pinch-zoom'),'pinch zoom disabled');
+    function checkPalette(){
+        if(!matchMedia('(forced-colors:active)').matches)return;
+        const colors=getComputedStyle(canvas.parentElement);
+        const bg=canvas.getContext('2d').getImageData(0,0,1,1).data;
+        assert('rgb('+[...bg.slice(0,3)].join(', ')+')'===colors.backgroundColor,'canvas missed system background');
+    }
+    checkPalette();
+    assert(canvas.getAttribute('aria-describedby'),'missing keyboard exit instructions');
+    canvas.focus();
+    assert(getComputedStyle(canvas).outlineStyle!=='none','focus not visible');
+    assert(!key('Tab'),'tab did not navigate controls');
+    key('Escape');
+    assert(key('Tab'),'Escape + Tab trapped in gallery');
+    const original=point('Search projects');
+    document.documentElement.style.fontSize='200%';
+    await next();await next();
+    assert(node('Input'),'root text scale should change layout');
+    assert(node('Dark mode').getBoundingClientRect().height>=80,'scaled target');
+    tap('Dark mode');
+    assert(node('Light mode'),'scaled click target');
+    checkPalette();
+    document.documentElement.style.fontSize='';
+    await next();await next();
+    tap('Light mode');
+    assert(Math.abs(point('Search projects').clientX-original.clientX)<1,'restored target');
     tap('Dark mode');
     assert(node('Light mode'),'theme did not switch');
     tap('Search tabs');

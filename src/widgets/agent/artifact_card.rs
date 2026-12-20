@@ -278,6 +278,28 @@ impl ArtifactCard {
         c.focused = (self.preview_focused && ctx.is_focused(self.id)).then(|| self.preview.id());
         c
     }
+    fn header(&self, bounds: Rect, ctx: &UiContext<'_>) -> (Vec<Rect>, f32) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let gap = s.s2.max(super::chat_kit::gap(ctx));
+        let ch = ctx.control_height();
+        let inset = s.s1 + s.s3;
+        let width = (bounds.width - 2. * inset).max(0.);
+        let widths = self.actions.iter().map(|&a| match Self::action_icon(a) {
+            Some(_) => ch,
+            None => (Self::text_w(self.action_name(a), t) + s.s6).max(ch),
+        });
+        let (mut buttons, size) = super::kit::flow(Point::ZERO, width, ch, gap, widths);
+        let title = font::measure_text(&self.title, t.type_scale.copy_lg, FontWeight::Medium).width;
+        let badge = Self::text_w(self.kind.label(), t) + s.s4;
+        let wrapped = badge + title + gap * 2. + size.width > width || size.height > ch;
+        let offset = if wrapped { ch + gap } else { 0. };
+        for button in &mut buttons {
+            button.x += bounds.right() - inset - size.width;
+            button.y += bounds.y + s.s1 + s.s2 + offset;
+        }
+        (buttons, size.height + offset)
+    }
     fn text_w(text: &str, t: &Theme) -> f32 {
         font::measure_text(text, t.type_scale.label, FontWeight::Medium).width
     }
@@ -288,9 +310,11 @@ impl Widget for ArtifactCard {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
+        let width = (s.s8 * 14.).clamp(c.min_width, c.max_width);
+        let (_, height) = self.header(Rect::new(0., 0., width, 0.), ctx);
         c.constrain(Size::new(
-            s.s8 * 14.,
-            s.s1 * 2. + s.s2 + ctx.control_height() + s.s2 + self.preview_h(ctx) + s.s3,
+            width,
+            s.s1 * 2. + s.s2 + height + s.s2 + self.preview_h(ctx) + s.s3,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -298,25 +322,15 @@ impl Widget for ArtifactCard {
         let t = ctx.theme;
         let s = t.spacing;
         let p = &t.palette;
-        let ch = ctx.control_height();
-        let gap = if ctx.compact { s.touch_gap } else { s.s2 };
         let inner = r.inset(Insets::all(s.s1));
         let head_y = inner.y + s.s2;
-        let mut right = inner.right() - s.s3;
-        for i in (0..self.actions.len()).rev() {
-            // Copy and Download are icon buttons; Open keeps a text label.
-            let w = match Self::action_icon(self.actions[i]) {
-                Some(_) => ch,
-                None => (Self::text_w(self.action_name(self.actions[i]), t) + s.s6).max(ch),
-            };
-            self.rects[i] = Rect::new(right - w, head_y, w, ch);
-            right -= w + gap;
-        }
+        let (buttons, height) = self.header(r, ctx);
+        self.rects = buttons;
         self.preview_rect = Rect::new(
             inner.x + s.s3,
-            head_y + ch + s.s2,
+            head_y + height + s.s2,
             (inner.width - s.s6).max(0.),
-            (inner.bottom() - s.s3 - (head_y + ch + s.s2)).max(0.),
+            (inner.bottom() - s.s3 - (head_y + height + s.s2)).max(0.),
         );
         let mut node = LayoutNode::new(self.id, "ArtifactCard", WidgetRole::Control, r)
             .with_semantics(Semantics::new(AccessRole::Toolbar).named(format!(
@@ -379,7 +393,11 @@ impl Widget for ArtifactCard {
             true,
         );
         let left = badge.right() + s.s2;
-        let first_action = self.rects.first().map_or(inner.right(), |r| r.x);
+        let first_action = self
+            .rects
+            .first()
+            .filter(|r| r.y < head_y + ch)
+            .map_or(inner.right() - s.s3 + s.s2, |r| r.x);
         label(
             c,
             Rect::new(left, head_y, (first_action - left - s.s2).max(0.), ch),

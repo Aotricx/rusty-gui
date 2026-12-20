@@ -2,12 +2,14 @@
 body {
   margin:auto;
   max-width:74rem;
-  padding-inline:clamp(var(--lg),5vw,calc(var(--xxl)*2));
+  padding-inline:clamp(var(--sm),5vw,calc(var(--xxl)*2));
   background:var(--bg);
   color:var(--text);
-  font:var(--copy)/1.6 system-ui,sans-serif;
+  font:max(1rem,var(--copy))/1.6 system-ui,sans-serif;
   overflow-wrap:anywhere;
   accent-color:var(--accent);
+  --gutter:clamp(var(--md),4vw,var(--xl));
+  --target:max(44px,var(--touch));
 }
 header,footer,nav {
   display:flex;
@@ -20,7 +22,9 @@ header,footer { padding-block:var(--lg) }
 header { border-bottom:var(--stroke) solid var(--edge) }
 footer { border-top:var(--stroke) solid var(--edge) }
 header>p { color:var(--text); font-weight:750; font-size:var(--heading); letter-spacing:-.035em }
-nav { justify-content:flex-start }
+nav { justify-content:flex-start; gap:var(--gap) var(--md) }
+header>nav { flex:1 1 auto; justify-content:flex-end }
+nav>a { padding-inline:var(--xs) }
 main,section,form,.stack,.card { display:flex; flex-direction:column; gap:var(--lg) }
 main {
   gap:clamp(var(--xxl),6vw,calc(var(--xxl)*3));
@@ -29,50 +33,59 @@ main {
 .grid {
   display:grid;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));
-  gap:var(--xl);
+  gap:var(--gutter);
 }
-.grid>*,.stack,form,label { min-width:0 }
-.grid>.stack { align-self:center; padding-inline-end:var(--lg) }
+.grid>*,.stack,form,label,nav,a { min-width:0; max-width:100% }
+.grid>.stack { align-self:center; padding-inline-end:var(--sm) }
 .card,details {
-  padding:var(--xl);
+  padding:var(--gutter);
   background:var(--panel);
   border:var(--stroke) solid var(--edge);
   border-radius:var(--radius);
 }
-.card>.card { border-radius:max(0px,calc(var(--radius) - var(--xl))) }
+.card>.card { border-radius:max(0px,calc(var(--radius) - var(--gutter))) }
 .card>a:last-child { margin-block-start:auto; align-self:flex-start }
 p,pre,ul,h1,h2,h3,h4,h5,h6 { margin:0 }
 p { max-inline-size:58ch; color:var(--muted) }
-h1,h2,h3,h4,h5,h6 { line-height:1.16; letter-spacing:-.035em; text-wrap:balance }
-h1 { font-size:clamp(calc(1.4*var(--display)),5vw,calc(2.4*var(--display))); letter-spacing:-.055em }
+h1,h2,h3,h4,h5,h6 { line-height:1.16; letter-spacing:-.025em; text-wrap:balance }
+h1 { font-size:calc(2.25*var(--display)); letter-spacing:-.045em; line-height:1.09 }
+@media (max-width:54em) {
+  h1 { font-size:calc(1.6*var(--display)) }
+  .grid>.stack { padding-inline-end:0 }
+}
 h2 { font-size:var(--display) }
 h3 { font-size:var(--heading) }
 .eyebrow { font-size:var(--label); text-transform:uppercase; letter-spacing:.12em; font-weight:650 }
 a {
   display:inline-flex;
   align-items:center;
-  min-height:var(--touch);
+  min-height:var(--target);
+  min-width:min(100%,var(--target));
   color:inherit;
   font-weight:600;
   text-underline-offset:var(--xs);
   text-decoration-color:var(--strong);
+  text-decoration-thickness:var(--stroke);
 }
-a:hover { text-decoration-color:currentColor }
-.skip { position:absolute; top:0; left:0; background:var(--bg); padding:var(--md); transform:translateY(-150%) }
+a:hover { text-decoration-color:currentColor; text-decoration-thickness:var(--ring) }
+a:active { background:var(--press) }
+a:focus-visible,summary:focus-visible { border-radius:var(--xs) }
+.skip { position:absolute; z-index:1; inset-block-start:var(--gap); inset-inline-start:var(--gap); background:var(--bg); padding:var(--md); transform:translateY(-150%) }
 .skip:focus { transform:none }
-:focus-visible { outline:var(--ring) solid var(--focus); outline-offset:var(--offset) }
+:focus-visible { scroll-margin-block:var(--lg); outline:var(--ring) solid var(--focus); outline-offset:var(--offset) }
 summary,button { cursor:pointer; font-weight:600 }
 details { padding-block:var(--sm) }
-summary { line-height:1.5; padding-block:var(--md) }
+summary { min-height:var(--target); line-height:1.5; padding-block:var(--md) }
+summary:hover { text-decoration:underline; text-underline-offset:var(--xs) }
 details[open]>*+* { margin-block:var(--md) }
-label { display:grid; gap:var(--gap); font-weight:550 }
-label:has(input[type=checkbox]) { display:flex; align-items:center; min-height:var(--touch) }
+label { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap); font-weight:550 }
+label:has(input[type=checkbox]) { display:flex; align-items:center; min-height:var(--target) }
 input,textarea,select,button {
   min-width:0;
   max-width:100%;
-  min-height:var(--touch);
+  min-height:var(--target);
   background:var(--inset);
-  border:var(--stroke) solid var(--edge);
+  border:var(--stroke) solid var(--strong);
   border-radius:var(--control);
   padding:var(--sm) var(--lg);
   color:var(--text);
@@ -81,8 +94,13 @@ input,textarea,select,button {
   font-size:max(1rem,var(--copy));
 }
 input[type=checkbox] { min-height:0; margin:0 }
-input:focus,textarea:focus,select:focus { border-color:var(--focus) }
-input:hover,textarea:hover,select:hover { border-color:var(--strong) }
+input:hover,textarea:hover,select:hover { border-color:var(--field-hover) }
+input:focus,textarea:focus,select:focus {
+  border-color:var(--focus);
+  box-shadow:inset 0 0 0 calc(var(--input-stroke) - var(--stroke)) var(--focus);
+}
+textarea { resize:vertical; border-radius:min(var(--control),var(--radius)) }
+select { cursor:pointer }
 button {
   font-weight:650;
   background:var(--accent);
@@ -93,7 +111,7 @@ button:hover { text-decoration:underline; text-underline-offset:var(--xs) }
 button:active { box-shadow:inset 0 0 0 var(--ring) currentColor }
 img { max-width:100%; height:auto; border-radius:var(--radius) }
 pre,.table { overflow:auto; max-inline-size:100% }
-pre { background:var(--inset); border-radius:var(--radius); padding:var(--lg) }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--inset); border-radius:var(--radius); padding:var(--md) }
 table { border-collapse:collapse; width:100% }
 caption { text-align:start; font-weight:650; font-size:var(--heading); margin-block-end:var(--sm) }
 td,th { text-align:start; padding:var(--md); border-bottom:var(--stroke) solid var(--edge) }
@@ -103,7 +121,10 @@ meter { width:100% }
   a { transition:text-decoration-color var(--speed) ease-out }
 }
 @media (forced-colors:active) {
-  button { border-color:ButtonText }
+  button,summary,input,textarea,select { border-color:ButtonText }
+  .card,details,header,footer,td,th { border-color:CanvasText }
+  .icon { stroke:CanvasText }
+  button:active { outline:var(--ring) solid ButtonText; outline-offset:calc(-1*var(--ring)) }
   :focus-visible { outline-color:Highlight }
 }
 .icon { width:var(--display); height:var(--display) }

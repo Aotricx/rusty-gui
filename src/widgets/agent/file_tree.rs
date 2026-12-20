@@ -364,7 +364,12 @@ impl FileTree {
     }
     fn chevron_zone(&self, row: Rect, depth: usize, t: &Theme) -> Rect {
         Rect::new(
-            row.x + t.spacing.s2 + self.indent(depth, t),
+            // Preserve room for the icon, a readable name and the trailing status.
+            row.x
+                + t.spacing.s2
+                + self
+                    .indent(depth, t)
+                    .min((row.width - t.spacing.s8 * 5.).max(0.)),
             row.y,
             t.spacing.s6,
             row.height,
@@ -434,7 +439,8 @@ impl FileTree {
         let text_w = (right
             - text_x
             - if node.change.is_some() {
-                badge_w + s.s2
+                // The shape cue sits one s2 before the badge, with radius s1.
+                badge_w + s.s2 + s.s1 + s.s2
             } else {
                 0.
             })
@@ -528,11 +534,12 @@ impl Widget for FileTree {
         let (h, inset) = self.metrics(ctx);
         c.constrain(Size::new(
             ctx.theme.spacing.s8 * 10.,
-            self.flat.len() as f32 * h + inset * 2.,
+            RowList::height(self.flat.len(), h, super::chat_kit::gap(ctx)) + inset * 2.,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        self.list.gap = super::chat_kit::gap(ctx);
         self.list.bounds = self.body(r, ctx);
         let (h, _) = self.metrics(ctx);
         self.list.clamp(self.flat.len(), h);
@@ -647,7 +654,10 @@ impl Widget for FileTree {
                     Key::Home => self.selected = 0,
                     Key::End => self.selected = last,
                     Key::PageDown | Key::PageUp => {
-                        let page = ((self.list.bounds.height / h).floor() as usize).max(1);
+                        let page = (((self.list.bounds.height + self.list.gap)
+                            / (h + self.list.gap))
+                            .floor() as usize)
+                            .max(1);
                         self.selected = if *key == Key::PageDown {
                             (self.selected + page).min(last)
                         } else {
