@@ -1,0 +1,49 @@
+# Pages of the documentation site. `cargo run --example docs` reads this file.
+#
+#   nav <address> <label>                   a link in the page header
+#   group <title>                           starts a group in the documentation menu
+#   page <address> <source> [menu label]    a page, from Markdown or a template
+#
+# Pages listed after a group belong to it. Sources are relative to the repository root.
+
+nav /docs/ Docs
+nav /widgets/ Widgets
+nav /themes/ Themes
+nav /examples/ Examples
+nav /gallery/ Gallery
+nav /api/rusty_gui/ API
+
+page / docs/site/home.html
+page /gallery/ docs/site/gallery.html
+page /widgets/ docs/site/widgets.md
+page /themes/ docs/site/themes.md
+page /examples/ docs/site/examples.md
+page /404.html docs/site/404.html
+
+group Start here
+page /docs/ docs/site/introduction.md Introduction
+page /docs/getting-started/ docs/site/getting-started.md
+page /docs/concepts/ docs/site/concepts.md
+page /docs/builders-guide/ docs/AI-GUIDE.md Builder's guide
+
+group Design
+page /docs/design/ docs/UI-DESIGN.md Design system
+page /docs/design-examples/ docs/UI-DESIGN-EXAMPLES.md Designer advice applied
+page /docs/checklist/ docs/UI-CHECKLIST.md Review checklist
+page /docs/research/ docs/UI-RESEARCH.md Readable, responsive interfaces
+
+group Platforms
+page /docs/platforms/ docs/site/platforms.md
+page /docs/web/ docs/PORTABLE.md Web, iOS and Android
+page /docs/browser-scheduling/ docs/PORTABLE-RUNTIME.md
+page /docs/html-sites/ docs/SITES.md
+page /docs/ios/ mobile/ios/README.md iOS host
+page /docs/android/ mobile/android/README.md Android host
+page /docs/mobile-abi/ mobile/ABI.md
+
+group Project
+page /docs/architecture/ docs/ARCHITECTURE.md Architecture plan
+page /docs/contributing/ CONTRIBUTING.md Contributing
+page /docs/contributor-rules/ AGENTS.md Contributor rules
+page /docs/films/ scripts/film/README.md Demo films
+page /docs/changelog/ CHANGELOG.md

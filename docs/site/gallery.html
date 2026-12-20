@@ -1,0 +1,12 @@
+<!-- title: Live gallery -->
+<!-- description: The rusty-gui gallery running in your browser. Thirteen sections of widgets, compiled to WebAssembly from the same Rust code as the desktop application. -->
+<!-- layout: app -->
+<div class="app__bar">
+  <h1>Live gallery</h1>
+  <p>The desktop gallery, compiled to WebAssembly. Click inside, or press Tab, to use it.</p>
+  <a class="demo__action" href="{{link:/docs/web/}}">How it is built</a>
+</div>
+<div class="app__stage" data-gallery="{{sections}}">
+  <p role="status">Starting the gallery…</p>
+  <noscript><p>The gallery needs JavaScript and WebAssembly. The <a class="text-link" href="{{link:/widgets/}}">widget catalog</a> shows every section as a screenshot.</p></noscript>
+</div>

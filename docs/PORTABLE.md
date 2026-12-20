@@ -77,9 +77,10 @@ ApplicationHost. Start with examples/portable.rs and substitute the factory.
 Use the same crate type declaration as the portable example in Cargo.toml.
 The build driver selects cdylib for WebAssembly and staticlib for the native
 mobile targets. Each browser mount has an independent module instance.
-In a custom HTML page, import host.mjs, include the surface styles from
-gallery.css, and give the containing element a definite size. Keep the
-gallery's global page styles separate from embedded sites.
+In a custom HTML page, import host.mjs, include the host styles from
+gallery.css, and give the containing element a definite size. The host styles
+start at the comment that names them. Keep the gallery's global page styles
+above that comment separate from embedded sites.
 
 ```js
 import { mount } from './host.mjs';
@@ -88,6 +89,20 @@ const surface = await mount(document.querySelector('main'),
 // Release listeners, timers, observer, frame callbacks and Rust state at unmount.
 surface.destroy();
 ```
+
+A page with several applications compiles the module once and passes it in
+place of the address. Each mount still gets its own instance and memory.
+
+```js
+const module = await WebAssembly.compileStreaming(fetch('./portable.wasm'));
+const first = await mount(document.querySelector('#first'), module, {route:'controls'});
+const second = await mount(document.querySelector('#second'), module, {route:'data@ember'});
+```
+
+The route is passed to the application's factory. The gallery reads a section
+and an optional theme preset from it, such as `data@ember`, so a host page can
+open the gallery in its own colors. The [documentation site](SITES.md#build-the-documentation-site)
+embeds the gallery this way.
 
 For mobile packaging follow the [UIKit guide](../mobile/ios/README.md) and
 [Android guide](../mobile/android/README.md). Both use native views, local
