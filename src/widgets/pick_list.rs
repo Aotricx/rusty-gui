@@ -5,7 +5,10 @@ use crate::{
     LayerEntry, LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
     UiContext, Widget, WidgetId, WidgetRole, widget::keyboard_action,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// Dropdown selection. Lay out the trigger in the normal flow and paint it
 /// after siblings. Use [`Self::with_layers`] to share the host dismissal stack.
@@ -14,6 +17,7 @@ pub struct PickList {
     control: Control,
     entrance: super::dialog::Entrance,
     options: Vec<(WidgetId, String)>,
+    label_width: Cell<Option<(f32, f32)>>,
     selected: Option<usize>,
     active: usize,
     empty_feedback: bool,
@@ -40,6 +44,7 @@ impl PickList {
         Self {
             control: Control::new(),
             entrance: super::dialog::Entrance::settled(),
+            label_width: Cell::new(None),
             selected: (!options.is_empty()).then_some(0),
             options,
             active: 0,
@@ -75,17 +80,41 @@ impl PickList {
         self.icon = Some(icon);
         self
     }
+    // Only the leading edge needs room for the selection dot.
+    fn option_insets(ctx: &UiContext<'_>) -> Insets {
+        let s = ctx.theme.spacing;
+        Insets {
+            left: s.s6,
+            right: s.s3,
+            ..Insets::ZERO
+        }
+    }
+    fn widest_label(&self, ctx: &UiContext<'_>) -> f32 {
+        let size = copy_size(ctx);
+        if let Some((cached, width)) = self.label_width.get() {
+            if cached == size {
+                return width;
+            }
+        }
+        let width = self
+            .options
+            .iter()
+            .map(|(_, name)| super::card::width(name, size))
+            .fold(0_f32, f32::max)
+            .ceil();
+        self.label_width.set(Some((size, width)));
+        width
+    }
+    fn menu_width(&self, ctx: &UiContext<'_>) -> f32 {
+        self.widest_label(ctx) + 2. * ctx.theme.spacing.s1 + Self::option_insets(ctx).horizontal()
+    }
     /// Width needed for the longest option, its selection indicator and the trigger.
     #[must_use]
     pub fn preferred_width(&self, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;
-        let width = self
-            .options
-            .iter()
-            .map(|(_, name)| super::card::width(name, copy_size(ctx)))
-            .fold(0_f32, f32::max);
-        let pad = if self.icon.is_some() { s.s4 + s.s2 } else { 0. };
-        (width.ceil() + (2. * s.s3 + s.s5 + pad).max(2. * s.s6)).max(ctx.control_height())
+        let icon = if self.icon.is_some() { s.s4 + s.s2 } else { 0. };
+        let trigger = self.widest_label(ctx) + 2. * s.s3 + s.s5 + icon;
+        trigger.max(self.menu_width(ctx)).max(ctx.control_height())
     }
     /// Connects the list to a shared stack before opening.
     #[must_use]
@@ -174,7 +203,7 @@ impl PickList {
         } else {
             r.bottom() + gap
         };
-        let mut menu = Rect::new(r.x, y, r.width, h);
+        let mut menu = Rect::new(r.x, y, r.width.max(self.menu_width(ctx)), h);
         if let Some(v) = self.viewport {
             menu.width = menu.width.min(v.width);
             menu.x = menu.x.clamp(v.x, v.x + (v.width - menu.width).max(0.));
@@ -267,6 +296,7 @@ impl PickList {
         self.control.id = id;
         self.control.bounds = bounds;
         self.empty_feedback = options.is_empty();
+        self.label_width.set(None);
         self.options = options;
         if self.empty_feedback {
             self.options.push((WidgetId::next(), "No matches".into()));
@@ -301,7 +331,7 @@ impl PickList {
                 }
                 label(
                     c,
-                    row.inset(Insets::symmetric(s.s6, 0.)),
+                    row.inset(Self::option_insets(ctx)),
                     &self.options[i].1,
                     size,
                     p.text,
