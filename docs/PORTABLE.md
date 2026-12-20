@@ -98,6 +98,13 @@ the callback. Runtime failures release the mount and call `onError(error)`.
 Initialization failures reject the mount promise. Run `node --test tests/browser_mount.mjs`
 for the isolated host checks.
 
+A widget that handles its own long presses, swipes and vertical dragging can opt
+into `touchDrag: true`. It gets a primary pointer down immediately and axis-locked
+moves beyond seven logical pixels. Treat a release at `(-1, -1)` as cancellation.
+Vertical momentum arrives as scroll events after release unless motion is reduced.
+Text inputs retain deferred taps and scrolling. Sliders keep their direct dragging.
+Test actual touch contacts in the browser as well as widget-level pointer events.
+
 For mobile packaging follow the [UIKit guide](../mobile/ios/README.md) and
 [Android guide](../mobile/android/README.md). Both use native views, local
 Rust static libraries and the [same scene format](../mobile/ABI.md). The

@@ -3,7 +3,7 @@ import { renderer, font } from './scene.mjs';
 import { accessibility } from './access.mjs';
 
 let nextHelpId=0;
-export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,trustedInput=false}={}) {
+export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,trustedInput=false,touchDrag=false}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
     surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
@@ -165,11 +165,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         e.preventDefault();stopInertia();
         const [x,y]=point(e);
         const touch=e.pointerType==='touch';
-        const slide=touch && nodes.some(n=>n.role==='Slider'&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
-        drag={x,y,px:x,py:y,time:e.timeStamp,touch,slide,scroll:false,vx:0,vy:0};
+        const hit=n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h;
+        const slide=touch && nodes.some(n=>n.role==='Slider'&&hit(n));
+        // Editors retain deferred taps, so a swipe over text never moves the caret.
+        const direct=touch && touchDrag && !slide && !nodes.some(n=>/^(MultilineTextBox|TextBox|SearchBox)$/.test(n.role)&&hit(n));
+        drag={x,y,px:x,py:y,time:e.timeStamp,touch,slide,direct,scroll:false,vx:0,vy:0};
         if(canvas.hasPointerCapture(e.pointerId)||e.isTrusted)canvas.setPointerCapture(e.pointerId);
         if(!editing)canvas.focus({preventScroll:true});
-        if(!touch||slide) {
+        if(direct)send(2,x,y,0,0,mods(e));
+        else if(!touch||slide) {
             send(2,x,y,e.button,0,mods(e));
             const repeat=click&&click.button===e.button&&e.timeStamp-click.at<450&&Math.hypot(x-click.x,y-click.y)<5;
             click={x,y,button:e.button,at:e.timeStamp,count:repeat?click.count+1:1};
@@ -182,13 +186,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag?.touch&&!drag.slide) {
             const d=drag;
             if(!d.scroll) {
-                if(Math.hypot(x-d.x,y-d.y)<7)return;
-                d.scroll=true; d.horizontal=Math.abs(x-d.x)>Math.abs(y-d.y);
-                send(5,d.x,d.y);
+                const ax=Math.abs(x-d.x), ay=Math.abs(y-d.y);
+                if((d.direct?Math.max(ax,ay):Math.hypot(ax,ay))<7)return;
+                d.scroll=true; d.horizontal=ax>ay;
+                if(!d.direct)send(5,d.x,d.y);
             }
             const dt=Math.max(1,e.timeStamp-d.time);
             const dx=d.horizontal?d.px-x:0, dy=d.horizontal?0:d.py-y;
-            send(4,d.x,d.y,dx,dy);
+            if(d.direct)send(1,d.horizontal?x:d.x,d.horizontal?d.y:y);
+            else send(4,d.x,d.y,dx,dy);
             d.vx=dx/dt;d.vy=dy/dt;d.px=x;d.py=y;d.time=e.timeStamp;
         }else send(1,x,y);
     });
@@ -197,6 +203,12 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const [x,y]=point(e), d=drag;
         drag=null;
         const cancel=e.type!=='pointerup';
+        if(d.direct && (d.scroll||cancel)){
+            // Only the widget moves content during contact. Momentum can start after lift.
+            send(3,cancel?-1:d.horizontal?x:d.x,cancel?-1:d.horizontal?d.y:y,0,0,mods(e));
+            if(cancel||d.horizontal||motion.matches||e.timeStamp-d.time>75||!d.vy)return;
+            send(5,d.x,d.y);
+        }
         if(d.scroll){
             if(cancel||motion.matches||e.timeStamp-d.time>75)return send(6,d.x,d.y);
             let prev=performance.now();
@@ -211,7 +223,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             inertia=requestAnimationFrame(coast);
             return;
         }
-        if(d.touch&&!d.slide){
+        if(d.touch&&!d.slide&&!d.direct){
             if(cancel)return;
             send(2,d.x,d.y,0,0,mods(e));
         }
@@ -221,7 +233,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     on(canvas,'pointerup',release);on(canvas,'pointercancel',release);
     on(canvas,'pointerleave',()=>{if(!drag)send(1,-1,-1);});
-    on(canvas,'contextmenu',e=>{if(send(18,...point(e))&1)e.preventDefault();});
+    on(canvas,'contextmenu',e=>{
+        if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
+    });
     on(canvas,'wheel',e=>{
         if(e.ctrlKey)return; // preserve browser zoom
         const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight/zoomY:1/zoomY;
