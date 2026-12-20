@@ -297,18 +297,15 @@ fn wss_echo_over_tls_with_in_crate_server() {
 #[test]
 fn wss_refuses_untrusted_servers() {
     let Some(pki) = Pki::generate() else { return };
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
     let url = format!("wss://localhost:{}/", fake.port);
-    assert!(
-        connect_ws(
-            &url,
-            &WsClientConfig {
-                timeout: IO_TIMEOUT,
-                ..Default::default()
-            }
-        )
-        .is_err()
-    );
+    assert_certificate_rejected(connect_ws(
+        &url,
+        &WsClientConfig {
+            timeout: IO_TIMEOUT,
+            ..Default::default()
+        },
+    ));
 }
 
 #[cfg(unix)]
@@ -316,7 +313,7 @@ fn wss_refuses_untrusted_servers() {
 fn wss_refuses_mismatched_servers() {
     let Some(pki) = Pki::generate() else { return };
     let wrong = pki.leaf("wrong", "DNS:other.example", 2);
-    let fake = TlsFake::start(&wrong, &[], |_| {});
+    let fake = TlsFake::handshake_only(&wrong, &[]);
     let url = format!("wss://localhost:{}/", fake.port);
-    assert!(connect_ws(&url, &tls_config(&pki)).is_err());
+    assert_certificate_rejected(connect_ws(&url, &tls_config(&pki)));
 }

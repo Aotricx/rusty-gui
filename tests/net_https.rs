@@ -410,12 +410,12 @@ fn https_get_with_bearer_over_tls() {
 fn https_rejects_untrusted_servers() {
     let Some(pki) = Pki::generate() else { return };
     // No extra root: the generated CA is unknown, so the request must fail.
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
-    let err = HttpsClient::new()
-        .with_timeout(IO_TIMEOUT)
-        .get(&format!("https://localhost:{}/", fake.port))
-        .unwrap_err();
-    assert!(matches!(err, IpcError::Io(_)), "{err:?}");
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
+    assert_certificate_rejected(
+        HttpsClient::new()
+            .with_timeout(IO_TIMEOUT)
+            .get(&format!("https://localhost:{}/", fake.port)),
+    );
 }
 
 #[cfg(windows)]
