@@ -344,7 +344,7 @@ impl PlainFake {
 }
 
 /// Reads one HTTP request head (up to the blank line) and returns it as text.
-pub fn read_head(conn: &mut dyn Read) -> String {
+pub fn read_head<R: Read + ?Sized>(conn: &mut R) -> String {
     let mut head = Vec::new();
     let mut b = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
