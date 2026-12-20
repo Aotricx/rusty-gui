@@ -1,7 +1,7 @@
 //! TLS client behaviour against local `openssl s_server` fakes with a generated PKI.
 //! Only Unix backends accept the generated CA as an extra trust anchor. SChannel
 //! uses the system store and must fail explicitly if given a custom root.
-//! Tests skip (with a message) when the `openssl` command line tool is missing.
+//! Local tests skip if the `openssl` executable is missing. CI requires it.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod common;
 

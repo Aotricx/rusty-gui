@@ -19,15 +19,13 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub trait Duplex: Read + Write {}
 impl<T: Read + Write> Duplex for T {}
 
-fn openssl(dir: &Path, args: &[&str]) -> bool {
+fn openssl(dir: &Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
     Command::new("openssl")
         .current_dir(dir)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 /// A test certificate authority and leaf certificates it signed.
@@ -46,16 +44,22 @@ pub struct Leaf {
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 impl Pki {
-    /// Generates a CA, or returns `None` (after printing why) when `openssl` is missing.
+    /// Outside CI, only a missing executable may skip the local TLS tests.
     pub fn generate() -> Option<Self> {
         let dir = std::env::temp_dir().join(format!(
             "rusty-gui-pki-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
-        fs::create_dir_all(&dir).ok()?;
-        let ok = openssl(
-            &dir,
+        fs::create_dir(&dir).expect("create private test CA directory");
+        // Own the directory before launching the tool so Drop also runs on
+        // an unavailable executable, a failing command or an unreadable CA.
+        let mut pki = Self {
+            dir,
+            ca_pem: Vec::new(),
+        };
+        let result = openssl(
+            &pki.dir,
             &[
                 "req",
                 "-x509",
@@ -78,13 +82,18 @@ impl Pki {
                 "keyUsage=critical,keyCertSign,cRLSign",
             ],
         );
-        if !ok {
-            eprintln!("SKIPPED: the `openssl` command line tool is not available");
-            let _ = fs::remove_dir_all(&dir);
-            return None;
+        match result {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() =>
+            {
+                eprintln!("SKIPPED: the `openssl` command line tool is not available");
+                return None;
+            }
+            Err(e) => panic!("could not start openssl for the test CA: {e}"),
+            Ok(status) => assert!(status.success(), "test CA generation failed: {status}"),
         }
-        let ca_pem = fs::read(dir.join("ca.pem")).ok()?;
-        Some(Self { dir, ca_pem })
+        pki.ca_pem = fs::read(pki.dir.join("ca.pem")).expect("read generated test CA");
+        Some(pki)
     }
 
     /// Issues a server leaf for the given subject alternative names
@@ -124,24 +133,28 @@ impl Pki {
             ),
         )
         .expect("write ext");
-        assert!(openssl(
-            &self.dir,
-            &[
-                "req",
-                "-new",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:prime256v1",
-                "-nodes",
-                "-keyout",
-                &key,
-                "-out",
-                &csr,
-                "-subj",
-                "/CN=Rusty Test Leaf",
-            ],
-        ));
+        assert!(
+            openssl(
+                &self.dir,
+                &[
+                    "req",
+                    "-new",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:prime256v1",
+                    "-nodes",
+                    "-keyout",
+                    &key,
+                    "-out",
+                    &csr,
+                    "-subj",
+                    "/CN=Rusty Test Leaf",
+                ],
+            )
+            .expect("run openssl req for the test leaf")
+            .success()
+        );
         let mut args = vec![
             "x509",
             "-req",
@@ -158,7 +171,10 @@ impl Pki {
             &ext,
         ];
         args.extend_from_slice(validity);
-        if !openssl(&self.dir, &args) {
+        if !openssl(&self.dir, &args)
+            .expect("run openssl x509 for the test leaf")
+            .success()
+        {
             return None;
         }
         Some(Leaf {
