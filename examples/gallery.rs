@@ -154,6 +154,7 @@ pub(crate) struct Samples {
     docs: DocumentTabs,
     next_doc: usize,
     pick: PickList,
+    teammate: ComboBox,
     date: DatePicker,
     editor: TextEditor,
     save: Button,
@@ -241,8 +242,25 @@ impl Samples {
                 DocumentTab::new("index", "Index"),
                 DocumentTab::new("map", "Map").with_dirty(true),
                 DocumentTab::new("notes", "Notes"),
-            ]),
+                DocumentTab::new("plan", "Plan"),
+                DocumentTab::new("tasks", "Tasks"),
+                DocumentTab::new("brief", "Brief"),
+                DocumentTab::new("sketch", "Sketch"),
+                DocumentTab::new("review", "Review"),
+            ])
+            .with_layers(layers.clone()),
             next_doc: 1,
+            teammate: ComboBox::new([
+                "Ada Lovelace",
+                "Grace Hopper",
+                "Katherine Johnson",
+                "Margaret Hamilton",
+                "Mary Jackson",
+                "Annie Easley",
+            ])
+            .with_label("Teammate")
+            .with_placeholder("Find a teammate")
+            .with_layers(layers.clone()),
             pick: PickList::new(["Design", "Research", "Engineering"])
                 .with_label("Team")
                 .with_layers(layers.clone()),
@@ -522,7 +540,11 @@ fn controls() -> Page {
             panel("Zoom", vec![full(linked!(slider)), full(linked!(progress))]),
             panel(
                 "Team and date",
-                vec![full(linked!(pick)), full(linked!(date))],
+                vec![
+                    full(linked!(pick)),
+                    full(linked!(teammate)),
+                    full(linked!(date)),
+                ],
             ),
         ],
     ]
@@ -1142,6 +1164,10 @@ impl GalleryApp {
         let s = &self.samples;
         if s.menu.is_open() {
             Some(&s.menu)
+        } else if s.docs.is_open() {
+            Some(&s.docs)
+        } else if s.teammate.is_open() {
+            Some(&s.teammate)
         } else if s.pick.is_open() {
             Some(&s.pick)
         } else if s.date.is_open() {
@@ -1207,6 +1233,8 @@ impl GalleryApp {
             self.prompt.close();
             self.samples.menu.close();
             self.samples.pick.close();
+            self.samples.docs.close_search();
+            self.samples.teammate.close();
             self.samples.date.close();
             self.samples.permission.close();
             for composer in &mut self.samples.drafts {
@@ -1503,6 +1531,8 @@ impl Widget for GalleryApp {
         self.samples.menu.set_viewport(self.body);
         self.samples.date.set_viewport(self.body);
         self.samples.pick.set_viewport(self.body);
+        self.samples.teammate.set_viewport(self.body);
+        self.samples.docs.set_viewport(self.body);
         self.samples.tooltip.set_viewport(self.body);
         let mut body = LayoutNode::new(self.body_id, "Examples", WidgetRole::Container, self.body)
             .with_clip_policy(ClipPolicy::ScrollViewport);
@@ -1713,6 +1743,10 @@ impl Widget for GalleryApp {
                 let s = &mut self.samples;
                 let w: &mut dyn Widget = if id == s.menu.id() {
                     &mut s.menu
+                } else if id == s.docs.id() {
+                    &mut s.docs
+                } else if id == s.teammate.id() {
+                    &mut s.teammate
                 } else if id == s.date.id() {
                     &mut s.date
                 } else if id == s.permission.id() {
