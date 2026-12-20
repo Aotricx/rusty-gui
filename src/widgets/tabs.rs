@@ -161,6 +161,29 @@ impl Caption<'_> {
     }
 }
 
+// Leave the hit target intact. Reserve the same space on every tab so
+// captions, hover fills and close buttons stay still when the selection moves.
+fn tab_body(slot: Rect, ctx: &UiContext<'_>) -> Rect {
+    let t = ctx.theme;
+    slot.inset(Insets {
+        bottom: t.focus_width + t.spacing.s0_5,
+        ..Insets::ZERO
+    })
+}
+fn underline(c: &mut Canvas<'_>, slot: Rect, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    c.fill_rounded_rect(
+        Rect::new(
+            slot.x,
+            slot.bottom() - t.focus_width,
+            slot.width,
+            t.focus_width,
+        ),
+        CornerRadii::all(t.radii.pill),
+        t.palette.accent_ink,
+    );
+}
+
 pub(super) fn focus(c: &mut Canvas<'_>, r: Rect, radii: CornerRadii, ctx: &UiContext<'_>) {
     let t = ctx.theme;
     c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, t.palette.focus);
@@ -407,6 +430,11 @@ impl Widget for Tabs {
         let pill = self.variant == TabsVariant::Pill;
         let radius = CornerRadii::all(if pill { t.radii.pill } else { t.radii.md });
         let pad = if pill { t.spacing.s1 } else { t.spacing.s0_5 };
+        let content = |i| {
+            let slot = self.tab_bounds(i);
+            let body = if pill { slot } else { tab_body(slot, ctx) };
+            body.inset(Insets::all(pad))
+        };
         if ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
         }
@@ -430,21 +458,16 @@ impl Widget for Tabs {
         }
         if let Some(i) = self.hover {
             if !pill || i != self.active || self.down == Some(i) {
-                let inner = self.tab_bounds(i).inset(Insets::all(pad));
+                let inner = content(i);
                 c.fill_rounded_rect(inner, radius.inner(pad), self.colors(i, ctx).1);
             }
         }
         for (i, item) in self.items.iter().enumerate() {
-            let inner = self.tab_bounds(i).inset(Insets::all(pad));
+            let inner = content(i);
             item.caption().paint(c, inner, self.colors(i, ctx).0, ctx);
         }
         if !pill {
-            let width = t.focus_width;
-            c.fill_rounded_rect(
-                Rect::new(r.x, r.bottom() - width, r.width, width),
-                CornerRadii::all(t.radii.pill),
-                t.palette.accent_ink,
-            );
+            underline(c, r, ctx);
         }
     }
     fn handle_accessibility_action(
@@ -842,7 +865,7 @@ impl Widget for DocumentTabs {
         for i in self.visible() {
             let a = Action::Select(i);
             let r = self.slot(i);
-            let pill = r.inset(Insets::all(fill_pad));
+            let pill = tab_body(r, ctx).inset(Insets::all(fill_pad));
             if self.active == i || self.hover == Some(a) {
                 c.fill_rounded_rect(
                     pill,
@@ -857,18 +880,13 @@ impl Widget for DocumentTabs {
                 );
             }
             if i == self.active {
-                c.fill_rounded_rect(
-                    Rect::new(r.x, r.bottom() - t.focus_width, r.width, t.focus_width),
-                    CornerRadii::all(t.radii.pill),
-                    p.accent_ink,
-                );
+                underline(c, r, ctx);
             }
             let item = &self.items[i];
-            let title_area = self.tab_bounds(i).inset(Insets {
-                top: 0.,
+            let title_area = tab_body(self.tab_bounds(i), ctx).inset(Insets {
                 right: s.s1,
-                bottom: if i == self.active { s.s0_5 } else { 0. },
                 left: s.s3,
+                ..Insets::ZERO
             });
             let text_w = font::measure_text(&item.title, copy_size(ctx), FontWeight::Medium).width;
             if item.dirty {
@@ -894,7 +912,7 @@ impl Widget for DocumentTabs {
             button(
                 c,
                 Action::Close(i),
-                self.close_bounds(i),
+                tab_body(self.close_bounds(i), ctx),
                 IconName::Close,
                 s.s3,
                 p.muted,
@@ -903,7 +921,7 @@ impl Widget for DocumentTabs {
         button(
             c,
             Action::Add,
-            self.add_bounds(),
+            tab_body(self.add_bounds(), ctx),
             IconName::Plus,
             s.s4,
             p.text,

@@ -733,3 +733,69 @@ fn menu_gap_is_inert_and_row_start_is_inclusive() {
     click(&mut m, Rect::new(b.x, b.y, 0., 0.), &c);
     assert_eq!(m.take_activated().as_deref(), Some("b"));
 }
+
+#[test]
+fn pick_list_renders_the_whole_longest_option_and_selected_value() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let ctx = context(&theme, compact);
+            let s = theme.spacing;
+            let mut list = PickList::new(["Balanced", "Reasoning"]);
+            let view = Rect::new(0., 0., 360., 200.);
+            list.set_viewport(view);
+            let preferred = list.preferred_width(&ctx);
+            let size = if compact {
+                theme.type_scale.copy_lg
+            } else {
+                theme.type_scale.copy
+            };
+            let text = font::measure_text("Reasoning", size, FontWeight::Medium)
+                .width
+                .ceil();
+            // Compare the label pixels with a wide control, including the descender of the g.
+            let mut sample = |width, open: bool| {
+                let trigger = Rect::new(s.s4, s.s4, width, ctx.control_height());
+                list.set_selected(usize::from(!open));
+                list.layout(trigger, &ctx);
+                if open {
+                    click(&mut list, trigger, &ctx);
+                }
+                let tree = list.layout(trigger, &ctx);
+                audit(&tree, view, &ctx);
+                let (bounds, inset) = if open {
+                    (rect(&tree, "Reasoning"), s.s6)
+                } else {
+                    (trigger, s.s3)
+                };
+                let mut image = Pixmap::new(360, 200, 2.);
+                list.paint(&mut image.canvas(), &ctx);
+                if open {
+                    click(&mut list, bounds, &ctx);
+                    assert_eq!(list.selected(), Some(1));
+                    list.set_selected(0);
+                }
+                let mut pixels = Vec::new();
+                let x = ((bounds.x + inset) * 2.) as u32;
+                for y in (bounds.y * 2.) as u32..(bounds.bottom() * 2.) as u32 {
+                    for i in x..x + (text * 2.) as u32 {
+                        pixels.push(image.pixel(i, y));
+                    }
+                }
+                pixels
+            };
+            let reference = sample(preferred + s.s8, true);
+            assert!(
+                sample(preferred, true) == reference,
+                "menu clipped Reasoning"
+            );
+            assert!(
+                sample(preferred - s.s5, true) == reference,
+                "narrow trigger clipped its popup"
+            );
+            assert!(
+                sample(preferred, false) == sample(preferred + s.s8, false),
+                "selected value clipped Reasoning"
+            );
+        }
+    }
+}

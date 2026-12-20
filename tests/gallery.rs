@@ -439,3 +439,33 @@ fn inspect_gallery_interactions() {
         }
     }
 }
+
+#[test]
+#[ignore = "Two-times snapshots of tab highlights and the composer model menu"]
+fn inspect_tab_and_model_spacing() {
+    std::fs::create_dir_all(".private/evidence").unwrap();
+    for (mode, label) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
+        for (page, control) in [
+            ("Composers", "Model"),
+            ("Files", "Files"),
+            ("Controls", "Close Index"),
+        ] {
+            let mut h = mount("themes", mode, false);
+            h.scale_factor = 2.;
+            press(&mut h, "Iris");
+            press(&mut h, "Circle");
+            press(&mut h, page);
+            if control == "Model" {
+                press(&mut h, control);
+                assert!(find(&h.layout(), "Reasoning").is_some());
+            } else {
+                let pos = bounds(&mut h, control).center();
+                h.dispatch(&Event::PointerMove(pos));
+            }
+            h.step_tick(250.);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            h.render_to_png(format!(".private/evidence/{page}-spacing-{label}.png"))
+                .unwrap();
+        }
+    }
+}

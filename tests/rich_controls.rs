@@ -496,3 +496,52 @@ fn document_underline_spans_title_and_close_even_on_hover() {
         }
     }
 }
+
+#[test]
+fn hover_and_press_fills_leave_a_clear_lane_above_tab_underlines() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let ctx = context(&t, compact);
+            let check = |w: &mut dyn Widget, slot: Rect, pos: Point| {
+                w.handle_event(&Event::PointerMove(pos), &ctx);
+                for pressed in [false, true] {
+                    if pressed {
+                        pointer(w, &ctx, pos, MouseButton::Left, true);
+                    }
+                    let mut pix = Pixmap::new(512, 160, 2.);
+                    w.paint(&mut pix.canvas(), &ctx);
+                    let top = slot.bottom() - t.focus_width;
+                    let x = (pos.x * 2.) as u32;
+                    assert_eq!(pix.pixel(x, (top * 2.) as u32 + 1), t.palette.accent_ink);
+                    for y in ((top - t.spacing.s1) * 2.) as u32..(top * 2.) as u32 {
+                        assert_eq!(
+                            pix.pixel(x, y).a,
+                            0,
+                            "paint touched underline at {pos:?} pressed={pressed}"
+                        );
+                    }
+                }
+            };
+            for columns in [2, 3] {
+                let mut page = tabs(TabsVariant::Underline)
+                    .with_columns(columns)
+                    .with_selected("c");
+                let size = page.measure(Constraints::loose(Size::new(480., 140.)), &ctx);
+                let root = page.layout(Rect::new(16., 8., 480., size.height), &ctx);
+                assert!(audit_tree(&root, Rect::new(0., 0., 512., 160.), compact).is_empty());
+                let slot = page.tab_bounds(2);
+                check(&mut page, slot, slot.center());
+            }
+            for close in [false, true] {
+                let mut docs = documents();
+                docs.layout(Rect::new(16., 8., 480., ctx.control_height()), &ctx);
+                let slot = if close {
+                    docs.close_bounds(0)
+                } else {
+                    docs.tab_bounds(0)
+                };
+                check(&mut docs, slot, slot.center());
+            }
+        }
+    }
+}
