@@ -34,7 +34,8 @@ fn tokens(css: &mut String, t: &Theme) {
         ("text", p.text),
         ("muted", p.muted),
         ("edge", p.border),
-        ("strong", p.border_strong),
+        ("strong", p.field_border(false)),
+        ("field-hover", p.field_border(true)),
         ("hover", p.hover),
         ("press", p.press),
         ("focus", p.focus),
@@ -70,8 +71,9 @@ fn tokens(css: &mut String, t: &Theme) {
     };
     let _ = write!(
         css,
-        "--stroke:{}px;--ring:{}px;--offset:{}px;--speed:{speed}ms;}}",
+        "--stroke:{}px;--input-stroke:{}px;--ring:{}px;--offset:{}px;--speed:{speed}ms;}}",
         t.border_width(),
+        t.input_border_width(),
         t.focus_width,
         t.focus_offset
     );

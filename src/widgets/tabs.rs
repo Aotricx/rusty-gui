@@ -616,22 +616,15 @@ impl Fades {
     fn new(ink: Color) -> Option<Self> {
         const N: u32 = 32;
         let ramp = |right: bool| {
-            let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-            for row in 0..N {
-                // Feather both ends of the shadow as it approaches the corners.
-                let y = 2. * row as f32 / (N - 1) as f32 - 1.;
-                let feather = (1. - y.powi(4)).powi(2);
-                for col in 0..N {
-                    let x = (if right { col } else { N - 1 - col }) as f32 / (N - 1) as f32;
-                    rgba.extend_from_slice(&[
-                        ink.r,
-                        ink.g,
-                        ink.b,
-                        ink.with_alpha(x * x * feather).a,
-                    ]);
-                }
+            // A one-row ramp scales to the strip, avoiding a shadow around
+            // the first or last individual label.
+            let mut rgba = Vec::with_capacity((N * 4) as usize);
+            for col in 0..N {
+                let x = (if right { col } else { N - 1 - col }) as f32 / (N - 1) as f32;
+                let alpha = x * x * x;
+                rgba.extend_from_slice(&[ink.r, ink.g, ink.b, ink.with_alpha(alpha).a]);
             }
-            ImageData::new(N, N, rgba).map(Arc::new)
+            ImageData::new(N, 1, rgba).map(Arc::new)
         };
         Some(Self {
             ink,
@@ -726,6 +719,9 @@ impl DocumentTabs {
     pub fn with_selected(mut self, id: &str) -> Self {
         if let Some(i) = self.items.iter().position(|a| a.id == id) {
             self.active = i;
+            // A single-slot first layout can have the default capacity, so
+            // layout may not otherwise need to recalculate the visible range.
+            self.reveal();
         }
         self
     }
@@ -1131,20 +1127,24 @@ impl Widget for DocumentTabs {
             if i == self.active {
                 underline(c, r, ctx);
             }
-            if let Some(fades) = &self.fades {
-                let body = tab_body(r, ctx).inset(Insets::symmetric(0., fill_pad));
-                let width = s.s4.min(body.width * 0.5);
-                let fade = |c: &mut Canvas<'_>, x, data: &Arc<ImageData>| {
-                    let area = Rect::new(x, body.y, width, body.height);
-                    c.draw_shared_image(data, area, area, CornerRadii::ZERO, 0.24);
-                };
-                if i == visible.start && i > 0 {
-                    fade(c, body.x, &fades.left);
-                }
-                if i + 1 == visible.end && visible.end < self.items.len() {
-                    fade(c, body.right() - width, &fades.right);
-                }
+        }
+        // Use the scrollable lane, independent of selection and of the
+        // trailing search/add controls. Paint ink and close targets above it.
+        if let Some(fades) = &self.fades {
+            let lane = tab_body(self.lane(), ctx);
+            let width = s.s6.min(lane.width * 0.5);
+            let fade = |c: &mut Canvas<'_>, x, data: &Arc<ImageData>| {
+                let area = Rect::new(x, lane.y, width, lane.height);
+                c.draw_shared_image(data, area, area, CornerRadii::ZERO, 0.16);
+            };
+            if visible.start > 0 {
+                fade(c, lane.x, &fades.left);
             }
+            if visible.end < self.items.len() {
+                fade(c, lane.right() - width, &fades.right);
+            }
+        }
+        for i in visible {
             let item = &self.items[i];
             let title_area = tab_body(self.tab_bounds(i), ctx).inset(Self::title_insets(ctx));
             if item.dirty {

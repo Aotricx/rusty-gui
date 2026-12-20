@@ -91,13 +91,13 @@ fn test_results() -> TestResults {
     ])
 }
 
-fn code_card() -> ArtifactCard {
+fn code_card(theme: &Theme) -> ArtifactCard {
     ArtifactCard::code(
         "src/main.rs",
         Language::Rust,
         "use std::collections::HashMap;\n\nfn main() {\n    let mut scores = HashMap::new();\n    scores.insert(\"Ada Lovelace\", 98);\n    println!(\"{scores:?}\");\n}\n",
     )
-    .with_preview_height(200.)
+    .with_preview_height(theme.spacing.s8 * 8.)
 }
 fn table_card() -> ArtifactCard {
     ArtifactCard::table(
@@ -196,14 +196,14 @@ impl Demo {
             Self::states_slots()
         } else {
             vec![
-                Self::slot(file_tree(), "FileTree", 368.),
-                Self::slot(stack_trace(), "StackTrace", 240.),
-                Self::slot(table_card(), "ArtifactCard · table", 276.),
-                Self::slot(test_results(), "TestResults", 528.),
-                Self::slot(code_card(), "ArtifactCard · code", 276.),
+                Self::slot(file_tree(), "FileTree", 0.),
+                Self::slot(stack_trace(), "StackTrace", 0.),
+                Self::slot(table_card(), "ArtifactCard · table", 0.),
+                Self::slot(test_results(), "TestResults", 0.),
+                Self::slot(code_card(theme), "ArtifactCard · code", 0.),
                 Self::slot(voice(), "VoiceSession", 0.),
                 Self::slot(PresencePanel::new(), "Agent presence", 232.),
-                Self::slot(markdown_card(), "ArtifactCard · markdown", 276.),
+                Self::slot(markdown_card(), "ArtifactCard · markdown", 0.),
             ]
         };
         Self {
@@ -218,9 +218,9 @@ impl Demo {
 
     fn states_slots() -> Vec<Slot> {
         let mut slots = vec![
-            Self::slot(file_tree(), "FileTree · keyboard focus", 368.),
-            Self::slot(stack_trace(), "StackTrace · keyboard focus", 240.),
-            Self::slot(test_results(), "TestResults · keyboard focus", 528.),
+            Self::slot(file_tree(), "FileTree · keyboard focus", 0.),
+            Self::slot(stack_trace(), "StackTrace · keyboard focus", 0.),
+            Self::slot(test_results(), "TestResults · keyboard focus", 0.),
             Self::slot(
                 StatesSheet::orbs(false),
                 "Orb · live (idle, listening, thinking, speaking)",
@@ -247,7 +247,7 @@ impl Demo {
                 150.,
             ),
             Self::slot(muted_voice(), "VoiceSession · push-to-talk, muted", 0.),
-            Self::slot(copied_card(), "ArtifactCard · keyboard focus", 276.),
+            Self::slot(copied_card(), "ArtifactCard · keyboard focus", 0.),
         ];
         for i in [0, 1, 2, 8, 9] {
             slots[i].pin_focus = true;
@@ -585,15 +585,18 @@ impl Widget for Demo {
                 host,
             );
             let x = bounds.x + (col_w + gap) * col as f32;
-            let size = self.slots[idx]
-                .widget
-                .measure(Constraints::loose(Size::new(col_w, 4000.)), &ctx);
-            let h = if self.slots[idx].height > 0. {
-                self.slots[idx].height
-            } else {
-                size.height
-            };
             let slot = &mut self.slots[idx];
+            // Use the initial measured height as the viewport. Expanding a
+            // tree or stack trace then scrolls within its own panel.
+            let h = if slot.height > 0. {
+                slot.height
+            } else if slot.rect.width == col_w && slot.rect.height > 0. {
+                slot.rect.height
+            } else {
+                slot.widget
+                    .measure(Constraints::loose(Size::new(col_w, bounds.height)), &ctx)
+                    .height
+            };
             slot.caption_at = Point::new(x, ys[col]);
             slot.rect = Rect::new(x, ys[col] + caption_h, col_w, h);
             let rect = slot.rect;
@@ -774,4 +777,41 @@ fn main() {
     if let Err(err) = run_window(config, Demo::new(&theme, states)) {
         eprintln!("{err}");
     }
+}
+
+#[test]
+fn initial_file_tree_and_test_results_are_fully_visible() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        let mut host = HeadlessHost::new(Demo::new(&theme, false), theme, 1360, 1060, 2., false);
+        let root = host.layout();
+        for (kind, last) in [
+            ("FileTree", "README.md"),
+            ("TestResults", "respects insets"),
+        ] {
+            let panel = root.children.iter().find(|a| a.label == kind).unwrap();
+            let child = panel.children.last().unwrap();
+            assert!(
+                child.label.starts_with(last),
+                "last visible in {kind} is {}",
+                child.label
+            );
+            assert!(child.bounds.bottom() <= panel.bounds.bottom());
+        }
+        assert!(host.audit().is_empty());
+    }
+}
+
+#[test]
+fn expanding_a_directory_keeps_the_next_demo_card_in_place() {
+    let theme = Theme::default_light();
+    let mut host = HeadlessHost::new(Demo::new(&theme, false), theme, 1360, 1060, 2., false);
+    let root = host.layout();
+    let tree = &root.children[0];
+    let tests = tree.children.iter().find(|a| a.label == "tests").unwrap();
+    assert!(
+        host.perform_accessibility_action(tests.id, &AccessAction::Expand)
+            .handled
+    );
+    assert_eq!(host.layout().children[1].bounds, root.children[1].bounds);
+    assert!(host.audit().is_empty());
 }

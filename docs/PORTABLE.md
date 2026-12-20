@@ -25,6 +25,21 @@ The gallery's standard theme follows the browser preference at mount. A
 screen reader can inspect the accompanying DOM. When a widget cycles keyboard
 focus internally, dismiss popovers and use Escape then Tab to leave the surface.
 
+### Respect display preferences
+
+The supplied [browser host](../web/host.mjs) listens for system motion changes
+and forced colors. It stops inertial scrolling when motion reduction takes
+effect. Keep the application preference separate so a system change is
+reversible. Use the [design system](UI-DESIGN.md) for the effective motion,
+spacing and contrast rules.
+
+The host measures a root font unit and scales the logical viewport while
+preserving room for a compact layout. The canvas, semantic tree, native
+editor and pointer coordinates must follow that same transform. Preserve
+browser page zoom and pinch gestures when embedding the surface. Test text
+spacing on the [semantic page](SITES.md#check-reading-and-reflow) separately.
+CSS text overrides do not reflow glyphs drawn into canvas.
+
 ### Mount an application
 
 The root can implement Widget directly or wrap a reactive application with
@@ -94,14 +109,24 @@ single-page HTML rewrite. A restrictive script policy must permit same-origin
 modules and WebAssembly compilation. Keep server-only data out of static files.
 The demo has no backend, user accounts or production configuration.
 
-The CI matrix builds desktop, browser, iOS and Android artifacts. Browser
-checks exercise all nine sections across two sizes and themes in Node and
-run real Canvas, keyboard, search, composition, scrolling, navigation and
-unmount checks in headless Chrome. Run the latter locally with
-`CHROME=/path/to/chrome node tests/browser-ci.mjs .private/www`.
-For live HTTP testing copy tests/browser.html into an isolated test build
-and open browser.html. Exclude it from deployment. In addition to CI use
-the native device checks in the mobile guides. Distinguish CPU recording,
+The CI matrix builds desktop, browser, iOS and Android artifacts. Node
+checks exercise the gallery. The browser fixture embeds the built assets
+and runs in an isolated headless Chrome profile. After generating the output
+directory, run both modes from the repository root.
+
+```sh
+CHROME=/path/to/chrome node tests/browser-ci.mjs .private/www
+CHROME=/path/to/chrome node tests/browser-ci.mjs .private/www --adaptive
+```
+
+The ordinary run checks the static page at multiple widths and font sizes,
+plus canvas input, composition, keyboard navigation, scrolling and unmount.
+The adaptive run requests forced colors and reduced motion. For an inspectable
+fixture, add `--prepare` to produce a standalone HTML file beside the build
+directory. Keep test fixtures out of deployment. Check actual browser zoom,
+screen-reader output and text entry on each target platform separately.
+
+Use the native device checks in the mobile guides alongside CI. Distinguish CPU recording,
 offscreen drawing, frame intervals and [missed frame deadlines](https://developer.android.com/topic/performance/issues/render)
 when comparing measurements. Check target devices, high refresh rates,
 keyboard languages, accessibility tools, suspend/resume and low memory

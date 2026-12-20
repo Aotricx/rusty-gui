@@ -17,7 +17,7 @@ impl Block {
 fn table(out: &mut String, node: &AccessibilityNode) {
     let _ = write!(
         out,
-        r#"<div class="table"><table><caption>{}</caption>"#,
+        r#"<div class="table" role="region" tabindex="0" aria-label="{0}"><table><caption>{0}</caption>"#,
         escape(&node.label)
     );
     let headers = node

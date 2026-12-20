@@ -334,7 +334,7 @@ impl<const M: bool> TextField<M> {
             (p.focus, ctx.theme.input_border_width())
         } else {
             (
-                p.control_border(self.is_pressed() || self.hovered),
+                p.field_border(self.is_pressed() || self.hovered),
                 ctx.theme.border_width(),
             )
         }

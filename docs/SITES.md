@@ -34,3 +34,18 @@ Send the document as `text/html; charset=utf-8` and the result of `page.styleshe
 - Form handlers belong to the application. Validate inputs and access on the server. Supply and verify a per-session anti-forgery token for state changes where needed. Hidden inputs are visible to visitors.
 - Use `Block::snapshot(&host.accessibility_tree().root)` to export read-only information from a mounted widget. Tables use their actual headings and mounted rows, including the current sort. For complete reports, supply every row directly from your data or expose pages of results. Only export data intended for the reader. Native event handlers do not transfer to static snapshots.
 - Use a single level-one heading and unique section IDs. The page reserves `content` for the skip link. Use `Block::icon` beside a descriptive label. Give meaningful images alt text and dimensions.
+
+## Check reading and reflow
+
+The [generated stylesheet](../src/platform/site/site.css) sets body and field text to at least the larger of `1rem` and the theme's copy size. Body line height is 1.6. Preserve the reader's root font setting. Keep labels visible, let code wrap and keep the heading hierarchy meaningful when cards stack. Use a quiet structural frame for a card and the measured field edge for an input.
+
+Try the [browser checks](PORTABLE.md#site-delivery-and-validation) at a narrow width. Inspect the skip link, keyboard focus, expanded details and error messages. Force a 320 CSS pixel viewport and check for page-wide horizontal scrolling. Test increased root text size and these [W3C text-spacing overrides](https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html) separately.
+
+| Override | Stress value |
+| --- | ---: |
+| Line height | 1.5 |
+| Paragraph spacing | 2em |
+| Letter spacing | 0.12em |
+| Word spacing | 0.16em |
+
+Confirm the entire value remains readable and every action remains reachable with the overrides applied. Repeat with forced colors and reduced motion. Follow the [UI checklist](UI-CHECKLIST.md) for visual inspection.

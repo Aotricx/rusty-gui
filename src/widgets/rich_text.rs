@@ -94,6 +94,7 @@ pub struct RichText {
     activated: Option<u64>,
     pub(super) wrap: WrapMode,
     pub(super) ellipsis: bool,
+    pub(super) center_single_line: bool,
 }
 impl RichText {
     /// Builds one document from the supplied spans.
@@ -118,6 +119,7 @@ impl RichText {
             activated: None,
             wrap: WrapMode::Word,
             ellipsis: false,
+            center_single_line: false,
         }
     }
     /// Sets the line breaking strategy.
@@ -231,13 +233,27 @@ impl RichText {
         }
     }
 
+    // Preserve the full selectable area even when a short line occupies only
+    // part of a minimum-size target. Selection, paint and hit testing share it.
+    fn text_origin(&self) -> Point {
+        if self.center_single_line && self.layout.lines.len() == 1 {
+            Point::new(
+                self.bounds.x + (self.bounds.width - self.layout.size.width).max(0.) * 0.5,
+                self.bounds.y + (self.bounds.height - self.height).max(0.) * 0.5,
+            )
+        } else {
+            Point::new(self.bounds.x, self.bounds.y)
+        }
+    }
+
     fn local(&self, p: Point) -> Point {
         let lh = self.layout.lines[0].bounds.height;
-        let mut x = p.x - self.bounds.x;
+        let origin = self.text_origin();
+        let mut x = p.x - origin.x;
         if self.ellipsis {
             x = x.min(self.layout.x_for_byte(0, self.visible_end()));
         }
-        Point::new(x, (p.y - self.bounds.y) * lh / self.height)
+        Point::new(x, (p.y - origin.y) * lh / self.height)
     }
     fn link_at(&self, p: Point) -> Option<usize> {
         if !self.bounds.contains_half_open(p) {
@@ -292,8 +308,9 @@ impl Widget for RichText {
         self.fragments.clear();
         let t = ctx.theme;
         let mut children = vec![];
+        let origin = self.text_origin();
         for (i, line) in self.layout.lines.iter().enumerate() {
-            let y = bounds.y + i as f32 * self.height;
+            let y = origin.y + i as f32 * self.height;
             if y >= bounds.bottom() {
                 break;
             }
@@ -309,7 +326,7 @@ impl Widget for RichText {
                 }
                 let x = self.layout.x_for_byte(i, start);
                 let width = self.layout.x_for_byte(i, end) - x;
-                let rect = Rect::new(bounds.x + x, y, width, self.height);
+                let rect = Rect::new(origin.x + x, y, width, self.height);
                 let s = &self.spans[span];
                 let bg = if s.code {
                     t.palette.surface_raised
@@ -383,7 +400,12 @@ impl Widget for RichText {
                 let i = self.layout.line_and_column(f.bytes.start).0;
                 let x = self.layout.x_for_byte(i, start);
                 c.fill_rect(
-                    Rect::new(self.bounds.x + x, y, self.layout.x_for_byte(i, end) - x, lh),
+                    Rect::new(
+                        self.text_origin().x + x,
+                        y,
+                        self.layout.x_for_byte(i, end) - x,
+                        lh,
+                    ),
                     p.selected,
                 );
                 fg = ink(fg, p.selected, t);

@@ -3,6 +3,7 @@
 
 pub mod dialogs;
 pub mod headless;
+mod motion;
 pub mod portable;
 pub mod site;
 

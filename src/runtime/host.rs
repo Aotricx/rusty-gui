@@ -48,6 +48,7 @@ pub struct ApplicationHost<A: Application> {
     compact: bool,
     paint_pending: Cell<bool>,
     theme_override: Option<Theme>,
+    inherited_reduction: bool,
     keys: Option<KeyDispatcher>,
     swallow_text: Option<char>,
     gestures: GestureRecognizer,
@@ -89,6 +90,7 @@ impl<A: Application> ApplicationHost<A> {
             compact: false,
             paint_pending: Cell::new(true),
             theme_override: None,
+            inherited_reduction: false,
             keys: None,
             swallow_text: None,
             gestures: GestureRecognizer::default(),
@@ -377,9 +379,20 @@ impl<A: Application> ApplicationHost<A> {
     }
     /// Active theme.
     pub fn theme(&self) -> Theme {
-        self.theme_override
+        let mut theme = self
+            .theme_override
             .clone()
-            .unwrap_or_else(|| self.driver.theme(self.window))
+            .unwrap_or_else(|| self.driver.theme(self.window));
+        theme.motion.reduced |= self.inherited_reduction;
+        theme
+    }
+    fn inherit_motion(&mut self, ctx: &UiContext<'_>) {
+        if self.inherited_reduction != ctx.theme.motion.reduced {
+            self.inherited_reduction = ctx.theme.motion.reduced;
+            self.gestures
+                .set_reduced_motion(self.theme().motion.reduced);
+            self.refresh();
+        }
     }
     /// Current title.
     pub fn title(&self) -> String {
@@ -1266,6 +1279,7 @@ impl<A: Application> Widget for ApplicationHost<A> {
         c.constrain(self.app().view(self.window).size())
     }
     fn layout(&mut self, bounds: Rect, ctx: &UiContext) -> LayoutNode {
+        self.inherit_motion(ctx);
         self.step();
         if let Err(error) = self.prepare(bounds, ctx.scale_factor, ctx.compact) {
             self.layout = None;
@@ -1288,15 +1302,17 @@ impl<A: Application> Widget for ApplicationHost<A> {
         self.paint_pending.set(false);
         self.bypass_reuse.set(false);
     }
-    fn handle_event(&mut self, e: &Event, _: &UiContext) -> EventResponse {
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext) -> EventResponse {
+        self.inherit_motion(ctx);
         self.dispatch(e)
     }
     fn handle_accessibility_action(
         &mut self,
         target: WidgetId,
         action: &crate::AccessAction,
-        _: &UiContext,
+        ctx: &UiContext,
     ) -> EventResponse {
+        self.inherit_motion(ctx);
         self.perform_accessibility_action(target, action)
     }
 }

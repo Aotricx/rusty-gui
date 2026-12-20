@@ -201,6 +201,8 @@ pub struct Palette {
     pub border: Color,
     /// Stronger hover / active border.
     pub border_strong: Color,
+    /// Neutral boundary for fields that need a visible edge on every surface.
+    pub field_edge: Color,
     /// Subtle inner divider / hairline.
     pub border_subtle: Color,
     /// Neutral hover fill.
@@ -236,6 +238,12 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// High-contrast input outline. Structural frames use [Self::control_border].
+    #[must_use]
+    pub const fn field_border(&self, hovered: bool) -> Color {
+        if hovered { self.muted } else { self.field_edge }
+    }
+
     /// Outline for an enabled, neutral control. Hover changes only its color.
     #[must_use]
     pub const fn control_border(&self, hovered: bool) -> Color {
@@ -336,13 +344,13 @@ impl Spacing {
             },
             Density::Compact => Self {
                 s0_5: 2.0,
-                s1: 3.0,
-                s1_5: 5.0,
-                s2: 6.0,
+                s1: 4.0,
+                s1_5: 6.0,
+                s2: 8.0,
                 s3: 10.0,
                 s4: 12.0,
-                s5: 14.0,
-                s6: 18.0,
+                s5: 16.0,
+                s6: 20.0,
                 s8: 24.0,
                 touch_gap: 8.0,
             },
@@ -353,13 +361,13 @@ impl Spacing {
 /// Typography roles named by job (content text never drops below 12px).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypeScale {
-    /// Metadata, timestamps, counts (`11px`).
+    /// Metadata, timestamps, counts (`12px`).
     pub meta: f32,
     /// Single-line UI labels (`12px`).
     pub label: f32,
-    /// Body / input copy (`13px`).
+    /// Body / input copy (`14px`).
     pub copy: f32,
-    /// Large body copy (`15px`).
+    /// Large body copy (`16px`).
     pub copy_lg: f32,
     /// Section headings (`20px`).
     pub heading: f32,
@@ -370,10 +378,10 @@ pub struct TypeScale {
 impl Default for TypeScale {
     fn default() -> Self {
         Self {
-            meta: 11.0,
+            meta: 12.0,
             label: 12.0,
-            copy: 13.0,
-            copy_lg: 15.0,
+            copy: 14.0,
+            copy_lg: 16.0,
             heading: 20.0,
             display: 26.0,
         }
@@ -554,15 +562,36 @@ impl Theme {
         let (accent, accent_text) = solid_and_text(accent_scale.step(9), accent_hue, accent_chroma);
         let accent_soft = accent_scale.step(3);
         let selected = accent_scale.step(4);
+        // Resolve contrast once per theme, including tinted and interactive backgrounds.
+        let surfaces = [
+            bg,
+            surface,
+            surface_control,
+            surface_sunken,
+            surface_raised,
+            surface_overlay,
+            hover,
+            press,
+            selected,
+            accent_soft,
+        ];
+        let field_edge = nudge_for_contrast(
+            accent_hue,
+            neutral_chroma * 0.9,
+            neutral_scale.step(8).to_oklch().l,
+            mode,
+            &surfaces,
+            3.05,
+        );
         let accent_ink = nudge_for_contrast(
             accent_hue,
             accent_chroma * 0.9,
             accent_scale.step(11).to_oklch().l,
             mode,
-            &[bg, surface, accent_soft],
+            &surfaces,
             4.6,
         );
-        let focus = if accent.contrast_ratio(bg) >= 3.1 && accent.contrast_ratio(surface) >= 3.1 {
+        let focus = if surfaces.iter().all(|&bg| accent.contrast_ratio(bg) >= 3.1) {
             accent
         } else {
             accent_ink
@@ -573,7 +602,7 @@ impl Theme {
                 ThemeMode::Dark => 0.72,
                 ThemeMode::Light => 0.50,
             };
-            nudge_for_contrast(hue, 0.14, start_l, mode, &[bg, surface], 3.2)
+            nudge_for_contrast(hue, 0.14, start_l, mode, &surfaces, 4.6)
         };
 
         let palette = Palette {
@@ -585,6 +614,7 @@ impl Theme {
             surface_overlay,
             text: neutral_scale.step(12),
             muted: neutral_scale.step(11),
+            field_edge,
             border: neutral_scale.step(7),
             border_strong: neutral_scale.step(8),
             border_subtle: neutral_scale.step(6),
@@ -653,26 +683,8 @@ impl Theme {
     #[must_use]
     pub fn check_contrast(&self) -> Vec<ContrastViolation> {
         let p = &self.palette;
-        let checks: [(&'static str, Color, Color, f32); 15] = [
-            ("text on bg", p.text, p.bg, 4.5),
-            ("text on surface", p.text, p.surface, 4.5),
-            ("text on surface_sunken", p.text, p.surface_sunken, 4.5),
-            ("text on surface_raised", p.text, p.surface_raised, 4.5),
-            ("text on hover", p.text, p.hover, 4.5),
-            ("muted on bg", p.muted, p.bg, 4.5),
-            ("muted on surface", p.muted, p.surface, 4.5),
-            ("muted on surface_sunken", p.muted, p.surface_sunken, 4.5),
-            ("accent_text on accent", p.accent_text, p.accent, 4.5),
-            ("accent_ink on surface", p.accent_ink, p.surface, 4.5),
-            ("focus on bg", p.focus, p.bg, 3.0),
-            ("focus on surface", p.focus, p.surface, 3.0),
-            ("success on surface", p.success, p.surface, 3.0),
-            ("warning on surface", p.warning, p.surface, 3.0),
-            ("danger on surface", p.danger, p.surface, 3.0),
-        ];
-
         let mut violations = Vec::new();
-        for (pair, fg, bg, required) in checks {
+        let mut check = |pair, fg: Color, bg: Color, required| {
             let actual = fg.contrast_ratio(bg);
             if actual < required {
                 violations.push(ContrastViolation {
@@ -681,7 +693,32 @@ impl Theme {
                     required,
                 });
             }
+        };
+        // Preserve precise diagnostics without allocating strings on successful checks.
+        macro_rules! check_surface {
+            ($bg:ident, $($ink:ident = $threshold:literal),+) => {
+                $(check(concat!(stringify!($ink), " on ", stringify!($bg)), p.$ink, p.$bg, $threshold);)+
+            };
         }
+        macro_rules! audit {
+            ($($surface:ident),+) => {
+                $(check_surface!($surface, text=4.5, muted=4.5, accent_ink=4.5,
+                    success=4.5, warning=4.5, danger=4.5, info=4.5, focus=3.0, field_edge=3.0);)+
+            };
+        }
+        audit!(
+            bg,
+            surface,
+            surface_sunken,
+            surface_raised,
+            surface_control,
+            surface_overlay,
+            hover,
+            press,
+            selected,
+            accent_soft
+        );
+        check("accent_text on accent", p.accent_text, p.accent, 4.5);
         violations
     }
 }

@@ -88,8 +88,14 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("files", "ArtifactCard"),
                 ("calendar", "Agenda"),
                 ("email", "EmailView"),
+                ("runs", "AgentRuns"),
             ] {
                 let mut host = mount(section, mode, compact);
+                if compact && section == "runs" {
+                    // This shorter example fits a tall phone. Exercise both
+                    // scroll limits on a shorter screen as well.
+                    host.height = 540;
+                }
                 let top = bounds(&mut host, example);
                 let nav = bounds(&mut host, "Tabs");
                 for delta in [0., 10000.] {
@@ -518,8 +524,11 @@ fn search_open_tabs_and_teammates_without_changing_documents_on_dismiss() {
 fn add_documents(h: &mut Host, count: usize) {
     for _ in 0..count {
         let tree = h.layout();
-        let strip = find(&tree, "Documents").unwrap();
-        let pos = find(strip, "New document").unwrap().bounds.center();
+        let strip = find(&tree, "Documents").unwrap_or_else(|| panic!("Missing document strip"));
+        let pos = find(strip, "New document")
+            .unwrap_or_else(|| panic!("Missing new document button"))
+            .bounds
+            .center();
         click_at(h, "New document", pos);
     }
 }
@@ -557,4 +566,76 @@ fn inspect_document_search() {
             }
         }
     }
+}
+
+#[test]
+fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
+    let mut failures = vec![];
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, compact) in [(320, true), (390, true), (900, false)] {
+            for density in [Density::Compact, Density::Comfortable] {
+                for section in [
+                    "themes",
+                    "controls",
+                    "surfaces",
+                    "data",
+                    "overlays",
+                    "composers",
+                    "files",
+                    "calendar",
+                    "email",
+                    "runs",
+                ] {
+                    let mut host = mount(section, mode, compact);
+                    host.width = width;
+                    host.widget.active_theme.spacing = Spacing::for_density(density);
+                    for delta in [0., 380., 10000.] {
+                        scroll(&mut host, delta);
+                        let findings = host.audit();
+                        if !findings.is_empty() {
+                            failures.push(format!(
+                                "{mode:?} {width} {density:?} {section} {delta} {:?}",
+                                findings[0]
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn host_motion_override_is_reversible_even_during_modal_input() {
+    let mut host = mount("overlays", ThemeMode::Light, false);
+    press(&mut host, "Open dialog");
+    assert!(host.widget.dialog.is_open());
+    for reduced in [true, false] {
+        host.theme.motion.reduced = reduced;
+        host.dispatch(&Event::Tick { dt_ms: 16. });
+        assert_eq!(host.widget.active_theme.motion.reduced, reduced);
+    }
+}
+
+#[test]
+fn loading_samples_only_animate_in_view() {
+    let mut h = mount("themes", ThemeMode::Dark, false);
+    press(&mut h, "Lively");
+    press(&mut h, "Data & Activity");
+    h.step_tick(250.);
+    assert!(!h.is_tick_armed());
+    let r = bounds(&mut h, "Skeleton");
+    assert!(r.y >= h.viewport().bottom());
+    scroll(&mut h, r.y - 250.);
+    h.step_tick(20.);
+    assert!(h.is_tick_armed());
+    scroll(&mut h, -10000.);
+    h.step_tick(20.);
+    assert!(!h.is_tick_armed());
 }

@@ -15,22 +15,29 @@ const moduleURL=source=>'data:text/javascript;base64,'+Buffer.from(source).toStr
 const host=load('host.mjs').toString()
     .replace('./scene.mjs',moduleURL(load('scene.mjs')))
     .replace('./access.mjs',moduleURL(load('access.mjs')));
+// The static site runs as a separate, no-script document. srcdoc keeps
+// same-origin test access and avoids touching the developer's browser profile.
+const site=load('site.html').toString().replace('<link rel="stylesheet" href="./site.css">','<style>'+load('site.css')+'</style>');
 const html=readFileSync('tests/browser.html','utf8')
     .replace('<link rel="stylesheet" href="./gallery.css">','<style>'+load('gallery.css')+'</style>')
+    .replace('SITE_BASE64',Buffer.from(site).toString('base64'))
     .replace('./host.mjs',moduleURL(host))
     .replaceAll('./portable.wasm','data:application/wasm;base64,'+load('portable.wasm').toString('base64'));
-const path=join(dir,'..','browser-ci.html');
-writeFileSync(path,html);
+const adaptive=process.argv.includes('--adaptive');
+const path=join(dir,'..',adaptive?'browser-adaptive.html':'browser-ci.html');
+writeFileSync(path,html.replace('data-adaptive="false"','data-adaptive="'+adaptive+'"'));
 if(process.argv.includes('--prepare'))process.exit(0);
 // Virtual-time dump-dom may return while asynchronous WASM compilation is
 // still in flight. Consume the test's completion signal on a real frame clock.
 const profile=mkdtempSync(join(tmpdir(),'rg-browser-'));
 const browser=spawn(process.env.CHROME||'google-chrome',[
     '--headless','--no-first-run','--disable-background-networking',
+    ...(adaptive ? ['--force-prefers-reduced-motion','--force-high-contrast'] : []),
     '--enable-logging=stderr','--window-size=1280,960','--user-data-dir='+profile,
     pathToFileURL(path).href
 ],{stdio:['ignore','ignore','pipe']});
-const done=once(browser,'exit');
+// Wait until renderer helpers have also closed inherited stdio before cleaning the profile.
+const done=once(browser,'close');
 const timeout=setTimeout(()=>browser.kill(),60000);
 const log=createInterface({input:browser.stderr});
 let message='';

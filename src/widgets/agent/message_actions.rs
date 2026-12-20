@@ -5,8 +5,8 @@ use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::widget::keyboard_action;
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
-    IconName, Insets, Key, LayerKind, LayoutNode, OverlapPolicy, Rect, Semantics, Size, Tooltip,
-    UiContext, Widget, WidgetId, WidgetRole, overlay::AnchorPlacement,
+    IconName, Insets, Key, LayerKind, LayoutNode, OverlapPolicy, Point, Rect, Semantics, Size,
+    Tooltip, UiContext, Widget, WidgetId, WidgetRole, overlay::AnchorPlacement,
 };
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
@@ -373,17 +373,31 @@ impl MessageActions {
         }
     }
 
-    fn picker_size(&self, ctx: &UiContext<'_>) -> Size {
+    fn picker(&self, origin: Point, width: f32, ctx: &UiContext<'_>) -> (Vec<Rect>, Size) {
         let s = ctx.theme.spacing;
-        let size = ctx.theme.type_scale.label;
-        let g = gap(ctx);
-        let w: f32 = self
-            .reactions
-            .iter()
-            .map(|r| (text_w(r, size, FontWeight::Medium) + 2. * s.s3).max(Self::side(ctx)))
-            .sum::<f32>()
-            + g * self.reactions.len().saturating_sub(1) as f32;
-        Size::new(w + 2. * s.s2, Self::side(ctx) + 2. * s.s2)
+        let side = Self::side(ctx);
+        let widths = self.reactions.iter().map(|r| {
+            (text_w(r, ctx.theme.type_scale.label, FontWeight::Medium) + 2. * s.s3).max(side)
+        });
+        let (rects, size) = super::kit::flow(
+            Point::new(origin.x + s.s2, origin.y + s.s2),
+            width - 2. * s.s2,
+            side,
+            gap(ctx),
+            widths,
+        );
+        (
+            rects,
+            Size::new(size.width + 2. * s.s2, size.height + 2. * s.s2),
+        )
+    }
+
+    fn picker_size(&self, ctx: &UiContext<'_>) -> Size {
+        let margin = ctx.theme.spacing.s2;
+        let width = self
+            .viewport
+            .map_or(self.bounds.width, |r| r.width - 2. * margin);
+        self.picker(Point::ZERO, width, ctx).1
     }
     fn open_picker(&mut self, part: usize, ctx: &UiContext<'_>) {
         let anchor = self.targets.rects[part];
@@ -399,22 +413,55 @@ impl MessageActions {
         self.layout_picker(r, ctx);
     }
     fn layout_picker(&mut self, r: Rect, ctx: &UiContext<'_>) {
-        let s = ctx.theme.spacing;
-        let size = ctx.theme.type_scale.label;
-        let g = gap(ctx);
-        let mut x = r.x + s.s2;
-        let rects: Vec<Rect> = self
-            .reactions
-            .iter()
-            .map(|t| {
-                let w = (text_w(t, size, FontWeight::Medium) + 2. * s.s3).max(Self::side(ctx));
-                let rect = Rect::new(x, r.y + s.s2, w, Self::side(ctx));
-                x += w + g;
-                rect
-            })
-            .collect();
+        let (rects, _) = self.picker(Point::new(r.x, r.y), r.width, ctx);
         let n = rects.len();
         self.pop_targets.set(rects, vec![true; n]);
+    }
+
+    // Previous, counter and Next form one unit, even across line breaks.
+    fn toolbar(&self, r: Rect, parts: &[Part], ctx: &UiContext<'_>) -> (Vec<Rect>, Rect, Size) {
+        let side = Self::side(ctx);
+        let g = gap(ctx);
+        let controls = parts.iter().filter_map(|part| match part {
+            Part::Prev => Some(
+                2. * (side + g)
+                    + text_w(
+                        &self.branch_label(),
+                        ctx.theme.type_scale.label,
+                        FontWeight::Medium,
+                    )
+                    + ctx.theme.spacing.s3,
+            ),
+            Part::Next => None,
+            _ => Some(side),
+        });
+        let (mut rects, mut size) =
+            super::kit::flow(Point::new(r.x, r.y), r.width, side, g, controls);
+        // A version switcher and the message commands are separate groups.
+        // Keep the commands together if they fit on their own row.
+        if self.branch.is_some() && size.height > side {
+            let width = (rects.len() - 1) as f32 * (side + g) - g;
+            if width <= r.width {
+                for (index, button) in rects[1..].iter_mut().enumerate() {
+                    button.x = r.x + index as f32 * (side + g);
+                    button.y = r.y + side + g;
+                }
+                size.width = width.max(rects[0].width);
+            }
+        }
+        let center = (r.height - size.height).max(0.) * 0.5;
+        for rect in &mut rects {
+            rect.y += center;
+        }
+        let mut label = Rect::ZERO;
+        if self.branch.is_some() {
+            let group = rects[0];
+            rects[0].width = side;
+            let w = (group.width - 2. * (side + g)).max(0.);
+            label = Rect::new(group.x + side + g, group.y, w, side);
+            rects.insert(1, Rect::new(group.right() - side, group.y, side, side));
+        }
+        (rects, label, size)
     }
 }
 
@@ -423,42 +470,17 @@ impl Widget for MessageActions {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        let side = Self::side(ctx);
-        let g = gap(ctx);
-        let n = self.parts().len();
-        let mut w = side * n as f32 + g * n.saturating_sub(1) as f32;
-        if self.branch.is_some() {
-            w += text_w(
-                &self.branch_label(),
-                ctx.theme.type_scale.label,
-                FontWeight::Medium,
-            ) + ctx.theme.spacing.s3
-                + g;
-        }
-        c.constrain(Size::new(w, side))
+        c.constrain(
+            self.toolbar(Rect::new(0., 0., c.max_width, 0.), &self.parts(), ctx)
+                .2,
+        )
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         let t = ctx.theme;
         let p = &t.palette;
-        let side = Self::side(ctx);
-        let g = gap(ctx);
         let parts = self.parts();
-        let mut x = r.x;
-        let y = r.y + (r.height - side).max(0.) * 0.5;
-        let mut rects = Vec::new();
-        let mut label_rect = Rect::ZERO;
-        let label_w =
-            text_w(&self.branch_label(), t.type_scale.label, FontWeight::Medium) + t.spacing.s3;
-        for (i, part) in parts.iter().enumerate() {
-            let rect = Rect::new(x, y, side, side);
-            rects.push(rect);
-            x += side + g;
-            if *part == Part::Prev && parts.get(i + 1) == Some(&Part::Next) {
-                label_rect = Rect::new(x, y, label_w, side);
-                x += label_w + g;
-            }
-        }
+        let (rects, label_rect, _) = self.toolbar(r, &parts, ctx);
         let enabled: Vec<bool> = parts.iter().map(|&q| self.part_enabled(q)).collect();
         self.kinds = parts;
         self.targets.set(rects, enabled);

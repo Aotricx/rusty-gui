@@ -249,8 +249,13 @@ impl Rows {
             focus(c, r.inset(Insets::all(pad)), radius.inner(pad), t);
         }
         if style.divider && i + 1 < self.len {
-            let h = t.focus_width * 0.5;
-            c.fill_rect(Rect::new(r.x, r.bottom() - h, r.width, h), p.border_subtle);
+            let h = t.border_width();
+            let y = if self.gap >= h {
+                r.bottom() + (self.gap - h) * 0.5
+            } else {
+                r.bottom() - h
+            };
+            c.fill_rect(Rect::new(r.x, y, r.width, h), p.border_subtle);
         }
     }
 }
@@ -340,7 +345,7 @@ impl List {
             h,
             if ctx.compact {
                 s.touch_gap
-            } else if self.variant == ListVariant::Inset {
+            } else if matches!(self.variant, ListVariant::Inset | ListVariant::Plain) {
                 s.s1
             } else {
                 0.

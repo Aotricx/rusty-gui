@@ -156,7 +156,7 @@ Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 9-section component gallery with live theme switching
+# Launch the interactive 10-section component gallery with live theme switching
 cargo run --release --example gallery
 
 # Open a workspace page, optionally using --light, --compact, --circle or --lively
@@ -164,6 +164,8 @@ cargo run --release --example gallery -- --section composers --lively
 cargo run --release --example gallery -- --section files
 cargo run --release --example gallery -- --section calendar
 cargo run --release --example gallery -- --section email
+cargo run --release --example gallery -- --section runs
+cargo run --release --example agent_runs -- --variant controls --compact
 
 # Explore the Motion Studio, beginner starter app, or System Monitor dashboard
 cargo run --release --example animations
@@ -187,6 +189,9 @@ The **Themes** page offers Circle for fully rounded single-line controls and thr
 | Files | `ArtifactCard` previews images, source, Markdown, plain text and tables. Open toggles the preview height. |
 | Calendar | `Calendar` drives a day or week `Agenda`. Select Sample day to see overlapping invitations. `Availability` combines busy intervals and proposes local times. |
 | Email | `EmailView` renders decoded plain text or a structural subset of HTML, with links, quoted history and attachments. Images in HTML display alt text. |
+| Runs | `AgentRuns` presents parallel work in Live status, Expand, Details, Controls, Progress and Merge views. Play advances the demo, Step pauses and advances one second, and Replay resets the runs. Try retrying Tests in Controls, then inspect Merge. |
+
+Use [the interactive example](examples/agent_runs.rs) or open `?section=runs` in the browser gallery. Supply your own `AgentRun` snapshots with stable IDs via `set_runs`, consume `take_action()` to route commands to your task runner and publish its updated state. Use `set_summary` for combined output. The card keeps expansion and keyboard focus by run ID when rows change order.
 
 The samples use local data. The host handles file access, message delivery, audio capture, calendar synchronization and meeting links. Use `AdaptivePanel::new(label, widget)` to replace a panel that exceeds its height budget with a pill. Set its viewport, share the host layer stack and paint open panels last.
 
@@ -216,6 +221,7 @@ Want Claude, Codex/GPT, Gemini, or Cursor to build crisp, bug-free Rust UIs with
 | **[`docs/AI-GUIDE.md`](docs/AI-GUIDE.md)** | Complete 65+ widget & animation picker table, design token cheatsheet, copy-paste recipes, anti-patterns, and a 4-step self-verification loop |
 | **[`AGENTS.md`](AGENTS.md)** | Engineering rules: Rule 0 zero dependencies, MSRV 1.85, `:focus-visible`, and mandatory TDD + `probe::audit_tree` + visual inspection workflow |
 | **[`llms.txt`](llms.txt)** | Standard machine-readable repository map for LLM coding tools |
+| **[UI research](docs/UI-RESEARCH.md)** and **[practical examples](docs/UI-DESIGN-EXAMPLES.md)** | Sources, width budgets and contrast measurements across every preset |
 | **[`docs/UI-DESIGN.md`](docs/UI-DESIGN.md)** & **[`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md)** | Token specifications and automated/visual acceptance criteria |
 
 Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI agent can verify zero overlaps, valid 24px/44px hit targets, concentric padding, WCAG AA contrast across Dark/Light × Desktop/Compact, and visually inspect 2× PNGs right inside its test loop — without needing a live display server.

@@ -747,3 +747,110 @@ fn tab_dropdown_routes_layer_accessibility_and_outside_presses() {
     assert!(!w.is_open() && layers.borrow().top_interactive().is_none());
     assert_eq!(w.selected(), Some("b"));
 }
+
+#[test]
+fn strip_edges_match_reachable_tabs_even_on_a_one_slot_first_layout() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let c = context(&theme, compact);
+            let mut docs = DocumentTabs::new(
+                ["Tasks", "Brief", "Sketch"]
+                    .map(|s| DocumentTab::new(s, s))
+                    .into(),
+            )
+            .with_selected("Sketch");
+            let w = if compact { 230. } else { 156. };
+            let b = Rect::new(8., 8., w, c.control_height());
+            let root = docs.layout(b, &c);
+            assert!(audit_tree(&root, Rect::new(0., 0., 280., 80.), compact).is_empty());
+            assert!(!docs.tab_bounds(2).is_empty());
+            let ctx = UiContext {
+                focused: Some(docs.id()),
+                ..c
+            };
+            for (key, left, right) in [
+                (Key::End, true, false),
+                (Key::ArrowLeft, true, true),
+                (Key::Home, false, true),
+            ] {
+                press(&mut docs, &ctx, key);
+                docs.layout(b, &c);
+                let mut image = Pixmap::new(280, 80, 2.);
+                docs.paint(&mut image.canvas(), &c);
+                let first = (0..3)
+                    .find(|&i| !docs.tab_bounds(i).is_empty())
+                    .unwrap_or_else(|| panic!("Missing tab"));
+                let end = docs.close_bounds(first).right();
+                for (edge, d, visible) in [(b.x, 1., left), (end, -1., right)] {
+                    // An edge hint spans the whole lane height, even above the
+                    // labels. A center-only shadow looks like an inset tab.
+                    let alpha = |offset: f32| {
+                        image
+                            .pixel(((edge + d * offset) * 2.) as u32, ((b.y + 1.) * 2.) as u32)
+                            .a
+                    };
+                    assert_eq!(alpha(1.) > 0, visible, "{key:?} edge {edge}");
+                    if visible {
+                        assert!(alpha(1.) > alpha(8.) && alpha(8.) > alpha(16.));
+                    }
+                }
+                assert_eq!(
+                    image
+                        .pixel(((end + 1.) * 2.) as u32, ((b.y + 1.) * 2.) as u32)
+                        .a,
+                    0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "2x comparison of the start, middle, end and fully visible strip"]
+fn inspect_document_edges() -> std::io::Result<()> {
+    std::fs::create_dir_all(".private/evidence")?;
+    for (theme, name) in [
+        (Theme::default_light(), "light"),
+        (Theme::default_dark(), "dark"),
+    ] {
+        let c = context(&theme, false);
+        let mut img = Pixmap::new(540, 224, 2.);
+        img.canvas().clear(theme.palette.surface);
+        for (i, index) in [0, 2, 4, 0].into_iter().enumerate() {
+            let mut strip = DocumentTabs::new(
+                [
+                    "Index", "Map", "Notes", "Plan", "Tasks", "Brief", "Sketch", "Review", "Note 1",
+                ]
+                .into_iter()
+                .take(if i == 3 { 4 } else { 9 })
+                .map(|s| DocumentTab::new(s, s))
+                .collect(),
+            );
+            let r = Rect::new(16., 12. + 56. * i as f32, 508., c.control_height());
+            strip.layout(r, &c);
+            for _ in 0..index {
+                strip.handle_event(
+                    &Event::Scroll {
+                        pos: r.center(),
+                        delta_x: 1.,
+                        delta_y: 0.,
+                        modifiers: Modifiers::default(),
+                    },
+                    &c,
+                );
+            }
+            let ctx = UiContext {
+                focused: Some(strip.id()),
+                ..c
+            };
+            if i == 2 {
+                press(&mut strip, &ctx, Key::End);
+            }
+            let node = strip.layout(r, &c);
+            assert!(audit_tree(&node, r, false).is_empty());
+            strip.paint(&mut img.canvas(), &c);
+        }
+        png::write_png(format!(".private/evidence/document-edges-{name}.png"), &img)?;
+    }
+    Ok(())
+}
