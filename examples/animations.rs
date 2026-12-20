@@ -345,7 +345,7 @@ impl Widget for Studio {
         };
         let input = self.input(e, &ctx);
         let mut theme = ctx.theme.clone();
-        theme.motion.reduced = self.reduced.is_checked();
+        theme.motion.reduced |= self.reduced.is_checked();
         input.merge(self.demo(
             e,
             &UiContext {
@@ -643,4 +643,58 @@ fn studio_controls_drive_all_tracks_and_return_to_idle() {
             assert!(host.audit().is_empty());
         }
     }
+}
+
+#[test]
+fn live_system_preference_finishes_studio_animation() {
+    let mut theme = Theme::default_light();
+    let mut studio = Studio::new(&theme);
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        compact: false,
+        scale_factor: 2.,
+        focus_visible: true,
+    };
+    let tree = studio.layout(Rect::new(0., 0., WIDTH as f32, HEIGHT as f32), &ctx);
+    let Some(play) = tree.children.iter().find(|n| n.id == studio.play.id()) else {
+        panic!("missing play")
+    };
+    let pos = play.bounds.center();
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    studio.handle_event(
+        &Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        },
+        &ctx,
+    );
+    assert!(
+        studio
+            .handle_event(
+                &Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers
+                },
+                &ctx
+            )
+            .request_tick
+    );
+    theme.motion.reduced = true;
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        compact: false,
+        scale_factor: 2.,
+        focus_visible: true,
+    };
+    assert!(
+        !studio
+            .handle_event(&Event::Tick { dt_ms: 0. }, &ctx)
+            .request_tick
+    );
+    assert!(!studio.spring.active());
 }

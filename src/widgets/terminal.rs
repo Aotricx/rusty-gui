@@ -1139,13 +1139,11 @@ impl Widget for Terminal {
                 c.draw_focus_ring(self.bounds, radii, t.focus_width, t.focus_offset, p.focus);
             }
             let (border, width) = if self.disabled {
-                (p.border_subtle, t.focus_width / 2.)
+                (p.border_subtle, t.border_width())
             } else if active && !keyboard {
-                (p.focus, t.focus_width * 0.75)
-            } else if self.hovered {
-                (p.border_strong, t.focus_width * 0.75)
+                (p.focus, t.input_border_width())
             } else {
-                (p.border, t.focus_width / 2.)
+                (p.control_border(self.hovered), t.border_width())
             };
             let reverse = self.state.modes().reverse_video;
             let surface = if reverse { p.text } else { p.surface_sunken };
@@ -1153,6 +1151,18 @@ impl Widget for Terminal {
             c.stroke_rounded_rect(self.bounds, radii, width, border);
             self.paint_grid(c, ctx);
         });
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !ctx.is_focused(self.id) || self.disabled {
+            return None;
+        }
+        // Terminal input is a byte stream. Keep the keyboard available in
+        // scrollback and when a terminal application hides the cursor.
+        let (x, y) = self.state.cursor();
+        let row = y
+            .saturating_add(self.offset)
+            .min(self.state.rows().saturating_sub(1));
+        self.cell_rect(x, row).intersection(&self.content)
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focused = ctx.is_focused(self.id);
@@ -1223,13 +1233,6 @@ impl Widget for Terminal {
             }
         }
         r
-    }
-    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        if !ctx.is_focused(self.id) || self.disabled {
-            return None;
-        }
-        let (x, y) = self.state.cursor();
-        Some(self.cell_rect(x, y))
     }
     fn wants_tick(&self) -> bool {
         self.state.is_synchronized() || self.drag_scroll != 0

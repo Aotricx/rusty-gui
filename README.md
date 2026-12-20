@@ -20,7 +20,7 @@
 
 <br>
 
-`rusty-gui` builds an entire cross-platform desktop UI stack from scratch on **Rust `std` and thin OS FFI** — with **strictly zero third-party crates** in `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`. Everything from perceptual OKLCH theme generation, calm bounce-free animations, and pure-Rust TrueType rasterization to Metal GPU rendering, Markdown syntax highlighting, a VT100 terminal emulator, and automated geometry/contrast probing lives in one fast-compiling crate.
+`rusty-gui` builds a cross-platform UI stack on **Rust `std` and thin OS FFI** — with **strictly zero third-party crates** in `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`. Everything from perceptual OKLCH theme generation, calm bounce-free animations, and pure-Rust TrueType rasterization to Metal GPU rendering, Markdown syntax highlighting, a VT100 terminal emulator, and automated geometry/contrast probing lives in one fast-compiling crate.
 
 <p align="center">
   <img src="docs/assets/demos/dashboard.gif" alt="rusty-gui System Monitor Dashboard" width="100%">
@@ -30,6 +30,12 @@
 </p>
 
 ---
+
+## Browser and native mobile
+
+[Build and embed a web application](docs/PORTABLE.md) or [export HTML and CSS](docs/SITES.md).
+Run `./scripts/web.sh` with the Rust WebAssembly target and Node installed to create the site and interactive gallery in `.private/www`.
+The same Rust gallery runs on [iOS](mobile/ios/README.md) and [Android](mobile/android/README.md).
 
 ## Interactive Demo Gallery
 
@@ -151,8 +157,16 @@ Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 5-section component gallery with live theme switching
+# Launch the interactive 10-section component gallery with live theme switching
 cargo run --release --example gallery
+
+# Open a workspace page, optionally using --light, --compact, --circle or --lively
+cargo run --release --example gallery -- --section composers --lively
+cargo run --release --example gallery -- --section files
+cargo run --release --example gallery -- --section calendar
+cargo run --release --example gallery -- --section email
+cargo run --release --example gallery -- --section runs
+cargo run --release --example agent_runs -- --variant controls --compact
 
 # Explore the Motion Studio, beginner starter app, or System Monitor dashboard
 cargo run --release --example animations
@@ -165,6 +179,27 @@ cargo clippy --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 cargo test
 ```
+
+### Workspace widgets
+
+The **Themes** page offers Circle for fully rounded single-line controls and three motion settings. Standard keeps the existing transitions. Lively adds pointer feedback and page and menu entrances. Off settles transitions immediately.
+
+| Page | Components and behavior |
+| --- | --- |
+| Composers | `Composer` combines the editor, choices, chips and action buttons in Workspace, Command and Minimal layouts. Press Shift+Enter for a new line. The plus button stages a sample file. Click its name to preview it or the close icon to remove it. |
+| Files | `ArtifactCard` previews images, source, Markdown, plain text and tables. Open toggles the preview height. |
+| Calendar | `Calendar` drives a day or week `Agenda`. Select Sample day to see overlapping invitations. `Availability` combines busy intervals and proposes local times. |
+| Email | `EmailView` renders decoded plain text or a structural subset of HTML, with links, quoted history and attachments. Images in HTML display alt text. |
+| Browser | Explore the expanded Atlas workspace in `FileBrowser`. Select a file and press Space for a preview. Use the arrows to navigate, Escape to return, or Alt+Left and Alt+Right for folder history. On a phone, tap Folders to switch panes. |
+| Desktop | `DesktopView` displays a frame and an animated `AgentPointer`. Try Bot, Arrow and Laser with Next target. Use `ControlBar` to pause, take control, hand back or end the local demonstration. |
+| Code | `ThreadSidebar` keeps the open conversation visible in a folded project. Select a thread to see its `ChangeReview`, expand a file and mark it reviewed. |
+| Runs | `AgentRuns` presents parallel work in Live status, Expand, Details, Controls, Progress and Merge views. Play advances the demo, Step pauses and advances one second, and Replay resets the runs. Try retrying Tests in Controls, then inspect Merge. |
+
+Use [the interactive example](examples/agent_runs.rs) or open `?section=runs` in the browser gallery. Supply your own `AgentRun` snapshots with stable IDs via `set_runs`, consume `take_action()` to route commands to your task runner and publish its updated state. Use `set_summary` for combined output. The card keeps expansion and keyboard focus by run ID when rows change order.
+
+For a read-only view of a local folder use `./scripts/dev.sh preview file_browser -- --folder ./examples`. This [desktop adapter](examples/file_browser/local.rs) loads folders and previews on a worker thread and skips symlinks. The [shared gallery](examples/gallery/browser.rs) uses in-memory files. See [portable widget integration](docs/PORTABLE.md#shared-components) for connecting another source.
+
+The samples use local data. The host handles file access, message delivery, audio capture, calendar synchronization and meeting links. Use `AdaptivePanel::new(label, widget)` to replace a panel that exceeds its height budget with a pill. Set its viewport, share the host layer stack and paint open panels last.
 
 ### Headless 2× PNG Snapshots & Demo GIFs (No Display Required)
 
@@ -192,6 +227,7 @@ Want Claude, Codex/GPT, Gemini, or Cursor to build crisp, bug-free Rust UIs with
 | **[`docs/AI-GUIDE.md`](docs/AI-GUIDE.md)** | Complete 65+ widget & animation picker table, design token cheatsheet, copy-paste recipes, anti-patterns, and a 4-step self-verification loop |
 | **[`AGENTS.md`](AGENTS.md)** | Engineering rules: Rule 0 zero dependencies, MSRV 1.85, `:focus-visible`, and mandatory TDD + `probe::audit_tree` + visual inspection workflow |
 | **[`llms.txt`](llms.txt)** | Standard machine-readable repository map for LLM coding tools |
+| **[UI research](docs/UI-RESEARCH.md)** and **[practical examples](docs/UI-DESIGN-EXAMPLES.md)** | Sources, width budgets and contrast measurements across every preset |
 | **[`docs/UI-DESIGN.md`](docs/UI-DESIGN.md)** & **[`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md)** | Token specifications and automated/visual acceptance criteria |
 
 Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI agent can verify zero overlaps, valid 24px/44px hit targets, concentric padding, WCAG AA contrast across Dark/Light × Desktop/Compact, and visually inspect 2× PNGs right inside its test loop — without needing a live display server.
@@ -218,6 +254,9 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 | **macOS** | Pure `extern "C"` AppKit, Metal GPU (with CPU fallback), CoreText emoji/CJK, `NSTextInputClient` IME, `NSMenu`/`NSOpenPanel`/`NSDraggingDestination`, Accessibility bridge | Native CI & offscreen Metal GPU verified |
 | **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; live X11 testing welcome |
 | **Windows** | Pure `extern "system"` Win32 (`user32` / `gdi32` / `shell32`) GDI windowing + `WM_DROPFILES` | Native Windows CI verified; live window testing welcome |
+| **Web** | WebAssembly + Canvas 2D + accessibility DOM, semantic HTML/CSS | Node and Chrome checks |
+| **iOS** | UIKit, Core Graphics, Core Text | Simulator smoke test and unsigned arm64 device build |
+| **Android** | Android Canvas and JNI | ARM64 and x86_64 APK builds, device test script |
 | **Headless (All OS)** | `HeadlessHost` 64×64 tiled CPU renderer, PNG export, `probe::audit_tree` | Verified on Linux, macOS & Windows CI |
 
 ---

@@ -1,0 +1,216 @@
+//! Shared, local sample content for the workspace pages.
+use super::*;
+
+pub(super) const NAMES: [&str; 4] = ["coast.png", "survey.md", "depths.csv", "tides.rs"];
+fn coast(t: &Theme) -> Image {
+    // Sample raster with a coastline, rolling headlands and reflected sun.
+    let (w, h) = (720, 320);
+    let p = &t.palette;
+    let mut pixels = Vec::with_capacity(w * h * 4);
+    let (sky, water, sand, land) = (
+        data_color(t, 3),
+        data_color(t, 0),
+        data_color(t, 2),
+        data_color(t, 5),
+    );
+    for j in 0..h {
+        let y = j as f32 / h as f32;
+        for i in 0..w {
+            let x = i as f32 / w as f32;
+            let mut color = sky.mix(sand, y * 1.7);
+            if ((x - 0.68) * 2.25).powi(2) + (y - 0.37).powi(2) < 0.009 {
+                color = p.text.mix(sand, 0.6)
+            }
+            if y > 0.52 {
+                color = water.mix(p.bg, (y - 0.5) * 1.3);
+            }
+            if y > 0.31 + x * 0.43 + (x * 14.).sin() * 0.055 && y < 0.65 - x * 0.14 {
+                color = land.mix(p.bg, 0.34)
+            }
+            if y > 0.57 + x * 0.42 + (x * 9.).cos() * 0.07 {
+                color = land.mix(p.bg, 0.68)
+            }
+            if y > 0.67 + (1. - x) * 0.96 + (x * 17.).sin() * 0.038 {
+                color = sand.mix(p.bg, 0.37)
+            }
+            pixels.extend([color.r, color.g, color.b, color.a]);
+        }
+    }
+    let data = scene::ImageData::new(w as u32, h as u32, pixels)
+        .unwrap_or_else(|| scene::ImageData::from_solid(1, 1, water));
+    Image::new(data.into()).with_alt("Sun over a coastal inlet")
+}
+
+pub(super) fn cards(t: &Theme) -> [ArtifactCard; 4] {
+    let s = t.spacing;
+    [
+        ArtifactCard::image(NAMES[0],coast(t)),
+        ArtifactCard::markdown(NAMES[1],"## Field notes\n\nCollected **84 observations** along the north shore.\n\n- Check tide windows\n- Share the final map"),
+        ArtifactCard::table(NAMES[2],vec![TableColumn::new("site","Station"),TableColumn::new("depth","Depth").with_align(ColumnAlign::End)],["North pier","Inlet","Lagoon"].into_iter().zip(["4.2 m","8.5 m","2.6 m"]).map(|(name,depth)|TableRow::new(name,vec![name.into(),depth.into()])).collect()),
+        ArtifactCard::code(NAMES[3],markdown::Language::Rust,"fn main() {\n    for tide in [4.2, 8.5, 2.6] {\n        println!(\"{tide} m\");\n    }\n}"),
+    ].map(|v|v.with_preview_height(s.s8*6.))
+}
+
+pub(super) fn mail() -> EmailView {
+    EmailView::html("North shore survey","Ada Pierce  <ada@example.com>",r#"
+    <p>Hi team,</p>
+    <p>The new map is ready for <strong>Thursday’s field review</strong>. Please check the inlet depths before we head out.</p>
+    <ul><li>Meet at the north pier at 09:30.</li><li>Bring last week’s notes and a tide chart.</li></ul>
+    <p><a href="https://example.com/survey">Read the survey brief</a></p>
+    <p>Thanks,<br>Ada</p>"#)
+    .with_sent_at("Jun 17, 08:40").with_recipients("Field team","Kai").with_quote("Kai wrote — Can we include the new depth readings?").with_attachment(NAMES[0]).with_attachment(NAMES[2])
+}
+pub(super) fn meetings(day: SimpleDate) -> Vec<Meeting> {
+    [
+        ("one", "Field review", 0, 570, 630, "Teams meeting"),
+        ("two", "Mapping check-in", 0, 615, 645, "Map room"),
+        ("three", "Tide window", 0, 840, 900, "North pier"),
+        ("four", "Weekly planning", -3, 540, 570, "Teams meeting"),
+        ("five", "Share survey results", 1, 780, 840, "Teams meeting"),
+    ]
+    .into_iter()
+    .filter_map(|(id, title, offset, start, end, location)| {
+        let event = Meeting::new(id, title, day.add_days(offset), start, end)?
+            .with_location(location)
+            .with_attendees(["Ada Pierce", "Kai Lee", "Morgan Reed"]);
+        Some(if location == "Teams meeting" {
+            event.online()
+        } else {
+            event
+        })
+    })
+    .collect()
+}
+pub(super) fn permission() -> Confirmation {
+    Confirmation::new(
+        "Share field notes?",
+        "Allow the survey team to read the attached files.",
+    )
+    .with_tool("Field notes")
+}
+
+pub(super) fn composers() -> Page {
+    [
+        vec![
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Workspace")),
+                    full(linked!(drafts[0])),
+                ],
+            ),
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Command")),
+                    full(linked!(drafts[1])),
+                ],
+            ),
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Minimal")),
+                    full(linked!(drafts[2])),
+                ],
+            ),
+            panel("", vec![flow(vec![linked!(permission), linked!(feedback)])]),
+        ],
+        vec![],
+    ]
+}
+pub(super) fn files() -> Page {
+    [
+        vec![
+            panel("", vec![full(linked!(files[0]))]),
+            panel("", vec![full(linked!(files[1]))]),
+            panel("", vec![flow(vec![linked!(file_status)])]),
+        ],
+        vec![
+            panel("", vec![full(linked!(files[2]))]),
+            panel("", vec![full(linked!(files[3]))]),
+        ],
+    ]
+}
+pub(super) fn calendar() -> Page {
+    [
+        vec![
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Choose a date")),
+                    full(linked!(month)),
+                ],
+            ),
+            panel("", vec![flow(vec![linked!(today), linked!(sample_day)])]),
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Find a time")),
+                    full(linked!(availability)),
+                ],
+            ),
+        ],
+        vec![panel(
+            "",
+            vec![
+                single(SectionTitle::new("Schedule")),
+                full(linked!(agenda)),
+                flow(vec![linked!(meeting_status)]),
+            ],
+        )],
+    ]
+}
+pub(super) fn email() -> Page {
+    [
+        vec![
+            panel(
+                "",
+                vec![full(linked!(mail)), flow(vec![linked!(mail_status)])],
+            ),
+            panel("", vec![full(linked!(drafts[3]))]),
+        ],
+        vec![],
+    ]
+}
+
+// Keep one review per thread, including disclosure and completion state.
+pub(super) fn reviews() -> [ChangeReview; 5] {
+    use ReviewLine::{Added, Removed};
+    let edit = |path: &str, old: &str, new: &str| {
+        ReviewFile::new(path, vec![Removed(old.into()), Added(new.into())]).with_expanded(true)
+    };
+    [
+        change_review::sample(),
+        ChangeReview::new(vec![edit(
+            "src/places.rs",
+            "pins.sort();",
+            "pins.sort_by_key(|pin| pin.title());",
+        )]),
+        ChangeReview::new(vec![]),
+        ChangeReview::new(
+            ["map", "pin", "trail", "route", "lake", "compass"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, icon)| {
+                    ReviewFile::new(
+                        format!("icons/{icon}.svg"),
+                        vec![Added(format!("<title>{icon}</title>"))],
+                    )
+                    .with_expanded(i == 0)
+                })
+                .collect(),
+        ),
+        ChangeReview::new(vec![
+            edit(
+                "src/labels.rs",
+                "let ink = theme.palette.muted;",
+                "let ink = theme.palette.text;",
+            ),
+            edit(
+                "tests/contrast.rs",
+                "assert!(ratio >= 3.0);",
+                "assert!(ratio >= 4.5);",
+            ),
+        ]),
+    ]
+}

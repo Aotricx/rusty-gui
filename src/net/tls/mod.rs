@@ -203,7 +203,7 @@ impl TlsConfig {
         self.io_timeout
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg(any(unix, windows))]
     pub(crate) fn root_ders(&self) -> &[Vec<u8>] {
         &self.roots
     }

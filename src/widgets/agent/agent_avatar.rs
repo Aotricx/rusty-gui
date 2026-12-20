@@ -157,7 +157,7 @@ impl Widget for AgentAvatar {
         let center = r.center();
         let radius = r.width * 0.5;
         c.fill_circle(center, radius, p.surface);
-        c.stroke_rounded_rect(r, CornerRadii::all(radius), t.focus_width * 0.5, p.border);
+        c.stroke_rounded_rect(r, CornerRadii::all(radius), t.border_width(), p.border);
         let (ha, hb) = agent_avatar_hues(&self.seed);
         let colors = [data_color(t, ha), data_color(t, hb)];
         let grid = self.pattern();

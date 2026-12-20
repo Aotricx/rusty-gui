@@ -41,8 +41,35 @@ pub(crate) fn chevron(c: &mut Canvas<'_>, center: Point, open: bool, color: Colo
 pub(crate) fn panel(c: &mut Canvas<'_>, r: Rect, t: &Theme) -> CornerRadii {
     let radii = CornerRadii::all(t.radii.lg);
     c.fill_rounded_rect(r, radii, t.palette.surface);
-    c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, t.palette.border);
+    c.stroke_rounded_rect(r, radii, t.border_width(), t.palette.border);
     radii.inner(t.spacing.s1)
+}
+
+/// Lay out a group of controls with the same height. Used for both
+/// measurement and placement so wrapping always reserves the next row.
+pub(super) fn flow(
+    origin: Point,
+    width: f32,
+    height: f32,
+    gap: f32,
+    widths: impl IntoIterator<Item = f32>,
+) -> (Vec<Rect>, crate::Size) {
+    let mut row = 0.;
+    let mut y = 0.;
+    let mut extent = 0_f32;
+    let mut rects = Vec::new();
+    for item in widths {
+        let w = item.min(width).max(0.);
+        if row > 0. && row + w > width {
+            row = 0.;
+            y += height + gap;
+        }
+        rects.push(Rect::new(origin.x + row, origin.y + y, w, height));
+        row += w;
+        extent = extent.max(row);
+        row += gap;
+    }
+    (rects, crate::Size::new(extent, y + height))
 }
 
 /// Uniform-height scrolling rows.
@@ -50,10 +77,15 @@ pub(crate) fn panel(c: &mut Canvas<'_>, r: Rect, t: &Theme) -> CornerRadii {
 pub(crate) struct RowList {
     pub bounds: Rect,
     pub scroll: f32,
+    pub gap: f32,
 }
 impl RowList {
+    pub fn height(count: usize, h: f32, gap: f32) -> f32 {
+        count as f32 * h + count.saturating_sub(1) as f32 * gap
+    }
+
     pub fn max_scroll(&self, count: usize, h: f32) -> f32 {
-        (count as f32 * h - self.bounds.height).max(0.)
+        (Self::height(count, h, self.gap) - self.bounds.height).max(0.)
     }
     pub fn clamp(&mut self, count: usize, h: f32) {
         self.scroll = self.scroll.clamp(0., self.max_scroll(count, h));
@@ -61,7 +93,7 @@ impl RowList {
     pub fn row(&self, i: usize, h: f32) -> Rect {
         Rect::new(
             self.bounds.x,
-            self.bounds.y + i as f32 * h - self.scroll,
+            self.bounds.y + i as f32 * (h + self.gap) - self.scroll,
             self.bounds.width,
             h,
         )
@@ -70,19 +102,21 @@ impl RowList {
         if h <= 0. || self.bounds.is_empty() {
             return 0..0;
         }
-        let first = ((self.scroll / h).floor().max(0.) as usize).min(count);
-        let last = (((self.scroll + self.bounds.height) / h).ceil() as usize).min(count);
+        let first =
+            (((self.scroll + self.gap) / (h + self.gap)).floor().max(0.) as usize).min(count);
+        let last =
+            (((self.scroll + self.bounds.height) / (h + self.gap)).ceil() as usize).min(count);
         first..last.max(first)
     }
     pub fn hit(&self, p: Point, count: usize, h: f32) -> Option<usize> {
         if !self.bounds.contains_half_open(p) {
             return None;
         }
-        let i = ((p.y - self.bounds.y + self.scroll) / h).floor();
-        (i >= 0. && (i as usize) < count).then_some(i as usize)
+        let i = ((p.y - self.bounds.y + self.scroll) / (h + self.gap)) as usize;
+        (i < count && self.row(i, h).contains_half_open(p)).then_some(i)
     }
     pub fn reveal(&mut self, i: usize, count: usize, h: f32) {
-        let top = i as f32 * h;
+        let top = i as f32 * (h + self.gap);
         if top < self.scroll {
             self.scroll = top;
         } else if top + h > self.scroll + self.bounds.height {
@@ -98,12 +132,14 @@ impl RowList {
     }
     /// Thin neutral thumb along the right edge while content overflows.
     pub fn thumb(&self, c: &mut Canvas<'_>, count: usize, h: f32, t: &Theme) {
-        let content = count as f32 * h;
+        let content = Self::height(count, h, self.gap);
         if content <= self.bounds.height || self.bounds.height <= 0. {
             return;
         }
         let w = t.spacing.s1;
-        let th = (self.bounds.height * self.bounds.height / content).max(t.spacing.s6);
+        let th = (self.bounds.height * self.bounds.height / content)
+            .max(t.spacing.s6)
+            .min(self.bounds.height);
         let travel = self.bounds.height - th;
         let y = self.bounds.y + travel * (self.scroll / self.max_scroll(count, h).max(1.));
         let r = Rect::new(self.bounds.right() - w - t.spacing.s0_5, y, w, th);
@@ -152,7 +188,7 @@ pub(crate) fn command(
     } else if look.active {
         (t.focus_width, p.border_strong)
     } else {
-        (t.focus_width * 0.5, p.border)
+        (t.border_width(), p.control_border(look.hover))
     };
     c.stroke_rounded_rect(r, corners, w, color);
     let size = t.type_scale.label;
@@ -167,7 +203,9 @@ pub(crate) fn command(
     } else {
         0.
     };
-    let total = tw + gap + if icon.is_some() { icon_d } else { 0. };
+    let lead = gap + if icon.is_some() { icon_d } else { 0. };
+    let tw = tw.min((r.width - lead - 2. * t.spacing.s1).max(0.));
+    let total = tw + lead;
     let mut x = r.center().x - total * 0.5;
     if let Some(icon) = icon {
         let ir = Rect::new(x, r.center().y - icon_d * 0.5, icon_d, icon_d);
@@ -177,7 +215,7 @@ pub(crate) fn command(
     if !text.is_empty() {
         label(
             c,
-            Rect::new(x, r.y, tw + 1., r.height),
+            Rect::new(x, r.y, tw, r.height),
             text,
             size,
             p.text,

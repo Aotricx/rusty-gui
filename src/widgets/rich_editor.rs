@@ -1528,7 +1528,8 @@ impl Widget for RichTextEditor {
         }
         let doc = self.editor.doc();
         let s = self.editor.selection();
-        crate::input::set_ime_document(
+        crate::input::set_editor_document(
+            self.id,
             &doc.plain_text(),
             doc.flat_offset(s.start())..doc.flat_offset(s.end()),
         );

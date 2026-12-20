@@ -127,6 +127,10 @@ pub struct FileTree {
     bounds: Rect,
     activated: Option<String>,
     load: Option<String>,
+    opened: Option<String>,
+    explorer: bool,
+    reveal_on_layout: bool,
+    disclosure_pressed: bool,
 }
 impl FileTree {
     /// Creates a tree from top-level nodes.
@@ -144,6 +148,10 @@ impl FileTree {
             bounds: Rect::ZERO,
             activated: None,
             load: None,
+            opened: None,
+            explorer: false,
+            reveal_on_layout: false,
+            disclosure_pressed: false,
         };
         tree.rebuild();
         tree
@@ -153,6 +161,44 @@ impl FileTree {
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
+    }
+    /// Shows nesting guides and file-type symbols. In explorer mode, opening
+    /// a folder and toggling its disclosure triangle are separate actions.
+    #[must_use]
+    pub fn with_explorer_style(mut self, enabled: bool) -> Self {
+        self.explorer = enabled;
+        self
+    }
+    /// Selects a slash-joined path without emitting an event. Opens its ancestors
+    /// and scrolls the target into view on the next layout. An unknown path
+    /// leaves the tree unchanged.
+    pub fn select_path(&mut self, path: &str) -> bool {
+        let Some(indices) = self.find_path(path) else {
+            return false;
+        };
+        let mut changed = false;
+        for depth in 1..indices.len() {
+            if let Some(node) = self.node_mut(&indices[..depth]) {
+                changed |= !node.expanded;
+                node.expanded = true;
+            }
+        }
+        if changed {
+            self.rebuild()
+        }
+        let Some(row) = self.flat.iter().position(|r| r.path == indices) else {
+            return false;
+        };
+        self.selected = row;
+        self.reveal_on_layout = true;
+        self.pressed = None;
+        self.hover = None;
+        true
+    }
+    /// Takes the most recent file or folder opened by click, keyboard or
+    /// accessibility press. Disclosure-only actions never emit an open event.
+    pub fn take_opened(&mut self) -> Option<String> {
+        self.opened.take()
     }
     fn node(&self, path: &[usize]) -> Option<&FileNode> {
         let (first, rest) = path.split_first()?;
@@ -189,7 +235,15 @@ impl FileTree {
         walk(&self.roots, &mut Vec::new(), &mut flat);
         self.flat = flat;
         self.selected = keep
-            .and_then(|p| self.flat.iter().position(|f| f.path == p))
+            .and_then(|p| {
+                self.flat.iter().position(|f| f.path == p).or_else(|| {
+                    if !self.explorer {
+                        return None;
+                    }
+                    // A folded ancestor becomes the selection when it hides the active row.
+                    self.flat.iter().rposition(|f| p.starts_with(&f.path))
+                })
+            })
             .unwrap_or(0)
             .min(self.flat.len().saturating_sub(1));
     }
@@ -286,6 +340,9 @@ impl FileTree {
         }
         Some(idx)
     }
+    pub(crate) fn expand_selected(&mut self) {
+        self.set_expanded(self.selected, true);
+    }
     fn set_expanded(&mut self, row: usize, open: bool) -> bool {
         let Some(path) = self.flat.get(row).map(|f| f.path.clone()) else {
             return false;
@@ -311,11 +368,22 @@ impl FileTree {
     }
     fn activate(&mut self, row: usize) {
         self.selected = row;
+        self.opened = self.selected_path();
         match self.expanded_at(row) {
+            Some(_) if self.explorer => {
+                if self
+                    .flat
+                    .get(row)
+                    .and_then(|f| self.node(&f.path))
+                    .is_some_and(|n| !n.loaded)
+                {
+                    self.load = self.opened.clone();
+                }
+            }
             Some(open) => {
                 self.set_expanded(row, !open);
             }
-            None => self.activated = self.selected_path(),
+            None => self.activated = self.opened.clone(),
         }
     }
     fn parent_row(&self, row: usize) -> Option<usize> {
@@ -357,18 +425,50 @@ impl FileTree {
         self.list.reveal(self.selected, self.flat.len(), h);
     }
     fn hit(&self, p: Point, ctx: &UiContext<'_>) -> Option<usize> {
-        self.list.hit(p, self.flat.len(), ctx.control_height())
+        let i = self.list.hit(p, self.flat.len(), ctx.control_height())?;
+        if self.explorer && ctx.compact && self.expanded_at(i).is_some() {
+            let zone = self.chevron_zone(self.row_bounds(i, ctx), self.flat[i].depth, ctx);
+            if p.x < zone.x
+                || (zone.right()..zone.right() + ctx.theme.spacing.touch_gap).contains(&p.x)
+            {
+                return None;
+            }
+        }
+        Some(i)
     }
     fn indent(&self, depth: usize, t: &Theme) -> f32 {
         depth as f32 * t.spacing.s4
     }
-    fn chevron_zone(&self, row: Rect, depth: usize, t: &Theme) -> Rect {
+    fn chevron_zone(&self, row: Rect, depth: usize, ctx: &UiContext<'_>) -> Rect {
+        let t = ctx.theme;
+        if self.explorer {
+            let side = if ctx.compact {
+                t.control_heights.touch
+            } else {
+                t.control_heights.xs
+            };
+            // Leave enough room for a changed-file badge and a readable name.
+            let cap = (row.width - side - t.type_scale.copy * 8.).max(0.);
+            let indent = self.indent(depth, t).min(cap);
+            return Rect::new(row.x + t.spacing.s1 + indent, row.y, side, row.height);
+        }
         Rect::new(
-            row.x + t.spacing.s2 + self.indent(depth, t),
+            // Preserve room for the icon, a readable name and the trailing status.
+            row.x
+                + t.spacing.s2
+                + self
+                    .indent(depth, t)
+                    .min((row.width - t.spacing.s8 * 5.).max(0.)),
             row.y,
             t.spacing.s6,
             row.height,
         )
+    }
+    fn is_disclosure(&self, i: usize, pos: Point, ctx: &UiContext<'_>) -> bool {
+        self.expanded_at(i).is_some()
+            && self
+                .chevron_zone(self.row_bounds(i, ctx), self.flat[i].depth, ctx)
+                .contains_half_open(pos)
     }
     fn row_name(&self, i: usize) -> String {
         let Some(node) = self.flat.get(i).and_then(|f| self.node(&f.path)) else {
@@ -404,37 +504,78 @@ impl FileTree {
         let row = self.list.row(i, ctx.control_height());
         let fill = self.row_fill(i, t);
         let focused = self.selected == i && ctx.is_focus_visible(self.id);
+        let zone = self.chevron_zone(row, flat.depth, ctx);
+        if self.explorer {
+            let half_gap = self.list.gap * 0.5;
+            for level in 0..flat.depth {
+                let guide = self.chevron_zone(row, level, ctx).center().x;
+                if guide + s.s3 > zone.center().x {
+                    break;
+                }
+                c.fill_rect(
+                    Rect::new(
+                        guide,
+                        row.y - half_gap,
+                        t.border_width(),
+                        row.height + self.list.gap,
+                    ),
+                    p.border_subtle,
+                );
+            }
+        }
         if fill != p.surface {
             c.fill_rounded_rect(row, radii, fill);
         }
         if focused {
             row_focus(c, row, radii, t);
         }
-        let zone = self.chevron_zone(row, flat.depth, t);
+        if self.explorer && self.selected == i {
+            let mark = Rect::new(row.x + s.s1, row.center().y - s.s2, t.focus_width, s.s4);
+            c.fill_rounded_rect(mark, CornerRadii::all(t.radii.pill), p.accent_ink);
+        }
         if node.folder {
             chevron(c, zone.center(), node.expanded, p.muted, t);
         }
-        let icon_d = s.s4;
-        let icon_x = zone.right();
-        let icon = if node.folder {
-            IconName::Folder
+        let icon_d = if self.explorer {
+            t.control_heights.xs
         } else {
-            IconName::File
+            s.s4
         };
-        draw_icon(
-            c,
-            Rect::new(icon_x, row.center().y - icon_d * 0.5, icon_d, icon_d),
-            icon,
-            t.focus_width * 0.75,
-            if node.folder { p.text } else { p.muted },
-        );
+        // Leaves have no disclosure hit target. Reclaim the extra touch inset on
+        // narrow sidebars without moving a file to the left of its parent's icon.
+        let icon_x = if self.explorer && ctx.compact {
+            if !node.folder && row.width < t.type_scale.copy * 18. {
+                zone.right() + s.touch_gap - self.indent(flat.depth, t).min(t.control_heights.xs)
+            } else {
+                zone.right() + s.touch_gap
+            }
+        } else {
+            zone.right()
+        };
+        let bounds = Rect::new(icon_x, row.center().y - icon_d * 0.5, icon_d, icon_d);
+        if self.explorer {
+            draw_explorer_icon(c, bounds, &node.name, node.folder, t);
+        } else {
+            draw_icon(
+                c,
+                bounds,
+                if node.folder {
+                    IconName::Folder
+                } else {
+                    IconName::File
+                },
+                t.focus_width * 0.75,
+                if node.folder { p.text } else { p.muted },
+            );
+        }
         let badge_w = s.s4 + s.s1;
         let right = row.right() - s.s2;
         let text_x = icon_x + icon_d + s.s2;
         let text_w = (right
             - text_x
             - if node.change.is_some() {
-                badge_w + s.s2
+                // The shape cue sits one s2 before the badge, with radius s1.
+                badge_w + s.s2 + s.s1 + s.s2
             } else {
                 0.
             })
@@ -442,10 +583,15 @@ impl FileTree {
         let deleted = node.change == Some(FileChange::Deleted);
         let ink = if deleted { p.muted } else { p.text };
         let size = t.type_scale.copy;
+        let compact = if self.explorer && !node.folder {
+            short_name(&node.name, text_w, size)
+        } else {
+            None
+        };
         label(
             c,
             Rect::new(text_x, row.y, text_w, row.height),
-            &node.name,
+            compact.as_deref().unwrap_or(&node.name),
             size,
             ink,
             false,
@@ -477,7 +623,7 @@ impl FileTree {
                 b,
                 change.letter(),
                 t.type_scale.label,
-                ink_or(ink, b, t),
+                ink_or(ink, t),
                 true,
             );
             // Shape cue beside the letter keeps the state legible without color.
@@ -510,8 +656,36 @@ impl FileTree {
         }
     }
 }
-fn ink_or(ink: Color, bg_rect: Rect, t: &Theme) -> Color {
-    let _ = bg_rect;
+// Keep a short file extension visible when the base name needs truncation.
+// The ordinary label helper handles dotfiles and exceptionally narrow slots.
+fn short_name(name: &str, width: f32, size: f32) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let fits = |s: &str| font::measure_text(s, size, FontWeight::Medium).width <= width;
+    if stem.is_empty() || ext.is_empty() || fits(name) {
+        return None;
+    }
+    let mut short = String::new();
+    let mut start = 0;
+    // Keep the tail of the stem too, so adjacent versions remain distinguishable.
+    let split = crate::text::prev_grapheme(stem, crate::text::prev_grapheme(stem, stem.len()));
+    let suffix = &name[split..];
+    let mut end = split;
+    while start < end {
+        let boundary = crate::text::clamp_to_grapheme_boundary(stem, start + (end - start) / 2);
+        let next = crate::text::next_grapheme(stem, boundary);
+        short.clear();
+        short.push_str(&stem[..next]);
+        short.push('…');
+        short.push_str(suffix);
+        if fits(&short) {
+            start = next;
+        } else {
+            end = boundary;
+        }
+    }
+    (start > 0).then(|| format!("{}…{}", stem[..start].trim_end(), suffix))
+}
+fn ink_or(ink: Color, t: &Theme) -> Color {
     let bg = t.palette.surface.mix(ink, 0.12);
     if ink.contrast_ratio(bg) >= 4.5 {
         ink
@@ -528,14 +702,19 @@ impl Widget for FileTree {
         let (h, inset) = self.metrics(ctx);
         c.constrain(Size::new(
             ctx.theme.spacing.s8 * 10.,
-            self.flat.len() as f32 * h + inset * 2.,
+            RowList::height(self.flat.len(), h, super::chat_kit::gap(ctx)) + inset * 2.,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        self.list.gap = super::chat_kit::gap(ctx);
         self.list.bounds = self.body(r, ctx);
         let (h, _) = self.metrics(ctx);
         self.list.clamp(self.flat.len(), h);
+        if self.reveal_on_layout {
+            self.reveal(ctx);
+            self.reveal_on_layout = false;
+        }
         let p = &ctx.theme.palette;
         let mut node = LayoutNode::new(self.id, "FileTree", WidgetRole::Control, r)
             .with_semantics(Semantics::new(AccessRole::Tree).named(self.name.clone()))
@@ -592,13 +771,14 @@ impl Widget for FileTree {
                 self.hover = self.hit(*pos, ctx);
                 self.pressed = self.hover;
                 if let Some(i) = self.hover {
-                    self.selected = i;
-                    let flat_depth = self.flat.get(i).map_or(0, |f| f.depth);
-                    let zone = self.chevron_zone(self.list.row(i, h), flat_depth, ctx.theme);
-                    if zone.contains_half_open(*pos) && self.expanded_at(i).is_some() {
-                        let open = self.expanded_at(i).unwrap_or(false);
-                        self.set_expanded(i, !open);
-                        self.pressed = None;
+                    self.disclosure_pressed = self.is_disclosure(i, *pos, ctx);
+                    if !self.explorer {
+                        self.selected = i;
+                        if self.disclosure_pressed {
+                            let open = self.expanded_at(i).unwrap_or(false);
+                            self.set_expanded(i, !open);
+                            self.pressed = None;
+                        }
                     }
                     return EventResponse {
                         request_focus: true,
@@ -619,13 +799,23 @@ impl Widget for FileTree {
                 self.hover = self.hit(*pos, ctx);
                 if let Some(i) = self.pressed.take() {
                     if self.hover == Some(i) {
-                        self.activate(i);
+                        if !self.explorer {
+                            self.activate(i);
+                        } else if self.disclosure_pressed == self.is_disclosure(i, *pos, ctx) {
+                            if self.disclosure_pressed {
+                                let open = self.expanded_at(i).unwrap_or(false);
+                                self.set_expanded(i, !open);
+                            } else {
+                                self.activate(i);
+                            }
+                        }
                     }
                     return EventResponse::HANDLED_REPAINT;
                 }
             }
             Event::Scroll { pos, delta_y, .. } if self.list.bounds.contains(*pos) => {
                 if self.list.scroll_by(*delta_y, self.flat.len(), h) {
+                    self.pressed = None;
                     self.hover = self.hit(*pos, ctx);
                     return EventResponse::HANDLED_REPAINT;
                 }
@@ -647,7 +837,10 @@ impl Widget for FileTree {
                     Key::Home => self.selected = 0,
                     Key::End => self.selected = last,
                     Key::PageDown | Key::PageUp => {
-                        let page = ((self.list.bounds.height / h).floor() as usize).max(1);
+                        let page = (((self.list.bounds.height + self.list.gap)
+                            / (h + self.list.gap))
+                            .floor() as usize)
+                            .max(1);
                         self.selected = if *key == Key::PageDown {
                             (self.selected + page).min(last)
                         } else {
@@ -658,7 +851,13 @@ impl Widget for FileTree {
                         Some(false) => {
                             self.set_expanded(self.selected, true);
                         }
-                        Some(true) if self.selected < last => self.selected += 1,
+                        Some(true)
+                            if self.selected < last
+                                && self.flat[self.selected + 1].depth
+                                    > self.flat[self.selected].depth =>
+                        {
+                            self.selected += 1
+                        }
                         _ => {}
                     },
                     Key::ArrowLeft => {
@@ -713,12 +912,16 @@ impl Widget for FileTree {
                 EventResponse::HANDLED_REPAINT
             }
             AccessAction::Expand => {
-                self.selected = row;
+                if !self.explorer {
+                    self.selected = row;
+                }
                 self.set_expanded(row, true);
                 EventResponse::HANDLED_REPAINT
             }
             AccessAction::Collapse => {
-                self.selected = row;
+                if !self.explorer {
+                    self.selected = row;
+                }
                 self.set_expanded(row, false);
                 EventResponse::HANDLED_REPAINT
             }
@@ -733,5 +936,168 @@ impl Widget for FileTree {
         };
         self.reveal(ctx);
         response
+    }
+}
+
+/// Draws a folder or extension-specific file symbol, centered and scaled
+/// inside `bounds`. The same 24-unit vector artwork is used at every size.
+pub fn draw_explorer_icon(
+    c: &mut Canvas<'_>,
+    bounds: Rect,
+    name: &str,
+    folder: bool,
+    theme: &Theme,
+) {
+    use crate::theme_presets::data_color;
+    let unit = bounds.width.min(bounds.height) / 24.;
+    if unit <= 0. {
+        return;
+    }
+    let p = theme.palette;
+    let pt = |x: f32, y: f32| {
+        Point::new(
+            bounds.center().x + (x - 12.) * unit,
+            bounds.center().y + (y - 12.) * unit,
+        )
+    };
+    let box_at = |x, y, w: f32, h: f32| Rect::new(pt(x, y).x, pt(x, y).y, w * unit, h * unit);
+    let corners = CornerRadii::all(theme.radii.xs * 0.5 * unit);
+    if folder {
+        // The tab, paper lip and front panel have separate silhouettes even at 1x.
+        let blue = data_color(theme, 0);
+        let back = blue.mix(p.text, 0.24);
+        c.fill_rounded_rect(box_at(1., 3.75, 10., 6.), corners, back);
+        c.fill_rounded_rect(box_at(1., 5.5, 22., 15.), corners, back);
+        c.fill_rounded_rect(
+            box_at(2.5, 7., 19., 10.),
+            corners.inner(unit),
+            p.surface.mix(blue, 0.17),
+        );
+        c.fill_rounded_rect(box_at(1., 8.5, 22., 12.), corners, blue);
+        c.draw_line(
+            pt(3., 9.15),
+            pt(21., 9.15),
+            unit * 0.75,
+            blue.mix(p.surface, 0.32),
+        );
+        return;
+    }
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    let is = |list: &[&str]| list.iter().any(|item| ext.eq_ignore_ascii_case(item));
+    enum Symbol {
+        Photo,
+        Code,
+        Audio,
+        Movie,
+        Sheet,
+        Book,
+        Archive,
+        Document,
+    }
+    let (glyph, color) = if is(&[
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "avif", "tiff", "bmp", "svg", "psd",
+    ]) {
+        (Symbol::Photo, data_color(theme, 6))
+    } else if is(&[
+        "rs", "js", "ts", "jsm", "tsx", "jsx", "html", "css", "go", "py", "java", "cpp", "c", "h",
+        "swift", "kt", "sh", "rb", "json", "toml", "yaml", "yml", "xml",
+    ]) {
+        (Symbol::Code, data_color(theme, 1))
+    } else if is(&["mp3", "m4a", "wav", "flac", "aiff", "ogg"]) {
+        (Symbol::Audio, data_color(theme, 4))
+    } else if is(&["mp4", "mov", "webm", "avi", "mkv"]) {
+        (Symbol::Movie, data_color(theme, 6))
+    } else if is(&["csv", "tsv", "xls", "xlsx", "numbers", "sqlite", "db"]) {
+        (Symbol::Sheet, data_color(theme, 5))
+    } else if is(&["pdf", "epub", "ppt", "pptx", "key"]) {
+        (Symbol::Book, data_color(theme, 7))
+    } else if is(&["zip", "tar", "gz", "rar", "7z", "dmg"]) {
+        (Symbol::Archive, data_color(theme, 3))
+    } else {
+        (
+            Symbol::Document,
+            if is(&["md", "txt", "doc", "docx", "rtf", "pages"]) {
+                data_color(theme, 0)
+            } else {
+                p.muted
+            },
+        )
+    };
+    let page = box_at(3.5, 1.5, 17., 21.);
+    let stock = color.mix(p.surface, 0.91);
+    c.fill_rounded_rect(page, corners, stock);
+    c.stroke_rounded_rect(page, corners, unit, color);
+    // Folded top corner.
+    c.fill_rounded_rect(
+        box_at(15., 1.5, 5.5, 5.5),
+        CornerRadii {
+            top_left: 0.,
+            top_right: corners.top_right,
+            bottom_left: corners.bottom_left,
+            bottom_right: 0.,
+        },
+        color.mix(p.surface, 0.34),
+    );
+    let stroke = |c: &mut Canvas<'_>, points: &[(f32, f32)]| {
+        for pair in points.windows(2) {
+            c.draw_line(
+                pt(pair[0].0, pair[0].1),
+                pt(pair[1].0, pair[1].1),
+                unit * 1.6,
+                color,
+            )
+        }
+    };
+    match glyph {
+        Symbol::Photo => {
+            c.fill_circle(pt(8.5, 9.), unit * 1.5, color);
+            stroke(
+                c,
+                &[(6.5, 17.), (10., 13.), (12., 15.), (15., 11.), (17.5, 15.)],
+            );
+        }
+        Symbol::Code => {
+            stroke(c, &[(9., 10.), (6.5, 13.), (9., 16.)]);
+            stroke(c, &[(15., 10.), (17.5, 13.), (15., 16.)]);
+            stroke(c, &[(13., 9.), (11., 17.)]);
+        }
+        Symbol::Audio => {
+            for (x, h) in [(7., 1.5), (9.5, 4.), (12., 2.5), (14.5, 5.), (17., 1.)] {
+                stroke(c, &[(x, 13. - h), (x, 13. + h)]);
+            }
+        }
+        Symbol::Movie => stroke(c, &[(10., 9.), (16., 13.), (10., 17.), (10., 9.)]),
+        Symbol::Sheet => {
+            for (x, h) in [(8., 5.), (12., 9.), (16., 7.)] {
+                c.fill_rounded_rect(
+                    box_at(x - 1.25, 17. - h, 2.5, h),
+                    corners.inner(unit),
+                    color,
+                );
+            }
+        }
+        Symbol::Book => {
+            stroke(c, &[(7., 9.), (17., 9.)]);
+            stroke(c, &[(7., 12.), (13., 12.)]);
+            c.fill_rounded_rect(box_at(6.5, 15., 11., 3.), corners.inner(unit), color);
+        }
+        Symbol::Archive => {
+            for i in 0..5 {
+                let x = if i % 2 == 0 { 11. } else { 13. };
+                let y = 5. + i as f32 * 2.;
+                stroke(c, &[(x - 0.75, y), (x + 0.75, y)]);
+            }
+            c.stroke_rounded_rect(
+                box_at(10., 15., 4., 4.),
+                corners.inner(unit),
+                unit * 1.25,
+                color,
+            );
+        }
+        Symbol::Document => {
+            for (y, right) in [(9., 16.), (13., 16.), (17., 12.)] {
+                stroke(c, &[(8., y), (right, y)]);
+            }
+        }
     }
 }

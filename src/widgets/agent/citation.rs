@@ -255,16 +255,7 @@ impl Widget for InlineCitation {
         if fill.a != 0 {
             c.fill_rounded_rect(r, radii, fill);
         }
-        c.stroke_rounded_rect(
-            r,
-            radii,
-            t.focus_width * 0.5,
-            if self.hovered {
-                p.border_strong
-            } else {
-                p.border_subtle
-            },
-        );
+        c.stroke_rounded_rect(r, radii, t.border_width(), p.control_border(self.hovered));
         text_in(
             c,
             r,
@@ -518,7 +509,7 @@ impl Widget for Sources {
         let outer = CornerRadii::all(t.radii.lg);
         let inner = outer.inner(s.s1);
         c.fill_rounded_rect(self.bounds, outer, p.surface);
-        c.stroke_rounded_rect(self.bounds, outer, t.focus_width * 0.5, p.border_subtle);
+        c.stroke_rounded_rect(self.bounds, outer, t.border_width(), p.border);
         for i in 0..self.targets.len() {
             let r = self.targets.rects[i];
             let fill = state_fill(

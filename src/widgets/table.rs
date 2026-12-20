@@ -288,7 +288,7 @@ impl Table {
             fill: self.body.fill(i, selected, t.palette.surface, t),
             selected,
             radius: if ctx.compact { t.radii.lg } else { 0. },
-            divider: !ctx.compact,
+            divider: true,
             focused: ctx.is_focus_visible(self.id)
                 && self.header.is_none()
                 && i == self.selected.unwrap_or(0),
@@ -491,7 +491,7 @@ impl Widget for Table {
         }
         let body = self.body.bounds;
         if let Some(last) = self.headers.last() {
-            let h = t.focus_width * 0.5;
+            let h = t.border_width();
             let gap = body.y - last.bounds.bottom();
             if gap >= h && body.height > 0. {
                 let y = body.y - (gap + h) * 0.5;

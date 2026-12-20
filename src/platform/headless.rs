@@ -170,6 +170,12 @@ impl<W: Widget> HeadlessHost<W> {
 
     /// Runs a layout pass and records the resulting `LayoutNode`.
     pub fn layout(&mut self) -> LayoutNode {
+        let node = self.compute_layout();
+        self.last_layout = Some(node.clone());
+        node
+    }
+
+    fn compute_layout(&mut self) -> LayoutNode {
         let content_bounds = self.viewport().inset(self.padding);
         let ctx = UiContext {
             theme: &self.theme,
@@ -180,7 +186,6 @@ impl<W: Widget> HeadlessHost<W> {
         };
         let node = self.widget.layout(content_bounds, &ctx);
         self.input.poll_wants_tick(&self.widget);
-        self.last_layout = Some(node.clone());
         node
     }
 
@@ -203,6 +208,10 @@ impl<W: Widget> HeadlessHost<W> {
         let (resp, focused) = self.input.dispatch(&mut self.widget, event, ctx);
         self.focused = focused;
         resp
+    }
+
+    pub(super) fn current_layout(&self) -> Option<&LayoutNode> {
+        self.last_layout.as_ref()
     }
 
     /// Snapshot of the current layout as an accessibility tree.
@@ -309,14 +318,20 @@ impl<W: Widget> HeadlessHost<W> {
     /// Lays out the widget and records its paint pass as a primitive [`Scene`]
     /// (no CPU rasterization), exactly as the native GPU path consumes it.
     pub fn record_scene(&mut self) -> Scene {
-        self.layout();
+        self.record_with_changes().0
+    }
+
+    pub(super) fn record_with_changes(&mut self) -> (Scene, bool) {
+        let node = self.compute_layout();
+        let changed = self.last_layout.as_ref() != Some(&node);
+        self.last_layout = Some(node);
         let mut builder = SceneBuilder::with_background(self.theme.palette.bg);
         {
             let ctx = self.context();
             let mut canvas = Canvas::record(&mut builder, self.width as f32, self.height as f32);
             self.widget.paint(&mut canvas, &ctx);
         }
-        builder.finish()
+        (builder.finish(), changed)
     }
 
     /// Records the widget into a scene and rasterizes that scene with the CPU renderer.

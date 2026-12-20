@@ -50,6 +50,7 @@ pub struct TextField<const MULTILINE: bool> {
     error: bool,
     frameless: bool,
     hovered: bool,
+    pub(super) embedded: bool,
     bounds: Rect,
     text_rect: Rect,
 }
@@ -80,6 +81,7 @@ impl<const M: bool> TextField<M> {
             error: false,
             frameless: false,
             hovered: false,
+            embedded: false,
             bounds: Rect::ZERO,
             text_rect: Rect::ZERO,
         }
@@ -346,7 +348,7 @@ impl<const M: bool> TextField<M> {
 
     fn fill_color(&self, ctx: &UiContext<'_>) -> Color {
         let p = &ctx.theme.palette;
-        if self.frameless {
+        if self.frameless || self.embedded {
             p.surface
         } else if self.disabled {
             p.bg
@@ -359,15 +361,16 @@ impl<const M: bool> TextField<M> {
         let p = &ctx.theme.palette;
         let focused = ctx.is_focused(self.id) && !self.disabled;
         if self.disabled {
-            (p.border_subtle, 1.0)
+            (p.border_subtle, ctx.theme.border_width())
         } else if self.error {
-            (p.danger, 1.5)
+            (p.danger, ctx.theme.input_border_width())
         } else if focused {
-            (p.focus, 1.5)
-        } else if self.is_pressed() || self.hovered {
-            (p.border_strong, 1.0)
+            (p.focus, ctx.theme.input_border_width())
         } else {
-            (p.border, 1.0)
+            (
+                p.field_border(self.is_pressed() || self.hovered),
+                ctx.theme.border_width(),
+            )
         }
     }
 
@@ -380,6 +383,28 @@ impl<const M: bool> TextField<M> {
         }
     }
 
+    pub(super) fn height_at_width(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        let padding = self.compute_padding(ctx);
+        let available = (width - padding.left - padding.right).max(0.);
+        let size = super::copy_size(ctx);
+        let caret = ctx.theme.focus_width * 0.75;
+        if let Some(layout) = &self.layout {
+            if self.text_rect.width == available
+                && self.caret_width == caret
+                && layout.font_size == size
+            {
+                return layout.size.height;
+            }
+        }
+        TextLayout::wrapped(
+            self.value(),
+            size,
+            FontWeight::Regular,
+            (available - caret).max(0.),
+        )
+        .size
+        .height
+    }
     fn reflow(&mut self, size: f32) {
         let limit = M.then_some((self.text_rect.width - self.caret_width).max(0.));
         let wrap = if M { WrapMode::Word } else { WrapMode::None };
@@ -691,9 +716,9 @@ impl<const M: bool> Widget for TextField<M> {
             return;
         }
         let t = ctx.theme;
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(if M { t.radii.md } else { t.radii.control() });
 
-        if !self.frameless {
+        if !self.frameless && !self.embedded {
             if ctx.is_focus_visible(self.id) && !self.disabled {
                 canvas.draw_focus_ring(
                     self.bounds,
@@ -708,10 +733,10 @@ impl<const M: bool> Widget for TextField<M> {
             let (border_color, border_width) = self.border_style(ctx);
             canvas.fill_rounded_rect(self.bounds, radii, fill);
             canvas.stroke_rounded_rect(self.bounds, radii, border_width, border_color);
+        }
 
-            if self.show_error_indicator() {
-                self.paint_error_indicator(canvas, ctx);
-            }
+        if !self.frameless && self.show_error_indicator() {
+            self.paint_error_indicator(canvas, ctx);
         }
 
         let Some(layout) = &self.layout else { return };
@@ -772,7 +797,7 @@ impl<const M: bool> Widget for TextField<M> {
             return None;
         }
         let (doc, sel) = self.editor.committed_document();
-        crate::input::set_ime_document(&doc, sel);
+        crate::input::set_editor_document(self.id, &doc, sel);
         let layout = self.layout.as_ref()?;
         let origin = self.origin(layout);
         let mut caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);

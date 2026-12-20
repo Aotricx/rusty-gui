@@ -91,7 +91,11 @@ impl Message {
         let body = if role == MessageRole::Assistant {
             Body::Stream(Box::new(StreamingText::new(text)))
         } else {
-            Body::Plain(Box::new(Text::new(text.clone())), text)
+            let mut label = Text::new(text.clone());
+            if matches!(role, MessageRole::System | MessageRole::User) {
+                label = label.center_single_line();
+            }
+            Body::Plain(Box::new(label), text)
         };
         Self {
             id: WidgetId::next(),
@@ -265,10 +269,6 @@ impl Message {
         let mut plan = Plan::default();
         let header = self.header_text().is_some();
         let pill_h = t.control_heights.sm;
-        let act_h = self
-            .actions
-            .as_ref()
-            .map(|a| a.measure(Constraints::loose(Size::new(w, f32::MAX)), ctx));
         match self.role {
             MessageRole::Assistant => {
                 let lead = if self.avatar.is_some() {
@@ -289,29 +289,31 @@ impl Message {
                 plan.body = Rect::new(lead, y, cw, bh);
                 y += bh;
                 y = self.plan_attachments(&mut plan, lead, y, cw, pill_h, ctx);
-                if let Some(a) = act_h {
-                    y += s.s1;
-                    plan.actions = Rect::new(lead - s.s2.min(lead), y, a.width.min(cw), a.height);
+                if let Some(actions) = &self.actions {
+                    let a = actions.measure(Constraints::loose(Size::new(cw, f32::MAX)), ctx);
+                    y += super::chat_kit::gap(ctx);
+                    plan.actions = Rect::new(lead, y, a.width, a.height);
                     y += a.height;
                 }
                 plan.height = y.max(plan.avatar.height);
             }
             MessageRole::User => {
                 let maxw = (w * 0.8).max(w.min(s.s8 * 8.));
-                let (bh, tw) = self.body_height(maxw - 2. * s.s3, ctx);
+                let (bh, tw) = self.body_height((maxw - 2. * s.s3).max(0.), ctx);
                 let bw = (tw + 2. * s.s3).min(maxw);
                 let x = w - bw;
                 let mut y = 0.;
                 if header {
-                    plan.header = Rect::new(x, y, bw, label_h);
+                    plan.header = Rect::new(w - maxw, y, maxw, label_h);
                     y += label_h + s.s1;
                 }
                 plan.bubble = Rect::new(x, y, bw, bh + 2. * s.s2);
                 plan.body = plan.bubble.inset(Insets::symmetric(s.s3, s.s2));
                 y += plan.bubble.height;
-                y = self.plan_attachments(&mut plan, x, y, bw.max(s.s8 * 4.).min(w), pill_h, ctx);
-                if let Some(a) = act_h {
-                    y += s.s1;
+                y = self.plan_attachments(&mut plan, w - maxw, y, maxw, pill_h, ctx);
+                if let Some(actions) = &self.actions {
+                    let a = actions.measure(Constraints::loose(Size::new(w, f32::MAX)), ctx);
+                    y += super::chat_kit::gap(ctx);
                     let aw = a.width.min(w);
                     plan.actions = Rect::new(w - aw, y, aw, a.height);
                     y += a.height;
@@ -354,21 +356,35 @@ impl Message {
         let top = y + s.s2;
         let mut cx = x;
         let n = self.attachments.len();
+        let counter_width =
+            |count| s.s2 * 2. + text_w(&format!("+{count}"), size, FontWeight::Medium);
         for (i, name) in self.attachments.iter().enumerate() {
-            let w = s.s2 + s.s4 + s.s1 + text_w(name, size, FontWeight::Medium) + s.s2;
-            let more = n - i - 1;
-            let reserve = if more > 0 { s.s8 + s.s2 } else { 0. };
-            if cx + w > x + width - reserve && i > 0 {
-                let label = format!("+{}", n - i);
-                let lw = s.s2 * 2. + text_w(&label, size, FontWeight::Medium);
+            let pad = s.s2 + s.s4 + s.s1 + s.s2;
+            let natural = pad + text_w(name, size, FontWeight::Medium);
+            let left = n - i;
+            let reserve = if left > 1 {
+                s.s2 + counter_width(left - 1)
+            } else {
+                0.
+            };
+            let remaining = (x + width - cx).max(0.);
+            let usable = remaining - reserve;
+            if usable < pad + s.s4 || (i > 0 && natural > usable) {
+                let w = counter_width(left).min(remaining);
                 plan.attachments
-                    .push((Rect::new(cx, top, lw, pill_h), label));
+                    .push((Rect::new(cx, top, w, pill_h), format!("+{left}")));
                 break;
             }
-            let w = w.min((x + width - cx).max(s.s8));
+            let w = natural.min(usable);
             plan.attachments
                 .push((Rect::new(cx, top, w, pill_h), name.clone()));
             cx += w + s.s2;
+        }
+        if self.role == MessageRole::User {
+            let end = plan.attachments.last().map_or(x, |(r, _)| r.right());
+            for (rect, _) in &mut plan.attachments {
+                rect.x += x + width - end;
+            }
         }
         top + pill_h
     }
@@ -486,12 +502,7 @@ impl Widget for Message {
             MessageRole::User => {
                 let r = shift(plan.bubble, dx, dy);
                 c.fill_rounded_rect(r, CornerRadii::all(t.radii.xl), p.surface_raised);
-                c.stroke_rounded_rect(
-                    r,
-                    CornerRadii::all(t.radii.xl),
-                    t.focus_width * 0.5,
-                    p.border_subtle,
-                );
+                c.stroke_rounded_rect(r, CornerRadii::all(t.radii.xl), t.border_width(), p.border);
             }
             MessageRole::System => {
                 let r = shift(plan.bubble, dx, dy);
@@ -533,33 +544,42 @@ impl Widget for Message {
             if self.role != MessageRole::Error {
                 let h = shift(plan.header, dx, dy);
                 let size = t.type_scale.label;
-                let mut x = if self.role == MessageRole::User {
-                    let total = text_w(&author, size, FontWeight::SemiBold)
-                        + ts.as_ref()
-                            .map_or(0., |s2| s.s2 + text_w(s2, size, FontWeight::Regular));
-                    (h.right() - total).max(h.x)
+                let spacing = if !author.is_empty() && ts.is_some() {
+                    s.s2
+                } else {
+                    0.
+                };
+                let time_width = ts
+                    .as_ref()
+                    .map_or(0., |time| text_w(time, size, FontWeight::Regular));
+                let time_width = time_width.min(if author.is_empty() {
+                    h.width
+                } else {
+                    h.width * 0.5
+                });
+                let author_width = text_w(&author, size, FontWeight::SemiBold)
+                    .min((h.width - time_width - spacing).max(0.));
+                let x = if self.role == MessageRole::User {
+                    h.right() - time_width - spacing - author_width
                 } else {
                     h.x
                 };
                 if !author.is_empty() {
-                    let w = text_w(&author, size, FontWeight::SemiBold);
                     text_in(
                         c,
-                        Rect::new(x, h.y, w, h.height),
+                        Rect::new(x, h.y, author_width, h.height),
                         &author,
                         size,
                         FontWeight::SemiBold,
                         p.text,
                         false,
                     );
-                    x += w + s.s2;
                 }
-                if let Some(ts) = ts {
-                    let w = text_w(&ts, size, FontWeight::Regular);
+                if let Some(time) = ts {
                     text_in(
                         c,
-                        Rect::new(x, h.y, w, h.height),
-                        &ts,
+                        Rect::new(x + author_width + spacing, h.y, time_width, h.height),
+                        &time,
                         size,
                         FontWeight::Regular,
                         p.muted,
@@ -575,12 +595,12 @@ impl Widget for Message {
                 ink_scope.paint(c, &fc);
             }
         }
-        for (rect, name) in &plan.attachments {
+        for (index, (rect, name)) in plan.attachments.iter().enumerate() {
             let r = shift(*rect, dx, dy);
             let radii = CornerRadii::all(t.radii.md);
             c.fill_rounded_rect(r, radii, p.surface_sunken);
-            c.stroke_rounded_rect(r, radii, t.focus_width * 0.5, p.border_subtle);
-            let is_more = name.starts_with('+') && name.len() <= 4;
+            c.stroke_rounded_rect(r, radii, t.border_width(), p.border);
+            let is_more = self.attachments.get(index) != Some(name);
             let mut x = r.x + s.s2;
             if !is_more {
                 crate::widgets::icon::symbol(

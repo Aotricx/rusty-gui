@@ -158,7 +158,11 @@ impl<T: Interpolate> Animated<T> {
             self.elapsed = 0.;
             self.target = target;
         }
-        self.advance(0., motion);
+        // Retargeting starts at the last displayed sample. Avoid evaluating the
+        // easing curve twice per frame, especially for unchanged targets.
+        if self.active() && self.pace.duration(motion) <= 0. {
+            self.snap_to(target);
+        }
     }
     /// Advances by elapsed milliseconds. Returns whether another tick is needed.
     pub fn advance(&mut self, dt: f32, motion: &Motion) -> bool {

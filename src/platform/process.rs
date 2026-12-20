@@ -44,7 +44,7 @@ pub use unix::{
     ExitInterrupt, ExitWatch, group_alive, kill_process_group, release_process_group,
     signal_process, signal_process_group,
 };
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use unix::{POLLIN, make_pipe, wait_fds};
 #[cfg(windows)]
 pub(crate) use windows_impl::Job;
@@ -198,9 +198,9 @@ mod unix {
         fn waitid(idtype: c_int, id: u32, info: *mut u8, options: c_int) -> c_int;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     type NfdsT = std::ffi::c_ulong;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     type NfdsT = std::ffi::c_uint;
 
     #[repr(C)]

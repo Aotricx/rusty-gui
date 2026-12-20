@@ -22,8 +22,8 @@ fn track<const VERTICAL: bool>(
     };
     let radii = CornerRadii::all(h * 0.5);
     c.fill_rounded_rect(pill, radii, t.palette.surface_sunken);
-    let inset = t.focus_width * 0.5;
-    c.stroke_rounded_rect(pill, radii, inset, t.palette.border_strong);
+    let inset = t.border_width();
+    c.stroke_rounded_rect(pill, radii, inset, t.palette.border);
     let mut fill = pill.inset(Insets::all(inset));
     if VERTICAL {
         fill.y += fill.height * (1. - fraction);
@@ -210,13 +210,17 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
         let weight = if self.is_hovered() || self.is_pressed() {
             t.focus_width
         } else {
-            t.focus_width * 0.5
+            t.border_width()
         };
         c.stroke_rounded_rect(
             thumb,
             radii,
             weight,
-            if self.is_disabled() { p.muted } else { p.text },
+            if self.is_hovered() || self.is_pressed() {
+                p.text
+            } else {
+                p.muted
+            },
         );
     }
     fn handle_accessibility_action(

@@ -387,7 +387,7 @@ impl VoiceSession {
                 },
             )
         } else {
-            (t.focus_width * 0.5, p.border)
+            (t.border_width(), p.border)
         };
         c.stroke_rounded_rect(r, corners, w, color);
         let ink = if !enabled {

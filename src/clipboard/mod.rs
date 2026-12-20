@@ -5,7 +5,10 @@ pub mod macos;
 pub mod memory;
 #[cfg(target_os = "windows")]
 pub mod windows;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
 pub mod x11;
 
 use crate::error::ClipboardError;
@@ -53,7 +56,7 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0
 /// Default system clipboard for the current target platform.
 ///
 /// On macOS this delegates to AppKit's `NSPasteboard.generalPasteboard` via zero-dependency
-/// Objective-C FFI, on Windows `OpenClipboard` with `CF_UNICODETEXT`, and on other unixes the
+/// Objective-C FFI, on Windows `OpenClipboard` with `CF_UNICODETEXT`, and on desktop Unix the
 /// X11 `CLIPBOARD` selection (text only; X11 needs a display, so use [`MemoryClipboard`] in
 /// headless tests). Other targets fall back to [`MemoryClipboard`].
 #[derive(Debug, Default)]
@@ -62,9 +65,12 @@ pub struct SystemClipboard {
     inner: macos::MacOsClipboard,
     #[cfg(target_os = "windows")]
     inner: windows::WindowsClipboard,
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
     inner: x11::X11Clipboard,
-    #[cfg(not(any(unix, target_os = "windows")))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
     inner: MemoryClipboard,
 }
 
@@ -84,13 +90,16 @@ impl SystemClipboard {
                 inner: windows::WindowsClipboard,
             }
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(
+            unix,
+            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+        ))]
         {
             Self {
                 inner: x11::X11Clipboard::new(),
             }
         }
-        #[cfg(not(any(unix, target_os = "windows")))]
+        #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
         {
             Self {
                 inner: MemoryClipboard::new(),
@@ -101,10 +110,16 @@ impl SystemClipboard {
 
 impl Clipboard for SystemClipboard {
     fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        if let Some(value) = crate::platform::portable::read_clipboard() {
+            return Ok(value);
+        }
         self.inner.read_text()
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        if crate::platform::portable::write_clipboard(text) {
+            return Ok(());
+        }
         self.inner.write_text(text)
     }
 

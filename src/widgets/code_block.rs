@@ -280,7 +280,7 @@ impl Widget for CodeBlock {
             c.push_clip(header);
             c.fill_rounded_rect(r, radius, p.surface);
             c.pop_clip();
-            let border = t.focus_width * 0.5;
+            let border = t.border_width();
             c.fill_rect(
                 Rect::new(r.x, header.bottom(), r.width, border),
                 p.border_subtle,
@@ -311,7 +311,7 @@ impl Widget for CodeBlock {
             };
             let br = radius.inner(s.s1);
             c.fill_rounded_rect(button, br, bg);
-            c.stroke_rounded_rect(button, br, border, p.border);
+            c.stroke_rounded_rect(button, br, border, p.control_border(self.copy.hovered));
             let status = if self.copied() {
                 "Copied"
             } else if self.feedback() {

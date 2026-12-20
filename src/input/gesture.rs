@@ -22,8 +22,9 @@
 
 use crate::event::{Event, Modifiers, MouseButton, TouchPhase};
 use crate::geometry::Point;
+use crate::runtime::Instant;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Tunable recognition thresholds.
 #[derive(Debug, Clone, Copy, PartialEq)]

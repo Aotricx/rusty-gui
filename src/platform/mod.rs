@@ -3,6 +3,7 @@
 
 pub mod capture;
 pub mod chrome;
+#[cfg(any(unix, windows))]
 pub mod daemon;
 pub mod dbus;
 pub mod dialogs;
@@ -13,14 +14,18 @@ pub mod idle;
 pub mod keystore;
 pub mod metrics;
 pub mod mic;
+mod motion;
 pub mod notify;
 pub mod permissions;
+pub mod portable;
 pub mod power;
 pub mod process;
 pub mod proctable;
+#[cfg(any(unix, windows))]
 pub mod safe_open;
 pub mod signals;
 pub mod single_instance;
+pub mod site;
 pub mod synth;
 pub mod tray;
 pub mod wake;
@@ -213,6 +218,7 @@ impl HostInput {
     }
 
     /// The period between ticks while armed.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn tick_period(&self) -> std::time::Duration {
         const FRAME_MS: f32 = 1000.0 / 60.0;
         std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(FRAME_MS).max(FRAME_MS) / 1000.0)

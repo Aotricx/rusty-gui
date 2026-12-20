@@ -16,6 +16,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(any(unix, windows))]
 use std::time::Duration;
 
 /// Callback invoked from background threads when a PTY has output, ended its output or

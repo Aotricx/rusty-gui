@@ -175,6 +175,46 @@ fn segments_and_both_tab_styles_slide_under_fixed_captions() {
 }
 
 #[test]
+fn wrapped_tab_indicators_slide_only_within_their_row() {
+    for mut t in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            for reduced in [false, true] {
+                t.motion.reduced = reduced;
+                let ctx = UiContext {
+                    compact,
+                    ..context(&t)
+                };
+                let mut w = Tabs::new(["A", "B", "C", "D", "E"].map(|s| TabItem::new(s, s)).into())
+                    .with_columns(3);
+                let view = Rect::new(0., 0., 240., 112.);
+                let tree = w.layout(view, &ctx);
+                assert!(probe::audit_tree(&tree, view, compact).is_empty());
+                let press = |w: &mut Tabs, index| {
+                    let p = w.tab_bounds(index).center();
+                    w.handle_event(&pointer(p, true), &ctx);
+                    w.handle_event(&pointer(p, false), &ctx).request_tick
+                };
+                assert_eq!(press(&mut w, 2), !reduced);
+                // Interrupt a slide by switching to the shorter last row.
+                assert!(!press(&mut w, 3));
+                assert_eq!(render(&mut w, &ctx).pixel(120, 222), t.palette.accent_ink);
+                assert_eq!(press(&mut w, 4), !reduced);
+                if !reduced {
+                    tick(&mut w, &ctx, 90., true);
+                    let mid = render(&mut w, &ctx);
+                    assert_eq!(mid.pixel(240, 222), t.palette.accent_ink);
+                    assert_ne!(mid.pixel(430, 222), t.palette.accent_ink);
+                    tick(&mut w, &ctx, 90., false);
+                }
+                assert_eq!(render(&mut w, &ctx).pixel(430, 222), t.palette.accent_ink);
+                key(&mut w, &ctx, Key::ArrowLeft);
+                assert_eq!(render(&mut w, &ctx).pixel(120, 222), t.palette.accent_ink);
+            }
+        }
+    }
+}
+
+#[test]
 fn hover_reverses_and_press_is_immediate() {
     let inside = Point::new(120., 56.);
     for mut t in [Theme::default_light(), Theme::default_dark()] {

@@ -5,10 +5,17 @@ use super::{
     label,
 };
 use crate::{
-    AccessAction, AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Event,
-    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
-    UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessRole, Animated, Canvas, Color, ComboBox, Constraints, CornerRadii, Event,
+    EventResponse, FontWeight, Insets, Key, LayerStack, LayoutNode, MouseButton, Point, Rect,
+    ScrollPhase, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    scene::ImageData,
     widget::{keyboard_action, pointer_action},
+};
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
 };
 
 pub(super) fn navigate(
@@ -47,14 +54,31 @@ pub(super) fn slide_at(index: usize) -> Animated<f32> {
 }
 
 pub(super) fn indicator_slot(
-    mut first: Rect,
+    mut target: Rect,
     gap: f32,
     slide: &Animated<f32>,
     index: usize,
     ctx: &UiContext<'_>,
 ) -> Rect {
-    first.x += (first.width + gap) * super::button::sample(slide, index as f32, ctx.theme);
-    first
+    // Use the destination row's pitch, including a partially filled last row.
+    let offset = super::button::sample(slide, index as f32, ctx.theme) - index as f32;
+    target.x += (target.width + gap) * offset;
+    target
+}
+
+pub(super) fn paint_track(c: &mut Canvas<'_>, r: Rect, radius: CornerRadii, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    c.fill_rounded_rect(r, radius, t.palette.surface_sunken);
+    c.stroke_rounded_rect(r, radius, t.border_width(), t.palette.border);
+}
+
+// On a pale track the white selection needs a visible edge, even at rest.
+pub(super) fn paint_thumb(c: &mut Canvas<'_>, rect: Rect, radii: CornerRadii, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    c.fill_rounded_rect(rect, radii, t.palette.surface_control);
+    if t.mode == crate::ThemeMode::Light {
+        c.stroke_rounded_rect(rect, radii, t.border_width(), t.palette.muted);
+    }
 }
 
 pub(super) fn animate_slide(
@@ -161,6 +185,29 @@ impl Caption<'_> {
     }
 }
 
+// Leave the hit target intact. Reserve the same space on every tab so
+// captions, hover fills and close buttons stay still when the selection moves.
+fn tab_body(slot: Rect, ctx: &UiContext<'_>) -> Rect {
+    let t = ctx.theme;
+    slot.inset(Insets {
+        bottom: t.focus_width + t.spacing.s0_5,
+        ..Insets::ZERO
+    })
+}
+fn underline(c: &mut Canvas<'_>, slot: Rect, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    c.fill_rounded_rect(
+        Rect::new(
+            slot.x,
+            slot.bottom() - t.focus_width,
+            slot.width,
+            t.focus_width,
+        ),
+        CornerRadii::all(t.radii.pill),
+        t.palette.accent_ink,
+    );
+}
+
 pub(super) fn focus(c: &mut Canvas<'_>, r: Rect, radii: CornerRadii, ctx: &UiContext<'_>) {
     let t = ctx.theme;
     c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, t.palette.focus);
@@ -228,6 +275,7 @@ impl TabItem {
 /// Mutually exclusive page navigation with immediate keyboard selection.
 #[derive(Debug)]
 pub struct Tabs {
+    columns: usize,
     id: WidgetId,
     items: Vec<TabItem>,
     ids: Vec<WidgetId>,
@@ -247,6 +295,7 @@ impl Tabs {
     pub fn new(items: Vec<TabItem>) -> Self {
         Self {
             id: WidgetId::next(),
+            columns: usize::MAX,
             ids: items.iter().map(|_| WidgetId::next()).collect(),
             items,
             variant: TabsVariant::default(),
@@ -258,6 +307,19 @@ impl Tabs {
             hover: None,
             down: None,
             label: None,
+        }
+    }
+    /// Wrap underline tabs at a fixed number of columns on narrow screens.
+    #[must_use]
+    pub fn with_columns(mut self, columns: usize) -> Self {
+        self.columns = columns.max(1);
+        self
+    }
+    fn columns(&self) -> usize {
+        if self.variant == TabsVariant::Pill {
+            self.items.len().max(1)
+        } else {
+            self.columns.min(self.items.len()).max(1)
         }
     }
     /// Chooses the presentation.
@@ -293,7 +355,25 @@ impl Tabs {
     /// Hit target of a page in the last layout.
     #[must_use]
     pub fn tab_bounds(&self, i: usize) -> Rect {
-        row_slot(self.bounds, i, self.items.len(), self.gap)
+        if i >= self.items.len() {
+            return Rect::ZERO;
+        }
+        let cols = self.columns();
+        let rows = self.items.len().div_ceil(cols);
+        let row = i / cols;
+        let pitch = (self.bounds.height + self.gap) / rows as f32;
+        let band = Rect::new(
+            self.bounds.x,
+            self.bounds.y + row as f32 * pitch,
+            self.bounds.width,
+            pitch - self.gap,
+        );
+        row_slot(
+            band,
+            i % cols,
+            cols.min(self.items.len() - row * cols),
+            self.gap,
+        )
     }
     fn hit(&self, p: Point) -> Option<usize> {
         (0..self.items.len()).find(|&i| self.tab_bounds(i).contains_half_open(p))
@@ -330,10 +410,11 @@ impl Widget for Tabs {
             .iter()
             .map(|a| a.caption().width(ctx))
             .fold(target(ctx), f32::max);
-        let count = self.items.len();
+        let count = self.columns();
+        let rows = self.items.len().div_ceil(count).max(1);
         c.constrain(Size::new(
             width * count as f32 + tab_gap(ctx) * count.saturating_sub(1) as f32,
-            ctx.control_height(),
+            ctx.control_height() * rows as f32 + tab_gap(ctx) * rows.saturating_sub(1) as f32,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -373,41 +454,42 @@ impl Widget for Tabs {
         let pill = self.variant == TabsVariant::Pill;
         let radius = CornerRadii::all(if pill { t.radii.pill } else { t.radii.md });
         let pad = if pill { t.spacing.s1 } else { t.spacing.s0_5 };
+        let content = |i| {
+            let slot = self.tab_bounds(i);
+            let body = if pill { slot } else { tab_body(slot, ctx) };
+            body.inset(Insets::all(pad))
+        };
         if ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
         }
         if pill {
-            c.fill_rounded_rect(self.bounds, radius, t.palette.surface_sunken);
+            paint_track(c, self.bounds, radius, ctx);
         }
         if self.items.is_empty() {
             return;
         }
-        let r = indicator_slot(self.tab_bounds(0), self.gap, &self.slide, self.active, ctx);
+        let r = indicator_slot(
+            self.tab_bounds(self.active),
+            self.gap,
+            &self.slide,
+            self.active,
+            ctx,
+        );
         if pill {
-            c.fill_rounded_rect(
-                r.inset(Insets::all(pad)),
-                radius.inner(pad),
-                t.palette.surface_control,
-            );
+            paint_thumb(c, r.inset(Insets::all(pad)), radius.inner(pad), ctx);
         }
         if let Some(i) = self.hover {
             if !pill || i != self.active || self.down == Some(i) {
-                let inner = self.tab_bounds(i).inset(Insets::all(pad));
+                let inner = content(i);
                 c.fill_rounded_rect(inner, radius.inner(pad), self.colors(i, ctx).1);
             }
         }
         for (i, item) in self.items.iter().enumerate() {
-            let inner = self.tab_bounds(i).inset(Insets::all(pad));
+            let inner = content(i);
             item.caption().paint(c, inner, self.colors(i, ctx).0, ctx);
         }
         if !pill {
-            let width = t.focus_width;
-            let inset = t.spacing.s1.min(r.width * 0.15);
-            c.fill_rounded_rect(
-                Rect::new(r.x + inset, r.bottom() - width, r.width - 2. * inset, width),
-                CornerRadii::all(t.radii.pill),
-                t.palette.accent_ink,
-            );
+            underline(c, r, ctx);
         }
     }
     fn handle_accessibility_action(
@@ -425,7 +507,14 @@ impl Widget for Tabs {
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let previous = self.active;
         let response = self.interact(e, ctx);
+        // Never slide through captions or across the seam between rows.
+        let columns = self.columns();
+        if previous / columns != self.active / columns {
+            self.slide.snap_to(self.active as f32);
+            return response;
+        }
         animate_slide(&mut self.slide, self.active, e, ctx, response)
     }
 }
@@ -519,15 +608,55 @@ impl DocumentTab {
 enum Action {
     Select(usize),
     Close(usize),
+    Search,
     Add,
 }
 
+// One shared texture per direction, stretched vertically. Rebuild only on ink changes.
+#[derive(Debug)]
+struct Fades {
+    ink: Color,
+    left: Arc<ImageData>,
+    right: Arc<ImageData>,
+}
+impl Fades {
+    fn new(ink: Color) -> Option<Self> {
+        const N: u32 = 32;
+        let ramp = |right: bool| {
+            // A one-row ramp scales to the strip, avoiding a shadow around
+            // the first or last individual label.
+            let mut rgba = Vec::with_capacity((N * 4) as usize);
+            for col in 0..N {
+                let x = (if right { col } else { N - 1 - col }) as f32 / (N - 1) as f32;
+                let alpha = x * x * x;
+                rgba.extend_from_slice(&[ink.r, ink.g, ink.b, ink.with_alpha(alpha).a]);
+            }
+            ImageData::new(N, 1, rgba).map(Arc::new)
+        };
+        Some(Self {
+            ink,
+            left: ramp(false)?,
+            right: ramp(true)?,
+        })
+    }
+}
+
 /// Open sessions with close targets and a trailing new-document action.
-/// Scroll to reveal overflow. Delete closes the active tab and Ctrl/Cmd+T requests a new one.
+/// Scroll to reveal overflow. Down opens a searchable list of all open documents.
+/// Delete closes the active tab and Ctrl/Cmd+T requests a new one. Paint this widget
+/// last while [search is open](Self::is_open) and supply the host's viewport.
 #[derive(Debug)]
 pub struct DocumentTabs {
     id: WidgetId,
     plus: WidgetId,
+    switcher: WidgetId,
+    search: Option<Box<ComboBox>>,
+    viewport: Option<Rect>,
+    layers: Rc<RefCell<LayerStack>>,
+    fades: Option<Fades>,
+    gesture: Option<f32>,
+    // Normal and unsaved title maxima at a given font size.
+    title_widths: Cell<Option<(f32, f32, f32)>>,
     items: Vec<DocumentTab>,
     ids: Vec<(WidgetId, WidgetId)>,
     active: usize,
@@ -548,6 +677,13 @@ impl DocumentTabs {
         Self {
             id: WidgetId::next(),
             plus: WidgetId::next(),
+            switcher: WidgetId::next(),
+            search: None,
+            viewport: None,
+            layers: Rc::default(),
+            fades: None,
+            gesture: None,
+            title_widths: Cell::new(None),
             ids: items
                 .iter()
                 .map(|_| (WidgetId::next(), WidgetId::next()))
@@ -565,11 +701,34 @@ impl DocumentTabs {
             add: false,
         }
     }
+    /// Registers tab search with the host's shared dismissal stack.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
+        self.search = None;
+        self.layers = layers;
+        self
+    }
+    /// Limits the searchable dropdown to the visible part of the host.
+    pub fn set_viewport(&mut self, viewport: Rect) {
+        self.viewport = Some(viewport);
+    }
+    /// Whether the tab search dropdown is open.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.search.is_some()
+    }
+    /// Dismisses the tab search without changing the selection or scroll position.
+    pub fn close_search(&mut self) {
+        self.search = None;
+    }
     /// Selects an initial document by ID.
     #[must_use]
     pub fn with_selected(mut self, id: &str) -> Self {
         if let Some(i) = self.items.iter().position(|a| a.id == id) {
             self.active = i;
+            // A single-slot first layout can have the default capacity, so
+            // layout may not otherwise need to recalculate the visible range.
+            self.reveal();
         }
         self
     }
@@ -585,6 +744,8 @@ impl DocumentTabs {
     }
     /// Opens and activates a new tab, or refreshes an existing one by ID.
     pub fn open(&mut self, item: DocumentTab) {
+        self.search = None;
+        self.title_widths.set(None);
         if let Some(i) = self.items.iter().position(|a| a.id == item.id) {
             self.items[i] = item;
             self.active = i;
@@ -605,19 +766,35 @@ impl DocumentTabs {
     pub fn take_add_requested(&mut self) -> bool {
         std::mem::take(&mut self.add)
     }
+    fn title_insets(ctx: &UiContext<'_>) -> Insets {
+        let s = ctx.theme.spacing;
+        // Compact close targets already have a full touch gap. Keep both
+        // title insets symmetric so wide system fonts still fit beside the dot.
+        Insets {
+            left: if ctx.compact { s.s1 } else { s.s3 },
+            right: s.s1,
+            ..Insets::ZERO
+        }
+    }
     fn preferred_slot(&self, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;
-        let title = self
-            .items
-            .iter()
-            .map(|doc| {
-                let dot = if doc.dirty { s.s3 } else { 0. };
-                font::measure_text(&doc.title, copy_size(ctx), FontWeight::Medium).width
-                    + s.s3
-                    + s.s2
-                    + dot
-            })
-            .fold(target(ctx), f32::max);
+        let size = copy_size(ctx);
+        let (_, clean, dirty) = self
+            .title_widths
+            .get()
+            .filter(|&(cached, _, _)| cached == size)
+            .unwrap_or_else(|| {
+                let mut widths = [0_f32; 2];
+                for doc in &self.items {
+                    let w = &mut widths[usize::from(doc.dirty)];
+                    *w = w.max(font::measure_text(&doc.title, size, FontWeight::Medium).width);
+                }
+                let value = (size, widths[0], widths[1]);
+                self.title_widths.set(Some(value));
+                value
+            });
+        let title = (clean.max(dirty + 2. * s.s1_5) + Self::title_insets(ctx).horizontal())
+            .max(target(ctx));
         title + target(ctx) + 2. * tab_gap(ctx)
     }
     fn reveal(&mut self) {
@@ -628,6 +805,9 @@ impl DocumentTabs {
             .max((self.active + 1).saturating_sub(self.capacity));
     }
     fn visible(&self) -> std::ops::Range<usize> {
+        if self.is_open() {
+            return 0..0;
+        }
         self.first..(self.first + self.capacity).min(self.items.len())
     }
     /// Target for the new-document action.
@@ -640,23 +820,92 @@ impl DocumentTabs {
             self.bounds.height,
         )
     }
+    /// Search button hit target. Empty when there are no documents or space is tight.
+    #[must_use]
+    pub fn search_bounds(&self) -> Rect {
+        if self.items.is_empty() || self.bounds.width < 4. * self.side + 3. * self.gap {
+            return Rect::ZERO;
+        }
+        let mut r = self.add_bounds();
+        r.x -= self.side + self.gap;
+        r
+    }
+    fn lane(&self) -> Rect {
+        let search = self.search_bounds();
+        let end = if search.is_empty() {
+            self.add_bounds().x
+        } else {
+            search.x
+        };
+        Rect::new(
+            self.bounds.x,
+            self.bounds.y,
+            (end - self.gap - self.bounds.x).max(0.),
+            self.bounds.height,
+        )
+    }
+    fn search_viewport(&self, ctx: &UiContext<'_>) -> Rect {
+        let r = self.bounds;
+        let s = ctx.theme.spacing;
+        let menu = 6. * ctx.control_height() + 5. * super::option_gap(ctx) + 2. * s.s1 + s.s2;
+        let view = self
+            .viewport
+            .unwrap_or(Rect::new(r.x, r.y, r.width, r.height + menu));
+        let top = view.y.max(r.y - menu);
+        Rect::new(
+            view.x,
+            top,
+            view.width,
+            (view.bottom().min(r.bottom() + menu) - top).max(0.),
+        )
+    }
+    fn start_search(&mut self, ctx: &UiContext<'_>) -> EventResponse {
+        if self.items.is_empty() || self.lane().is_empty() {
+            return EventResponse::IGNORED;
+        }
+        let mut field = ComboBox::new(self.items.iter().map(|d| d.title.clone()))
+            .with_label("Search open tabs")
+            .with_placeholder("Search tabs")
+            .with_layers(self.layers.clone());
+        field.set_viewport(self.search_viewport(ctx));
+        field.layout(self.lane(), ctx);
+        field.show(ctx);
+        if field.is_open() {
+            self.search = Some(Box::new(field));
+            self.down = None;
+            self.hover = None;
+            self.gesture = None;
+        }
+        EventResponse {
+            request_tick: self.is_open() && !ctx.theme.motion.reduced,
+            ..FOCUS
+        }
+    }
+    fn finish_search(&mut self, mut response: EventResponse) -> EventResponse {
+        if let Some(field) = &self.search {
+            if !field.is_open() {
+                let chosen = field.selected();
+                self.search = None;
+                if let Some(i) = chosen {
+                    self.activate(Action::Select(i));
+                    response.request_focus = true;
+                }
+                response.needs_repaint = true;
+            }
+        }
+        response
+    }
     fn slot(&self, i: usize) -> Rect {
         if !self.visible().contains(&i) {
             return Rect::ZERO;
         }
-        let r = self.bounds;
-        row_slot(
-            Rect::new(r.x, r.y, r.width - self.side - self.gap, r.height),
-            i - self.first,
-            self.visible().len(),
-            self.gap,
-        )
+        row_slot(self.lane(), i - self.first, self.visible().len(), self.gap)
     }
     /// Title hit target, excluding the close action.
     #[must_use]
     pub fn tab_bounds(&self, i: usize) -> Rect {
         let r = self.slot(i);
-        Rect::new(r.x, r.y, r.width - self.side - self.gap, r.height)
+        Rect::new(r.x, r.y, (r.width - self.side - self.gap).max(0.), r.height)
     }
     /// Close hit target for a visible document.
     #[must_use]
@@ -668,16 +917,19 @@ impl DocumentTabs {
         Rect::new(r.right() - self.side, r.y, self.side, r.height)
     }
     fn hit(&self, p: Point, button: MouseButton) -> Option<Action> {
-        if self.add_bounds().contains(p) && button == MouseButton::Left {
+        if self.search_bounds().contains_half_open(p) && button == MouseButton::Left {
+            return Some(Action::Search);
+        }
+        if self.add_bounds().contains_half_open(p) && button == MouseButton::Left {
             return Some(Action::Add);
         }
         for i in self.visible() {
-            if self.close_bounds(i).contains(p)
-                || button == MouseButton::Middle && self.slot(i).contains(p)
+            if self.close_bounds(i).contains_half_open(p)
+                || button == MouseButton::Middle && self.slot(i).contains_half_open(p)
             {
                 return Some(Action::Close(i));
             }
-            if self.tab_bounds(i).contains(p) {
+            if self.tab_bounds(i).contains_half_open(p) {
                 return Some(Action::Select(i));
             }
         }
@@ -686,8 +938,10 @@ impl DocumentTabs {
     fn activate(&mut self, a: Action) {
         match a {
             Action::Select(i) => self.active = i,
+            Action::Search => return,
             Action::Add => self.add = true,
             Action::Close(i) => {
+                self.title_widths.set(None);
                 self.closed.push_back(self.items.remove(i).id);
                 self.ids.remove(i);
                 if i < self.active || self.active == self.items.len() {
@@ -706,7 +960,13 @@ impl Widget for DocumentTabs {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         c.constrain(Size::new(
-            self.preferred_slot(ctx) * self.items.len() as f32 + target(ctx),
+            self.preferred_slot(ctx) * self.items.len() as f32
+                + target(ctx)
+                + if self.items.is_empty() {
+                    0.
+                } else {
+                    target(ctx) + tab_gap(ctx)
+                },
             ctx.control_height(),
         ))
     }
@@ -714,7 +974,8 @@ impl Widget for DocumentTabs {
         self.bounds = r;
         self.side = target(ctx);
         self.gap = tab_gap(ctx);
-        let capacity = ((r.width - self.side) / self.preferred_slot(ctx))
+        let lane = self.lane();
+        let capacity = ((lane.width + self.gap) / self.preferred_slot(ctx))
             .floor()
             .max(1.) as usize;
         if self.capacity != capacity {
@@ -722,7 +983,21 @@ impl Widget for DocumentTabs {
             self.reveal();
         }
         let p = &ctx.theme.palette;
+        if self.items.len() > capacity && self.fades.as_ref().is_none_or(|f| f.ink != p.muted) {
+            self.fades = Fades::new(p.muted);
+        }
         let mut children = vec![];
+        let viewport = self.search_viewport(ctx);
+        if let Some(field) = &mut self.search {
+            field.set_viewport(viewport);
+            let child = super::card::child_ctx(ctx, self.id, field.id());
+            let node = field.layout(lane, &child);
+            if field.is_open() {
+                children.push(node);
+            } else {
+                self.search = None;
+            }
+        }
         for i in self.visible() {
             let item = &self.items[i];
             let bg = if self.active == i {
@@ -761,6 +1036,19 @@ impl Widget for DocumentTabs {
                 .with_contrast(p.muted, bg, true),
             );
         }
+        let search = self.search_bounds();
+        if !search.is_empty() {
+            children.push(
+                LayoutNode::new(self.switcher, "Search tabs", WidgetRole::Control, search)
+                    .with_semantics(
+                        Semantics::new(AccessRole::Button)
+                            .named("Search tabs")
+                            .expanded(self.is_open()),
+                    )
+                    .with_interactive(true)
+                    .with_contrast(p.text, p.bg, true),
+            );
+        }
         children.push(
             LayoutNode::new(
                 self.plus,
@@ -781,7 +1069,7 @@ impl Widget for DocumentTabs {
         let p = &t.palette;
         let s = t.spacing;
         let radius = CornerRadii::all(t.radii.md);
-        if ctx.is_focus_visible(self.id) {
+        if !self.is_open() && ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
         }
         let active = |a| self.down.map(|d| d.0) == Some(a) && self.hover == Some(a);
@@ -796,12 +1084,40 @@ impl Widget for DocumentTabs {
             }
             symbol(c, square(r, icon_size), icon, ink, ctx);
         };
+        let search = self.search_bounds();
+        if !search.is_empty() {
+            button(
+                c,
+                Action::Search,
+                tab_body(search, ctx),
+                if self.is_open() {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                },
+                s.s4,
+                p.text,
+            );
+        }
+        button(
+            c,
+            Action::Add,
+            tab_body(self.add_bounds(), ctx),
+            IconName::Plus,
+            s.s4,
+            p.text,
+        );
+        if let Some(field) = &self.search {
+            field.paint(c, &super::card::child_ctx(ctx, self.id, field.id()));
+            return;
+        }
+        let visible = self.visible();
         let fill_pad = s.s0_5;
         let fill_radius = radius.inner(fill_pad);
         for i in self.visible() {
             let a = Action::Select(i);
             let r = self.slot(i);
-            let pill = r.inset(Insets::all(fill_pad));
+            let pill = tab_body(r, ctx).inset(Insets::all(fill_pad));
             if self.active == i || self.hover == Some(a) {
                 c.fill_rounded_rect(
                     pill,
@@ -816,28 +1132,31 @@ impl Widget for DocumentTabs {
                 );
             }
             if i == self.active {
-                let inset_x = t.radii.md.max(s.s3);
-                let bar_w = (pill.width - 2. * inset_x).max(s.s2);
-                c.fill_rounded_rect(
-                    Rect::new(
-                        pill.center().x - bar_w * 0.5,
-                        pill.bottom() - t.focus_width - s.s0_5,
-                        bar_w,
-                        t.focus_width,
-                    ),
-                    CornerRadii::all(t.radii.pill),
-                    p.accent_ink,
-                );
+                underline(c, r, ctx);
             }
+        }
+        // Use the scrollable lane, independent of selection and of the
+        // trailing search/add controls. Paint ink and close targets above it.
+        if let Some(fades) = &self.fades {
+            let lane = tab_body(self.lane(), ctx);
+            let width = s.s6.min(lane.width * 0.5);
+            let fade = |c: &mut Canvas<'_>, x, data: &Arc<ImageData>| {
+                let area = Rect::new(x, lane.y, width, lane.height);
+                c.draw_shared_image(data, area, area, CornerRadii::ZERO, 0.16);
+            };
+            if visible.start > 0 {
+                fade(c, lane.x, &fades.left);
+            }
+            if visible.end < self.items.len() {
+                fade(c, lane.right() - width, &fades.right);
+            }
+        }
+        for i in visible {
             let item = &self.items[i];
-            let title_area = self.tab_bounds(i).inset(Insets {
-                top: 0.,
-                right: s.s1,
-                bottom: if i == self.active { s.s0_5 } else { 0. },
-                left: s.s3,
-            });
-            let text_w = font::measure_text(&item.title, copy_size(ctx), FontWeight::Medium).width;
+            let title_area = tab_body(self.tab_bounds(i), ctx).inset(Self::title_insets(ctx));
             if item.dirty {
+                let text_w =
+                    font::measure_text(&item.title, copy_size(ctx), FontWeight::Medium).width;
                 let dot_r = s.s1_5 * 0.5;
                 let dot_span = dot_r * 2. + s.s1_5;
                 let group_w = (dot_span + text_w).min(title_area.width);
@@ -860,20 +1179,16 @@ impl Widget for DocumentTabs {
             button(
                 c,
                 Action::Close(i),
-                self.close_bounds(i),
+                tab_body(self.close_bounds(i), ctx),
                 IconName::Close,
                 s.s3,
                 p.muted,
             );
         }
-        button(
-            c,
-            Action::Add,
-            self.add_bounds(),
-            IconName::Plus,
-            s.s4,
-            p.text,
-        );
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        let field = self.search.as_ref()?;
+        field.ime_cursor_rect(&super::card::child_ctx(ctx, self.id, field.id()))
     }
     fn handle_accessibility_action(
         &mut self,
@@ -881,6 +1196,28 @@ impl Widget for DocumentTabs {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if self
+            .search
+            .as_ref()
+            .is_some_and(|f| self.layers.borrow().top_interactive() != Some(f.id()))
+        {
+            return EventResponse::IGNORED;
+        }
+        if target == self.switcher
+            && !self.search_bounds().is_empty()
+            && matches!(action, AccessAction::Press)
+        {
+            if self.is_open() {
+                self.close_search();
+                return FOCUS;
+            }
+            return self.start_search(ctx);
+        }
+        if let Some(field) = &mut self.search {
+            let child = super::card::child_ctx(ctx, self.id, field.id());
+            let response = field.handle_accessibility_action(target, action, &child);
+            return self.finish_search(response);
+        }
         if !matches!(action, AccessAction::Press) {
             return keyboard_action(self, target, action, ctx);
         }
@@ -903,6 +1240,18 @@ impl Widget for DocumentTabs {
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let Some(field) = &mut self.search {
+            if self.layers.borrow().top_interactive() != Some(field.id()) {
+                return EventResponse::IGNORED;
+            }
+            let child = super::card::child_ctx(ctx, self.id, field.id());
+            let response = field.handle_event(e, &child);
+            let mut response = self.finish_search(response);
+            if self.is_open() && matches!(e, Event::PointerDown { .. }) {
+                response.request_focus = true;
+            }
+            return response;
+        }
         match *e {
             Event::PointerDown {
                 pos,
@@ -931,25 +1280,64 @@ impl Widget for DocumentTabs {
                 self.hover = self.hit(pos, button);
                 if let Some((a, _)) = self.down.take() {
                     if self.hover == Some(a) {
+                        if a == Action::Search {
+                            return self.start_search(ctx);
+                        }
                         self.activate(a);
                     }
                 }
+            }
+            Event::ScrollPhase { phase, .. } => {
+                self.gesture = match phase {
+                    ScrollPhase::Began | ScrollPhase::MomentumBegan => Some(0.),
+                    _ => None,
+                };
+                return EventResponse::IGNORED;
             }
             Event::Scroll {
                 pos,
                 delta_y,
                 delta_x,
                 ..
-            } if self.bounds.contains(pos) && self.capacity < self.items.len() => {
-                self.first = if delta_y + delta_x > 0. {
-                    (self.first + 1).min(self.items.len() - self.capacity)
+            } if self.bounds.contains_half_open(pos) && self.capacity < self.items.len() => {
+                let delta = if delta_x.abs() > delta_y.abs() {
+                    delta_x
                 } else {
-                    self.first.saturating_sub(1)
+                    delta_y
                 };
+                if delta == 0. || !delta.is_finite() {
+                    return EventResponse::IGNORED;
+                }
+                let steps = if let Some(sum) = &mut self.gesture {
+                    if sum.signum() != delta.signum() {
+                        *sum = 0.;
+                    }
+                    *sum += delta;
+                    let step = ctx.control_height();
+                    let count = (*sum / step).trunc() as isize;
+                    *sum %= step;
+                    count
+                } else {
+                    delta.signum() as isize
+                };
+                let first = self
+                    .first
+                    .saturating_add_signed(steps)
+                    .min(self.items.len() - self.capacity);
+                if first == self.first {
+                    return EventResponse {
+                        handled: true,
+                        ..EventResponse::IGNORED
+                    };
+                }
+                self.first = first;
                 self.down = None;
                 self.hover = None;
             }
             Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => match key {
+                Key::ArrowDown if !self.items.is_empty() => {
+                    return self.start_search(ctx);
+                }
                 Key::Delete if !self.items.is_empty() => self.activate(Action::Close(self.active)),
                 Key::Character('t' | 'T') if modifiers.ctrl || modifiers.meta => {
                     self.activate(Action::Add)
@@ -965,6 +1353,7 @@ impl Widget for DocumentTabs {
             Event::FocusLost => {
                 self.down = None;
                 self.hover = None;
+                self.gesture = None;
                 return EventResponse {
                     needs_repaint: true,
                     ..EventResponse::IGNORED

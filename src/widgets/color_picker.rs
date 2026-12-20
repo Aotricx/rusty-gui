@@ -232,7 +232,14 @@ impl ColorPicker {
     }
     fn edit(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let response = self.field.handle_event(e, &self.child(ctx));
-        if response.handled && matches!(e, Event::TextInput(_) | Event::KeyDown { .. }) {
+        if response.handled
+            && matches!(
+                e,
+                Event::TextInput(_)
+                    | Event::Ime(crate::ImeEvent::Commit { .. })
+                    | Event::KeyDown { .. }
+            )
+        {
             let valid = is_valid_hex(self.field.value());
             self.field.set_error(!valid);
             if valid {
@@ -656,6 +663,9 @@ impl Widget for ColorPicker {
             value,
         );
         self.field.paint(c, &self.child(ctx));
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.field.ime_cursor_rect(&self.child(ctx))
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         match *e {

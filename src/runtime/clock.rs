@@ -1,8 +1,9 @@
 //! Clock abstractions providing real monotonic time ([`SystemClock`]) and deterministic
 //! virtual time ([`FakeClock`]) for repeatable runtime testing.
 
+use crate::runtime::Instant;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Monotonic time source consumed by timers, subscriptions, and the runtime driver.
 pub trait Clock: Send + Sync {

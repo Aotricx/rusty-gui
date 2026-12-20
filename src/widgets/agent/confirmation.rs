@@ -242,10 +242,14 @@ impl Model for Confirmation {
                 .collect();
             let gap = m.gap.max(s.s2);
             let total: f32 = widths.iter().sum::<f32>() + gap * 2.;
-            let mut x = ix + iw - total;
+            let mut x = ix + (iw - total).max(0.);
             for (i, (key, label, variant, hint)) in specs.iter().enumerate() {
+                if total > iw && x > ix && x + widths[i] > ix + iw {
+                    x = ix;
+                    y += m.row + gap;
+                }
                 d.stop(
-                    Stop::new(*key, Rect::new(x, y, widths[i], m.row), *label)
+                    Stop::new(*key, Rect::new(x, y, widths[i].min(iw), m.row), *label)
                         .chrome(Chrome::Button(*variant))
                         .arrow()
                         .shortcut(*hint),

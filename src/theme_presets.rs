@@ -113,6 +113,8 @@ pub struct ThemeSelection {
     pub density: Density,
     /// Whether animations should land immediately.
     pub reduced_motion: bool,
+    /// Opt into additional pointer and entrance transitions.
+    pub lively_motion: bool,
 }
 
 impl Default for ThemeSelection {
@@ -124,6 +126,7 @@ impl Default for ThemeSelection {
             corners: BUILTIN_PRESETS[0].default_corners,
             density: Density::Comfortable,
             reduced_motion: false,
+            lively_motion: false,
         }
     }
 }
@@ -153,6 +156,7 @@ impl ThemeSelection {
             self.density,
         );
         theme.motion.reduced = self.reduced_motion;
+        theme.motion.lively = self.lively_motion;
         theme
     }
 }

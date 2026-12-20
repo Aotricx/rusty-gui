@@ -23,6 +23,8 @@ pub enum CornerStyle {
     Soft,
     /// Generous pill-leaning rounding (factor `1.5`).
     Round,
+    /// Full semicircular ends on controls, generous rounding on panels.
+    Circle,
 }
 
 impl CornerStyle {
@@ -33,7 +35,7 @@ impl CornerStyle {
             Self::Square => 0.0,
             Self::Sharp => 0.5,
             Self::Soft => 1.0,
-            Self::Round => 1.5,
+            Self::Round | Self::Circle => 1.5,
         }
     }
 }
@@ -199,6 +201,8 @@ pub struct Palette {
     pub border: Color,
     /// Stronger hover / active border.
     pub border_strong: Color,
+    /// Neutral boundary for fields that need a visible edge on every surface.
+    pub field_edge: Color,
     /// Subtle inner divider / hairline.
     pub border_subtle: Color,
     /// Neutral hover fill.
@@ -233,6 +237,24 @@ pub struct Palette {
     pub accent_scale: Scale,
 }
 
+impl Palette {
+    /// High-contrast input outline. Structural frames use [Self::control_border].
+    #[must_use]
+    pub const fn field_border(&self, hovered: bool) -> Color {
+        if hovered { self.muted } else { self.field_edge }
+    }
+
+    /// Outline for an enabled, neutral control. Hover changes only its color.
+    #[must_use]
+    pub const fn control_border(&self, hovered: bool) -> Color {
+        if hovered {
+            self.border_strong
+        } else {
+            self.border
+        }
+    }
+}
+
 /// Radius scale tokens in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Radii {
@@ -250,9 +272,17 @@ pub struct Radii {
     pub xxl: f32,
     /// Full pill radius (`999.0`).
     pub pill: f32,
+    /// Whether individual controls use the full pill radius.
+    pub circle: bool,
 }
 
 impl Radii {
+    /// Radius for single-line controls, clamped to the control size by the painter.
+    #[must_use]
+    pub fn control(self) -> f32 {
+        if self.circle { self.pill } else { self.md }
+    }
+
     /// Computes the radius scale for a given global corner factor (`0.0..=2.0`).
     #[must_use]
     pub fn from_factor(factor: f32) -> Self {
@@ -265,6 +295,7 @@ impl Radii {
             xl: 16.0 * f,
             xxl: 20.0 * f,
             pill: 999.0,
+            circle: false,
         }
     }
 }
@@ -313,13 +344,13 @@ impl Spacing {
             },
             Density::Compact => Self {
                 s0_5: 2.0,
-                s1: 3.0,
-                s1_5: 5.0,
-                s2: 6.0,
+                s1: 4.0,
+                s1_5: 6.0,
+                s2: 8.0,
                 s3: 10.0,
                 s4: 12.0,
-                s5: 14.0,
-                s6: 18.0,
+                s5: 16.0,
+                s6: 20.0,
                 s8: 24.0,
                 touch_gap: 8.0,
             },
@@ -330,13 +361,13 @@ impl Spacing {
 /// Typography roles named by job (content text never drops below 12px).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypeScale {
-    /// Metadata, timestamps, counts (`11px`).
+    /// Metadata, timestamps, counts (`12px`).
     pub meta: f32,
     /// Single-line UI labels (`12px`).
     pub label: f32,
-    /// Body / input copy (`13px`).
+    /// Body / input copy (`14px`).
     pub copy: f32,
-    /// Large body copy (`15px`).
+    /// Large body copy (`16px`).
     pub copy_lg: f32,
     /// Section headings (`20px`).
     pub heading: f32,
@@ -347,10 +378,10 @@ pub struct TypeScale {
 impl Default for TypeScale {
     fn default() -> Self {
         Self {
-            meta: 11.0,
+            meta: 12.0,
             label: 12.0,
-            copy: 13.0,
-            copy_lg: 15.0,
+            copy: 14.0,
+            copy_lg: 16.0,
             heading: 20.0,
             display: 26.0,
         }
@@ -395,6 +426,8 @@ pub struct Motion {
     pub slow_ms: f32,
     /// Whether reduced motion is active (transitions collapse to instant).
     pub reduced: bool,
+    /// Enables additional pointer and entrance transitions.
+    pub lively: bool,
 }
 
 impl Default for Motion {
@@ -404,11 +437,18 @@ impl Default for Motion {
             normal_ms: 180.0,
             slow_ms: 240.0,
             reduced: false,
+            lively: false,
         }
     }
 }
 
 impl Motion {
+    /// Reduced motion always takes precedence over enhanced transitions.
+    #[must_use]
+    pub fn is_lively(self) -> bool {
+        self.lively && !self.reduced
+    }
+
     /// Critically damped ease-out curve with zero overshoot (y strictly within `0..=1`).
     #[must_use]
     pub fn ease_enter(t: f32) -> f32 {
@@ -462,6 +502,18 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Standard inner stroke for framed controls and surfaces, 1 logical px by default.
+    #[must_use]
+    pub fn border_width(&self) -> f32 {
+        self.focus_width * 0.5
+    }
+
+    /// Active editing or validation stroke, 1.5 logical px by default.
+    #[must_use]
+    pub fn input_border_width(&self) -> f32 {
+        self.focus_width * 0.75
+    }
+
     /// Generates a complete contrast-verified theme from a single accent hex color.
     #[must_use]
     pub fn generate(
@@ -478,8 +530,12 @@ impl Theme {
         let accent_chroma = seed.c.clamp(0.08, 0.22);
 
         let accent_scale = generate_scale(accent_hue, accent_chroma, mode, 1.0);
-        // Neutral scale carries a subtle whisper of the accent hue (chroma 0.010).
-        let neutral_scale = generate_scale(accent_hue, 0.010, mode, 1.0);
+        // Keep the light canvas and its recessed surfaces stable across accent changes.
+        let neutral_chroma = match mode {
+            ThemeMode::Dark => 0.010,
+            ThemeMode::Light => 0.,
+        };
+        let neutral_scale = generate_scale(accent_hue, neutral_chroma, mode, 1.0);
 
         let (bg, surface, surface_sunken, surface_raised, surface_control, surface_overlay) =
             match mode {
@@ -491,14 +547,11 @@ impl Theme {
                     neutral_scale.step(4),
                     neutral_scale.step(3),
                 ),
-                ThemeMode::Light => (
-                    neutral_scale.step(2),
-                    neutral_scale.step(1),
-                    neutral_scale.step(3),
-                    neutral_scale.step(3),
-                    neutral_scale.step(1),
-                    neutral_scale.step(1),
-                ),
+                ThemeMode::Light => {
+                    let paper = Color::WHITE;
+                    let inset = neutral_scale.step(2);
+                    (paper, paper, inset, inset, paper, paper)
+                }
             };
 
         let (hover, press) = match mode {
@@ -509,15 +562,36 @@ impl Theme {
         let (accent, accent_text) = solid_and_text(accent_scale.step(9), accent_hue, accent_chroma);
         let accent_soft = accent_scale.step(3);
         let selected = accent_scale.step(4);
+        // Resolve contrast once per theme, including tinted and interactive backgrounds.
+        let surfaces = [
+            bg,
+            surface,
+            surface_control,
+            surface_sunken,
+            surface_raised,
+            surface_overlay,
+            hover,
+            press,
+            selected,
+            accent_soft,
+        ];
+        let field_edge = nudge_for_contrast(
+            accent_hue,
+            neutral_chroma * 0.9,
+            neutral_scale.step(8).to_oklch().l,
+            mode,
+            &surfaces,
+            3.05,
+        );
         let accent_ink = nudge_for_contrast(
             accent_hue,
             accent_chroma * 0.9,
             accent_scale.step(11).to_oklch().l,
             mode,
-            &[bg, surface, accent_soft],
+            &surfaces,
             4.6,
         );
-        let focus = if accent.contrast_ratio(bg) >= 3.1 && accent.contrast_ratio(surface) >= 3.1 {
+        let focus = if surfaces.iter().all(|&bg| accent.contrast_ratio(bg) >= 3.1) {
             accent
         } else {
             accent_ink
@@ -528,7 +602,7 @@ impl Theme {
                 ThemeMode::Dark => 0.72,
                 ThemeMode::Light => 0.50,
             };
-            nudge_for_contrast(hue, 0.14, start_l, mode, &[bg, surface], 3.2)
+            nudge_for_contrast(hue, 0.14, start_l, mode, &surfaces, 4.6)
         };
 
         let palette = Palette {
@@ -540,6 +614,7 @@ impl Theme {
             surface_overlay,
             text: neutral_scale.step(12),
             muted: neutral_scale.step(11),
+            field_edge,
             border: neutral_scale.step(7),
             border_strong: neutral_scale.step(8),
             border_subtle: neutral_scale.step(6),
@@ -567,7 +642,10 @@ impl Theme {
             name: name.into(),
             mode,
             palette,
-            radii: Radii::from_factor(corners.factor()),
+            radii: Radii {
+                circle: corners == CornerStyle::Circle,
+                ..Radii::from_factor(corners.factor())
+            },
             spacing: Spacing::for_density(density),
             type_scale: TypeScale::default(),
             control_heights: ControlHeights::default(),
@@ -605,26 +683,8 @@ impl Theme {
     #[must_use]
     pub fn check_contrast(&self) -> Vec<ContrastViolation> {
         let p = &self.palette;
-        let checks: [(&'static str, Color, Color, f32); 15] = [
-            ("text on bg", p.text, p.bg, 4.5),
-            ("text on surface", p.text, p.surface, 4.5),
-            ("text on surface_sunken", p.text, p.surface_sunken, 4.5),
-            ("text on surface_raised", p.text, p.surface_raised, 4.5),
-            ("text on hover", p.text, p.hover, 4.5),
-            ("muted on bg", p.muted, p.bg, 4.5),
-            ("muted on surface", p.muted, p.surface, 4.5),
-            ("muted on surface_sunken", p.muted, p.surface_sunken, 4.5),
-            ("accent_text on accent", p.accent_text, p.accent, 4.5),
-            ("accent_ink on surface", p.accent_ink, p.surface, 4.5),
-            ("focus on bg", p.focus, p.bg, 3.0),
-            ("focus on surface", p.focus, p.surface, 3.0),
-            ("success on surface", p.success, p.surface, 3.0),
-            ("warning on surface", p.warning, p.surface, 3.0),
-            ("danger on surface", p.danger, p.surface, 3.0),
-        ];
-
         let mut violations = Vec::new();
-        for (pair, fg, bg, required) in checks {
+        let mut check = |pair, fg: Color, bg: Color, required| {
             let actual = fg.contrast_ratio(bg);
             if actual < required {
                 violations.push(ContrastViolation {
@@ -633,7 +693,32 @@ impl Theme {
                     required,
                 });
             }
+        };
+        // Preserve precise diagnostics without allocating strings on successful checks.
+        macro_rules! check_surface {
+            ($bg:ident, $($ink:ident = $threshold:literal),+) => {
+                $(check(concat!(stringify!($ink), " on ", stringify!($bg)), p.$ink, p.$bg, $threshold);)+
+            };
         }
+        macro_rules! audit {
+            ($($surface:ident),+) => {
+                $(check_surface!($surface, text=4.5, muted=4.5, accent_ink=4.5,
+                    success=4.5, warning=4.5, danger=4.5, info=4.5, focus=3.0, field_edge=3.0);)+
+            };
+        }
+        audit!(
+            bg,
+            surface,
+            surface_sunken,
+            surface_raised,
+            surface_control,
+            surface_overlay,
+            hover,
+            press,
+            selected,
+            accent_soft
+        );
+        check("accent_text on accent", p.accent_text, p.accent, 4.5);
         violations
     }
 }

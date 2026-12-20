@@ -293,7 +293,7 @@ impl Doc {
                 r,
                 radius: t.radii.lg,
                 fill: Some(t.palette.surface),
-                stroke: Some((t.focus_width * 0.5, t.palette.border)),
+                stroke: Some((t.border_width(), t.palette.border)),
             },
         );
     }
@@ -391,7 +391,7 @@ impl Doc {
                 Cmd::Stop(s) => {
                     let hot = nav.hover == Some(s.key) && !s.disabled;
                     let down = hot && nav.pressed == Some(s.key);
-                    let radii = CornerRadii::all(t.radii.md);
+                    let radii = CornerRadii::all(t.radii.control());
                     match s.chrome {
                         Chrome::Row => {
                             if down {
@@ -409,7 +409,7 @@ impl Doc {
                                 let w = if down {
                                     t.focus_width
                                 } else {
-                                    t.focus_width * 0.5
+                                    t.border_width()
                                 };
                                 c.stroke_rounded_rect(s.rect, radii, w, b);
                             }
@@ -523,7 +523,7 @@ pub(crate) fn button_colors(
         return (p.muted, p.surface_sunken, Some(p.border_subtle));
     }
     let bg = v.fill(t, f32::from(hot), down, false);
-    let border = if hot { p.border_strong } else { p.border };
+    let border = p.control_border(hot);
     match v {
         ButtonVariant::Primary => (p.accent_text, bg, hot.then_some(p.accent_text)),
         ButtonVariant::Ghost if !hot => (p.text, bg, None),

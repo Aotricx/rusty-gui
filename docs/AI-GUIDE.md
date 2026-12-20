@@ -1,9 +1,13 @@
 # AI Builder's Guide to `rusty-gui`
 
 > **Designed for AI coding agents (Claude, GPT/Codex, Gemini, Cursor) and human developers alike.**
-> Read this guide to build calm, accessible, zero-dependency Rust desktop UIs on the first try — with automated layout verification and headless 2× visual inspection built right into the crate.
+> Use the [design system](UI-DESIGN.md) when planning a view. Start with the [research guide](UI-RESEARCH.md) for sizing and accessibility decisions, then use the [checklist](UI-CHECKLIST.md) to verify the result.
 
 ---
+
+## Picking a platform
+
+Use [portable application hosts](PORTABLE.md) to share a root widget between the browser, iOS and Android. The [browser runtime](PORTABLE-RUNTIME.md) is cooperative. Use [semantic HTML and CSS](SITES.md) for static and server-rendered pages. Native desktop windows and headless snapshots use the APIs below.
 
 ## 1. The 30-Second Mental Model
 
@@ -41,7 +45,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click |
 | Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
-| Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, live filtering, keyboard + pointer popup |
+| Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
@@ -57,13 +61,16 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
 | Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")]).with_variant(TabsVariant::Underline \| Pill)`, `selected()` |
-| Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()` |
+| Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
 | Application menu bar | `MenuBar` | `MenuBar::new(vec![("File", items), ...])`, `take_action()` |
 | Right-click context menu | `ContextMenu<W>` | `ContextMenu::new(child, items)`, `take_action()` |
 | Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_action()` |
 | Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars, nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
 | 100k+ row virtual list | `VirtualList` | `VirtualList::new(count, row_height, renderer)`, O(visible + overscan), `scroll_to_row_smooth` |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
+| Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |
+| Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
+| Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(...)`, drag-resizable dividers, split/close/maximize/restore |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, responsive list/detail view |
@@ -160,24 +167,24 @@ let p = &t.palette;
 let s = t.spacing;
 ```
 
-### Surfaces & Ink (`theme.palette`)
-- **Surfaces (elevation ladder):** `p.bg` (app canvas) -> `p.surface_sunken` (input wells, code, tracks) -> `p.surface` (cards) -> `p.surface_raised` / `p.surface_control` (raised controls) -> `p.surface_overlay` (menus/dialogs)
-- **Interactive states:** `p.hover`, `p.press`, `p.selected`
-- **Borders:** `p.border_subtle` (hairlines/dividers), `p.border` (default), `p.border_strong` (hover/emphasis)
-- **Text:** `p.text` (primary, `>= 7:1`), `p.muted` (secondary, `>= 4.5:1`)
-- **Accent & Semantic:** `p.accent` (solid fill), `p.accent_hover`, `p.accent_text` (text on `p.accent`), `p.accent_ink` (accent-colored text on neutral surface, `>= 4.5:1`), `p.focus` (focus ring & active input border, `>= 3:1`), `p.success`, `p.warning`, `p.danger`, `p.info`
-- **Data series:** `data_color(t, 0..DATA_PALETTE_LEN)` (8 perceptually distinct WCAG-verified colors)
+### Surfaces and ink
 
-### Spacing (`theme.spacing` — 4px rhythm)
-- `s.s0_5` (2px) · `s.s1` (4px) · `s.s1_5` (6px) · `s.s2` (8px) · `s.s3` (12px) · `s.s4` (16px) · `s.s5` (20px) · `s.s6` (24px) · `s.s8` (32px) · `s.touch_gap` (8px minimum compact separation)
+- Choose `p.bg` for the canvas, `p.surface` for a panel, `p.surface_sunken` for an inset, `p.surface_raised` or `p.surface_control` for raised details and controls, and `p.surface_overlay` for floating layers. Light mode shares two resting neutral fills. Use spacing to group nearby controls.
+- Draw structural frames with `p.border` or `p.control_border(hovered)` and dividers with `p.border_subtle`. When an edge identifies an input, use `p.field_border(hovered)`. Both use `t.border_width()` at rest and on hover. Use `t.input_border_width()` and `p.focus` or `p.danger` for editing and error states.
+- Use `p.text` for ordinary copy and `p.muted` for secondary copy. Use `p.accent_text` on `p.accent` and `p.accent_ink` for colored text on neutral surfaces. Back status colors (`success`, `warning`, `danger`, `info`) with an icon or a label. Use `data_color(t, index)` for data series.
+- Call `theme.check_contrast()` after building or modifying a theme. Verify the final composite in `hover`, `press`, `selected` and `accent_soft` states. Keep text at 4.5:1 or better and necessary edges and focus cues at 3:1 or better.
 
-### Radii (`theme.radii` — scales automatically with `CornerStyle`)
-- `t.radii.xs` (4) · `sm` (6) · `md` (8 — buttons/inputs) · `lg` (12 — menus/tiles) · `xl` (16 — cards) · `xxl` (20 — dialogs) · `pill` (999)
-- **Nested radius rule:** `let inner_radii = outer_radii.inner(inset);`
+### Layout and typography
 
-### Typography (`theme.type_scale`) & Heights (`theme.control_heights`)
-- `meta` (11) · `label` (12) · `copy` (13) · `copy_lg` (15) · `heading` (20) · `display` (26)
-- `xs` (24) · `sm` (28) · `md` (32 — desktop default) · `lg` (36) · `touch` (44 — compact default; use `ctx.control_height()`)
+1. Choose `t.type_scale.meta` or `label` for 12px supporting text, `copy` for 14px interface copy, `copy_lg` for 16px reading text, `heading` for 20px section titles and `display` for 26px page titles. Measure with the same weight and size used for paint.
+2. Read the [spacing scale](UI-DESIGN.md#spacing-and-geometry). A dense workspace can use smaller panel insets. The separate `ctx.compact` flag calls for 44px targets and at least `s.touch_gap` (8px) between actions. Use `ctx.control_height()` for standard controls.
+3. Reserve insets, end controls, badges and `count.saturating_sub(1)` gaps before measuring text. Use the same row plan for measure, layout, hit testing and paint. Wrap actions as a group. Preserve the full accessible label when a preview becomes a pill or a single-line name needs an ellipsis. See [component regressions](../tests/component_spacing.rs).
+4. Use `t.radii.control()` for one-line controls so the Circle option produces full pills. Choose a panel radius from the `xs` through `xxl` scale. For inset children, use `outer_radii.inner(inset)`.
+5. Expose keyboard focus with `ctx.is_focus_visible(self.id())`. Allow room for the outer ring and offset. Move focus and reveal the destination immediately. In a scrollable selector, include its group title when both fit.
+
+### Motion and scheduling
+
+Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers for 120/180/240ms transitions. Check `t.motion.is_lively()` before extra effects. Merge system and application reductions without overwriting a saved preference. Snap in-flight work to its destination for reduced motion. On reversal resume from the current sample, keep the target fixed and request ticks only for visible, unfinished work. Browser [task wakes](PORTABLE-RUNTIME.md) remain independent of animation frames.
 
 ---
 
@@ -338,35 +345,39 @@ Both tools are opt-in, painted **directly into the scene after the frame** (laye
 
 Install the two default bindings with `host.install_devtools_bindings()` (it extends any bindings you already set via `set_keybindings`; `devtools::default_bindings()` returns them for custom keymaps). While the inspector is active, pointer events and the walking keys are consumed by it, so clicking never triggers the app. Findings name nodes by label, so the outlines mark every node in the subtree carrying that label. See `examples/inspector.rs` (`--snapshot out.png [--light] [--overlay]`, or run the live window) and `tests/devtools.rs`.
 
-## 6. The 4-Step AI Self-Verification Loop
+## 6. Verify a UI change
 
-When generating or modifying ANY UI with `rusty-gui`, run this exact loop until clean:
+1. **Reproduce the failure first.** Write an interaction test and run the relevant focused checks. Keep the [UI checklist](UI-CHECKLIST.md) beside the test.
 
-1. **Compile & lint strictly:**
-   ```sh
-   cargo fmt --check && cargo clippy --all-targets -- -D warnings
-   ```
-2. **Audit geometry & contrast automatically across all 4 modes:**
+   | Concern | Test targets for `./scripts/dev.sh test` |
+   | --- | --- |
+   | Semantic contrast, field edges and dense spacing | `--test ui_foundations --test theme_contrast --test widget_borders` |
+   | Selection, clipping, wrapping and readable labels | `--test theme_presets --test component_spacing --test gallery` |
+   | Reversal, idle behavior and system preference changes | `--test transition --example animations` |
+   | Static HTML and generated CSS | `--test site` plus the [browser checks](PORTABLE.md#site-delivery-and-validation) |
+
+2. **Audit all four input and theme combinations.** Adapt this loop to your widget. Add independent gap and content assertions for wrapped controls, intentional overlays and clipped scroll regions.
+
    ```rust
-   for mode in [ThemeMode::Dark, ThemeMode::Light] {
-       for compact in [false, true] {
-           let theme = if mode == ThemeMode::Dark {
-               Theme::default_dark()
-           } else {
-               Theme::default_light()
-           };
-           let mut host = HeadlessHost::new(MyView::new(), theme, 960, 640, 2.0, compact);
+   use rusty_gui::{Theme, platform::headless::HeadlessHost};
+
+   for theme in [Theme::default_dark(), Theme::default_light()] {
+       for (compact, width) in [(false, 960), (true, 320), (true, 390)] {
+           let mut host = HeadlessHost::new(MyView::new(), theme.clone(), width, 640, 2.0, compact);
            let findings = host.audit();
-           assert!(findings.is_empty(), "{mode:?} compact={compact}: {findings:#?}");
+           assert!(findings.is_empty(), "{width} compact={compact}: {findings:#?}");
        }
    }
    ```
-3. **Render 2× Dark & Light PNGs headlessly:**
+
+3. **Render both themes at 2×.** Substitute the affected example and section. For the gallery, repeat with `--compact` and distinct output paths.
+
    ```sh
-   cargo run --example my_app -- --snapshot .private/evidence/my-app-dark.png
-   cargo run --example my_app -- --snapshot .private/evidence/my-app-light.png --light
+   ./scripts/dev.sh snapshot gallery --section themes --snapshot .private/evidence/themes-dark.png
+   ./scripts/dev.sh snapshot gallery --section themes --snapshot .private/evidence/themes-light.png --light
    ```
-4. **Visually inspect both PNGs** — verify margins, alignment, text wrapping/clipping, contrast, and calm visual hierarchy before declaring the UI finished!
+
+4. **Inspect every image and exercise the interaction.** Check focus rings, scroll edges, spacing, centering, text wrapping and contrast. Verify the actual host for browser or device behavior. Run `./scripts/dev.sh check-all` before integration for formatting, lint and tests.
 
 ## Desktop services (`rusty_gui::platform`)
 

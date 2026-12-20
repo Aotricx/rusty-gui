@@ -404,7 +404,13 @@ impl Widget for StackTrace {
         let s = ctx.theme.spacing;
         c.constrain(Size::new(
             s.s8 * 14.,
-            Self::header_h(ctx) + self.rows().len() as f32 * ctx.control_height() + s.s2,
+            Self::header_h(ctx)
+                + RowList::height(
+                    self.rows().len(),
+                    ctx.control_height(),
+                    super::chat_kit::gap(ctx),
+                )
+                + s.s2,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -412,6 +418,7 @@ impl Widget for StackTrace {
         let t = ctx.theme;
         let s = t.spacing;
         let ch = ctx.control_height();
+        self.list.gap = super::chat_kit::gap(ctx);
         self.list.bounds = self.body(ctx);
         let rows = self.rows();
         self.list.clamp(rows.len(), ch);

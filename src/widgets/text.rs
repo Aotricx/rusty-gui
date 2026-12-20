@@ -12,6 +12,10 @@ impl Text {
     pub fn new(text: impl Into<String>) -> Self {
         Self(RichText::new([TextSpan::new(text)]))
     }
+    pub(super) fn center_single_line(mut self) -> Self {
+        self.0.center_single_line = true;
+        self
+    }
     /// Sets the semantic text tone.
     #[must_use]
     pub fn tone(mut self, tone: Tone) -> Self {
