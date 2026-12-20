@@ -3168,11 +3168,9 @@ Direct X11 and Wayland support need explicit decisions about permitted OS-provid
 
 **Goal:** extend the desktop engine to the browser and improve text shaping, media support and debugging across platforms.
 
-Remaining independent projects include:
+The [portable hosts](PORTABLE.md) implement browser, UIKit and Android presentation and input. See the [runtime contract](PORTABLE-RUNTIME.md) for cooperative task scheduling and [website guide](SITES.md) for HTML and CSS.
 
-- WebAssembly application host.
-- Browser input, text composition and presentation.
-- Browser-compatible task scheduling.
+Other areas covered by this phase include:
 - General image decoding and encoding.
 - SVG parsing and rendering.
 - Markdown parsing and layout.
@@ -3184,7 +3182,7 @@ Remaining independent projects include:
 
 A WebAssembly target requires a separately defined browser-host boundary. Rust documents that ordinary standard-library threading and filesystem behavior are unavailable on `wasm32-unknown-unknown`. See [Rust platform support](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html).
 
-Under the current strict OS-FFI-only wording, browser integration needs a deliberate specification of permitted browser host imports or glue. Keep that capability explicitly open until the policy is resolved.
+Browser imports live in the platform module and are documented in the [portable ABI](../mobile/ABI.md).
 
 ---
 

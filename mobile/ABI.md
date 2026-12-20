@@ -1,9 +1,54 @@
-Portable ABI v1. C functions (all ints int32_t, float = float32, bytes = const uint8_t*; one instance on UI thread). Implement external callback float rg_measure(const uint8_t *utf8,int len,float size,int weight) returning logical text width (400/500/600). Other functions exported by Rust:
-void rg_init(int dark, int reduced) mounts Controls. int rg_resize(float width,float height,float scale,int compact) logical pts/dp. uint8_t* rg_buffer(int len) prepares next event UTF8 bytes (up to 1MiB). int rg_event(int kind,float x,float y,float a,float b,int mods) uses buffered text once. Resize and event return bitmask 1=handled 2=needs repaint 4=next tick requested 8=has focused text editor. Events 0 tick(a=elapsed ms),1 move,2 down,3 up(a=button 0 left 1 middle 2 right),4 scroll(a=dx b=dy positive scroll down/right),5 scroll begin,6 scroll end,7 keydown,8 keyup(buffer DOM key names e.g. Backspace,Enter,ArrowLeft),9 textInput,10 IME start,11 preedit,12 IME commit,13 IME cancel,14 focus lost,15 focus gained,16 accessibility press(a=node id),17 set text(a=node id),18 context menu,19 multi-click(a=button b=count),20 reduced-motion(a=bool),21 access focus(a=node id),22 magnify(a=delta),23 paste,24 copy,25 cut. mods 1 shift 2 ctrl 4 alt 8 meta. int rg_frame() renders if dirty, returns same flags. int rg_size() byte length then const uint8_t* rg_data() stream. int rg_access_size() and const uint8_t* rg_access() UTF8 JSON array of {id,role,label,x,y,w,h,disabled,focused,value,interactive,checked?,selected?,expanded?}, roles strings from Rust AccessRole debug e.g. TextBox,MultilineTextBox,SearchBox,ComboBox,Button. int rg_clip_size() and const uint8_t* rg_clip() UTF8 most recent copy/cut. void rg_destroy().
-Stream little endian: first 4 bytes background color u32 Android ARGB (0xAARRGGBB). then records until end. Each record 24 words (96 bytes) + padded inline payload. word 0 u32 kind, 1 u32 TOTAL record length bytes incl 96 & padding, 2..5 float clip rect x,y,w,h (always present, absolute logical), 6..9 floats bounds x,y,w,h, 10..13 floats radii TL,TR,BR,BL, 14 u32 color, 15 u32 secondary color, 16..21 floats extras,22..23 u32 extras. Coordinates pre-transformed. Kinds:
-1 quad color fill secondary border, 16 border width INSIDE
-2 shadow color 16 dx 17 dy 18 blur 19 spread
-3 text x,y = top-left, h=line height, color, 16 font size, 17 weight 400/500/600, 22 byte length UTF8 inline payload at +96
-4 line (6,7) to (8,9), color, 16 stroke width round caps
-5 filled circle 6,7 center 8 radius, color
-6 image clipped to bounds & radii, 16..19 mapped destination rect x,y,w,h, 20 opacity 0..1, 21 texture id float, 22 width px,23 height px, inline RGBA8888 straight alpha at +96. Cache by texture id with bounded eviction. Stable until next rg_frame. Trigger initial rg_resize then rg_frame. Frame flags from event 8 use after frame for editor focus.
+# Portable host ABI v1
+
+One native UI thread owns an instance. A browser mount owns its own WebAssembly instance. The application exports C symbols via `export_portable!`. Use 32-bit integer arguments, 32-bit floats for coordinates and immutable byte pointers for outputs. Keep the runtime and host from the same build together.
+
+## Lifecycle and ownership
+
+1. The platform supplies `float rg_measure(const uint8_t *utf8, int len, float size, int weight)` for logical width using its drawing font and weights 400, 500 or 600. The callback may read the bytes synchronously. Never retain them or reenter Rust. WebAssembly also imports `env.rg_epoch_days()` for UTC days since the Unix epoch, and the [runtime clock and wake callbacks](../docs/PORTABLE-RUNTIME.md).
+2. Optionally fill the UTF-8 buffer returned by `rg_route(length)` before `rg_init(dark,reduced)`. The limit is 1024 bytes. The sample defaults to Controls. Then call `rg_resize(width,height,scale,compact)` with logical points, dp or CSS pixels.
+3. For text events, copy UTF-8 bytes into `rg_buffer(length)` immediately before `rg_event(kind,x,y,a,b,mods)`. A null pointer rejects a nonempty request. The input limit is 1 MiB. No trailing NUL is needed. Get the WebAssembly memory view **after** asking for storage, since allocating can detach the previous view.
+4. Resize and event calls return a bitmask. Bit 0 means handled, bit 1 requests painting, bit 2 requests the next display tick and bit 3 indicates an editor with a caret in the last layout. Call `rg_frame()` to present pending work. Its bit 1 indicates a new scene. Read `rg_data()` for `rg_size()` bytes. The scene, texture and semantics data are borrowed through the current frame. Never mutate or free returned bytes. In JavaScript reacquire memory views after any allocating call.
+5. Call `rg_destroy()` when the mount closes. Discard all pointers, cached texture handles, editor tokens and revisions.
+
+## Events
+
+The modifier mask uses Shift 1, Control 2, Alt 4 and Meta 8. Pointer coordinates are absolute. Scroll deltas advance the viewport in logical units.
+
+| Kind | Input | Additional data |
+| --- | --- | --- |
+| 0 | Display tick | a = elapsed milliseconds |
+| 1, 2, 3 | Move, down, up | a = left 0, middle 1, right 2 |
+| 4, 5, 6 | Scroll, begin, end | a = dx and b = dy for scroll |
+| 7, 8 | Key down, up | DOM logical key in buffer |
+| 9 | Text input | UTF-8 in buffer |
+| 10–13 | Start composition, preedit, commit, cancel | Preedit or commit in buffer |
+| 14, 15 | Focus lost, gained | |
+| 16, 17 | Accessible press, replace text | a = node ID, replacement in buffer |
+| 18, 19 | Context menu, multiple click | a = button, b = count |
+| 20 | Reduced motion | a = boolean |
+| 21 | Accessible focus | a = node ID |
+| 22 | Magnify | a = relative delta |
+| 23–25 | Paste, copy, cut | Paste in buffer, output through rg_clip and rg_clip_size |
+| 26, 27 | Accessible increment, decrement | a = node ID |
+| 28 | Runtime wake | Dispatch even if display ticks are idle |
+
+## Semantics and input
+
+`rg_access_revision()` changes on a new JSON snapshot. Read `rg_access()` and `rg_access_size()` for a UTF-8 array with id, role, label, x, y, w, h, disabled, focused, value, interactive and optional checked, selected, expanded. Use the published IDs only with the corresponding snapshot.
+
+`rg_caret(0)` and `rg_caret(1)` return logical position or -1. `rg_editor_id()` is a session token. Reject old connections when it changes. Zero indicates no eligible text context. `rg_document_revision()` changes when the document or selection changes. `rg_document()` and `rg_document_size()` supply committed UTF-8 text from participating plain editors up to 64 KiB. `rg_selection(0)` and `rg_selection(1)` give UTF-16 code unit offsets, or -1 without context. Keep provisional composition separate.
+
+## Drawing
+
+The stream starts with a little-endian ARGB background word. Each command has 24 four-byte words plus a possible payload padded to four bytes. Words 0 and 1 are unsigned kind and total byte length including padding. Words 2–5 are the floating-point clip rectangle (x, y, width, height). Words 6–9 are bounds in the same format unless specified below. Words 10–13 are corner radii clockwise from top left. Words 14 and 15 are packed ARGB colors. Words 16–21 are floats. Words 22 and 23 are unsigned. Coordinates already include translation.
+
+| Kind | Operation | Details |
+| --- | --- | --- |
+| 1 | Quad | Fill 14, border 15, inside border width 16 |
+| 2 | Shadow | Color 14, dx, dy, blur and spread 16–19 |
+| 3 | Text | Top left 6–7, line height 9, color 14, size 16, weight 17, inline UTF-8 byte length 22 |
+| 4 | Line | Start 6–7, end 8–9, color 14, width 16, round caps |
+| 5 | Circle | Center 6–7, radius 8, color 14 |
+| 6 | Image | Rounded clip, mapped rectangle 16–19, opacity 20, texture ID 21, pixel width and height 22–23 |
+
+For nonzero texture IDs, look up pixels only on cache misses. Check `rg_texture_size(id)` against width × height × 4 before reading `rg_texture(id)`. Cache a platform-owned copy with bounded eviction. ID zero indicates inline pixels starting at byte 96. Pixel format is straight-alpha RGBA8.
