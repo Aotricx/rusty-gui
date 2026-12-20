@@ -107,6 +107,34 @@ macro_rules! export_portable {
                 with(|app| app.access().as_ptr())
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_editor_id() -> u32 {
+                with(|app| app.editor_id())
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_document_revision() -> u32 {
+                with(|app| app.document_revision())
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_document_size() -> i32 {
+                with(|app| app.document().map_or(0, |(s, _)| s.len() as i32))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_document() -> *const u8 {
+                with(|app| app.document().map_or(std::ptr::null(), |(s, _)| s.as_ptr()))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_selection(edge: i32) -> i32 {
+                with(|app| {
+                    app.document().map_or(-1, |(_, range)| {
+                        if edge == 0 {
+                            range.start as i32
+                        } else {
+                            range.end as i32
+                        }
+                    })
+                })
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_clip_size() -> i32 {
                 with(|app| app.copied().len() as i32)
             }

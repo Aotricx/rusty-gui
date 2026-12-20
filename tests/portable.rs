@@ -105,3 +105,42 @@ fn resident_images_do_not_cross_the_bridge_on_repaint() {
     app.frame();
     assert_eq!(rev, app.access_revision());
 }
+
+#[test]
+fn portable_input_exposes_only_the_focused_committed_document() {
+    let field = TextBox::new().with_value("a🦀b");
+    let mut h = PortableHost::new(field, Theme::default_light());
+    h.resize(400., 44., 2., true);
+    h.frame();
+    assert_eq!(h.document(), None);
+    h.event(2, 72., 20., 0., 0., 0);
+    h.event(3, 72., 20., 0., 0., 0);
+    h.buffer(1).copy_from_slice(b"a");
+    h.event(7, 0., 0., 0., 0., 2);
+    h.frame();
+    assert_eq!(h.document(), Some(("a🦀b", 0..4)));
+    h.event(14, 0., 0., 0., 0., 0);
+    h.frame();
+    assert_eq!(h.document(), None);
+}
+
+#[test]
+fn compact_tabs_fit_two_documents_with_wide_system_metrics() {
+    use rusty_gui::platform::portable::set_measure;
+    set_measure(Some(|text, _, _| text.chars().count() as f32 * 10.));
+    let tabs = DocumentTabs::new(vec![
+        DocumentTab::new("a", "Notes").with_dirty(true),
+        DocumentTab::new("b", "Plan"),
+        DocumentTab::new("c", "Draft"),
+    ]);
+    let mut app = PortableHost::new(tabs, Theme::default_light());
+    app.resize(360., 44., 2., true);
+    app.frame();
+    let width = app.host.widget.tab_bounds(1).width;
+    set_measure(None);
+    assert!(
+        width >= 70.,
+        "second tab missing at wide system text width: {width}"
+    );
+    assert!(app.host.audit().is_empty());
+}

@@ -111,6 +111,9 @@ pub struct PortableHost<W: Widget> {
     stream: Vec<u8>,
     textures: Textures,
     previous_focus: Option<WidgetId>,
+    document: Option<(WidgetId, (String, std::ops::Range<usize>))>,
+    doc_revision: u32,
+    editor_session: u32,
     revision: u32,
     access_dirty: bool,
     text: Vec<u8>,
@@ -130,6 +133,9 @@ impl<W: Widget> PortableHost<W> {
             stream: vec![],
             textures: HashMap::new(),
             previous_focus: None,
+            document: None,
+            doc_revision: 0,
+            editor_session: 0,
             revision: 0,
             access_dirty: true,
             text: vec![],
@@ -166,6 +172,24 @@ impl<W: Widget> PortableHost<W> {
     /// UTF-8 accessibility snapshot for the last presented scene.
     pub fn access(&self) -> &[u8] {
         self.semantics.as_bytes()
+    }
+    /// Committed editor text and UTF-16 selection, available only for eligible fields.
+    pub fn document(&self) -> Option<(&str, std::ops::Range<usize>)> {
+        self.document
+            .as_ref()
+            .map(|(_, (text, selection))| (text.as_str(), selection.clone()))
+    }
+    /// Version of the active input document, including selection.
+    pub fn document_revision(&self) -> u32 {
+        self.doc_revision
+    }
+    /// Token for the current editor connection. Zero means no input context.
+    pub fn editor_id(&self) -> u32 {
+        if self.document.is_some() {
+            self.editor_session
+        } else {
+            0
+        }
     }
     /// Last copied text for an OS clipboard write.
     pub fn copied(&self) -> &[u8] {
@@ -335,7 +359,8 @@ impl<W: Widget> PortableHost<W> {
                 response
             }
         };
-        self.dirty |= r.needs_repaint || r.request_focus || r.release_focus;
+        self.dirty |=
+            r.needs_repaint || r.request_focus || r.release_focus || kind == 14 || kind == 15;
         self.flags() | i32::from(r.handled)
     }
     /// Produces at most one frame per call and skips idle work entirely.
@@ -351,7 +376,20 @@ impl<W: Widget> PortableHost<W> {
             &mut self.textures,
         );
         let previous_caret = self.caret;
-        self.caret = self.host.widget.ime_cursor_rect(&self.host.context());
+        self.caret = None;
+        let document = crate::input::query_editor(|| {
+            if self.host.focused.is_some() {
+                self.caret = self.host.widget.ime_cursor_rect(&self.host.context());
+            }
+        })
+        .filter(|_| self.caret.is_some());
+        if self.document != document {
+            if self.document.as_ref().map(|d| d.0) != document.as_ref().map(|d| d.0) {
+                self.editor_session = self.editor_session.wrapping_add(1).max(1);
+            }
+            self.doc_revision = self.doc_revision.wrapping_add(1);
+            self.document = document;
+        }
         if changed
             || self.access_dirty
             || self.previous_focus != self.host.focused

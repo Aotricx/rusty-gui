@@ -741,7 +741,7 @@ impl<const M: bool> Widget for TextField<M> {
             return None;
         }
         let (doc, sel) = self.editor.committed_document();
-        crate::input::set_ime_document(&doc, sel);
+        crate::input::set_editor_document(self.id, &doc, sel);
         let layout = self.layout.as_ref()?;
         let origin = self.origin(layout);
         let mut caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
