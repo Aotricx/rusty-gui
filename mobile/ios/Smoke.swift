@@ -94,7 +94,7 @@ extension Surface {
             times.sort()
             print("2x scroll (\(samples) frames), p50 \(times[samples/2]) ms p95 \(times[57]) ms")
             send(.endScroll, start)
-            for label in ["Mail", "Dates", "Files", "Chat", "Layers", "Data", "Cards", "Style", "Input"] {
+            for label in ["Tree", "Runs", "Code", "Desk", "Mail", "Dates", "Files", "Chat", "Layers", "Data", "Cards", "Style", "Input"] {
                 let tree = try Node.read()
                 guard let node = tree.first(where: { $0.label == label && $0.role == "Tab" }) else {
                     fatalError("Missing tab \(label)")
@@ -103,6 +103,28 @@ extension Surface {
                 let next = try Node.read()
                 precondition(next.contains { $0.label == label && $0.selected == true })
                 precondition(renderer.draw(paint, in: bounds))
+                if label == "Desk" { try testDesktopControls(paint) }
+                if label == "Tree" {
+                    guard let list = next.first(where: { $0.label == "List view" }) else {
+                        fatalError("Missing browser modes")
+                    }
+                    tap(list)
+                    let files = try Node.read()
+                    guard let photo = files.first(where: {
+                        $0.label == "Lagoon.png" && $0.role == "ListBoxOption"
+                    }) else { fatalError("Missing file option") }
+                    tap(photo)
+                    send(.keyDown, text: "Enter")
+                    prepare()
+                    let preview = try Node.read()
+                    precondition(preview.contains { $0.label == "Image zoom" })
+                    precondition(renderer.draw(paint, in: bounds))
+                    send(.keyDown, text: "Escape")
+                    prepare()
+                    let restored = try Node.read()
+                    precondition(restored.contains { $0.label == "Lagoon.png" && $0.selected == true })
+                    print("File preview passed")
+                }
             }
             // Scroll the Controls page to the document strip's textured overflow fades.
             send(.scroll, start, b: 900)
@@ -139,6 +161,48 @@ extension Surface {
             fflush(stdout)
             exit(0)
         } catch { fatalError("iOS smoke: \(error)") }
+    }
+
+    private func testDesktopControls(_ paint: CGContext) throws {
+        // Keep the toolbar and the final action on screen on shorter phones.
+        // The compact bar changes height and replaces its controls after each action.
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let transitions = [
+            ("Pause", "Agent paused"),
+            ("Resume", "Agent working"),
+            ("Take control", "You have control"),
+            ("Hand back", "Agent working"),
+            ("Stop", "Session ended"),
+            ("Restart", "Agent working")
+        ]
+        for (command, expected) in transitions {
+            send(.scroll, center, b: bounds.height)
+            prepare()
+            let nodes = try Node.read()
+            guard let button = nodes.first(where: { $0.role == "Button" && $0.label == command }) else {
+                fatalError("Missing desktop action \(command) in \(nodes.map(\.label))")
+            }
+            precondition(button.interactive && !button.disabled && button.w >= 44 && button.h >= 44,
+                         "Unusable desktop action \(command)")
+            if command == "Take control" {
+                updateElements(nodes)
+                guard let element = (accessibilityElements as? [Element])?.first(where: {
+                    $0.accessibilityLabel == command
+                }) else { fatalError("Missing accessible takeover action") }
+                precondition(element.accessibilityActivate())
+            } else {
+                let point = CGPoint(x: button.rect.midX, y: button.rect.midY)
+                beginInteraction(point, type: .direct, time: 0, taps: 1)
+                endInteraction(point, type: .direct, time: 0.05)
+            }
+            prepare()
+            let changed = try Node.read()
+            let status = changed.first { $0.role == "Toolbar" && $0.label == "Session controls" }
+            precondition(status?.value == expected,
+                         "After \(command) expected \(expected), got \(status?.value ?? "missing")")
+            precondition(renderer.draw(paint, in: bounds))
+        }
+        print("Desktop controls passed")
     }
 }
 #endif

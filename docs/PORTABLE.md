@@ -25,6 +25,36 @@ The gallery's standard theme follows the browser preference at mount. A
 screen reader can inspect the accompanying DOM. When a widget cycles keyboard
 focus internally, dismiss popovers and use Escape then Tab to leave the surface.
 
+### Shared components
+
+The interactive gallery accepts `?section=browser`, `?section=desktop` and
+`?section=code`. Use the same route names with the native `--section` option.
+The compact tab labels are Tree, Desk and Code.
+
+* **Files.** Supply named `BrowserEntry` siblings with unique names and no
+  slashes. Use `FileBrowser::lazy` for a remote root. On each event drain
+  `take_request()`, fetch the requested resource through the host and call
+  `supply_folder`, `fail_folder` or `supply_preview` on the UI thread. Schedule
+  a redraw when the data arrives. A path is a display identifier. Resolve
+  requests within the files the user has chosen to share. Mobile and web
+  apps can supply entries from a document picker, cloud service or memory.
+* **Computer use.** Supply shared RGBA frames with `DesktopView::set_frame`.
+  Positions use fractions of the contained image. Merge the response from
+  `pointer_mut().move_to` or `click` and forward ticks until completion.
+  Use `paint_annotated` for native text labels above the frame. The local
+  demo emits targeting events inside the view. The host controls session
+  permissions and decides how to handle `ControlBar` requests.
+* **Code.** Feed conversation IDs and per-file edits to `ThreadSidebar` and
+  `ChangeReview`. Save review state in the application if it should persist
+  beyond the current session. Each file accepts one contiguous excerpt.
+
+When adding a widget, include it in the [portable catalog](../tests/portable_widgets.rs).
+CI compiles the catalog on the browser and native mobile targets. Desktop
+tests also drive the portable host through input, focus and IME changes.
+The web checks exercise every gallery route with both themes and both
+input layouts. Native system services such as a shell process or file
+picker still require host integration.
+
 ### Respect display preferences
 
 The supplied [browser host](../web/host.mjs) listens for system motion changes

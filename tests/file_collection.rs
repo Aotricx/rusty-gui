@@ -1,0 +1,193 @@
+//! File collection interaction, reflow, clipping and virtualized layout tests.
+use rusty_gui::{platform::headless::HeadlessHost, scene::ImageData, *};
+use std::sync::Arc;
+
+fn entries(n: usize) -> Vec<FileItem> {
+    let image = ImageData::new(4, 2, vec![255; 32]).map(Arc::new);
+    (0..n)
+        .map(|i| FileItem {
+            name: format!("Workspace snapshot {i} — personal notes.png"),
+            folder: i == 0,
+            detail: "423 KB".into(),
+            modified: "Mar 21, 2026".into(),
+            thumbnail: if i % 3 == 1 { image.clone() } else { None },
+        })
+        .collect()
+}
+fn key(key: Key) -> Event {
+    Event::KeyDown {
+        key,
+        modifiers: Modifiers::default(),
+    }
+}
+fn click(h: &mut HeadlessHost<FileCollection>, from: Point, to: Point) {
+    h.dispatch(&Event::PointerDown {
+        pos: from,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    h.dispatch(&Event::PointerUp {
+        pos: to,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+}
+fn host(compact: bool) -> HeadlessHost<FileCollection> {
+    HeadlessHost::new(
+        FileCollection::new(entries(33)),
+        Theme::default_dark(),
+        320,
+        300,
+        2.,
+        compact,
+    )
+    .with_padding(Insets::ZERO)
+}
+
+#[test]
+fn hit_gaps_cancel_and_compact_repeated_click_opens() {
+    for compact in [true, false] {
+        let mut h = host(compact);
+        let root = h.layout();
+        let a = root.children[0].bounds;
+        let b = root.children[1].bounds;
+        click(&mut h, a.center(), b.center());
+        assert_eq!(h.widget.selected(), None);
+        let gap = Point::new(a.right(), a.center().y);
+        click(&mut h, gap, gap);
+        assert_eq!(h.widget.selected(), None);
+        click(&mut h, b.center(), b.center());
+        assert_eq!(h.widget.selected(), Some(1));
+        assert_eq!(h.widget.take_opened(), None);
+        if compact {
+            click(&mut h, b.center(), b.center());
+        } else {
+            h.dispatch(&Event::MultiClick {
+                pos: b.center(),
+                button: MouseButton::Left,
+                count: 2,
+                modifiers: Modifiers::default(),
+            });
+        }
+        assert_eq!(h.widget.take_opened(), Some(1));
+        assert_eq!(h.widget.take_opened(), None);
+        h.widget.set_disabled(true);
+        click(&mut h, a.center(), a.center());
+        h.dispatch(&key(Key::Enter));
+        assert_eq!(h.widget.selected(), Some(1));
+        assert_eq!(h.widget.take_opened(), None);
+    }
+}
+
+#[test]
+fn keyboard_reveals_wraps_and_switches_modes() {
+    let mut h = host(false);
+    let root = h.layout();
+    let pos = root.children[0].bounds.center();
+    click(&mut h, pos, pos);
+    h.dispatch(&key(Key::ArrowRight));
+    h.dispatch(&key(Key::ArrowDown));
+    let columns = root
+        .children
+        .iter()
+        .take_while(|n| n.bounds.y == root.children[0].bounds.y)
+        .count();
+    assert_eq!(h.widget.selected(), Some(columns + 1));
+    h.dispatch(&key(Key::End));
+    h.dispatch(&key(Key::Character(' ')));
+    assert_eq!(h.widget.take_opened(), Some(32));
+    h.widget.set_layout(FileLayout::List);
+    let n = h.layout();
+    let end = n.children.last().unwrap();
+    assert!(end.label.contains("snapshot 32 "));
+    assert!(end.bounds.bottom() <= h.height as f32);
+    h.dispatch(&key(Key::Home));
+    h.dispatch(&key(Key::ArrowDown));
+    h.dispatch(&key(Key::Enter));
+    assert_eq!(h.widget.take_opened(), Some(1));
+    h.widget.set_items(vec![]);
+    h.widget.select(Some(8));
+    assert_eq!(h.widget.selected(), None);
+    assert!(h.audit().is_empty());
+    assert!(!h.dispatch(&key(Key::End)).handled);
+}
+
+#[test]
+fn virtualized_rows_keep_full_names_and_receive_assistive_actions() {
+    let mut h = host(true);
+    h.widget.set_items(entries(10_000));
+    let n = h.layout();
+    assert!(n.children.len() < 20);
+    assert!(
+        h.perform_accessibility_action(n.children[1].id, &AccessAction::Press)
+            .handled
+    );
+    assert_eq!(h.widget.take_opened(), Some(1));
+    let scroll = Event::Scroll {
+        pos: n.bounds.center(),
+        delta_x: 0.,
+        delta_y: 146.,
+        modifiers: Modifiers::default(),
+    };
+    assert!(h.dispatch(&scroll).handled);
+    assert!(h.layout().children[0].label != n.children[0].label);
+    h.widget.select(Some(9999));
+    let tree = h.layout();
+    assert!(
+        tree.children
+            .last()
+            .unwrap()
+            .label
+            .contains("snapshot 9999 ")
+    );
+    assert!(!h.dispatch(&scroll).handled);
+}
+
+#[test]
+fn grid_list_theme_density_and_viewport_matrix() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for density in [Density::Compact, Density::Comfortable] {
+            let theme = ThemeSelection {
+                mode,
+                density,
+                ..ThemeSelection::default()
+            }
+            .build_theme();
+            for compact in [true, false] {
+                for layout in [FileLayout::Grid, FileLayout::List] {
+                    for width in [256, 320, 390, 480, 1000] {
+                        let mut h = HeadlessHost::new(
+                            FileCollection::new(entries(83)),
+                            theme.clone(),
+                            width,
+                            260,
+                            2.,
+                            compact,
+                        )
+                        .with_padding(Insets::ZERO);
+                        h.widget.set_layout(layout);
+                        for i in [0, 42, 82] {
+                            h.widget.select(Some(i));
+                            let issues = h.audit();
+                            assert!(issues.is_empty(), "{layout:?} {width}: {issues:?}");
+                            let n = h.layout();
+                            let selected = n
+                                .children
+                                .iter()
+                                .find(|x| x.label.contains(&format!("snapshot {i} ")))
+                                .unwrap();
+                            assert!(selected.bounds.y >= 0. && selected.bounds.bottom() <= 260.);
+                            for pair in n.children.windows(2) {
+                                let (a, b) = (pair[0].bounds, pair[1].bounds);
+                                assert!(
+                                    b.x - a.right() >= theme.spacing.touch_gap - 0.001
+                                        || b.y - a.bottom() >= theme.spacing.touch_gap - 0.001
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

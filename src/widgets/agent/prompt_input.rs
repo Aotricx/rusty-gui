@@ -803,8 +803,12 @@ impl Widget for PromptInput {
         self.editor_or_slot(item, e, ctx)
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.editor
-            .ime_cursor_rect(&self.item_ctx(ctx, Item::Editor))
+        let child = self.item_ctx(ctx, self.cur);
+        match self.cur {
+            Item::Editor => self.editor.ime_cursor_rect(&child),
+            Item::Slot(i) => self.slots.get(i)?.ime_cursor_rect(&child),
+            _ => None,
+        }
     }
     fn handle_accessibility_action(
         &mut self,

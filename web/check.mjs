@@ -20,14 +20,97 @@ function send(text, dest=api.rg_buffer){
 function nodes(){
     return JSON.parse(decoder.decode(new Uint8Array(api.memory.buffer,api.rg_access(),api.rg_access_size())));
 }
-function press(label){
-    const n = nodes().find(n=>n.label===label && n.interactive);
+function find(label,role){
+    const item=nodes().find(n=>n.label===label && (!role || n.role===role));
+    assert(item,'Missing '+(role||'node')+' '+label);
+    return item;
+}
+function press(label,role){
+    const n = nodes().find(n=>n.label===label && n.interactive && (!role || n.role===role));
     assert(n,label);
     for(const k of [2,3])api.rg_event(k,n.x+n.w/2,n.y+n.h/2,0,0,0);
     api.rg_frame();
 }
+function key(name){
+    for(const event of [7,8]){send(name);api.rg_event(event,0,0,0,0,0);}
+    api.rg_frame();
+}
+function checkDesktop(){
+    press('Laser');
+    press('Pause');
+    assert(find('Next target').disabled);
+    press('Resume');
+    press('Take control');
+    find('You pointer');
+    press('Local demo desktop');
+    assert(nodes().some(n=>n.role==='Status' && n.label.includes('%')));
+    press('Hand back');
+    find('Nova pointer');
+    press('Stop');
+    assert(!nodes().some(n=>n.label==='Pause'));
+    press('Restart');
+    press('Next target');
+    find('Target · Exports');
+}
+function checkCode(compact){
+    const thread=()=>nodes().find(n=>n.label.includes('Review saved places'));
+    assert(thread()?.label.includes('Unread'));
+    press(thread().label);
+    assert(thread().selected && !thread().label.includes('Unread'));
+    if(compact){
+        // Compact layout stacks the review below the thread tree.
+        const title=find('File changes');
+        api.rg_event(4,title.x+title.w/2,title.y+title.h/2,0,title.y,0);
+        api.rg_frame();
+    }
+    const mark='Reviewed src/places.rs';
+    const disclosure=()=>nodes().find(n=>n.label.startsWith('src/places.rs '));
+    assert(disclosure()?.expanded);
+    assert(nodes().some(n=>n.label.includes('sort_by_key')));
+    press(mark);
+    assert(find(mark).checked && !disclosure().expanded);
+    key('ArrowRight');
+    assert(disclosure().expanded);
+    key(' ');
+    assert(!find(mark).checked);
+}
+function checkBrowser(compact){
+    press('Up one folder');
+    find('Workspace','Group');
+    if(compact)press('Folders');
+    press('Atlas','TreeItem');
+    find('Workspace/Atlas','Group');
+    const image='Lagoon.png';
+    const option=()=>find(image,'ListBoxOption');
+    const height=option().h;
+    press('List view');
+    assert(option().h<height,'List rows should be shorter than grid tiles');
+    press('Grid view');
+    assert.equal(option().h,height);
+    press(image,'ListBoxOption');
+    assert(option().selected);
+    if(compact){
+        // The footer is below the fold on touch. Scroll the surrounding page
+        // using the breadcrumb, which lies outside the inner file viewport.
+        const crumb=find('Atlas','Button');
+        api.rg_event(4,crumb.x+crumb.w/2,crumb.y+crumb.h/2,0,crumb.y,0);
+        api.rg_frame();
+    }
+    press('Open');
+    assert.equal(find('Image zoom').value,'1.0×');
+    press('Zoom in');
+    assert.equal(find('Image zoom').value,'1.5×');
+    press('Close preview');
+    assert(option().selected);
+    key('Enter');
+    find('Close preview');
+    key('Escape');
+    assert(option().selected);
+}
+const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser'];
+let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
-    for(const page of ['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs']){
+    for(const page of pages){
         send(page,api.rg_route);
         api.rg_init(dark,1);
         api.rg_resize(compact?390:1200,844,2,compact);
@@ -70,7 +153,11 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
             send('Enter');api.rg_event(7,0,0,0,0,0);api.rg_frame();
             assert(nodes().some(n=>n.label==='Close Sketch'));
         }
+        if(page==='desktop')checkDesktop();
+        if(page==='code')checkCode(compact);
+        if(page==='browser')checkBrowser(compact);
         api.rg_destroy();
+        cases++;
     }
 }
-console.log('40 WASM gallery cases passed');
+console.log(cases+' WASM gallery cases passed');

@@ -634,6 +634,9 @@ impl Widget for ThemeSelector {
         canvas.stroke_rounded_rect(self.bounds, radii, t.border_width(), p.border);
     }
 
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.hex.ime_cursor_rect(&self.child_context(ctx))
+    }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.hex.is_disabled() {
             return EventResponse::IGNORED;
@@ -682,7 +685,14 @@ impl Widget for ThemeSelector {
         if response.request_focus {
             self.focus = Action::Hex;
         }
-        if response.handled && matches!(event, Event::TextInput(_) | Event::KeyDown { .. }) {
+        if response.handled
+            && matches!(
+                event,
+                Event::TextInput(_)
+                    | Event::Ime(crate::ImeEvent::Commit { .. })
+                    | Event::KeyDown { .. }
+            )
+        {
             self.activate(Action::Hex);
         }
         let reset = self.reset.handle_event(event, &child);

@@ -64,6 +64,9 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars, nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
 | 100k+ row virtual list | `VirtualList` | `VirtualList::new(count, row_height, renderer)`, O(visible + overscan), `scroll_to_row_smooth` |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
+| Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |
+| Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
+| Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(...)`, drag-resizable dividers, split/close/maximize/restore |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, responsive list/detail view |
