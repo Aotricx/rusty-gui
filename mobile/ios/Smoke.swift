@@ -1,10 +1,21 @@
 #if SMOKE
 import UIKit
 
+// simctl may lose the last lines of stdout on a fast exit. Each smoke run
+// uses a new simulator, so this file belongs only to the current launch.
+private let resultURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("ios-smoke-result.txt")
+
+private func record(_ message: String) throws {
+    try (message + "\n").write(to: resultURL, atomically: true, encoding: .utf8)
+}
+
 // Optimized simulator builds can trap on a failed precondition without emitting
 // its message. Flush the exact failing step before simctl detaches the console.
 private func fail(_ message: String, file: StaticString = #fileID, line: UInt = #line) -> Never {
-    print("\(file):\(line): iOS smoke failed: \(message)")
+    let detail = "\(file):\(line): iOS smoke failed: \(message)"
+    try? record(detail)
+    print(detail)
     fflush(stdout)
     exit(1)
 }
@@ -17,6 +28,7 @@ private func check(_ passed: Bool, _ message: @autoclosure () -> String,
 extension Surface {
     func testHost() {
         do {
+            try record("Starting the first frame")
             prepare()
             let nodes = try Node.read()
             check(!nodes.isEmpty && rg_size() > 96, "Missing initial scene at \(bounds)")
@@ -116,6 +128,7 @@ extension Surface {
             send(.endScroll, start)
             fflush(stdout)
             for label in ["Tree", "Runs", "Code", "Desk", "Mail", "Dates", "Files", "Chat", "Layers", "Data", "Cards", "Style", "Input"] {
+                try record("Testing gallery tab " + label)
                 print("Testing gallery tab", label)
                 fflush(stdout)
                 let tree = try Node.read()
@@ -158,6 +171,7 @@ extension Surface {
                     print("File preview passed")
                 }
             }
+            try record("Checking texture reuse, resize, and idle behavior")
             // Scroll the Controls page to the document strip's textured overflow fades.
             send(.scroll, start, b: 900)
             prepare()
@@ -189,6 +203,7 @@ extension Surface {
             prepare()
             check(rg_frame() & 2 == 0, "Suspended host did not return to idle")
             stop()
+            try record("iOS checks passed")
             print("iOS checks passed")
             fflush(stdout)
             exit(0)
