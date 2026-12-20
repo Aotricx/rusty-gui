@@ -48,3 +48,60 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.85.0
       - name: Verify MSRV compilation
         run: cargo check --all-targets
+
+  browser:
+    name: Browser gallery, HTML and cooperative runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUSTY_GUI_LOCAL: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - run: ./scripts/dev.sh cargo clippy --target wasm32-unknown-unknown --lib --example portable --example web_runtime -- -D warnings
+      - run: ./scripts/web.sh
+      - run: ./scripts/dev.sh cargo build --target wasm32-unknown-unknown --example web_runtime --release
+      - run: node tests/web_runtime.mjs
+      - run: node tests/browser-ci.mjs
+
+  ios:
+    name: UIKit simulator and unsigned iOS device app
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: mobile/ios/build.sh device
+      - run: mobile/ios/test.sh
+
+  android:
+    name: Android APK (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006'
+      - name: Compile, sign and verify APK
+        env:
+          ANDROID_ABI: ${{ matrix.abi }}
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" mobile/android/build.sh
