@@ -3,7 +3,7 @@ import { renderer, font } from './scene.mjs';
 import { accessibility } from './access.mjs';
 
 let nextHelpId=0;
-export async function mount(root,url,{route='',dark=false}={}) {
+export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,trustedInput=false}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
     surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
@@ -43,12 +43,16 @@ export async function mount(root,url,{route='',dark=false}={}) {
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),
         rg_now_ms:()=>performance.now()
     }};
-    const response=await fetch(url,{credentials:'same-origin'});
-    if (!response.ok) throw Error('WASM load failed: '+response.status);
-    const streaming=WebAssembly.instantiateStreaming && response.headers.get('Content-Type')?.split(';')[0]==='application/wasm';
-    const result=await (streaming?WebAssembly.instantiateStreaming(response,imports):
-        WebAssembly.instantiate(await response.arrayBuffer(),imports));
-    api=result.instance.exports;
+    // A compiled module is instantiated directly, so several mounts can share one compilation.
+    if (url instanceof WebAssembly.Module) api=(await WebAssembly.instantiate(url,imports)).exports;
+    else {
+        const response=await fetch(url,{credentials:'same-origin'});
+        if (!response.ok) throw Error('WASM load failed: '+response.status);
+        const streaming=WebAssembly.instantiateStreaming && response.headers.get('Content-Type')?.split(';')[0]==='application/wasm';
+        const result=await (streaming?WebAssembly.instantiateStreaming(response,imports):
+            WebAssembly.instantiate(await response.arrayBuffer(),imports));
+        api=result.instance.exports;
+    }
     function write(text,allocate=api.rg_buffer) {
         const bytes=encoder.encode(text), ptr=allocate(bytes.length);
         if (!ptr && bytes.length) return false;
@@ -62,7 +66,17 @@ export async function mount(root,url,{route='',dark=false}={}) {
     if(!write(route,api.rg_route)) throw Error('Route too long');
     api.rg_init(+dark,+motion.matches);
     const events=new AbortController();
-    const on=(target,name,f,opts={})=>target.addEventListener(name,f,{...opts,signal:events.signal});
+    function fail(error){
+        if(disposed)throw error;
+        destroy();
+        if(onError)onError(error);
+        else throw error;
+    }
+    const on=(target,name,f,opts={})=>target.addEventListener(name,e=>{
+        if(disposed || (trustedInput && e?.isTrusted===false &&
+            (target===canvas || target===editor || target===surface)))return;
+        try{f(e);}catch(error){fail(error);}
+    },{...opts,signal:events.signal});
     let scheduled=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let click, escapeTab=false;
     let composition=false, editing=false, drag, inertia=0;
@@ -72,10 +86,15 @@ export async function mount(root,url,{route='',dark=false}={}) {
         scheduled=requestAnimationFrame(frame);
     }
     function send(kind,x=0,y=0,a=0,b=0,mods=0,text='') {
+        try {return dispatch(kind,x,y,a,b,mods,text);}
+        catch(error){fail(error);return 0;}
+    }
+    function dispatch(kind,x,y,a,b,mods,text){
         if(disposed || (text && !write(text)))return 0;
         flags=api.rg_event(kind,x,y,a,b,mods);
         if(kind===1)canvas.style.cursor=cursors[api.rg_cursor()]||'default';
         request();
+        onActivity?.(api,send);
         return flags;
     }
     const sync=accessibility(tree,send);
@@ -100,13 +119,18 @@ export async function mount(root,url,{route='',dark=false}={}) {
             }
         }
         flags &= ~2;
+        onActivity?.(api,send);
         request();
     }
     function frame(now){
         scheduled=0;
-        if(flags&4) flags=api.rg_event(0,0,0,last?Math.min(64,now-last):0,0,0);
-        draw(); last=scheduled?now:0;
+        if(disposed)return;
+        try{
+            if(flags&4) flags=api.rg_event(0,0,0,last?Math.min(64,now-last):0,0,0);
+            draw(); last=scheduled?now:0;
+        }catch(error){fail(error);}
     }
+    let previousSize;
     function resize() {
         const width=surface.clientWidth, height=surface.clientHeight;
         if(!width || !height || disposed)return;
@@ -116,12 +140,17 @@ export async function mount(root,url,{route='',dark=false}={}) {
         const w=Math.round(width/zoom), h=Math.round(height/zoom);
         zoomX=width/w;zoomY=height/h;
         scale=Math.max(1,Math.min(4,(devicePixelRatio||1)*zoom,Math.sqrt(16000000/(w*h))));
+        const small=compact ? !!compact(w,h,coarse.matches) : w<600||coarse.matches;
+        const size=[width,height,w,h,scale,small,forced.matches];
+        // A window resize and both observers often report one change.
+        if(previousSize && size.every((v,i)=>v===previousSize[i]))return;
+        previousSize=size;
         canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
         tree.style.width=w+'px';tree.style.height=h+'px';
         tree.style.transform='scale('+zoomX+','+zoomY+')';
         const style=forced.matches?getComputedStyle(surface):null;
         systemPalette=style?{ink:style.color,paper:style.backgroundColor}:null;
-        flags=api.rg_resize(w,h,scale,+(w<600||coarse.matches));
+        flags=api.rg_resize(w,h,scale,+small);
         draw();
     }
     const mods=e=>+e.shiftKey|(+e.ctrlKey<<1)|(+e.altKey<<2)|(+e.metaKey<<3)|((e.location===3)<<4);
@@ -216,7 +245,7 @@ export async function mount(root,url,{route='',dark=false}={}) {
     on(surface,'keyup',e=>{if(!e.isComposing)key(8,e.key,e);});
     on(editor,'compositionstart',()=>{composition=true;send(10);});
     on(editor,'compositionupdate',e=>send(11,0,0,0,0,0,e.data));
-    on(editor,'compositionend',e=>{composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
+    on(editor,'compositionend',e=>{if(!composition)return;composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
     on(editor,'beforeinput',e=>{
         if(e.isComposing||composition||!e.cancelable)return;
         const command={deleteContentBackward:'Backspace',deleteContentForward:'Delete',insertLineBreak:'Enter',insertParagraph:'Enter'}[e.inputType];
@@ -233,7 +262,10 @@ export async function mount(root,url,{route='',dark=false}={}) {
         }
     });
     on(surface,'focusin',e=>{if(!surface.contains(e.relatedTarget))send(15);});
-    on(surface,'focusout',e=>{if(!surface.contains(e.relatedTarget)){stopInertia();drag=null;send(14);}});
+    on(surface,'focusout',e=>{if(!surface.contains(e.relatedTarget)){
+        if(composition){composition=false;editor.value='';send(13);}
+        stopInertia();drag=null;send(14);
+    }});
     on(document,'visibilitychange',()=>{
         if(document.hidden){stopInertia();cancelAnimationFrame(scheduled);scheduled=last=0;}
         else request();
@@ -245,14 +277,15 @@ export async function mount(root,url,{route='',dark=false}={}) {
     });
     on(forced,'change',resize);
     on(coarse,'change',resize);
-    const observer=new ResizeObserver(resize);
+    const observer=new ResizeObserver(()=>{try{resize();}catch(error){fail(error);}});
     const previous=[...root.childNodes];
     root.replaceChildren(surface);
     function destroy(){
         if(disposed)return;
         disposed=true;clearTimeout(wake);events.abort();observer.disconnect();clearTimeout(wheelEnd);
-        cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);api.rg_destroy();
-        if(surface.parentNode===root)root.replaceChildren(...previous);
+        cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);
+        try{api.rg_destroy();}
+        finally{if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
     try {resize();observer.observe(surface);observer.observe(unit);}
     catch(error){destroy();throw error;}

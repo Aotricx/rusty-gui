@@ -89,6 +89,15 @@ const surface = await mount(document.querySelector('main'),
 surface.destroy();
 ```
 
+Pass a compiled `WebAssembly.Module` instead of a URL to reuse compilation across mounts.
+Each mount owns its instance. The optional `compact(width, height, coarse)` callback
+selects touch layout in logical pixels. Set `trustedInput` to ignore synthetic
+surface input. Use `onActivity(exports, send)` to drain work after input and frames.
+Call `send(28)` later when a reply arrives. Never reenter the event loop from
+the callback. Runtime failures release the mount and call `onError(error)`.
+Initialization failures reject the mount promise. Run `node --test tests/browser_mount.mjs`
+for the isolated host checks.
+
 For mobile packaging follow the [UIKit guide](../mobile/ios/README.md) and
 [Android guide](../mobile/android/README.md). Both use native views, local
 Rust static libraries and the [same scene format](../mobile/ABI.md). The
