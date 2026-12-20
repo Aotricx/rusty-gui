@@ -5,19 +5,14 @@ use rusty_gui::{
 };
 use std::{env, fs, path::PathBuf};
 
+#[path = "gallery/sections.rs"]
+mod sections;
+
 /// The website can be served from any subdirectory with its assets and the gallery.
 pub fn site() -> Result<Page, InvalidUrl> {
-    const SECTIONS: [(&str, &str); 9] = [
-        ("controls", "Controls"),
-        ("themes", "Themes"),
-        ("surfaces", "Surfaces"),
-        ("data", "Data & activity"),
-        ("overlays", "Overlays"),
-        ("composers", "Composers"),
-        ("files", "Files"),
-        ("calendar", "Calendar"),
-        ("email", "Email"),
-    ];
+    // Keep Controls as the form default, followed by the remaining gallery tabs.
+    let mut choices = sections::SECTIONS.map(|(id, label, _)| (id, label));
+    choices.sort_by_key(|(id, _)| *id != "controls");
     let intro = B::grid([
         B::stack([
             B::eyebrow("Rusty GUI / Component library"),
@@ -32,7 +27,7 @@ pub fn site() -> Result<Page, InvalidUrl> {
             B::form(
                 Method::Get,
                 "./index.html",
-                [Field::select("section", "Start with", SECTIONS)],
+                [Field::select("section", "Start with", choices)],
                 "Open gallery →",
             )?,
         ]),

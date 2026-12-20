@@ -149,6 +149,22 @@ CHROME=/path/to/chrome node tests/browser-ci.mjs .private/www
 CHROME=/path/to/chrome node tests/browser-ci.mjs .private/www --adaptive
 ```
 
+CI also tests the shipped HTML and module entry points in Chrome, Firefox and
+WebKit. The test driver is installed outside the project. It is absent from
+the runtime and the downloadable `web-gallery` artifact. To run locally with
+Node.js 22 or later, use an isolated directory and the corresponding browsers.
+
+```sh
+driver=$(mktemp -d)
+npm install --prefix "$driver" --no-save --ignore-scripts --no-package-lock playwright-core@1.63.0
+"$driver/node_modules/.bin/playwright-core" install chromium firefox webkit
+PLAYWRIGHT_CORE="$driver/node_modules/playwright-core" node tests/browser-engines.mjs .private/www chromium firefox webkit
+```
+
+The driver serves the generated files from memory in isolated contexts,
+checks the section menu and each deep link, and tests fallback behavior.
+A WebKit engine run does not cover the Safari application or its device UI.
+
 The ordinary run checks the static page at multiple widths and font sizes,
 plus canvas input, composition, keyboard navigation, scrolling and unmount.
 The adaptive run requests forced colors and reduced motion. For an inspectable
