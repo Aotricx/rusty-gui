@@ -43,12 +43,16 @@ export async function mount(root,url,{route='',dark=false}={}) {
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),
         rg_now_ms:()=>performance.now()
     }};
-    const response=await fetch(url,{credentials:'same-origin'});
-    if (!response.ok) throw Error('WASM load failed: '+response.status);
-    const streaming=WebAssembly.instantiateStreaming && response.headers.get('Content-Type')?.split(';')[0]==='application/wasm';
-    const result=await (streaming?WebAssembly.instantiateStreaming(response,imports):
-        WebAssembly.instantiate(await response.arrayBuffer(),imports));
-    api=result.instance.exports;
+    // A compiled module is instantiated directly, so several mounts can share one compilation.
+    if (url instanceof WebAssembly.Module) api=(await WebAssembly.instantiate(url,imports)).exports;
+    else {
+        const response=await fetch(url,{credentials:'same-origin'});
+        if (!response.ok) throw Error('WASM load failed: '+response.status);
+        const streaming=WebAssembly.instantiateStreaming && response.headers.get('Content-Type')?.split(';')[0]==='application/wasm';
+        const result=await (streaming?WebAssembly.instantiateStreaming(response,imports):
+            WebAssembly.instantiate(await response.arrayBuffer(),imports));
+        api=result.instance.exports;
+    }
     function write(text,allocate=api.rg_buffer) {
         const bytes=encoder.encode(text), ptr=allocate(bytes.length);
         if (!ptr && bytes.length) return false;
