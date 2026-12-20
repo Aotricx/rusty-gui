@@ -345,7 +345,7 @@ impl FramePainter {
             return FrameDamage::Full;
         }
         let (lw, lh) = Self::logical(pixmap);
-        let started = std::time::Instant::now();
+        let started = crate::runtime::Instant::now();
         let mut tracker = Tracker::new(lw, lh);
         tracker.record(Rect::new(0.0, 0.0, lw, lh), Rect::new(0.0, 0.0, lw, lh), {
             let mut h = Hash64::new(1);
@@ -377,7 +377,7 @@ impl FramePainter {
         }
         let (lw, lh) = Self::logical(pixmap);
         sink.begin();
-        let started = std::time::Instant::now();
+        let started = crate::runtime::Instant::now();
         let mut tracker = Tracker::new(lw, lh);
         {
             let mut canvas = Canvas::tracking(pixmap, &mut tracker).with_sink(sink);
@@ -438,7 +438,7 @@ impl FramePainter {
         layered: Option<bool>,
         paint: &mut dyn FnMut(&mut Canvas<'_>),
     ) -> FrameDamage {
-        let started = std::time::Instant::now();
+        let started = crate::runtime::Instant::now();
         let (lw, lh) = Self::logical(pixmap);
         self.last.opaque_at = tracker.opaque_at;
         let damage = self.settle_inner(pixmap, tracker, bg, layered, paint);

@@ -9,7 +9,7 @@
 //!   fallback ([`WatchStrategy::Polling`]). The paired [`ExitInterrupt`] can be cloned to
 //!   other threads and wakes the waiter immediately.
 //!
-//! * [`signal_process`] / [`terminate_process`] reach a single process, [`group_alive`] asks
+//! * `signal_process` / [`terminate_process`] reach a single process, [`group_alive`] asks
 //!   whether anything of a group is still running, and [`assign_to_kill_on_close_job`] ties a
 //!   process the host did not spawn itself to the host's lifetime (Windows).
 //!
@@ -122,7 +122,7 @@ pub fn assign_to_kill_on_close_job(pid: u32) -> io::Result<()> {
 }
 
 /// A signal that can be sent to a process or a whole process group with
-/// [`signal_process`] and [`signal_process_group`].
+/// `signal_process` and `signal_process_group`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupSignal {
     /// Polite termination request (`SIGTERM`).
@@ -262,7 +262,7 @@ mod unix {
     }
 
     /// Sends `signal` to the single process `pid` (`kill(pid, signal)`), with the same
-    /// validation as [`signal_process_group`]. Its children are not signalled.
+    /// validation as `signal_process_group`. Its children are not signalled.
     ///
     /// # Errors
     /// `InvalidInput` for the ids 0 and 1 and anything above `i32::MAX`, `NotFound` when no

@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `MacKeychain` (macOS) | Keychain generic passwords via Security.framework `SecItem*` |
 //! | `WindowsCredentialStore` (Windows) | Credential Manager via `CredWriteW` / `CredReadW` |
-//! | [`SecretServiceStore`] (Unix) | The freedesktop Secret Service over D-Bus (GNOME Keyring, KWallet) |
+//! | `SecretServiceStore` (Unix) | The freedesktop Secret Service over D-Bus (GNOME Keyring, KWallet) |
 //! | [`EncryptedFileStore`] | An AES-256-GCM file; its key is held in another store (usually the OS one) or in a `0600` key file |
 //! | [`EnvOverride`] | Wraps any store; named environment variables win and are **never** written back |
 //! | [`MemoryKeyStore`] | Process memory, for tests |

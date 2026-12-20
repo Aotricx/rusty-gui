@@ -711,7 +711,7 @@ pub struct Message {
     pub kind: MessageType,
     /// Header flags (see [`FLAG_NO_REPLY`]).
     pub flags: u8,
-    /// Sender-assigned serial; a [`Connection`](super::Connection) fills it when sending.
+    /// Sender-assigned serial; a Unix `Connection` fills it when sending.
     pub serial: u32,
     /// Object path (calls and signals).
     pub path: Option<String>,
