@@ -185,7 +185,7 @@ pub(crate) struct Samples {
     cover: Overlay,
 }
 impl Samples {
-    fn new(theme: &Theme, layers: &Layers) -> Self {
+    fn new(theme: &Theme, selection: ThemeSelection, layers: &Layers) -> Self {
         let hint = Button::new("Hover for help").with_variant(ButtonVariant::Ghost);
         let saved="Collect the latest survey notes.\nMark each observation on the coastal map.\n\nNext step: review the draft.".to_owned();
         let mut date = DatePicker::new()
@@ -228,10 +228,7 @@ impl Samples {
             availability: Availability::new(day, &meetings),
             agenda: Agenda::new(day, meetings),
             meeting_status: Badge::new("Local time"),
-            selector: ThemeSelector::new().with_selection(ThemeSelection {
-                mode: theme.mode,
-                ..Default::default()
-            }),
+            selector: ThemeSelector::new().with_selection(selection),
             picker: ColorPicker::new(
                 Color::from_hex(BUILTIN_PRESETS[0].accent_hex).unwrap_or(theme.palette.accent),
             )
@@ -1113,16 +1110,26 @@ pub(crate) struct GalleryApp {
 }
 impl GalleryApp {
     pub(crate) fn new(section: &str, mode: ThemeMode) -> Self {
-        let active_theme = ThemeSelection {
+        Self::launch(section, mode, false, false)
+    }
+
+    pub(crate) fn launch(section: &str, mode: ThemeMode, circle: bool, lively: bool) -> Self {
+        // Resolve startup options before constructing samples. The scrim
+        // stores the host card's radius and border when it is created.
+        let mut selection = ThemeSelection {
             mode,
+            lively_motion: lively,
             ..Default::default()
+        };
+        if circle {
+            selection.corners = CornerStyle::Circle;
         }
-        .build_theme();
+        let active_theme = selection.build_theme();
         let layers = Layers::default();
         Self {
             id: WidgetId::next(),
             body_id: WidgetId::next(),
-            samples: Samples::new(&active_theme, &layers),
+            samples: Samples::new(&active_theme, selection, &layers),
             active_theme,
             entrance: Animated::new(1., Pace::Normal, Easing::EaseOutCubic),
             pages: [
@@ -1993,16 +2000,11 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    let mut gallery = GalleryApp::new(&section, mode);
-    if circle || lively {
-        let mut settings = gallery.samples.selector.selection().clone();
-        if circle {
-            settings.corners = CornerStyle::Circle
-        }
-        settings.lively_motion = lively;
-        gallery.active_theme = settings.build_theme();
-        gallery.samples.selector = ThemeSelector::new().with_selection(settings);
-    }
+    let gallery = if circle || lively {
+        GalleryApp::launch(&section, mode, circle, lively)
+    } else {
+        GalleryApp::new(&section, mode)
+    };
     let width = if compact { 390 } else { WIDTH };
     let theme = gallery.active_theme.clone();
     if let Some(path) = snapshot {

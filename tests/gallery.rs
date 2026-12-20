@@ -639,3 +639,58 @@ fn loading_samples_only_animate_in_view() {
     h.step_tick(20.);
     assert!(!h.is_tick_armed());
 }
+
+#[test]
+fn startup_scrim_tracks_the_card_inside_its_border() {
+    use rusty_gui::scene::Primitive;
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for compact in [false, true] {
+            for circle in [true, false] {
+                let gallery = GalleryApp::launch("overlays", mode, circle, true);
+                let theme = gallery.active_theme.clone();
+                assert_eq!(theme.radii.circle, circle);
+                assert_eq!(gallery.samples.selector.selection().build_theme(), theme);
+                let mut h = Host::new(
+                    gallery,
+                    theme.clone(),
+                    if compact { 390 } else { 1200 },
+                    840,
+                    2.,
+                    compact,
+                )
+                .with_padding(Insets::ZERO);
+                if compact {
+                    scroll(&mut h, 10000.);
+                }
+                let findings = h.audit();
+                assert!(findings.is_empty(), "{findings:?}");
+                let cover = bounds(&mut h, "Overlay");
+                let scene = h.record_scene();
+                let quads = || {
+                    scene
+                        .commands
+                        .iter()
+                        .filter_map(|cmd| match &cmd.primitive {
+                            Primitive::Quad(q) => Some(q),
+                            _ => None,
+                        })
+                };
+                let scrim = quads()
+                    .find(|q| q.fill == theme.palette.scrim && q.bounds == cover)
+                    .unwrap_or_else(|| {
+                        panic!("Missing visible scrim in {mode:?} compact={compact}")
+                    });
+                let frame = quads()
+                    .find(|q| {
+                        q.border_width > 0. && q.bounds.inset(Insets::all(q.border_width)) == cover
+                    })
+                    .unwrap_or_else(|| panic!("Scrim does not sit just inside its card border"));
+                assert_eq!(
+                    scrim.radii,
+                    frame.radii.inner(frame.border_width),
+                    "{mode:?} compact={compact} circle={circle}"
+                );
+            }
+        }
+    }
+}
