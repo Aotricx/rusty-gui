@@ -54,6 +54,7 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
         press(dark?'Light mode':'Dark mode');
         assert(nodes().some(n=>n.label===(dark?'Dark mode':'Light mode')));
         if(page==='runs'){
+            assert(nodes().some(n=>n.label==='Research' && n.description?.includes('Running')));
             press('Expand view');
             press('Research');
             assert(nodes().some(n=>n.label==='Research'&&n.interactive));

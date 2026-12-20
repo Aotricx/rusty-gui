@@ -138,6 +138,10 @@ try {
     const again=await mount(root,'./portable.wasm',{route:'calendar',dark:true});
     assert(node('Dates')?.getAttribute('aria-selected')==='true','deep link');
     again.destroy();
+    const runs=await mount(root,'./portable.wasm',{route:'runs'});
+    const status=node('Research')?.getAttribute('aria-description');
+    assert(status?.includes('Running')&&status.includes('Verify dates'),'run status '+status);
+    runs.destroy();
     output.textContent='PASS browser gallery. 60 wheel-to-frame intervals, median '+cost[30].toFixed(2)+' ms, p95 '+cost[56].toFixed(2)+' ms';
     document.title='PASS';
 } catch(e) {output.textContent='FAIL '+e.message;document.title='FAIL';console.error(e);}

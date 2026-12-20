@@ -135,7 +135,7 @@ struct Node: Decodable {
     let id: Int
     let x, y, w, h: CGFloat
     let label, role: String
-    let value: String?
+    let value, description: String?
     let interactive, disabled, focused: Bool
     let checked, selected, expanded: Bool?
 
@@ -170,7 +170,8 @@ final class Element: UIAccessibilityElement {
         case let role where role.hasPrefix("Heading"): accessibilityTraits = .header
         default: accessibilityTraits = node.interactive ? .button : .staticText
         }
-        accessibilityHint = node.editor ? "Double tap to edit" : nil
+        let hints = [node.description, node.editor ? "Double tap to edit" : nil].compactMap { $0 }
+        accessibilityHint = hints.isEmpty ? nil : hints.joined(separator: ". ")
         if node.selected == true { accessibilityTraits.insert(.selected) }
         if node.disabled { accessibilityTraits.insert(.notEnabled) }
     }

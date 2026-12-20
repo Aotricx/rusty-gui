@@ -472,6 +472,9 @@ impl<W: Widget> PortableHost<W> {
                         .unwrap_or_default()
                 )
             );
+            if let Some(description) = &n.description {
+                let _ = write!(s, ",\"description\":{}", quote(description.clone()));
+            }
             for (key, value) in [
                 ("checked", n.states.checked.map(|t| t == Toggled::True)),
                 ("selected", n.states.selected),

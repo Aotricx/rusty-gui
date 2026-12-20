@@ -28,6 +28,7 @@ export function accessibility(tree,send) {
             attr(el,'role',role||null);
             attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:null);
             attr(el,'aria-label',n.label);
+            attr(el,'aria-description',n.description);
             attr(el,'aria-disabled',n.disabled||null);
             attr(el,'aria-valuenow',role==='slider'||role==='progressbar'?parseFloat(n.value)||0:null);
             attr(el,'aria-multiline',n.role==='MultilineTextBox'||null);

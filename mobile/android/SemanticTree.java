@@ -139,6 +139,7 @@ final class SemanticTree extends AccessibilityNodeProvider {
         info.setClassName("android.widget." + kind);
         info.setHeading(role.startsWith("Heading"));
         info.setContentDescription(n.optString("label"));
+        if (n.has("description")) info.setHintText(n.optString("description"));
         info.setText(n.optString("value"));
         info.setSelected(n.optBoolean("selected"));
         info.setCheckable(n.has("checked"));
