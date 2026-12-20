@@ -13,38 +13,72 @@ mod thread_sidebar;
 
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
-const SECTIONS: [(&str, &str); 13] = [
-    ("themes", "Themes"),
-    ("controls", "Controls"),
-    ("surfaces", "Surfaces"),
-    ("data", "Activity"),
-    ("overlays", "Overlays"),
-    ("composers", "Composers"),
-    ("files", "Files"),
-    ("calendar", "Calendar"),
-    ("email", "Email"),
-    ("runs", "Runs"),
-    ("desktop", "Desktop"),
-    ("code", "Code"),
-    ("browser", "Browser"),
-];
+#[path = "gallery/sections.rs"]
+mod sections;
+pub(crate) use sections::SECTIONS;
+
 type Layers = Rc<RefCell<LayerStack>>;
 
-fn navigation(section: &str, columns: usize) -> Tabs {
-    let short = columns < SECTIONS.len();
-    Tabs::new(
-        SECTIONS
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Navigation {
+    Full,
+    Short(usize),
+}
+
+impl Navigation {
+    fn fit(width: f32, ctx: &UiContext<'_>) -> Self {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let (size, gap) = if ctx.compact {
+            (t.type_scale.copy_lg, s.touch_gap)
+        } else {
+            (t.type_scale.copy, s.s1)
+        };
+        // Account for both Tabs and Caption insets. A wider system font may
+        // require shorter captions but still have room for one row.
+        let measure = |text: &str| {
+            font::measure_text(text, size, FontWeight::Medium).width + 2. * (s.s1 + s.s0_5)
+        };
+        let slot = |columns: usize, margin: f32| (width - 2. * margin + gap) / columns as f32 - gap;
+        let single = slot(SECTIONS.len(), s.s8);
+        if SECTIONS.iter().all(|&(_, full, _)| measure(full) <= single) {
+            return Self::Full;
+        }
+        let narrow = SECTIONS
             .iter()
-            .zip([
-                "Style", "Input", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail",
-                "Runs", "Desk", "Code", "Tree",
-            ])
-            .map(|(&(id, label), abbr)| TabItem::new(id, if short { abbr } else { label }))
-            .collect(),
-    )
-    .with_columns(columns)
-    .with_selected(section)
-    .with_label("Gallery sections")
+            .map(|&(_, _, short)| measure(short))
+            .fold(0., f32::max);
+        Self::Short(if narrow <= single {
+            SECTIONS.len()
+        } else if narrow <= slot(7, s.s3) {
+            7
+        } else if narrow <= slot(5, s.s3) {
+            5
+        } else {
+            4
+        })
+    }
+
+    fn columns(self) -> usize {
+        match self {
+            Self::Full => SECTIONS.len(),
+            Self::Short(columns) => columns,
+        }
+    }
+
+    fn tabs(self, section: &str) -> Tabs {
+        Tabs::new(
+            SECTIONS
+                .iter()
+                .map(|&(id, full, short)| {
+                    TabItem::new(id, if self == Self::Full { full } else { short })
+                })
+                .collect(),
+        )
+        .with_columns(self.columns())
+        .with_selected(section)
+        .with_label("Gallery sections")
+    }
 }
 
 fn primary(name: &str) -> Button {
@@ -1124,7 +1158,7 @@ pub(crate) struct GalleryApp {
     badge: Badge,
     mode: Button,
     tabs: Tabs,
-    columns: usize,
+    navigation: Navigation,
     focus: Option<WidgetId>,
     stops: Vec<(WidgetId, Rect)>,
     body: Rect,
@@ -1204,8 +1238,8 @@ impl GalleryApp {
             header: PageHeader::new("rusty-gui Gallery"),
             badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
             mode: mode_button(mode),
-            tabs: navigation(section, SECTIONS.len()),
-            columns: SECTIONS.len(),
+            tabs: Navigation::Full.tabs(section),
+            navigation: Navigation::Full,
             focus: None,
             stops: Vec::new(),
             body: Rect::ZERO,
@@ -1226,7 +1260,7 @@ impl GalleryApp {
     fn page(&self) -> usize {
         SECTIONS
             .iter()
-            .position(|&(id, _)| Some(id) == self.tabs.selected())
+            .position(|&(id, _, _)| Some(id) == self.tabs.selected())
             .unwrap_or_default()
     }
     fn focused(&self) -> Option<WidgetId> {
@@ -1461,7 +1495,7 @@ impl GalleryApp {
                     if let Some(index) = s.files.iter().position(|f| f.title() == name) {
                         s.files.swap(0, index);
                         s.files[0].set_preview_height(ctx.theme.spacing.s8 * 10.);
-                        self.tabs = navigation("files", self.columns);
+                        self.tabs = self.navigation.tabs("files");
                         self.focus = Some(s.files[0].id());
                         self.scroll = 0.;
                         extra = EventResponse::HANDLED_REPAINT;
@@ -1557,41 +1591,22 @@ impl Widget for GalleryApp {
         let t = ctx.theme;
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
-        // Fit the widest label plus both insets used by Tabs and Caption.
-        let font_size = if ctx.compact {
-            t.type_scale.copy_lg
-        } else {
-            t.type_scale.copy
-        };
-        let gap = if ctx.compact { s.touch_gap } else { s.s1 };
-        let needed = |text: &str, n: usize, margin: f32| {
-            let label = font::measure_text(text, font_size, FontWeight::Medium).width;
-            2. * margin + (label + 2. * (s.s1 + s.s0_5)) * n as f32 + gap * (n - 1) as f32
-        };
-        let short = window.width < needed("Composers", SECTIONS.len(), s.s8);
-        let columns = if !short {
-            SECTIONS.len()
-        } else if window.width >= needed("Layers", 7, s.s3) {
-            7
-        } else if window.width >= needed("Layers", 5, s.s3) {
-            5
-        } else {
-            4
-        };
-        if columns != self.columns {
-            let tabs = navigation(self.tabs.selected().unwrap_or("themes"), columns);
+        let navigation = Navigation::fit(window.width, ctx);
+        let wrapped = navigation.columns() < SECTIONS.len();
+        if navigation != self.navigation {
+            let tabs = navigation.tabs(self.tabs.selected().unwrap_or("themes"));
             if self.focus == Some(self.tabs.id()) {
                 self.focus = Some(tabs.id());
             }
             self.tabs = tabs;
-            self.header = PageHeader::new(if short {
+            self.header = PageHeader::new(if wrapped {
                 "Gallery"
             } else {
                 "rusty-gui Gallery"
             });
-            self.columns = columns;
+            self.navigation = navigation;
         }
-        let margin = if short { s.s3 } else { s.s8 };
+        let margin = if wrapped { s.s3 } else { s.s8 };
         let x = window.x + margin;
         let width = window.width - 2. * margin;
         let h = ctx
@@ -1613,7 +1628,7 @@ impl Widget for GalleryApp {
             x,
             y + h + s.s3,
             width,
-            if short {
+            if wrapped {
                 self.tabs.measure(limits(width), ctx).height
             } else {
                 ctx.control_height().max(t.control_heights.lg)
@@ -2086,7 +2101,7 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
             "--section" => {
                 section = args
                     .next()
-                    .filter(|name| SECTIONS.iter().any(|&(id, _)| id == name))
+                    .filter(|name| SECTIONS.iter().any(|&(id, _, _)| id == name))
                     .ok_or("Unknown gallery section")?
             }
             _ => return Err(format!("Unknown argument {arg}").into()),
