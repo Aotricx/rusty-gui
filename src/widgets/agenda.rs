@@ -190,6 +190,8 @@ impl Model for Agenda {
         let x = o.x + m.pad;
         let width = w - 2. * m.pad;
         let mut y = o.y + m.pad;
+        // Keep the active rule outside the largest focus ring, even on pointer input.
+        let rule_y = y + m.row + t.focus_offset + t.focus_width + s.s0_5;
         let mut next = x;
         for (i, name) in ["Day", "Week"].into_iter().enumerate() {
             let size = (text_width(name, m.copy) + s.s6).max(m.row);
@@ -201,15 +203,15 @@ impl Model for Agenda {
             );
             if i == usize::from(self.week) {
                 d.rect(
-                    Rect::new(next, y + m.row - t.focus_width, size, t.focus_width),
+                    Rect::new(rect.x, rule_y, rect.width, t.focus_width),
                     t.radii.pill,
                     Some(p.accent_ink),
                     None,
                 )
             }
-            next += size + s.s2;
+            next += size + s.s2.max(m.gap);
         }
-        y += m.row + s.s3;
+        y = rule_y + t.focus_width + s.s2;
         let start = if self.week {
             self.date
                 .add_days(-i32::from((self.date.weekday() + 6) % 7))
