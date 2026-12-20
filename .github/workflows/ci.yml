@@ -62,6 +62,7 @@ jobs:
           components: clippy
           targets: wasm32-unknown-unknown
       - run: ./scripts/dev.sh cargo clippy --target wasm32-unknown-unknown --lib --example portable --example web_runtime -- -D warnings
+      - run: ./scripts/dev.sh cargo check --test portable_widgets --target wasm32-unknown-unknown
       - run: ./scripts/web.sh
       - run: ./scripts/dev.sh cargo build --target wasm32-unknown-unknown --example web_runtime --release
       - run: node tests/web_runtime.mjs
@@ -77,6 +78,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: ./scripts/dev.sh cargo check --test portable_widgets --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios
       - run: mobile/ios/build.sh device
       - run: mobile/ios/test.sh
 
@@ -97,6 +99,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - run: ./scripts/dev.sh cargo check --test portable_widgets --target ${{ matrix.target }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

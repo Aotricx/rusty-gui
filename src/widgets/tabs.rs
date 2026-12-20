@@ -54,14 +54,16 @@ pub(super) fn slide_at(index: usize) -> Animated<f32> {
 }
 
 pub(super) fn indicator_slot(
-    mut first: Rect,
+    mut target: Rect,
     gap: f32,
     slide: &Animated<f32>,
     index: usize,
     ctx: &UiContext<'_>,
 ) -> Rect {
-    first.x += (first.width + gap) * super::button::sample(slide, index as f32, ctx.theme);
-    first
+    // Use the destination row's pitch, including a partially filled last row.
+    let offset = super::button::sample(slide, index as f32, ctx.theme) - index as f32;
+    target.x += (target.width + gap) * offset;
+    target
 }
 
 pub(super) fn paint_track(c: &mut Canvas<'_>, r: Rect, radius: CornerRadii, ctx: &UiContext<'_>) {
@@ -466,11 +468,13 @@ impl Widget for Tabs {
         if self.items.is_empty() {
             return;
         }
-        let r = if self.columns() < self.items.len() {
-            self.tab_bounds(self.active)
-        } else {
-            indicator_slot(self.tab_bounds(0), self.gap, &self.slide, self.active, ctx)
-        };
+        let r = indicator_slot(
+            self.tab_bounds(self.active),
+            self.gap,
+            &self.slide,
+            self.active,
+            ctx,
+        );
         if pill {
             paint_thumb(c, r.inset(Insets::all(pad)), radius.inner(pad), ctx);
         }
@@ -503,8 +507,11 @@ impl Widget for Tabs {
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let previous = self.active;
         let response = self.interact(e, ctx);
-        if self.columns() < self.items.len() {
+        // Never slide through captions or across the seam between rows.
+        let columns = self.columns();
+        if previous / columns != self.active / columns {
             self.slide.snap_to(self.active as f32);
             return response;
         }

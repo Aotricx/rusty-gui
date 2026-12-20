@@ -58,15 +58,17 @@ try {
     assert(doc.documentElement.scrollWidth<=320,'spacing override overflow');
     preview.remove();
     const host=await mount(root,'./portable.wasm',{route:'controls'});
-    const canvas=root.querySelector('canvas');
-    const node=label=>[...root.querySelectorAll('.rg-tree [aria-label]')].find(e=>e.getAttribute('aria-label')===label);
-    const point=label=>{
-        assert(node(label),'Missing '+label);
-        const r=node(label).getBoundingClientRect();
+    let canvas=root.querySelector('canvas');
+    const entries=()=>[...root.querySelectorAll('.rg-tree [aria-label]')];
+    const node=(label,role)=>entries().find(e=>e.getAttribute('aria-label')===label && (!role||e.getAttribute('role')===role));
+    const point=(label,role)=>{
+        const el=node(label,role);
+        assert(el,'Missing '+label);
+        const r=el.getBoundingClientRect();
         return {clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true,isPrimary:true};
     };
-    function tap(label){
-        const opt=point(label);
+    function tap(label,role){
+        const opt=point(label,role);
         for(const k of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(k,opt));
     }
     const editor=root.querySelector('textarea');
@@ -142,6 +144,69 @@ try {
     const status=node('Research')?.getAttribute('aria-description');
     assert(status?.includes('Running')&&status.includes('Verify dates'),'run status '+status);
     runs.destroy();
+    // Exercise the portable host through real DOM geometry and canvas events.
+    async function visit(route,run){
+        const page=await mount(root,'./portable.wasm',{route});
+        try {
+            await next();
+            canvas=root.querySelector('canvas');
+            await run();
+        } finally {page.destroy();}
+    }
+    async function click(label,role){
+        tap(label,role);
+        await next();
+    }
+    await visit('desktop',async()=>{
+        await click('Pause');
+        assert(node('Resume'),'pause did not change controls');
+        await click('Resume');
+        await click('Take control');
+        assert(node('You pointer'),'user pointer missing');
+        await click('Local demo desktop');
+        await click('Hand back');
+        assert(node('Nova pointer'),'agent pointer missing');
+        await click('Stop');
+        await click('Restart');
+        await click('Next target');
+        assert(!node('Restart') && node('Pause'),'demo did not restart');
+    });
+    root.style.width='1180px';
+    await visit('code',async()=>{
+        const label=entries().map(e=>e.getAttribute('aria-label')).find(s=>s.includes('Review saved places'));
+        assert(label?.includes('Unread'),'unread thread missing');
+        await click(label);
+        const reviewed='Reviewed src/places.rs';
+        assert(node(reviewed)?.getAttribute('aria-checked')==='false','thread diff missing');
+        await click(reviewed);
+        assert(node(reviewed).getAttribute('aria-checked')==='true','review checkbox');
+        key('ArrowRight');await next();
+        assert(entries().some(e=>e.getAttribute('aria-label').includes('sort_by_key')),'keyboard disclosure');
+    });
+    await visit('browser',async()=>{
+        await click('Up one folder');
+        assert(node('Workspace','group'),'parent folder');
+        await click('Atlas','treeitem');
+        assert(node('Workspace/Atlas','group'),'folder navigation');
+        const image='Lagoon.png';
+        const grid=node(image,'option')?.getBoundingClientRect();
+        assert(grid,'missing grid thumbnail');
+        await click('List view');
+        assert(node(image,'option').getBoundingClientRect().height<grid.height,'list geometry');
+        await click('Grid view');
+        await click(image,'option');
+        assert(node(image,'option').getAttribute('aria-selected')==='true','select thumbnail');
+        await click('Open');
+        assert(node('Image zoom')?.textContent==='1.0×','missing image preview');
+        await click('Zoom in');
+        assert(node('Image zoom').textContent==='1.5×','preview zoom');
+        await click('Close preview');
+        assert(node(image,'option')?.getAttribute('aria-selected')==='true','lost selection on close');
+        key('Enter');await next();
+        assert(node('Close preview'),'keyboard open');
+        key('Escape');await next();
+        assert(!node('Close preview'),'keyboard close');
+    });
     output.textContent='PASS browser gallery. 60 wheel-to-frame intervals, median '+cost[30].toFixed(2)+' ms, p95 '+cost[56].toFixed(2)+' ms';
     document.title='PASS';
 } catch(e) {output.textContent='FAIL '+e.message;document.title='FAIL';console.error(e);}

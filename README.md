@@ -189,9 +189,14 @@ The **Themes** page offers Circle for fully rounded single-line controls and thr
 | Files | `ArtifactCard` previews images, source, Markdown, plain text and tables. Open toggles the preview height. |
 | Calendar | `Calendar` drives a day or week `Agenda`. Select Sample day to see overlapping invitations. `Availability` combines busy intervals and proposes local times. |
 | Email | `EmailView` renders decoded plain text or a structural subset of HTML, with links, quoted history and attachments. Images in HTML display alt text. |
+| Browser | Explore the expanded Atlas workspace in `FileBrowser`. Select a file and press Space for a preview. Use the arrows to navigate, Escape to return, or Alt+Left and Alt+Right for folder history. On a phone, tap Folders to switch panes. |
+| Desktop | `DesktopView` displays a frame and an animated `AgentPointer`. Try Bot, Arrow and Laser with Next target. Use `ControlBar` to pause, take control, hand back or end the local demonstration. |
+| Code | `ThreadSidebar` keeps the open conversation visible in a folded project. Select a thread to see its `ChangeReview`, expand a file and mark it reviewed. |
 | Runs | `AgentRuns` presents parallel work in Live status, Expand, Details, Controls, Progress and Merge views. Play advances the demo, Step pauses and advances one second, and Replay resets the runs. Try retrying Tests in Controls, then inspect Merge. |
 
 Use [the interactive example](examples/agent_runs.rs) or open `?section=runs` in the browser gallery. Supply your own `AgentRun` snapshots with stable IDs via `set_runs`, consume `take_action()` to route commands to your task runner and publish its updated state. Use `set_summary` for combined output. The card keeps expansion and keyboard focus by run ID when rows change order.
+
+For a read-only view of a local folder use `./scripts/dev.sh preview file_browser -- --folder ./examples`. This [desktop adapter](examples/file_browser/local.rs) loads folders and previews on a worker thread and skips symlinks. The [shared gallery](examples/gallery/browser.rs) uses in-memory files. See [portable widget integration](docs/PORTABLE.md#shared-components) for connecting another source.
 
 The samples use local data. The host handles file access, message delivery, audio capture, calendar synchronization and meeting links. Use `AdaptivePanel::new(label, widget)` to replace a panel that exceeds its height budget with a pill. Set its viewport, share the host layer stack and paint open panels last.
 

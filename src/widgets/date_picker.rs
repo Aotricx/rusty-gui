@@ -548,6 +548,12 @@ impl Widget for DatePicker {
         let Some(popup) = self.popup else { return };
         self.paint_month(c, popup, ctx)
     }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.is_open() {
+            return None;
+        }
+        self.field.ime_cursor_rect(&self.field_context(ctx))
+    }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focus = EventResponse {
             request_focus: true,

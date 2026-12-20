@@ -172,3 +172,45 @@ pub(super) fn email() -> Page {
         vec![],
     ]
 }
+
+// Keep one review per thread, including disclosure and completion state.
+pub(super) fn reviews() -> [ChangeReview; 5] {
+    use ReviewLine::{Added, Removed};
+    let edit = |path: &str, old: &str, new: &str| {
+        ReviewFile::new(path, vec![Removed(old.into()), Added(new.into())]).with_expanded(true)
+    };
+    [
+        change_review::sample(),
+        ChangeReview::new(vec![edit(
+            "src/places.rs",
+            "pins.sort();",
+            "pins.sort_by_key(|pin| pin.title());",
+        )]),
+        ChangeReview::new(vec![]),
+        ChangeReview::new(
+            ["map", "pin", "trail", "route", "lake", "compass"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, icon)| {
+                    ReviewFile::new(
+                        format!("icons/{icon}.svg"),
+                        vec![Added(format!("<title>{icon}</title>"))],
+                    )
+                    .with_expanded(i == 0)
+                })
+                .collect(),
+        ),
+        ChangeReview::new(vec![
+            edit(
+                "src/labels.rs",
+                "let ink = theme.palette.muted;",
+                "let ink = theme.palette.text;",
+            ),
+            edit(
+                "tests/contrast.rs",
+                "assert!(ratio >= 3.0);",
+                "assert!(ratio >= 4.5);",
+            ),
+        ]),
+    ]
+}

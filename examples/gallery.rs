@@ -1,38 +1,48 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
+#[path = "agent_pointer.rs"]
+mod agent_pointer;
 #[path = "agent_runs.rs"]
 mod agent_runs;
+#[path = "change_review.rs"]
+mod change_review;
+#[path = "thread_sidebar.rs"]
+mod thread_sidebar;
 
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
-const SECTIONS: [(&str, &str); 10] = [
+const SECTIONS: [(&str, &str); 13] = [
     ("themes", "Themes"),
     ("controls", "Controls"),
     ("surfaces", "Surfaces"),
-    ("data", "Data & Activity"),
+    ("data", "Activity"),
     ("overlays", "Overlays"),
     ("composers", "Composers"),
     ("files", "Files"),
     ("calendar", "Calendar"),
     ("email", "Email"),
     ("runs", "Runs"),
+    ("desktop", "Desktop"),
+    ("code", "Code"),
+    ("browser", "Browser"),
 ];
 type Layers = Rc<RefCell<LayerStack>>;
 
-fn navigation(section: &str, short: bool) -> Tabs {
+fn navigation(section: &str, columns: usize) -> Tabs {
+    let short = columns < SECTIONS.len();
     Tabs::new(
         SECTIONS
             .iter()
             .zip([
                 "Style", "Input", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail",
-                "Runs",
+                "Runs", "Desk", "Code", "Tree",
             ])
             .map(|(&(id, label), abbr)| TabItem::new(id, if short { abbr } else { label }))
             .collect(),
     )
-    .with_columns(if short { 5 } else { SECTIONS.len() })
+    .with_columns(columns)
     .with_selected(section)
     .with_label("Gallery sections")
 }
@@ -133,6 +143,9 @@ fn parts(t: &Theme) -> Meter {
 // Controls with connections to other samples have typed storage. Standalone
 // examples live directly in their row. Both keep their state across page changes.
 pub(crate) struct Samples {
+    threads: ThreadSidebar,
+    reviews: [ChangeReview; 5],
+    review_index: usize,
     pub(crate) selector: ThemeSelector,
     pub(crate) picker: ColorPicker,
     drafts: [Composer; 4],
@@ -210,6 +223,9 @@ impl Samples {
             .with_footer(false);
         let meetings = workspace::meetings(day);
         Self {
+            threads: thread_sidebar::sample(),
+            reviews: workspace::reviews(),
+            review_index: 0,
             drafts,
             feedback: Badge::new("Local demo"),
             permission: AdaptivePanel::new("Review request", workspace::permission())
@@ -347,6 +363,7 @@ fn cover(theme: &Theme, layers: &Layers) -> Overlay {
 
 enum Item {
     Owned(Box<dyn Widget>),
+    Browser(Box<FileBrowser>),
     // An ambient sample only consumes events while inside the scroll viewport.
     Ambient(Box<dyn Widget>, Rect),
     Linked(
@@ -362,6 +379,8 @@ macro_rules! linked {
         Item::Linked(|s| &s.$field, |s| &mut s.$field)
     };
 }
+#[path = "gallery/browser.rs"]
+mod browser;
 #[path = "gallery/workspace.rs"]
 mod workspace;
 
@@ -372,12 +391,14 @@ impl Item {
     fn get<'a>(&'a self, s: &'a Samples) -> &'a dyn Widget {
         match self {
             Self::Owned(w) | Self::Ambient(w, _) => w.as_ref(),
+            Self::Browser(w) => w.as_ref(),
             Self::Linked(get, _) => get(s),
         }
     }
     fn get_mut<'a>(&'a mut self, s: &'a mut Samples) -> &'a mut dyn Widget {
         match self {
             Self::Owned(w) | Self::Ambient(w, _) => w.as_mut(),
+            Self::Browser(w) => w.as_mut(),
             Self::Linked(_, get) => get(s),
         }
     }
@@ -1009,6 +1030,12 @@ impl Panel {
                     if widget.id() == samples.selector.id() {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
+                    if matches!(item, Item::Browser(_)) {
+                        // The browser scrolls its own content. Keep the footer on screen
+                        // whenever the toolbar and a usable preview will both fit.
+                        c.max_height =
+                            (viewport_height - 2. * s.s5).max(t.control_heights.touch * 12.);
+                    }
                     widget.measure(c, ctx)
                 })
                 .collect::<Vec<_>>();
@@ -1097,7 +1124,7 @@ pub(crate) struct GalleryApp {
     badge: Badge,
     mode: Button,
     tabs: Tabs,
-    short: bool,
+    columns: usize,
     focus: Option<WidgetId>,
     stops: Vec<(WidgetId, Rect)>,
     body: Rect,
@@ -1130,7 +1157,6 @@ impl GalleryApp {
             id: WidgetId::next(),
             body_id: WidgetId::next(),
             samples: Samples::new(&active_theme, selection, &layers),
-            active_theme,
             entrance: Animated::new(1., Pace::Normal, Easing::EaseOutCubic),
             pages: [
                 themes(),
@@ -1149,12 +1175,37 @@ impl GalleryApp {
                     )],
                     vec![],
                 ],
+                [
+                    vec![panel("", vec![single(agent_pointer::ComputerDemo::new())])],
+                    vec![],
+                ],
+                [
+                    vec![panel(
+                        "",
+                        vec![
+                            single(SectionTitle::new("Project threads")),
+                            full(linked!(threads)),
+                        ],
+                    )],
+                    vec![panel(
+                        "",
+                        vec![
+                            single(SectionTitle::new("File changes")),
+                            full(Item::Linked(
+                                |s| &s.reviews[s.review_index],
+                                |s| &mut s.reviews[s.review_index],
+                            )),
+                        ],
+                    )],
+                ],
+                [vec![], vec![]],
             ],
+            active_theme,
             header: PageHeader::new("rusty-gui Gallery"),
             badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
             mode: mode_button(mode),
-            tabs: navigation(section, false),
-            short: false,
+            tabs: navigation(section, SECTIONS.len()),
+            columns: SECTIONS.len(),
             focus: None,
             stops: Vec::new(),
             body: Rect::ZERO,
@@ -1410,7 +1461,7 @@ impl GalleryApp {
                     if let Some(index) = s.files.iter().position(|f| f.title() == name) {
                         s.files.swap(0, index);
                         s.files[0].set_preview_height(ctx.theme.spacing.s8 * 10.);
-                        self.tabs = navigation("files", self.short);
+                        self.tabs = navigation("files", self.columns);
                         self.focus = Some(s.files[0].id());
                         self.scroll = 0.;
                         extra = EventResponse::HANDLED_REPAINT;
@@ -1467,6 +1518,19 @@ impl GalleryApp {
                     .with_live(LivePoliteness::Polite);
                 }
             }
+            11 => {
+                if let Some(id) = s.threads.take_opened() {
+                    s.review_index = match id.as_str() {
+                        "pins" => 1,
+                        "offline" => 2,
+                        "icons" => 3,
+                        "contrast" => 4,
+                        _ => 0,
+                    };
+                }
+                s.threads.take_toggled();
+                while s.reviews[s.review_index].take_event().is_some() {}
+            }
             _ => {}
         }
         extra
@@ -1493,9 +1557,29 @@ impl Widget for GalleryApp {
         let t = ctx.theme;
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
-        let short = window.width < 1040.;
-        if short != self.short {
-            let tabs = navigation(self.tabs.selected().unwrap_or("themes"), short);
+        // Fit the widest label plus both insets used by Tabs and Caption.
+        let font_size = if ctx.compact {
+            t.type_scale.copy_lg
+        } else {
+            t.type_scale.copy
+        };
+        let gap = if ctx.compact { s.touch_gap } else { s.s1 };
+        let needed = |text: &str, n: usize, margin: f32| {
+            let label = font::measure_text(text, font_size, FontWeight::Medium).width;
+            2. * margin + (label + 2. * (s.s1 + s.s0_5)) * n as f32 + gap * (n - 1) as f32
+        };
+        let short = window.width < needed("Composers", SECTIONS.len(), s.s8);
+        let columns = if !short {
+            SECTIONS.len()
+        } else if window.width >= needed("Layers", 7, s.s3) {
+            7
+        } else if window.width >= needed("Layers", 5, s.s3) {
+            5
+        } else {
+            4
+        };
+        if columns != self.columns {
+            let tabs = navigation(self.tabs.selected().unwrap_or("themes"), columns);
             if self.focus == Some(self.tabs.id()) {
                 self.focus = Some(tabs.id());
             }
@@ -1505,7 +1589,7 @@ impl Widget for GalleryApp {
             } else {
                 "rusty-gui Gallery"
             });
-            self.short = short;
+            self.columns = columns;
         }
         let margin = if short { s.s3 } else { s.s8 };
         let x = window.x + margin;
@@ -1547,8 +1631,15 @@ impl Widget for GalleryApp {
         let previous_body = self.body;
         self.body = Rect::new(window.x, top, window.width, (window.bottom() - top).max(0.));
         let page = self.page();
-        let centered = matches!(page, 5 | 8 | 9);
-        let single = single || centered;
+        // Build thumbnails only on the first visit. Keep the user's place on later visits.
+        if page == 12 && self.pages[page][0].is_empty() {
+            self.pages[page][0].push(panel(
+                "",
+                vec![full(Item::Browser(Box::new(browser::sample(t))))],
+            ));
+        }
+        let centered = matches!(page, 5 | 8 | 9 | 10);
+        let single = single || centered || page == 12;
         let available = width;
         let width = if centered {
             width.min(s.s8 * 25.)
@@ -1738,7 +1829,7 @@ impl Widget for GalleryApp {
                 if response.request_focus {
                     self.focus = Some(id);
                 }
-                response
+                response.merge(self.actions(host))
             }
             None => EventResponse::IGNORED,
         }
