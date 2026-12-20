@@ -1,7 +1,7 @@
 //! TLS client behaviour against local `openssl s_server` fakes with a generated PKI.
 //! Only Unix backends accept the generated CA as an extra trust anchor. SChannel
 //! uses the system store and must fail explicitly if given a custom root.
-//! Tests skip (with a message) when the `openssl` command line tool is missing.
+//! Local tests skip if the `openssl` executable is missing. CI requires it.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod common;
 
@@ -68,10 +68,22 @@ fn ip_literal_is_checked_against_ip_alternative_names() {
     fake.finish();
 }
 
+#[cfg(unix)]
+#[test]
+fn handshake_fixture_serves_a_trusted_client_without_a_script() {
+    let Some(pki) = Pki::generate() else { return };
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
+    let mut stream = tls::connect("localhost", fake.port, &config(&pki)).expect("trusted server");
+    stream.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+    let mut status = [0; 12];
+    stream.read_exact(&mut status).unwrap();
+    assert!(matches!(&status, b"HTTP/1.0 200" | b"HTTP/1.1 200"));
+}
+
 #[test]
 fn untrusted_issuer_is_rejected() {
     let Some(pki) = Pki::generate() else { return };
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
     // No root added: the generated CA is not in the system store.
     let err = tls::connect("localhost", fake.port, &TlsConfig::new()).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
@@ -83,7 +95,7 @@ fn a_different_ca_does_not_vouch_for_the_server() {
     let (Some(pki), Some(other)) = (Pki::generate(), Pki::generate()) else {
         return;
     };
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
     let err = tls::connect("localhost", fake.port, &config(&other)).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
 }
@@ -93,10 +105,10 @@ fn a_different_ca_does_not_vouch_for_the_server() {
 fn host_name_mismatch_is_rejected_even_with_a_trusted_root() {
     let Some(pki) = Pki::generate() else { return };
     let wrong = pki.leaf("wrong", "DNS:other.example", 2);
-    let fake = TlsFake::start(&wrong, &[], |_| {});
+    let fake = TlsFake::handshake_only(&wrong, &[]);
     let err = tls::connect("localhost", fake.port, &config(&pki)).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
-    let fake = TlsFake::start(&wrong, &[], |_| {});
+    let fake = TlsFake::handshake_only(&wrong, &[]);
     let err = tls::connect("127.0.0.1", fake.port, &config(&pki)).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
 }
@@ -109,7 +121,7 @@ fn expired_certificate_is_rejected() {
         eprintln!("SKIPPED: this openssl cannot issue back-dated certificates");
         return;
     };
-    let fake = TlsFake::start(&expired, &[], |_| {});
+    let fake = TlsFake::handshake_only(&expired, &[]);
     let err = tls::connect("localhost", fake.port, &config(&pki)).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
 }
@@ -117,7 +129,7 @@ fn expired_certificate_is_rejected() {
 #[test]
 fn minimum_version_is_enforced() {
     let Some(pki) = Pki::generate() else { return };
-    let fake = TlsFake::start(&pki.localhost(), &["-tls1_2"], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &["-tls1_2"]);
     #[cfg(unix)]
     let strict = config(&pki).with_min_version(TlsVersion::Tls13);
     #[cfg(not(unix))]

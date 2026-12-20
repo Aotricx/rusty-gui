@@ -171,13 +171,10 @@ fn idle_timeout_surfaces_as_an_error() {
 #[test]
 fn event_stream_rejects_untrusted_servers() {
     let Some(pki) = Pki::generate() else { return };
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
     let client = HttpsClient::new().with_timeout(IO_TIMEOUT);
     let req = Request::get(&format!("https://localhost:{}/", fake.port)).unwrap();
-    assert!(matches!(
-        SseStream::open(&client, req, None),
-        Err(IpcError::Io(_))
-    ));
+    assert_certificate_rejected(SseStream::open(&client, req, None));
 }
 
 #[cfg(unix)]

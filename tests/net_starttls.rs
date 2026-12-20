@@ -114,7 +114,7 @@ fn plaintext_exchange_then_upgrade_then_encrypted_echo() {
 #[test]
 fn host_name_mismatch_is_rejected_after_the_plaintext_phase() {
     let Some(pki) = Pki::generate() else { return };
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
     let port = starttls_server(fake.port, true);
     let err = tls::upgrade(plain_phase(port), "mail.example.com", &config(&pki)).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
@@ -135,7 +135,7 @@ fn schannel_rejects_custom_roots_after_the_plaintext_phase() {
 #[test]
 fn untrusted_issuer_is_rejected() {
     let Some(pki) = Pki::generate() else { return };
-    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let fake = TlsFake::handshake_only(&pki.localhost(), &[]);
     let port = starttls_server(fake.port, true);
     let err = tls::upgrade(plain_phase(port), "localhost", &TlsConfig::new()).unwrap_err();
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");

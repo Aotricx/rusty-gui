@@ -19,15 +19,13 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub trait Duplex: Read + Write {}
 impl<T: Read + Write> Duplex for T {}
 
-fn openssl(dir: &Path, args: &[&str]) -> bool {
+fn openssl(dir: &Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
     Command::new("openssl")
         .current_dir(dir)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 /// A test certificate authority and leaf certificates it signed.
@@ -46,16 +44,22 @@ pub struct Leaf {
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 impl Pki {
-    /// Generates a CA, or returns `None` (after printing why) when `openssl` is missing.
+    /// Outside CI, only a missing executable may skip the local TLS tests.
     pub fn generate() -> Option<Self> {
         let dir = std::env::temp_dir().join(format!(
             "rusty-gui-pki-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
-        fs::create_dir_all(&dir).ok()?;
-        let ok = openssl(
-            &dir,
+        fs::create_dir(&dir).expect("create private test CA directory");
+        // Own the directory before launching the tool so Drop also runs on
+        // an unavailable executable, a failing command or an unreadable CA.
+        let mut pki = Self {
+            dir,
+            ca_pem: Vec::new(),
+        };
+        let result = openssl(
+            &pki.dir,
             &[
                 "req",
                 "-x509",
@@ -78,13 +82,18 @@ impl Pki {
                 "keyUsage=critical,keyCertSign,cRLSign",
             ],
         );
-        if !ok {
-            eprintln!("SKIPPED: the `openssl` command line tool is not available");
-            let _ = fs::remove_dir_all(&dir);
-            return None;
+        match result {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("CI").is_none() =>
+            {
+                eprintln!("SKIPPED: the `openssl` command line tool is not available");
+                return None;
+            }
+            Err(e) => panic!("could not start openssl for the test CA: {e}"),
+            Ok(status) => assert!(status.success(), "test CA generation failed: {status}"),
         }
-        let ca_pem = fs::read(dir.join("ca.pem")).ok()?;
-        Some(Self { dir, ca_pem })
+        pki.ca_pem = fs::read(pki.dir.join("ca.pem")).expect("read generated test CA");
+        Some(pki)
     }
 
     /// Issues a server leaf for the given subject alternative names
@@ -124,24 +133,28 @@ impl Pki {
             ),
         )
         .expect("write ext");
-        assert!(openssl(
-            &self.dir,
-            &[
-                "req",
-                "-new",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:prime256v1",
-                "-nodes",
-                "-keyout",
-                &key,
-                "-out",
-                &csr,
-                "-subj",
-                "/CN=Rusty Test Leaf",
-            ],
-        ));
+        assert!(
+            openssl(
+                &self.dir,
+                &[
+                    "req",
+                    "-new",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:prime256v1",
+                    "-nodes",
+                    "-keyout",
+                    &key,
+                    "-out",
+                    &csr,
+                    "-subj",
+                    "/CN=Rusty Test Leaf",
+                ],
+            )
+            .expect("run openssl req for the test leaf")
+            .success()
+        );
         let mut args = vec![
             "x509",
             "-req",
@@ -158,7 +171,10 @@ impl Pki {
             &ext,
         ];
         args.extend_from_slice(validity);
-        if !openssl(&self.dir, &args) {
+        if !openssl(&self.dir, &args)
+            .expect("run openssl x509 for the test leaf")
+            .success()
+        {
             return None;
         }
         Some(Leaf {
@@ -214,7 +230,26 @@ impl ServerPipe {
     }
 }
 
-/// A one-connection TLS server whose behaviour is a script run in-process.
+/// Checks that a higher-level client reached certificate validation. A closed
+/// socket or an unrelated protocol error must not satisfy a trust test.
+pub fn assert_certificate_rejected<T>(result: Result<T, rusty_gui::ipc::IpcError>) {
+    use rusty_gui::{ipc::IpcError, net::tls::TlsError};
+    let Err(err) = result else {
+        panic!("unexpectedly accepted the server certificate");
+    };
+    let IpcError::Io(io) = &err else {
+        panic!("expected a TLS error, got {err:?}");
+    };
+    assert!(
+        matches!(
+            io.get_ref().and_then(|e| e.downcast_ref::<TlsError>()),
+            Some(TlsError::Certificate(_))
+        ),
+        "expected certificate rejection, got {err:?}"
+    );
+}
+
+/// A one-connection TLS server. Dropping it also reaps the child on failure.
 pub struct TlsFake {
     pub port: u16,
     child: Child,
@@ -239,19 +274,44 @@ fn free_port(used: &mut Vec<u16>) -> u16 {
 }
 
 impl TlsFake {
-    /// Starts the server. `extra` are additional `s_server` arguments such as
-    /// `["-tls1_2"]`. The script runs after the client's handshake completes.
+    /// Serve a certificate without entering the interactive stdin loop.
+    /// On Windows a redirected stdin can be processed before the TLS handshake.
+    pub fn handshake_only(leaf: &Leaf, extra: &[&str]) -> Self {
+        Self::launch(leaf, extra, true)
+    }
+
+    /// Run a script on the server's decrypted application stream.
     pub fn start(
         leaf: &Leaf,
         extra: &[&str],
         script: impl FnOnce(&mut ServerPipe) + Send + 'static,
     ) -> Self {
+        let mut server = Self::launch(leaf, extra, false);
+        let input = server.child.stdin.take();
+        let out = server.child.stdout.take().expect("stdout");
+        server.thread = Some(thread::spawn(move || {
+            let mut pipe = ServerPipe { out, input };
+            script(&mut pipe);
+        }));
+        server
+    }
+
+    fn launch(leaf: &Leaf, extra: &[&str], handshake_only: bool) -> Self {
         // Serialize start-up so one test's probe cannot connect to another's server.
         let mut used = USED_PORTS.lock().unwrap_or_else(|p| p.into_inner());
         let port = free_port(&mut used);
-        let mut child = Command::new("openssl")
+        let mut command = Command::new("openssl");
+        command.arg("s_server");
+        if handshake_only {
+            command
+                .arg("-www")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null());
+        } else {
+            command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        }
+        let child = command
             .args([
-                "s_server",
                 "-quiet",
                 "-naccept",
                 "2",
@@ -264,30 +324,25 @@ impl TlsFake {
             .arg(&leaf.key)
             .args(["-alpn", "http/1.1"])
             .args(extra)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn openssl s_server");
-        let input = child.stdin.take();
-        let out = child.stdout.take().expect("stdout");
+        let mut server = Self {
+            port,
+            child,
+            thread: None,
+        };
         // Wait until the port accepts connections. The probe connection is
         // rejected by the TLS layer and the server goes back to listening.
         let deadline = Instant::now() + Duration::from_secs(5);
         while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            if let Some(status) = server.child.try_wait().expect("check s_server") {
+                panic!("s_server exited before listening: {status}");
+            }
             assert!(Instant::now() < deadline, "s_server did not start");
             thread::sleep(Duration::from_millis(20));
         }
-        drop(used);
-        let thread = thread::spawn(move || {
-            let mut pipe = ServerPipe { out, input };
-            script(&mut pipe);
-        });
-        Self {
-            port,
-            child,
-            thread: Some(thread),
-        }
+        server
     }
 
     /// Waits for the script to finish and reaps the server.
