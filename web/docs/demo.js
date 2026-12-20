@@ -42,7 +42,7 @@ function demo(figure) {
     const toggle = figure.querySelector('[data-demo-toggle]');
     const guard = figure.querySelector('[data-demo-guard]');
     const label = `${figure.querySelector('.demo__title').textContent}, a running rusty-gui application`;
-    let running, starting = false, wanted = false, held = false, visible = false, engaged = false;
+    let running, starting = false, again = false, wanted = false, held = false, visible = false, engaged = false;
 
     function show(state, text) {
         figure.classList.toggle('is-live', state === 'live');
@@ -52,7 +52,8 @@ function demo(figure) {
         guard.hidden = !(state === 'live' && coarse.matches && !engaged);
     }
     async function start() {
-        if (starting) return;
+        // The theme changed while the application was starting: start it once more afterwards.
+        if (starting) { again = true; return; }
         starting = true;
         if (!running) show('loading', 'Starting');
         try {
@@ -67,6 +68,10 @@ function demo(figure) {
             show('failed', 'Could not start');
         }
         starting = false;
+        if (again) {
+            again = false;
+            if (running) start();
+        }
     }
     function stop() {
         running?.stop();
@@ -96,7 +101,7 @@ function demo(figure) {
         if (!visible) engaged = false;
         sync();
     }, { rootMargin: '60% 0px' }).observe(figure);
-    document.addEventListener('rg:theme', () => { if (running) start(); });
+    document.addEventListener('rg:theme', () => { if (running || starting) start(); });
     coarse.addEventListener('change', () => { if (running) show('live', 'Live'); });
     // Readers who asked for less data start a demo themselves.
     held = Boolean(navigator.connection?.saveData);

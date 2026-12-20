@@ -25,17 +25,19 @@ function theme(change = {}) {
     const choice = change.choice || root.dataset.choice;
     const mode = choice === 'system' ? (dark.matches ? 'dark' : 'light') : choice;
     if (preset === root.dataset.preset && choice === root.dataset.choice && mode === root.dataset.mode) return;
+    // A view transition runs this later, so listeners are told from in here: by then the page
+    // carries the new preset and appearance for them to read.
     const commit = () => {
         root.dataset.preset = preset;
         root.dataset.choice = choice;
         root.dataset.mode = mode;
         reflect();
+        document.dispatchEvent(new CustomEvent('rg:theme', { detail: { preset, mode } }));
     };
     if (document.startViewTransition && !still.matches) document.startViewTransition(commit);
     else commit();
     remember('rg-preset', preset);
     remember('rg-mode', choice);
-    document.dispatchEvent(new CustomEvent('rg:theme', { detail: { preset, mode } }));
 }
 
 // A saved preset that no longer exists would leave the page without its colors.
