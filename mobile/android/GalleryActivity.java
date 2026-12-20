@@ -13,6 +13,25 @@ import android.widget.FrameLayout;
 
 public final class GalleryActivity extends Activity {
     private RustView host;
+    private SafeArea root;
+
+    // Paint only the system strips. Painting the whole window behind each
+    // opaque scene needlessly doubles full-screen fill on every frame.
+    private final class SafeArea extends FrameLayout {
+        private final android.graphics.Paint bar = new android.graphics.Paint();
+        SafeArea() {
+            super(GalleryActivity.this);
+            setWillNotDraw(false);
+        }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float top = getPaddingTop(), bottom = h - getPaddingBottom();
+            canvas.drawRect(0, 0, w, top, bar);
+            canvas.drawRect(0, bottom, w, h, bar);
+            canvas.drawRect(0, top, getPaddingLeft(), bottom, bar);
+            canvas.drawRect(w - getPaddingRight(), top, w, bottom, bar);
+        }
+    }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -26,7 +45,8 @@ public final class GalleryActivity extends Activity {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
         Native.init(dark, !ValueAnimator.areAnimatorsEnabled());
-        FrameLayout root = new FrameLayout(this);
+        root = new SafeArea();
+        getWindow().setBackgroundDrawable(null);
         host = new RustView(this);
         root.addView(host, new FrameLayout.LayoutParams(-1, -1));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -48,7 +68,8 @@ public final class GalleryActivity extends Activity {
 
     void colors(int background) {
         boolean light = Color.luminance(background) > .5;
-        ((View)host.getParent()).setBackgroundColor(background);
+        root.bar.setColor(background);
+        root.invalidate();
         if (Build.VERSION.SDK_INT >= 30) {
             int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;

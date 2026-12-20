@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 import static org.rustygui.gallery.Native.*;
 
 /** A single UI-thread Rust instance. Never polls when the scene is idle. */
-final class RustView extends View {
+final class RustView extends View implements Choreographer.FrameCallback {
     private final GalleryActivity activity;
     private final Scene scene = new Scene();
     private final SemanticTree tree;
@@ -23,7 +23,7 @@ final class RustView extends View {
     private final ViewConfiguration config;
     private final InputMethodManager ime;
     private float density, lastX, lastY;
-    private boolean running, closed, tick, editing, scrolling, dragging, down, multi, pendingEdit;
+    private boolean running, closed, scheduled, editing, scrolling, dragging, down, multi, pendingEdit;
     private float startX, startY;
     private int button, lastScrollX, lastScrollY, background;
     private long lastFrame;
@@ -80,7 +80,7 @@ final class RustView extends View {
         cancelPress();
         running = false;
         simple(BLUR);
-        lastFrame = 0;
+        schedule(0);
     }
     void close() { closed = true; scene.clear(); }
     void resume() {
@@ -99,10 +99,31 @@ final class RustView extends View {
     }
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { reconfigure(); }
 
+    // An armed caret wants time updates but only changes its pixels on a
+    // blink. Separate animation callbacks from expensive scene presentation.
+    private void schedule(int flags) {
+        if (running && !closed && (flags & TICK) != 0) {
+            if (!scheduled) {
+                if (lastFrame == 0) lastFrame = System.nanoTime();
+                Choreographer.getInstance().postFrameCallback(this);
+                scheduled = true;
+            }
+        } else {
+            if (scheduled) Choreographer.getInstance().removeFrameCallback(this);
+            scheduled = false;
+            lastFrame = 0;
+        }
+    }
+    @Override public void doFrame(long nanos) {
+        scheduled = false;
+        if (!running || closed) return;
+        float dt = Math.max(0, Math.min(100, (nanos - lastFrame) / 1_000_000f));
+        lastFrame = nanos;
+        send(TICK_EVENT, 0, 0, dt, 0, 0, null);
+    }
     private boolean accept(int flags) {
-        tick = (flags & TICK) != 0;
+        schedule(flags);
         if (running && (flags & DIRTY) != 0) invalidate();
-        else if (running && tick) postInvalidateOnAnimation();
         return (flags & HANDLED) != 0;
     }
     boolean send(int kind, float x, float y, float a, float b, int mods, String text) {
@@ -116,15 +137,10 @@ final class RustView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (!running || closed) return;
-        long frame = getDrawingTime();
-        if (tick && frame > lastFrame && lastFrame != 0)
-            Native.event(TICK_EVENT, 0, 0, Math.min(100, frame-lastFrame), 0, 0, null);
         int flags = Native.frame();
         int color = scene.draw(canvas, density);
         if (color != background) { background = color; activity.colors(color); }
-        tick = (flags & TICK) != 0;
-        lastFrame = tick ? frame : 0;
-        if (tick) postInvalidateOnAnimation();
+        schedule(flags);
         tree.frame(density);
         boolean focused = (flags & EDITING) != 0;
         if (focused != editing) {
