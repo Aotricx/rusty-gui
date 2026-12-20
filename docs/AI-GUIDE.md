@@ -37,7 +37,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
-| Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, live filtering, keyboard + pointer popup |
+| Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
 | Dropdown select | `PickList` | `PickList::new(options).with_selected(idx)`, `selected()`, `take_changed()` |
 | Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
@@ -53,7 +53,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
 | Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")]).with_variant(TabsVariant::Underline \| Pill)`, `selected()` |
-| Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()` |
+| Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
 | Application menu bar | `MenuBar` | `MenuBar::new(vec![("File", items), ...])`, `take_action()` |
 | Right-click context menu | `ContextMenu<W>` | `ContextMenu::new(child, items)`, `take_action()` |
 | Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_action()` |

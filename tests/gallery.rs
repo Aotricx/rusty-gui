@@ -36,6 +36,10 @@ fn bounds(host: &mut Host, label: &str) -> Rect {
 
 fn press(host: &mut Host, label: &str) {
     let pos = bounds(host, label).center();
+    click_at(host, label, pos);
+}
+
+fn click_at(host: &mut Host, label: &str, pos: Point) {
     assert!(host.viewport().contains(pos), "{label} at {pos:?}");
     let button = MouseButton::Left;
     let modifiers = Modifiers::default();
@@ -466,6 +470,91 @@ fn inspect_tab_and_model_spacing() {
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             h.render_to_png(format!(".private/evidence/{page}-spacing-{label}.png"))
                 .unwrap();
+        }
+    }
+}
+
+#[test]
+fn search_open_tabs_and_teammates_without_changing_documents_on_dismiss() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            let mut h = mount("controls", mode, compact);
+            if compact {
+                let y = bounds(&mut h, "Documents").y;
+                scroll(&mut h, y - 300.);
+            }
+            add_documents(&mut h, 9);
+            assert!(find(&h.layout(), "Close Index").is_none());
+            press(&mut h, "Search tabs");
+            assert!(find(&h.layout(), "Listbox").is_some());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            h.dispatch(&Event::TextInput("inD".into()));
+            key(&mut h, Key::Enter);
+            assert!(find(&h.layout(), "Close Index").is_some());
+            assert!(find(&h.layout(), "Listbox").is_none());
+            key(&mut h, Key::ArrowDown);
+            h.dispatch(&Event::TextInput("nonexistent".into()));
+            assert!(find(&h.layout(), "No matches").is_some());
+            key(&mut h, Key::Escape);
+            assert!(find(&h.layout(), "Close Index").is_some());
+            press(&mut h, "Search tabs");
+            h.dispatch(&Event::TextInput("Note 9".into()));
+            press(&mut h, "Note 9");
+            assert!(find(&h.layout(), "Close Note 9").is_some());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            if compact {
+                scroll(&mut h, 10000.);
+            }
+            press(&mut h, "ComboBox");
+            h.dispatch(&Event::TextInput("Ada".into()));
+            assert!(find(&h.layout(), "Ada Lovelace").is_some());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            key(&mut h, Key::Enter);
+            assert!(find(&h.layout(), "Listbox").is_none());
+        }
+    }
+}
+
+fn add_documents(h: &mut Host, count: usize) {
+    for _ in 0..count {
+        let tree = h.layout();
+        let strip = find(&tree, "Documents").unwrap();
+        let pos = find(strip, "New document").unwrap().bounds.center();
+        click_at(h, "New document", pos);
+    }
+}
+
+#[test]
+#[ignore = "Two-times document overflow and dropdown snapshots"]
+fn inspect_document_search() {
+    std::fs::create_dir_all(".private/evidence").unwrap();
+    for (mode, name) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
+        for compact in [false, true] {
+            let mut h = mount("controls", mode, compact);
+            h.scale_factor = 2.;
+            if compact {
+                let y = bounds(&mut h, "Documents").y;
+                scroll(&mut h, y - 300.);
+            }
+            add_documents(&mut h, 9);
+            let pos = bounds(&mut h, "Documents").center();
+            h.dispatch(&Event::Scroll {
+                pos,
+                delta_x: -1.,
+                delta_y: 0.,
+                modifiers: Modifiers::default(),
+            });
+            for stage in ["middle", "search"] {
+                if stage == "search" {
+                    press(&mut h, "Search tabs");
+                    h.dispatch(&Event::TextInput("Note".into()));
+                }
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+                h.render_to_png(format!(
+                    ".private/evidence/tabs-{stage}-{name}-{compact}.png"
+                ))
+                .unwrap();
+            }
         }
     }
 }

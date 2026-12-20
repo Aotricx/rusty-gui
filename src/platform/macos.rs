@@ -706,10 +706,11 @@ extern "C" fn view_mouse_down(this: Id, _cmd: Sel, event: Id) {
 }
 
 fn scroll_event(pos: Point, dx: f64, dy: f64, modifiers: Modifiers) -> Event {
-    // AppKit positive Y is up. UI viewport positive Y is down.
+    // AppKit already applies the user's scrolling preference. Like NSScrollView,
+    // convert content motion to viewport offsets on both axes exactly once.
     Event::Scroll {
         pos,
-        delta_x: dx as f32,
+        delta_x: -dx as f32,
         delta_y: -dy as f32,
         modifiers,
     }
@@ -1404,14 +1405,23 @@ mod tests {
     }
 
     #[test]
-    fn trackpad_preserves_fractional_deltas_in_view_coordinates() {
+    fn trackpad_matches_native_viewport_offsets_on_both_axes() {
         let pos = Point::new(10., 18.);
         let modifiers = modifiers_from_flags(1 << 17);
+        assert_eq!(
+            scroll_event(pos, 1.25, -3.75, modifiers),
+            Event::Scroll {
+                pos,
+                delta_x: -1.25,
+                delta_y: 3.75,
+                modifiers
+            }
+        );
         assert_eq!(
             scroll_event(pos, -1.25, 3.75, modifiers),
             Event::Scroll {
                 pos,
-                delta_x: -1.25,
+                delta_x: 1.25,
                 delta_y: -3.75,
                 modifiers
             }

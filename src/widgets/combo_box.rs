@@ -9,6 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 /// An editable search field with a listbox. Selection indices always refer
 /// to the original options, even while the list is filtered.
+#[derive(Debug)]
 pub struct ComboBox {
     field: SearchField,
     popup: PickList,
@@ -46,6 +47,12 @@ impl ComboBox {
         self.label = Some(label.into());
         self
     }
+    /// Changes the hint shown while the search field is empty.
+    #[must_use]
+    pub fn with_placeholder(mut self, hint: impl Into<String>) -> Self {
+        self.field = self.field.with_placeholder(hint);
+        self
+    }
     /// Shares the host's dismissal stack.
     #[must_use]
     pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
@@ -76,6 +83,10 @@ impl ComboBox {
     pub fn overlay_bounds(&self) -> Option<Rect> {
         self.popup.overlay_bounds()
     }
+    /// Dismisses the list while preserving the current query and selection.
+    pub fn close(&mut self) {
+        self.popup.close();
+    }
     /// Resets both query and selection.
     pub fn clear(&mut self) {
         self.popup.close();
@@ -100,7 +111,7 @@ impl ComboBox {
             .filter_map(|(i, (_, _, folded))| folded.contains(&needle).then_some(i))
             .collect();
     }
-    fn show(&mut self, c: &UiContext<'_>) {
+    pub(super) fn show(&mut self, c: &UiContext<'_>) {
         let options: Vec<_> = self
             .matches
             .iter()
@@ -155,6 +166,14 @@ impl Widget for ComboBox {
     ) -> EventResponse {
         if self.disabled {
             return EventResponse::IGNORED;
+        }
+        if self.is_open() && !self.popup.top() {
+            return EventResponse::IGNORED;
+        }
+        if self.is_open() && matches!(action, AccessAction::Press) {
+            if let Some(row) = self.popup.option_bounds(target, c) {
+                return crate::widget::pointer_action(self, row.center(), c);
+            }
         }
         if target == self.id() {
             if let AccessAction::SetValueText(text) = action {
