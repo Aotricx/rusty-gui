@@ -147,7 +147,8 @@ struct Slot {
     height: f32,
 }
 
-struct Demo {
+/// The artifacts screen, public so the film recorder can drive it.
+pub struct Demo {
     id: WidgetId,
     bounds: Rect,
     slots: Vec<Slot>,
@@ -187,7 +188,8 @@ impl Demo {
         }
     }
 
-    fn new(theme: &Theme, states: bool) -> Self {
+    /// Builds the main screen, or the states sheet when `states` is true.
+    pub fn new(theme: &Theme, states: bool) -> Self {
         let mut reduced_theme = theme.clone();
         reduced_theme.motion.reduced = true;
         let slots = if states {

@@ -70,7 +70,8 @@ fn fill() -> Sizing {
     Sizing::new(Length::Fill, Length::Shrink)
 }
 
-fn build(theme: &Theme) -> Scrollable<Row> {
+/// Builds the agent-run screen; public so the film recorder can drive it.
+pub fn build(theme: &Theme) -> Scrollable<Row> {
     let gap = theme.spacing.s4;
     let reasoning = Reasoning::new()
         .with_text(

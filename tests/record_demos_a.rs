@@ -2,6 +2,15 @@
 //! Run with scripts/record-demos.sh. The imported native entry points are unused.
 
 #[allow(dead_code)]
+#[path = "../examples/agent_artifacts.rs"]
+mod agent_artifacts;
+#[allow(dead_code)]
+#[path = "../examples/agent_conversation.rs"]
+mod agent_conversation;
+#[allow(dead_code)]
+#[path = "../examples/agent_work.rs"]
+mod agent_work;
+#[allow(dead_code)]
 #[path = "../examples/dashboard.rs"]
 mod dashboard;
 #[cfg(target_os = "macos")]
@@ -648,5 +657,95 @@ fn desktop_features() {
         }
     }
     assert_eq!(r.host.widget.status, "Received 2 file(s)");
+    r.finish();
+}
+
+fn count(node: &LayoutNode, label: &str) -> usize {
+    usize::from(node.label == label) + node.children.iter().map(|n| count(n, label)).sum::<usize>()
+}
+
+impl<W: Widget> Recorder<W> {
+    fn scroll(&mut self, total: f32, frames: usize) {
+        for i in 1..=frames {
+            let delta_y =
+                total * (ease(i as f32 / frames as f32) - ease((i - 1) as f32 / frames as f32));
+            self.host.dispatch(&Event::Scroll {
+                pos: self.cursor,
+                delta_y,
+                delta_x: 0.,
+                modifiers: Modifiers::default(),
+            });
+            self.wait(1);
+        }
+    }
+
+    fn theme(&mut self, theme: Theme) {
+        self.host.theme = theme;
+        self.host.layout();
+    }
+}
+
+#[test]
+#[ignore]
+fn agent_conversation() {
+    let layers = std::rc::Rc::new(std::cell::RefCell::new(LayerStack::new()));
+    let demo = agent_conversation::Demo::new(&layers);
+    let mut r = Recorder::new("agent-conversation", demo, 1180, 860);
+    assert_eq!(count(&r.host.layout(), "User message"), 1);
+    let prompt = r.bounds("PromptInput");
+    r.approach(Point::new(prompt.x + 160., prompt.y + 58.));
+    r.press(MouseButton::Left);
+    r.release(MouseButton::Left);
+    r.wait(6);
+    r.type_text("Add a dark mode toggle");
+    r.click("Send message");
+    r.bounds("0 / 4000");
+    r.wait(60);
+    r.click("High");
+    r.wait(14);
+    r.finish();
+}
+
+#[test]
+#[ignore]
+fn agent_work() {
+    let theme = Theme::default_dark();
+    let mut r = Recorder::new("agent-work", agent_work::build(&theme), 1280, 900);
+    r.click("run_tests, Running");
+    r.wait(14);
+    r.approach(Point::new(330., 560.));
+    r.scroll(420., 18);
+    r.wait(6);
+    r.click("Approve");
+    r.wait(16);
+    assert!(find(&r.host.layout(), "Approve").is_none());
+    r.wait(4);
+    r.finish();
+}
+
+#[test]
+#[ignore]
+fn agent_artifacts() {
+    let theme = Theme::default_dark();
+    let demo = agent_artifacts::Demo::new(&theme, false);
+    let mut r = Recorder::new("agent-artifacts", demo, 1360, 1060);
+    r.click("Show Failed 1");
+    r.wait(14);
+    assert!(find(&r.host.layout(), "centers text, passed, 1.25 s").is_none());
+    r.click("Show All 7");
+    r.wait(10);
+    r.click("src");
+    r.wait(12);
+    r.click("src");
+    r.wait(12);
+    r.theme(Theme::default_light());
+    r.wait(10);
+    r.click("Start talking");
+    r.wait(24);
+    r.bounds("Stop talking");
+    r.click("Show 2 internal frames");
+    r.wait(18);
+    r.theme(Theme::default_dark());
+    r.wait(2);
     r.finish();
 }

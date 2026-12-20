@@ -1,0 +1,24 @@
+{
+  "title": "rusty-gui",
+  "subtitle": "Agent UI in Rust",
+  "url": "github.com/Aotricx/rusty-gui",
+  "transpose": 5,
+  "shots": [
+    {"kind":"hero", "beats":4, "source":"agent-artifacts", "take":[[0,1],[39,40]],
+     "caption":"Agent UI widgets", "cards":[[468,620,892,896],[24,744,448,1020],[912,48,1336,396]]},
+    {"beats":10, "source":"agent-conversation", "take":[[0,16],[12,30],[40,84],[50,100],[99,165]], "color":"#66c5ff",
+     "clicks":[[24,184,782],[97,772,820]], "caption":"Stream a reply", "label":"PromptInput  /  Conversation",
+     "layers":[{"crop":[12,400,800,852],"camera":[[0,560,720,1000,-3],[10,540,690,1040,0],[50,540,688,1062,0],[99,540,690,1050,0]]}]},
+    {"beats":7, "source":"agent-work", "take":[12,103], "color":"#f9b89a",
+     "clicks":[[22,326,814],[81,579,722]], "caption":"Approve tool calls", "label":"ToolCall  /  Confirmation",
+     "layers":[{"crop":[16,380,636,880],"camera":[[0,560,700,860,4],[10,540,690,900,0],[69,540,684,930,0]]}]},
+    {"beats":5, "source":"agent-artifacts", "take":[16,66], "color":"#c4a1ff",
+     "clicks":[[29,669,135],[53,511,135]], "caption":"Filter failures", "label":"TestResults",
+     "layers":[{"crop":[460,40,900,590],"camera":[[0,560,705,570,-3],[10,540,680,596,0],[49,540,680,606,0]]}]},
+    {"beats":5, "source":"agent-artifacts", "take":[108,190], "color":"#59ead3",
+     "clicks":[[133,976,364]], "caption":"Talk to it", "label":"VoiceSession  /  Orb  /  Light",
+     "layers":[{"crop":[904,20,1344,410],"camera":[[0,540,720,700,3],[10,540,690,780,0],[49,540,690,800,0]]}]},
+    {"kind":"number","beats":3, "caption":"third-party crates", "number":"0"},
+    {"kind":"close","beats":4}
+  ]
+}

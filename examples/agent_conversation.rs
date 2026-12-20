@@ -31,7 +31,8 @@ enum Slot {
     Secure(usize),
 }
 
-struct Demo {
+/// The agent chat screen, public so the film recorder can drive it.
+pub struct Demo {
     id: WidgetId,
     conv: Conversation,
     suggestions: Suggestions,
@@ -70,7 +71,8 @@ fn cites() -> Vec<Citation> {
 }
 
 impl Demo {
-    fn new(layers: &Rc<RefCell<LayerStack>>) -> Self {
+    /// Builds the demo with seeded conversation fixtures.
+    pub fn new(layers: &Rc<RefCell<LayerStack>>) -> Self {
         let clip = MemoryClipboard::new();
         let mut conv =
             Conversation::new().with_empty_state("Ask anything", "Messages appear here.");
