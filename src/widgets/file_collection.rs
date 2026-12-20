@@ -1,0 +1,626 @@
+//! Virtualized grid and list views for a host-managed file browser.
+//! The host supplies already sorted items. Use [FileCollection::take_opened]
+//! to navigate folders or open a file without giving the widget filesystem access.
+use super::{
+    ContentFit,
+    agent::{file_tree::draw_explorer_icon, kit::RowList},
+    label, line_label,
+};
+use crate::{
+    AccessAction, AccessActionKind, AccessRole, Canvas, ClipPolicy, Color, Constraints,
+    CornerRadii, Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point,
+    Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font, scene::ImageData,
+};
+use std::{ops::Range, sync::Arc};
+
+/// Presentation style of a [FileCollection].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FileLayout {
+    /// A wrapping grid of file icons or images.
+    #[default]
+    Grid,
+    /// Rows with a sticky header and aligned metadata.
+    List,
+}
+
+/// One file or folder. Text is supplied in the host's local format.
+#[derive(Clone, Debug)]
+pub struct FileItem {
+    /// Full file or folder name, including extension.
+    pub name: String,
+    /// Whether the item represents a folder.
+    pub folder: bool,
+    /// Human-readable size or child count.
+    pub detail: String,
+    /// Modification date or relative time.
+    pub modified: String,
+    /// Optional decoded preview. Empty images fall back to the file icon.
+    pub thumbnail: Option<Arc<ImageData>>,
+}
+
+/// Geometry shared by the sticky header and each list row.
+struct Columns {
+    name: Rect,
+    modified: Option<Rect>,
+    size: Rect,
+}
+impl Columns {
+    fn new(row: Rect, t: &Theme) -> Self {
+        let s = t.spacing;
+        let inner = row.inset(Insets::symmetric(s.s2, 0.));
+        let size_w = (s.s8 * 3.).min(inner.width * 0.29);
+        let size = Rect::new(inner.right() - size_w, row.y, size_w, row.height);
+        let modified = (inner.width >= s.s8 * 13.).then(|| {
+            let w = (inner.width * 0.28).min(s.s8 * 6.);
+            Rect::new(size.x - s.s3 - w, row.y, w, row.height)
+        });
+        let end = modified.unwrap_or(size).x - s.s3;
+        Self {
+            name: Rect::new(inner.x, row.y, (end - inner.x).max(0.), row.height),
+            modified,
+            size,
+        }
+    }
+}
+
+/// Single-selection file browser surface. The default is an icon grid.
+/// Click to select, double-click to open, or tap a selected item again on
+/// touch. Arrow keys navigate, Home and End jump, Enter or Space opens.
+pub struct FileCollection {
+    id: WidgetId,
+    items: Vec<FileItem>,
+    layout: FileLayout,
+    bounds: Rect,
+    list: RowList,
+    cols: usize,
+    height: f32,
+    selected: Option<usize>,
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    opened: Option<usize>,
+    reveal: bool,
+    disabled: bool,
+    tab_entry: bool,
+}
+impl FileCollection {
+    /// Starts at the top with no selection.
+    #[must_use]
+    pub fn new(items: Vec<FileItem>) -> Self {
+        Self {
+            id: WidgetId::next(),
+            items,
+            layout: FileLayout::Grid,
+            bounds: Rect::ZERO,
+            list: RowList::default(),
+            cols: 1,
+            height: 0.,
+            selected: None,
+            hover: None,
+            pressed: None,
+            opened: None,
+            reveal: false,
+            disabled: false,
+            tab_entry: false,
+        }
+    }
+    /// Replaces the visible directory, resetting selection, scroll and pending events.
+    pub fn set_items(&mut self, items: Vec<FileItem>) {
+        self.items = items;
+        self.selected = None;
+        self.hover = None;
+        self.pressed = None;
+        self.opened = None;
+        self.list.scroll = 0.;
+    }
+    /// Switches display mode, keeping the selected item visible on relayout.
+    pub fn set_layout(&mut self, layout: FileLayout) {
+        if self.layout != layout {
+            self.layout = layout;
+            self.list.scroll = 0.;
+            self.hover = None;
+            self.pressed = None;
+            self.reveal = true;
+        }
+    }
+    /// Enables Tab entry for a standalone window. A parent usually owns traversal.
+    #[must_use]
+    pub fn with_tab_entry(mut self, enabled: bool) -> Self {
+        self.tab_entry = enabled;
+        self
+    }
+    /// Cancels pending presses and prevents user interaction while disabled.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+        self.hover = None;
+        self.pressed = None;
+    }
+    /// Selects and reveals an item. Out-of-range indices clear selection.
+    pub fn select(&mut self, index: Option<usize>) {
+        self.selected = index.filter(|&i| i < self.items.len());
+        self.reveal = true;
+        self.reveal_selection();
+    }
+    /// Selected index in the current directory.
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+    /// Takes the latest activation request once.
+    pub fn take_opened(&mut self) -> Option<usize> {
+        self.opened.take()
+    }
+    fn rows(&self) -> usize {
+        self.items.len().div_ceil(self.cols)
+    }
+    fn reveal_selection(&mut self) {
+        if self.height > 0. && !self.list.bounds.is_empty() {
+            if let Some(i) = self.selected {
+                self.list.reveal(i / self.cols, self.rows(), self.height);
+            }
+            self.reveal = false;
+        }
+    }
+    fn visible(&self) -> Range<usize> {
+        let rows = self.list.range(self.rows(), self.height);
+        rows.start * self.cols..(rows.end * self.cols).min(self.items.len())
+    }
+    fn rect(&self, index: usize) -> Rect {
+        let row = self.list.row(index / self.cols, self.height);
+        let step = (row.width + self.list.gap) / self.cols as f32;
+        Rect::new(
+            row.x + step * (index % self.cols) as f32,
+            row.y,
+            (step - self.list.gap).max(0.),
+            row.height,
+        )
+    }
+    fn hit(&self, pos: Point) -> Option<usize> {
+        let row = self.list.hit(pos, self.rows(), self.height)?;
+        let col = ((pos.x - self.list.bounds.x) * self.cols as f32
+            / (self.list.bounds.width + self.list.gap)) as usize;
+        let i = row * self.cols + col;
+        (i < self.items.len() && self.rect(i).contains_half_open(pos)).then_some(i)
+    }
+    fn fill(&self, i: usize, t: &Theme) -> Color {
+        let p = &t.palette;
+        if self.hover == Some(i) && self.pressed == Some(i) {
+            p.press
+        } else if self.selected == Some(i) {
+            p.selected
+        } else if self.hover == Some(i) {
+            p.hover
+        } else {
+            p.surface
+        }
+    }
+    fn icon(&self, c: &mut Canvas<'_>, item: &FileItem, frame: Rect, t: &Theme) {
+        if let Some(data) = item
+            .thumbnail
+            .as_ref()
+            .filter(|data| !data.is_empty() && !item.folder)
+        {
+            let natural = Size::new(data.width() as f32, data.height() as f32);
+            let rect = ContentFit::Contain.bounds(natural, frame);
+            let radius = CornerRadii::all(if self.layout == FileLayout::Grid {
+                t.radii.sm
+            } else {
+                t.radii.xs
+            });
+            c.draw_elevation_shadow(rect, radius, 1, t.mode);
+            c.draw_shared_image(data, rect, rect, radius, 1.);
+            c.stroke_rounded_rect(rect, radius, t.border_width(), t.palette.border_subtle);
+        } else {
+            draw_explorer_icon(c, frame, &item.name, item.folder, t);
+        }
+    }
+    fn draw_header(&self, c: &mut Canvas<'_>, t: &Theme) {
+        let p = &t.palette;
+        let r = Rect::new(
+            self.list.bounds.x,
+            self.bounds.y,
+            self.list.bounds.width,
+            t.control_heights.md,
+        );
+        let cols = Columns::new(r, t);
+        label(c, cols.name, "Name", t.type_scale.label, p.muted, false);
+        label(c, cols.size, "Size", t.type_scale.label, p.muted, false);
+        if let Some(rect) = cols.modified {
+            label(c, rect, "Modified", t.type_scale.label, p.muted, false);
+        }
+        c.fill_rect(
+            Rect::new(
+                self.bounds.x,
+                r.bottom() - t.border_width(),
+                self.bounds.width,
+                t.border_width(),
+            ),
+            p.border_subtle,
+        );
+    }
+    fn draw_item(&self, c: &mut Canvas<'_>, i: usize, ctx: &UiContext<'_>) {
+        let item = &self.items[i];
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let r = self.rect(i);
+        let radii = CornerRadii::all(t.radii.md);
+        let fill = self.fill(i, t);
+        let selected = self.selected == Some(i);
+        let muted = if fill.contrast_ratio(p.muted) >= 4.5 {
+            p.muted
+        } else {
+            p.text
+        };
+        let text = if self.disabled { muted } else { p.text };
+        if fill != p.surface {
+            c.fill_rounded_rect(r, radii, fill);
+        }
+        if selected && !self.disabled {
+            c.stroke_rounded_rect(r, radii, t.border_width(), p.accent_ink);
+        }
+        if !self.disabled && ctx.is_focus_visible(self.id) && i == self.selected.unwrap_or(0) {
+            c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);
+        }
+        match self.layout {
+            FileLayout::Grid => {
+                let d = s.s8 * 2.;
+                let icon = Rect::new(r.center().x - d * 0.5, r.y + s.s2, d, d);
+                let preview = if item.thumbnail.is_some() && !item.folder {
+                    Rect::new(r.x + s.s3, icon.y, (r.width - s.s3 * 2.).max(0.), d)
+                } else {
+                    icon
+                };
+                self.icon(c, item, preview, t);
+                let title = Rect::new(
+                    r.x + s.s1,
+                    icon.bottom() + s.s1_5,
+                    r.width - s.s2,
+                    font::line_height(t.type_scale.copy),
+                );
+                label(c, title, &item.name, t.type_scale.copy, text, true);
+                if !item.detail.is_empty() {
+                    let detail = Rect::new(
+                        title.x,
+                        title.bottom() + s.s0_5,
+                        title.width,
+                        font::line_height(t.type_scale.meta),
+                    );
+                    line_label(
+                        c,
+                        detail,
+                        &item.detail,
+                        t.type_scale.meta,
+                        FontWeight::Regular,
+                        muted,
+                        true,
+                    );
+                }
+            }
+            FileLayout::List => {
+                let cols = Columns::new(r, t);
+                let d = t.control_heights.xs;
+                let icon = Rect::new(cols.name.x, r.center().y - d * 0.5, d, d);
+                self.icon(c, item, icon, t);
+                let x = icon.right() + s.s2;
+                let mut title = Rect::new(x, r.y, cols.name.right() - x, r.height);
+                if let Some(modified) = cols.modified {
+                    line_label(
+                        c,
+                        modified,
+                        &item.modified,
+                        t.type_scale.label,
+                        FontWeight::Regular,
+                        muted,
+                        false,
+                    );
+                } else if !item.modified.is_empty() {
+                    let meta_h = font::line_height(t.type_scale.meta);
+                    title.height = font::line_height(t.type_scale.copy);
+                    title.y = r.center().y - (title.height + meta_h + s.s0_5) * 0.5;
+                    let meta = Rect::new(title.x, title.bottom() + s.s0_5, title.width, meta_h);
+                    line_label(
+                        c,
+                        meta,
+                        &item.modified,
+                        t.type_scale.meta,
+                        FontWeight::Regular,
+                        muted,
+                        false,
+                    );
+                }
+                label(c, title, &item.name, t.type_scale.copy, text, false);
+                line_label(
+                    c,
+                    cols.size,
+                    &item.detail,
+                    t.type_scale.label,
+                    FontWeight::Regular,
+                    muted,
+                    false,
+                );
+            }
+        }
+    }
+}
+impl Widget for FileCollection {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let unit = ctx.theme.spacing.s8;
+        c.constrain(Size::new(unit * 20., unit * 12.))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let header = if self.layout == FileLayout::List {
+            t.control_heights.md
+        } else {
+            0.
+        };
+        let body = Rect::new(r.x, r.y + header, r.width, (r.height - header).max(0.));
+        let viewport = body.inset(Insets::symmetric(s.s2, t.focus_offset + t.focus_width));
+        let old = (self.list.bounds.size(), self.height, self.cols);
+        self.bounds = r;
+        self.list.bounds = viewport;
+        self.list.gap = s.touch_gap;
+        self.cols = 1;
+        self.height = match self.layout {
+            FileLayout::Grid => {
+                let cell = s.s8 * 3. + s.s4;
+                self.cols = (((viewport.width + self.list.gap) / (cell + self.list.gap)).floor()
+                    as usize)
+                    .max(1);
+                s.s2 + s.s8 * 2.
+                    + s.s1_5
+                    + font::line_height(t.type_scale.copy)
+                    + s.s0_5
+                    + font::line_height(t.type_scale.meta)
+                    + s.s1
+            }
+            FileLayout::List => {
+                if Columns::new(viewport, t).modified.is_none() {
+                    t.control_heights.touch
+                } else {
+                    ctx.control_height().max(t.control_heights.lg)
+                }
+            }
+        };
+        if self.reveal || old != (viewport.size(), self.height, self.cols) {
+            self.reveal_selection();
+        }
+        self.list.clamp(self.rows(), self.height);
+        let enabled = !self.items.is_empty() && !self.disabled;
+        let title = if self.items.is_empty() {
+            "No items"
+        } else {
+            "Files"
+        };
+        let mut root = LayoutNode::new(self.id, "FileCollection", WidgetRole::Control, r)
+            .with_clip_policy(ClipPolicy::ScrollViewport)
+            .with_interactive(enabled)
+            .with_semantics(
+                Semantics::new(AccessRole::ListBox)
+                    .named(title)
+                    .disabled(!enabled),
+            );
+        for i in self.visible() {
+            let f = &self.items[i];
+            let kind = if f.folder { "Folder" } else { "File" };
+            let sem = Semantics::new(AccessRole::ListBoxOption)
+                .named(&f.name)
+                .described(format!("{kind}, {}, {}", f.detail, f.modified))
+                .selected(self.selected == Some(i))
+                .disabled(self.disabled)
+                .with_actions(&[AccessActionKind::Focus, AccessActionKind::Press]);
+            root.children.push(
+                LayoutNode::new(
+                    self.id.derived(i as u32),
+                    &f.name,
+                    WidgetRole::Control,
+                    self.rect(i),
+                )
+                .with_semantics(sem)
+                .with_interactive(enabled)
+                .with_contrast(t.palette.text, self.fill(i, t), false),
+            );
+        }
+        root
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        c.push_clip(self.bounds);
+        if self.layout == FileLayout::List {
+            self.draw_header(c, t);
+        }
+        let body = self.list.bounds.inflate(t.focus_offset + t.focus_width);
+        c.push_clip(body);
+        if self.items.is_empty() {
+            let d = s.s8;
+            let center = body.center();
+            super::draw_icon(
+                c,
+                Rect::new(center.x - d * 0.5, center.y - d, d, d),
+                super::IconName::Folder,
+                t.focus_width,
+                t.palette.muted,
+            );
+            label(
+                c,
+                Rect::new(body.x, center.y + s.s1, body.width, t.control_heights.sm),
+                "No items",
+                t.type_scale.copy,
+                t.palette.muted,
+                true,
+            );
+        }
+        for i in self.visible() {
+            self.draw_item(c, i, ctx);
+        }
+        c.pop_clip();
+        let mut thumb = self.list;
+        thumb.bounds.width += s.s2;
+        thumb.thumb(c, self.rows(), self.height, t);
+        c.pop_clip();
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.disabled || self.items.is_empty() {
+            return EventResponse::IGNORED;
+        }
+        let before = (self.hover, self.pressed);
+        let focus = EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        };
+        match event {
+            Event::PointerMove(pos) => self.hover = self.hit(*pos),
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.hover = self.hit(*pos);
+                self.pressed = self.hover;
+                if self.pressed.is_some() {
+                    return focus;
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.hover = self.hit(*pos);
+                if let Some(i) = self.pressed.take() {
+                    if self.hover == Some(i) {
+                        if ctx.compact && self.selected == Some(i) {
+                            self.opened = Some(i);
+                        }
+                        self.select(Some(i));
+                    }
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count: 2,
+                ..
+            } => {
+                self.pressed = None;
+                if let Some(i) = self.hit(*pos) {
+                    self.select(Some(i));
+                    self.opened = Some(i);
+                    return focus;
+                }
+            }
+            Event::FocusLost => {
+                self.pressed = None;
+                self.hover = None;
+            }
+            Event::Scroll { pos, delta_y, .. } if self.bounds.contains_half_open(*pos) => {
+                if self.list.scroll_by(*delta_y, self.rows(), self.height) {
+                    self.pressed = None;
+                    self.hover = self.hit(*pos);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+                ..
+            } if self.tab_entry && !ctx.is_focused(self.id) => {
+                if self.selected.is_none() {
+                    self.select(Some(if modifiers.shift {
+                        self.items.len() - 1
+                    } else {
+                        0
+                    }));
+                }
+                return focus;
+            }
+            Event::KeyDown { key, modifiers, .. }
+                if ctx.is_focused(self.id) && !modifiers.primary() && !modifiers.alt =>
+            {
+                let last = self.items.len() - 1;
+                let i = self.selected.unwrap_or(0);
+                let page = ((self.list.bounds.height / (self.height + self.list.gap)).floor()
+                    as usize)
+                    .max(1)
+                    * self.cols;
+                let next = match key {
+                    Key::Home => 0,
+                    Key::End => last,
+                    Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+                        if self.selected.is_none() =>
+                    {
+                        0
+                    }
+                    Key::ArrowLeft => i.saturating_sub(1),
+                    Key::ArrowRight => (i + 1).min(last),
+                    Key::ArrowUp => {
+                        if i < self.cols {
+                            i
+                        } else {
+                            i - self.cols
+                        }
+                    }
+                    Key::ArrowDown => {
+                        if i / self.cols == last / self.cols {
+                            i
+                        } else {
+                            (i + self.cols).min(last)
+                        }
+                    }
+                    Key::PageUp => i.saturating_sub(page),
+                    Key::PageDown => (i + page).min(last),
+                    Key::Enter | Key::Character(' ') => {
+                        self.opened = Some(i);
+                        i
+                    }
+                    Key::Escape if self.pressed.is_some() => {
+                        self.pressed = None;
+                        return EventResponse::HANDLED_REPAINT;
+                    }
+                    _ => return EventResponse::IGNORED,
+                };
+                self.pressed = None;
+                self.hover = None;
+                self.select(Some(next));
+                return EventResponse::HANDLED_REPAINT;
+            }
+            _ => {}
+        }
+        EventResponse {
+            needs_repaint: before != (self.hover, self.pressed),
+            ..EventResponse::IGNORED
+        }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if self.disabled {
+            return EventResponse::IGNORED;
+        }
+        let Some(i) = self
+            .visible()
+            .find(|&i| self.id.derived(i as u32) == target)
+        else {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        };
+        match action {
+            AccessAction::Press => self.opened = Some(i),
+            AccessAction::Focus => {}
+            _ => return EventResponse::IGNORED,
+        }
+        self.select(Some(i));
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
+    }
+}

@@ -418,7 +418,10 @@ fn audit_and_render_all_controls() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
             let pixels = render(&theme, compact);
-            assert_ne!(pixels.pixel(100, 48), theme.palette.bg);
+            // The selected thumb can share the canvas color. Check both sides of its edge.
+            assert_eq!(pixels.pixel(100, 34), theme.palette.surface_sunken);
+            assert_eq!(pixels.pixel(100, 48), theme.palette.surface_control);
+            assert_ne!(pixels.pixel(100, 34), pixels.pixel(100, 48));
             if std::env::var_os("RICH_CONTROLS_SNAPSHOTS").is_some() {
                 std::fs::create_dir_all(".private/evidence").unwrap_or_else(|e| panic!("{e}"));
                 png::write_png(
@@ -472,4 +475,384 @@ fn hue_track_edges_have_subpixel_coverage() {
     let y = (2. * r.center().y - t.spacing.s4) as u32;
     let edge = (x..x + 16).any(|i| (1..255).contains(&pixels.pixel(i, y).a));
     assert!(edge, "expected antialiasing at hue endcap");
+}
+
+#[test]
+fn document_underline_spans_title_and_close_even_on_hover() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let ctx = context(&t, compact);
+            let mut docs = documents();
+            let r = Rect::new(16., 16., 480., ctx.control_height());
+            let n = docs.layout(r, &ctx);
+            assert!(audit_tree(&n, Rect::new(0., 0., 512., 80.), compact).is_empty());
+            let close = docs.close_bounds(0);
+            docs.handle_event(&Event::PointerMove(close.center()), &ctx);
+            let mut pix = Pixmap::new(512, 80, 2.);
+            docs.paint(&mut pix.canvas(), &ctx);
+            let y = ((r.bottom() - t.focus_width * 0.5) * 2.) as u32;
+            for x in [
+                r.x + t.spacing.s0_5,
+                close.center().x,
+                close.right() - t.spacing.s0_5,
+            ] {
+                assert_eq!(pix.pixel((x * 2.) as u32, y), t.palette.accent_ink);
+            }
+        }
+    }
+}
+
+#[test]
+fn hover_and_press_fills_leave_a_clear_lane_above_tab_underlines() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let ctx = context(&t, compact);
+            let check = |w: &mut dyn Widget, slot: Rect, pos: Point| {
+                w.handle_event(&Event::PointerMove(pos), &ctx);
+                for pressed in [false, true] {
+                    if pressed {
+                        pointer(w, &ctx, pos, MouseButton::Left, true);
+                    }
+                    let mut pix = Pixmap::new(512, 160, 2.);
+                    w.paint(&mut pix.canvas(), &ctx);
+                    let top = slot.bottom() - t.focus_width;
+                    let x = (pos.x * 2.) as u32;
+                    assert_eq!(pix.pixel(x, (top * 2.) as u32 + 1), t.palette.accent_ink);
+                    for y in ((top - t.spacing.s1) * 2.) as u32..(top * 2.) as u32 {
+                        assert_eq!(
+                            pix.pixel(x, y).a,
+                            0,
+                            "paint touched underline at {pos:?} pressed={pressed}"
+                        );
+                    }
+                }
+            };
+            for columns in [2, 3] {
+                let mut page = tabs(TabsVariant::Underline)
+                    .with_columns(columns)
+                    .with_selected("c");
+                let size = page.measure(Constraints::loose(Size::new(480., 140.)), &ctx);
+                let root = page.layout(Rect::new(16., 8., 480., size.height), &ctx);
+                assert!(audit_tree(&root, Rect::new(0., 0., 512., 160.), compact).is_empty());
+                let slot = page.tab_bounds(2);
+                check(&mut page, slot, slot.center());
+            }
+            for close in [false, true] {
+                let mut docs = documents();
+                docs.layout(Rect::new(16., 8., 480., ctx.control_height()), &ctx);
+                let slot = if close {
+                    docs.close_bounds(0)
+                } else {
+                    docs.tab_bounds(0)
+                };
+                check(&mut docs, slot, slot.center());
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_light_pills_have_a_visible_edge_on_the_recessed_track() {
+    let theme = Theme::default_light();
+    for compact in [false, true] {
+        let ctx = context(&theme, compact);
+        for mut w in [
+            Box::new(segments()) as Box<dyn Widget>,
+            Box::new(tabs(TabsVariant::Pill)),
+        ] {
+            let size = w.measure(Constraints::loose(Size::new(440., 80.)), &ctx);
+            let root = w.layout(Rect::new(0., 0., 440., size.height), &ctx);
+            assert!(audit_tree(&root, Rect::new(0., 0., 440., 80.), compact).is_empty());
+            let mut pixels = Pixmap::new(440, 80, 2.);
+            w.paint(&mut pixels.canvas(), &ctx);
+            let x = (root.children[0].bounds.center().x * 2.) as u32;
+            assert_eq!(pixels.pixel(x, 1), theme.palette.border);
+            let track = pixels.pixel(x, 3);
+            assert_eq!(track, theme.palette.surface_sunken);
+            assert!(
+                (4..(theme.spacing.s1_5 * 2.) as u32)
+                    .any(|y| { pixels.pixel(x, y).contrast_ratio(track) >= 3. }),
+                "missing selection edge on {}",
+                root.label
+            );
+        }
+    }
+}
+
+#[test]
+fn overflow_fades_follow_hidden_documents_and_clear_on_resize() {
+    for t in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            let ctx = context(&t, compact);
+            let mut docs = DocumentTabs::new(
+                (0..8)
+                    .map(|i| DocumentTab::new(i.to_string(), format!("Note {i}")))
+                    .collect(),
+            );
+            let r = Rect::new(16., 16., 440., ctx.control_height());
+            let viewport = Rect::new(0., 0., 500., 100.);
+            let check = |w: &mut DocumentTabs, left: bool, right: bool| {
+                let n = w.layout(r, &ctx);
+                let findings = audit_tree(&n, viewport, compact);
+                assert!(findings.is_empty(), "{findings:?}");
+                let mut image = Pixmap::new(500, 100, 2.);
+                w.paint(&mut image.canvas(), &ctx);
+                let y = (r.center().y * 2.) as u32;
+                let first = n
+                    .children
+                    .iter()
+                    .find(|n| n.label.starts_with("Note "))
+                    .unwrap()
+                    .bounds
+                    .x;
+                let last = n
+                    .children
+                    .iter()
+                    .rev()
+                    .find(|n| n.label.starts_with("Close Note "))
+                    .unwrap()
+                    .bounds
+                    .right();
+                for (x, step, expected) in [(first, 1., left), (last, -1., right)] {
+                    let alpha = |d: f32| image.pixel(((x + step * d) * 2.) as u32, y).a;
+                    if expected {
+                        assert!(
+                            alpha(1.) > alpha(5.),
+                            "no fade at {x}: {} {}",
+                            alpha(1.),
+                            alpha(5.)
+                        );
+                    } else {
+                        assert_eq!(alpha(1.), 0);
+                    }
+                }
+            };
+            check(&mut docs, false, true);
+            let scroll = Event::Scroll {
+                pos: r.center(),
+                delta_x: 1.,
+                delta_y: 0.,
+                modifiers: Modifiers::default(),
+            };
+            docs.handle_event(&scroll, &ctx);
+            check(&mut docs, true, true);
+            for _ in 0..8 {
+                docs.handle_event(&scroll, &ctx);
+            }
+            check(&mut docs, true, false);
+            assert_eq!(docs.selected(), Some("0"));
+            let wide = Rect::new(r.x, r.y, 1500., r.height);
+            docs.layout(wide, &ctx);
+            assert!(!docs.tab_bounds(0).is_empty() && !docs.tab_bounds(7).is_empty());
+            let mut image = Pixmap::new(1540, 100, 2.);
+            docs.paint(&mut image.canvas(), &ctx);
+            let x = docs.close_bounds(7).right() - 1.;
+            assert_eq!(
+                image.pixel((x * 2.) as u32, (r.center().y * 2.) as u32).a,
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_trackpad_accumulates_motion_and_ignores_the_release_delta() {
+    let theme = Theme::default_light();
+    let ctx = context(&theme, false);
+    let mut w = DocumentTabs::new(
+        (0..12)
+            .map(|i| DocumentTab::new(i.to_string(), format!("Draft {i}")))
+            .collect(),
+    );
+    let r = Rect::new(8., 8., 480., ctx.control_height());
+    w.layout(r, &ctx);
+    let pos = r.center();
+    let scroll = |delta_x, delta_y| Event::Scroll {
+        pos,
+        delta_x,
+        delta_y,
+        modifiers: Modifiers::default(),
+    };
+    w.handle_event(
+        &Event::ScrollPhase {
+            pos,
+            phase: ScrollPhase::Began,
+        },
+        &ctx,
+    );
+    let small = scroll(ctx.control_height() * 0.5, -1.);
+    let event = w.handle_event(&small, &ctx);
+    assert!(event.handled && !event.needs_repaint);
+    assert!(!w.tab_bounds(0).is_empty());
+    w.handle_event(&small, &ctx);
+    assert!(w.tab_bounds(0).is_empty());
+    assert!(!w.tab_bounds(1).is_empty());
+    w.handle_event(&scroll(0., 0.), &ctx);
+    w.handle_event(
+        &Event::ScrollPhase {
+            pos,
+            phase: ScrollPhase::Ended,
+        },
+        &ctx,
+    );
+    assert!(w.tab_bounds(0).is_empty());
+    w.handle_event(&scroll(0., -1.), &ctx);
+    assert!(!w.tab_bounds(0).is_empty());
+    assert_eq!(w.selected(), Some("0"));
+}
+
+#[test]
+fn tab_dropdown_routes_layer_accessibility_and_outside_presses() {
+    let theme = Theme::default_light();
+    let layers = std::rc::Rc::new(std::cell::RefCell::new(LayerStack::new()));
+    let mut w = documents().with_layers(layers.clone());
+    let ctx = focus(&mut w, context(&theme, false));
+    let r = Rect::new(16., 280., 320., ctx.control_height());
+    let view = Rect::new(0., 0., 360., 340.);
+    w.set_viewport(view);
+    let tree = w.layout(r, &ctx);
+    let trigger = tree
+        .children
+        .iter()
+        .find(|n| n.label == "Search tabs")
+        .unwrap()
+        .id;
+    assert!(
+        w.handle_accessibility_action(trigger, &AccessAction::Press, &ctx)
+            .handled
+    );
+    let tree = w.layout(r, &ctx);
+    let field = &tree.children[0];
+    assert_eq!(layers.borrow().top_interactive(), Some(field.id));
+    assert!(audit_tree(&tree, view, false).is_empty());
+    assert!(
+        w.handle_accessibility_action(field.id, &AccessAction::SetValueText("pla".into()), &ctx)
+            .handled
+    );
+    let tree = w.layout(r, &ctx);
+    let popup = tree.children[0]
+        .children
+        .iter()
+        .find(|n| n.label == "Listbox")
+        .unwrap();
+    assert!(popup.bounds.bottom() < r.y);
+    let row = &popup.children[0];
+    assert_eq!(row.label, "Plan");
+    assert!(
+        w.handle_accessibility_action(row.id, &AccessAction::Press, &ctx)
+            .handled
+    );
+    assert_eq!(w.selected(), Some("b"));
+    assert!(!w.is_open() && layers.borrow().top_interactive().is_none());
+    press(&mut w, &ctx, Key::ArrowDown);
+    pointer(&mut w, &ctx, Point::new(4., 4.), MouseButton::Left, true);
+    assert!(!w.is_open() && layers.borrow().top_interactive().is_none());
+    assert_eq!(w.selected(), Some("b"));
+}
+
+#[test]
+fn strip_edges_match_reachable_tabs_even_on_a_one_slot_first_layout() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let c = context(&theme, compact);
+            let mut docs = DocumentTabs::new(
+                ["Tasks", "Brief", "Sketch"]
+                    .map(|s| DocumentTab::new(s, s))
+                    .into(),
+            )
+            .with_selected("Sketch");
+            let w = if compact { 230. } else { 156. };
+            let b = Rect::new(8., 8., w, c.control_height());
+            let root = docs.layout(b, &c);
+            assert!(audit_tree(&root, Rect::new(0., 0., 280., 80.), compact).is_empty());
+            assert!(!docs.tab_bounds(2).is_empty());
+            let ctx = UiContext {
+                focused: Some(docs.id()),
+                ..c
+            };
+            for (key, left, right) in [
+                (Key::End, true, false),
+                (Key::ArrowLeft, true, true),
+                (Key::Home, false, true),
+            ] {
+                press(&mut docs, &ctx, key);
+                docs.layout(b, &c);
+                let mut image = Pixmap::new(280, 80, 2.);
+                docs.paint(&mut image.canvas(), &c);
+                let first = (0..3)
+                    .find(|&i| !docs.tab_bounds(i).is_empty())
+                    .unwrap_or_else(|| panic!("Missing tab"));
+                let end = docs.close_bounds(first).right();
+                for (edge, d, visible) in [(b.x, 1., left), (end, -1., right)] {
+                    // An edge hint spans the whole lane height, even above the
+                    // labels. A center-only shadow looks like an inset tab.
+                    let alpha = |offset: f32| {
+                        image
+                            .pixel(((edge + d * offset) * 2.) as u32, ((b.y + 1.) * 2.) as u32)
+                            .a
+                    };
+                    assert_eq!(alpha(1.) > 0, visible, "{key:?} edge {edge}");
+                    if visible {
+                        assert!(alpha(1.) > alpha(8.) && alpha(8.) > alpha(16.));
+                    }
+                }
+                assert_eq!(
+                    image
+                        .pixel(((end + 1.) * 2.) as u32, ((b.y + 1.) * 2.) as u32)
+                        .a,
+                    0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "2x comparison of the start, middle, end and fully visible strip"]
+fn inspect_document_edges() -> std::io::Result<()> {
+    std::fs::create_dir_all(".private/evidence")?;
+    for (theme, name) in [
+        (Theme::default_light(), "light"),
+        (Theme::default_dark(), "dark"),
+    ] {
+        let c = context(&theme, false);
+        let mut img = Pixmap::new(540, 224, 2.);
+        img.canvas().clear(theme.palette.surface);
+        for (i, index) in [0, 2, 4, 0].into_iter().enumerate() {
+            let mut strip = DocumentTabs::new(
+                [
+                    "Index", "Map", "Notes", "Plan", "Tasks", "Brief", "Sketch", "Review", "Note 1",
+                ]
+                .into_iter()
+                .take(if i == 3 { 4 } else { 9 })
+                .map(|s| DocumentTab::new(s, s))
+                .collect(),
+            );
+            let r = Rect::new(16., 12. + 56. * i as f32, 508., c.control_height());
+            strip.layout(r, &c);
+            for _ in 0..index {
+                strip.handle_event(
+                    &Event::Scroll {
+                        pos: r.center(),
+                        delta_x: 1.,
+                        delta_y: 0.,
+                        modifiers: Modifiers::default(),
+                    },
+                    &c,
+                );
+            }
+            let ctx = UiContext {
+                focused: Some(strip.id()),
+                ..c
+            };
+            if i == 2 {
+                press(&mut strip, &ctx, Key::End);
+            }
+            let node = strip.layout(r, &c);
+            assert!(audit_tree(&node, r, false).is_empty());
+            strip.paint(&mut img.canvas(), &c);
+        }
+        png::write_png(format!(".private/evidence/document-edges-{name}.png"), &img)?;
+    }
+    Ok(())
 }

@@ -16,7 +16,7 @@ pub(in crate::platform) mod desktop {
     use crate::{
         Event, Insets, Pixmap, Point, Rect, Size, UiContext, Widget, WidgetId, WindowConfig,
         input::{PointerInfo, PointerKind},
-        platform::{HostInput, WindowHandle},
+        platform::{HostInput, WindowHandle, motion::MotionPreference},
         renderer::{CpuSurface, PhysicalSize},
     };
     use std::time::Instant;
@@ -29,6 +29,7 @@ pub(in crate::platform) mod desktop {
     pub(in crate::platform) struct Host {
         widget: Box<dyn Widget>,
         config: WindowConfig,
+        preference: MotionPreference,
         focus: Option<WidgetId>,
         pub(in crate::platform) input: HostInput,
         pub(in crate::platform) last_tick: Option<Instant>,
@@ -106,6 +107,7 @@ pub(in crate::platform) mod desktop {
         ) -> Result<Self, String> {
             let pixmap = surface(config.width, config.height)?;
             let handle = config.handle.clone();
+            let preference = MotionPreference::new(&config.theme);
             let mut host = Self {
                 handle,
                 native_pointer: None,
@@ -113,6 +115,7 @@ pub(in crate::platform) mod desktop {
                 widget: Box::new(widget),
                 config,
                 pixmap,
+                preference,
                 bgra: Vec::new(),
                 painter: crate::paint::FramePainter::new(),
                 backdrop: crate::paint::CpuBackdrop::new(),
@@ -160,6 +163,13 @@ pub(in crate::platform) mod desktop {
             };
             host.kind = kind;
             Ok(host)
+        }
+
+        pub(in crate::platform) fn update_motion(&mut self, reduced: bool) {
+            if self.preference.apply(&mut self.config.theme, reduced) {
+                self.dirty = true;
+                self.dispatch(Event::Tick { dt_ms: 0. });
+            }
         }
 
         /// Normal window or overlay panel.
@@ -947,6 +957,13 @@ mod x11 {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
+    struct Property {
+        header: Header,
+        atom: Xid,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Client {
         header: Header,
         message_type: Xid,
@@ -957,9 +974,11 @@ mod x11 {
     #[repr(C)]
     union XEvent {
         kind: i32,
+        header: Header,
         input: Input,
         configure: Configure,
         client: Client,
+        property: Property,
         pad: [c_long; 24],
     }
 
@@ -1007,6 +1026,11 @@ mod x11 {
 
     xlib! {
         XOpenDisplay(*const c_char) -> Handle;
+        XGetSelectionOwner(Handle,Xid) -> Xid;
+        XGrabServer(Handle) -> i32;
+        XUngrabServer(Handle) -> i32;
+        XGetWindowProperty(Handle,Xid,Xid,c_long,c_long,i32,Xid,*mut Xid,*mut i32,*mut c_ulong,*mut c_ulong,*mut *mut u8) -> i32;
+        XFree(Handle) -> i32;
         XCloseDisplay(Handle) -> i32;
         XDefaultScreen(Handle) -> i32;
         XRootWindow(Handle, i32) -> Xid;
@@ -1152,6 +1176,10 @@ mod x11 {
         root: Xid,
         protocols: Xid,
         delete: Xid,
+        settings_selection: Xid,
+        settings_property: Xid,
+        manager_atom: Xid,
+        manager: std::cell::Cell<Xid>,
     }
 
     impl Drop for Conn {
@@ -1163,6 +1191,62 @@ mod x11 {
     }
 
     impl Conn {
+        fn reduced_motion(&self) -> bool {
+            let x = &self.x;
+            let d = self.display;
+            let (mut actual, mut format, mut len, mut remaining, mut data) =
+                (0, 0, 0, 0, null_mut());
+            // SAFETY: keep the owner alive across subscription and bounded
+            // property read. Release the server before parsing or dispatching.
+            unsafe {
+                (x.XGrabServer)(d);
+                let owner = (x.XGetSelectionOwner)(d, self.settings_selection);
+                if owner == 0 || owner == self.root {
+                    self.manager.set(0);
+                    (x.XUngrabServer)(d);
+                    (x.XFlush)(d);
+                    return false;
+                }
+                if owner != self.manager.get() {
+                    (x.XSelectInput)(d, owner, (1 << 17) | (1 << 22)); // structure and property changes
+                    self.manager.set(owner);
+                }
+                // XGetWindowProperty counts 32-bit units. Limit input to 256 KiB.
+                let property = self.settings_property;
+                let status = (x.XGetWindowProperty)(
+                    d,
+                    owner,
+                    property,
+                    0,
+                    65536,
+                    0,
+                    property,
+                    &mut actual,
+                    &mut format,
+                    &mut len,
+                    &mut remaining,
+                    &mut data,
+                );
+                (x.XUngrabServer)(d);
+                (x.XFlush)(d);
+                if data.is_null() {
+                    return false;
+                }
+                let reduced = status == 0
+                    && actual == property
+                    && format == 8
+                    && remaining == 0
+                    && len <= 262144
+                    && crate::platform::motion::xsettings_reduced(std::slice::from_raw_parts(
+                        data,
+                        len as usize,
+                    ))
+                    .unwrap_or(false);
+                (x.XFree)(data.cast());
+                reduced
+            }
+        }
+
         fn open() -> Result<Rc<Self>, String> {
             let x = Xlib::load()?;
             unsafe {
@@ -1171,12 +1255,20 @@ mod x11 {
                     return Err("Cannot open X11 display. Check DISPLAY or use platform::headless::HeadlessHost.".into());
                 }
                 let screen = (x.XDefaultScreen)(display);
+                let selection =
+                    CString::new(format!("_XSETTINGS_S{screen}")).map_err(|e| e.to_string())?;
+                // Subscribe once per connection to ICCCM manager announcements.
+                (x.XSelectInput)(display, (x.XRootWindow)(display, screen), 1 << 17);
                 Ok(Rc::new(Self {
                     xext: Xext::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
                     root: (x.XRootWindow)(display, screen),
                     screen,
+                    settings_selection: (x.XInternAtom)(display, selection.as_ptr(), 0),
+                    settings_property: (x.XInternAtom)(display, c"_XSETTINGS_SETTINGS".as_ptr(), 0),
+                    manager_atom: (x.XInternAtom)(display, c"MANAGER".as_ptr(), 0),
+                    manager: std::cell::Cell::new(0),
                     display,
                     x,
                 }))
@@ -1617,6 +1709,7 @@ mod x11 {
     const EXPOSE: i32 = 12;
     const DESTROY: i32 = 17;
     const CONFIGURE: i32 = 22;
+    const PROPERTY_NOTIFY: i32 = 28;
     const CLIENT_MESSAGE: i32 = 33;
     /// X server timestamp (milliseconds) widened to 64 bits.
     #[allow(clippy::unnecessary_cast)]
@@ -1759,8 +1852,9 @@ mod x11 {
             let id = settings.id.unwrap_or_else(WindowId::next);
             let window =
                 Window::open(&self.conn, &settings).map_err(WindowError::CreationFailed)?;
-            let host =
+            let mut host =
                 Host::with_content(settings, content).map_err(WindowError::CreationFailed)?;
+            host.update_motion(self.conn.reduced_motion());
             if let Some(handle) = host.handle() {
                 let wake = Arc::clone(&self.wake);
                 handle.bind(Arc::new(move || wake.poke()));
@@ -1797,7 +1891,30 @@ mod x11 {
         /// Routes one X event to the window it belongs to.
         fn route(&mut self, event: &XEvent) -> Result<(), String> {
             // Every event type shares the header prefix.
-            let target = unsafe { event.input.header.window };
+            let target = unsafe { event.header.window };
+            // XSettings belongs to the display, so update all windows before routing by ID.
+            let settings_changed = unsafe {
+                match event.kind {
+                    CLIENT_MESSAGE => {
+                        event.client.message_type == self.conn.manager_atom
+                            && event.client.format == 32
+                            && event.client.data[1] as Xid == self.conn.settings_selection
+                    }
+                    PROPERTY_NOTIFY | DESTROY => {
+                        target == self.conn.manager.get()
+                            && (event.kind == DESTROY
+                                || event.property.atom == self.conn.settings_property)
+                    }
+                    _ => false,
+                }
+            };
+            if settings_changed {
+                let reduced = self.conn.reduced_motion();
+                for slot in &mut self.slots {
+                    slot.host.update_motion(reduced);
+                }
+                return Ok(());
+            }
             let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
                 return Ok(());
             };

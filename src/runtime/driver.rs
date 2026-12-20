@@ -1,9 +1,10 @@
 //! Deterministic and real-time runtime driver ([`RuntimeDriver`] / [`TestDriver`]) orchestrating
 //! `new` -> `update` -> subscription reconciliation -> task submission -> bounded mailbox draining.
 
+use crate::runtime::Instant;
 use std::fmt;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::core::WindowId;
 use crate::event::Event;
@@ -43,6 +44,8 @@ pub struct RuntimeDriver<A: ReactiveApp> {
     exit_requested: bool,
     last_reconcile: ReconcileReport,
     updates_processed: u64,
+    #[cfg(target_arch = "wasm32")]
+    next_source: u8,
 }
 
 /// Alias highlighting deterministic virtual-time testing usage of [`RuntimeDriver`].
@@ -175,7 +178,15 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
             exit_requested: false,
             last_reconcile,
             updates_processed: 0,
+            #[cfg(target_arch = "wasm32")]
+            next_source: 0,
         };
+        #[cfg(target_arch = "wasm32")]
+        if driver.fake_clock.is_none() {
+            driver
+                .mailbox
+                .set_wake_hook(driver.scheduler.executor.browser_waker());
+        }
         driver.submit_task(startup_task);
         driver
     }
@@ -279,6 +290,10 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     pub fn submit_task(&mut self, task: Task<A::Message>) {
         if !task.is_empty() {
             task.submit(&self.scheduler, self.sender());
+            #[cfg(target_arch = "wasm32")]
+            if self.fake_clock.is_none() {
+                self.scheduler.executor.wake_browser();
+            }
         }
     }
 
@@ -288,11 +303,16 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     ///
     /// Returns the number of application messages processed during this step.
     pub fn step(&mut self) -> usize {
+        #[cfg(target_arch = "wasm32")]
+        let start = self.now();
+        #[cfg(target_arch = "wasm32")]
+        self.poll_browser(start);
         self.poll_due_deterministic_timers();
         if let Some(t) = &self.test_scheduler {
             let _ = t.run_until_parked();
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
         let start = self.now();
         let count = self.mailbox.begin_turn().min(self.drain_budget);
         let mut processed = 0usize;
@@ -319,16 +339,61 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
         }
 
         self.mailbox.end_turn();
+        #[cfg(target_arch = "wasm32")]
+        if self.fake_clock.is_none() {
+            self.scheduler.executor.set_sleeping(true);
+            if self.has_pending_work() {
+                self.scheduler.executor.wake_browser();
+            } else if let Some(deadline) = self.next_deadline() {
+                let delay = deadline.saturating_duration_since(self.now());
+                crate::platform::portable::wake_after(delay.as_secs_f64() * 1000.);
+            }
+        }
         processed
     }
 
     /// Whether another turn can make progress without waiting for external input.
     #[must_use]
     pub fn has_pending_work(&self) -> bool {
-        !self.mailbox.is_empty() || self.has_due_deterministic_timer() || self.has_ready_units()
+        !self.mailbox.is_empty() || self.has_due_timer() || self.has_ready_units()
+    }
+
+    // One cooperative turn. Rotate between sources even for a one-unit budget.
+    // A pending future is only re-polled after its waker has queued it again.
+    #[cfg(target_arch = "wasm32")]
+    fn poll_browser(&mut self, start: Instant) {
+        if self.test_scheduler.is_some() {
+            return;
+        }
+        self.scheduler.executor.set_sleeping(false);
+        let mut empty = 0;
+        let mut completed = 0;
+        while completed < self.drain_budget && empty < 3 {
+            let now = self.now();
+            if completed > 0 && now.duration_since(start) >= self.max_drain_duration {
+                break;
+            }
+            let ran = match self.next_source {
+                0 => matches!(&self.timers, TimerBackend::Threaded(t) if t.poll_once(now)),
+                1 => self.scheduler.executor.poll_once(),
+                _ => self.scheduler.blocking_pool.run_pending(0).is_some(),
+            };
+            self.next_source = (self.next_source + 1) % 3;
+            if ran {
+                completed += 1;
+                empty = 0;
+            } else {
+                empty += 1;
+            }
+        }
     }
 
     fn has_ready_units(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self.test_scheduler.is_none() {
+            return self.scheduler.executor.has_queued_tasks()
+                || self.scheduler.blocking_pool.pending_count() > 0;
+        }
         self.test_scheduler
             .as_ref()
             .is_some_and(|t| t.ready_count() > 0)
@@ -341,7 +406,7 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     pub fn drain_until_idle(&mut self, max_steps: usize) -> usize {
         let mut total = 0usize;
         for _ in 0..max_steps {
-            let had_due_timer = self.has_due_deterministic_timer();
+            let had_due_timer = self.has_due_timer();
             if self.mailbox.is_empty() && !had_due_timer && !self.has_ready_units() {
                 break;
             }
@@ -349,7 +414,7 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
             total += count;
             if count == 0
                 && self.mailbox.is_empty()
-                && !self.has_due_deterministic_timer()
+                && !self.has_due_timer()
                 && !self.has_ready_units()
             {
                 break;
@@ -403,10 +468,15 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
     /// `true` or `timeout` elapses.
     ///
     /// Returns `true` if `predicate` became satisfied within `timeout`.
+    /// On wasm32, checks immediately after draining ready work and never waits.
     pub fn run_until(&mut self, timeout: Duration, mut predicate: impl FnMut(&A) -> bool) -> bool {
         let _ = self.drain_until_idle(self.drain_budget.max(64));
         if predicate(&self.app) {
             return true;
+        }
+        // Returning to JavaScript is the only way to receive browser events.
+        if cfg!(target_arch = "wasm32") {
+            return false;
         }
 
         let Some(deadline) = Instant::now().checked_add(timeout) else {
@@ -437,16 +507,13 @@ impl<A: ReactiveApp> RuntimeDriver<A> {
         }
     }
 
-    /// Next virtual clock deadline. Real timers signal the mailbox directly.
+    /// Earliest browser or virtual deadline. Native timer threads wake the mailbox directly.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
         self.timers.next_deterministic_deadline()
     }
 
-    fn has_due_deterministic_timer(&self) -> bool {
-        if self.fake_clock.is_none() {
-            return false;
-        }
+    fn has_due_timer(&self) -> bool {
         match self.timers.next_deterministic_deadline() {
             Some(deadline) => deadline <= self.clock.now(),
             None => false,

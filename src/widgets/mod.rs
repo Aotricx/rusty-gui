@@ -13,6 +13,7 @@ struct Control {
     disabled: bool,
     hovered: bool,
     pressed: bool,
+    lift: crate::Animated<f32>,
 }
 
 impl Control {
@@ -23,20 +24,51 @@ impl Control {
             disabled: false,
             hovered: false,
             pressed: false,
+            lift: crate::Animated::new(0., crate::Pace::Fast, crate::Easing::EaseOutCubic),
         }
     }
 
     fn reset(&mut self) {
         self.pressed = false;
         self.hovered = false;
+        self.lift.snap_to(0.);
     }
 
+    // Paint translation only. The hit region and measured bounds stay fixed.
+    fn visual(&self, ctx: &UiContext<'_>) -> Rect {
+        let mut r = self.bounds;
+        if ctx.theme.motion.is_lively() && !ctx.is_focus_visible(self.id) {
+            r.y -= ctx.theme.spacing.s0_5 * self.lift.value();
+        }
+        r
+    }
+    fn interact(&mut self, event: &Event, ctx: &UiContext<'_>) -> (EventResponse, bool) {
+        let (response, clicked) = self.handle(event, ctx);
+        if !ctx.theme.motion.is_lively()
+            || self.disabled
+            || matches!(event, Event::KeyDown { .. } | Event::FocusLost)
+        {
+            self.lift.snap_to(0.);
+            return (response, clicked);
+        }
+        let target = f32::from(self.hovered && !self.pressed);
+        if !self.lift.active() && self.lift.value() == target {
+            return (response, clicked);
+        }
+        (
+            response.merge(button::animate(&mut self.lift, target, event, ctx, false)),
+            clicked,
+        )
+    }
     fn focus(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.focus_shape(c, ctx, CornerRadii::all(ctx.theme.radii.control()));
+    }
+    fn focus_shape(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, radii: CornerRadii) {
         let t = ctx.theme;
         if !self.disabled && ctx.is_focus_visible(self.id) {
             c.draw_focus_ring(
                 self.bounds,
-                CornerRadii::all(t.radii.md),
+                radii,
                 t.focus_width,
                 t.focus_offset,
                 t.palette.focus,
@@ -150,8 +182,51 @@ macro_rules! control_accessors {
 }
 
 fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center: bool) {
-    let weight = FontWeight::Medium;
-    let measured = font::measure_text(text, size, weight);
+    line_label(c, r, text, size, FontWeight::Medium, ink, center);
+}
+
+// Only allocate on overflow. Measure whole prefixes, including the ellipsis, so
+// browser/native shaping and kerning stay in sync with the final paint command.
+fn line_label(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    ink: Color,
+    center: bool,
+) {
+    if r.is_empty() || text.is_empty() {
+        return;
+    }
+    let mut measured = font::measure_text(text, size, weight);
+    let mut short = String::new();
+    let display = if measured.width > r.width + f32::EPSILON * r.right().abs() {
+        let mut start = 0;
+        let mut end = text.len();
+        while start < end {
+            let boundary = crate::text::clamp_to_grapheme_boundary(text, start + (end - start) / 2);
+            let next = crate::text::next_grapheme(text, boundary);
+            short.clear();
+            short.push_str(&text[..next]);
+            short.push('…');
+            if font::measure_text(&short, size, weight).width <= r.width {
+                start = next;
+            } else {
+                end = boundary;
+            }
+        }
+        short.clear();
+        short.push_str(text[..start].trim_end());
+        short.push('…');
+        measured = font::measure_text(&short, size, weight);
+        if measured.width > r.width {
+            return;
+        }
+        &short
+    } else {
+        text
+    };
     let x = if center {
         r.x + (r.width - measured.width).max(0.) * 0.5
     } else {
@@ -159,13 +234,22 @@ fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center:
     };
     c.push_clip(r);
     c.draw_text(
-        text,
+        display,
         Point::new(x, r.center().y - measured.height * 0.5),
         size,
         weight,
         ink,
     );
     c.pop_clip();
+}
+
+// Space between independently highlighted popup options.
+fn option_gap(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.spacing.touch_gap
+    } else {
+        ctx.theme.spacing.s1
+    }
 }
 
 fn copy_size(ctx: &UiContext<'_>) -> f32 {
@@ -177,13 +261,18 @@ fn copy_size(ctx: &UiContext<'_>) -> f32 {
 }
 
 pub mod activity;
+pub mod adaptive_panel;
+pub mod agenda;
 pub mod agent;
+pub mod agent_pointer;
+pub mod agent_run_model;
 pub mod animated;
 pub mod avatar;
 pub mod badge;
 pub mod balanced_grid;
 pub mod button;
 pub mod card;
+pub mod change_review;
 pub mod code_block;
 pub mod code_editor;
 pub(crate) mod code_surface;
@@ -191,13 +280,19 @@ pub mod color_picker;
 pub mod combo_box;
 pub mod commit_graph;
 pub mod component;
+pub mod composer;
 pub mod containers;
 pub mod context_menu;
+pub mod control_bar;
 pub mod data_viz;
 pub mod date_picker;
 pub mod dialog;
 pub mod diff_view;
 pub mod drag_list;
+pub mod email;
+pub mod file_browser;
+pub mod file_collection;
+pub mod file_preview;
 pub mod icon;
 pub mod image;
 pub mod key_scope;
@@ -228,6 +323,7 @@ pub mod text_editor;
 pub mod textbox;
 pub mod theme_selector;
 pub mod themer;
+pub mod thread_sidebar;
 pub mod title_bar;
 pub mod toggle;
 pub mod tooltip;
@@ -238,18 +334,22 @@ pub mod virtual_list;
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
 };
+pub use adaptive_panel::AdaptivePanel;
+pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
 pub use agent::{
-    ActivityIndicator, AgentAvatar, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought,
-    ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation,
-    Decision, EffortLevel, FileChange, FileNode, FileTree, IndicatorSize, IndicatorStyle,
-    InlineCitation, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole,
-    ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan, PlanStep, PromptInput, Queue,
-    QueueItem, QueueMove, QueueSection, Rating, Reasoning, ReasoningEffort, RiskLevel, SecureInput,
-    Sources, StackFrame, StackTrace, StatusFilter, StreamingText, Subagent, Submission,
-    Suggestions, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, TextResponse, ThinkingKind, ThinkingState, ToolCall, ToolState, UsageLevel,
-    VoiceCaption, VoiceEvent, VoiceSession,
+    ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,
+    ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState,
+    ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree,
+    IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent,
+    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan,
+    PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating, Reasoning,
+    ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace, StatusFilter,
+    StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList, TestCase,
+    TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState,
+    ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
+pub use agent_pointer::{AgentPointer, DesktopView, PointerStyle};
+pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
@@ -258,24 +358,31 @@ mod action_strip;
 pub use action_strip::ActionStrip;
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use card::{Card, CardVariant, Tile, TileStrip};
+pub use change_review::{ChangeReview, ChangeReviewEvent, ReviewFile, ReviewLine};
 pub use code_block::CodeBlock;
 pub use code_editor::CodeEditor;
 pub use color_picker::{ColorPicker, hsb_to_rgb, is_valid_hex, rgb_to_hsb, step_hue, step_shade};
 pub use combo_box::ComboBox;
 pub use commit_graph::CommitGraph;
 pub use component::Component;
+pub use composer::{Composer, ComposerAction, ComposerSetting, ComposerStyle};
 pub use containers::{Column, Container, Grid, Responsive, Row, Stack};
 pub use context_menu::{ContextMenu, MenuBar};
+pub use control_bar::{ControlAction, ControlBar, ControlState};
 pub use data_viz::{
     Bars, DualRing, Heatmap, Meter, MeterPart, RingGauge, Skeleton, SkeletonText, Sparkline,
     StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone,
 };
-pub use date_picker::{DatePicker, SimpleDate};
+pub use date_picker::{Calendar, DatePicker, SimpleDate};
 pub use dialog::{
     Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
 };
 pub use diff_view::DiffView;
 pub use drag_list::{DragItem, DragList, DropZone};
+pub use email::{EmailAction, EmailView};
+pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
+pub use file_collection::{FileCollection, FileItem, FileLayout};
+pub use file_preview::{FileContent, FilePreview};
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
 pub use image::{ContentFit, Image};
 pub use key_scope::KeyScope;
@@ -310,6 +417,7 @@ pub use text_editor::TextEditor;
 pub use textbox::TextBox;
 pub use theme_selector::ThemeSelector;
 pub use themer::Themer;
+pub use thread_sidebar::{ThreadEntry, ThreadGroup, ThreadSidebar};
 pub use title_bar::TitleBar;
 pub use toggle::{Checkbox, Radio, Switch};
 pub use tooltip::Tooltip;

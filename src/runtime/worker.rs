@@ -41,8 +41,12 @@ impl fmt::Debug for BlockingPool {
 
 impl BlockingPool {
     /// Creates a new bounded [`BlockingPool`] with `worker_count` OS threads (clamped to at least 1).
+    /// On WebAssembly, jobs run cooperatively via [Self::run_pending].
     #[must_use]
     pub fn new(worker_count: usize) -> Self {
+        if cfg!(target_arch = "wasm32") {
+            return Self::manual();
+        }
         let count = worker_count.max(1);
         let inner = Self::new_inner();
 

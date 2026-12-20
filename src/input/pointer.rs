@@ -6,9 +6,9 @@
 //! [`pointer_info`]). Apps use it to compute swipe velocity from successive timestamps and to
 //! ignore mouse input for swipe gestures.
 
+use crate::runtime::Instant;
 use std::cell::Cell;
 use std::sync::OnceLock;
-use std::time::Instant;
 
 use crate::event::Event;
 

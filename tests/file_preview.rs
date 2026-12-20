@@ -1,0 +1,181 @@
+//! File preview fit, zoom, navigation and accessible metadata.
+use rusty_gui::{image::ImageData, markdown::Language, platform::headless::HeadlessHost, *};
+use std::sync::Arc;
+
+fn image() -> FileContent {
+    FileContent::Image(Arc::new(ImageData::from_solid(
+        480,
+        240,
+        Theme::default_dark().palette.accent,
+    )))
+}
+
+fn mount(content: FileContent) -> HeadlessHost<FilePreview> {
+    let w = FilePreview::new("Document", "Today", content);
+    let mut h =
+        HeadlessHost::new(w, Theme::default_light(), 320, 240, 2., true).with_padding(Insets::ZERO);
+    h.focused = Some(h.widget.id());
+    h.layout();
+    h
+}
+
+fn key(key: Key) -> Event {
+    Event::KeyDown {
+        keypad: false,
+        key,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn pointer(pos: Point, down: bool) -> Event {
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    if down {
+        Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        }
+    } else {
+        Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        }
+    }
+}
+
+fn locate<'a>(n: &'a LayoutNode, label: &str) -> Option<&'a LayoutNode> {
+    if n.label == label {
+        Some(n)
+    } else {
+        n.children.iter().find_map(|c| locate(c, label))
+    }
+}
+
+#[test]
+fn preview_fits_long_names_and_every_supported_content() {
+    let name = "Long name with emoji 🌿 and accent e\u{301} ".repeat(8);
+    let detail = "November 12, 2026 · 32.6 MB";
+    for mut theme in [Theme::default_light(), Theme::default_dark()] {
+        for d in [Density::Comfortable, Density::Compact] {
+            theme.spacing = Spacing::for_density(d);
+            for (compact, width, height) in [
+                (true, 260, 240),
+                (true, 320, 480),
+                (true, 390, 560),
+                (false, 260, 240),
+                (false, 1050, 560),
+            ] {
+                for content in [
+                    image(),
+                    FileContent::Text("Wide body with punctuation. ".repeat(12)),
+                    FileContent::Markdown(
+                        "# Record\n\n- [ ] Review\n\n[Map](https://example.com)".into(),
+                    ),
+                    FileContent::Code(Language::Rust, "fn main() {}\n".repeat(15)),
+                    FileContent::Unknown,
+                    FileContent::Text(String::new()),
+                ] {
+                    let w = FilePreview::new(&name, detail, content);
+                    let mut h = HeadlessHost::new(w, theme.clone(), width, height, 2., compact)
+                        .with_padding(Insets::ZERO);
+                    let findings = h.audit();
+                    assert!(findings.is_empty(), "{width} {compact} {findings:#?}");
+                    let root = h.layout();
+                    let sem = root.semantics.unwrap();
+                    assert_eq!(sem.name.as_deref(), Some(name.as_str()));
+                    assert!(sem.description.unwrap().contains(detail));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn image_buttons_shortcuts_gestures_and_navigation() {
+    let mut h = mount(image());
+    let n = h.layout();
+    let plus = locate(&n, "Zoom in").unwrap().bounds;
+    let fit = locate(&n, "Fit image").unwrap();
+    let minus = locate(&n, "Zoom out").unwrap().bounds;
+    assert!(
+        plus.x - fit.bounds.right() >= h.theme.spacing.touch_gap
+            && fit.bounds.x - minus.right() >= h.theme.spacing.touch_gap
+    );
+    assert!(h.dispatch(&pointer(plus.center(), true)).needs_repaint);
+    h.dispatch(&pointer(Point::new(plus.x - 1., plus.center().y), false));
+    assert_eq!(h.widget.image_zoom(), Some(1.));
+    h.dispatch(&pointer(plus.center(), true));
+    h.dispatch(&pointer(plus.center(), false));
+    assert!(h.widget.image_zoom().unwrap() > 1.);
+    h.layout();
+    assert!(
+        h.perform_accessibility_action(fit.id, &AccessAction::Press)
+            .handled
+    );
+    assert_eq!(h.widget.image_zoom(), Some(1.));
+    h.dispatch(&key(Key::Character('+')));
+    h.dispatch(&key(Key::Character('+')));
+    assert!(h.dispatch(&key(Key::ArrowRight)).handled);
+    assert!(h.widget.scroll_offset().x > 0.);
+    assert!(h.dispatch(&key(Key::Character('0'))).handled);
+    assert_eq!(h.widget.scroll_offset(), Point::ZERO);
+    let pos = Point::new(145., 110.);
+    assert!(h.dispatch(&Event::Magnify { pos, delta: 1. }).handled);
+    assert_eq!(h.widget.image_zoom(), Some(2.));
+    let before = h.widget.scroll_offset().x;
+    h.dispatch(&pointer(pos, true));
+    h.dispatch(&Event::PointerMove(Point::new(128., 110.)));
+    h.dispatch(&pointer(Point::new(128., 110.), false));
+    assert!(h.widget.scroll_offset().x > before);
+    h.dispatch(&Event::SmartMagnify { pos });
+    assert_eq!(h.widget.image_zoom(), Some(1.));
+    assert!(!h.is_tick_armed());
+}
+
+#[test]
+fn real_documents_scroll_and_finish_at_the_start() {
+    for content in [
+        FileContent::Text("One\nTwo\nThree\n".repeat(18)),
+        FileContent::Markdown("## Notes\n\nFirst paragraph.\n\n".repeat(15)),
+        FileContent::Code(Language::Python, "print('sample')\n".repeat(30)),
+    ] {
+        let mut h = mount(content);
+        assert!(h.dispatch(&key(Key::PageDown)).handled);
+        assert!(h.widget.scroll_offset().y > 0.);
+        h.dispatch(&key(Key::Home));
+        assert_eq!(h.widget.scroll_offset(), Point::ZERO);
+        h.dispatch(&Event::Scroll {
+            pos: Point::new(80., 135.),
+            delta_x: 0.,
+            delta_y: 36.,
+            modifiers: Modifiers::default(),
+        });
+        assert!(h.widget.scroll_offset().y > 0.);
+        assert!(h.audit().is_empty());
+    }
+}
+
+#[test]
+fn links_are_forwarded_without_opening_an_external_target() {
+    let mut h = mount(FileContent::Markdown("[Read](https://example.com)".into()));
+    h.dispatch(&key(Key::Tab));
+    h.dispatch(&key(Key::Enter));
+    assert_eq!(
+        h.widget.take_activated_link().as_deref(),
+        Some("https://example.com")
+    );
+    assert!(h.widget.take_activated_link().is_none());
+}
+
+#[test]
+fn wrapped_text_stays_clear_of_the_scrollbar_target() {
+    let mut h = mount(FileContent::Text(
+        "The stream follows the ridge. ".repeat(30),
+    ));
+    let tree = h.layout();
+    let viewport = locate(&tree, "Scrollable").unwrap().bounds;
+    let text = locate(&tree, "Selectable text").unwrap().bounds;
+    assert!(viewport.right() - text.right() >= h.theme.control_heights.touch);
+}

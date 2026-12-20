@@ -17,6 +17,7 @@ pub enum Backend {
 impl Backend {
     /// Connects to the session's input injection, reporting both reasons when neither works.
     pub fn connect() -> Result<Self, SynthError> {
+        #[cfg(target_os = "linux")]
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         #[cfg(target_os = "linux")]
         let uinput = |why: &mut Vec<String>| match super::uinput::Backend::connect() {

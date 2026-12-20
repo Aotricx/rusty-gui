@@ -636,3 +636,52 @@ fn short_card_preserves_separate_status_and_progress_slots() {
     let node = a.layout(r, &ctx);
     assert!(audit_tree(&node, r, false).is_empty());
 }
+
+#[test]
+fn lively_loading_arms_ticks_until_stopped_or_reduced() {
+    for mut t in [Theme::default_dark(), Theme::default_light()] {
+        t.motion.lively = true;
+        let mut reduced = t.clone();
+        reduced.motion.reduced = true;
+        let resize = Event::Resize(Size::new(320., 120.));
+        let move_event = Event::PointerMove(Point::new(-1., -1.));
+        for compact in [false, true] {
+            let ctx = UiContext {
+                compact,
+                ..context(&t)
+            };
+            let quiet = UiContext {
+                compact,
+                ..context(&reduced)
+            };
+            let mut spinner = ProgressRing::new(None);
+            for loading in [
+                &mut spinner as &mut dyn Widget,
+                &mut SkeletonText::new(3),
+                &mut Skeleton::new(),
+                &mut AgentCard::new("Import", ActivityState::Working),
+            ] {
+                let r = Rect::new(0., 0., 320., 120.);
+                let node = loading.layout(r, &ctx);
+                assert!(probe::audit_tree(&node, r, compact).is_empty());
+                assert!(loading.handle_event(&resize, &ctx).request_tick);
+                assert!(loading.handle_event(&move_event, &ctx).request_tick);
+                let tick = loading.handle_event(&Event::Tick { dt_ms: 16. }, &ctx);
+                assert!(tick.needs_repaint && tick.request_tick);
+                assert!(
+                    !loading
+                        .handle_event(&Event::Tick { dt_ms: 0. }, &quiet)
+                        .request_tick
+                );
+                assert!(!loading.handle_event(&Event::FocusLost, &ctx).request_tick);
+            }
+            spinner.set_progress(Some(60));
+            assert!(!spinner.handle_event(&resize, &ctx).request_tick);
+            assert!(
+                !SkeletonText::new(0)
+                    .handle_event(&resize, &ctx)
+                    .request_tick
+            );
+        }
+    }
+}

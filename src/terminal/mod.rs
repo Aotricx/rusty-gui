@@ -17,10 +17,10 @@ pub use input::{MouseReport, encode_key};
 pub use modes::{ClipboardAccess, Modes, MouseEncoding, MouseMode};
 #[cfg(windows)]
 pub use pty::ConPty;
+#[cfg(any(unix, windows))]
+pub use pty::NativePty;
 #[cfg(unix)]
 pub use pty::PosixPty;
-pub use pty::{
-    MemoryPty, NativePty, OUTPUT_QUEUE_BYTES, Pty, PtyCommand, PtyExit, PtySignal, PtyWaker,
-};
+pub use pty::{MemoryPty, OUTPUT_QUEUE_BYTES, Pty, PtyCommand, PtyExit, PtySignal, PtyWaker};
 pub use select::{Link, LinkKind, Match, Selection, SelectionKind};
 pub use snapshot::Snapshot;

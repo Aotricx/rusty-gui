@@ -481,6 +481,21 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
     let mut start = 0;
     while start < text.len() {
         let end = crate::text::segmentation::grapheme_cluster_end(text, start);
+        if let Some(advance) =
+            crate::platform::portable::width(&text[start..end], font_size, weight)
+        {
+            glyphs.push(ShapedGlyph {
+                cluster: start..end,
+                face_index: usize::MAX,
+                glyph_id: 0,
+                advance,
+                offset: Point::ZERO,
+                hidden: false,
+            });
+            width += advance;
+            start = end;
+            continue;
+        }
         #[cfg(target_os = "macos")]
         if needs_fallback(&text[start..end]) {
             // A flag or ZWJ sequence has one advance, irrespective of how many
@@ -753,7 +768,8 @@ pub fn line_height(font_size: f32) -> f32 {
 /// Measures a single line of text in logical pixels.
 #[must_use]
 pub fn measure_text(text: &str, font_size: f32, weight: FontWeight) -> Size {
-    let width = shape_run(text, font_size, weight).width;
+    let width = crate::platform::portable::width(text, font_size, weight)
+        .unwrap_or_else(|| shape_run(text, font_size, weight).width);
     Size::new(width, line_height(font_size))
 }
 
@@ -764,6 +780,9 @@ pub fn char_x_offset(text: &str, char_index: usize, font_size: f32, weight: Font
         .char_indices()
         .nth(char_index)
         .map_or(text.len(), |(i, _)| i);
+    if let Some(n) = crate::platform::portable::width(&text[..byte], font_size, weight) {
+        return n;
+    }
     shape_run(text, font_size, weight)
         .glyphs
         .iter()
@@ -775,6 +794,31 @@ pub fn char_x_offset(text: &str, char_index: usize, font_size: f32, weight: Font
 /// Maps a logical pixel offset to the nearest grapheme boundary as a character index.
 #[must_use]
 pub fn hit_test_x(text: &str, x: f32, font_size: f32, weight: FontWeight) -> usize {
+    if let Some(total) = crate::platform::portable::width(text, font_size, weight) {
+        if x >= total {
+            return text.chars().count();
+        }
+        let mut edges = vec![0];
+        while let Some(&start) = edges.last() {
+            if start >= text.len() {
+                break;
+            }
+            edges.push(crate::text::segmentation::grapheme_cluster_end(text, start));
+        }
+        let i = edges.len() - 1;
+        let at = |i: usize| measure_text(&text[..edges[i]], font_size, weight).width;
+        let mut lo = 0;
+        let mut hi = i;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if x < (at(mid) + at(mid + 1)) * 0.5 {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return text[..edges[lo]].chars().count();
+    }
     let run = shape_run(text, font_size, weight);
     let mut pen = 0.;
     for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {

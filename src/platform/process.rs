@@ -9,7 +9,7 @@
 //!   fallback ([`WatchStrategy::Polling`]). The paired [`ExitInterrupt`] can be cloned to
 //!   other threads and wakes the waiter immediately.
 //!
-//! * [`signal_process`] / [`terminate_process`] reach a single process, [`group_alive`] asks
+//! * `signal_process` / [`terminate_process`] reach a single process, [`group_alive`] asks
 //!   whether anything of a group is still running, and [`assign_to_kill_on_close_job`] ties a
 //!   process the host did not spawn itself to the host's lifetime (Windows).
 //!
@@ -44,7 +44,7 @@ pub use unix::{
     ExitInterrupt, ExitWatch, group_alive, kill_process_group, release_process_group,
     signal_process, signal_process_group,
 };
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use unix::{POLLIN, make_pipe, wait_fds};
 #[cfg(windows)]
 pub(crate) use windows_impl::Job;
@@ -122,7 +122,7 @@ pub fn assign_to_kill_on_close_job(pid: u32) -> io::Result<()> {
 }
 
 /// A signal that can be sent to a process or a whole process group with
-/// [`signal_process`] and [`signal_process_group`].
+/// `signal_process` and `signal_process_group`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupSignal {
     /// Polite termination request (`SIGTERM`).
@@ -198,9 +198,9 @@ mod unix {
         fn waitid(idtype: c_int, id: u32, info: *mut u8, options: c_int) -> c_int;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     type NfdsT = std::ffi::c_ulong;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     type NfdsT = std::ffi::c_uint;
 
     #[repr(C)]
@@ -262,7 +262,7 @@ mod unix {
     }
 
     /// Sends `signal` to the single process `pid` (`kill(pid, signal)`), with the same
-    /// validation as [`signal_process_group`]. Its children are not signalled.
+    /// validation as `signal_process_group`. Its children are not signalled.
     ///
     /// # Errors
     /// `InvalidInput` for the ids 0 and 1 and anything above `i32::MAX`, `NotFound` when no

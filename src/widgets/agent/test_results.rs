@@ -353,18 +353,31 @@ impl TestResults {
             }
         }
     }
-    fn header_h(ctx: &UiContext<'_>) -> f32 {
-        let s = ctx.theme.spacing;
-        s.s3 + s.s6 + s.s2 + s.s2 + s.s3 + ctx.control_height() + s.s2
-    }
-    fn body(&self, ctx: &UiContext<'_>) -> Rect {
-        let r = self.bounds.inset(Insets::all(ctx.theme.spacing.s1));
-        Rect::new(
-            r.x,
-            r.y + Self::header_h(ctx),
-            r.width,
-            (r.height - Self::header_h(ctx)).max(0.),
-        )
+    fn header(&self, inner: Rect, ctx: &UiContext<'_>) -> (Vec<Rect>, f32) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let gap = if ctx.compact { s.touch_gap } else { s.s2 };
+        let top = s.s3 + s.s6 + s.s2 + s.s2 + s.s3;
+        let available = (inner.width - 2. * s.s3).max(0.);
+        let side = ctx.control_height();
+        let mut widths = StatusFilter::ALL.map(|f| {
+            let label =
+                font::measure_text(&self.chip_text(f), t.type_scale.label, FontWeight::Medium);
+            (label.width + s.s6 + s.s2).max(side)
+        });
+        // Keep the four status filters in balanced pairs when one line would overflow.
+        if widths.iter().sum::<f32>() + gap * 3. > available {
+            let half = ((available - gap) * 0.5).floor();
+            widths.fill(if half >= side { half } else { available });
+        }
+        let (chips, group) = super::kit::flow(
+            Point::new(inner.x + s.s3, inner.y + top),
+            available,
+            side,
+            gap,
+            widths,
+        );
+        (chips, top + group.height + s.s2)
     }
     fn toggle(&mut self, row: Row) {
         match row {
@@ -636,10 +649,15 @@ impl Widget for TestResults {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
-        c.constrain(Size::new(
-            s.s8 * 14.,
-            Self::header_h(ctx) + self.rows().len() as f32 * ctx.control_height() + s.s2,
-        ))
+        let width = c.constrain(Size::new(s.s8 * 14., 0.)).width;
+        let inner = Rect::new(0., 0., width - 2. * s.s1, 0.);
+        let (_, header_h) = self.header(inner, ctx);
+        let rows = RowList::height(
+            self.rows().len().max(1),
+            ctx.control_height(),
+            super::chat_kit::gap(ctx),
+        );
+        c.constrain(Size::new(width, header_h + rows + 2. * s.s1))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -647,22 +665,19 @@ impl Widget for TestResults {
         let s = t.spacing;
         let p = &t.palette;
         let ch = ctx.control_height();
-        self.list.bounds = self.body(ctx);
+        let inner = r.inset(Insets::all(s.s1));
+        let (chips, header_h) = self.header(inner, ctx);
+        self.chips.copy_from_slice(&chips);
+        self.list.gap = super::chat_kit::gap(ctx);
+        self.list.bounds = Rect::new(
+            inner.x,
+            inner.y + header_h,
+            inner.width,
+            (inner.height - header_h).max(0.),
+        );
         let rows = self.rows();
         self.list.clamp(rows.len(), ch);
         self.cursor = self.cursor.min(3 + rows.len().max(1));
-        let inner = r.inset(Insets::all(s.s1));
-        let gap = if ctx.compact { s.touch_gap } else { s.s2 };
-        let chip_y = inner.y + s.s3 + s.s6 + s.s2 + s.s2 + s.s3;
-        let mut x = inner.x + s.s3;
-        for (k, f) in StatusFilter::ALL.iter().enumerate() {
-            let w = font::measure_text(&self.chip_text(*f), t.type_scale.label, FontWeight::Medium)
-                .width
-                + s.s6
-                + s.s2;
-            self.chips[k] = Rect::new(x, chip_y, w.max(ctx.control_height()), ch);
-            x += self.chips[k].width + gap;
-        }
         let mut node = LayoutNode::new(self.id, "TestResults", WidgetRole::Control, r)
             .with_semantics(
                 Semantics::new(AccessRole::Tree)
@@ -816,7 +831,7 @@ impl Widget for TestResults {
         c.draw_line(
             Point::new(inner.x, sep),
             Point::new(inner.right(), sep),
-            t.focus_width * 0.5,
+            t.border_width(),
             p.border_subtle,
         );
         let rows = self.rows();

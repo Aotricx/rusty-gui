@@ -4,7 +4,10 @@
 mod common;
 
 use common::*;
-use rusty_gui::ipc::{IpcError, WsConnection, WsMessage, base64_encode, sha1};
+#[cfg(unix)]
+use rusty_gui::ipc::WsConnection;
+use rusty_gui::ipc::{IpcError, WsMessage, base64_encode, sha1};
+#[cfg(unix)]
 use rusty_gui::net::tls::TlsConfig;
 use rusty_gui::net::{WsClientConfig, connect_ws};
 use std::io::Write;
@@ -247,6 +250,7 @@ fn protocol_violations_close_with_the_right_code() {
     fake.finish();
 }
 
+#[cfg(unix)]
 fn tls_config(pki: &Pki) -> WsClientConfig {
     WsClientConfig {
         tls: TlsConfig::new().with_root_pem(&pki.ca_pem).unwrap(),
@@ -255,6 +259,7 @@ fn tls_config(pki: &Pki) -> WsClientConfig {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn wss_echo_over_tls_with_in_crate_server() {
     let Some(pki) = Pki::generate() else { return };
@@ -290,7 +295,7 @@ fn wss_echo_over_tls_with_in_crate_server() {
 }
 
 #[test]
-fn wss_refuses_untrusted_and_mismatched_servers() {
+fn wss_refuses_untrusted_servers() {
     let Some(pki) = Pki::generate() else { return };
     let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
     let url = format!("wss://localhost:{}/", fake.port);
@@ -304,6 +309,12 @@ fn wss_refuses_untrusted_and_mismatched_servers() {
         )
         .is_err()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn wss_refuses_mismatched_servers() {
+    let Some(pki) = Pki::generate() else { return };
     let wrong = pki.leaf("wrong", "DNS:other.example", 2);
     let fake = TlsFake::start(&wrong, &[], |_| {});
     let url = format!("wss://localhost:{}/", fake.port);

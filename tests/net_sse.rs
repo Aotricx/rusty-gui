@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use rusty_gui::ipc::IpcError;
+#[cfg(unix)]
 use rusty_gui::net::tls::TlsConfig;
 use rusty_gui::net::{HttpsClient, Request, SseEvent, SseReader, SseStream};
 use std::io::{Cursor, Write};
@@ -167,6 +168,19 @@ fn idle_timeout_surfaces_as_an_error() {
     fake.finish();
 }
 
+#[test]
+fn event_stream_rejects_untrusted_servers() {
+    let Some(pki) = Pki::generate() else { return };
+    let fake = TlsFake::start(&pki.localhost(), &[], |_| {});
+    let client = HttpsClient::new().with_timeout(IO_TIMEOUT);
+    let req = Request::get(&format!("https://localhost:{}/", fake.port)).unwrap();
+    assert!(matches!(
+        SseStream::open(&client, req, None),
+        Err(IpcError::Io(_))
+    ));
+}
+
+#[cfg(unix)]
 #[test]
 fn event_stream_over_tls_until_close() {
     let Some(pki) = Pki::generate() else { return };

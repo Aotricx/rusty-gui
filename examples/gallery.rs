@@ -1,28 +1,84 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
+#[path = "agent_pointer.rs"]
+mod agent_pointer;
+#[path = "agent_runs.rs"]
+mod agent_runs;
+#[path = "change_review.rs"]
+mod change_review;
+#[path = "thread_sidebar.rs"]
+mod thread_sidebar;
+
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
-const SECTIONS: [(&str, &str); 5] = [
-    ("themes", "Themes"),
-    ("controls", "Controls"),
-    ("surfaces", "Surfaces"),
-    ("data", "Data & Activity"),
-    ("overlays", "Overlays"),
-];
+#[path = "gallery/sections.rs"]
+mod sections;
+pub(crate) use sections::SECTIONS;
+
 type Layers = Rc<RefCell<LayerStack>>;
 
-fn navigation(section: &str, short: bool) -> Tabs {
-    Tabs::new(
-        SECTIONS
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Navigation {
+    Full,
+    Short(usize),
+}
+
+impl Navigation {
+    fn fit(width: f32, ctx: &UiContext<'_>) -> Self {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let (size, gap) = if ctx.compact {
+            (t.type_scale.copy_lg, s.touch_gap)
+        } else {
+            (t.type_scale.copy, s.s1)
+        };
+        // Account for both Tabs and Caption insets. A wider system font may
+        // require shorter captions but still have room for one row.
+        let measure = |text: &str| {
+            font::measure_text(text, size, FontWeight::Medium).width + 2. * (s.s1 + s.s0_5)
+        };
+        let slot = |columns: usize, margin: f32| (width - 2. * margin + gap) / columns as f32 - gap;
+        let single = slot(SECTIONS.len(), s.s8);
+        if SECTIONS.iter().all(|&(_, full, _)| measure(full) <= single) {
+            return Self::Full;
+        }
+        let narrow = SECTIONS
             .iter()
-            .zip(["Style", "Input", "Cards", "Data", "Layers"])
-            .map(|(&(id, label), abbr)| TabItem::new(id, if short { abbr } else { label }))
-            .collect(),
-    )
-    .with_selected(section)
-    .with_label("Gallery sections")
+            .map(|&(_, _, short)| measure(short))
+            .fold(0., f32::max);
+        Self::Short(if narrow <= single {
+            SECTIONS.len()
+        } else if narrow <= slot(7, s.s3) {
+            7
+        } else if narrow <= slot(5, s.s3) {
+            5
+        } else {
+            4
+        })
+    }
+
+    fn columns(self) -> usize {
+        match self {
+            Self::Full => SECTIONS.len(),
+            Self::Short(columns) => columns,
+        }
+    }
+
+    fn tabs(self, section: &str) -> Tabs {
+        Tabs::new(
+            SECTIONS
+                .iter()
+                .map(|&(id, full, short)| {
+                    TabItem::new(id, if self == Self::Full { full } else { short })
+                })
+                .collect(),
+        )
+        .with_columns(self.columns())
+        .with_selected(section)
+        .with_label("Gallery sections")
+    }
 }
 
 fn primary(name: &str) -> Button {
@@ -121,8 +177,25 @@ fn parts(t: &Theme) -> Meter {
 // Controls with connections to other samples have typed storage. Standalone
 // examples live directly in their row. Both keep their state across page changes.
 pub(crate) struct Samples {
+    threads: ThreadSidebar,
+    reviews: [ChangeReview; 5],
+    review_index: usize,
     pub(crate) selector: ThemeSelector,
     pub(crate) picker: ColorPicker,
+    drafts: [Composer; 4],
+    feedback: Badge,
+    permission: AdaptivePanel<Confirmation>,
+    files: [ArtifactCard; 4],
+    file_status: Badge,
+    next_file: usize,
+    mail: EmailView,
+    mail_status: Badge,
+    month: Calendar,
+    today: Button,
+    sample_day: Button,
+    agenda: Agenda,
+    availability: Availability,
+    meeting_status: Badge,
     preview: ProgressBar,
     advance: Button,
     restart: Button,
@@ -133,6 +206,7 @@ pub(crate) struct Samples {
     docs: DocumentTabs,
     next_doc: usize,
     pick: PickList,
+    teammate: ComboBox,
     date: DatePicker,
     editor: TextEditor,
     save: Button,
@@ -158,7 +232,7 @@ pub(crate) struct Samples {
     cover: Overlay,
 }
 impl Samples {
-    fn new(theme: &Theme, layers: &Layers) -> Self {
+    fn new(theme: &Theme, selection: ThemeSelection, layers: &Layers) -> Self {
         let hint = Button::new("Hover for help").with_variant(ButtonVariant::Ghost);
         let saved="Collect the latest survey notes.\nMark each observation on the coastal map.\n\nNext step: review the draft.".to_owned();
         let mut date = DatePicker::new()
@@ -167,11 +241,44 @@ impl Samples {
         if let Some(d) = SimpleDate::new(2026, 6, 18) {
             date.set_date(d);
         }
+        let day = date.date().unwrap_or_else(|| Calendar::new().date());
+        let mut drafts = [
+            ComposerStyle::Workspace,
+            ComposerStyle::Command,
+            ComposerStyle::Minimal,
+            ComposerStyle::Minimal,
+        ]
+        .map(|style| Composer::new(style).with_layers(layers.clone()));
+        drafts[1].set_generating(true);
+        drafts[3] = Composer::new(ComposerStyle::Minimal)
+            .with_placeholder("Write a reply")
+            .with_layers(layers.clone())
+            .with_audio(false)
+            .with_footer(false);
+        let meetings = workspace::meetings(day);
         Self {
-            selector: ThemeSelector::new().with_selection(ThemeSelection {
-                mode: theme.mode,
-                ..Default::default()
-            }),
+            threads: thread_sidebar::sample(),
+            reviews: workspace::reviews(),
+            review_index: 0,
+            drafts,
+            feedback: Badge::new("Local demo"),
+            permission: AdaptivePanel::new("Review request", workspace::permission())
+                .with_height_limit(theme.control_heights.touch)
+                .with_layers(layers.clone()),
+            files: workspace::cards(theme),
+            file_status: Badge::new("Four local samples"),
+            next_file: 0,
+            mail: workspace::mail(),
+            mail_status: Badge::new("Local preview"),
+            month: Calendar::new()
+                .with_date(day)
+                .with_events(meetings.iter().map(Meeting::date)),
+            today: Button::new("Today"),
+            sample_day: Button::new("Sample day"),
+            availability: Availability::new(day, &meetings),
+            agenda: Agenda::new(day, meetings),
+            meeting_status: Badge::new("Local time"),
+            selector: ThemeSelector::new().with_selection(selection),
             picker: ColorPicker::new(
                 Color::from_hex(BUILTIN_PRESETS[0].accent_hex).unwrap_or(theme.palette.accent),
             )
@@ -187,8 +294,25 @@ impl Samples {
                 DocumentTab::new("index", "Index"),
                 DocumentTab::new("map", "Map").with_dirty(true),
                 DocumentTab::new("notes", "Notes"),
-            ]),
+                DocumentTab::new("plan", "Plan"),
+                DocumentTab::new("tasks", "Tasks"),
+                DocumentTab::new("brief", "Brief"),
+                DocumentTab::new("sketch", "Sketch"),
+                DocumentTab::new("review", "Review"),
+            ])
+            .with_layers(layers.clone()),
             next_doc: 1,
+            teammate: ComboBox::new([
+                "Ada Lovelace",
+                "Grace Hopper",
+                "Katherine Johnson",
+                "Margaret Hamilton",
+                "Mary Jackson",
+                "Annie Easley",
+            ])
+            .with_label("Teammate")
+            .with_placeholder("Find a teammate")
+            .with_layers(layers.clone()),
             pick: PickList::new(["Design", "Research", "Engineering"])
                 .with_label("Team")
                 .with_layers(layers.clone()),
@@ -267,35 +391,48 @@ impl Samples {
     }
 }
 fn cover(theme: &Theme, layers: &Layers) -> Overlay {
-    Overlay::new(OverlayTone::Scrim, theme.radii.xl, theme.focus_width * 0.5)
+    Overlay::new(OverlayTone::Scrim, theme.radii.xl, theme.border_width())
         .with_layers(layers.clone())
 }
 
 enum Item {
     Owned(Box<dyn Widget>),
+    Browser(Box<FileBrowser>),
+    // An ambient sample only consumes events while inside the scroll viewport.
+    Ambient(Box<dyn Widget>, Rect),
     Linked(
         fn(&Samples) -> &dyn Widget,
         fn(&mut Samples) -> &mut dyn Widget,
     ),
 }
 macro_rules! linked {
+    ($field:ident[$index:literal]) => {
+        Item::Linked(|s| &s.$field[$index], |s| &mut s.$field[$index])
+    };
     ($field:ident) => {
         Item::Linked(|s| &s.$field, |s| &mut s.$field)
     };
 }
+#[path = "gallery/browser.rs"]
+mod browser;
+#[path = "gallery/workspace.rs"]
+mod workspace;
+
 fn sample(w: impl Widget + 'static) -> Item {
     Item::Owned(Box::new(w))
 }
 impl Item {
     fn get<'a>(&'a self, s: &'a Samples) -> &'a dyn Widget {
         match self {
-            Self::Owned(w) => w.as_ref(),
+            Self::Owned(w) | Self::Ambient(w, _) => w.as_ref(),
+            Self::Browser(w) => w.as_ref(),
             Self::Linked(get, _) => get(s),
         }
     }
     fn get_mut<'a>(&'a mut self, s: &'a mut Samples) -> &'a mut dyn Widget {
         match self {
-            Self::Owned(w) => w.as_mut(),
+            Self::Owned(w) | Self::Ambient(w, _) => w.as_mut(),
+            Self::Browser(w) => w.as_mut(),
             Self::Linked(_, get) => get(s),
         }
     }
@@ -462,7 +599,11 @@ fn controls() -> Page {
             panel("Zoom", vec![full(linked!(slider)), full(linked!(progress))]),
             panel(
                 "Team and date",
-                vec![full(linked!(pick)), full(linked!(date))],
+                vec![
+                    full(linked!(pick)),
+                    full(linked!(teammate)),
+                    full(linked!(date)),
+                ],
             ),
         ],
     ]
@@ -673,7 +814,10 @@ fn data() -> Page {
             ),
             panel(
                 "Loading",
-                vec![single(Skeleton::new()), single(SkeletonText::new(3))],
+                vec![
+                    full(Item::Ambient(Box::new(Skeleton::new()), Rect::ZERO)),
+                    full(Item::Ambient(Box::new(SkeletonText::new(3)), Rect::ZERO)),
+                ],
             ),
         ],
         vec![
@@ -855,7 +999,7 @@ impl Widget for Swatches {
             let radii = CornerRadii::all(t.radii.sm);
             c.fill_rounded_rect(cell, radii, color);
             if color.contrast_ratio(p.surface) < 1.2 {
-                c.stroke_rounded_rect(cell, radii, t.focus_width * 0.5, p.border);
+                c.stroke_rounded_rect(cell, radii, t.border_width(), p.border);
             }
         }
     }
@@ -920,6 +1064,12 @@ impl Panel {
                     if widget.id() == samples.selector.id() {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
+                    if matches!(item, Item::Browser(_)) {
+                        // The browser scrolls its own content. Keep the footer on screen
+                        // whenever the toolbar and a usable preview will both fit.
+                        c.max_height =
+                            (viewport_height - 2. * s.s5).max(t.control_heights.touch * 12.);
+                    }
                     widget.measure(c, ctx)
                 })
                 .collect::<Vec<_>>();
@@ -941,6 +1091,9 @@ impl Panel {
                 let mut left = x;
                 for (item, size) in items[..line].iter_mut().zip(sizes) {
                     let r = Rect::new(left, y + (h - size.height) * 0.5, size.width, size.height);
+                    if let Item::Ambient(_, bounds) = item {
+                        *bounds = r;
+                    }
                     let widget = item.get_mut(samples);
                     let node = widget.layout(r, ctx);
                     if focusable(&node)
@@ -982,7 +1135,7 @@ impl Panel {
         if let Some(title) = &self.title {
             let radius = CornerRadii::all(t.radii.xl);
             c.fill_rounded_rect(self.rect, radius, t.palette.surface);
-            c.stroke_rounded_rect(self.rect, radius, t.focus_width * 0.5, t.palette.border);
+            c.stroke_rounded_rect(self.rect, radius, t.border_width(), t.palette.border);
             title.paint(c, ctx);
         }
         for item in self.rows.iter().flat_map(|row| &row.items) {
@@ -999,12 +1152,13 @@ pub(crate) struct GalleryApp {
     body_id: WidgetId,
     pub(crate) active_theme: Theme,
     pub(crate) samples: Samples,
-    pages: [Page; 5],
+    entrance: Animated<f32>,
+    pages: [Page; SECTIONS.len()],
     header: PageHeader,
     badge: Badge,
     mode: Button,
     tabs: Tabs,
-    short: bool,
+    navigation: Navigation,
     focus: Option<WidgetId>,
     stops: Vec<(WidgetId, Rect)>,
     body: Rect,
@@ -1017,23 +1171,75 @@ pub(crate) struct GalleryApp {
 }
 impl GalleryApp {
     pub(crate) fn new(section: &str, mode: ThemeMode) -> Self {
-        let active_theme = ThemeSelection {
+        Self::launch(section, mode, false, false)
+    }
+
+    pub(crate) fn launch(section: &str, mode: ThemeMode, circle: bool, lively: bool) -> Self {
+        // Resolve startup options before constructing samples. The scrim
+        // stores the host card's radius and border when it is created.
+        let mut selection = ThemeSelection {
             mode,
+            lively_motion: lively,
             ..Default::default()
+        };
+        if circle {
+            selection.corners = CornerStyle::Circle;
         }
-        .build_theme();
+        let active_theme = selection.build_theme();
         let layers = Layers::default();
         Self {
             id: WidgetId::next(),
             body_id: WidgetId::next(),
-            samples: Samples::new(&active_theme, &layers),
+            samples: Samples::new(&active_theme, selection, &layers),
+            entrance: Animated::new(1., Pace::Normal, Easing::EaseOutCubic),
+            pages: [
+                themes(),
+                controls(),
+                surfaces(),
+                data(),
+                overlays(),
+                workspace::composers(),
+                workspace::files(),
+                workspace::calendar(),
+                workspace::email(),
+                [
+                    vec![panel(
+                        "",
+                        vec![single(agent_runs::AgentRunsShowcase::new())],
+                    )],
+                    vec![],
+                ],
+                [
+                    vec![panel("", vec![single(agent_pointer::ComputerDemo::new())])],
+                    vec![],
+                ],
+                [
+                    vec![panel(
+                        "",
+                        vec![
+                            single(SectionTitle::new("Project threads")),
+                            full(linked!(threads)),
+                        ],
+                    )],
+                    vec![panel(
+                        "",
+                        vec![
+                            single(SectionTitle::new("File changes")),
+                            full(Item::Linked(
+                                |s| &s.reviews[s.review_index],
+                                |s| &mut s.reviews[s.review_index],
+                            )),
+                        ],
+                    )],
+                ],
+                [vec![], vec![]],
+            ],
             active_theme,
-            pages: [themes(), controls(), surfaces(), data(), overlays()],
             header: PageHeader::new("rusty-gui Gallery"),
             badge: Badge::new("Lagoon").with_dot(true).with_tone(Tone::Accent),
             mode: mode_button(mode),
-            tabs: navigation(section, false),
-            short: false,
+            tabs: Navigation::Full.tabs(section),
+            navigation: Navigation::Full,
             focus: None,
             stops: Vec::new(),
             body: Rect::ZERO,
@@ -1054,7 +1260,7 @@ impl GalleryApp {
     fn page(&self) -> usize {
         SECTIONS
             .iter()
-            .position(|&(id, _)| Some(id) == self.tabs.selected())
+            .position(|&(id, _, _)| Some(id) == self.tabs.selected())
             .unwrap_or_default()
     }
     fn focused(&self) -> Option<WidgetId> {
@@ -1070,13 +1276,26 @@ impl GalleryApp {
         let s = &self.samples;
         if s.menu.is_open() {
             Some(&s.menu)
+        } else if s.docs.is_open() {
+            Some(&s.docs)
+        } else if s.teammate.is_open() {
+            Some(&s.teammate)
         } else if s.pick.is_open() {
             Some(&s.pick)
         } else if s.date.is_open() {
             Some(&s.date)
+        } else if s.permission.is_open() {
+            Some(&s.permission)
         } else {
-            None
+            s.drafts
+                .iter()
+                .find(|w| w.is_open())
+                .map(|w| w as &dyn Widget)
         }
+    }
+    fn sync_motion(&mut self, host: &UiContext<'_>) {
+        self.active_theme.motion.reduced =
+            host.theme.motion.reduced || self.samples.selector.selection().reduced_motion;
     }
     fn sync_theme(&mut self) {
         let s = &mut self.samples;
@@ -1130,9 +1349,16 @@ impl GalleryApp {
             self.prompt.close();
             self.samples.menu.close();
             self.samples.pick.close();
+            self.samples.docs.close_search();
+            self.samples.teammate.close();
             self.samples.date.close();
+            self.samples.permission.close();
+            for composer in &mut self.samples.drafts {
+                composer.close();
+            }
         }
         self.sync_theme();
+        self.sync_motion(host);
         let ctx = UiContext {
             theme: &self.active_theme,
             focused: self.focus,
@@ -1186,6 +1412,159 @@ impl GalleryApp {
                     self.focus = Some(s.ask.id());
                 }
             }
+            5 | 8 => {
+                let mut preview = None;
+                let mut reply = false;
+                if page == 8 {
+                    if let Some(action) = s.mail.take_action() {
+                        let status = match action {
+                            EmailAction::Attachment(i) => {
+                                preview =
+                                    Some([workspace::NAMES[0], workspace::NAMES[2]][i].to_owned());
+                                "Preview"
+                            }
+                            EmailAction::Link(url) => {
+                                s.mail_status = Badge::new(url);
+                                return EventResponse::HANDLED_REPAINT;
+                            }
+                            EmailAction::Reply => {
+                                reply = true;
+                                "Reply to Ada"
+                            }
+                            EmailAction::ReplyAll => {
+                                reply = true;
+                                "Reply to everyone"
+                            }
+                            EmailAction::Forward => {
+                                reply = true;
+                                "Forward message"
+                            }
+                        };
+                        s.mail_status = Badge::new(status);
+                    }
+                }
+                if reply {
+                    self.focus = Some(s.drafts[3].id());
+                    self.scroll = self.max_scroll;
+                }
+                if let Some(decision) = s.permission.content_mut().take_decision() {
+                    s.feedback = Badge::new(match decision {
+                        Decision::Approve => "Approved",
+                        Decision::Deny => "Denied",
+                        Decision::AlwaysAllow => "Always allowed",
+                    })
+                    .with_live(LivePoliteness::Polite);
+                    s.permission.close();
+                    *s.permission.content_mut() = workspace::permission();
+                }
+                for (i, draft) in s.drafts.iter_mut().enumerate() {
+                    let Some(action) = draft.take_action() else {
+                        continue;
+                    };
+                    let status = match action {
+                        ComposerAction::Attach => {
+                            let name = workspace::NAMES[s.next_file % workspace::NAMES.len()];
+                            s.next_file += 1;
+                            draft.add_attachment(name);
+                            "File attached"
+                        }
+                        ComposerAction::Preview(name) => {
+                            preview = Some(name);
+                            "Preview"
+                        }
+                        ComposerAction::Send(_) => {
+                            draft.set_generating(true);
+                            "Simulating response"
+                        }
+                        ComposerAction::Queue(_) => "Queued locally",
+                        ComposerAction::Stop => {
+                            draft.set_generating(false);
+                            "Stopped"
+                        }
+                        ComposerAction::Voice => "Voice chat requested",
+                        ComposerAction::Dictate => "Dictation requested",
+                    };
+                    let badge = Badge::new(status).with_live(LivePoliteness::Polite);
+                    if i == 3 {
+                        s.mail_status = badge
+                    } else {
+                        s.feedback = badge
+                    }
+                }
+                if let Some(name) = preview {
+                    if let Some(index) = s.files.iter().position(|f| f.title() == name) {
+                        s.files.swap(0, index);
+                        s.files[0].set_preview_height(ctx.theme.spacing.s8 * 10.);
+                        self.tabs = self.navigation.tabs("files");
+                        self.focus = Some(s.files[0].id());
+                        self.scroll = 0.;
+                        extra = EventResponse::HANDLED_REPAINT;
+                    }
+                }
+            }
+            6 => {
+                for f in &mut s.files {
+                    for action in f.take_actions() {
+                        let status = match action {
+                            ArtifactAction::Open => {
+                                let unit = ctx.theme.spacing.s8;
+                                let expand = f.preview_bounds().height < unit * 8.;
+                                f.set_preview_height(if expand { unit * 10. } else { unit * 6. });
+                                if expand { "Expanded" } else { "Compact" }
+                            }
+                            ArtifactAction::Copy => "Copy requested",
+                            ArtifactAction::Download => "Download requested",
+                        };
+                        s.file_status = Badge::new(format!("{}   ·   {}", f.title(), status));
+                    }
+                }
+            }
+            7 => {
+                if s.today.was_clicked() {
+                    s.month.set_date(Calendar::new().date())
+                }
+                if s.sample_day.was_clicked() {
+                    if let Some(day) = SimpleDate::new(2026, 6, 18) {
+                        s.month.set_date(day)
+                    }
+                }
+                let day = s.month.date();
+                let action = s.agenda.take_action();
+                if day != s.agenda.date() || action.is_some() {
+                    s.agenda.set_date(day);
+                    s.availability.update(day, s.agenda.meetings());
+                    s.meeting_status = Badge::new("Local time");
+                }
+                if let Some(slot) = s.availability.take_selection() {
+                    s.meeting_status = Badge::new(format!(
+                        "Proposed   {:02}:{:02} – {:02}:{:02}",
+                        slot.start / 60,
+                        slot.start % 60,
+                        slot.end / 60,
+                        slot.end % 60
+                    ));
+                }
+                if let Some(action) = action {
+                    s.meeting_status = Badge::new(match action {
+                        AgendaAction::Join(_) => "Join requested".to_owned(),
+                        AgendaAction::Respond(_, answer) => format!("{answer:?} locally"),
+                    })
+                    .with_live(LivePoliteness::Polite);
+                }
+            }
+            11 => {
+                if let Some(id) = s.threads.take_opened() {
+                    s.review_index = match id.as_str() {
+                        "pins" => 1,
+                        "offline" => 2,
+                        "icons" => 3,
+                        "contrast" => 4,
+                        _ => 0,
+                    };
+                }
+                s.threads.take_toggled();
+                while s.reviews[s.review_index].take_event().is_some() {}
+            }
             _ => {}
         }
         extra
@@ -1200,6 +1579,7 @@ impl Widget for GalleryApp {
         c.constrain(Size::new(WIDTH as f32, HEIGHT as f32))
     }
     fn layout(&mut self, r: Rect, host: &UiContext<'_>) -> LayoutNode {
+        self.sync_motion(host);
         // The native widget host insets its root on all sides. Own the full
         // window, including that gutter, so sheets and scrims reach the edges.
         let window = r.inflate(r.x.min(r.y));
@@ -1211,21 +1591,22 @@ impl Widget for GalleryApp {
         let t = ctx.theme;
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
-        let short = window.width < 680.;
-        if short != self.short {
-            let tabs = navigation(self.tabs.selected().unwrap_or("themes"), short);
+        let navigation = Navigation::fit(window.width, ctx);
+        let wrapped = navigation.columns() < SECTIONS.len();
+        if navigation != self.navigation {
+            let tabs = navigation.tabs(self.tabs.selected().unwrap_or("themes"));
             if self.focus == Some(self.tabs.id()) {
                 self.focus = Some(tabs.id());
             }
             self.tabs = tabs;
-            self.header = PageHeader::new(if short {
+            self.header = PageHeader::new(if wrapped {
                 "Gallery"
             } else {
                 "rusty-gui Gallery"
             });
-            self.short = short;
+            self.navigation = navigation;
         }
-        let margin = if short { s.s3 } else { s.s8 };
+        let margin = if wrapped { s.s3 } else { s.s8 };
         let x = window.x + margin;
         let width = window.width - 2. * margin;
         let h = ctx
@@ -1247,7 +1628,11 @@ impl Widget for GalleryApp {
             x,
             y + h + s.s3,
             width,
-            ctx.control_height().max(t.control_heights.lg),
+            if wrapped {
+                self.tabs.measure(limits(width), ctx).height
+            } else {
+                ctx.control_height().max(t.control_heights.lg)
+            },
         );
         let mut root = LayoutNode::new(self.id, "Gallery", WidgetRole::Container, window)
             .with_children(vec![
@@ -1258,13 +1643,36 @@ impl Widget for GalleryApp {
             ]);
         self.stops = vec![(self.tabs.id(), nav), (self.mode.id(), mode)];
         let top = nav.bottom() + s.s1;
-        self.body = Rect::new(window.x, top, window.width, window.bottom() - top);
+        let previous_body = self.body;
+        self.body = Rect::new(window.x, top, window.width, (window.bottom() - top).max(0.));
         let page = self.page();
+        // Build thumbnails only on the first visit. Keep the user's place on later visits.
+        if page == 12 && self.pages[page][0].is_empty() {
+            self.pages[page][0].push(panel(
+                "",
+                vec![full(Item::Browser(Box::new(browser::sample(t))))],
+            ));
+        }
+        let centered = matches!(page, 5 | 8 | 9 | 10);
+        let single = single || centered || page == 12;
+        let available = width;
+        let width = if centered {
+            width.min(s.s8 * 25.)
+        } else {
+            width
+        };
+        let x = x + (available - width) * 0.5;
+        for w in &mut self.samples.drafts {
+            w.set_viewport(self.body)
+        }
+        self.samples.permission.set_viewport(self.body);
         let gap = if single { s.s4 } else { s.s6 };
         let column = if single { width } else { (width - gap) * 0.5 };
         self.samples.menu.set_viewport(self.body);
         self.samples.date.set_viewport(self.body);
         self.samples.pick.set_viewport(self.body);
+        self.samples.teammate.set_viewport(self.body);
+        self.samples.docs.set_viewport(self.body);
         self.samples.tooltip.set_viewport(self.body);
         let mut body = LayoutNode::new(self.body_id, "Examples", WidgetRole::Container, self.body)
             .with_clip_policy(ClipPolicy::ScrollViewport);
@@ -1305,6 +1713,28 @@ impl Widget for GalleryApp {
             }
         }
         self.max_scroll = (bottom + self.scroll - window.bottom()).max(0.);
+        // The on-screen keyboard may shrink the viewport after the user taps
+        // an editor. Reveal it once per resize, without fighting manual scroll.
+        if previous_body != self.body && self.body.height > 0. {
+            if let Some((_, field)) = self
+                .stops
+                .iter()
+                .skip(2)
+                .find(|(id, _)| Some(*id) == self.focus)
+            {
+                let mut target = field.inflate(s.s2);
+                if target.height > self.body.height {
+                    target = self.ime_cursor_rect(host).unwrap_or(*field).inflate(s.s2);
+                }
+                let delta = (target.y - self.body.y).min(0.)
+                    + (target.bottom() - self.body.bottom()).max(0.);
+                let next = (self.scroll + delta).clamp(0., self.max_scroll);
+                if (next - self.scroll).abs() > 0.01 {
+                    self.scroll = next;
+                    return self.layout(r, host);
+                }
+            }
+        }
         if self.scroll > self.max_scroll + 0.01 {
             self.scroll = self.max_scroll;
             return self.layout(r, host);
@@ -1336,7 +1766,7 @@ impl Widget for GalleryApp {
         self.tabs.paint(c, ctx);
         let b = self.body;
         c.fill_rect(
-            Rect::new(b.x, b.y, b.width, t.focus_width * 0.5),
+            Rect::new(b.x, b.y, b.width, t.border_width()),
             t.palette.border_subtle,
         );
         let popup = self.popup();
@@ -1352,6 +1782,12 @@ impl Widget for GalleryApp {
         }
         if let Some(w) = popup {
             w.paint(c, ctx);
+        }
+        if t.motion.is_lively() && self.entrance.active() {
+            c.fill_rect(
+                b,
+                t.palette.bg.with_alpha((1. - self.entrance.value()) * 0.45),
+            );
         }
         c.pop_clip();
         if self.max_scroll > 0. {
@@ -1375,6 +1811,7 @@ impl Widget for GalleryApp {
         action: &AccessAction,
         host: &UiContext<'_>,
     ) -> EventResponse {
+        self.sync_motion(host);
         let page = self.page();
         let ctx = &UiContext {
             theme: &self.active_theme,
@@ -1407,12 +1844,28 @@ impl Widget for GalleryApp {
                 if response.request_focus {
                     self.focus = Some(id);
                 }
-                response
+                response.merge(self.actions(host))
             }
             None => EventResponse::IGNORED,
         }
     }
+    fn ime_cursor_rect(&self, host: &UiContext<'_>) -> Option<Rect> {
+        let ctx = UiContext {
+            theme: &self.active_theme,
+            focused: self.focused(),
+            ..*host
+        };
+        self.pages[self.page()]
+            .iter()
+            .flatten()
+            .flat_map(|p| &p.rows)
+            .flat_map(|r| &r.items)
+            .map(|i| i.get(&self.samples))
+            .find(|w| ctx.is_focused(w.id()))
+            .and_then(|w| w.ime_cursor_rect(&ctx))
+    }
     fn handle_event(&mut self, e: &Event, host: &UiContext<'_>) -> EventResponse {
+        self.sync_motion(host);
         let page = self.page();
         let ctx = &UiContext {
             theme: &self.active_theme,
@@ -1454,8 +1907,16 @@ impl Widget for GalleryApp {
                 let s = &mut self.samples;
                 let w: &mut dyn Widget = if id == s.menu.id() {
                     &mut s.menu
+                } else if id == s.docs.id() {
+                    &mut s.docs
+                } else if id == s.teammate.id() {
+                    &mut s.teammate
                 } else if id == s.date.id() {
                     &mut s.date
+                } else if id == s.permission.id() {
+                    &mut s.permission
+                } else if let Some(d) = s.drafts.iter_mut().find(|d| d.id() == id) {
+                    d
                 } else {
                     &mut s.pick
                 };
@@ -1493,6 +1954,11 @@ impl Widget for GalleryApp {
                 .flat_map(|p| &mut p.rows)
                 .flat_map(|r| &mut r.items)
             {
+                if let Item::Ambient(_, bounds) = item {
+                    if bounds.intersection(&self.body).is_none() {
+                        continue;
+                    }
+                }
                 let w = item.get_mut(&mut self.samples);
                 if Some(w.id()) != popup {
                     response = response.merge(deliver(w, &routed));
@@ -1574,6 +2040,36 @@ impl Widget for GalleryApp {
             }
         }
         response = response.merge(self.actions(host));
+        // A scroll or resize can bring an idle loading sample into view. Check
+        // once after layout so newly visible indicators can request frames.
+        if self.active_theme.motion.is_lively()
+            && self.page() == 3
+            && matches!(
+                e,
+                Event::Scroll { .. }
+                    | Event::KeyDown {
+                        key: Key::PageDown | Key::PageUp,
+                        ..
+                    }
+                    | Event::Resize(_)
+            )
+        {
+            response.request_tick = true;
+        }
+        let motion = &self.active_theme.motion;
+        if !motion.is_lively() || matches!(e, Event::KeyDown { .. } | Event::FocusLost) {
+            self.entrance.snap_to(1.)
+        } else if self.page() != page {
+            self.entrance.snap_to(0.);
+            self.entrance.set_target(1., motion);
+        }
+        if self.entrance.active() {
+            if let Event::Tick { dt_ms } = e {
+                self.entrance.advance(*dt_ms, motion);
+            }
+            response.needs_repaint = true;
+            response.request_tick |= self.entrance.active();
+        }
         EventResponse {
             request_focus: self.focus.is_some() && host.focused != Some(self.id),
             release_focus: self.focus.is_none() && host.focused == Some(self.id),
@@ -1584,34 +2080,49 @@ impl Widget for GalleryApp {
 
 /// Run the desktop gallery or save an audited two-times snapshot.
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run("themes")
+}
+/// Start at the requested page, allowing the command line to override it.
+pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let mut section = "themes".to_owned();
+    let mut section = default.to_owned();
     let mut mode = ThemeMode::Dark;
     let mut snapshot = None;
+    let mut compact = false;
+    let mut circle = false;
+    let mut lively = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--snapshot" => snapshot = Some(args.next().ok_or("Missing PNG path")?),
             "--light" => mode = ThemeMode::Light,
+            "--compact" => compact = true,
+            "--circle" => circle = true,
+            "--lively" => lively = true,
             "--section" => {
                 section = args
                     .next()
-                    .filter(|name| SECTIONS.iter().any(|&(id, _)| id == name))
-                    .ok_or("Choose themes, controls, surfaces, data or overlays")?
+                    .filter(|name| SECTIONS.iter().any(|&(id, _, _)| id == name))
+                    .ok_or("Unknown gallery section")?
             }
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    let gallery = GalleryApp::new(&section, mode);
+    let gallery = if circle || lively {
+        GalleryApp::launch(&section, mode, circle, lively)
+    } else {
+        GalleryApp::new(&section, mode)
+    };
+    let width = if compact { 390 } else { WIDTH };
     let theme = gallery.active_theme.clone();
     if let Some(path) = snapshot {
-        let mut host = HeadlessHost::new(gallery, theme, WIDTH, HEIGHT, 2., false)
+        let mut host = HeadlessHost::new(gallery, theme, width, HEIGHT, 2., compact)
             .with_padding(Insets::all(0.));
         let findings = host.audit();
         assert!(findings.is_empty(), "{findings:#?}");
         host.render_to_png(path)?;
     } else {
         run_window(
-            WindowConfig::desktop("rusty-gui Gallery", WIDTH, HEIGHT, theme),
+            WindowConfig::desktop("rusty-gui Gallery", width, HEIGHT, theme),
             gallery,
         )?;
     }

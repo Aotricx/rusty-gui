@@ -587,30 +587,37 @@ mod tests {
 
     #[test]
     fn fontconfig_dir_entries_support_home_xdg_and_ignore_relative() {
+        // A path rooted at "/" has no drive prefix on Windows. Exercise
+        // native absolute paths on every target that runs this parser.
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let home = PathBuf::from(root).join("home/ada");
         let env = FontconfigEnv {
-            home: Some(PathBuf::from("/home/ada")),
-            xdg_data_home: Some(PathBuf::from("/home/ada/.local/share")),
+            home: Some(home.clone()),
+            xdg_data_home: Some(home.join(".local/share")),
         };
-        let xml = r#"<?xml version="1.0"?>
+        let xml = format!(
+            r#"<?xml version="1.0"?>
             <fontconfig>
-              <dir>/usr/share/fonts</dir>
+              <dir>{root}usr/share/fonts</dir>
               <dir prefix="xdg">fonts</dir>
               <dir>~/.fonts</dir>
               <dir>relative/fonts</dir>
-              <!-- <dir>/commented</dir> is still matched: comments are rare in dir lists -->
-              <directory>/not/a/dir</directory>
-              <cachedir>/var/cache/fontconfig</cachedir>
-            </fontconfig>"#;
-        let dirs = fontconfig_dirs(xml, &env);
-        assert_eq!(
-            &dirs[..3],
-            [
-                PathBuf::from("/usr/share/fonts"),
-                PathBuf::from("/home/ada/.local/share/fonts"),
-                PathBuf::from("/home/ada/.fonts"),
-            ]
+              <!-- <dir>{root}commented</dir> is still matched: comments are rare in dir lists -->
+              <directory>{root}not/a/dir</directory>
+              <cachedir>{root}var/cache/fontconfig</cachedir>
+            </fontconfig>"#
         );
-        assert!(!dirs.contains(&PathBuf::from("/not/a/dir")));
+        let dirs = fontconfig_dirs(&xml, &env);
+        let expected = [
+            PathBuf::from(root).join("usr/share/fonts"),
+            home.join(".local/share/fonts"),
+            home.join(".fonts"),
+        ];
+        assert!(
+            dirs.starts_with(&expected),
+            "unexpected directories: {dirs:?}"
+        );
+        assert!(!dirs.contains(&PathBuf::from(root).join("not/a/dir")));
         assert!(!dirs.iter().any(|d| d.ends_with("relative/fonts")));
         assert!(fontconfig_dirs("<dir>/x", &env).is_empty());
     }

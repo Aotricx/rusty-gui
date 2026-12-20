@@ -127,6 +127,7 @@ pub struct Button {
     variant: ButtonVariant,
     size: ButtonSize,
     clicked: bool,
+    round: bool,
 }
 
 impl Button {
@@ -140,6 +141,7 @@ impl Button {
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             clicked: false,
+            round: false,
         }
     }
     /// Chooses the action's emphasis.
@@ -151,6 +153,12 @@ impl Button {
     /// Changes the emphasis of an existing button, e.g. to show a toggle's state.
     pub fn set_variant(&mut self, variant: ButtonVariant) {
         self.variant = variant;
+    }
+    /// Force semicircular ends independently of the global corner style.
+    #[must_use]
+    pub fn with_round(mut self, round: bool) -> Self {
+        self.round = round;
+        self
     }
     /// Chooses the desired desktop size.
     #[must_use]
@@ -176,11 +184,7 @@ impl Button {
             active,
             false,
         );
-        let border = if self.is_hovered() {
-            p.border_strong
-        } else {
-            p.border
-        };
+        let border = p.control_border(self.is_hovered());
         match self.variant {
             ButtonVariant::Primary => (
                 p.accent_text,
@@ -234,10 +238,14 @@ impl Widget for Button {
             .with_contrast(ink, fill, false)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let r = self.control.bounds;
+        let r = self.control.visual(ctx);
         let t = ctx.theme;
-        self.control.focus(c, ctx);
-        let radii = CornerRadii::all(t.radii.md);
+        let radii = CornerRadii::all(if self.round {
+            t.radii.pill
+        } else {
+            t.radii.control()
+        });
+        self.control.focus_shape(c, ctx, radii);
         let (ink, fill, border) = self.colors(ctx);
         if fill.a != 0 {
             c.fill_rounded_rect(r, radii, fill);
@@ -246,7 +254,7 @@ impl Widget for Button {
             let width = if self.is_pressed() && self.is_hovered() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             };
             c.stroke_rounded_rect(r, radii, width, color);
         }
@@ -260,7 +268,7 @@ impl Widget for Button {
         );
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        let (response, clicked) = self.control.handle(event, ctx);
+        let (response, clicked) = self.control.interact(event, ctx);
         self.clicked |= clicked;
         response.merge(animate_hover(
             &self.control,

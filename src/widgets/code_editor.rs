@@ -181,7 +181,7 @@ impl CodeEditor {
     /// Makes the editor read-only: selection, copy and find work, edits do not.
     #[must_use]
     pub fn read_only(mut self, read_only: bool) -> Self {
-        self.read_only = read_only;
+        self.set_read_only(read_only);
         self
     }
 
@@ -211,6 +211,9 @@ impl CodeEditor {
         self.read_only = read_only;
         if read_only {
             self.bar.replace = false;
+            if self.bar.focus == FindFocus::Replace {
+                self.bar.focus = FindFocus::Query;
+            }
         }
     }
 
@@ -951,9 +954,27 @@ impl Widget for CodeEditor {
         resp
     }
 
-    fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
-        let p = self.point_of(self.model.primary().head)?;
-        Some(Rect::new(p.x, p.y, 1., self.m.row))
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !ctx.is_focused(self.id) {
+            return None;
+        }
+        // The host focuses this editor as a unit. Route the IME to the same
+        // child as keyboard input so each field owns its document and session.
+        let field: &dyn Widget = match self.bar.focus {
+            FindFocus::Query => &self.bar.query,
+            FindFocus::Replace => &self.bar.with,
+            FindFocus::None if self.read_only => return None,
+            FindFocus::None => {
+                let primary = self.model.primary();
+                let p = self.point_of(primary.head)?;
+                crate::input::set_editor_document(self.id, self.text(), primary.range());
+                return Some(Rect::new(p.x, p.y, ctx.theme.border_width(), self.m.row));
+            }
+        };
+        field.ime_cursor_rect(&UiContext {
+            focused: Some(field.id()),
+            ..*ctx
+        })
     }
 
     fn wants_tick(&self) -> bool {
@@ -1124,6 +1145,9 @@ impl CodeEditor {
     fn bar_actions(&mut self) {
         if self.bar.toggle.was_clicked() && !self.read_only {
             self.bar.replace = !self.bar.replace;
+            if !self.bar.replace && self.bar.focus == FindFocus::Replace {
+                self.bar.focus = FindFocus::Query;
+            }
         }
         if self.bar.case.was_clicked() {
             self.toggle_option(true);

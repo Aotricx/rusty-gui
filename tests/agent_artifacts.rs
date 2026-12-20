@@ -1252,3 +1252,26 @@ fn artifact_card_kinds_render_distinct_badges() {
     assert_ne!(shots[0], shots[1]);
     assert_ne!(shots[1], shots[2]);
 }
+
+#[test]
+fn image_attachment_offers_binary_actions_and_alt_text() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let data = rusty_gui::scene::ImageData::from_solid(24, 18, t.palette.text);
+            let card = ArtifactCard::image(
+                "map.png",
+                rusty_gui::Image::new(data.into()).with_alt("Harbor"),
+            );
+            assert_eq!(
+                card.actions(),
+                [ArtifactAction::Open, ArtifactAction::Download]
+            );
+            let mut h = HeadlessHost::new(card, t.clone(), 390, 420, 2., compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let pos = h.widget.action_bounds(ArtifactAction::Open).center();
+            h.dispatch(&down(pos));
+            h.dispatch(&up(pos));
+            assert_eq!(h.widget.take_actions(), [ArtifactAction::Open]);
+        }
+    }
+}

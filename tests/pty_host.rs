@@ -6,7 +6,6 @@
 use rusty_gui::terminal::Pty;
 use rusty_gui::terminal::pty::{PosixPty, PtyCommand, PtySignal, PtyWaker};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -172,27 +171,26 @@ fn signalling_after_exit_is_not_found_and_never_hits_other_processes() {
 #[test]
 fn waker_fires_on_output_and_on_exit_without_polling() {
     let (tx, rx) = mpsc::channel::<()>();
-    let count = Arc::new(AtomicUsize::new(0));
-    let waker: PtyWaker = {
-        let count = count.clone();
-        Arc::new(move || {
-            count.fetch_add(1, Ordering::SeqCst);
-            let _ = tx.send(());
-        })
-    };
+    let waker: PtyWaker = Arc::new(move || {
+        let _ = tx.send(());
+    });
     let started = Instant::now();
-    let mut pty =
-        PosixPty::spawn_command(&sh("sleep 0.4; echo hi"), Some(waker.clone())).expect("spawn");
-    // Output arrives after ~0.4 s; nothing may wake us earlier.
-    rx.recv_timeout(Duration::from_secs(5))
-        .expect("output wake");
-    assert!(started.elapsed() >= Duration::from_millis(300));
-    let mut out = pty.try_read();
-    // Exit wake: keep waiting for wakes until the status is visible.
-    let end = Instant::now() + Duration::from_secs(5);
-    while pty.exit_status().is_none() && Instant::now() < end {
-        let _ = rx.recv_timeout(Duration::from_millis(500));
+    let mut pty = PosixPty::spawn_command(&sh("sleep 0.4; echo hi"), Some(waker)).expect("spawn");
+    // The reader and process watcher run independently. The exit notification can
+    // arrive before the reader has queued the last bytes, even on a successful exit.
+    let end = started + Duration::from_secs(5);
+    let mut out = Vec::new();
+    loop {
+        rx.recv_timeout(end.saturating_duration_since(Instant::now()))
+            .expect("missing wake for output, EOF or exit");
+        assert!(
+            started.elapsed() >= Duration::from_millis(300),
+            "woke early"
+        );
         out.extend(pty.try_read());
+        if pty.output_closed() && pty.exit_status().is_some() {
+            break;
+        }
     }
     assert!(String::from_utf8_lossy(&out).contains("hi"));
     assert_eq!(pty.exit_status().and_then(|s| s.code), Some(0));

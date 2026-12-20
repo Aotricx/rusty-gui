@@ -201,6 +201,7 @@ fn keyboard_roves_groups_edits_hex_and_activates_reset() {
     changed(&mut h);
     assert_eq!(h.widget.selection().corners, CornerStyle::Square);
     key(&mut h, Key::Tab);
+    key(&mut h, Key::Tab);
     key(&mut h, Key::End);
     changed(&mut h);
     assert_eq!(h.widget.selection().density, Density::Compact);
@@ -249,8 +250,8 @@ fn full_card_exposes_all_targets_and_passes_probes() {
             let mut h = host(mode, compact, width);
             h.focused = Some(h.widget.id());
             let root = h.layout();
-            assert_eq!(target(&mut h, "Soft").y, target(&mut h, "Round").y);
-            assert_eq!(root.children.iter().filter(|n| n.interactive).count(), 21);
+            assert_eq!(target(&mut h, "Round").y, target(&mut h, "Circle").y);
+            assert_eq!(root.children.iter().filter(|n| n.interactive).count(), 25);
             assert!(
                 root.children
                     .iter()
@@ -276,7 +277,14 @@ fn short_card_scrolls_to_keyboard_focus_and_rejects_clipped_clicks() {
     assert!(!h.viewport().contains(offscreen));
     assert!(!h.dispatch(&press(offscreen)).handled);
     h.focused = Some(h.widget.id());
-    for name in ["Light", "Soft", "Comfortable", "TextBox", "Reset"] {
+    for name in [
+        "Light",
+        "Soft",
+        "Standard",
+        "Comfortable",
+        "TextBox",
+        "Reset",
+    ] {
         key(&mut h, Key::Tab);
         let pos = target(&mut h, name);
         assert!(h.viewport().contains(pos), "{name}");
@@ -417,4 +425,137 @@ fn invalid_draft_preserves_the_last_valid_color_and_preset_change_clears_it() {
     assert_eq!(h.widget.selection().custom_accent, None);
     click(&mut h, "Ocean");
     assert!(!h.widget.take_changed());
+}
+
+#[test]
+fn circle_controls_and_motion_can_be_changed_independently() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for compact in [false, true] {
+            let mut h = host(mode, compact, 620);
+            click(&mut h, "Circle");
+            changed(&mut h);
+            assert_eq!(h.theme.radii.control(), h.theme.radii.pill);
+            assert!(h.theme.radii.xl < h.theme.radii.pill);
+            for (name, lively, reduced) in [
+                ("Lively", true, false),
+                ("Off", false, true),
+                ("Standard", false, false),
+            ] {
+                click(&mut h, name);
+                changed(&mut h);
+                assert_eq!(h.theme.motion.is_lively(), lively);
+                assert_eq!(h.theme.motion.reduced, reduced);
+                h.theme.motion.reduced = true;
+                assert!(!h.theme.motion.is_lively());
+                h.theme = h.widget.active_theme();
+            }
+        }
+    }
+}
+
+#[test]
+fn light_presets_share_two_resting_fills_and_distinct_interaction_states() {
+    let base = Theme::default_light().palette;
+    for preset_index in 0..BUILTIN_PRESETS.len() {
+        let theme = ThemeSelection {
+            preset_index,
+            mode: ThemeMode::Light,
+            ..Default::default()
+        }
+        .build_theme();
+        let p = theme.palette;
+        for fill in [p.bg, p.surface, p.surface_overlay, p.surface_control] {
+            assert_eq!(fill, base.surface);
+        }
+        assert_eq!(p.surface_sunken, base.surface_sunken);
+        assert_eq!(p.surface_raised, base.surface_sunken);
+        let steps = [p.surface, p.surface_sunken, p.hover, p.press];
+        for pair in steps.windows(2) {
+            assert!(pair[0].to_oklch().l > pair[1].to_oklch().l);
+        }
+        for fill in steps {
+            assert_eq!(fill.r, fill.g);
+            assert_eq!(fill.g, fill.b);
+            assert!(p.muted.contrast_ratio(fill) >= 4.5);
+        }
+        let mut badge = rusty_gui::Badge::new("Local preview");
+        let ctx = rusty_gui::UiContext {
+            theme: &theme,
+            scale_factor: 2.,
+            compact: false,
+            focused: None,
+            focus_visible: false,
+        };
+        let node = badge.layout(rusty_gui::Rect::new(0., 0., 160., 32.), &ctx);
+        assert_eq!(node.contrast.unwrap().bg, p.surface_sunken);
+    }
+}
+
+#[test]
+fn scrolled_selector_paints_only_complete_headings_and_reveals_them_with_focus() {
+    use rusty_gui::scene::Primitive;
+
+    fn shows_density(host: &mut Host) -> bool {
+        host.record_scene().commands.iter().any(
+            |command| matches!(&command.primitive, Primitive::TextRun(run) if run.text == "Density"),
+        )
+    }
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [false, true] {
+            let mut h = host(mode, compact, 380);
+            let card = h.layout();
+            let heading = card
+                .children
+                .iter()
+                .find(|n| n.label == "Density")
+                .unwrap()
+                .bounds;
+            h.height = (heading.center().y + h.padding.bottom).ceil() as u32;
+            assert!(h.audit().is_empty());
+            assert!(!shows_density(&mut h));
+            h.focused = Some(h.widget.id());
+            for _ in 0..4 {
+                key(&mut h, Key::Tab);
+            }
+            assert!(shows_density(&mut h));
+            let target = target(&mut h, "Comfortable");
+            assert!(h.viewport().contains(target));
+            h.height = 164;
+            let card = h.layout();
+            let heading = card
+                .children
+                .iter()
+                .find(|n| n.label == "Density")
+                .unwrap()
+                .bounds;
+            // A wheel can land midway through a label at either end of the card.
+            h.dispatch(&Event::Scroll {
+                pos: card.bounds.center(),
+                delta_y: heading.center().y - card.bounds.y,
+                delta_x: 0.,
+                modifiers: Modifiers::default(),
+            });
+            let scrolled = h.layout();
+            let top = scrolled
+                .children
+                .iter()
+                .find(|n| n.label == "Density")
+                .unwrap()
+                .bounds;
+            assert!(top.y < card.bounds.y && top.bottom() > card.bounds.y);
+            assert!(!shows_density(&mut h));
+            key(&mut h, Key::Tab);
+            h.dispatch(&Event::KeyDown {
+                keypad: false,
+                key: Key::Tab,
+                modifiers: Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+            });
+            assert!(shows_density(&mut h));
+            assert!(h.audit().is_empty());
+        }
+    }
 }

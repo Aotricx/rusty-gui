@@ -233,7 +233,7 @@ impl Widget for Card {
         let bg = self.bg(t);
         c.draw_elevation_shadow(r, radius, 1, t.mode);
         c.fill_rounded_rect(r, radius, bg);
-        c.stroke_rounded_rect(r, radius, t.focus_width * 0.5, p.border);
+        c.stroke_rounded_rect(r, radius, t.border_width(), p.border);
         let slots = self.slots(r, ctx);
         for (i, line) in self.lines(t).into_iter().enumerate() {
             if let Some((s, size)) = line {
@@ -244,7 +244,7 @@ impl Widget for Card {
                             r.x,
                             r.y - (t.spacing.s2 + t.spacing.s0_5),
                             r.width,
-                            t.focus_width * 0.5,
+                            t.border_width(),
                         ),
                         p.border_subtle,
                     );
@@ -376,10 +376,10 @@ impl Widget for Tile {
         c.fill_rounded_rect(r, radius, bg);
         let border = if self.selected {
             ink(p.accent_ink, bg, t)
-        } else if self.is_hovered() {
-            p.border_strong
+        } else if self.is_disabled() {
+            p.border_subtle
         } else {
-            p.border
+            p.control_border(self.is_hovered())
         };
         c.stroke_rounded_rect(
             r,
@@ -387,7 +387,7 @@ impl Widget for Tile {
             if self.selected || self.is_pressed() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             },
             border,
         );

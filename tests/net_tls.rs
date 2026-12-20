@@ -1,4 +1,6 @@
 //! TLS client behaviour against local `openssl s_server` fakes with a generated PKI.
+//! Only Unix backends accept the generated CA as an extra trust anchor. SChannel
+//! uses the system store and must fail explicitly if given a custom root.
 //! Tests skip (with a message) when the `openssl` command line tool is missing.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod common;
@@ -8,6 +10,7 @@ use rusty_gui::net::tls::{self, TlsConfig, TlsError, TlsVersion};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 fn config(pki: &Pki) -> TlsConfig {
     TlsConfig::new()
         .with_root_pem(&pki.ca_pem)
@@ -15,8 +18,10 @@ fn config(pki: &Pki) -> TlsConfig {
         .with_timeouts(IO_TIMEOUT, IO_TIMEOUT)
 }
 
+#[cfg(unix)]
 const REPLY: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
 
+#[cfg(unix)]
 fn serve_once(pipe: &mut ServerPipe) {
     let _ = read_head(pipe);
     let _ = pipe.write_all(REPLY);
@@ -24,12 +29,14 @@ fn serve_once(pipe: &mut ServerPipe) {
     pipe.close();
 }
 
+#[cfg(unix)]
 fn get(stream: &mut impl std::io::Read) -> Vec<u8> {
     let mut out = vec![];
     let _ = stream.read_to_end(&mut out);
     out
 }
 
+#[cfg(unix)]
 #[test]
 fn handshake_request_and_alpn_with_trusted_root() {
     let Some(pki) = Pki::generate() else { return };
@@ -50,6 +57,7 @@ fn handshake_request_and_alpn_with_trusted_root() {
     fake.finish();
 }
 
+#[cfg(unix)]
 #[test]
 fn ip_literal_is_checked_against_ip_alternative_names() {
     let Some(pki) = Pki::generate() else { return };
@@ -69,6 +77,7 @@ fn untrusted_issuer_is_rejected() {
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_different_ca_does_not_vouch_for_the_server() {
     let (Some(pki), Some(other)) = (Pki::generate(), Pki::generate()) else {
@@ -79,6 +88,7 @@ fn a_different_ca_does_not_vouch_for_the_server() {
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn host_name_mismatch_is_rejected_even_with_a_trusted_root() {
     let Some(pki) = Pki::generate() else { return };
@@ -91,6 +101,7 @@ fn host_name_mismatch_is_rejected_even_with_a_trusted_root() {
     assert!(matches!(err, TlsError::Certificate(_)), "{err:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn expired_certificate_is_rejected() {
     let Some(pki) = Pki::generate() else { return };
@@ -104,15 +115,29 @@ fn expired_certificate_is_rejected() {
 }
 
 #[test]
-fn minimum_version_is_enforced_and_tls12_is_negotiable() {
+fn minimum_version_is_enforced() {
     let Some(pki) = Pki::generate() else { return };
     let fake = TlsFake::start(&pki.localhost(), &["-tls1_2"], |_| {});
+    #[cfg(unix)]
     let strict = config(&pki).with_min_version(TlsVersion::Tls13);
+    #[cfg(not(unix))]
+    let strict = TlsConfig::new().with_min_version(TlsVersion::Tls13);
     let err = tls::connect("localhost", fake.port, &strict).unwrap_err();
+    // With system trust, a certificate error alone would not prove the protocol
+    // floor. SChannel must refuse the TLS 1.2 peer before verifying its chain.
+    #[cfg(windows)]
+    assert!(matches!(err, TlsError::Handshake(_)), "{err:?}");
+    #[cfg(not(windows))]
     assert!(
         matches!(err, TlsError::Handshake(_) | TlsError::Certificate(_)),
         "{err:?}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn tls12_is_negotiable() {
+    let Some(pki) = Pki::generate() else { return };
     let fake = TlsFake::start(&pki.localhost(), &["-tls1_2"], serve_once);
     let mut s = tls::connect("localhost", fake.port, &config(&pki)).expect("tls1.2");
     if let Some(v) = s.protocol_version() {
@@ -185,6 +210,7 @@ fn handshake_times_out_when_the_peer_is_silent() {
     fake.finish();
 }
 
+#[cfg(unix)]
 #[test]
 fn read_timeout_is_retryable_and_close_is_clean() {
     let Some(pki) = Pki::generate() else { return };
@@ -218,6 +244,7 @@ fn read_timeout_is_retryable_and_close_is_clean() {
     fake.finish();
 }
 
+#[cfg(unix)]
 #[test]
 fn client_shutdown_is_seen_as_end_of_stream_by_the_server() {
     let Some(pki) = Pki::generate() else { return };
@@ -239,6 +266,7 @@ fn client_shutdown_is_seen_as_end_of_stream_by_the_server() {
     fake.finish();
 }
 
+#[cfg(unix)]
 #[test]
 fn megabyte_round_trip_in_both_directions() {
     let Some(pki) = Pki::generate() else { return };

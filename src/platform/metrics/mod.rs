@@ -18,6 +18,7 @@
 //! | Windows | `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetIfTable2`, PDH counters, `GetSystemPowerStatus`, ToolHelp and `GetProcessTimes` |
 
 use std::collections::BTreeMap;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
@@ -323,12 +324,14 @@ impl Sampler {
 
 /// Cumulative CPU time counters in one unit (ticks); percentages come from two of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) struct CpuTicks {
     pub user: u64,
     pub system: u64,
     pub idle: u64,
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl CpuTicks {
     /// `(busy, user, system)` percentages between `prev` and `self`, `None` without elapsed ticks.
     pub(crate) fn percent_since(&self, prev: &Self) -> Option<(f64, f64, f64)> {
@@ -348,11 +351,13 @@ impl CpuTicks {
 
 /// A cumulative counter and when it was read, for turning totals into rates.
 #[derive(Debug, Clone, Copy)]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) struct Counter {
     value: u64,
     at: Instant,
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Counter {
     pub(crate) fn new(value: u64) -> Self {
         Self {

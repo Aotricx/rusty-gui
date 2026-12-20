@@ -10,12 +10,13 @@
 //! Use [`for_each_seed`] to run a test body across [`seeds`]; set `SEED=<n>` to replay one failing
 //! seed or `ITERATIONS=<k>` to widen the search.
 
+use crate::runtime::Instant;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::runtime::clock::{Clock, FakeClock};
 use crate::runtime::executor::{Executor, TaskHandle};

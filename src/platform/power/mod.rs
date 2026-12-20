@@ -6,7 +6,7 @@
 //! |---|---|
 //! | macOS | `IOPMAssertionCreateWithName` with `PreventUserIdleSystemSleep`, plus `PreventSystemSleep` (honoured on mains power) |
 //! | Linux | A `systemd-inhibit --mode=block` child (logind's inhibitor lock; the lock lives as long as the child), `idle:sleep` first and `idle` alone where polkit refuses the sleep lock (remote logins). The child also ends when this process does, so a crash never leaves the machine awake |
-//! | Windows | `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` held by a dedicated thread (the state is per thread), cleared on drop |
+//! | Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` held by a dedicated thread (the state is per thread), cleared on drop |
 //!
 //! The display may still dim and lock: only idle sleep of the system is prevented.
 //! Acquiring and releasing block briefly (a process start on Linux): keep them off the UI

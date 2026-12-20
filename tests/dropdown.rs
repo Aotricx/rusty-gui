@@ -166,7 +166,9 @@ fn placeholder_change_tracking_and_option_replacement() {
     p.handle_event(&key_ev(Key::Enter), &c);
     p.handle_event(&key_ev(Key::Enter), &c);
     assert_eq!(p.take_changed(), None);
-    p.set_options(["One", "Two"]);
+    let previous_width = p.preferred_width(&c);
+    p.set_options(["One", "Two with a significantly longer display name"]);
+    assert!(p.preferred_width(&c) > previous_width);
     assert_eq!(p.selected(), None, "replacing options clears the selection");
     p.set_selected(1);
     assert_eq!(p.selected(), Some(1));

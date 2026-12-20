@@ -43,7 +43,10 @@ impl Tone {
     }
     fn colors(self, t: &Theme) -> (Color, Color) {
         let fg = self.color(t);
-        let bg = t.palette.surface.mix(fg, 0.09);
+        let bg = match (self, t.mode) {
+            (Self::Neutral, crate::ThemeMode::Light) => t.palette.surface_sunken,
+            _ => t.palette.surface.mix(fg, 0.09),
+        };
         (ink(fg, bg, t), bg)
     }
 }
@@ -289,7 +292,7 @@ impl Widget for Chip {
         let t = ctx.theme;
         let p = &t.palette;
         let (fg, bg) = self.colors(t);
-        let r = self.control.bounds;
+        let r = self.control.visual(ctx);
         let radius = CornerRadii::all(t.radii.pill);
         if ctx.is_focus_visible(self.id()) && !self.is_disabled() {
             focus(c, r, radius, t);
@@ -297,10 +300,10 @@ impl Widget for Chip {
         c.fill_rounded_rect(r, radius, bg);
         let stroke = if self.selected {
             ink(p.accent_ink, bg, t)
-        } else if self.is_hovered() {
-            p.border_strong
+        } else if self.is_disabled() {
+            p.border_subtle
         } else {
-            p.border
+            p.control_border(self.is_hovered())
         };
         c.stroke_rounded_rect(
             r,
@@ -308,7 +311,7 @@ impl Widget for Chip {
             if self.selected || self.is_pressed() {
                 t.focus_width
             } else {
-                t.focus_width * 0.5
+                t.border_width()
             },
             stroke,
         );
@@ -322,7 +325,7 @@ impl Widget for Chip {
         );
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        let (response, click) = self.control.handle(e, ctx);
+        let (response, click) = self.control.interact(e, ctx);
         self.selected ^= click;
         response.merge(animate_hover(&self.control, &mut self.hover_anim, e, ctx))
     }
@@ -598,7 +601,7 @@ impl Widget for EmptyState {
             );
             let radii = CornerRadii::all(t.radii.sm);
             c.fill_rounded_rect(card, radii, p.surface);
-            c.stroke_rounded_rect(card, radii, t.focus_width * 0.5, p.border_strong);
+            c.stroke_rounded_rect(card, radii, t.border_width(), p.border);
             for (i, w) in [(s.s2, s.s6), (s.s4, s.s4)] {
                 c.fill_rounded_rect(
                     Rect::new(card.x + s.s2, card.y + i, w, s.s1),

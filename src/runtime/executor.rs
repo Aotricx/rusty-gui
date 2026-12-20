@@ -31,6 +31,8 @@ const STATE_POLLING_WOKEN: u8 = 3;
 const STATE_COMPLETE: u8 = 4;
 
 struct ExecutorInner {
+    #[cfg(target_arch = "wasm32")]
+    sleeping: AtomicBool,
     ready: Mutex<VecDeque<Arc<Runnable>>>,
     available: Condvar,
     stopping: AtomicBool,
@@ -55,6 +57,15 @@ impl ExecutorInner {
             ready.push_back(runnable);
         }
         self.available.notify_one();
+        #[cfg(target_arch = "wasm32")]
+        self.wake_browser();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn wake_browser(&self) {
+        if self.sleeping.swap(false, Ordering::AcqRel) {
+            crate::platform::portable::wake_after(0.);
+        }
     }
 }
 
@@ -355,6 +366,7 @@ impl TaskHandle {
 /// Multi-threaded wake-driven async executor built exclusively on Rust `std`.
 ///
 /// [`Executor::manual`] builds a thread-free variant stepped by hand for deterministic tests.
+/// On wasm32 every executor is stepped cooperatively and has zero worker threads.
 pub struct Executor {
     inner: Arc<ExecutorInner>,
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -388,8 +400,14 @@ impl Executor {
     /// Creates an [`Executor`] with an explicit number of worker threads (clamped to at least 1).
     #[must_use]
     pub fn with_workers(worker_count: usize) -> Self {
-        let count = worker_count.max(1);
+        let count = if cfg!(target_arch = "wasm32") {
+            0
+        } else {
+            worker_count.max(1)
+        };
         let inner = Arc::new(ExecutorInner {
+            #[cfg(target_arch = "wasm32")]
+            sleeping: AtomicBool::new(false),
             ready: Mutex::new(VecDeque::new()),
             available: Condvar::new(),
             stopping: AtomicBool::new(false),
@@ -425,6 +443,8 @@ impl Executor {
     #[must_use]
     pub fn manual() -> Self {
         let inner = Arc::new(ExecutorInner {
+            #[cfg(target_arch = "wasm32")]
+            sleeping: AtomicBool::new(false),
             ready: Mutex::new(VecDeque::new()),
             available: Condvar::new(),
             stopping: AtomicBool::new(false),
@@ -438,10 +458,53 @@ impl Executor {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn set_sleeping(&self, sleeping: bool) {
+        self.inner.sleeping.store(sleeping, Ordering::Release);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn has_queued_tasks(&self) -> bool {
+        !self
+            .inner
+            .ready
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn wake_browser(&self) {
+        self.inner.wake_browser();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn browser_waker(&self) -> impl Fn() + Send + Sync + 'static {
+        let weak = Arc::downgrade(&self.inner);
+        move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.wake_browser();
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn poll_once(&self) -> bool {
+        let task = self
+            .inner
+            .ready
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front();
+        let Some(task) = task else { return false };
+        task.poll();
+        true
+    }
+
     /// Whether this executor is manually stepped (see [`Self::manual`]).
     #[must_use]
     pub fn is_manual(&self) -> bool {
-        self.inner.registry.is_some()
+        self.worker_count == 0
     }
 
     /// Number of tasks currently queued to run. Cancelled tasks are discarded first.

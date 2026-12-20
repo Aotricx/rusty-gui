@@ -124,9 +124,20 @@ fn an_idle_tree_is_silent_and_dropping_stops_delivery() {
     let root = scratch("idle");
     let (sink, rx) = channel_sink();
     let watcher = Watcher::new(&root, DEBOUNCE, sink).expect("watch");
+    // FSEvents can deliver the creation of the scratch directory itself
+    // after the stream starts. Establish an ordered boundary with a real
+    // change before measuring silence, and verify that the stream is live.
+    let ready = root.join("ready.txt");
+    fs::write(&ready, "ready").expect("write");
+    let (batches, seen) = collect(&rx, Duration::from_secs(10), |s| has(s, &ready));
     assert!(
-        rx.recv_timeout(Duration::from_millis(800)).is_err(),
-        "event from nothing"
+        has(&seen, &ready),
+        "watcher never became ready: {batches:?}"
+    );
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(800)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        "the idle watcher must stay connected and silent"
     );
     drop(watcher);
     fs::write(root.join("after.txt"), "x").expect("write");

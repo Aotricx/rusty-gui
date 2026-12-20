@@ -6,6 +6,7 @@
 #![allow(non_snake_case)]
 
 use super::frame_stats::{self, Frame, FrameStats, Presenter};
+use super::motion::MotionPreference;
 use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRenderer};
 use crate::input::{Composition, CursorIcon, PointerInfo, PointerKind, editing_shortcut};
 use crate::{
@@ -85,7 +86,9 @@ unsafe extern "C" {
 }
 
 #[link(name = "AppKit", kind = "framework")]
-unsafe extern "C" {}
+unsafe extern "C" {
+    static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: Id;
+}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -133,6 +136,7 @@ pub(super) struct LiveState {
     pub(super) input: HostInput,
     /// The frame timer, when last fired, and its period.
     timer: Option<(Id, Instant, std::time::Duration)>,
+    preference: MotionPreference,
     pub(super) ime: Composition,
     pub(super) anchor: Option<std::ops::Range<usize>>,
 
@@ -395,6 +399,109 @@ unsafe fn event_point_in_view(view: Id, event: Id) -> Point {
     Point::new(local.x as f32, (bounds.size.height - local.y) as f32)
 }
 
+fn workspace() -> Id {
+    // SAFETY: +sharedWorkspace returns a singleton object.
+    unsafe { msg_id(cls("NSWorkspace"), sel("sharedWorkspace")) }
+}
+
+fn reduce_motion() -> bool {
+    // SAFETY: this property is a BOOL on both AppKit architectures.
+    unsafe {
+        let get: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        get(workspace(), sel("accessibilityDisplayShouldReduceMotion")) != NO
+    }
+}
+
+fn observe_motion(delegate: Id, active: bool) {
+    // SAFETY: NSWorkspace owns the notification center. The application keeps
+    // the delegate alive until it is removed from the center on shutdown.
+    unsafe {
+        let center = msg_id(workspace(), sel("notificationCenter"));
+        if active {
+            let add: unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            add(
+                center,
+                sel("addObserver:selector:name:object:"),
+                delegate,
+                sel("rustyMotion:"),
+                NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+                ptr::null_mut(),
+            );
+        } else {
+            msg_void_id(center, sel("removeObserver:"), delegate);
+        }
+    }
+}
+
+extern "C" fn motion_changed(delegate: Id, selector: Sel, _notice: Id) {
+    // NSNotificationCenter delivers on the posting thread. Window registries
+    // and AppKit objects must only be used from our main run loop.
+    if unsafe { pthread_main_np() } == 0 {
+        unsafe {
+            let enqueue: unsafe extern "C" fn(Id, Sel, Sel, Id, Bool) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            enqueue(
+                delegate,
+                sel("performSelectorOnMainThread:withObject:waitUntilDone:"),
+                selector,
+                ptr::null_mut(),
+                NO,
+            );
+        }
+        return;
+    }
+    let system = reduce_motion();
+    let views = HOST.with_borrow(|host| host.views.keys().copied().collect::<Vec<_>>());
+    for address in views {
+        let view = address as Id;
+        let Some(state) = live(view) else { continue };
+        let changed = {
+            let Ok(mut state) = state.try_borrow_mut() else {
+                continue;
+            };
+            let LiveState {
+                preference, window, ..
+            } = &mut *state;
+            preference.apply(&mut window.theme, system)
+        };
+        if changed {
+            dispatch_live_event(view, &Event::Tick { dt_ms: 0. });
+            unsafe {
+                msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+            }
+        }
+    }
+}
+
+// macOS 14+ synchronizes callbacks with the view's current display, including
+// refresh-rate changes and suspension when the window is hidden.
+fn display_link(view: Id) -> Id {
+    unsafe {
+        let selector = sel("displayLinkWithTarget:selector:");
+        let supports: unsafe extern "C" fn(Id, Sel, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        if supports(view, sel("respondsToSelector:"), selector) == NO {
+            return ptr::null_mut();
+        }
+        let make: unsafe extern "C" fn(Id, Sel, Id, Sel) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let link = make(view, selector, view, sel("rustyTick:"));
+        if !link.is_null() {
+            let add: unsafe extern "C" fn(Id, Sel, Id, Id) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            add(
+                link,
+                sel("addToRunLoop:forMode:"),
+                msg_id(cls("NSRunLoop"), sel("mainRunLoop")),
+                NSRunLoopCommonModes,
+            );
+        }
+        link
+    }
+}
+
 impl LiveState {
     fn stop_timer(&mut self) {
         if let Some((timer, _, _)) = self.timer.take() {
@@ -414,6 +521,13 @@ impl LiveState {
         }
         // A new cadence (a slow backdrop gives way to a faster animation) replaces the timer.
         self.stop_timer();
+        if period <= std::time::Duration::from_secs_f32(1.0 / 60.0) {
+            let link = display_link(view);
+            if !link.is_null() {
+                self.timer = Some((link, Instant::now(), period));
+                return;
+            }
+        }
         unsafe {
             let schedule: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, Bool) -> Id =
                 std::mem::transmute(objc_msgSend as *const c_void);
@@ -1243,10 +1357,11 @@ fn view_mouse_down_inner(this: Id, event: Id) {
 }
 
 fn scroll_event(pos: Point, dx: f64, dy: f64, modifiers: Modifiers) -> Event {
-    // AppKit positive Y is up. UI viewport positive Y is down.
+    // AppKit already applies the user's scrolling preference. Like NSScrollView,
+    // convert content motion to viewport offsets on both axes exactly once.
     Event::Scroll {
         pos,
-        delta_x: dx as f32,
+        delta_x: -dx as f32,
         delta_y: -dy as f32,
         modifiers,
     }
@@ -1554,6 +1669,12 @@ pub(super) fn register_objc_classes() {
         if !delegate.is_null() {
             class_addMethod(
                 delegate,
+                sel("rustyMotion:"),
+                motion_changed as *const c_void,
+                c"v@:@".as_ptr(),
+            );
+            class_addMethod(
+                delegate,
                 sel("applicationShouldTerminateAfterLastWindowClosed:"),
                 app_should_terminate_after_last_window as *const c_void,
                 bool_arg.as_ptr(),
@@ -1607,6 +1728,7 @@ pub fn run_windows(
         let _ = msg_bool_isize(app, sel("setActivationPolicy:"), 0);
         let delegate = msg_id(cls("RustyGuiAppDelegate"), sel("new"));
         msg_void_id(app, sel("setDelegate:"), delegate);
+        observe_motion(delegate, true);
         let result = windows
             .into_iter()
             .try_for_each(|(config, content)| open_window(config, content, true).map(|_| ()));
@@ -1620,6 +1742,7 @@ pub fn run_windows(
         for view in views {
             msg_void(msg_id(view as Id, sel("window")), sel("close"));
         }
+        observe_motion(delegate, false);
         msg_void_id(app, sel("setDelegate:"), ptr::null_mut());
         msg_void(delegate, sel("release"));
         msg_void(pool, sel("drain"));
@@ -1734,7 +1857,9 @@ fn open_window(
     let chrome = config.chrome;
     let kind = config.kind;
     let position = config.position;
+    let preference = MotionPreference::new(&config.theme);
     let mut state = WindowState::new(config);
+    preference.apply(&mut state.theme, reduce_motion());
     let id = state.id;
     let size = state.viewport.size();
     let pixmap = crate::renderer::CpuSurface::from_physical(
@@ -1866,6 +1991,7 @@ fn open_window(
                 timer: None,
                 ime: Default::default(),
                 anchor: None,
+                preference,
                 window: state,
                 widget,
                 pixmap,
@@ -2186,6 +2312,7 @@ mod tests {
                     timer: None,
                     ime: Default::default(),
                     anchor: None,
+                    preference: MotionPreference::new(&crate::Theme::default_light()),
                     window: WindowState::new(WindowSettings::default()),
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
@@ -2252,14 +2379,23 @@ mod tests {
     }
 
     #[test]
-    fn trackpad_preserves_fractional_deltas_in_view_coordinates() {
+    fn trackpad_matches_native_viewport_offsets_on_both_axes() {
         let pos = Point::new(10., 18.);
         let modifiers = modifiers_from_flags(1 << 17);
+        assert_eq!(
+            scroll_event(pos, 1.25, -3.75, modifiers),
+            Event::Scroll {
+                pos,
+                delta_x: -1.25,
+                delta_y: 3.75,
+                modifiers
+            }
+        );
         assert_eq!(
             scroll_event(pos, -1.25, 3.75, modifiers),
             Event::Scroll {
                 pos,
-                delta_x: -1.25,
+                delta_x: 1.25,
                 delta_y: -3.75,
                 modifiers
             }

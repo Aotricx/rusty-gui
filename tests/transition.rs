@@ -125,3 +125,85 @@ fn changing_pace_mid_flight_preserves_destination_and_sample() {
     );
     assert_eq!(bar.progress(), 1.);
 }
+
+#[test]
+fn reduced_motion_crosses_subtree_overrides_and_restores_without_mutation() {
+    use rusty_gui::widgets::Themer;
+    for mut theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            theme.motion.reduced = false;
+            let context = |theme| UiContext {
+                theme,
+                compact,
+                scale_factor: 2.,
+                focus_visible: false,
+                focused: None,
+            };
+            let mut reduced = theme.clone();
+            reduced.motion.reduced = true;
+            let mut w = Themer::new(Transition::new(0.), theme.clone());
+            assert!(w.child.set_target(1., &context(&theme)).request_tick);
+            let r = Rect::new(0., 0., 260., 52.);
+            assert!(audit_tree(&w.layout(r, &context(&theme)), r, compact).is_empty());
+            assert!(
+                w.handle_event(&Event::Tick { dt_ms: 32. }, &context(&theme))
+                    .request_tick
+            );
+            let snapped = w.handle_event(&Event::Tick { dt_ms: 0. }, &context(&reduced));
+            assert!(snapped.needs_repaint && !snapped.request_tick);
+            assert_eq!(w.child.progress(), 1.);
+            assert!(!w.theme.motion.reduced);
+            assert!(w.child.set_target(0., &context(&theme)).request_tick);
+            assert!(
+                w.handle_event(&Event::Tick { dt_ms: 32. }, &context(&theme))
+                    .request_tick
+            );
+            w.theme.motion.reduced = true;
+            assert!(
+                !w.handle_event(&Event::Tick { dt_ms: 0. }, &context(&theme))
+                    .request_tick
+            );
+            assert_eq!(w.child.progress(), 0.);
+        }
+    }
+}
+
+#[test]
+fn application_host_respects_outer_motion_and_app_opt_out() {
+    use rusty_gui::{core::WindowId, runtime::*, tree::Element};
+    struct Meter;
+    impl ReactiveApp for Meter {
+        type Message = ();
+        fn new() -> (Self, Task<()>) {
+            (Self, Task::none())
+        }
+        fn update(&mut self, _: ()) -> Task<()> {
+            Task::none()
+        }
+    }
+    impl Application for Meter {
+        fn view(&self, _: WindowId) -> Element<'_, ()> {
+            Transition::element(1., Pace::Normal)
+        }
+    }
+    let (driver, _) = RuntimeDriver::<Meter>::deterministic();
+    let mut host = ApplicationHost::with_driver(WindowId(1), driver);
+    let mut theme = Theme::default_light();
+    theme.motion.reduced = true;
+    let mut ctx = UiContext {
+        theme: &theme,
+        compact: true,
+        scale_factor: 2.,
+        focus_visible: false,
+        focused: None,
+    };
+    host.layout(Rect::new(0., 0., 300., 48.), &ctx);
+    assert!(host.theme().motion.reduced);
+    let normal = Theme::default_dark();
+    ctx.theme = &normal;
+    host.handle_event(&Event::Tick { dt_ms: 0. }, &ctx);
+    assert!(!host.theme().motion.reduced);
+    host = host.with_theme(theme.clone());
+    host.handle_event(&Event::Tick { dt_ms: 0. }, &ctx);
+    assert!(host.theme().motion.reduced);
+}

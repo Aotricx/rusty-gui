@@ -6,7 +6,7 @@
 //!
 //! * Unix: its own session (`setsid`), stdin from the null device, stdout and stderr into
 //!   the optional log file, and **no inherited descriptors except the ones chosen** with
-//!   [`DaemonCommand::inherit`] (they appear as fds 3, 4, ... in order). On macOS the child
+//!   `DaemonCommand::inherit` (they appear as fds 3, 4, ... in order). On macOS the child
 //!   is spawned with `posix_spawn` using `POSIX_SPAWN_SETSID`, `POSIX_SPAWN_CLOEXEC_DEFAULT`
 //!   and the responsibility *disclaim* attribute, so the system attributes it (privacy
 //!   prompts, activity) to itself instead of to the launching application, and quitting or

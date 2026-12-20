@@ -508,7 +508,7 @@ impl Widget for Conversation {
                 p.surface_overlay
             };
             c.fill_rounded_rect(j, radii, fill);
-            c.stroke_rounded_rect(j, radii, t.focus_width * 0.5, p.border);
+            c.stroke_rounded_rect(j, radii, t.border_width(), p.border);
             let s = t.spacing;
             icon_in(
                 c,

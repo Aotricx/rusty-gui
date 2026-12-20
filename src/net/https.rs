@@ -358,3 +358,46 @@ impl HttpsClient {
         self.send(&Request::get(url)?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Exercise HTTPS policy independently of whether the system TLS backend
+    // can trust a local test CA. No socket is needed to decide a redirect.
+    #[test]
+    fn https_redirects_protect_the_original_origin() -> Result<(), IpcError> {
+        let client =
+            HttpsClient::new()
+                .allow_plain_http(true)
+                .with_redirects(RedirectPolicy::Follow {
+                    max: 3,
+                    same_host_only: false,
+                });
+        let req = Request::get("https://example.com/start")?
+            .with_bearer("test")
+            .with_header("Cookie", "a=b")
+            .with_header("Proxy-Authorization", "test")
+            .with_header("Accept", "text/plain");
+        let follow = |location: &str| {
+            let response = HttpResponse {
+                status: 302,
+                reason: String::new(),
+                headers: vec![("Location".into(), location.into())],
+                body: Vec::new(),
+            };
+            client.next_hop(&req, &response, 0)
+        };
+        assert!(matches!(
+            follow("http://example.com/next"),
+            Err(IpcError::Protocol("refusing https to http redirect"))
+        ));
+        let same = follow("/next")?.ok_or(IpcError::Protocol("missing same-origin hop"))?;
+        assert_eq!(same.headers, req.headers);
+        for url in ["https://other.example.com/", "https://example.com:8443/"] {
+            let next = follow(url)?.ok_or(IpcError::Protocol("missing cross-origin hop"))?;
+            assert_eq!(next.headers, [("Accept".into(), "text/plain".into())]);
+        }
+        Ok(())
+    }
+}
