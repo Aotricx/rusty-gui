@@ -11,10 +11,10 @@ Each generated theme builds two 12-step scales per mode (`Dark` and `Light`):
 | Step | Role |
 |---|---|
 | 1 | App canvas (`bg` in dark) |
-| 2 | Subtle background (`surface_sunken` in dark, `bg` in light) |
-| 3 | Default component surface (`surface` in dark, `surface_sunken` / `hover` in light) |
-| 4 | Hovered component / dark `surface_raised` |
-| 5 | Pressed / active neutral surface |
+| 2 | Recessed background (`surface_sunken` in both modes, `surface_raised` in light) |
+| 3 | Default component surface in dark, hover in light |
+| 4 | Hover and raised controls in dark, press in light |
+| 5 | Pressed / active neutral surface in dark |
 | 6 | Quiet inner divider (`border_subtle`) |
 | 7 | Standard outer border (`border`) |
 | 8 | Strong / hovered border (`border_strong`) |
@@ -30,7 +30,9 @@ Each generated theme builds two 12-step scales per mode (`Dark` and `Light`):
 
 ## 2. Surfaces & Elevation
 
-Elevation is communicated by **surface step first**, then border/ring, then layered shadow (`Canvas::draw_elevation_shadow`):
+In light mode, use **two neutral fills at rest** across all accent presets. The canvas, panels, controls and overlays share white. Input wells, tracks, quiet badges and inset content share one pale gray. Use borders and dividers to group content. Selected segments and pill tabs have a thin edge so they stand out against the track. Reserve darker grays for hover and press.
+
+Use the semantic surface token for each level so themes can share fills without changing widget code.
 
 | Level | Surface | Use |
 |---|---|---|

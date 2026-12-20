@@ -3,8 +3,8 @@
 use super::{
     icon::IconName,
     tabs::{
-        Caption, FOCUS, animate_slide, focus, gap, indicator_slot, navigate, row_slot, slide_at,
-        target,
+        Caption, FOCUS, animate_slide, focus, gap, indicator_slot, navigate, paint_thumb, row_slot,
+        slide_at, target,
     },
 };
 use crate::{
@@ -219,11 +219,7 @@ impl Widget for SegmentedControl {
         }
         if let Some(i) = self.active {
             let r = indicator_slot(self.segment_bounds(0), self.gap, &self.slide, i, ctx);
-            c.fill_rounded_rect(
-                r.inset(pad),
-                self.thumb_radii(ctx),
-                ctx.theme.palette.surface_control,
-            );
+            paint_thumb(c, r.inset(pad), self.thumb_radii(ctx), ctx);
         }
         for (i, item) in self.options.iter().enumerate() {
             let r = self.segment_bounds(i).inset(pad);

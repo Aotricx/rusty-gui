@@ -448,3 +448,41 @@ fn circle_controls_and_motion_can_be_changed_independently() {
         }
     }
 }
+
+#[test]
+fn light_presets_share_two_resting_fills_and_distinct_interaction_states() {
+    let base = Theme::default_light().palette;
+    for preset_index in 0..BUILTIN_PRESETS.len() {
+        let theme = ThemeSelection {
+            preset_index,
+            mode: ThemeMode::Light,
+            ..Default::default()
+        }
+        .build_theme();
+        let p = theme.palette;
+        for fill in [p.bg, p.surface, p.surface_overlay, p.surface_control] {
+            assert_eq!(fill, base.surface);
+        }
+        assert_eq!(p.surface_sunken, base.surface_sunken);
+        assert_eq!(p.surface_raised, base.surface_sunken);
+        let steps = [p.surface, p.surface_sunken, p.hover, p.press];
+        for pair in steps.windows(2) {
+            assert!(pair[0].to_oklch().l > pair[1].to_oklch().l);
+        }
+        for fill in steps {
+            assert_eq!(fill.r, fill.g);
+            assert_eq!(fill.g, fill.b);
+            assert!(p.muted.contrast_ratio(fill) >= 4.5);
+        }
+        let mut badge = rusty_gui::Badge::new("Local preview");
+        let ctx = rusty_gui::UiContext {
+            theme: &theme,
+            scale_factor: 2.,
+            compact: false,
+            focused: None,
+            focus_visible: false,
+        };
+        let node = badge.layout(rusty_gui::Rect::new(0., 0., 160., 32.), &ctx);
+        assert_eq!(node.contrast.unwrap().bg, p.surface_sunken);
+    }
+}

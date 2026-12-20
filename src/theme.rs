@@ -498,8 +498,12 @@ impl Theme {
         let accent_chroma = seed.c.clamp(0.08, 0.22);
 
         let accent_scale = generate_scale(accent_hue, accent_chroma, mode, 1.0);
-        // Neutral scale carries a subtle whisper of the accent hue (chroma 0.010).
-        let neutral_scale = generate_scale(accent_hue, 0.010, mode, 1.0);
+        // Keep the light canvas and its recessed surfaces stable across accent changes.
+        let neutral_chroma = match mode {
+            ThemeMode::Dark => 0.010,
+            ThemeMode::Light => 0.,
+        };
+        let neutral_scale = generate_scale(accent_hue, neutral_chroma, mode, 1.0);
 
         let (bg, surface, surface_sunken, surface_raised, surface_control, surface_overlay) =
             match mode {
@@ -511,14 +515,11 @@ impl Theme {
                     neutral_scale.step(4),
                     neutral_scale.step(3),
                 ),
-                ThemeMode::Light => (
-                    neutral_scale.step(2),
-                    neutral_scale.step(1),
-                    neutral_scale.step(3),
-                    neutral_scale.step(3),
-                    neutral_scale.step(1),
-                    neutral_scale.step(1),
-                ),
+                ThemeMode::Light => {
+                    let paper = Color::WHITE;
+                    let inset = neutral_scale.step(2);
+                    (paper, paper, inset, inset, paper, paper)
+                }
             };
 
         let (hover, press) = match mode {
