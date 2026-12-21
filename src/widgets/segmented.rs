@@ -8,8 +8,8 @@ use super::{
     },
 };
 use crate::{
-    Animated, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, LayoutNode,
-    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
 
 /// An individual choice on a segmented track.
@@ -194,6 +194,13 @@ impl Widget for SegmentedControl {
                     &item.label,
                     WidgetRole::Control,
                     self.segment_bounds(i),
+                )
+                .with_semantics(
+                    Semantics::new(AccessRole::Radio)
+                        .named(item.label.clone())
+                        .checked(self.active == Some(i))
+                        .selected(self.active == Some(i))
+                        .disabled(item.disabled),
                 )
                 .with_interactive(!item.disabled)
                 .with_contrast(ink, bg, false)

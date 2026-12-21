@@ -6,9 +6,9 @@ use super::{
     tabs::{FOCUS, focus, target},
 };
 use crate::{
-    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
-    LayoutNode, MouseButton, Pixmap, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId,
-    WidgetRole, scene::ImageData,
+    AccessAction, AccessRole, AccessValue, Canvas, Color, Constraints, CornerRadii, Event,
+    EventResponse, Insets, Key, LayoutNode, MouseButton, Pixmap, Point, Rect, Semantics, Size,
+    UiContext, Widget, WidgetId, WidgetRole, scene::ImageData, widget::keyboard_action,
 };
 use std::{cell::RefCell, sync::Arc};
 
@@ -538,8 +538,29 @@ impl Widget for ColorPicker {
                 WidgetRole::Control,
                 self.shade,
             )
+            .with_semantics(
+                Semantics::new(AccessRole::Slider)
+                    .named("Saturation and brightness")
+                    .with_value(AccessValue::Number {
+                        now: f64::from(self.saturation * 100.),
+                        min: 0.,
+                        max: 100.,
+                        step: 1.,
+                        text: Some(format!(
+                            "Saturation {:.0}%, brightness {:.0}%",
+                            self.saturation * 100.,
+                            self.brightness * 100.
+                        )),
+                    }),
+            )
             .with_interactive(true),
             LayoutNode::new(self.hue_id, "Hue", WidgetRole::Control, self.slider)
+                .with_semantics(Semantics::new(AccessRole::Slider).named("Hue").with_range(
+                    f64::from(self.hue),
+                    0.,
+                    360.,
+                    1.,
+                ))
                 .with_interactive(true),
         ];
         for (i, dot) in self.dots.iter_mut().enumerate() {
@@ -666,6 +687,38 @@ impl Widget for ColorPicker {
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         self.field.ime_cursor_rect(&self.child(ctx))
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let (part, forward, back) = if target == self.shade_id {
+            (Part::Shade, Key::ArrowRight, Key::ArrowLeft)
+        } else if target == self.hue_id {
+            (Part::Hue, Key::ArrowUp, Key::ArrowDown)
+        } else {
+            return keyboard_action(self, target, action, ctx);
+        };
+        self.sync();
+        self.part = part;
+        match *action {
+            AccessAction::Focus => return FOCUS,
+            AccessAction::Increment => return self.key(forward, false),
+            AccessAction::Decrement => return self.key(back, false),
+            AccessAction::SetValueNumber(v) if v.is_finite() => {
+                let v = v as f32;
+                if part == Part::Hue {
+                    self.update(v.clamp(0., 360.), self.saturation, self.brightness);
+                } else {
+                    self.update(self.hue, (v / 100.).clamp(0., 1.), self.brightness);
+                }
+                self.sync();
+            }
+            _ => return EventResponse::IGNORED,
+        }
+        EventResponse::HANDLED_REPAINT
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         match *e {

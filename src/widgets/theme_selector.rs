@@ -3,9 +3,10 @@
 use super::{Control, label};
 use crate::theme_presets::{BUILTIN_PRESETS, ThemeSelection, valid_accent};
 use crate::{
-    AccessAction, Button, Canvas, ClipPolicy, Color, Constraints, CornerRadii, CornerStyle,
-    Density, Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect,
-    Size, TextBox, Theme, ThemeMode, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessRole, Button, Canvas, ClipPolicy, Color, Constraints, CornerRadii,
+    CornerStyle, Density, Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton,
+    Point, Rect, Semantics, Size, TextBox, Theme, ThemeMode, UiContext, Widget, WidgetId,
+    WidgetRole, font,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -587,6 +588,13 @@ impl Widget for ThemeSelector {
                         tile.name,
                         WidgetRole::Control,
                         tile.control.bounds,
+                    )
+                    .with_semantics(
+                        Semantics::new(AccessRole::Radio)
+                            .named(tile.name)
+                            .checked(tile.action.selected(&self.selection))
+                            .selected(tile.action.selected(&self.selection))
+                            .disabled(tile.control.disabled),
                     )
                     .with_interactive(!tile.control.disabled)
                     .with_contrast(fg, bg, false),

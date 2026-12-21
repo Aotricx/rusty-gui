@@ -285,6 +285,12 @@ impl Widget for Chip {
         self.control.bounds = r;
         let (fg, bg) = self.colors(ctx.theme);
         LayoutNode::new(self.id(), self.caption(), WidgetRole::Control, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(self.caption())
+                    .pressed(self.selected)
+                    .disabled(self.is_disabled()),
+            )
             .with_interactive(!self.is_disabled())
             .with_contrast(fg, bg, false)
     }
