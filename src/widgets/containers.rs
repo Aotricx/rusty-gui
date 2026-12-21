@@ -193,7 +193,7 @@ impl Widget for Group {
             let response = self.items[i]
                 .child
                 .handle_accessibility_action(target, action, &ctx);
-            if response.handled || response.needs_repaint || response.request_focus {
+            if super::claimed(&response) {
                 if response.request_focus {
                     self.focus = Some(i);
                 }
@@ -478,7 +478,7 @@ impl Widget for Responsive {
     }
 
     fn wants_tick(&self) -> bool {
-        self.views.iter().any(|v| v.wants_tick())
+        self.views[self.active].wants_tick()
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.views[Self::index(l.max_width)].measure(l, c)

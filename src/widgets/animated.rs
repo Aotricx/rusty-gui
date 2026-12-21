@@ -210,7 +210,23 @@ macro_rules! visibility {
             }
 
             fn wants_tick(&self) -> bool {
-                self.state.tween.active() || self.child.wants_tick()
+                // A hidden child receives no ticks, so it cannot ask for them.
+                self.state.tween.active() || (self.state.shown && self.child.wants_tick())
+            }
+            fn handle_accessibility_action(
+                &mut self,
+                target: WidgetId,
+                action: &crate::AccessAction,
+                ctx: &UiContext,
+            ) -> EventResponse {
+                if target == self.state.id {
+                    return crate::widget::keyboard_action(self, target, action, ctx);
+                }
+                if !self.state.shown {
+                    return EventResponse::IGNORED;
+                }
+                let ctx = self.state.context(ctx, self.child.id());
+                self.child.handle_accessibility_action(target, action, &ctx)
             }
             fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
                 self.desired_size(c, &self.state.context(ctx, self.child.id()))
@@ -436,7 +452,30 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
     }
 
     fn wants_tick(&self) -> bool {
-        self.state.tween.active() || self.first.wants_tick() || self.second.wants_tick()
+        let shown = if self.is_second() {
+            self.second.wants_tick()
+        } else {
+            self.first.wants_tick()
+        };
+        self.state.tween.active() || shown
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext,
+    ) -> EventResponse {
+        if target == self.state.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        let second = self.is_second();
+        let ctx = self.context(second, ctx);
+        if second {
+            self.second
+                .handle_accessibility_action(target, action, &ctx)
+        } else {
+            self.first.handle_accessibility_action(target, action, &ctx)
+        }
     }
     fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
         let a = self.first.measure(c, &self.context(false, ctx));

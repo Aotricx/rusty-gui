@@ -1,6 +1,6 @@
 //! Pointer interaction, hover, and event-opaque wrapper widgets.
 use crate::{
-    Canvas, Constraints, Event, EventResponse, LayoutNode, MouseButton, Rect, Size,
+    AccessAction, Canvas, Constraints, Event, EventResponse, LayoutNode, MouseButton, Rect, Size,
     UiContext, Widget, WidgetId, input::CursorIcon,
 };
 
@@ -81,6 +81,14 @@ impl<W: Widget, const OPAQUE: bool> Widget for PointerArea<W, OPAQUE> {
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.child.ime_cursor_rect(c)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        self.child.handle_accessibility_action(target, action, c)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let Some(p) = e.pointer_position() else {

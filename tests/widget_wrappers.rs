@@ -223,3 +223,69 @@ fn loaders_and_late_entrances_start_without_an_input_event() {
     popover.layout(Rect::new(40., 40., 120., 32.), &c);
     assert!(popover.wants_tick());
 }
+
+#[test]
+fn every_wrapper_forwards_ticks_and_accessibility_actions() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    type Wrap = fn(Probe) -> Box<dyn Widget>;
+    let wrappers: [(&str, Wrap); 14] = [
+        ("Column", |p| Box::new(Column::new().push(p))),
+        ("Container", |p| Box::new(Container::new(p))),
+        ("Responsive", |p| {
+            let (other, _) = Probe::new();
+            Box::new(Responsive::new(other, p))
+        }),
+        ("Scrollable", |p| Box::new(Scrollable::new(p))),
+        ("MouseArea", |p| Box::new(MouseArea::new(p))),
+        ("Opaque", |p| Box::new(Opaque::new(p))),
+        ("Fade", |p| Box::new(Fade::new(p))),
+        ("Slide", |p| Box::new(Slide::new(p, SlideDirection::Up))),
+        ("Collapse", |p| Box::new(Collapse::new(p))),
+        ("Crossfade", |p| {
+            let (other, _) = Probe::new();
+            Box::new(Crossfade::new(p, other))
+        }),
+        ("Popover", |p| {
+            let mut popover = Popover::new(Button::new("Copy"), p);
+            popover.set_open(true);
+            Box::new(popover)
+        }),
+        ("AdaptivePanel", |p| Box::new(AdaptivePanel::new("Open", p))),
+        ("PaneGrid", |p| Box::new(PaneGrid::new(p))),
+        ("BalancedGrid", |p| {
+            Box::new(BalancedGrid::new().with_cell("probe", Box::new(p)))
+        }),
+    ];
+    for (name, wrap) in wrappers {
+        let (mut probe, log) = Probe::new();
+        probe.animating = true;
+        let id = probe.id;
+        let mut tree = wrap(probe);
+        tree.layout(view(), &c);
+        assert!(tree.wants_tick(), "{name} hides its child's animation");
+        let response = tree.handle_accessibility_action(id, &AccessAction::Press, &c);
+        assert!(response.handled, "{name} drops accessibility actions");
+        assert_eq!(log.borrow().actions, 1, "{name}");
+    }
+}
+
+#[test]
+fn hidden_children_do_not_ask_for_ticks() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    let animating = || {
+        let (mut probe, _) = Probe::new();
+        probe.animating = true;
+        probe
+    };
+    let still = || Probe::new().0;
+    let mut fade = Fade::new(animating()).with_visible(false);
+    let mut blend = Crossfade::new(still(), animating());
+    let mut responsive = Responsive::new(animating(), still());
+    let widgets: [&mut dyn Widget; 3] = [&mut fade, &mut blend, &mut responsive];
+    for widget in widgets {
+        widget.layout(view(), &c);
+        assert!(!widget.wants_tick());
+    }
+}

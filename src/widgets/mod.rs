@@ -243,6 +243,12 @@ fn line_label(
     c.pop_clip();
 }
 
+/// Whether a hosted widget took an accessibility action. A wrapper offers the action to its
+/// children in turn and stops at the first that did.
+fn claimed(response: &crate::EventResponse) -> bool {
+    response.handled || response.needs_repaint || response.request_focus
+}
+
 // Space between independently highlighted popup options.
 fn option_gap(ctx: &UiContext<'_>) -> f32 {
     if ctx.compact {

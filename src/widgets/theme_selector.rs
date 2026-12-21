@@ -3,9 +3,9 @@
 use super::{Control, label};
 use crate::theme_presets::{BUILTIN_PRESETS, ThemeSelection, valid_accent};
 use crate::{
-    Button, Canvas, ClipPolicy, Color, Constraints, CornerRadii, CornerStyle, Density, Event,
-    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Size, TextBox,
-    Theme, ThemeMode, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, Button, Canvas, ClipPolicy, Color, Constraints, CornerRadii, CornerStyle,
+    Density, Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect,
+    Size, TextBox, Theme, ThemeMode, UiContext, Widget, WidgetId, WidgetRole, font,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -636,6 +636,42 @@ impl Widget for ThemeSelector {
 
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         self.hex.ime_cursor_rect(&self.child_context(ctx))
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        if self.hex.is_disabled() {
+            return EventResponse::IGNORED;
+        }
+        let child = self.child_context(ctx);
+        let response = self.hex.handle_accessibility_action(target, action, &child);
+        if super::claimed(&response) {
+            if response.request_focus {
+                self.focus = Action::Hex;
+            }
+            if response.handled && !matches!(action, AccessAction::Focus) {
+                self.activate(Action::Hex);
+            }
+            return response;
+        }
+        let response = self
+            .reset
+            .handle_accessibility_action(target, action, &child);
+        if super::claimed(&response) {
+            if response.request_focus {
+                self.focus = Action::Reset;
+            }
+            if self.reset.was_clicked() {
+                self.activate(Action::Reset);
+            }
+        }
+        response
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.hex.is_disabled() {

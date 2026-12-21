@@ -1,8 +1,8 @@
 //! Controlled anchored popover container integrated with `LayerStack`.
 use super::dialog::{Entrance, Layer, place, shifted, surface};
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind, LayerStack,
-    LayoutNode, MouseButton, Pace, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
+    LayerStack, LayoutNode, MouseButton, Pace, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
     overlay::AnchorPlacement,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -173,6 +173,35 @@ impl<T: Widget, C: Widget> Widget for Popover<T, C> {
             self.trigger.ime_cursor_rect(c)
         }
     }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        // The popover shares the trigger's id: activating it toggles the popup, anything else
+        // (setting a value) is for the trigger itself.
+        let toggles = matches!(
+            action,
+            AccessAction::Press
+                | AccessAction::Expand
+                | AccessAction::Collapse
+                | AccessAction::Focus
+        );
+        if target == self.id() && toggles {
+            return crate::widget::keyboard_action(self, target, action, c);
+        }
+        if self.open {
+            let ctx = self.context(c);
+            let response = self
+                .content
+                .handle_accessibility_action(target, action, &ctx);
+            if super::claimed(&response) {
+                return response;
+            }
+        }
+        self.trigger.handle_accessibility_action(target, action, c)
+    }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let response = self.input(e, c);
         if self.open {
@@ -184,6 +213,11 @@ impl<T: Widget, C: Widget> Widget for Popover<T, C> {
 }
 impl<T: Widget, C: Widget> Popover<T, C> {
     fn input(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        // Frames reach both subtrees, whichever has the input.
+        if self.popup.is_some() && matches!(e, Event::Tick { .. }) {
+            let trigger = self.trigger.handle_event(e, c);
+            return trigger.merge(self.content.handle_event(e, &self.context(c)));
+        }
         if let Some(popup) = self.popup {
             if self.layer.top_id() == Some(self.content.id()) {
                 return self.content.handle_event(e, &self.context(c));

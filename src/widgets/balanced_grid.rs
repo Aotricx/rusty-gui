@@ -22,8 +22,8 @@
 //!   arrow keys move to the spatial neighbor. Keyboard moves scroll the target into view.
 
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode, Point, Rect,
-    Scrollable, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode, Point,
+    Rect, Scrollable, Size, UiContext, Widget, WidgetId, WidgetRole,
     layout_engine::{
         BalancedLayout, BalancedSpec, GridDirection, ScrollAxes, ScrollState, solve_balanced_grid,
     },
@@ -256,6 +256,33 @@ impl Cells {
 impl Widget for Cells {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.cells.iter().any(|cell| cell.child.wants_tick())
+    }
+
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let ctx = self.child_context(c);
+        for i in 0..self.cells.len() {
+            let response = self.cells[i]
+                .child
+                .handle_accessibility_action(target, action, &ctx);
+            if super::claimed(&response) {
+                if response.request_focus {
+                    let key = self.cells[i].key.clone();
+                    self.set_focus(Some(key));
+                    self.active = true;
+                }
+                return response;
+            }
+        }
+        EventResponse::IGNORED
     }
 
     fn measure(&self, _: Constraints, c: &UiContext<'_>) -> Size {
@@ -669,6 +696,24 @@ impl BalancedGrid {
 impl Widget for BalancedGrid {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.scroll.wants_tick()
+    }
+
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, c);
+        }
+        let ctx = self.scroll_context(c);
+        self.scroll
+            .handle_accessibility_action(target, action, &ctx)
     }
 
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {

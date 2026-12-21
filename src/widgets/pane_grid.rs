@@ -1,7 +1,7 @@
 //! Recursive split-pane workspace widget with drag resizing and pane maximize/restore.
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode, MouseButton, Point,
-    Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode,
+    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
     input::CursorIcon,
     layout_engine::{Axis, SplitSpec, solve_split_rects},
 };
@@ -221,6 +221,34 @@ impl Widget for PaneGrid {
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         l.constrain(Size::new(c.theme.spacing.s8 * 12., c.theme.spacing.s8 * 8.))
+    }
+    fn wants_tick(&self) -> bool {
+        self.panes
+            .iter()
+            .any(|(id, _)| self.widgets.get(id).is_some_and(|w| w.wants_tick()))
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, c);
+        }
+        let ctx = self.context(c);
+        for (id, _) in &self.panes {
+            if let Some(w) = self.widgets.get_mut(id) {
+                let response = w.handle_accessibility_action(target, action, &ctx);
+                if super::claimed(&response) {
+                    if response.request_focus {
+                        self.focused = Some(*id);
+                    }
+                    return response;
+                }
+            }
+        }
+        EventResponse::IGNORED
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;

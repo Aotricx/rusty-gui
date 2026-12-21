@@ -78,6 +78,13 @@ impl<W: Widget> Widget for AdaptivePanel<W> {
     fn id(&self) -> WidgetId {
         self.popup.id()
     }
+    fn wants_tick(&self) -> bool {
+        if self.collapsed {
+            self.popup.wants_tick()
+        } else {
+            self.content().wants_tick()
+        }
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let size = self.natural(l.max_width, c);
         if size.height > self.limit.min(l.max_height) {
