@@ -80,7 +80,9 @@ fn context(theme: &Theme) -> UiContext<'_> {
     }
 }
 
-const VIEW: Rect = Rect::new(0., 0., 640., 640.);
+fn view() -> Rect {
+    Rect::new(0., 0., 640., 640.)
+}
 
 fn find(node: &LayoutNode, id: WidgetId) -> Option<Rect> {
     if node.id == id {
@@ -114,7 +116,7 @@ fn closed_and_passive_layers_leave_their_siblings_live() {
         let (probe, log) = Probe::new();
         let id = probe.id;
         let mut tree = build(probe);
-        let target = find(&tree.layout(VIEW, &c), id).unwrap().center();
+        let target = find(&tree.layout(view(), &c), id).unwrap().center();
         assert!(tree.handle_event(&press(target), &c).handled);
         assert_eq!(log.borrow().events.len(), 1);
     }
@@ -128,7 +130,7 @@ fn context_menu_and_file_drop_reach_the_child_under_the_pointer() {
     let (second, second_log) = Probe::new();
     let id = second.id;
     let mut column = Column::new().push(first).push(second);
-    let pos = find(&column.layout(VIEW, &c), id).unwrap().center();
+    let pos = find(&column.layout(view(), &c), id).unwrap().center();
     let events = [
         Event::ContextMenu { pos },
         Event::FileDrop {
