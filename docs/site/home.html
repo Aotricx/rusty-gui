@@ -1,0 +1,204 @@
+<!-- title: A native UI toolkit in pure Rust, with zero dependencies -->
+<!-- description: rusty-gui builds windows, text, themes, widgets and a renderer on the Rust standard library. Try the real library in your browser, then read the docs. -->
+<section class="band hero">
+  <div class="band__in">
+    <a class="hero__badge" href="{{link:/docs/changelog/}}"><b>v{{version}}</b> Rust {{rust}} or later, MIT or Apache-2.0</a>
+    <h1>Native UI in pure Rust. <em>Zero dependencies.</em></h1>
+    <p class="hero__lead">rusty-gui is a complete toolkit on the Rust standard library and thin OS calls: fonts, rendering, themes, layout, {{stat:widgets}} widgets and the tests that check them. <strong>One application runs on macOS, Linux, Windows, the web, iOS and Android.</strong></p>
+    <div class="hero__actions">
+      <a class="button button--primary button--large" href="{{link:/docs/getting-started/}}">Get started</a>
+      <a class="button button--large" href="{{link:/gallery/}}">Open the gallery</a>
+      <a class="button button--large ext" href="{{repo}}">Source</a>
+    </div>
+    <div class="hero__try">
+      <span>Below is the library itself, compiled to WebAssembly. Pick a preset and the page follows:</span>
+      <span class="hero__seeds" role="group" aria-label="Theme preset">
+        <button type="button" class="seed seed-lagoon" data-set-preset="lagoon" aria-pressed="false" aria-label="Lagoon"><i></i></button>
+        <button type="button" class="seed seed-graphite" data-set-preset="graphite" aria-pressed="false" aria-label="Graphite"><i></i></button>
+        <button type="button" class="seed seed-ocean" data-set-preset="ocean" aria-pressed="false" aria-label="Ocean"><i></i></button>
+        <button type="button" class="seed seed-iris" data-set-preset="iris" aria-pressed="false" aria-label="Iris"><i></i></button>
+        <button type="button" class="seed seed-ember" data-set-preset="ember" aria-pressed="false" aria-label="Ember"><i></i></button>
+        <button type="button" class="seed seed-forest" data-set-preset="forest" aria-pressed="false" aria-label="Forest"><i></i></button>
+        <button type="button" class="seed seed-moss" data-set-preset="moss" aria-pressed="false" aria-label="Moss"><i></i></button>
+        <button type="button" class="seed seed-honey" data-set-preset="honey" aria-pressed="false" aria-label="Honey"><i></i></button>
+        <button type="button" class="seed seed-rose" data-set-preset="rose" aria-pressed="false" aria-label="Rose"><i></i></button>
+        <button type="button" class="seed seed-sakura" data-set-preset="sakura" aria-pressed="false" aria-label="Sakura"><i></i></button>
+        <button type="button" class="seed seed-slate" data-set-preset="slate" aria-pressed="false" aria-label="Slate"><i></i></button>
+      </span>
+    </div>
+    ```demo
+    route: data
+    title: rusty-gui gallery
+    size: xl
+    load: eager
+    ```
+  </div>
+</section>
+
+<section class="band band--sunken" aria-label="In numbers">
+  <div class="band__in">
+    <ul class="facts">
+      <li><strong>{{stat:dependencies}}</strong><span>third-party crates, checked by a test on every run</span></li>
+      <li><strong>{{stat:widgets}}</strong><span>widgets, from buttons to a terminal</span></li>
+      <li><strong>{{stat:themes}}</strong><span>generated themes that pass contrast checks</span></li>
+      <li><strong>7</strong><span>targets from one codebase, including headless</span></li>
+      <li><strong>{{stat:lines}}</strong><span>lines of Rust in the library</span></li>
+      <li><strong>{{stat:tests}}</strong><span>tests in the suite, run on three systems in CI</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="inside">
+  <div class="band__in">
+    <div class="band__head">
+      <p class="eyebrow">What is inside</p>
+      <h2>The whole stack is in the repository</h2>
+      <p>Most UI toolkits are a thin layer over hundreds of crates. This one has an empty <code>[dependencies]</code> table. Every layer below is plain Rust that you can read, test and change.</p>
+    </div>
+    <div class="grid grid--4">
+      <article class="tile"><span class="card__icon">{{icon:Edit}}</span><h3>Text and fonts</h3><p>A TrueType parser and scanline rasterizer, with shaping, selection, undo, IME composition and a blinking caret.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:Sparkles}}</span><h3>Rendering</h3><p>Analytical signed-distance shapes on a tiled CPU renderer that repaints only what changed, and a Metal backend on macOS.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:Palette}}</span><h3>Themes</h3><p>Twelve-step neutral and accent scales generated in OKLCH, with gamut mapping and measured WCAG 2.2 contrast.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:Sliders}}</span><h3>Layout and probes</h3><p>Flex, grid, split and scroll solvers. <code>probe::audit_tree</code> reports overflow, overlap, small targets and weak contrast.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:Play}}</span><h3>Motion</h3><p>Springs, keyframes and transitions of 120 to 240 ms with no overshoot. Frames are requested only while something moves.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:File}}</span><h3>Documents and code</h3><p>Markdown, syntax highlighting, a multi-line editor and a VT100 terminal on a POSIX pseudo-terminal.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:Folder}}</span><h3>Images and vectors</h3><p>PNG, BMP and PPM codecs, SVG, a retained vector canvas and a QR code encoder.</p></article>
+      <article class="tile"><span class="card__icon">{{icon:Refresh}}</span><h3>Async and IPC</h3><p>Tasks and subscriptions with a fake clock for tests. JSON, HTTP/1.1, WebSocket and JSON-RPC over Unix sockets.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="band band--sunken" id="themes">
+  <div class="band__in">
+    <div class="band__head">
+      <p class="eyebrow">Design system</p>
+      <h2>One accent color becomes a complete, accessible theme</h2>
+      <p>Give the generator a seed color. It builds both scales in a perceptual color space, then adjusts each semantic token until text reaches 4.5:1 and controls reach 3:1. This page is styled by its output, so choosing a preset changes everything you see.</p>
+    </div>
+    ```tokens
+    presets
+    ```
+    <div class="hero__actions">
+      <a class="button" href="{{link:/themes/}}">Explore the tokens</a>
+      <a class="button" href="{{link:/docs/design/}}">Read the design system</a>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="verify">
+  <div class="band__in split">
+    <div class="band__head">
+      <p class="eyebrow">Verification</p>
+      <h2>Test the interface without a display</h2>
+      <p>A headless host lays out, drives and renders any widget on a build server. Tests press real keys and pointers, then ask the probe whether the result is sound.</p>
+      <ul class="checks">
+        <li>{{icon:Check}}<span><strong>Geometry.</strong> Nothing clipped, collapsed, overlapping or outside its parent.</span></li>
+        <li>{{icon:Check}}<span><strong>Targets.</strong> At least 24 px on desktop and 44 px in compact mode.</span></li>
+        <li>{{icon:Check}}<span><strong>Contrast.</strong> Every declared text and control pair is measured.</span></li>
+        <li>{{icon:Check}}<span><strong>Names.</strong> Controls expose a purpose to assistive technology.</span></li>
+      </ul>
+    </div>
+    <div>
+      ```rust
+      use rusty_gui::platform::headless::HeadlessHost;
+      use rusty_gui::prelude::*;
+
+      #[test]
+      fn save_button_is_sound_everywhere() {
+          for theme in [Theme::default_dark(), Theme::default_light()] {
+              for compact in [false, true] {
+                  let save = Button::new("Save");
+                  let mut host =
+                      HeadlessHost::new(save, theme.clone(), 320, 120, 2.0, compact);
+
+                  // No overflow, overlap, small target or weak contrast.
+                  assert!(host.audit().is_empty());
+
+                  // Click it the way a person would.
+                  let pos = host.layout().bounds.center();
+                  let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+                  host.dispatch(&Event::PointerDown { pos, button, modifiers });
+                  host.dispatch(&Event::PointerUp { pos, button, modifiers });
+                  assert!(host.widget.was_clicked());
+
+                  // Render the frame at twice the logical size.
+                  let frame = host.render();
+                  assert_eq!((frame.width, frame.height), (640, 240));
+              }
+          }
+      }
+      ```
+    </div>
+  </div>
+</section>
+
+<section class="band band--sunken" id="platforms">
+  <div class="band__in split split--flip">
+    <div class="band__head">
+      <p class="eyebrow">Platforms</p>
+      <h2>Write it once in Rust, run it where your users are</h2>
+      <p>Desktop windows talk to the operating system through thin foreign-function calls. The same application is exported to browsers, UIKit and Android with one macro. The demo at the top of this page is that export.</p>
+      <div class="hero__actions">
+        <a class="button" href="{{link:/docs/platforms/}}">Platform support</a>
+        <a class="button" href="{{link:/docs/web/}}">Ship to the web and phones</a>
+      </div>
+    </div>
+    <div class="targets">
+      <div class="targets__row"><strong>macOS</strong><span>AppKit windows, Metal with a CPU fallback, CoreText emoji and CJK</span><span>IME, native menus, file dialogs, drag and drop, accessibility</span></div>
+      <div class="targets__row"><strong>Linux</strong><span>X11 loaded at run time, so builds need no development packages</span><span>Headless rendering and a POSIX terminal</span></div>
+      <div class="targets__row"><strong>Windows</strong><span>Win32 windows drawn through GDI</span><span>File drops from the shell</span></div>
+      <div class="targets__row"><strong>Web</strong><span>WebAssembly drawing to a canvas</span><span>An accessibility tree mirrored into the page</span></div>
+      <div class="targets__row"><strong>iOS</strong><span>UIKit, Core Graphics and Core Text</span><span>Simulator and device builds</span></div>
+      <div class="targets__row"><strong>Android</strong><span>Android Canvas through JNI</span><span>ARM64 and x86-64 packages</span></div>
+      <div class="targets__row"><strong>Headless</strong><span>The CPU renderer writing PNG files</span><span>Runs in tests on all three desktop systems</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="film">
+  <div class="band__in split">
+    <div class="band__head">
+      <p class="eyebrow">In motion</p>
+      <h2>Recorded from the examples, not mocked up</h2>
+      <p>The films and recordings on this site are captured from the example programs with scripted input. Nothing is composited over the widgets except the camera and captions.</p>
+      <div class="hero__actions">
+        <a class="button" href="{{link:/examples/}}">See every example</a>
+      </div>
+    </div>
+    <div>
+      ```video
+      name: launch
+      kind: film
+      alt: A twenty-second film of rusty-gui examples: animated controls, a dashboard, themes changing and a composable workspace
+      ```
+    </div>
+  </div>
+</section>
+
+<section class="band band--sunken" id="start">
+  <div class="band__in start">
+    <div class="band__head">
+      <p class="eyebrow">Quick start</p>
+      <h2>Clone it and the gallery is running in a minute</h2>
+      <p>There is nothing to install besides Rust. No system packages, no C toolchain and no lock file to resolve.</p>
+      <div class="hero__actions">
+        <a class="button button--primary" href="{{link:/docs/getting-started/}}">Read the guide</a>
+        <a class="button" href="{{link:/widgets/}}">Browse the widgets</a>
+        <a class="button" href="{{root}}api/rusty_gui/">API reference</a>
+      </div>
+    </div>
+    <div>
+      ```sh
+      git clone {{repo}}.git
+      cd rusty-gui
+
+      # The interactive gallery in a native window
+      cargo run --release --example gallery
+
+      # The same frame as a PNG, with no display attached
+      cargo run --example gallery -- --section data \
+          --snapshot .private/evidence/data.png
+      ```
+    </div>
+  </div>
+</section>

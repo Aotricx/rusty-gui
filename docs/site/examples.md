@@ -1,0 +1,112 @@
+# Examples
+
+Every example is a complete program in [`examples/`](../../examples). Run one with `cargo run --release --example <name>`. Nearly all of them also accept `--snapshot <file.png>` and `--light` to write a picture without opening a window.
+
+The recordings below come from the running examples, driven by scripted input.
+
+## Films
+
+```video
+name: launch
+kind: film
+alt: A twenty-second film: animated controls, a dashboard, themes changing and a composable workspace
+caption: The launch film. [How the films are made](../../scripts/film/README.md).
+
+name: studio
+kind: film
+alt: A ten-second film of a sound studio interface built with rusty-gui
+caption: The sound studio cut.
+```
+
+## Start here
+
+```video
+name: hello
+alt: The hello example: typing a name, pressing Say hello and switching appearance
+caption: `hello` is a commented starter with a text field, a button, a badge and an appearance toggle.
+
+name: dashboard
+alt: A system monitor dashboard with a sparkline being scrubbed, meters and a ring gauge
+caption: `dashboard` is a system monitor: a sparkline you can scrub, meters, ring gauges, an activity rail and instant appearance switching.
+```
+
+## Motion, themes and controls
+
+```video
+name: animations
+alt: Springs, timelines, fades, slides and collapsing panels playing in the motion studio
+caption: `animations` shows springs, timelines, fades, slides, collapses and crossfades, all without overshoot.
+
+name: gallery-themes
+alt: The gallery's Themes section switching between presets and appearances
+caption: `gallery --section themes` switches the eleven presets, both appearances and a custom accent.
+
+name: gallery-controls
+alt: The gallery's Controls section: a switch gliding, tabs sliding and text being typed
+caption: `gallery --section controls` has switches, tabs, segmented controls, text fields and document tabs.
+
+name: gallery-overlays
+alt: The gallery's Overlays section opening a dialog, a side sheet and a menu
+caption: `gallery --section overlays` opens a dialog, a sheet, a menu and a permission prompt.
+```
+
+## Workspace, documents and terminal
+
+```video
+name: composable-workspace
+alt: A workspace with resizable panes, a long virtualized list and a popover
+caption: `composable_workspace` combines a list of a hundred thousand rows, resizable panes, a combo box and a popover.
+
+name: desktop-features
+alt: A menu bar, a context menu and a list being reordered by dragging
+caption: `desktop_features` has a menu bar, context menus, a reorderable list and a drop zone.
+
+name: markdown
+alt: A Markdown document with task lists and highlighted code blocks
+caption: `markdown` renders CommonMark and GitHub-flavored Markdown with task lists, nine highlighted languages and a copy button.
+
+name: terminal
+alt: A terminal emulator printing colored output
+caption: `terminal` is a VT100 emulator with 256 and true colors, scrollback, selection and a real shell on a POSIX pseudo-terminal.
+```
+
+## Graphics, text and input
+
+```video
+name: image
+alt: Images shown with different fit modes beside a QR code
+caption: `image` decodes PNG, BMP and PPM, shows the five fit modes and encodes a QR code.
+
+name: canvas
+alt: A vector canvas drawing curves, fills and a chart with hit testing
+caption: `canvas` is a retained vector canvas with cubic curves, fills, strokes and hit-tested series.
+
+name: rich-text
+alt: Rich text with several styles being selected by dragging
+caption: `rich_text` lays out mixed styles with drag selection, inline code and links you can reach from the keyboard.
+
+name: native-input
+alt: Text being composed with an input method editor
+caption: `native_input` shows dead keys, CJK composition, key releases and native cursors.
+
+name: scene
+alt: Layered shapes with clips, transforms and shadows
+caption: `scene` records layers, nested clips, composed transforms and elevation shadows, and repaints only what changed.
+
+name: reactive
+alt: A reading tracker whose progress bar advances when a button is pressed
+caption: `reactive` is a message-driven `Application` with async tasks and smooth transitions.
+```
+
+## Run them all
+
+```sh
+cargo run --release --example gallery
+cargo run --release --example animations
+cargo run --release --example dashboard
+cargo run --release --example composable_workspace
+cargo run --release --example terminal
+cargo run --release --example markdown
+```
+
+The [gallery](/gallery/) runs in the browser as well. To add an example of your own, give it `--snapshot` and `--light`, audit the layout before saving, and add a test. The [contributor rules](../../AGENTS.md) have the details.

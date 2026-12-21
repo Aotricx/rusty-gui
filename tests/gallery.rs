@@ -139,6 +139,53 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
 }
 
 #[test]
+fn a_route_can_open_a_section_in_a_named_preset() {
+    for (index, preset) in BUILTIN_PRESETS.iter().enumerate() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let app = GalleryApp::open(&format!("data@{}", preset.id), mode);
+            let expected = Theme::generate(
+                preset.name,
+                preset.accent_hex,
+                mode,
+                preset.default_corners,
+                Density::Comfortable,
+            );
+            assert_eq!(app.active_theme.palette, expected.palette, "{}", preset.id);
+            assert_eq!(app.active_theme.radii, expected.radii, "{}", preset.id);
+            assert_eq!(app.samples.selector.selection().preset_index, index);
+            assert_eq!(app.samples.picker.hex(), preset.accent_hex);
+            let theme = app.active_theme.clone();
+            let mut host =
+                Host::new(app, theme, 1200, 840, 1., false).with_padding(Insets::all(0.));
+            // The header names the preset and the requested section is showing.
+            assert!(find(&host.layout(), preset.name).is_some(), "{}", preset.id);
+            assert!(find(&host.layout(), "Sparkline").is_some(), "{}", preset.id);
+            assert!(host.audit().is_empty(), "{} {mode:?}", preset.id);
+        }
+    }
+    // A bare section keeps the default preset. An unknown preset falls back to it.
+    let default = ThemeSelection::default().build_theme();
+    for route in ["data", "data@", "data@unknown"] {
+        let app = GalleryApp::open(route, ThemeMode::Dark);
+        assert_eq!(app.active_theme.palette, default.palette, "{route}");
+        assert_eq!(app.active_theme.radii, default.radii, "{route}");
+        assert_eq!(app.samples.selector.selection().preset_index, 0, "{route}");
+    }
+    // A missing or unknown section opens the controls, with or without a preset.
+    for (route, preset) in [
+        ("", "Lagoon"),
+        ("unknown", "Lagoon"),
+        ("unknown@ember", "Ember"),
+    ] {
+        let app = GalleryApp::open(route, ThemeMode::Dark);
+        let theme = app.active_theme.clone();
+        let mut host = Host::new(app, theme, 1200, 840, 1., false).with_padding(Insets::all(0.));
+        assert!(find(&host.layout(), "Slider").is_some(), "{route}");
+        assert!(find(&host.layout(), preset).is_some(), "{route}");
+    }
+}
+
+#[test]
 fn selector_picker_and_fixed_header_share_one_theme() {
     let mut h = mount("themes", ThemeMode::Dark, false);
     for (index, preset) in BUILTIN_PRESETS.iter().enumerate() {

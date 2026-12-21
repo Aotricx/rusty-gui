@@ -1,0 +1,45 @@
+# Platform support
+
+One codebase runs on three desktop systems, in browsers, on iOS and Android, and with no display at all. Operating-system calls are written by hand as foreign-function declarations in `src/platform/`. No binding crates are involved.
+
+| Target | Windowing and graphics | Verified by |
+| --- | --- | --- |
+| **macOS** | AppKit windows, Metal with a CPU fallback, CoreText emoji and CJK fallback, IME through `NSTextInputClient`, native menus, open and save panels, drag and drop, an accessibility bridge | Native CI and off-screen Metal rendering |
+| **Linux** | X11, loaded with `dlopen("libX11.so.6")` when a window opens, plus a POSIX pseudo-terminal | Headless CI. Reports from live X11 sessions are welcome |
+| **Windows** | Win32 windows drawn through GDI, with file drops from the shell | Native Windows CI. Reports from live windows are welcome |
+| **Web** | WebAssembly drawing to a canvas, with an accessibility tree mirrored into the page | Node and Chrome checks in CI |
+| **iOS** | UIKit, Core Graphics and Core Text | A simulator smoke test and an unsigned arm64 device build |
+| **Android** | Android Canvas through JNI | ARM64 and x86-64 packages, and a device test script |
+| **Headless** | `HeadlessHost` on the tiled CPU renderer, writing PNG files | Linux, macOS and Windows CI |
+
+## Desktop
+
+`run_window` opens a window and runs your root widget until it closes. A `WindowConfig` sets the title, size and theme. File dialogs, the menu bar, context menus and the system tray are in `rusty_gui::platform::dialogs`.
+
+```sh
+cargo run --release --example gallery
+```
+
+Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
+
+## Browsers
+
+The same application compiles to WebAssembly and draws to a canvas. A small host module forwards pointer, keyboard, IME and clipboard events, and mirrors the accessibility tree into the page so assistive technology can reach every control. The [live gallery](/gallery/) and the demos on this site are built this way.
+
+```sh
+./scripts/web.sh
+```
+
+[One application on every platform](../PORTABLE.md) covers the build, embedding and delivery. [Browser scheduling](../PORTABLE-RUNTIME.md) explains how timers and frames are driven. For pages that should be ordinary HTML, [HTML sites](../SITES.md) describes the semantic page writer.
+
+## Phones
+
+iOS and Android run the same Rust application behind native views. The [iOS host](../../mobile/ios/README.md) and the [Android host](../../mobile/android/README.md) explain packaging, and the [host interface](../../mobile/ABI.md) documents the functions they call.
+
+## No display
+
+`HeadlessHost` needs nothing from the operating system. It lays out a widget, dispatches events, audits the result and renders it with the CPU renderer. Use it in tests and to write snapshots on a build server.
+
+```sh
+cargo run --example gallery -- --section data --snapshot .private/evidence/data.png
+```
