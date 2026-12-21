@@ -327,6 +327,7 @@ impl Widget for Conversation {
             self.fit_width = content_w;
             self.measured.iter_mut().for_each(|m| *m = false);
         }
+        let seen = self.visible_indices();
         self.visible.clear();
         let n = self.items.len();
         for _ in 0..4 {
@@ -354,6 +355,12 @@ impl Widget for Conversation {
                 }
                 if !self.measured[i] || self.items[i].is_streaming() {
                     let h = self.items[i].fit(content_w, ctx);
+                    let grew = h - self.heights[i];
+                    // A message met while scrolling up starts above the view: hold what is
+                    // below it still. One already on screen keeps its top instead.
+                    if !self.stuck && !seen.contains(&i) && top < self.offset {
+                        self.offset = (self.offset + grew).max(0.);
+                    }
                     changed |= self.set_height(i, h, gap);
                 }
                 i += 1;
@@ -420,7 +427,7 @@ impl Widget for Conversation {
         if n == 0 {
             nodes.push(
                 LayoutNode::new(
-                    WidgetId::next(),
+                    self.id.derived(0),
                     &self.empty_title,
                     WidgetRole::Text,
                     r.inset(crate::Insets::all(pad)),

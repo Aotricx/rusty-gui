@@ -1432,3 +1432,42 @@ fn a_clipped_file_name_keeps_its_extension() {
     let stem = "quarterly-report-final-final".repeat(3);
     assert!(pixels(&format!("{stem}.exe")) != pixels(&format!("{stem}.pdf")));
 }
+
+#[test]
+fn scrolling_up_past_unmeasured_messages_does_not_jump() {
+    matrix(|c| {
+        let mut conv = Conversation::new();
+        for i in 0..40 {
+            conv.push(Message::assistant(format!(
+                "Message {i}\n\n{}",
+                "A paragraph long enough to wrap over several lines. ".repeat(12)
+            )));
+        }
+        let v = Rect::new(0., 0., 420., 400.);
+        conv.layout(v, c);
+        for _ in 0..60 {
+            let shown = conv.visible_indices();
+            let Some(anchor) = shown.end.checked_sub(1) else {
+                panic!("nothing shown");
+            };
+            let before = conv.message(anchor).expect("message").bounds().y;
+            conv.handle_event(
+                &Event::Scroll {
+                    pos: v.center(),
+                    delta_x: 0.,
+                    delta_y: -60.,
+                    modifiers: Modifiers::default(),
+                },
+                c,
+            );
+            conv.layout(v, c);
+            if conv.scroll_offset() <= 0. {
+                break;
+            }
+            if conv.visible_indices().contains(&anchor) {
+                let after = conv.message(anchor).expect("message").bounds().y;
+                assert!((after - before - 60.).abs() < 1., "{before} -> {after}");
+            }
+        }
+    });
+}
