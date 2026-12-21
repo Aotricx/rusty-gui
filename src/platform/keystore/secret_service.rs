@@ -64,6 +64,13 @@ fn map_err(e: DbusError) -> KeyStoreError {
     }
 }
 
+/// Whether the cached session stopped working: the collection locked again, or the secret
+/// daemon restarted and forgot the session.
+fn is_stale(error: &KeyStoreError) -> bool {
+    matches!(error, KeyStoreError::Denied(why) | KeyStoreError::Backend(why)
+        if ["IsLocked", "NoSession", "UnknownObject"].iter().any(|name| why.contains(name)))
+}
+
 fn is_none_path(v: Option<&Value>) -> bool {
     v.and_then(Value::as_str).is_none_or(|p| p == "/")
 }
@@ -93,20 +100,28 @@ impl SecretServiceStore {
 
     fn with_session<R>(
         &self,
-        f: impl FnOnce(&Connection, &str, &str) -> Result<R, KeyStoreError>,
+        f: impl Fn(&Connection, &str, &str) -> Result<R, KeyStoreError>,
     ) -> Result<R, KeyStoreError> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if state.as_ref().is_none_or(|s| !s.conn.is_connected()) {
-            *state = Some(self.open()?);
+        let mut retried = false;
+        loop {
+            if state.as_ref().is_none_or(|s| !s.conn.is_connected()) {
+                *state = Some(self.open()?);
+            }
+            let Some(session) = state.as_ref() else {
+                return Err(KeyStoreError::Unavailable("no session".into()));
+            };
+            let result = f(&session.conn, &session.session, &session.collection);
+            let stale = matches!(&result, Err(e) if is_stale(e));
+            if stale || !session.conn.is_connected() {
+                *state = None;
+            }
+            if stale && !retried {
+                retried = true;
+                continue;
+            }
+            return result;
         }
-        let Some(session) = state.as_ref() else {
-            return Err(KeyStoreError::Unavailable("no session".into()));
-        };
-        let result = f(&session.conn, &session.session, &session.collection);
-        if !session.conn.is_connected() {
-            *state = None;
-        }
-        result
     }
 
     fn open(&self) -> Result<Session, KeyStoreError> {
