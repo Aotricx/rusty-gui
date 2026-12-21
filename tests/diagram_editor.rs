@@ -307,6 +307,19 @@ fn freedraw_records_the_stroke_and_text_commits_on_escape() {
     r.tool(Tool::Text);
     r.click((420., 220.));
     assert!(r.st().editing_text().is_some());
+    // A handled key prevents AppKit from delivering the subsequent text.
+    for (c, shift, alt) in [('h', false, false), ('H', true, false), ('ø', false, true)] {
+        let down = r.h.dispatch(&Event::KeyDown {
+            key: Key::Character(c),
+            modifiers: Modifiers {
+                shift,
+                alt,
+                ..Default::default()
+            },
+            keypad: false,
+        });
+        assert!(!down.handled, "blocked caption typing for {c}");
+    }
     r.h.dispatch(&Event::TextInput("Hello".into()));
     r.key(Key::Enter);
     r.h.dispatch(&Event::TextInput("there".into()));
