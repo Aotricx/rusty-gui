@@ -289,7 +289,6 @@ mod unix {
         ExitInterrupt, ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, group_alive,
         process_exists, signal_process_group,
     };
-    use std::collections::VecDeque;
     use std::ffi::{CStr, c_int, c_ulong, c_void};
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
@@ -303,6 +302,8 @@ mod unix {
     };
     use std::thread::{self, JoinHandle};
     use std::time::Instant;
+    // The queue every platform's writer thread drains.
+    use crate::terminal::input_queue::InputQueue;
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     mod abi {
@@ -429,62 +430,22 @@ mod unix {
         }
     }
 
-    /// Input accepted but not yet written may grow to this many bytes.
-    const MAX_PENDING_INPUT: usize = 8 << 20;
-
-    /// Input the child has not taken yet, written out by the writer thread.
-    #[derive(Default)]
-    struct Input {
-        pending: Mutex<Pending>,
-        queued: Condvar,
-    }
-    #[derive(Default)]
-    struct Pending {
-        bytes: VecDeque<u8>,
-        /// Writing failed; nothing more is accepted.
-        closed: bool,
-    }
-    impl Input {
-        fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
-            self.pending.lock().unwrap_or_else(|p| p.into_inner())
-        }
-
-        /// Writes queued input whenever the terminal can take it, until `stop`.
-        fn drain(&self, mut master: File, stop: &AtomicBool) {
-            loop {
-                let mut pending = self.lock();
-                while pending.bytes.is_empty() && !stop.load(Ordering::Acquire) {
-                    pending = self.queued.wait(pending).unwrap_or_else(|p| p.into_inner());
-                }
-                drop(pending);
-                if stop.load(Ordering::Acquire) {
-                    return;
-                }
-                match ready(master.as_raw_fd(), 4, 50) {
-                    Ok(false) => continue,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                    Ok(true) => (),
-                }
-                let mut pending = self.lock();
-                let written = master.write(pending.bytes.as_slices().0);
-                match written {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        pending.bytes.drain(..n);
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        drop(pending);
-                        thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(_) => break,
-                }
+    /// Writes queued input whenever the terminal can take it, until the queue is stopped.
+    fn write_queued(queue: &InputQueue, mut master: File) {
+        queue.drain(|chunk| {
+            // Wake now and then, so that stopping never waits on a child that does not read.
+            if !ready(master.as_raw_fd(), 4, 50)? {
+                return Err(io::ErrorKind::WouldBlock.into());
             }
-            let mut pending = self.lock();
-            pending.closed = true;
-            pending.bytes = VecDeque::new();
-        }
+            let written = master.write(chunk);
+            if written
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
+            {
+                thread::sleep(Duration::from_millis(2));
+            }
+            written
+        });
     }
 
     /// Unix PTY with a bounded, back-pressured output queue and an owned child session.
@@ -500,7 +461,7 @@ mod unix {
         output: Option<Receiver<Vec<u8>>>,
         reader: Option<JoinHandle<()>>,
         writer: Option<JoinHandle<()>>,
-        input: Arc<Input>,
+        input: Arc<InputQueue>,
         watcher: Option<(JoinHandle<()>, ExitInterrupt)>,
         stop: Arc<AtomicBool>,
         shared: Arc<Shared>,
@@ -634,11 +595,11 @@ mod unix {
                 .as_ref()
                 .ok_or(io::ErrorKind::BrokenPipe)?
                 .try_clone()?;
-            let (queue, writer_stop) = (pty.input.clone(), pty.stop.clone());
+            let queue = pty.input.clone();
             pty.writer = Some(
                 thread::Builder::new()
                     .name("pty-writer".into())
-                    .spawn(move || queue.drain(writer_master, &writer_stop))?,
+                    .spawn(move || write_queued(&queue, writer_master))?,
             );
             let (watch, interrupt) = match ExitWatch::new(pid) {
                 Ok(pair) => pair,
@@ -775,33 +736,9 @@ mod unix {
         }
         /// Never blocks: what the terminal cannot take now is queued and written in order by
         /// a background thread. A write that would overfill the queue is refused whole.
-        fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
             let mut master: &File = self.master.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
-            let mut pending = self.input.lock();
-            if pending.closed {
-                return Err(io::ErrorKind::BrokenPipe.into());
-            }
-            if pending.bytes.len().saturating_add(bytes.len()) > MAX_PENDING_INPUT {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "terminal input queue is full",
-                ));
-            }
-            // Only write directly when nothing is waiting ahead of these bytes.
-            while pending.bytes.is_empty() && !bytes.is_empty() {
-                match master.write(bytes) {
-                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                    Ok(n) => bytes = &bytes[n..],
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(e) => return Err(e),
-                }
-            }
-            if !bytes.is_empty() {
-                pending.bytes.extend(bytes);
-                self.input.queued.notify_one();
-            }
-            Ok(())
+            self.input.push(bytes, |rest| master.write(rest))
         }
         fn resize(&mut self, cols: usize, rows: usize) -> io::Result<()> {
             let master = self.master.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -831,11 +768,7 @@ mod unix {
     impl Drop for PosixPty {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
-            {
-                // Taken so the writer cannot miss the wake between its check and its wait.
-                let _pending = self.input.lock();
-                self.input.queued.notify_all();
-            }
+            self.input.stop();
             // Signal first, so the grace period covers the joins below. An exited leader can
             // leave members behind: its id stays theirs while no new process has it.
             let running = self.exit_status().is_none();
@@ -889,9 +822,11 @@ mod unix {
 mod windows_pty {
     use super::*;
     use crate::platform::process::Job;
+    use crate::terminal::input_queue::InputQueue;
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, c_void};
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
     use std::sync::{
         Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -959,6 +894,7 @@ mod windows_pty {
         fn ResizePseudoConsole(console: Handle, size: Coord) -> i32;
         fn ClosePseudoConsole(console: Handle);
         fn TerminateProcess(process: Handle, code: u32) -> i32;
+        fn CancelSynchronousIo(thread: Handle) -> i32;
         fn InitializeProcThreadAttributeList(
             list: *mut c_void,
             count: u32,
@@ -1027,6 +963,29 @@ mod windows_pty {
                 unsafe { CloseHandle(self.0) };
             }
         }
+    }
+
+    /// Writes queued input to the console's pipe until the queue is stopped. A write blocks
+    /// while the child does not read; closing the console breaks the pipe and ends it.
+    fn write_queued(queue: &InputQueue, input: &Owned) {
+        queue.drain(|chunk| {
+            let mut n = 0u32;
+            // SAFETY: chunk is readable for its length; the handle is open.
+            let ok = unsafe {
+                WriteFile(
+                    input.0,
+                    chunk.as_ptr().cast(),
+                    chunk.len() as u32,
+                    &mut n,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(n as usize)
+            }
+        });
     }
 
     /// The pseudo console, closed once: when the child exits, on drop, or on a failed spawn.
@@ -1106,7 +1065,8 @@ mod windows_pty {
     /// with `Term` or `Kill` ends every descendant. `Int` writes Ctrl+C to the console input.
     pub struct ConPty {
         console: Arc<Console>,
-        input: Owned,
+        input: Arc<InputQueue>,
+        writer: Option<JoinHandle<()>>,
         process: Arc<Owned>,
         job: Job,
         pid: u32,
@@ -1234,9 +1194,20 @@ mod windows_pty {
                     // The output pipe stays open until the console is closed.
                     watch_console.close();
                 })?;
+            // Last, so no failure above can leave it waiting on a queue nobody stops.
+            let queue = Arc::new(InputQueue::default());
+            let writer_queue = queue.clone();
+            let writer = thread::Builder::new()
+                .name("conpty-writer".into())
+                .spawn(move || {
+                    // Moved whole: the writer owns and closes the handle.
+                    let input = input;
+                    write_queued(&writer_queue, &input);
+                })?;
             Ok(Self {
                 console,
-                input,
+                input: queue,
+                writer: Some(writer),
                 process,
                 job,
                 pid,
@@ -1341,28 +1312,10 @@ mod windows_pty {
             }
         }
 
-        fn write_input(&self, mut bytes: &[u8]) -> io::Result<()> {
-            while !bytes.is_empty() {
-                let mut n = 0u32;
-                // SAFETY: bytes is readable for its length.
-                let ok = unsafe {
-                    WriteFile(
-                        self.input.0,
-                        bytes.as_ptr().cast(),
-                        bytes.len() as u32,
-                        &mut n,
-                        std::ptr::null_mut(),
-                    )
-                };
-                if ok == 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                if n == 0 {
-                    return Err(io::ErrorKind::WriteZero.into());
-                }
-                bytes = &bytes[n as usize..];
-            }
-            Ok(())
+        /// Queues input for the writer thread; the pipe can only be written by blocking.
+        fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+            self.input
+                .push(bytes, |_| Err(io::ErrorKind::WouldBlock.into()))
         }
 
         /// The child's exit status once it has exited, else `None`.
@@ -1480,12 +1433,24 @@ mod windows_pty {
             // never do it on the caller's thread. Closing ends the reader's pipe.
             let console = self.console.clone();
             let reader = self.reader.take();
+            let writer = self.writer.take();
+            self.input.stop();
             let _ = thread::Builder::new()
                 .name("conpty-close".into())
                 .spawn(move || {
                     console.close();
                     if let Some(r) = reader {
                         let _ = r.join();
+                    }
+                    if let Some(w) = writer {
+                        // Closing the console breaks the input pipe. Cancel as well, in
+                        // case a blocked write outlives it.
+                        while !w.is_finished() {
+                            // SAFETY: the join handle keeps the thread handle valid.
+                            unsafe { CancelSynchronousIo(w.as_raw_handle()) };
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        let _ = w.join();
                     }
                 });
         }
