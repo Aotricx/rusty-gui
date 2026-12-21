@@ -129,7 +129,10 @@ impl CodeBlock {
                     .collect()
             })
             .collect();
-        let longest = spans.iter().map(|w| w.iter().sum()).fold(0., f32::max);
+        let longest = spans
+            .iter()
+            .map(|w| w.iter().sum::<f32>())
+            .fold(0., f32::max);
         let widths = Rc::new(Widths {
             key,
             spans,
