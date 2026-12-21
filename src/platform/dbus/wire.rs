@@ -8,6 +8,12 @@ use std::path::PathBuf;
 /// Largest message this implementation will encode or accept (the spec allows 128 MiB).
 pub const MAX_MESSAGE_LEN: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 32;
+/// Most values one decoded message may hold. A byte costs about 80 bytes once decoded, so
+/// the size limit alone would let one message take over a gigabyte.
+const MAX_VALUES: usize = 1 << 20;
+/// The largest message the specification allows.
+#[cfg(unix)]
+const SPEC_MAX_MESSAGE_LEN: u64 = 128 * 1024 * 1024;
 
 /// Failure marshalling or unmarshalling.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,6 +332,8 @@ fn parse_one(b: &[u8], pos: &mut usize, depth: usize, whole: &str) -> Result<Typ
         b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b's' | b'o' | b'g' => {
             Ok(Type::Basic(c))
         }
+        // A file descriptor is an index into descriptors this client never receives.
+        b'h' => Ok(Type::Basic(b'u')),
         b'v' => Ok(Type::Variant),
         b'a' => {
             let elem = if b.get(*pos) == Some(&b'{') {
@@ -543,6 +551,8 @@ struct Decoder<'a> {
     buf: &'a [u8],
     pos: usize,
     big: bool,
+    /// Values decoded so far.
+    values: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -599,7 +609,8 @@ impl<'a> Decoder<'a> {
     }
 
     fn value(&mut self, ty: &Type, depth: usize) -> Result<Value, WireError> {
-        if depth > MAX_DEPTH * 2 {
+        self.values += 1;
+        if depth > MAX_DEPTH * 2 || self.values > MAX_VALUES {
             return Err(WireError::TooLarge);
         }
         Ok(match ty {
@@ -902,6 +913,27 @@ impl Message {
         Ok(enc.buf)
     }
 
+    /// The frame length of a message over [`MAX_MESSAGE_LEN`] that the specification
+    /// still allows, so that it can be read past. `None` for anything else.
+    #[cfg(unix)]
+    pub(super) fn skippable_len(prefix: &[u8; 16]) -> Option<u64> {
+        let big = match prefix[0] {
+            b'l' => false,
+            b'B' => true,
+            _ => return None,
+        };
+        let rd = |at: usize| {
+            let b = [prefix[at], prefix[at + 1], prefix[at + 2], prefix[at + 3]];
+            u64::from(if big {
+                u32::from_be_bytes(b)
+            } else {
+                u32::from_le_bytes(b)
+            })
+        };
+        let total = (16 + rd(12)).div_ceil(8) * 8 + rd(4);
+        (prefix[3] == 1 && total <= SPEC_MAX_MESSAGE_LEN).then_some(total)
+    }
+
     /// Given the first 16 bytes of a message, the total length of its frame.
     ///
     /// # Errors
@@ -968,6 +1000,7 @@ impl Message {
             buf: frame,
             pos: 12,
             big,
+            values: 0,
         };
         let fields = dec.value(&single_type("a(yv)")?, 0)?;
         dec.align(8)?;
