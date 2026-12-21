@@ -111,7 +111,9 @@ pub struct Scrollable<W> {
 
 /// Union of every `Overlay` node's bounds below `node`.
 fn overlay_union(node: &LayoutNode) -> Option<Rect> {
-    let own = (node.role == WidgetRole::Overlay).then_some(node.bounds);
+    // A closed or passive layer must not widen the area that captures the pointer.
+    let own = (node.role == WidgetRole::Overlay && !node.bounds.is_empty() && !node.passive)
+        .then_some(node.bounds);
     node.children
         .iter()
         .filter_map(overlay_union)

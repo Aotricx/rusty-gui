@@ -40,19 +40,6 @@ fn has_focusable(n: &LayoutNode) -> bool {
     n.interactive || n.children.iter().any(has_focusable)
 }
 
-fn pointer_position(e: &Event) -> Option<Point> {
-    match *e {
-        Event::PointerMove(pos)
-        | Event::PointerDown { pos, .. }
-        | Event::PointerUp { pos, .. }
-        | Event::Scroll { pos, .. }
-        | Event::MultiClick { pos, .. }
-        | Event::ContextMenu { pos }
-        | Event::FileDrop { pos, .. } => Some(pos),
-        _ => None,
-    }
-}
-
 #[derive(Default, Clone, Copy)]
 struct Overrides {
     gap: Option<f32>,
@@ -341,7 +328,7 @@ impl Widget for Cells {
                     acc.merge(cell.child.handle_event(e, &ctx))
                 });
         }
-        if let Some(pos) = pointer_position(e) {
+        if let Some(pos) = e.pointer_position() {
             return self.pointer(e, pos, c);
         }
         if !self.active {

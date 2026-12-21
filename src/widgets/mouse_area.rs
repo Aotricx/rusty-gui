@@ -1,6 +1,6 @@
 //! Pointer interaction, hover, and event-opaque wrapper widgets.
 use crate::{
-    Canvas, Constraints, Event, EventResponse, LayoutNode, MouseButton, Point, Rect, Size,
+    Canvas, Constraints, Event, EventResponse, LayoutNode, MouseButton, Rect, Size,
     UiContext, Widget, WidgetId, input::CursorIcon,
 };
 
@@ -61,16 +61,6 @@ impl<W, const OPAQUE: bool> PointerArea<W, OPAQUE> {
         self.action.take()
     }
 }
-pub(super) fn position(e: &Event) -> Option<Point> {
-    match *e {
-        Event::PointerMove(pos)
-        | Event::PointerDown { pos, .. }
-        | Event::PointerUp { pos, .. }
-        | Event::Scroll { pos, .. }
-        | Event::MultiClick { pos, .. } => Some(pos),
-        _ => None,
-    }
-}
 impl<W: Widget, const OPAQUE: bool> Widget for PointerArea<W, OPAQUE> {
     fn id(&self) -> WidgetId {
         self.child.id()
@@ -93,7 +83,7 @@ impl<W: Widget, const OPAQUE: bool> Widget for PointerArea<W, OPAQUE> {
         self.child.ime_cursor_rect(c)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
-        let Some(p) = position(e) else {
+        let Some(p) = e.pointer_position() else {
             if matches!(e, Event::FocusLost) {
                 self.pressed = None;
                 self.hovered = false;

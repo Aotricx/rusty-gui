@@ -94,6 +94,9 @@ pub struct LayoutNode {
     pub semantics: Option<Semantics>,
     /// Keyboard traversal hints (tab index, roving group, focus trap).
     pub focus: FocusPolicy,
+    /// An [`WidgetRole::Overlay`] that only draws on top (tooltip, cover, pointer marker) and
+    /// never takes input away from its siblings.
+    pub passive: bool,
     /// Child layout nodes.
     pub children: Vec<LayoutNode>,
 }
@@ -115,6 +118,7 @@ impl LayoutNode {
             contrast: None,
             semantics: None,
             focus: FocusPolicy::default(),
+            passive: false,
             children: Vec::new(),
         }
     }
@@ -191,6 +195,20 @@ impl LayoutNode {
     pub fn with_focus_trap(mut self) -> Self {
         self.focus.trap = true;
         self
+    }
+
+    /// Marks an overlay as decoration that never takes input (see [`Self::passive`]).
+    #[must_use]
+    pub fn with_passive(mut self) -> Self {
+        self.passive = true;
+        self
+    }
+
+    /// Whether this subtree shows an overlay. A closed one has empty bounds and does not count;
+    /// with `modal`, neither does a [`Self::passive`] one.
+    pub(crate) fn has_overlay(&self, modal: bool) -> bool {
+        (self.role == WidgetRole::Overlay && !self.bounds.is_empty() && !(modal && self.passive))
+            || self.children.iter().any(|child| child.has_overlay(modal))
     }
 
     /// Appends child nodes.

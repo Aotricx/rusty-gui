@@ -1,0 +1,141 @@
+//! Containers and wrappers must pass input, ticks and accessibility actions through to the
+//! widgets they host.
+use rusty_gui::*;
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Default)]
+struct Log {
+    events: Vec<Event>,
+    actions: usize,
+}
+
+struct Probe {
+    id: WidgetId,
+    log: Rc<RefCell<Log>>,
+    bounds: Rect,
+    animating: bool,
+}
+
+impl Probe {
+    fn new() -> (Self, Rc<RefCell<Log>>) {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let probe = Self {
+            id: WidgetId::next(),
+            log: log.clone(),
+            bounds: Rect::ZERO,
+            animating: false,
+        };
+        (probe, log)
+    }
+}
+
+impl Widget for Probe {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(160., 48.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        LayoutNode::new(self.id, "Probe", WidgetRole::Control, r)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        self.log.borrow_mut().events.push(e.clone());
+        match e {
+            Event::PointerDown { pos, .. } if self.bounds.contains_half_open(*pos) => {
+                EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                }
+            }
+            _ => EventResponse::IGNORED,
+        }
+    }
+    fn wants_tick(&self) -> bool {
+        self.animating
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        _: &AccessAction,
+        _: &UiContext<'_>,
+    ) -> EventResponse {
+        if target != self.id {
+            return EventResponse::IGNORED;
+        }
+        self.log.borrow_mut().actions += 1;
+        EventResponse::HANDLED_REPAINT
+    }
+}
+
+fn context(theme: &Theme) -> UiContext<'_> {
+    UiContext {
+        theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: true,
+    }
+}
+
+const VIEW: Rect = Rect::new(0., 0., 640., 640.);
+
+fn find(node: &LayoutNode, id: WidgetId) -> Option<Rect> {
+    if node.id == id {
+        return Some(node.bounds);
+    }
+    node.children.iter().find_map(|n| find(n, id))
+}
+
+fn press(pos: Point) -> Event {
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+
+#[test]
+fn closed_and_passive_layers_leave_their_siblings_live() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    let siblings: [Box<dyn Fn(Column) -> Column>; 3] = [
+        Box::new(|col| col.push(Dialog::new("Closed"))),
+        Box::new(|col| col.push(Tooltip::new("Hidden"))),
+        Box::new(|col| col.push(DesktopView::new("Desktop", AgentPointer::new("Agent")))),
+    ];
+    for add in siblings {
+        let (probe, log) = Probe::new();
+        let id = probe.id;
+        let mut column = add(Column::new().push(probe));
+        let target = find(&column.layout(VIEW, &c), id).unwrap().center();
+        assert!(column.handle_event(&press(target), &c).handled);
+        assert_eq!(log.borrow().events.len(), 1);
+    }
+}
+
+#[test]
+fn context_menu_and_file_drop_reach_the_child_under_the_pointer() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    let (first, first_log) = Probe::new();
+    let (second, second_log) = Probe::new();
+    let id = second.id;
+    let mut column = Column::new().push(first).push(second);
+    let pos = find(&column.layout(VIEW, &c), id).unwrap().center();
+    let events = [
+        Event::ContextMenu { pos },
+        Event::FileDrop {
+            phase: DragPhase::Drop,
+            pos,
+            payload: None,
+        },
+    ];
+    for event in events {
+        column.handle_event(&event, &c);
+        assert_eq!(second_log.borrow().events.last(), Some(&event));
+    }
+    assert!(first_log.borrow().events.is_empty());
+}

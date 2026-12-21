@@ -1,5 +1,4 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
-use super::mouse_area::position;
 use crate::{
     AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
     OverlapPolicy, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, layout_engine::*,
@@ -9,7 +8,10 @@ struct Item {
     child: Box<dyn Widget>,
     sizing: Sizing,
     rect: Rect,
+    /// Painted above its siblings.
     overlay: bool,
+    /// Takes all input while shown.
+    modal: bool,
     focusable: bool,
 }
 impl Item {
@@ -19,6 +21,7 @@ impl Item {
             sizing,
             rect: Rect::ZERO,
             overlay: false,
+            modal: false,
             focusable: false,
         }
     }
@@ -39,9 +42,6 @@ struct Group {
 }
 fn focusable(n: &LayoutNode) -> bool {
     n.interactive || n.children.iter().any(focusable)
-}
-fn has_overlay(n: &LayoutNode) -> bool {
-    n.role == WidgetRole::Overlay || n.children.iter().any(has_overlay)
 }
 impl Group {
     fn new(flow: Flow) -> Self {
@@ -161,7 +161,8 @@ impl Widget for Group {
         for (i, item) in self.items.iter_mut().enumerate() {
             item.rect = rects.get(i).copied().unwrap_or_default();
             let node = item.child.layout(item.rect, &ctx);
-            item.overlay = has_overlay(&node);
+            item.overlay = node.has_overlay(false);
+            item.modal = node.has_overlay(true);
             item.focusable = focusable(&node);
             root.children.push(node);
         }
@@ -217,8 +218,8 @@ impl Widget for Group {
             }
             return result;
         }
-        let pos = position(e);
-        let overlay = self.items.iter().rposition(|i| i.overlay);
+        let pos = e.pointer_position();
+        let overlay = self.items.iter().rposition(|i| i.modal);
         let bubble = matches!(self.flow, Flow::Stack)
             && overlay.is_none()
             && self.capture.is_none()

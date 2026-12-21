@@ -107,6 +107,7 @@ impl Widget for Tooltip {
             WidgetRole::Overlay,
             self.popup.unwrap_or(Rect::new(r.x, r.y, 0., 0.)),
         )
+        .with_passive()
         .with_semantics(Semantics::new(AccessRole::Tooltip).named(&self.text))
         .with_contrast(p.text, p.surface_overlay, false)
     }

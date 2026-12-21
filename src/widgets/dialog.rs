@@ -982,7 +982,7 @@ impl Widget for Overlay {
         self.bounds = r.inset(Insets::all(self.border));
         self.layer
             .register(LayerKind::Passive, vec![self.bounds], false);
-        LayoutNode::new(self.id(), "Overlay", WidgetRole::Overlay, self.bounds)
+        LayoutNode::new(self.id(), "Overlay", WidgetRole::Overlay, self.bounds).with_passive()
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let p = &ctx.theme.palette;

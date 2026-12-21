@@ -1,5 +1,4 @@
 //! Recursive split-pane workspace widget with drag resizing and pane maximize/restore.
-use super::mouse_area::position;
 use crate::{
     Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode, MouseButton, Point,
     Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
@@ -379,7 +378,7 @@ impl Widget for PaneGrid {
                 }
             }
         }
-        let pos = position(e);
+        let pos = e.pointer_position();
         let handle = pos.and_then(|p| {
             self.handles
                 .iter()
