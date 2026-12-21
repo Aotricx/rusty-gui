@@ -367,6 +367,7 @@ pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
 pub use balanced_grid::BalancedGrid;
 mod action_strip;
 pub use crate::diagram::DiagramEditor;
+pub use crate::diff::DiffPosition;
 pub use action_strip::ActionStrip;
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use card::{Card, CardVariant, Tile, TileStrip};
