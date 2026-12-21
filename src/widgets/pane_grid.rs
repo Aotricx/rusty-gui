@@ -1,7 +1,7 @@
 //! Recursive split-pane workspace widget with drag resizing and pane maximize/restore.
 use crate::{
-    AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     input::CursorIcon,
     layout_engine::{Axis, SplitSpec, solve_split_rects},
 };
@@ -290,11 +290,14 @@ impl Widget for PaneGrid {
         }
         for h in &self.handles {
             root.children.push(
-                LayoutNode::new(h.id, "Resize", WidgetRole::Control, h.rect).with_contrast(
-                    c.theme.palette.muted,
-                    c.theme.palette.bg,
-                    true,
-                ),
+                LayoutNode::new(h.id, "Resize", WidgetRole::Control, h.rect)
+                    .with_semantics(
+                        // A divider is dragged; it has nothing to press.
+                        Semantics::new(AccessRole::Button)
+                            .named("Resize")
+                            .with_actions(&[]),
+                    )
+                    .with_contrast(c.theme.palette.muted, c.theme.palette.bg, true),
             );
         }
         root

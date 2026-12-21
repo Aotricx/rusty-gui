@@ -349,3 +349,137 @@ fn a_pane_the_pointer_leaves_gets_the_move() {
         Some(&Event::PointerMove(b.center()))
     );
 }
+
+/// Runs `check` against the host of a freshly built widget in every theme and density.
+fn four_modes<W: Widget>(height: u32, build: impl Fn() -> W, check: impl Fn(&mut HeadlessHost<W>)) {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut host = HeadlessHost::new(build(), theme.clone(), 420, height, 2., compact);
+            host.layout();
+            check(&mut host);
+        }
+    }
+}
+
+fn node<W: Widget>(host: &mut HeadlessHost<W>, name: &str) -> WidgetId {
+    let tree = host.accessibility_tree();
+    tree.find_by_name(name)
+        .unwrap_or_else(|| panic!("missing {name}"))
+        .id
+}
+
+#[test]
+fn segments_press_and_focus_through_accessibility() {
+    let build = || {
+        SegmentedControl::new(vec![
+            SegmentOption::new("a", "First"),
+            SegmentOption::new("b", "Second"),
+            SegmentOption::new("c", "Third"),
+        ])
+    };
+    four_modes(160, build, |h| {
+        let third = node(h, "Third");
+        assert!(
+            h.perform_accessibility_action(third, &AccessAction::Focus)
+                .handled
+        );
+        assert_eq!(h.focused, Some(h.widget.id()));
+        assert_eq!(h.widget.selected(), Some("a"));
+        assert!(
+            h.perform_accessibility_action(third, &AccessAction::Press)
+                .handled
+        );
+        assert_eq!(h.widget.selected(), Some("c"));
+        // Pressing the track itself must not pick whatever sits in its middle.
+        let track = h.widget.id();
+        h.perform_accessibility_action(track, &AccessAction::Press);
+        assert_eq!(h.widget.selected(), Some("c"));
+    });
+}
+
+#[test]
+fn theme_tiles_press_and_focus_through_accessibility() {
+    // Short enough that the later tiles start scrolled out of view.
+    four_modes(260, ThemeSelector::new, |h| {
+        let comfortable = h.widget.selection().density;
+        let light = node(h, "Light");
+        assert!(
+            h.perform_accessibility_action(light, &AccessAction::Focus)
+                .handled
+        );
+        assert_eq!(h.focused, Some(h.widget.id()));
+        assert!(
+            h.perform_accessibility_action(light, &AccessAction::Press)
+                .handled
+        );
+        assert_eq!(h.widget.selection().mode, ThemeMode::Light);
+        assert_eq!(h.widget.selection().density, comfortable);
+        let dense = node(h, "Compact");
+        assert!(
+            h.perform_accessibility_action(dense, &AccessAction::Press)
+                .handled
+        );
+        assert_ne!(h.widget.selection().density, comfortable);
+    });
+}
+
+#[test]
+fn pressing_the_color_picker_or_tab_strip_keeps_the_value() {
+    four_modes(
+        520,
+        || ColorPicker::new(Color::rgb(10, 120, 200)),
+        |h| {
+            let picker = h.widget.id();
+            let before = h.widget.hex();
+            assert!(
+                h.perform_accessibility_action(picker, &AccessAction::Press)
+                    .handled
+            );
+            assert_eq!(h.widget.hex(), before);
+            let field = node(h, "Hex color");
+            let text = AccessAction::SetValueText("#ff0000".into());
+            assert!(h.perform_accessibility_action(field, &text).handled);
+            assert_eq!(h.widget.hex(), "#ff0000");
+        },
+    );
+}
+
+#[test]
+fn pressing_a_tab_strip_keeps_the_page_and_dividers_offer_no_press() {
+    let build = || {
+        Tabs::new(vec![
+            TabItem::new("a", "Overview"),
+            TabItem::new("b", "Activity"),
+            TabItem::new("c", "Members"),
+        ])
+    };
+    four_modes(160, build, |h| {
+        let strip = h.widget.id();
+        assert!(
+            h.perform_accessibility_action(strip, &AccessAction::Press)
+                .handled
+        );
+        assert_eq!(h.widget.selected(), Some("a"));
+        let members = node(h, "Members");
+        assert!(
+            h.perform_accessibility_action(members, &AccessAction::Press)
+                .handled
+        );
+        assert_eq!(h.widget.selected(), Some("c"));
+    });
+    let split = || {
+        let mut grid = PaneGrid::new(Probe::new().0);
+        let first = grid.first_pane();
+        grid.split(
+            first,
+            rusty_gui::layout_engine::Axis::Horizontal,
+            Probe::new().0,
+        );
+        grid
+    };
+    four_modes(300, split, |h| {
+        let tree = h.accessibility_tree();
+        let divider = tree.find_by_name("Resize").unwrap();
+        assert!(!divider.supports(AccessActionKind::Press));
+    });
+}
