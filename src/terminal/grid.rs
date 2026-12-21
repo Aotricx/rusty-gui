@@ -3,6 +3,7 @@ use super::modes::{ClipboardAccess, Modes};
 use super::parser::Parser;
 use super::width::{char_width, takes_emoji_presentation};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 /// A terminal color, independent of the rendering theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,7 +88,7 @@ pub enum CursorStyle {
 }
 
 /// Something the host must act on after feeding output.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TermEvent {
     /// The program rang the bell.
     Bell,
@@ -100,6 +101,19 @@ pub enum TermEvent {
     /// The program asked to read the clipboard (OSC 52, when permitted); answer with
     /// [`TerminalState::reply_clipboard`].
     ClipboardRead,
+}
+
+/// Clipboard contents may be secret, so only their length is printed.
+impl std::fmt::Debug for TermEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bell => f.write_str("Bell"),
+            Self::Title(title) => f.debug_tuple("Title").field(title).finish(),
+            Self::Cwd(path) => f.debug_tuple("Cwd").field(path).finish(),
+            Self::ClipboardWrite(text) => write!(f, "ClipboardWrite({} bytes)", text.len()),
+            Self::ClipboardRead => f.write_str("ClipboardRead"),
+        }
+    }
 }
 
 pub(crate) type Position = (usize, usize);
@@ -122,15 +136,16 @@ impl Row {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What DECSC saved. The default is what a fresh screen restores to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Saved {
-    x: usize,
-    y: usize,
-    pen: Cell,
-    pending: bool,
-    origin: bool,
-    sets: [bool; 2],
-    shift: usize,
+    pub x: usize,
+    pub y: usize,
+    pub pen: Cell,
+    pub pending: bool,
+    pub origin: bool,
+    pub sets: [bool; 2],
+    pub shift: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -165,15 +180,7 @@ impl Screen {
             cols,
             top: 0,
             bottom: rows - 1,
-            saved: Saved {
-                x: 0,
-                y: 0,
-                pen,
-                pending: false,
-                origin: false,
-                sets: [false; 2],
-                shift: 0,
-            },
+            saved: Saved::default(),
             pending: false,
             pen,
             tabs: default_tabs(cols),
@@ -206,6 +213,79 @@ pub(crate) struct Frozen {
     /// Scrollback length and `scrolled` counter at that moment, to rebuild the history.
     pub(crate) history_len: usize,
     pub(crate) scrolled: u64,
+    /// The OSC 8 link that was open.
+    pub(crate) link: u32,
+}
+
+/// Largest number of columns or rows a terminal can have.
+pub const MAX_DIMENSION: usize = 4096;
+/// Largest number of cells on one screen, bounding what a size from a peer can allocate.
+pub const MAX_CELLS: usize = 1 << 21;
+/// Bytes of combining marks and joined parts one cell can carry.
+const MAX_CLUSTER_BYTES: usize = 64;
+/// Bytes of interned cluster and hyperlink text kept before old entries are dropped.
+const CLUSTER_TABLE_BYTES: usize = MAX_TABLE * MAX_CLUSTER_BYTES;
+const LINK_TABLE_BYTES: usize = 4 << 20;
+
+/// `cols`×`rows` brought within [`MAX_DIMENSION`] and [`MAX_CELLS`].
+pub(crate) fn clamp_size(cols: usize, rows: usize) -> (usize, usize) {
+    let cols = cols.clamp(1, MAX_DIMENSION);
+    (cols, rows.clamp(1, MAX_DIMENSION.min(MAX_CELLS / cols)))
+}
+
+/// Interned strings that cells refer to by 1-based id. Each string is stored once.
+#[derive(Debug, Default)]
+pub(crate) struct Table {
+    items: Vec<Arc<str>>,
+    ids: HashMap<Arc<str>, u32>,
+    bytes: usize,
+}
+
+impl Table {
+    pub(crate) fn get(&self, id: u32) -> Option<&str> {
+        let i = id.checked_sub(1)?;
+        self.items.get(i as usize).map(|s| &**s)
+    }
+    fn find(&self, text: &str) -> Option<u32> {
+        self.ids.get(text).copied()
+    }
+    fn is_full(&self, add: usize, max_bytes: usize) -> bool {
+        self.items.len() >= MAX_TABLE || self.bytes + add > max_bytes
+    }
+    fn push(&mut self, text: &str) -> u32 {
+        let shared: Arc<str> = Arc::from(text);
+        self.items.push(shared.clone());
+        let id = self.items.len() as u32;
+        self.bytes += text.len();
+        self.ids.insert(shared, id);
+        id
+    }
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+    /// Keep the newest `live` entries, up to half of each limit so that compaction stays
+    /// rare. Returns the new id of every old one, 0 for those dropped.
+    fn compact(&mut self, live: &[bool], max_bytes: usize) -> Vec<u32> {
+        let old = std::mem::take(&mut self.items);
+        let mut keep = vec![false; old.len()];
+        let (mut count, mut bytes) = (0, 0);
+        for i in (0..old.len()).rev() {
+            if !live.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            if count >= MAX_TABLE / 2 || bytes + old[i].len() > max_bytes / 2 {
+                break;
+            }
+            keep[i] = true;
+            count += 1;
+            bytes += old[i].len();
+        }
+        self.clear();
+        old.iter()
+            .zip(keep)
+            .map(|(text, keep)| if keep { self.push(text) } else { 0 })
+            .collect()
+    }
 }
 
 const MAX_RESPONSES: usize = 1 << 16;
@@ -225,14 +305,18 @@ pub struct TerminalState {
     pub(crate) style: CursorStyle,
     title: Option<String>,
     cwd: Option<String>,
+    cwd_host: Option<String>,
     bells: u64,
     parser: Parser,
     pub(crate) responses: Vec<u8>,
     events: Vec<TermEvent>,
-    pub(crate) links: Vec<String>,
+    pub(crate) links: Table,
     pub(crate) link: u32,
-    pub(crate) clusters: Vec<String>,
-    cluster_map: HashMap<String, u32>,
+    pub(crate) clusters: Table,
+    /// Counts frames that became visible or were held back.
+    view_generation: u64,
+    /// Characters REP may still repeat for the current chunk.
+    pub(crate) rep_budget: usize,
     dirty: Option<(usize, usize)>,
     pub(crate) palette: Vec<Option<(u8, u8, u8)>>,
     pub(crate) theme_ansi: [(u8, u8, u8); 16],
@@ -247,7 +331,7 @@ pub struct TerminalState {
     sync_from: Option<usize>,
     /// Offset of the byte being decoded in the current chunk.
     pub(crate) feed_pos: usize,
-    join_next: bool,
+    pub(crate) join_next: bool,
     pub(crate) kitty: Vec<u8>,
 }
 
@@ -257,7 +341,7 @@ pub type TerminalGrid = TerminalState;
 impl TerminalState {
     /// New blank screen of `cols`×`rows` cells with 2000 lines of scrollback.
     pub fn new(cols: usize, rows: usize) -> Self {
-        let (cols, rows) = (cols.max(1), rows.max(1));
+        let (cols, rows) = clamp_size(cols, rows);
         Self {
             screen: Screen::new(cols, rows),
             primary: None,
@@ -268,14 +352,16 @@ impl TerminalState {
             style: CursorStyle::default(),
             title: None,
             cwd: None,
+            cwd_host: None,
             bells: 0,
             parser: Parser::default(),
             responses: Vec::new(),
             events: Vec::new(),
-            links: Vec::new(),
+            links: Table::default(),
             link: 0,
-            clusters: Vec::new(),
-            cluster_map: HashMap::new(),
+            clusters: Table::default(),
+            view_generation: 0,
+            rep_budget: 0,
             dirty: Some((0, rows - 1)),
             palette: vec![None; 256],
             theme_ansi: [(0, 0, 0); 16],
@@ -308,15 +394,13 @@ impl TerminalState {
         let mut parser = std::mem::take(&mut self.parser);
         self.feed_pos = 0;
         self.sync_from = None;
-        let held_before = self.frozen.is_some();
+        // Generous for real use of REP, but stops a few bytes from costing a screenful each.
+        self.rep_budget = bytes.len().saturating_mul(32) + 4 * self.cols() * self.rows();
         parser.feed(bytes, self);
         self.parser = parser;
         if self.frozen.is_some() {
-            let start = if held_before {
-                0
-            } else {
-                self.sync_from.unwrap_or(0)
-            };
+            // Set when a new frame began in this chunk, even if one was already held.
+            let start = self.sync_from.unwrap_or(0);
             self.sync_log
                 .extend_from_slice(&bytes[start.min(bytes.len())..]);
             if self.sync_log.len() > SYNC_LOG_LIMIT {
@@ -332,12 +416,22 @@ impl TerminalState {
         self.modes.sync_output = false;
         self.frozen = None;
         self.sync_log.clear();
+        self.view_generation = self.view_generation.wrapping_add(1);
         self.mark_all();
+    }
+    /// Changes whenever a synchronized frame is shown or a finished one is held back, so a
+    /// view knows to repaint even if a new update began in the same batch.
+    pub(crate) fn view_generation(&self) -> u64 {
+        self.view_generation
+    }
+    /// Bytes of a sequence the decoder has only seen part of.
+    pub(crate) fn partial_input(&self) -> Vec<u8> {
+        self.parser.pending()
     }
     /// Resize the grid. Primary-screen content reflows to the new width; the alternate screen
     /// is cropped or padded.
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        let (cols, rows) = (cols.max(1), rows.max(1));
+        let (cols, rows) = clamp_size(cols, rows);
         if (cols, rows) == (self.cols(), self.rows()) {
             return;
         }
@@ -364,6 +458,12 @@ impl TerminalState {
         screen.rows.resize_with(rows, || Row::blank(cols, fill));
         for row in &mut screen.rows {
             row.cells.resize(cols, fill);
+            // A wide character cut in half at the new edge.
+            if let Some(last) = row.cells.last_mut() {
+                if last.width == 2 {
+                    *last = fill;
+                }
+            }
             row.wrapped = false;
             row.pad = false;
         }
@@ -430,7 +530,9 @@ impl TerminalState {
                 if cursor_idx == Some(idx) && !placed_cursor {
                     // A wide unit under the cursor may still wrap; handled below.
                     placed_cursor = true;
-                    let w = cells.get(idx).map_or(1, |c| usize::from(c.width.max(1)));
+                    let w = cells
+                        .get(idx)
+                        .map_or(1, |c| usize::from(c.width.max(1)).min(cols));
                     if col + w > cols && col > 0 {
                         // Cursor cell wraps first.
                         let pad = cols - col;
@@ -448,14 +550,16 @@ impl TerminalState {
                         pending = true;
                     }
                 }
-                let Some(&cell) = cells.get(idx) else {
+                let Some(&(mut cell)) = cells.get(idx) else {
                     break;
                 };
                 idx += 1;
                 if cell.width == 0 {
                     continue;
                 }
-                let w = usize::from(cell.width);
+                // A one-column grid holds a wide character in a single cell.
+                let w = usize::from(cell.width).min(cols);
+                cell.width = w as u8;
                 if col + w > cols {
                     if cols - col == 1 {
                         row.cells.push(fill);
@@ -559,6 +663,12 @@ impl TerminalState {
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
     }
+    /// Host named by the last OSC 7 report, when it was neither empty nor `localhost`.
+    /// Shells send their own host name, so a host that is not this machine means
+    /// [`Self::cwd`] is a path on another one.
+    pub fn cwd_host(&self) -> Option<&str> {
+        self.cwd_host.as_deref()
+    }
     /// Number of bell characters received.
     pub fn bell_count(&self) -> u64 {
         self.bells
@@ -608,8 +718,18 @@ impl TerminalState {
         std::mem::take(&mut self.events)
     }
     /// Answer a [`TermEvent::ClipboardRead`] with the clipboard contents.
+    ///
+    /// Contents too large to send are answered with an empty reply, so the program does not
+    /// wait forever.
     pub fn reply_clipboard(&mut self, text: &str) {
-        let data = crate::ipc::base64_encode(text.as_bytes());
+        // Base64 grows by a third; the framing takes a few bytes more.
+        let fits = text.len() < MAX_RESPONSES
+            && self.responses.len() + text.len().div_ceil(3) * 4 + 16 <= MAX_RESPONSES;
+        let data = if fits {
+            crate::ipc::base64_encode(text.as_bytes())
+        } else {
+            String::new()
+        };
         self.reply(&format!("\x1b]52;c;{data}\x1b\\"));
     }
     /// Take the inclusive range of screen rows changed since the last call.
@@ -652,6 +772,17 @@ impl TerminalState {
         }
     }
     pub(crate) fn push_event(&mut self, event: TermEvent) {
+        // A full queue still has to deliver the latest title and directory.
+        if self.events.len() >= 1024 && matches!(event, TermEvent::Title(_) | TermEvent::Cwd(_)) {
+            let kind = std::mem::discriminant(&event);
+            if let Some(i) = self
+                .events
+                .iter()
+                .rposition(|e| std::mem::discriminant(e) == kind)
+            {
+                self.events.remove(i);
+            }
+        }
         if self.events.len() < 1024 {
             self.events.push(event);
         }
@@ -660,7 +791,8 @@ impl TerminalState {
         self.title = Some(title.clone());
         self.push_event(TermEvent::Title(title));
     }
-    pub(crate) fn set_cwd(&mut self, path: String) {
+    pub(crate) fn set_cwd(&mut self, host: String, path: String) {
+        self.cwd_host = (!host.is_empty() && host != "localhost").then_some(host);
         self.cwd = Some(path.clone());
         self.push_event(TermEvent::Cwd(path));
     }
@@ -671,15 +803,11 @@ impl TerminalState {
     }
     /// Text of the combining marks and joined parts attached to `cell`.
     pub fn cluster(&self, cell: &Cell) -> &str {
-        cell.cluster
-            .checked_sub(1)
-            .and_then(|i| self.clusters.get(i as usize))
-            .map_or("", String::as_str)
+        self.clusters.get(cell.cluster).unwrap_or("")
     }
     /// Target of the OSC 8 hyperlink covering `cell`.
     pub fn hyperlink(&self, cell: &Cell) -> Option<&str> {
-        let i = cell.link.checked_sub(1)?;
-        self.links.get(i as usize).map(String::as_str)
+        self.links.get(cell.link)
     }
     /// Active screen line with trailing blank cells removed.
     pub fn line_text(&self, row: usize) -> String {
@@ -814,27 +942,69 @@ impl TerminalState {
 
     // ---- printing -------------------------------------------------------------------------
 
-    fn intern_cluster(&mut self, text: String) -> u32 {
-        if let Some(&i) = self.cluster_map.get(&text) {
-            return i;
+    fn intern_cluster(&mut self, text: &str) -> u32 {
+        if let Some(id) = self.clusters.find(text) {
+            return id;
         }
-        if self.clusters.len() >= MAX_TABLE {
-            return 0;
+        if self.clusters.is_full(text.len(), CLUSTER_TABLE_BYTES) {
+            self.compact_clusters();
         }
-        self.clusters.push(text.clone());
-        let id = self.clusters.len() as u32;
-        self.cluster_map.insert(text, id);
-        id
+        self.clusters.push(text)
     }
     pub(crate) fn intern_link(&mut self, uri: &str) -> u32 {
-        if let Some(i) = self.links.iter().rposition(|l| l == uri) {
-            return i as u32 + 1;
+        if let Some(id) = self.links.find(uri) {
+            return id;
         }
-        if self.links.len() >= MAX_TABLE {
-            return 0;
+        if self.links.is_full(uri.len(), LINK_TABLE_BYTES) {
+            self.compact_links();
         }
-        self.links.push(uri.to_string());
-        self.links.len() as u32
+        self.links.push(uri)
+    }
+
+    /// Every cell anything can still show: history, both screens and a held frame.
+    fn for_each_cell(&mut self, mut f: impl FnMut(&mut Cell)) {
+        let mut visit = |row: &mut Row| row.cells.iter_mut().for_each(&mut f);
+        self.history.iter_mut().for_each(&mut visit);
+        self.screen.rows.iter_mut().for_each(&mut visit);
+        if let Some(primary) = &mut self.primary {
+            primary.rows.iter_mut().for_each(&mut visit);
+        }
+        if let Some(frozen) = &mut self.frozen {
+            frozen.screen.rows.iter_mut().for_each(&mut visit);
+            if let Some(primary) = &mut frozen.primary {
+                primary.rows.iter_mut().for_each(&mut visit);
+            }
+        }
+    }
+    fn compact_clusters(&mut self) {
+        let mut live = vec![false; self.clusters.items.len()];
+        self.for_each_cell(|c| {
+            if let Some(used) = live.get_mut((c.cluster as usize).wrapping_sub(1)) {
+                *used = true;
+            }
+        });
+        let map = self.clusters.compact(&live, CLUSTER_TABLE_BYTES);
+        self.for_each_cell(|c| c.cluster = remap(&map, c.cluster));
+    }
+    fn compact_links(&mut self) {
+        let mut live = vec![false; self.links.items.len()];
+        let held = self.frozen.as_ref().map_or(0, |f| f.link);
+        for id in [self.link, held] {
+            if let Some(used) = live.get_mut((id as usize).wrapping_sub(1)) {
+                *used = true;
+            }
+        }
+        self.for_each_cell(|c| {
+            if let Some(used) = live.get_mut((c.link as usize).wrapping_sub(1)) {
+                *used = true;
+            }
+        });
+        let map = self.links.compact(&live, LINK_TABLE_BYTES);
+        self.for_each_cell(|c| c.link = remap(&map, c.link));
+        self.link = remap(&map, self.link);
+        if let Some(frozen) = &mut self.frozen {
+            frozen.link = remap(&map, frozen.link);
+        }
     }
 
     fn map_charset(&self, ch: char) -> char {
@@ -869,8 +1039,12 @@ impl TerminalState {
             return;
         }
         let mut text = self.cluster(&cell).to_string();
+        if text.len() + mark.len_utf8() > MAX_CLUSTER_BYTES {
+            self.join_next = mark == '\u{200d}';
+            return;
+        }
         text.push(mark);
-        let id = self.intern_cluster(text);
+        let id = self.intern_cluster(&text);
         let cols = self.screen.cols;
         let widen = mark == '\u{fe0f}' && cell.width == 1 && takes_emoji_presentation(cell.ch);
         let s = &mut self.screen;
@@ -891,6 +1065,8 @@ impl TerminalState {
                     s.pending = true;
                 }
             }
+            // The cell taken over may have headed another wide character.
+            self.fix_orphans_row(y);
         }
         self.join_next = mark == '\u{200d}';
         self.mark(y);
@@ -898,6 +1074,10 @@ impl TerminalState {
 
     /// Print one character at the cursor.
     pub(crate) fn print(&mut self, ch: char) {
+        // C1 controls are never text: a copy or snapshot could execute them elsewhere.
+        if ('\u{80}'..='\u{9f}').contains(&ch) {
+            return;
+        }
         let ch = self.map_charset(ch);
         let mut w = char_width(ch);
         let regional = ('\u{1f1e6}'..='\u{1f1ff}').contains(&ch);
@@ -907,8 +1087,11 @@ impl TerminalState {
         }
         if self.join_next {
             self.join_next = false;
-            self.attach(ch);
-            return;
+            // Only emoji join; other text after a joiner is printed.
+            if w == 2 || takes_emoji_presentation(ch) {
+                self.attach(ch);
+                return;
+            }
         }
         if regional && self.try_join_flag(ch) {
             return;
@@ -960,9 +1143,6 @@ impl TerminalState {
                 ..Cell::default()
             };
         }
-        if w == 1 && x + 1 < cols && row.cells[x].width == 0 {
-            row.cells[x + 1].width = 1;
-        }
         let mut cell = Cell {
             ch,
             width: w as u8,
@@ -989,6 +1169,10 @@ impl TerminalState {
         if s.x >= cols {
             s.x = cols - 1;
             s.pending = true;
+        }
+        if insert {
+            // Shifting can split a wide character anywhere to the right.
+            self.fix_orphans_row(y);
         }
         self.mark(y);
     }
@@ -1024,7 +1208,7 @@ impl TerminalState {
                 return false;
             }
         }
-        let id = self.intern_cluster(ch.to_string());
+        let id = self.intern_cluster(ch.encode_utf8(&mut [0; 4]));
         let cols = self.screen.cols;
         let s = &mut self.screen;
         let row = &mut s.rows[y];
@@ -1044,6 +1228,7 @@ impl TerminalState {
                     s.pending = true;
                 }
             }
+            self.fix_orphans_row(y);
         }
         self.mark(y);
         true
@@ -1194,7 +1379,12 @@ impl TerminalState {
         s.shift = v.shift;
         self.modes.origin = v.origin;
         let s = &mut self.screen;
-        s.goto(v.x, v.y);
+        let y = if v.origin {
+            v.y.clamp(s.top, s.bottom)
+        } else {
+            v.y
+        };
+        s.goto(v.x, y);
         s.pending = v.pending && s.x == s.cols - 1;
     }
     pub(crate) fn begin_sync(&mut self, on: bool) {
@@ -1211,13 +1401,21 @@ impl TerminalState {
                     style: self.style,
                     history_len: self.history.len(),
                     scrolled: self.scrolled,
+                    link: self.link,
                 }));
+                if self.dirty.is_some() {
+                    // What is being held back has not been painted yet.
+                    self.view_generation = self.view_generation.wrapping_add(1);
+                }
                 self.sync_log.clear();
                 self.sync_from = Some(self.feed_pos + 1);
+                // A repeated begin must not restart the watchdog.
+                self.sync_ms = 0.;
             }
-            self.sync_ms = 0.;
         } else {
-            self.frozen = None;
+            if self.frozen.take().is_some() {
+                self.view_generation = self.view_generation.wrapping_add(1);
+            }
             self.sync_log.clear();
             self.mark_all();
         }
@@ -1232,6 +1430,8 @@ impl TerminalState {
         self.modes = Modes::default();
         self.style = CursorStyle::default();
         self.link = 0;
+        self.links.clear();
+        self.clusters.clear();
         self.title = None;
         self.palette = vec![None; 256];
         self.kitty.clear();
@@ -1245,10 +1445,48 @@ impl TerminalState {
     }
 }
 
+fn remap(map: &[u32], id: u32) -> u32 {
+    id.checked_sub(1)
+        .and_then(|i| map.get(i as usize))
+        .copied()
+        .unwrap_or(0)
+}
+
 pub(crate) fn ordered(a: Position, b: Position) -> (Position, Position) {
     if (a.1, a.0) <= (b.1, b.0) {
         (a, b)
     } else {
         (b, a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combining_marks_and_links_stay_bounded() {
+        let mut t = TerminalState::new(10, 3);
+        t.feed_bytes(b"a");
+        t.feed_bytes("\u{301}".repeat(200_000).as_bytes());
+        assert!(t.clusters.bytes <= MAX_CLUSTER_BYTES * MAX_CLUSTER_BYTES);
+        assert!(t.cluster(&t.screen.rows[0].cells[0]).len() <= MAX_CLUSTER_BYTES);
+        for i in 0..70_000 {
+            t.feed_bytes(format!("\r\x1b]8;;https://example.com/{i}\x07x").as_bytes());
+        }
+        assert!(t.links.items.len() <= MAX_TABLE && t.links.bytes <= LINK_TABLE_BYTES);
+        let cell = t.screen.rows[0].cells[0];
+        assert_eq!(t.hyperlink(&cell), Some("https://example.com/69999"));
+        t.feed_bytes(b"\x1bc");
+        assert_eq!((t.clusters.bytes, t.links.bytes), (0, 0));
+    }
+
+    #[test]
+    fn repeat_is_bounded_by_the_input() {
+        let mut t = TerminalState::new(80, 24);
+        let bytes = format!("x{}", "\x1b[65535b".repeat(1000));
+        t.feed_bytes(bytes.as_bytes());
+        let most = (bytes.len() * 32 + 4 * 80 * 24) / 80 + 1;
+        assert!(t.scrolled <= most as u64, "{} lines", t.scrolled);
     }
 }

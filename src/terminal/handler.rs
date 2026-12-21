@@ -6,6 +6,7 @@ use super::parser::Params;
 impl TerminalState {
     /// C0 control characters.
     pub(super) fn control(&mut self, b: u8) {
+        self.join_next = false;
         match b {
             7 => self.bell(),
             8 => {
@@ -34,6 +35,9 @@ impl TerminalState {
         let s = &mut self.screen;
         s.pending = false;
         for _ in 0..n {
+            if s.x + 1 >= s.cols {
+                break;
+            }
             let mut x = s.x + 1;
             while x < s.cols - 1 && !s.tabs[x] {
                 x += 1;
@@ -45,6 +49,9 @@ impl TerminalState {
         let s = &mut self.screen;
         s.pending = false;
         for _ in 0..n {
+            if s.x == 0 {
+                break;
+            }
             let mut x = s.x.saturating_sub(1);
             while x > 0 && !s.tabs[x] {
                 x -= 1;
@@ -55,6 +62,7 @@ impl TerminalState {
 
     /// `ESC` followed by intermediates and a final byte.
     pub(super) fn escape(&mut self, inter: &[u8], b: u8) {
+        self.join_next = false;
         match (inter, b) {
             ([b'('], c) | ([b')'], c) => {
                 let slot = usize::from(inter[0] == b')');
@@ -95,6 +103,7 @@ impl TerminalState {
 
     /// A complete CSI sequence.
     pub(super) fn csi(&mut self, p: &Params, b: u8) {
+        self.join_next = false;
         match (p.marker, b) {
             (b'?', b'h' | b'l') => {
                 for i in 0..p.len {
@@ -269,7 +278,9 @@ impl TerminalState {
                 };
                 let cell = s.rows[s.y].cells[px];
                 if cell.ch != ' ' || cell.cluster != 0 {
-                    for _ in 0..n.min(65535) {
+                    let count = n.min(self.cols() * self.rows()).min(self.rep_budget);
+                    self.rep_budget -= count;
+                    for _ in 0..count {
                         self.print(cell.ch);
                     }
                 }
@@ -299,7 +310,11 @@ impl TerminalState {
 
     fn cursor_report(&mut self, prefix: &str) {
         let s = &self.screen;
-        let row = if self.modes.origin { s.y - s.top } else { s.y };
+        let row = if self.modes.origin {
+            s.y.saturating_sub(s.top)
+        } else {
+            s.y
+        };
         let msg = format!("\x1b[{prefix}{};{}R", row + 1, s.x + 1);
         self.reply(&msg);
     }
@@ -406,7 +421,7 @@ impl TerminalState {
             self.fix_orphans_row(y);
         }
     }
-    fn fix_orphans_row(&mut self, y: usize) {
+    pub(super) fn fix_orphans_row(&mut self, y: usize) {
         let blank = self.screen.blank();
         let row = &mut self.screen.rows[y];
         for i in 0..row.cells.len() {
@@ -660,7 +675,11 @@ impl TerminalState {
             return;
         };
         let end = if bel { "\x07" } else { "\x1b\\" };
-        let text = String::from_utf8_lossy(rest).into_owned();
+        // Titles, paths and link targets never carry control characters, C1 included.
+        let text: String = String::from_utf8_lossy(rest)
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
         match code {
             0 | 2 => self.set_title(text),
             4 => {
@@ -696,8 +715,8 @@ impl TerminalState {
                 self.mark_all();
             }
             7 => {
-                if let Some(path) = file_url_path(&text) {
-                    self.set_cwd(path);
+                if let Some((host, path)) = file_url_path(&text) {
+                    self.set_cwd(host, path);
                 }
             }
             8 => {
@@ -822,16 +841,23 @@ fn parse_color(spec: &str) -> Option<(u8, u8, u8)> {
     Some((it.next()??, it.next()??, it.next()??))
 }
 
-fn file_url_path(url: &str) -> Option<String> {
+/// Host and percent-decoded path of a `file://` URL. Paths that decode to control
+/// characters or invalid UTF-8 are refused, as are hosts that are not a plain name.
+fn file_url_path(url: &str) -> Option<(String, String)> {
     let rest = url.strip_prefix("file://")?;
-    let path = &rest[rest.find('/')?..];
+    let (host, path) = rest.split_at(rest.find('/')?);
+    let odd = |c: char| c.is_whitespace() || c == '\\' || crate::untrusted::reorders_text(c);
+    if host.contains(odd) {
+        return None;
+    }
     let bytes = path.as_bytes();
+    let hex = |i: usize| char::from(bytes[i]).to_digit(16);
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&path[i + 1..i + 3], 16) {
-                out.push(v);
+            if let (Some(high), Some(low)) = (hex(i + 1), hex(i + 2)) {
+                out.push((high * 16 + low) as u8);
                 i += 3;
                 continue;
             }
@@ -839,5 +865,9 @@ fn file_url_path(url: &str) -> Option<String> {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8(out).ok()
+    let path = String::from_utf8(out).ok()?;
+    if path.chars().any(char::is_control) {
+        return None;
+    }
+    Some((host.to_string(), path))
 }
