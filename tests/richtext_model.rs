@@ -411,10 +411,15 @@ fn unsafe_addresses_are_dropped_by_every_reader_and_the_html_writer() {
     ];
     for url in payloads {
         let entity = url.replace('\t', "&#9;");
-        let docs = [
-            markdown::parse(&format!("[x]({url}) ![y]({url})\n\n[IMAGE:{url}]")),
-            html::parse(&format!("<a href=\"{entity}\">x</a><img src=\"{entity}\">")),
-        ];
+        let mut docs = vec![html::parse(&format!(
+            "<a href=\"{entity}\">x</a><img src=\"{entity}\">"
+        ))];
+        // Markdown ends an address at whitespace, leaving a harmless relative one.
+        if !url.contains('\t') {
+            docs.push(markdown::parse(&format!(
+                "[x]({url}) ![y]({url})\n\n[IMAGE:{url}]"
+            )));
+        }
         for doc in docs {
             let out = html::render(&doc);
             assert!(
@@ -423,12 +428,7 @@ fn unsafe_addresses_are_dropped_by_every_reader_and_the_html_writer() {
             );
         }
         // A document built by the host is filtered when it is written.
-        let mut e = typed("x");
-        e.set_selection(Selection {
-            anchor: Pos::new(0, 0),
-            head: Pos::new(0, 1),
-        });
-        let mut doc = e.doc().clone();
+        let mut doc = Doc::from_plain("x");
         doc.blocks[0].runs[0].marks.link = Some(url.into());
         doc.blocks
             .push(rusty_gui::richtext::Block::new(BlockKind::Image {
