@@ -170,11 +170,6 @@ fn ellipsis_drag_maps_to_the_last_visible_source_cluster() {
 
 #[test]
 fn span_ids_are_stable_across_layouts() {
-    use rusty_gui::{
-        Theme,
-        platform::headless::HeadlessHost,
-        widgets::{RichText, TextSpan},
-    };
     let text = RichText::new([TextSpan::new("one "), TextSpan::new("two").link(1)]);
     let mut h = HeadlessHost::new(text, Theme::default_dark(), 300, 100, 1., false);
     let ids = |h: &mut HeadlessHost<RichText>| -> Vec<_> {
