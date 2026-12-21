@@ -1,6 +1,8 @@
 //! Script the real gallery through a native window. On macOS run
 //! `RUSTY_GUI_FRAME_STATS=1 ./scripts/dev.sh preview frame_probe`.
-//! Add `RUSTY_GUI_RENDERER=cpu` for the CoreGraphics fallback.
+//! Add `RUSTY_GUI_RENDERER=cpu` for the CoreGraphics fallback, `RUSTY_GUI_FRAME_PACING=view` or
+//! `timer` for the clocks of older macOS versions, and `RUSTY_GUI_BACKGROUND=1` to leave the
+//! keyboard with whatever app is in front.
 //! The final four unchanged scenes should log `skip` and zero damage.
 //! Pass width and height in points, e.g. `1515 876` or `1920 1080 --fullscreen`.
 pub mod gallery;

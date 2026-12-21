@@ -138,6 +138,12 @@ pub(super) struct LiveState {
     pub(super) input: HostInput,
     /// The frame timer, when last fired, and its period.
     timer: Option<(Id, Instant, std::time::Duration)>,
+    /// When a frame clock last fired. An `NSTimer` started later keeps its phase, so a redraw
+    /// asked for between frames comes at the next one instead of a whole period from now.
+    last_fire: Option<Instant>,
+    /// An instant the frame clock's ideal schedule passes through. A timer always fires a little
+    /// late, and restarting from that would add the lateness up.
+    phase: Option<Instant>,
     occluded: bool,
     preference: MotionPreference,
     pub(super) ime: Composition,
@@ -705,7 +711,7 @@ impl LiveState {
         }
         if self.present.pending {
             if let Some(renderer) = &mut self.metal {
-                renderer.request_drawable();
+                renderer.request_drawable(view);
             }
         }
         let fast = std::time::Duration::from_secs_f32(1. / 60.);
@@ -744,12 +750,26 @@ impl LiveState {
                 return;
             }
         }
+        let delay = if period <= fast {
+            let since = |t: Option<Instant>| t.map(|t| t.elapsed().as_secs_f64());
+            let delay = next_fire(interval, since(self.phase), since(self.last_fire));
+            if delay == 0. {
+                self.phase = Some(Instant::now());
+            }
+            delay
+        } else {
+            interval
+        };
         unsafe {
-            let schedule: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, Bool) -> Id =
+            let date: unsafe extern "C" fn(Id, Sel, f64) -> Id =
                 std::mem::transmute(objc_msgSend as *const c_void);
-            let timer = schedule(
-                cls("NSTimer"),
-                sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
+            let first = date(cls("NSDate"), sel("dateWithTimeIntervalSinceNow:"), delay);
+            let init: unsafe extern "C" fn(Id, Sel, Id, f64, Id, Sel, Id, Bool) -> Id =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            let timer = init(
+                msg_id(cls("NSTimer"), sel("alloc")),
+                sel("initWithFireDate:interval:target:selector:userInfo:repeats:"),
+                first,
                 interval,
                 view,
                 sel("rustyTick:"),
@@ -766,9 +786,20 @@ impl LiveState {
                     timer,
                     NSRunLoopCommonModes,
                 );
+                // The run loop keeps it until `invalidate`.
+                msg_void(timer, sel("release"));
                 self.timer = Some((timer, last, period));
             }
         }
+    }
+}
+
+/// Seconds until a clock of `interval` fires next, given the seconds since its schedule's anchor
+/// and since it last fired. One that has been idle for a frame fires at once.
+fn next_fire(interval: f64, phase: Option<f64>, fired: Option<f64>) -> f64 {
+    match (phase, fired) {
+        (Some(phase), Some(fired)) if fired < interval => interval - phase % interval,
+        _ => 0.,
     }
 }
 
@@ -790,6 +821,12 @@ fn display_tick(view: Id, timer: Id, update: Id) {
             return;
         }
         let wanted = s.input.tick_period();
+        if s.timer
+            .as_ref()
+            .is_some_and(|(current, ..)| timer == *current)
+        {
+            s.last_fire = Some(Instant::now());
+        }
         let Some((current, last, period)) = &mut s.timer else {
             return;
         };
@@ -809,6 +846,19 @@ fn display_tick(view: Id, timer: Id, update: Id) {
         with_stats(FrameStats::tick);
         dispatch_live_event(view, &Event::Tick { dt_ms });
     }
+    finish_tick(view, &state, update);
+}
+
+/// Without a `CAMetalDisplayLink` the drawable can arrive after the tick that needed it. Draw at
+/// once then: waiting for the next tick would halve the frame rate.
+pub(super) fn drawable_ready(view: Id) {
+    if let Some(state) = live(view) {
+        finish_tick(view, &state, ptr::null_mut());
+    }
+}
+
+/// Draws the pending frame, if any, and settles the clock for the next one.
+fn finish_tick(view: Id, state: &Rc<RefCell<LiveState>>, update: Id) {
     if state.try_borrow().is_ok_and(|s| s.present.pending) {
         render_frame(view, None, update);
     }
@@ -832,7 +882,8 @@ thread_local! {
 /// printing a `drive:` marker per phase) and exits the process at the end. It posts nothing
 /// to the system, so it never touches other windows.
 fn start_drive(view: Id) {
-    let on = std::env::var("RUSTY_GUI_FRAME_DRIVE").is_ok_and(|v| v == "1");
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = ON.get_or_init(|| std::env::var("RUSTY_GUI_FRAME_DRIVE").is_ok_and(|v| v == "1"));
     if !on || !frame_stats::enabled() || DRIVE.with_borrow(Option::is_some) {
         return;
     }
@@ -1334,7 +1385,10 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     }
     let LiveState { metal, pixmap, .. } = &mut *state;
     if let Some(renderer) = metal {
-        if renderer.configure(bounds, pixmap) || exposure.is_some() || !renderer.can_draw(update) {
+        if renderer.configure(bounds, pixmap)
+            || exposure.is_some()
+            || !renderer.can_draw(this, update)
+        {
             // Leave damage tracking untouched until we have both a drawable
             // and a free slot. Coalesce subsequent input into this request.
             state.present.pending = true;
@@ -1713,6 +1767,8 @@ fn press_events(pos: Point, modifiers: Modifiers, count: isize) -> [Option<Event
 thread_local! {
     /// Timestamp and device kind of the native event whose handler is running.
     static NATIVE_POINTER: std::cell::Cell<Option<PointerInfo>> = const { std::cell::Cell::new(None) };
+    /// The held left button was pressed with Control, the Mac's secondary click.
+    static CONTROL_CLICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Reads the AppKit timestamp (seconds since boot) and mouse subtype (tablet point/proximity
@@ -1748,6 +1804,18 @@ extern "C" fn view_mouse_down(this: Id, _cmd: Sel, event: Id) {
     with_native_pointer(info, || view_mouse_down_inner(this, event));
 }
 
+fn secondary_press(pos: Point, modifiers: Modifiers) -> [Event; 2] {
+    let button = MouseButton::Right;
+    [
+        Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        },
+        Event::ContextMenu { pos },
+    ]
+}
+
 fn view_mouse_down_inner(this: Id, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
@@ -1756,6 +1824,13 @@ fn view_mouse_down_inner(this: Id, event: Id) {
             std::mem::transmute(objc_msgSend as *const c_void);
         f(event, sel("clickCount"))
     };
+    CONTROL_CLICK.set(mods.ctrl);
+    if mods.ctrl {
+        for e in secondary_press(pos, mods) {
+            dispatch_live_event(this, &e);
+        }
+        return;
+    }
     let mut handled = false;
     for e in press_events(pos, mods, count).into_iter().flatten() {
         handled |= dispatch_live_event(this, &e);
@@ -1776,13 +1851,18 @@ fn view_mouse_down_inner(this: Id, event: Id) {
     }
 }
 
-fn scroll_event(pos: Point, dx: f64, dy: f64, modifiers: Modifiers) -> Event {
+/// Points one wheel line scrolls, as on the other platforms.
+const WHEEL_STEP: f32 = 40.;
+
+/// `precise` devices (trackpads, Magic Mouse) report points, a wheel reports lines.
+fn scroll_event(pos: Point, dx: f64, dy: f64, precise: bool, modifiers: Modifiers) -> Event {
+    let unit = if precise { 1. } else { WHEEL_STEP };
     // AppKit already applies the user's scrolling preference. Like NSScrollView,
     // convert content motion to viewport offsets on both axes exactly once.
     Event::Scroll {
         pos,
-        delta_x: -dx as f32,
-        delta_y: -dy as f32,
+        delta_x: -dx as f32 * unit,
+        delta_y: -dy as f32 * unit,
         modifiers,
     }
 }
@@ -1824,12 +1904,15 @@ fn view_scroll_inner(this: Id, event: Id) {
         if let Some(phase) = before {
             dispatch_live_event(this, &Event::ScrollPhase { pos, phase });
         }
+        let precise: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
         dispatch_live_event(
             this,
             &scroll_event(
                 pos,
                 msg_f64(event, sel("scrollingDeltaX")),
                 msg_f64(event, sel("scrollingDeltaY")),
+                precise(event, sel("hasPreciseScrollingDeltas")) != NO,
                 modifiers_from_flags(msg_usize(event, sel("modifierFlags"))),
             ),
         );
@@ -1884,14 +1967,27 @@ extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
     with_native_pointer(info, || view_button_inner(this, cmd, event));
 }
 
+/// The button an `NSEvent.buttonNumber` stands for. Side buttons mean Back and Forward, which
+/// must not act as a middle click.
+fn mouse_button(number: usize) -> Option<MouseButton> {
+    match number {
+        0 => Some(MouseButton::Left),
+        1 => Some(MouseButton::Right),
+        2 => Some(MouseButton::Middle),
+        _ => None,
+    }
+}
+
 fn view_button_inner(this: Id, cmd: Sel, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let modifiers = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
-    let button = match unsafe { msg_usize(event, sel("buttonNumber")) } {
-        0 => MouseButton::Left,
-        1 => MouseButton::Right,
-        _ => MouseButton::Middle,
+    let Some(mut button) = mouse_button(unsafe { msg_usize(event, sel("buttonNumber")) }) else {
+        return;
     };
+    // The release of a Control-click belongs to the secondary press it became.
+    if button == MouseButton::Left && CONTROL_CLICK.take() {
+        button = MouseButton::Right;
+    }
     let e = if cmd == sel("rightMouseDown:") || cmd == sel("otherMouseDown:") {
         Event::PointerDown {
             pos,
@@ -2137,6 +2233,13 @@ pub(super) fn register_objc_classes() {
     });
 }
 
+/// `RUSTY_GUI_BACKGROUND=1` shows windows without activating the app or taking the keyboard, for
+/// measurements and screenshots on a desktop someone is using.
+fn in_background() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RUSTY_GUI_BACKGROUND").is_ok_and(|v| v == "1"))
+}
+
 /// Opens a live native macOS window hosting `widget` and enters the AppKit run loop.
 pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
     run_windows([(config.into(), WindowContent::Widget(Box::new(widget)))])
@@ -2155,10 +2258,11 @@ pub fn run_windows(
         return Ok(());
     }
     // An app made only of passive panels never takes the focus from what the person is using.
-    let activates = windows.iter().any(|(settings, _)| match settings.kind {
-        WindowKind::Normal => true,
-        WindowKind::Panel(style) => style.focusable,
-    });
+    let activates = !in_background()
+        && windows.iter().any(|(settings, _)| match settings.kind {
+            WindowKind::Normal => true,
+            WindowKind::Panel(style) => style.focusable,
+        });
     register_objc_classes();
     unsafe {
         let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
@@ -2167,7 +2271,8 @@ pub fn run_windows(
             msg_void(pool, sel("drain"));
             return Err("Failed to initialize NSApplication".into());
         }
-        let _ = msg_bool_isize(app, sel("setActivationPolicy:"), 0);
+        let policy = isize::from(in_background()); // Regular or accessory
+        let _ = msg_bool_isize(app, sel("setActivationPolicy:"), policy);
         let delegate = msg_id(cls("RustyGuiAppDelegate"), sel("new"));
         msg_void_id(app, sel("setDelegate:"), delegate);
         observe_motion(delegate, true);
@@ -2200,6 +2305,29 @@ fn bind_wake(handle: &crate::platform::WindowHandle, id: WindowId) {
     }));
 }
 
+/// Runs `callback` on the main queue a frame from now, for work that found its window busy.
+fn retry_when_idle<F: FnOnce() + 'static>(callback: F) {
+    unsafe extern "C" {
+        static _dispatch_main_q: u8;
+        fn dispatch_time(when: u64, delta: i64) -> u64;
+        fn dispatch_after_f(when: u64, queue: Id, context: Id, work: extern "C" fn(Id));
+    }
+    extern "C" fn invoke<F: FnOnce()>(context: Id) {
+        // dispatch_after_f calls the work function exactly once, on the main queue.
+        let f = unsafe { Box::from_raw(context.cast::<F>()) };
+        f();
+    }
+    const RETRY_NS: i64 = 16_000_000;
+    unsafe {
+        dispatch_after_f(
+            dispatch_time(0, RETRY_NS),
+            ptr::addr_of!(_dispatch_main_q).cast_mut().cast(),
+            Box::into_raw(Box::new(callback)).cast(),
+            invoke::<F>,
+        );
+    }
+}
+
 fn drain_wake(id: WindowId) {
     let Ok(view) = MacWindowExecutor::view(id) else {
         return;
@@ -2210,8 +2338,9 @@ fn drain_wake(id: WindowId) {
         Err(_) => (None, true),
     };
     if busy {
-        // The window is inside a widget callback (nested run loop); try again afterwards.
-        MacWindowExecutor::defer(move |_| drain_wake(id));
+        // The window is inside a widget callback that runs its own event loop, such as a file
+        // dialog. Look again later: requeueing at once would spin until it closes.
+        retry_when_idle(move || drain_wake(id));
         return;
     }
     let Some(handle) = handle else { return };
@@ -2269,6 +2398,11 @@ fn set_chrome(
 }
 
 extern "C" fn visibility_changed(view: Id, _cmd: Sel, _notice: Id) {
+    update_visibility(view);
+}
+
+fn update_visibility(view: Id) {
+    let Some(live) = live(view) else { return };
     let hidden = unsafe {
         let window = msg_id(view, sel("window"));
         let flag: unsafe extern "C" fn(Id, Sel) -> Bool =
@@ -2276,8 +2410,9 @@ extern "C" fn visibility_changed(view: Id, _cmd: Sel, _notice: Id) {
         flag(window, sel("isMiniaturized")) != NO
             || msg_usize(window, sel("occlusionState")) & 2 == 0
     };
-    let Some(live) = live(view) else { return };
     let Ok(mut state) = live.try_borrow_mut() else {
+        // A dialog opened from a widget holds the window. Its state would stay wrong otherwise.
+        retry_when_idle(move || update_visibility(view));
         return;
     };
     if state.occluded != hidden {
@@ -2470,6 +2605,8 @@ fn open_window(
             LiveState {
                 input: Default::default(),
                 timer: None,
+                last_fire: None,
+                phase: None,
                 occluded: false,
                 ime: Default::default(),
                 anchor: None,
@@ -2499,6 +2636,7 @@ fn open_window(
             WindowKind::Panel(style) if !focus || !style.focusable => {
                 msg_void(window, sel("orderFrontRegardless"));
             }
+            _ if in_background() => msg_void(window, sel("orderFrontRegardless")),
             _ => msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut()),
         }
         msg_void_bool(view, sel("setNeedsDisplay:"), YES);
@@ -2589,6 +2727,13 @@ impl MacWindowExecutor {
     /// Request the same close AppKit performs when the user clicks the close button.
     pub fn perform_close(&mut self, id: WindowId) -> Result<(), WindowError> {
         let view = Self::view(id)?;
+        if live(view).is_some_and(|s| s.try_borrow_mut().is_err()) {
+            // Called from inside this window's own widget: closing needs its state.
+            retry_when_idle(move || {
+                let _ = MacWindowExecutor.perform_close(id);
+            });
+            return Ok(());
+        }
         unsafe {
             msg_void_id(
                 msg_id(view, sel("window")),
@@ -2806,6 +2951,52 @@ mod tests {
     }
 
     #[test]
+    fn a_wheel_notch_scrolls_lines_and_a_trackpad_points() {
+        let delta = |precise| match scroll_event(Point::ZERO, 0., 1., precise, Modifiers::default())
+        {
+            Event::Scroll { delta_y, .. } => delta_y,
+            _ => f32::NAN,
+        };
+        assert_eq!(delta(false), -WHEEL_STEP);
+        assert_eq!(delta(true), -1.);
+    }
+
+    #[test]
+    fn side_buttons_are_not_middle_clicks_and_control_click_is_secondary() {
+        let buttons = [
+            Some(MouseButton::Left),
+            Some(MouseButton::Right),
+            Some(MouseButton::Middle),
+            None,
+            None,
+        ];
+        for (number, button) in buttons.into_iter().enumerate() {
+            assert_eq!(mouse_button(number), button, "button {number}");
+        }
+        assert!(matches!(
+            secondary_press(Point::ZERO, Modifiers::default()),
+            [
+                Event::PointerDown {
+                    button: MouseButton::Right,
+                    ..
+                },
+                Event::ContextMenu { .. }
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_restarted_timer_keeps_the_frame_phase() {
+        let period = 0.01;
+        // The third tick came 2 ms late and a restart 1 ms later still aims for the fourth.
+        let delay = next_fire(period, Some(0.033), Some(0.001));
+        assert!((delay - 0.007).abs() < 1e-9, "{delay}");
+        // Idle for longer than a frame, or never started: draw right away.
+        assert_eq!(next_fire(period, Some(5.), Some(5.)), 0.);
+        assert_eq!(next_fire(period, None, None), 0.);
+    }
+
+    #[test]
     fn press_precedes_multi_click() {
         let events = press_events(Point::ZERO, Modifiers::default(), 3);
         assert!(matches!(events[0], Some(Event::PointerDown { .. })));
@@ -2829,6 +3020,8 @@ mod tests {
                 LiveState {
                     input: Default::default(),
                     timer: None,
+                    last_fire: None,
+                    phase: None,
                     occluded: false,
                     ime: Default::default(),
                     anchor: None,
@@ -2886,6 +3079,8 @@ mod tests {
             LiveState {
                 input: Default::default(),
                 timer: None,
+                last_fire: None,
+                phase: None,
                 occluded: false,
                 ime: Default::default(),
                 anchor: None,
@@ -2987,7 +3182,7 @@ mod tests {
         let pos = Point::new(10., 18.);
         let modifiers = modifiers_from_flags(1 << 17);
         assert_eq!(
-            scroll_event(pos, 1.25, -3.75, modifiers),
+            scroll_event(pos, 1.25, -3.75, true, modifiers),
             Event::Scroll {
                 pos,
                 delta_x: -1.25,
@@ -2996,7 +3191,7 @@ mod tests {
             }
         );
         assert_eq!(
-            scroll_event(pos, -1.25, 3.75, modifiers),
+            scroll_event(pos, -1.25, 3.75, true, modifiers),
             Event::Scroll {
                 pos,
                 delta_x: 1.25,
