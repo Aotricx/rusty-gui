@@ -1,9 +1,9 @@
 //! Interactive terminal widget backed by `crate::terminal`: selection, search, links, mouse
 //! reporting, IME, scrollback and damage-driven repainting.
 use crate::clipboard::{Clipboard, SystemClipboard};
-use crate::platform::portable::{InputSource, input_source, without_gesture};
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
+use crate::platform::portable::{InputSource, input_source, without_gesture};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
