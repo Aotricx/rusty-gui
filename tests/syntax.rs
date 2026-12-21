@@ -440,7 +440,7 @@ fn unmatched_markdown_delimiters_are_scanned_once() {
     let start = std::time::Instant::now();
     for _ in 0..200 {
         for line in &lines {
-            tokenize_line(Lang::Markdown, State::Normal, line);
+            let _ = tokenize_line(Lang::Markdown, State::Normal, line);
         }
     }
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());

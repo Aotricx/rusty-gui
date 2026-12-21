@@ -71,8 +71,8 @@ impl Tree {
         }
         let mut table = [0; 1 << TABLE_BITS];
         let (mut code, mut index) = (0usize, 0usize);
-        for len in 1..=TABLE_BITS {
-            for &symbol in symbols.iter().skip(index).take(counts[len]) {
+        for (len, &count) in counts.iter().enumerate().take(TABLE_BITS + 1).skip(1) {
+            for &symbol in symbols.iter().skip(index).take(count) {
                 // Codes arrive most significant bit first, the input least significant first.
                 let mut at = code.reverse_bits() >> (usize::BITS as usize - len);
                 while at < table.len() {
@@ -81,7 +81,7 @@ impl Tree {
                 }
                 code += 1;
             }
-            index += counts[len];
+            index += count;
             code <<= 1;
         }
         Ok(Self {
