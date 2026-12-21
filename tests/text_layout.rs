@@ -353,3 +353,29 @@ fn incremental_and_fresh_layout_agree_across_line_endings_and_forked_edits() {
     fork.insert_str(1, "other");
     update(&mut layout, &fork);
 }
+
+#[test]
+fn words_in_a_long_run_of_flags_are_found_in_one_pass() {
+    let flags = "\u{1F1E6}\u{1F1FA}".repeat(50_000);
+    let text = format!("one two\n{flags} end");
+    let run = 8..8 + flags.len();
+    let started = std::time::Instant::now();
+    assert_eq!(
+        rusty_gui::text::word_range_at(&text, run.start + flags.len() / 2),
+        run
+    );
+    assert_eq!(rusty_gui::text::prev_word(&text, run.end + 1), run.start);
+    assert_eq!(rusty_gui::text::next_word(&text, run.start), run.end);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn word_motion_crosses_blank_lines() {
+    let text = "a-b  \n\n  c d";
+    assert_eq!(rusty_gui::text::prev_word(text, 10), 9);
+    assert_eq!(rusty_gui::text::prev_word(text, 9), 2);
+    assert_eq!(rusty_gui::text::prev_word(text, 2), 1);
+    assert_eq!(rusty_gui::text::word_range_at(text, 4), 3..5);
+    assert_eq!(rusty_gui::text::word_range_at(text, 5), 5..6);
+    assert_eq!(rusty_gui::text::word_range_at(text, text.len()), 11..12);
+}
