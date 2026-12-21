@@ -124,6 +124,16 @@ fn malformed_predicates_error_without_panicking() {
             other => panic!("{bad:?} should fail, got {other:?}"),
         }
     }
+    // Hostile nesting and length are errors, not stack overflows.
+    for bad in [
+        "(".repeat(100_000),
+        "!".repeat(200),
+        "a||".repeat(100_000) + "a",
+    ] {
+        assert!(ContextPredicate::parse(&bad).is_err());
+    }
+    let nested = "(".repeat(40) + "a" + &")".repeat(40);
+    assert!(ContextPredicate::parse(&nested).is_ok());
     let message = ContextPredicate::parse("a &&")
         .expect_err("fails")
         .to_string();
