@@ -478,7 +478,14 @@ impl ThemeSelector {
                 .map(|t| t.action)
                 .chain([Action::Hex, Action::Reset])
                 .collect::<Vec<_>>();
-            let Some(i) = stops.iter().position(|&action| action == self.focus) else {
+            // Assistive technology can focus an unchosen tile; leave from its group's stop.
+            let here = self
+                .groups
+                .iter()
+                .find(|g| g.tiles.iter().any(|t| t.action == self.focus))
+                .and_then(|g| g.tiles.iter().find(|t| t.action.selected(&self.selection)))
+                .map_or(self.focus, |t| t.action);
+            let Some(i) = stops.iter().position(|&action| action == here) else {
                 return false;
             };
             let Some(&next) = stops.get(if shift { i.wrapping_sub(1) } else { i + 1 }) else {
@@ -656,6 +663,31 @@ impl Widget for ThemeSelector {
         }
         if self.hex.is_disabled() {
             return EventResponse::IGNORED;
+        }
+        // Tiles are handled here: a click at their centre misses one scrolled out of view.
+        let tile = self
+            .groups
+            .iter()
+            .flat_map(|g| &g.tiles)
+            .find(|t| t.control.id == target)
+            .map(|t| (t.action, t.control.disabled));
+        if let Some((chosen, disabled)) = tile {
+            if disabled || !matches!(action, AccessAction::Press | AccessAction::Focus) {
+                return EventResponse::IGNORED;
+            }
+            self.focus = chosen;
+            if *action == AccessAction::Press {
+                self.activate(chosen);
+            }
+            let focused = UiContext {
+                focused: Some(self.id),
+                ..*ctx
+            };
+            self.reveal_focus(&focused);
+            return EventResponse {
+                request_focus: true,
+                ..EventResponse::HANDLED_REPAINT
+            };
         }
         let child = self.child_context(ctx);
         let response = self.hex.handle_accessibility_action(target, action, &child);
