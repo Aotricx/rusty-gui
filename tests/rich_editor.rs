@@ -579,6 +579,7 @@ fn a_plain_click_on_a_link_activates_it_and_never_takes_focus() {
     while x < node.bounds.x + 200.0 {
         let resp = h.dispatch(&down(Point::new(x, y)));
         assert!(!resp.request_focus);
+        h.dispatch(&up(Point::new(x, y)));
         if let Some(url) = h.widget.take_activated_link() {
             hit = Some(url);
             break;
@@ -616,4 +617,88 @@ fn a_reader_shows_a_pointer_over_a_link_and_the_default_cursor_elsewhere() {
         y + 60.0,
     )));
     assert_ne!(resp.cursor, Some(rusty_gui::input::CursorIcon::Text));
+}
+
+#[test]
+fn a_shorter_document_set_before_the_next_layout_does_not_panic() {
+    for reader in [false, true] {
+        let editor = RichTextEditor::new().with_markdown(DOC);
+        let editor = if reader { editor.with_reader() } else { editor };
+        let mut h = host(editor, Theme::default_dark(), false);
+        let bottom = Point::new(40., 400.);
+        h.layout();
+        h.dispatch(&down(Point::new(40., 20.)));
+        h.widget.set_markdown("x");
+        h.dispatch(&Event::PointerMove(bottom));
+        h.dispatch(&up(bottom));
+        h.widget.set_doc(rusty_gui::richtext::Doc::default());
+        h.dispatch(&down(bottom));
+        h.render();
+    }
+}
+
+#[test]
+fn a_paste_over_the_size_cap_falls_back_to_plain_text() {
+    let mut clip = Shared::default();
+    let huge = format!("<p>{}</p>", "a".repeat(5 * 1024 * 1024));
+    clip.write_rich("small", &huge).expect("clipboard");
+    let mut h = focused(host(
+        RichTextEditor::new().with_clipboard(clip),
+        Theme::default_dark(),
+        false,
+    ));
+    h.dispatch(&key(Key::Character('v'), primary()));
+    assert_eq!(h.widget.doc().plain_text(), "small");
+}
+
+#[test]
+fn a_reader_link_activates_on_release_over_its_own_text() {
+    let mut h = host(
+        RichTextEditor::new().with_markdown(LINKED).with_reader(),
+        Theme::default_light(),
+        false,
+    );
+    let node = h.layout();
+    let y = node.bounds.y + 8.0;
+    let on: Vec<f32> = (0..100)
+        .map(|i| node.bounds.x + 2.0 + i as f32 * 3.0)
+        .filter(|&x| {
+            h.dispatch(&Event::PointerMove(Point::new(x, y))).cursor
+                == Some(rusty_gui::input::CursorIcon::Pointer)
+        })
+        .collect();
+    let link = Point::new(on[on.len() / 2], y);
+    // Press, drag off, release.
+    h.dispatch(&down(link));
+    assert_eq!(h.widget.take_activated_link(), None);
+    h.dispatch(&up(Point::new(node.bounds.x + 2.0, y)));
+    assert_eq!(h.widget.take_activated_link(), None);
+    // Blank space beside and below the text is not the link.
+    for pos in [
+        Point::new(node.bounds.right() - 2.0, y),
+        Point::new(link.x, node.bounds.bottom() + 40.0),
+    ] {
+        h.dispatch(&down(pos));
+        h.dispatch(&up(pos));
+        assert_eq!(h.widget.take_activated_link(), None);
+    }
+}
+
+#[test]
+fn a_reader_link_is_reachable_with_the_keyboard() {
+    let mut h = host(
+        RichTextEditor::new().with_markdown(LINKED).with_reader(),
+        Theme::default_light(),
+        false,
+    );
+    h.layout();
+    h.dispatch(&key(Key::Tab, Modifiers::default()));
+    assert_eq!(h.focused, Some(h.widget.id()));
+    h.dispatch(&key(Key::Enter, Modifiers::default()));
+    assert_eq!(
+        h.widget.take_activated_link().as_deref(),
+        Some("https://example.com/docs")
+    );
+    h.dispatch(&key(Key::Tab, Modifiers::default()));
+    assert_eq!(h.focused, None, "Tab past the last link leaves the reader");
 }
