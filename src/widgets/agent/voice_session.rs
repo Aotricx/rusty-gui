@@ -315,7 +315,42 @@ impl VoiceSession {
     fn caption_line(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s6
     }
-    fn height(ctx: &UiContext<'_>) -> f32 {
+    // Reserve the widest state of each label so a mode change or a held
+    // microphone never moves a target under the pointer.
+    fn controls(width: f32, ctx: &UiContext<'_>) -> ([Rect; 4], f32) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let gap = if ctx.compact { s.touch_gap } else { s.s2 };
+        let bh = Self::button_h(ctx);
+        let mute = Self::text_w("Unmute", t).max(Self::text_w("Mute", t)) + s.s6;
+        let mode = Self::text_w("Mode: Push to talk", t) + s.s6;
+        let end = Self::text_w("End call", t) + s.s4 + s.s2 + s.s6;
+        let mic = Self::text_w("Release to send", t) + s.s5 + s.s2 + s.s6;
+        let rest = mute + mode + end + gap * 3.;
+        if width < rest + mic {
+            let cell = ((width - gap) * 0.5).max(0.);
+            return (
+                std::array::from_fn(|i| {
+                    Rect::new(
+                        (i % 2) as f32 * (cell + gap),
+                        (i / 2) as f32 * (bh + gap),
+                        cell,
+                        bh,
+                    )
+                }),
+                bh * 2. + gap,
+            );
+        }
+        let mic = (width - rest).min(s.s8 * 6.);
+        let mut x = (width - rest - mic) * 0.5;
+        let stops = [mic, mute, mode, end].map(|w| {
+            let rect = Rect::new(x, 0., w, bh);
+            x += w + gap;
+            rect
+        });
+        (stops, bh)
+    }
+    fn height(width: f32, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;
         let orb = Orb::new().with_size(OrbSize::Md);
         let orb_h = orb
@@ -329,7 +364,7 @@ impl VoiceSession {
             + s.s3
             + Self::caption_line(ctx) * MAX_CAPTIONS as f32
             + s.s3
-            + Self::button_h(ctx)
+            + Self::controls(width - 2. * s.s4, ctx).1
             + s.s4
     }
     fn text_w(text: &str, t: &Theme) -> f32 {
@@ -426,7 +461,8 @@ impl Widget for VoiceSession {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        c.constrain(Size::new(ctx.theme.spacing.s8 * 14., Self::height(ctx)))
+        let width = (ctx.theme.spacing.s8 * 14.).clamp(c.min_width, c.max_width);
+        c.constrain(Size::new(width, Self::height(width, ctx)))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -434,22 +470,15 @@ impl Widget for VoiceSession {
         let s = t.spacing;
         let p = &t.palette;
         let inner = r.inset(Insets::all(s.s4));
-        let gap = if ctx.compact { s.touch_gap } else { s.s2 };
-        let bh = Self::button_h(ctx);
-        let by = inner.bottom() - bh;
-        // Secondary controls take their natural width; the microphone takes what remains.
-        let pad = s.s6;
-        let mute_w = Self::text_w("Unmute", t).max(Self::text_w("Mute", t)) + pad;
-        let mode_w = Self::text_w("Mode: Push to talk", t) + pad;
-        let end_w = Self::text_w("End call", t) + s.s4 + s.s2 + pad;
-        let rest = mute_w + mode_w + end_w + gap * 3.;
-        let mic_w = (inner.width - rest).clamp(s.s8 * 3., s.s8 * 6.);
-        let total = mic_w + rest;
-        let mut x = inner.x + (inner.width - total).max(0.) * 0.5;
-        for (i, w) in [mic_w, mute_w, mode_w, end_w].into_iter().enumerate() {
-            self.stops[i] = Rect::new(x, by, w, bh);
-            x += w + gap;
-        }
+        let (stops, height) = Self::controls(inner.width, ctx);
+        self.stops = stops.map(|r| {
+            Rect::new(
+                inner.x + r.x,
+                inner.bottom() - height + r.y,
+                r.width,
+                r.height,
+            )
+        });
         let orb_size = self.orb.measure(Constraints::loose(inner.size()), ctx);
         let orb_rect = Rect::new(
             inner.center().x - orb_size.width * 0.5,
