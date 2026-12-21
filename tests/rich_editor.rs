@@ -702,3 +702,21 @@ fn a_reader_link_is_reachable_with_the_keyboard() {
     h.dispatch(&key(Key::Tab, Modifiers::default()));
     assert_eq!(h.focused, None, "Tab past the last link leaves the reader");
 }
+
+#[test]
+fn alt_gr_letters_are_not_shortcuts() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let editor = RichTextEditor::new().with_markdown("keep");
+    let mut h = focused(host(editor, Theme::default_dark(), false));
+    let alt_gr = Modifiers {
+        ctrl: true,
+        alt: true,
+        ..Default::default()
+    };
+    for c in ['a', 'x', 'z', 'b'] {
+        assert!(!h.dispatch(&key(Key::Character(c), alt_gr)).handled, "{c}");
+    }
+    assert_eq!(md(&h), "keep");
+}

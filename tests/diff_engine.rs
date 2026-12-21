@@ -215,3 +215,39 @@ fn patch_parses_files_hunks_and_builds_a_model() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn huge_hunk_line_numbers_are_rejected() {
+    let patch = "--- a/x\n+++ b/x\n@@ -18446744073709551615 +1 @@\n-a\n+b\n@@ -4294967295,2 +4294967295,2 @@\n c\n d\n";
+    let files = parse_patch(patch);
+    assert_eq!(files[0].hunks.len(), 1);
+    let model = DiffModel::from_patch(&files[0]);
+    let map = model.display(DiffLayout::SideBySide, Some(3), &HashSet::new());
+    for i in 0..map.len() {
+        assert!(map.row(&model, i).is_some());
+    }
+    assert!(model.max_line_number() >= 4_294_967_295);
+}
+
+#[test]
+fn very_long_line_pairs_are_compared_whole() {
+    let old = "a ".repeat(500_000);
+    let new = format!("{old}b");
+    let (l, r) = intra_line(&old, &new);
+    assert_eq!(l, std::iter::once(0..old.len()).collect::<Vec<_>>());
+    assert_eq!(r, std::iter::once(0..new.len()).collect::<Vec<_>>());
+    assert_eq!(intra_line(&old, &old), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn git_paths_holding_b_slash_or_quoted_are_read_whole() {
+    let files = parse_patch(
+        "diff --git a/x b/y b/x b/y\nBinary files differ\ndiff --git \"a/t\\303\\244\\t1\" \"b/t\\303\\244\\t1\"\nBinary files differ\ndiff --git a/plain \"b/q\\\"uote\"\n",
+    );
+    assert_eq!(files[0].old_path.as_deref(), Some("x b/y"));
+    assert_eq!(files[0].new_path.as_deref(), Some("x b/y"));
+    assert_eq!(files[1].old_path.as_deref(), Some("t\u{e4}\t1"));
+    assert_eq!(files[1].new_path.as_deref(), Some("t\u{e4}\t1"));
+    assert_eq!(files[2].old_path.as_deref(), Some("plain"));
+    assert_eq!(files[2].new_path.as_deref(), Some("q\"uote"));
+}

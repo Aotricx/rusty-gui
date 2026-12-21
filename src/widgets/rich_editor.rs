@@ -787,7 +787,7 @@ impl RichTextEditor {
     }
 
     fn key(&mut self, key: Key, m: crate::Modifiers, ctx: &UiContext<'_>) -> bool {
-        let primary = m.meta || m.ctrl;
+        let primary = crate::event::is_shortcut(m);
         let e = &mut self.editor;
         let mut keep_goal = false;
         // The mention list takes navigation keys first.

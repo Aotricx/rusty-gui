@@ -468,6 +468,12 @@ pub fn color(kind: Kind, theme: &Theme, surface: Color) -> Color {
     p.text
 }
 
+/// Bytes in the character starting at `i`. Fallback branches advance by this, so
+/// no token boundary ever splits a character.
+pub(crate) fn char_len(s: &str, i: usize) -> usize {
+    s[i..].chars().next().map_or(1, char::len_utf8)
+}
+
 /// Byte index after the identifier starting at `i` (letters, digits, `_`, `$`).
 pub(crate) fn ident_end(s: &str, i: usize) -> usize {
     s[i..]

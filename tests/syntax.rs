@@ -351,3 +351,97 @@ fn every_kind_meets_aa_on_both_code_surfaces() {
         }
     }
 }
+
+#[test]
+fn non_ascii_text_never_splits_a_character() {
+    const LANGS: [Lang; 22] = [
+        Lang::Plain,
+        Lang::Rust,
+        Lang::TypeScript,
+        Lang::JavaScript,
+        Lang::Json,
+        Lang::Markdown,
+        Lang::Python,
+        Lang::Shell,
+        Lang::Yaml,
+        Lang::Toml,
+        Lang::Html,
+        Lang::Css,
+        Lang::Go,
+        Lang::Swift,
+        Lang::Sql,
+        Lang::C,
+        Lang::Cpp,
+        Lang::Java,
+        Lang::Kotlin,
+        Lang::CSharp,
+        Lang::Ruby,
+        Lang::Diff,
+    ];
+    // Each prefix leaves the lexer in one of the states that spans lines.
+    const OPENERS: [(Lang, &str); 9] = [
+        (Lang::Rust, "/* open"),
+        (Lang::Toml, "a = \"\"\""),
+        (Lang::Html, "<!-- open"),
+        (Lang::Html, "<a "),
+        (Lang::Html, "<script>"),
+        (Lang::Html, "<style>"),
+        (Lang::Yaml, "a: |"),
+        (Lang::Markdown, "```css"),
+        (Lang::Python, "x = \"\"\""),
+    ];
+    let check = |lang: Lang, state: State, line: &str| {
+        let (tokens, next) = tokenize_line(lang, state, line);
+        let mut at = 0;
+        for t in &tokens {
+            assert_eq!(t.range.start, at, "{lang:?} {line:?}");
+            assert!(line.is_char_boundary(t.range.end), "{lang:?} {line:?}");
+            at = t.range.end;
+        }
+        assert_eq!(at, line.len(), "{lang:?} {line:?}");
+        next
+    };
+    let odd = ["é", "→", "\u{a0}", "\u{3000}", "\u{feff}"];
+    let punct = [
+        "", " ", "a", "1", "{", "}", "<", "<a", "</", ">", "&", "$", "${", "$(", "\"", "'",
+        "\"\"\"", "`", "```", "\\", "#", "@", ":", "=", "-", "- ", "!", "*", "_", "[", "](", "|",
+        ".", "/*", "//", "<!--", "a: ", "a = ", "--",
+    ];
+    let mut lines = vec![
+        "{é:1}".to_string(),
+        "a → b".to_string(),
+        "a = →".to_string(),
+        "a: \u{a0}".to_string(),
+        "<a\u{a0}b>".to_string(),
+        "echo $→".to_string(),
+        "```é\u{3000}".to_string(),
+    ];
+    for o in odd {
+        for p in punct {
+            for q in punct {
+                lines.push(format!("{p}{o}{q}"));
+            }
+        }
+    }
+    for line in &lines {
+        for lang in LANGS {
+            check(lang, State::Normal, line);
+        }
+        for (lang, opener) in OPENERS {
+            let state = check(lang, State::Normal, opener);
+            check(lang, state, line);
+        }
+    }
+}
+
+#[test]
+fn unmatched_markdown_delimiters_are_scanned_once() {
+    let lines = ["[".repeat(10_000), "[a](".repeat(2_500)];
+    let start = std::time::Instant::now();
+    for _ in 0..200 {
+        for line in &lines {
+            tokenize_line(Lang::Markdown, State::Normal, line);
+        }
+    }
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}

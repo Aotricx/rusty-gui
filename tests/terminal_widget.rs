@@ -721,3 +721,27 @@ fn block_glyph_splits_never_blend_on_cells_with_odd_pixel_sizes() {
         }
     }
 }
+
+#[test]
+fn a_failed_clipboard_write_is_reported() {
+    struct Refuses;
+    impl Clipboard for Refuses {
+        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(None)
+        }
+        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Err(ClipboardError::Failed("too large".into()))
+        }
+    }
+    let pty = Rec::default();
+    let term = Terminal::new()
+        .with_pty(pty.clone())
+        .with_clipboard(Refuses)
+        .with_clipboard_access(ClipboardAccess::ReadWrite);
+    let mut h = HeadlessHost::new(term, Theme::default_dark(), 600, 240, 2., false);
+    h.layout();
+    pty.push(b"\x1b]52;c;aGVsbG8=\x07");
+    h.dispatch(&Event::Tick { dt_ms: 16. });
+    let error = h.widget.take_error().map(|e| e.to_string());
+    assert!(error.is_some_and(|e| e.contains("too large")));
+}

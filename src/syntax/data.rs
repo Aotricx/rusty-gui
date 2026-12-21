@@ -1,6 +1,6 @@
 //! Lexers for data and style languages: JSON, YAML, TOML and CSS.
 
-use super::{Kind, Lang, Out, State, StrDelim, ident_end, number_end, string_end};
+use super::{Kind, Lang, Out, State, StrDelim, char_len, ident_end, number_end, string_end};
 
 pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
     match lang {
@@ -73,8 +73,9 @@ fn json(state: State, s: &str, out: &mut Out) -> State {
             } else {
                 Kind::Plain
             };
-            out.push(i, i + 1, kind);
-            i += 1;
+            let step = char_len(s, i);
+            out.push(i, i + step, kind);
+            i += step;
         }
     }
     State::Normal
@@ -139,7 +140,7 @@ fn scalar_value(s: &str, mut i: usize, out: &mut Out, flow: bool) -> Option<u8> 
             } else {
                 Kind::Plain
             };
-            let e = i + word.len().max(1);
+            let e = i + word.len().max(char_len(s, i));
             if flow && word.contains(':') && s[i..end].trim_end().ends_with(':') {
                 out.push(i, e - 1, Kind::Property);
                 out.push(e - 1, e, Kind::Punctuation);
@@ -221,7 +222,7 @@ fn toml(state: State, s: &str, out: &mut Out) -> State {
         while j < b.len() {
             if b[j] == b'\\' && !d.raw {
                 j += 2;
-            } else if s[j..].starts_with(&String::from(d.quote as char).repeat(3)) {
+            } else if b[j..].starts_with(&[d.quote; 3]) {
                 out.push(0, j + 3, Kind::String);
                 i = j + 3;
                 break;
@@ -330,8 +331,9 @@ fn toml(state: State, s: &str, out: &mut Out) -> State {
             } else {
                 Kind::Plain
             };
-            out.push(i, i + 1, kind);
-            i += 1;
+            let step = char_len(s, i);
+            out.push(i, i + step, kind);
+            i += step;
         }
     }
     State::Normal
@@ -430,16 +432,17 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
                 out.push(i, e, Kind::Tag);
                 i = e;
             } else {
+                let step = char_len(s, i);
                 out.push(
                     i,
-                    i + 1,
+                    i + step,
                     if b"[]()>+~,".contains(&c) {
                         Kind::Punctuation
                     } else {
                         Kind::Plain
                     },
                 );
-                i += 1;
+                i += step;
             }
         } else if in_decl && !value {
             if c.is_ascii_alphabetic() || c == b'-' || c == b'_' {
@@ -467,8 +470,9 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
                 value = true;
                 i += 1;
             } else {
-                out.push(i, i + 1, Kind::Plain);
-                i += 1;
+                let step = char_len(s, i);
+                out.push(i, i + step, Kind::Plain);
+                i += step;
             }
         } else if c == b'#' {
             let e = s[i + 1..]
@@ -510,16 +514,17 @@ fn css(state: State, s: &str, out: &mut Out) -> State {
             out.push(i, e, kind);
             i = e;
         } else {
+            let step = char_len(s, i);
             out.push(
                 i,
-                i + 1,
+                i + step,
                 if b"(),/:".contains(&c) {
                     Kind::Punctuation
                 } else {
                     Kind::Operator
                 },
             );
-            i += 1;
+            i += step;
         }
     }
     State::Normal

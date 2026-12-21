@@ -1,7 +1,7 @@
 //! Single-line accessible `TextBox` widget built strictly on `rusty-gui` design tokens.
 
 use crate::color::Color;
-use crate::event::{Event, EventResponse, Key, MouseButton};
+use crate::event::{Event, EventResponse, Key, MouseButton, is_shortcut};
 use crate::font::{self, FontWeight};
 use crate::geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 use crate::layout::{LayoutNode, WidgetRole};
@@ -319,6 +319,19 @@ impl<const M: bool> TextField<M> {
         self.text_rect
     }
 
+    /// Where the caret goes, without handing the document to the input method.
+    fn caret_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.disabled || !ctx.is_focused(self.id) || self.text_rect.is_empty() {
+            return None;
+        }
+        let layout = self.layout.as_ref()?;
+        let origin = self.origin(layout);
+        let mut caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
+        caret.x = (origin.x + caret.x).min(self.text_rect.right() - caret.width);
+        caret.y += origin.y;
+        Some(caret)
+    }
+
     fn show_error_indicator(&self) -> bool {
         self.error && !self.disabled
     }
@@ -545,7 +558,7 @@ impl<const M: bool> TextField<M> {
     }
 
     fn key(&mut self, key: Key, m: Modifiers) -> bool {
-        if m.meta || m.ctrl {
+        if is_shortcut(m) {
             if let Key::Character(c) = key {
                 let mut clipboard = self.clipboard.0.borrow_mut();
                 match c.to_ascii_lowercase() {
@@ -785,7 +798,7 @@ impl<const M: bool> Widget for TextField<M> {
             }
         }
         if self.is_caret_visible(ctx) {
-            if let Some(caret) = self.ime_cursor_rect(ctx) {
+            if let Some(caret) = self.caret_rect(ctx) {
                 canvas.fill_rect(caret, t.palette.focus);
             }
         }
@@ -798,12 +811,7 @@ impl<const M: bool> Widget for TextField<M> {
         }
         let (doc, sel) = self.editor.committed_document();
         crate::input::set_editor_document(self.id, &doc, sel);
-        let layout = self.layout.as_ref()?;
-        let origin = self.origin(layout);
-        let mut caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
-        caret.x = (origin.x + caret.x).min(self.text_rect.right() - caret.width);
-        caret.y += origin.y;
-        Some(caret)
+        self.caret_rect(ctx)
     }
 
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {

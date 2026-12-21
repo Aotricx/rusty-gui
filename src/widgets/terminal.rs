@@ -523,9 +523,7 @@ impl Terminal {
         }
         for event in self.state.take_events() {
             match event {
-                TermEvent::ClipboardWrite(text) => {
-                    let _ = self.clipboard.write_text(&text);
-                }
+                TermEvent::ClipboardWrite(text) => self.copy_out(&text),
                 TermEvent::ClipboardRead => {
                     let text = self
                         .clipboard
@@ -544,6 +542,12 @@ impl Terminal {
                     self.events.push(other);
                 }
             }
+        }
+    }
+    /// Writes to the clipboard, leaving any failure for [`Self::take_error`].
+    fn copy_out(&mut self, text: &str) {
+        if let Err(e) = self.clipboard.write_text(text) {
+            self.error = Some(std::io::Error::other(e.to_string()));
         }
     }
     fn write(&mut self, bytes: &[u8]) {
@@ -599,7 +603,8 @@ impl Terminal {
             if m.meta || m.ctrl {
                 match c.to_ascii_lowercase() {
                     'c' if self.selection.is_some() => {
-                        let _ = self.clipboard.write_text(&self.selected_text());
+                        let text = self.selected_text();
+                        self.copy_out(&text);
                         return true;
                     }
                     'v' => {
