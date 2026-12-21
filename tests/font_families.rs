@@ -158,16 +158,25 @@ fn monospace_role_is_independent_of_the_ui_role() {
         "the same family measures the same in either role"
     );
     font::set_family(FontRole::Ui, None).expect("reset ui");
-    // With no mono family chosen the mono role matches the UI default, so nothing moves.
+    // With no mono family chosen the mono role returns to its built-in fixed-pitch default,
+    // or to the UI default where the system has none.
     font::set_family(FontRole::Mono, None).expect("reset mono");
-    let plain = font::measure_text_styled(
-        SAMPLE,
-        16.,
-        FontWeight::Regular,
-        FontRole::Mono,
-        FontStyle::Normal,
-    );
-    assert_eq!(plain.width, default_ui);
+    assert_eq!(width(SAMPLE), default_ui, "the UI role is untouched");
+    let plain = |text| {
+        font::measure_text_styled(
+            text,
+            16.,
+            FontWeight::Regular,
+            FontRole::Mono,
+            FontStyle::Normal,
+        )
+        .width
+    };
+    if font::default_mono_family().is_some() {
+        assert!((plain("iiiiiiii") - plain("MMMMMMMM")).abs() < 0.05);
+    } else {
+        assert_eq!(plain(SAMPLE), default_ui);
+    }
 }
 
 #[test]

@@ -17,6 +17,11 @@ const BOX: [&str; 128] = [
     "2000", "0020", "0200", "0002", "1200", "0012", "2100", "0021",
 ];
 
+/// Light stroke width for box lines at `font_size`, snapped to whole device pixels at `scale`.
+pub fn light_stroke(font_size: f32, scale: f32) -> f32 {
+    (font_size / 14. * scale).round().max(1.) / scale
+}
+
 /// Whether `c` is drawn by [`draw`].
 pub fn handles(c: char) -> bool {
     matches!(c, '\u{2500}'..='\u{259f}')

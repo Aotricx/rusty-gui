@@ -629,3 +629,64 @@ fn keypad_keys_follow_application_keypad_mode() {
     h.dispatch(&key(Key::Enter, true));
     assert_eq!(pty.take(), "\r");
 }
+
+#[test]
+fn public_boxdraw_fills_quadrants_and_full_blocks_edge_to_edge() {
+    use rusty_gui::widgets::terminal::boxdraw;
+    use rusty_gui::{Canvas, Color, Pixmap, Rect};
+    let mut pixmap = Pixmap::new(20, 20, 2.);
+    let ink = Color::rgb(255, 0, 0);
+    let paper = Color::rgb(0, 0, 0);
+    {
+        let mut canvas = Canvas::new(&mut pixmap);
+        canvas.fill_rect(Rect::new(0., 0., 20., 20.), paper);
+        let light = boxdraw::light_stroke(14., 2.);
+        assert!((light - 1.).abs() < f32::EPSILON);
+        assert!(boxdraw::draw(
+            &mut canvas,
+            '█',
+            Rect::new(0., 0., 10., 10.),
+            ink,
+            paper,
+            0.5,
+            light
+        ));
+        assert!(boxdraw::draw(
+            &mut canvas,
+            '▛',
+            Rect::new(10., 0., 10., 10.),
+            ink,
+            paper,
+            0.5,
+            light
+        ));
+        assert!(!boxdraw::draw(
+            &mut canvas,
+            'a',
+            Rect::new(0., 10., 10., 10.),
+            ink,
+            paper,
+            0.5,
+            light
+        ));
+    }
+    assert!(boxdraw::handles('▝') && !boxdraw::handles('M'));
+    let at = |x: usize, y: usize| {
+        let i = (y * 40 + x) * 4;
+        [pixmap.data[i], pixmap.data[i + 1], pixmap.data[i + 2]]
+    };
+    // Full block reaches every edge pixel; ▛ fills three quadrants and leaves the fourth.
+    for (x, y) in [
+        (0, 0),
+        (19, 0),
+        (0, 19),
+        (19, 19),
+        (20, 0),
+        (39, 9),
+        (20, 19),
+    ] {
+        assert_eq!(at(x, y), [255, 0, 0], "ink at {x},{y}");
+    }
+    assert_eq!(at(39, 19), [0, 0, 0], "▛ open quadrant");
+    assert_eq!(at(5, 30), [0, 0, 0], "non-box glyph untouched");
+}

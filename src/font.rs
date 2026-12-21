@@ -115,6 +115,58 @@ const CANDIDATES: &[&str] = &[
     "C:\\Windows\\Fonts\\arial.ttf",
 ];
 
+/// Fixed-pitch system families for [`FontRole::Mono`] when no family is selected, in order
+/// of preference. Each group lists the files of one family; the first readable group wins.
+const MONO_CANDIDATES: &[&[&str]] = &[
+    &[
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/SFNSMonoItalic.ttf",
+    ],
+    &["/System/Library/Fonts/Menlo.ttc"],
+    &[
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono-Oblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono-BoldOblique.ttf",
+    ],
+    &[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+    ],
+    &[
+        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSansMono-Bold.ttf",
+    ],
+    &[
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",
+    ],
+    &[
+        "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationMono-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationMono-Italic.ttf",
+        "/usr/share/fonts/liberation/LiberationMono-BoldItalic.ttf",
+    ],
+    &[
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Italic.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-BoldItalic.ttf",
+    ],
+    &[
+        "C:\\Windows\\Fonts\\CascadiaMono.ttf",
+        "C:\\Windows\\Fonts\\CascadiaMonoItalic.ttf",
+    ],
+    &[
+        "C:\\Windows\\Fonts\\consola.ttf",
+        "C:\\Windows\\Fonts\\consolab.ttf",
+        "C:\\Windows\\Fonts\\consolai.ttf",
+        "C:\\Windows\\Fonts\\consolaz.ttf",
+    ],
+];
+
 static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
     [const { OnceLock::new() }; CANDIDATES.len()];
 
@@ -284,12 +336,18 @@ impl Chain {
             head_weight: weight,
             weight,
         };
-        if !CUSTOM.load(Ordering::Relaxed) {
-            return plain;
-        }
         let (role, style) = CURRENT.get();
-        let selected = SELECTION.read().unwrap_or_else(|e| e.into_inner());
-        let Some(family) = &selected[role as usize] else {
+        let selected = CUSTOM
+            .load(Ordering::Relaxed)
+            .then(|| SELECTION.read().unwrap_or_else(|e| e.into_inner())[role as usize].clone())
+            .flatten();
+        let Some(family) = selected.or_else(|| {
+            if role == FontRole::Mono {
+                default_mono()
+            } else {
+                None
+            }
+        }) else {
             return plain;
         };
         let want = weight.class();
@@ -331,6 +389,33 @@ impl Chain {
     }
 }
 
+/// The built-in fixed-pitch family for [`FontRole::Mono`], read once from the first
+/// readable [`MONO_CANDIDATES`] group. Without it terminal and code cells would take the
+/// proportional interface face, whose wide `M` spreads every column apart.
+fn default_mono() -> Option<Arc<LoadedFamily>> {
+    static DEFAULT: OnceLock<Option<Arc<LoadedFamily>>> = OnceLock::new();
+    DEFAULT
+        .get_or_init(|| {
+            MONO_CANDIDATES.iter().find_map(|group| {
+                let faces: Vec<FontFace> = group
+                    .iter()
+                    .flat_map(|path| read_font_file(std::path::Path::new(path)))
+                    .filter(|f| f.monospace)
+                    .collect();
+                let name = faces.first()?.family.clone();
+                load_family(&FontFamily { name, faces }).ok()
+            })
+        })
+        .clone()
+}
+
+/// The fixed-pitch family [`FontRole::Mono`] uses when none is selected, or `None` when the
+/// system has none of the known monospace faces (text then uses the interface face).
+#[must_use]
+pub fn default_mono_family() -> Option<String> {
+    default_mono().map(|f| f.name.clone())
+}
+
 /// Incremented every time a family selection changes. Widgets and hosts that cache text
 /// measurements should key them on this value; after changing it call
 /// [`WindowHandle::request_redraw`](crate::platform::WindowHandle::request_redraw) so every
@@ -366,26 +451,7 @@ pub fn set_family(role: FontRole, name: Option<&str>) -> Result<(), FontError> {
 pub fn set_family_from(role: FontRole, family: Option<&FontFamily>) -> Result<(), FontError> {
     let loaded = match family {
         None => None,
-        Some(family) => {
-            let faces: Vec<LoadedFace> = family
-                .faces
-                .iter()
-                .filter_map(|f| {
-                    Some(LoadedFace {
-                        index: register_face(f)?,
-                        weight: f.weight,
-                        italic: f.italic,
-                    })
-                })
-                .collect();
-            if faces.is_empty() {
-                return Err(FontError::Unreadable(family.name.clone()));
-            }
-            Some(Arc::new(LoadedFamily {
-                name: family.name.clone(),
-                faces,
-            }))
-        }
+        Some(family) => Some(load_family(family)?),
     };
     {
         let mut selection = SELECTION.write().unwrap_or_else(|e| e.into_inner());
@@ -394,6 +460,27 @@ pub fn set_family_from(role: FontRole, family: Option<&FontFamily>) -> Result<()
     }
     GENERATION.fetch_add(1, Ordering::Relaxed);
     Ok(())
+}
+
+fn load_family(family: &FontFamily) -> Result<Arc<LoadedFamily>, FontError> {
+    let faces: Vec<LoadedFace> = family
+        .faces
+        .iter()
+        .filter_map(|f| {
+            Some(LoadedFace {
+                index: register_face(f)?,
+                weight: f.weight,
+                italic: f.italic,
+            })
+        })
+        .collect();
+    if faces.is_empty() {
+        return Err(FontError::Unreadable(family.name.clone()));
+    }
+    Ok(Arc::new(LoadedFamily {
+        name: family.name.clone(),
+        faces,
+    }))
 }
 
 /// Applies both families of `settings`, returning the role and error of each one that could

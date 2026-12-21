@@ -17,7 +17,8 @@ use crate::{
     Widget, WidgetId, WidgetRole,
 };
 
-mod boxdraw;
+/// Seamless box-drawing and block-element painting shared with custom terminal renderers.
+pub mod boxdraw;
 
 const BLINK_MS: f32 = 530.;
 /// Output bytes consumed per event, bounding the time one frame spends parsing.
@@ -840,7 +841,7 @@ impl Terminal {
         let cursor_style = self.state.cursor_style();
         let reverse = self.state.modes().reverse_video;
         let stroke = t.focus_width;
-        let light = (self.font_size / 14. * scale).round().max(1.) / scale;
+        let light = boxdraw::light_stroke(self.font_size, scale);
         let current = self.search_current();
         let link = self.hover_link.as_ref();
         c.push_clip(self.content);
