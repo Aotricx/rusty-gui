@@ -297,7 +297,7 @@ impl<M: Send + 'static> SubscriptionSender<M> {
     /// reading a socket or a terminal should send this way, so a fast peer is slowed to the
     /// speed of the UI instead of filling memory.
     pub async fn send_when_ready(&self, message: M) -> bool {
-        WaitForRoom(&*self.room).await;
+        WaitForRoom::new(&*self.room).await;
         self.send(message)
     }
 

@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -29,16 +29,37 @@ const DEFAULT_CAPACITY: usize = 1024;
 /// The waiting side of a mailbox, without its message type.
 pub(crate) trait Room: Send + Sync {
     /// Ready once the queue holds fewer events than its capacity.
-    fn poll_room(&self, waker: &Waker) -> Poll<()>;
+    /// `ticket` identifies the waiting future between polls.
+    fn poll_room(&self, ticket: &mut Option<u64>, waker: &Waker) -> Poll<()>;
+    /// Forgets a future that stopped waiting.
+    fn leave(&self, ticket: u64);
 }
 
 /// Future that completes when a mailbox has room.
-pub(crate) struct WaitForRoom<'a>(pub(crate) &'a dyn Room);
+pub(crate) struct WaitForRoom<'a> {
+    room: &'a dyn Room,
+    ticket: Option<u64>,
+}
+
+impl<'a> WaitForRoom<'a> {
+    pub(crate) fn new(room: &'a dyn Room) -> Self {
+        Self { room, ticket: None }
+    }
+}
+
+impl Drop for WaitForRoom<'_> {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket {
+            self.room.leave(ticket);
+        }
+    }
+}
 
 impl Future for WaitForRoom<'_> {
     type Output = ();
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        self.0.poll_room(cx.waker())
+        let this = self.get_mut();
+        this.room.poll_room(&mut this.ticket, cx.waker())
     }
 }
 
@@ -52,7 +73,8 @@ struct MailboxInner<M> {
     wake_hook: Mutex<Option<WakeHook>>,
     capacity: AtomicUsize,
     /// Producers waiting for room. Locked after `queue` when both are held.
-    room_waiters: Mutex<Vec<Waker>>,
+    room_waiters: Mutex<Vec<(u64, Waker)>>,
+    next_waiter: AtomicU64,
 }
 
 /// Thread-safe event mailbox owned by the runtime loop.
@@ -93,6 +115,7 @@ impl<M> RuntimeMailbox<M> {
                 wake_hook: Mutex::new(None),
                 capacity: AtomicUsize::new(DEFAULT_CAPACITY),
                 room_waiters: Mutex::new(Vec::new()),
+                next_waiter: AtomicU64::new(0),
             }),
         }
     }
@@ -364,7 +387,7 @@ impl<M> MailboxSender<M> {
     where
         M: Send,
     {
-        WaitForRoom(&*self.inner).await;
+        WaitForRoom::new(&*self.inner).await;
         self.send(message);
     }
 
@@ -418,7 +441,7 @@ impl<M> MailboxSender<M> {
 }
 
 impl<M: Send> Room for MailboxInner<M> {
-    fn poll_room(&self, waker: &Waker) -> Poll<()> {
+    fn poll_room(&self, ticket: &mut Option<u64>, waker: &Waker) -> Poll<()> {
         let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         if queue.len() < self.capacity.load(Ordering::Acquire) {
             return Poll::Ready(());
@@ -427,10 +450,20 @@ impl<M: Send> Room for MailboxInner<M> {
             .room_waiters
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !waiters.iter().any(|w| w.will_wake(waker)) {
-            waiters.push(waker.clone());
+        // One entry per waiting future: `will_wake` alone may miss that two wakers are the same.
+        let id = *ticket.get_or_insert_with(|| self.next_waiter.fetch_add(1, Ordering::Relaxed));
+        match waiters.iter_mut().find(|(held, _)| *held == id) {
+            Some((_, held)) => held.clone_from(waker),
+            None => waiters.push((id, waker.clone())),
         }
         Poll::Pending
+    }
+
+    fn leave(&self, ticket: u64) {
+        self.room_waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(held, _)| *held != ticket);
     }
 }
 
@@ -446,7 +479,7 @@ impl<M> MailboxInner<M> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        for waker in waiters {
+        for (_, waker) in waiters {
             waker.wake();
         }
     }
@@ -488,6 +521,15 @@ mod tests {
         let mut waiting = std::pin::pin!(sender.send_when_ready(8));
         for _ in 0..100 {
             assert!(poll(waiting.as_mut()).is_pending());
+        }
+        assert_eq!(
+            mailbox.inner.room_waiters.lock().map(|w| w.len()).ok(),
+            Some(1)
+        );
+        // A producer that gives up leaves nothing behind.
+        {
+            let mut given_up = std::pin::pin!(sender.send_when_ready(9));
+            assert!(poll(given_up.as_mut()).is_pending());
         }
         assert_eq!(
             mailbox.inner.room_waiters.lock().map(|w| w.len()).ok(),

@@ -193,8 +193,8 @@ fn press_key(app: &mut PortableHost<Terminal>, kind: i32, name: &[u8], mods: i32
 }
 
 fn focused_terminal() -> PortableHost<Terminal> {
-    let terminal = Terminal::new().with_clipboard(clipboard::MemoryClipboard::new());
-    let mut app = PortableHost::new(terminal, Theme::default_dark());
+    // Clipboard events carry their own text, so the machine's clipboard is never reached.
+    let mut app = PortableHost::new(Terminal::new(), Theme::default_dark());
     app.resize(640., 400., 1., false);
     app.frame();
     for kind in [2, 3] {

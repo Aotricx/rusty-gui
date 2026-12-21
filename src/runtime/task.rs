@@ -180,7 +180,7 @@ impl<M> TaskSender<M> {
         let Some(room) = self.stream.upgrade().map(|s| s.output.room.clone()) else {
             return false;
         };
-        WaitForRoom(&*room).await;
+        WaitForRoom::new(&*room).await;
         self.send(message)
     }
 }

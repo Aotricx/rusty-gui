@@ -1026,23 +1026,21 @@ impl<A: Application> ApplicationHost<A> {
     }
     /// Snapshot of the latest layout as an accessibility tree.
     pub fn accessibility_tree(&self) -> Option<crate::AccessibilityTree> {
-        let layout = self.layout.as_ref()?;
-        let panels = self.devtools_layout();
-        if panels.is_empty() {
-            return Some(crate::AccessibilityTree::from_layout(
-                layout,
-                self.focus.focused(),
-            ));
-        }
-        let mut with_tools = layout.clone();
-        with_tools.children.extend(panels);
+        let layout = self.accessible_layout()?;
         Some(crate::AccessibilityTree::from_layout(
-            &with_tools,
+            &layout,
             self.focus.focused(),
         ))
     }
+    /// The latest layout with any open developer panels.
+    fn accessible_layout(&self) -> Option<LayoutNode> {
+        let mut layout = self.layout.clone()?;
+        layout.children.extend(self.devtools_layout());
+        Some(layout)
+    }
     /// Performs an assistive-technology action on node `target` by replaying the equivalent
-    /// pointer or keyboard input through [`Self::dispatch`]: `Press` clicks the node's center;
+    /// pointer or keyboard input through [`Self::dispatch`]: `Press` clicks the node, scrolled
+    /// into view if need be;
     /// `Increment`, `Decrement`, `Expand` and `Collapse` focus the node and send the matching
     /// arrow key; `Focus` moves keyboard focus. Unknown ids and other actions are ignored.
     pub fn perform_accessibility_action(
@@ -1055,12 +1053,12 @@ impl<A: Application> ApplicationHost<A> {
             event::{Modifiers, MouseButton},
         };
         self.refresh_layout();
-        let Some(center) = self
+        if self
             .accessibility_tree()
-            .and_then(|t| t.find(target).map(|n| n.bounds.center()))
-        else {
+            .is_none_or(|t| t.find(target).is_none())
+        {
             return EventResponse::IGNORED;
-        };
+        }
         let modifiers = Modifiers::default();
         match action {
             AccessAction::Focus => {
@@ -1073,18 +1071,29 @@ impl<A: Application> ApplicationHost<A> {
                 }
             }
             AccessAction::Press => {
+                let mut moved = EventResponse::IGNORED;
+                let Some(pos) = crate::accessibility::reach::press_point(target, |scroll| {
+                    if let Some(event) = scroll {
+                        moved = moved.merge(self.dispatch(event));
+                        self.tree.mark_dirty(Invalidation::ALL);
+                        self.refresh_layout();
+                    }
+                    self.accessible_layout()
+                }) else {
+                    return moved;
+                };
                 let button = MouseButton::Left;
                 let down = self.dispatch(&Event::PointerDown {
-                    pos: center,
+                    pos,
                     button,
                     modifiers,
                 });
                 let up = self.dispatch(&Event::PointerUp {
-                    pos: center,
+                    pos,
                     button,
                     modifiers,
                 });
-                down.merge(up)
+                moved.merge(down).merge(up)
             }
             other => match crate::keyboard_equivalent(other) {
                 Some(key) => {
