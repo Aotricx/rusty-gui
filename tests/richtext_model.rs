@@ -470,3 +470,10 @@ fn html_keeps_bare_angle_brackets_and_bounds_list_depth() {
     let deep = html::parse(&format!("{}<li>x</li>", "<ul>".repeat(257)));
     assert!(deep.blocks.iter().any(|b| b.indent == 4 && b.text() == "x"));
 }
+
+#[test]
+fn replacing_inside_a_character_does_not_panic() {
+    let mut e = typed("a\u{1F600}b");
+    e.replace_flat(2..3, "x");
+    assert_eq!(e.doc().plain_text(), "ax\u{1F600}b");
+}
