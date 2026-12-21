@@ -166,10 +166,13 @@ fn method_and_body_follow_the_redirect_status_rules() {
     ] {
         let seen: Seen = Default::default();
         let (origin, target) = redirecting_pair(status, seen.clone());
-        let client = plain_client().with_redirects(RedirectPolicy::Follow {
-            max: 3,
-            same_host_only: false,
-        });
+        let client =
+            plain_client()
+                .allow_cross_origin_body(true)
+                .with_redirects(RedirectPolicy::Follow {
+                    max: 3,
+                    same_host_only: false,
+                });
         let req = Request::new(
             HttpMethod::Post,
             &format!("http://localhost:{}/start", origin.port),
@@ -230,6 +233,37 @@ fn bearer_tokens_and_cookies_never_cross_origins() {
         head_header(&got, "host"),
         Some(format!("127.0.0.1:{}", res.url.port).as_str())
     );
+}
+
+#[test]
+fn a_body_does_not_follow_a_redirect_to_another_origin() {
+    for status in ["307 Temporary Redirect", "308 Permanent Redirect"] {
+        let fake = PlainFake::start(1, move |_, s| {
+            let _ = read_request(s);
+            respond(
+                s,
+                &format!(
+                    "HTTP/1.1 {status}\r\nLocation: http://other.invalid/\r\nContent-Length: 0\r\n\r\n"
+                ),
+            );
+        });
+        let client = plain_client().with_redirects(RedirectPolicy::Follow {
+            max: 3,
+            same_host_only: false,
+        });
+        let req = Request::new(
+            HttpMethod::Post,
+            &format!("http://127.0.0.1:{}/", fake.port),
+        )
+        .unwrap()
+        .with_body("password=1");
+        let err = client.send(&req).unwrap_err();
+        assert!(
+            matches!(err, IpcError::Protocol(m) if m.contains("request body")),
+            "{status}: {err}"
+        );
+        fake.finish();
+    }
 }
 
 #[test]
