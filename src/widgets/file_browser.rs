@@ -8,6 +8,7 @@ use super::{
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
     LayoutNode, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    untrusted::{is_path_component, safe_file_name},
 };
 pub use model::{BrowserEntry, BrowserRequest};
 use std::collections::{HashSet, VecDeque};
@@ -52,6 +53,8 @@ pub struct FileBrowser {
     requests: VecDeque<BrowserRequest>,
     loading: HashSet<String>,
     failure: Option<(String, String)>,
+    /// A failed load of a folder other than the current one, until the next navigation.
+    notice: Option<(String, String)>,
     search: SearchField,
     sort: IconButton,
     mode: SegmentedControl,
@@ -78,7 +81,10 @@ impl FileBrowser {
     pub fn lazy(name: impl Into<String>) -> Self {
         Self::build(BrowserEntry::lazy_folder(name))
     }
-    fn build(root: BrowserEntry) -> Self {
+    fn build(mut root: BrowserEntry) -> Self {
+        if !is_path_component(&root.item.name) {
+            root.item.name = safe_file_name(&root.item.name);
+        }
         let path = root.item.name.clone();
         let tree = FileTree::new(vec![root.node().with_expanded(true)])
             .with_explorer_style(true)
@@ -99,6 +105,7 @@ impl FileBrowser {
             requests: VecDeque::new(),
             loading: HashSet::new(),
             failure: None,
+            notice: None,
             search: SearchField::new()
                 .with_label("Filter current folder")
                 .with_placeholder("Find"),
@@ -147,6 +154,7 @@ impl FileBrowser {
     /// fills that tree branch without navigating away from the current path.
     pub fn supply_folder(&mut self, path: &str, entries: Vec<BrowserEntry>) {
         self.loading.remove(path);
+        self.clear_notice(path);
         let nodes = entries.iter().map(BrowserEntry::node).collect();
         if self.root.fill(path, entries) {
             self.tree.set_children(path, nodes);
@@ -162,8 +170,19 @@ impl FileBrowser {
     /// Finishes a failed folder request. Reopening the directory retries it.
     pub fn fail_folder(&mut self, path: &str, reason: &str) {
         if self.loading.remove(path) {
-            self.failure = Some((path.into(), reason.into()));
+            self.tree.fail_load(path, reason);
+            let failed = Some((path.into(), reason.into()));
+            if self.path == path {
+                self.failure = failed;
+            } else {
+                self.notice = failed;
+            }
         }
+    }
+    /// Replaces a still-visible matching preview with the reason it could not be read.
+    /// Opening the file again retries it.
+    pub fn fail_preview(&mut self, path: &str, reason: &str) {
+        self.supply_preview(path, FileContent::Text(reason.into()));
     }
     /// Updates only a still-visible matching preview.
     pub fn supply_preview(&mut self, path: &str, content: FileContent) {
@@ -184,8 +203,19 @@ impl FileBrowser {
         {
             self.failure = None;
         }
+        self.clear_notice(&path);
+        self.tree.set_failure(&path, None);
         if self.loading.insert(path.clone()) {
             self.requests.push_back(BrowserRequest::Folder(path));
+        }
+    }
+    fn clear_notice(&mut self, path: &str) {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(failed, _)| failed == path)
+        {
+            self.notice = None;
         }
     }
     fn refresh(&mut self) {
@@ -245,6 +275,7 @@ impl FileBrowser {
         self.preview = None;
         self.panel = false;
         self.focus = Files;
+        self.notice = None;
         self.path = path;
         self.refresh_path();
     }
@@ -534,7 +565,7 @@ impl FileBrowser {
         if self.close.was_clicked() {
             self.close_preview();
         }
-        if let Some(path) = self.tree.take_load_requested() {
+        while let Some(path) = self.tree.take_load_requested() {
             self.request(path);
         }
         if let Some(path) = self.tree.take_opened() {
@@ -556,6 +587,9 @@ impl FileBrowser {
         }
         if self.loading.contains(&self.path) {
             return "Loading…".into();
+        }
+        if let Some((failed, reason)) = &self.notice {
+            return format!("{failed}: {reason}");
         }
         if self.panel && self.parts.iter().any(|(part, _)| *part == Folders) {
             return "Folders".into();

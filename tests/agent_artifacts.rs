@@ -616,6 +616,27 @@ fn control_nodes_stay_clear_of_row_indices() {
     assert!(top(find_node(&root, "Show All 5").expect("chip").id));
 }
 
+#[test]
+fn file_tree_star_queues_every_lazy_sibling_and_drops_hostile_names() {
+    let mut h = host(
+        FileTree::new(vec![
+            FileNode::lazy_folder("a"),
+            FileNode::lazy_folder("b"),
+            FileNode::lazy_folder("c"),
+            FileNode::lazy_folder("../up"),
+            FileNode::file("a"),
+        ]),
+        true,
+        false,
+    );
+    assert_eq!(h.widget.visible_paths(), ["a", "b", "c"]);
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h.dispatch(&key(Key::Character('*')));
+    let loads: Vec<_> = std::iter::from_fn(|| h.widget.take_load_requested()).collect();
+    assert_eq!(loads, ["a", "b", "c"]);
+}
+
 // ============================================================ ActivityIndicator
 
 fn each_indicator(mut f: impl FnMut(IndicatorStyle)) {
