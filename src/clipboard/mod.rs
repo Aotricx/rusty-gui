@@ -23,6 +23,12 @@ pub trait Clipboard {
     /// Replaces the clipboard contents with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError>;
 
+    /// Replaces the clipboard contents with a password, key or code. Where the platform has a
+    /// convention for it, the content is marked so clipboard managers do not keep a copy.
+    fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
+        self.write_text(text)
+    }
+
     /// Reads the HTML flavor of the clipboard, `Ok(None)` when it has none.
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
         Ok(None)
@@ -121,6 +127,13 @@ impl Clipboard for SystemClipboard {
             return Ok(());
         }
         self.inner.write_text(text)
+    }
+
+    fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
+        if crate::platform::portable::write_clipboard(text) {
+            return Ok(());
+        }
+        self.inner.write_secret(text)
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
