@@ -3,8 +3,12 @@
 //! Writing makes this process the owner of the `CLIPBOARD` selection: a thread with its own
 //! connection blocks in `XNextEvent` and answers `SelectionRequest` events until another
 //! program takes the selection (`SelectionClear`), so nothing polls. Reading asks the owner
-//! to convert the selection to `UTF8_STRING` and waits for the reply with `poll`, following
-//! `INCR` transfers for large text.
+//! to convert the selection to `UTF8_STRING` and waits for the reply with `poll`. Large text
+//! moves in `INCR` transfers, both ways.
+//!
+//! [`Clipboard::read_text`] is synchronous, so a read runs on the caller's thread and is
+//! bounded tightly instead of being handed to a worker: 250 ms for a silent owner and one
+//! second for a whole transfer.
 
 use crate::clipboard::Clipboard;
 use crate::error::ClipboardError;
@@ -19,16 +23,29 @@ type Display = *mut c_void;
 type Window = c_ulong;
 type Atom = c_ulong;
 
-/// How long a read waits for the selection owner.
-const READ_TIMEOUT: Duration = Duration::from_millis(1500);
-/// Text above this size would need an `INCR` write; the request would exceed the server limit.
-const MAX_WRITE: usize = 200 * 1024;
+/// How long a read waits for the selection owner to answer, or to send its next chunk.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(250);
+/// The longest a whole read may take.
+const READ_TIMEOUT: Duration = Duration::from_secs(1);
+/// The most a read accepts from another program.
+const MAX_READ: usize = 64 * 1024 * 1024;
+/// Text above this size is served with `INCR`: one request would exceed the server limit.
+const INCR_ABOVE: usize = 200 * 1024;
+/// Bytes written per `INCR` step.
+const CHUNK: usize = 64 * 1024;
+/// Transfers served at once, the least recently active is dropped for a new one.
+const MAX_TRANSFERS: usize = 16;
+/// How long a replaced owner waits for unfinished transfers to move.
+const LINGER: Duration = Duration::from_secs(5);
 
 const SELECTION_CLEAR: c_int = 29;
 const SELECTION_REQUEST: c_int = 30;
 const SELECTION_NOTIFY: c_int = 31;
 const PROPERTY_NOTIFY: c_int = 28;
+const DESTROY_NOTIFY: c_int = 17;
 const PROPERTY_NEW_VALUE: c_int = 0;
+const PROPERTY_DELETE: c_int = 1;
+const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
 const XA_ATOM: Atom = 4;
 const XA_STRING: Atom = 31;
@@ -77,11 +94,23 @@ struct PropertyEvent {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+struct DestroyEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: Display,
+    event: Window,
+    window: Window,
+}
+
+#[repr(C)]
 union Event {
     kind: c_int,
     request: SelectionRequest,
     notify: SelectionNotify,
     property: PropertyEvent,
+    destroy: DestroyEvent,
     pad: [c_long; 24],
 }
 
@@ -207,21 +236,110 @@ impl X11Clipboard {
     }
 }
 
+/// One large value being handed to a requestor a chunk at a time.
+struct Transfer {
+    requestor: Window,
+    property: Atom,
+    kind: Atom,
+    latin1: bool,
+    sent: usize,
+}
+
+/// Transfers in progress, least recently active first.
+#[derive(Default)]
+struct Transfers(Vec<Transfer>);
+
+impl Transfers {
+    /// Adds a transfer, returning the requestor of one dropped to make room.
+    fn start(&mut self, transfer: Transfer) -> Option<Window> {
+        self.0
+            .retain(|t| (t.requestor, t.property) != (transfer.requestor, transfer.property));
+        let dropped = (self.0.len() >= MAX_TRANSFERS).then(|| self.0.remove(0).requestor);
+        self.0.push(transfer);
+        dropped
+    }
+
+    /// The next chunk for a property the requestor has just emptied. An empty chunk ends
+    /// the transfer.
+    fn advance<'a>(
+        &mut self,
+        requestor: Window,
+        property: Atom,
+        utf8: &'a [u8],
+        latin1: &'a [u8],
+    ) -> Option<(Atom, &'a [u8])> {
+        let at = self
+            .0
+            .iter()
+            .position(|t| t.requestor == requestor && t.property == property)?;
+        let mut transfer = self.0.remove(at);
+        let data = if transfer.latin1 { latin1 } else { utf8 };
+        let end = transfer.sent.saturating_add(CHUNK).min(data.len());
+        let chunk = &data[transfer.sent.min(end)..end];
+        let kind = transfer.kind;
+        if !chunk.is_empty() {
+            transfer.sent = end;
+            self.0.push(transfer);
+        }
+        Some((kind, chunk))
+    }
+
+    fn holds(&self, requestor: Window) -> bool {
+        self.0.iter().any(|t| t.requestor == requestor)
+    }
+
+    fn forget(&mut self, requestor: Window) {
+        self.0.retain(|t| t.requestor != requestor);
+    }
+}
+
 /// Answers requests for `text` until the selection is taken away.
 fn serve(conn: Connection, text: String, clipboard: Atom) {
     let x = Arc::clone(&conn.x);
     let utf8 = conn.atom("UTF8_STRING");
     let targets = conn.atom("TARGETS");
     let text_atom = conn.atom("TEXT");
+    let incr = conn.atom("INCR");
     let latin1: Vec<u8> = text
         .chars()
         .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
         .collect();
+    let mut transfers = Transfers::default();
+    let mut replaced = false;
     loop {
+        // Unfinished transfers outlive the selection, but not a requestor that has stalled.
+        if replaced && (transfers.0.is_empty() || !wait_readable(&conn, Instant::now() + LINGER)) {
+            return;
+        }
         let mut event = Event { pad: [0; 24] };
         unsafe { (x.XNextEvent)(conn.display, &mut event) };
         match unsafe { event.kind } {
-            SELECTION_CLEAR => return,
+            SELECTION_CLEAR => replaced = true,
+            DESTROY_NOTIFY => transfers.forget(unsafe { event.destroy.window }),
+            PROPERTY_NOTIFY if unsafe { event.property.state } == PROPERTY_DELETE => {
+                let (window, property) = unsafe { (event.property.window, event.property.atom) };
+                let Some((kind, chunk)) =
+                    transfers.advance(window, property, text.as_bytes(), &latin1)
+                else {
+                    continue;
+                };
+                unsafe {
+                    (x.XChangeProperty)(
+                        conn.display,
+                        window,
+                        property,
+                        kind,
+                        8,
+                        PROP_MODE_REPLACE,
+                        chunk.as_ptr(),
+                        chunk.len() as c_int,
+                    );
+                    if !transfers.holds(window) {
+                        (x.XSelectInput)(conn.display, window, 0);
+                    }
+                    (x.XFlush)(conn.display);
+                }
+            }
             SELECTION_REQUEST => {
                 let req = unsafe { event.request };
                 let property = if req.property == 0 {
@@ -229,9 +347,16 @@ fn serve(conn: Connection, text: String, clipboard: Atom) {
                 } else {
                     req.property
                 };
+                let value = if req.target == utf8 || req.target == text_atom {
+                    Some((utf8, text.as_bytes(), false))
+                } else if req.target == XA_STRING {
+                    Some((XA_STRING, latin1.as_slice(), true))
+                } else {
+                    None
+                };
                 let mut answered = true;
                 unsafe {
-                    if req.selection != clipboard {
+                    if req.selection != clipboard || replaced {
                         answered = false;
                     } else if req.target == targets {
                         let list = [targets, utf8, XA_STRING, text_atom];
@@ -245,28 +370,48 @@ fn serve(conn: Connection, text: String, clipboard: Atom) {
                             list.as_ptr().cast(),
                             list.len() as c_int,
                         );
-                    } else if req.target == utf8 || req.target == text_atom {
-                        (x.XChangeProperty)(
-                            conn.display,
-                            req.requestor,
-                            property,
-                            utf8,
-                            8,
-                            PROP_MODE_REPLACE,
-                            text.as_ptr(),
-                            text.len() as c_int,
-                        );
-                    } else if req.target == XA_STRING {
-                        (x.XChangeProperty)(
-                            conn.display,
-                            req.requestor,
-                            property,
-                            XA_STRING,
-                            8,
-                            PROP_MODE_REPLACE,
-                            latin1.as_ptr(),
-                            latin1.len() as c_int,
-                        );
+                    } else if let Some((kind, data, latin1)) = value {
+                        if data.len() > INCR_ABOVE {
+                            // Watch before answering, so the first delete is not missed.
+                            (x.XSelectInput)(
+                                conn.display,
+                                req.requestor,
+                                PROPERTY_CHANGE_MASK | STRUCTURE_NOTIFY_MASK,
+                            );
+                            let dropped = transfers.start(Transfer {
+                                requestor: req.requestor,
+                                property,
+                                kind,
+                                latin1,
+                                sent: 0,
+                            });
+                            if let Some(window) = dropped.filter(|w| !transfers.holds(*w)) {
+                                (x.XSelectInput)(conn.display, window, 0);
+                            }
+                            // The size is a lower bound, in the long that format 32 takes.
+                            let size = data.len() as c_long;
+                            (x.XChangeProperty)(
+                                conn.display,
+                                req.requestor,
+                                property,
+                                incr,
+                                32,
+                                PROP_MODE_REPLACE,
+                                (&raw const size).cast(),
+                                1,
+                            );
+                        } else {
+                            (x.XChangeProperty)(
+                                conn.display,
+                                req.requestor,
+                                property,
+                                kind,
+                                8,
+                                PROP_MODE_REPLACE,
+                                data.as_ptr(),
+                                data.len() as c_int,
+                            );
+                        }
                     } else {
                         answered = false;
                     }
@@ -323,11 +468,12 @@ impl Clipboard for X11Clipboard {
             (x.XConvertSelection)(conn.display, clipboard, utf8, prop, conn.window, 0);
             (x.XFlush)(conn.display);
         }
-        let deadline = Instant::now() + READ_TIMEOUT;
+        let give_up = Instant::now() + READ_TIMEOUT;
+        let mut deadline = Instant::now() + ANSWER_TIMEOUT;
         let mut bytes = Vec::new();
         let mut incremental = false;
         loop {
-            if !wait_readable(&conn, deadline) {
+            if Instant::now() >= give_up || !wait_readable(&conn, deadline) {
                 return Err(ClipboardError::Failed(
                     "the clipboard owner did not answer".into(),
                 ));
@@ -366,6 +512,8 @@ impl Clipboard for X11Clipboard {
             if ok != 0 {
                 return Err(ClipboardError::Failed("cannot read the selection".into()));
             }
+            // The owner is alive: allow it the same time again for its next step.
+            deadline = give_up.min(Instant::now() + ANSWER_TIMEOUT);
             if kind == incr {
                 incremental = true;
                 if !data.is_null() {
@@ -382,6 +530,9 @@ impl Clipboard for X11Clipboard {
                 }
                 unsafe { (x.XFree)(data.cast()) };
             }
+            if bytes.len() > MAX_READ {
+                return Err(ClipboardError::Failed("the clipboard is too large".into()));
+            }
             if !incremental || count == 0 {
                 break;
             }
@@ -390,11 +541,6 @@ impl Clipboard for X11Clipboard {
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        if text.len() > MAX_WRITE {
-            return Err(ClipboardError::Failed(format!(
-                "text over {MAX_WRITE} bytes needs an INCR transfer, which is not supported for writing"
-            )));
-        }
         let x = self.xlib()?;
         let conn = Connection::open(&x)?;
         let clipboard = conn.atom("CLIPBOARD");
@@ -420,6 +566,55 @@ impl Clipboard for X11Clipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_text_round_trips_and_a_silent_owner_is_given_up_on() {
+        // Needs a display, such as Xvfb. One test, as both use the one selection.
+        let mut clipboard = X11Clipboard::new();
+        let large = "rusty-gui ".repeat(200_000);
+        if clipboard.write_text(&large).is_err() {
+            return;
+        }
+        assert_eq!(clipboard.read_text().ok().flatten(), Some(large));
+
+        let Ok(x) = clipboard.xlib() else { return };
+        let Ok(silent) = Connection::open(&x) else {
+            return;
+        };
+        unsafe {
+            (x.XSetSelectionOwner)(silent.display, silent.atom("CLIPBOARD"), silent.window, 0);
+        }
+        silent.atom("RUSTY_GUI_CLIPBOARD_SYNC");
+        let started = Instant::now();
+        assert!(clipboard.read_text().is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn transfers_are_chunked_bounded_and_forgotten() {
+        let data = vec![b'a'; CHUNK + 1];
+        let mut transfers = Transfers::default();
+        let transfer = |requestor| Transfer {
+            requestor,
+            property: 1,
+            kind: 2,
+            latin1: false,
+            sent: 0,
+        };
+        transfers.start(transfer(1));
+        for expected in [CHUNK, 1, 0] {
+            let chunk = transfers.advance(1, 1, &data, &[]);
+            assert_eq!(chunk.map(|(_, c)| c.len()), Some(expected));
+        }
+        assert!(!transfers.holds(1));
+        for window in 0..MAX_TRANSFERS as Window {
+            assert_eq!(transfers.start(transfer(window)), None);
+        }
+        assert_eq!(transfers.start(transfer(99)), Some(0));
+        transfers.forget(99);
+        assert!(!transfers.holds(99));
+        assert!(transfers.advance(99, 1, &data, &[]).is_none());
+    }
 
     #[test]
     fn a_vanished_requestor_does_not_end_the_process() {
