@@ -335,15 +335,26 @@ pub fn solve_flex(
         }
 
         let mut newly_frozen = Vec::new();
+        // Space that clamping would add to (min) or take from (max) the others.
+        let mut violation = 0.0_f64;
         for &i in &active {
             let share = remaining * (f64::from(flex_weights[i]) / total_weight);
             let min_m = f64::from(min_mains[i]);
             let max_m = f64::from(max_mains[i]);
             if share < min_m {
                 newly_frozen.push((i, min_m));
+                violation += min_m - share;
             } else if share > max_m {
                 newly_frozen.push((i, max_m));
+                violation += max_m - share;
             }
+        }
+        // As in CSS flexbox, freeze only the side that dominates: resolving it moves every
+        // other share, which can satisfy the opposite limit without clamping it.
+        if violation > 0.0 {
+            newly_frozen.retain(|&(i, len)| len == f64::from(min_mains[i]));
+        } else if violation < 0.0 {
+            newly_frozen.retain(|&(i, len)| len == f64::from(max_mains[i]));
         }
 
         if newly_frozen.is_empty() {
