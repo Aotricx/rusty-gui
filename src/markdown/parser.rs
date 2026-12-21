@@ -1,6 +1,16 @@
 //! Line-oriented Markdown parser. HTML is treated as literal text.
+//!
+//! Each line is read once against a stack of open quotes and list items, so [`parse`] and a
+//! growing reply run the same code and settled lines are never read again. Containers nest 32
+//! deep at most, which bounds the work per line.
 
-use crate::untrusted::is_safe_link;
+use super::inline::spans;
+
+/// Deepest nesting of quotes and lists. Markers beyond it stay literal text, which keeps every
+/// recursive walk over a [`Document`] within a small stack.
+const MAX_DEPTH: usize = 32;
+/// Columns between tab stops.
+const TAB: usize = 4;
 
 /// Blocks in source order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,8 +35,8 @@ pub enum Alignment {
 pub struct ListItem {
     /// Task state, absent for ordinary entries.
     pub checked: Option<bool>,
-    /// Item text without marker.
-    pub content: Vec<Inline>,
+    /// What the item holds, usually a paragraph first and then any nested list, code or quote.
+    pub blocks: Vec<Block>,
 }
 
 /// A block in the supported CommonMark/GFM subset.
@@ -41,14 +51,16 @@ pub enum Block {
     },
     /// A run of soft-wrapped text.
     Paragraph(Vec<Inline>),
-    /// Consecutive quoted lines.
-    Quote(Vec<Inline>),
+    /// Quoted blocks, which may be quotes themselves.
+    Quote(Vec<Block>),
     /// Thematic break.
     Rule,
     /// Ordered or bulleted list, possibly containing tasks.
     List {
         /// Initial number, absent for bullets.
         start: Option<usize>,
+        /// No blank line separates the items or the blocks within one.
+        tight: bool,
         /// Items in source order.
         items: Vec<ListItem>,
     },
@@ -90,140 +102,6 @@ pub enum Inline {
         /// Unmodified destination.
         url: String,
     },
-}
-
-// Scan balanced destination parentheses. Charge failed lookaheads to a finite
-// budget so a run of malformed openers cannot repeatedly scan the whole input.
-fn destination<'a>(s: &'a str, budget: &mut usize) -> Option<(&'a str, &'a str)> {
-    let mut depth = 0;
-    for (i, ch) in s.char_indices() {
-        *budget = budget.checked_sub(1)?;
-        match ch {
-            '(' => depth += 1,
-            ')' if depth == 0 => return Some((&s[..i], &s[i + 1..])),
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
-fn literal(out: &mut Vec<Inline>, stack: &[(&str, usize)], s: &str) {
-    // Openers are placeholders, never merge literal text into them.
-    if stack.last().is_some_and(|(_, i)| *i + 1 == out.len()) {
-        out.push(Inline::Text(s.to_owned()));
-        return;
-    }
-    if let Some(Inline::Text(last)) = out.last_mut() {
-        last.push_str(s)
-    } else if !s.is_empty() {
-        out.push(Inline::Text(s.to_owned()))
-    }
-}
-
-fn spans(mut s: &str) -> Vec<Inline> {
-    let mut out = Vec::new();
-    let mut stack: Vec<(&str, usize)> = Vec::new();
-    let mut budget = s.len().saturating_mul(2);
-    let mut prev_word = false;
-    while let Some(ch) = s.chars().next() {
-        let rest = &s[ch.len_utf8()..];
-        let word = prev_word;
-        prev_word = ch.is_alphanumeric();
-        match ch {
-            '\\' if rest
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_punctuation) =>
-            {
-                literal(&mut out, &stack, &rest[..1]);
-                s = &rest[1..];
-                continue;
-            }
-            '`' => {
-                let n = s.bytes().take_while(|&b| b == b'`').count();
-                let (marker, tail) = s.split_at(n);
-                let mut end = None;
-                for (i, b) in tail.bytes().enumerate() {
-                    if budget == 0 {
-                        break;
-                    }
-                    budget -= 1;
-                    if b == b'`'
-                        && (i == 0 || tail.as_bytes()[i - 1] != b'`')
-                        && tail[i..].starts_with(marker)
-                        && tail.as_bytes().get(i + n) != Some(&b'`')
-                    {
-                        end = Some(i);
-                        break;
-                    }
-                }
-                if let Some(i) = end {
-                    out.push(Inline::Code(tail[..i].to_owned()));
-                    s = &tail[i + n..];
-                } else {
-                    literal(&mut out, &stack, marker);
-                    s = tail
-                }
-                continue;
-            }
-            ']' if rest.starts_with('(') => {
-                if let Some(idx) = stack.iter().rposition(|(m, _)| *m == "[") {
-                    let (_, at) = stack[idx];
-                    stack.truncate(idx);
-                    if let Some((url, tail)) = destination(&rest[1..], &mut budget) {
-                        if is_safe_link(url)
-                            && out.len() > at + 1
-                            && !out[at + 1..]
-                                .iter()
-                                .any(|v| matches!(v, Inline::Link { .. }))
-                        {
-                            let label = out.split_off(at + 1);
-                            out[at] = Inline::Link {
-                                label,
-                                url: url.to_owned(),
-                            };
-                            s = tail;
-                            continue;
-                        }
-                    }
-                }
-            }
-            '*' | '_' | '[' | '~' if ch != '~' || rest.starts_with('~') => {
-                let top = stack.last().copied();
-                let double = rest.starts_with(ch)
-                    && ch != '['
-                    && !(rest[1..].starts_with(ch)
-                        && matches!(top,Some((m,_)) if m.len()==1 && m.starts_with(ch)));
-                let (marker, tail) = s.split_at(if double { 2 } else { 1 });
-                let next = tail.chars().next();
-                if ch == '_' && word && next.is_some_and(char::is_alphanumeric) {
-                    literal(&mut out, &stack, marker)
-                } else if let Some((_, at)) =
-                    top.filter(|(m, i)| *m == marker && ch != '[' && out.len() > i + 1)
-                {
-                    stack.pop();
-                    let inner = out.split_off(at + 1);
-                    out[at] = match marker {
-                        "~~" => Inline::Strike(inner),
-                        "**" | "__" => Inline::Bold(inner),
-                        _ => Inline::Italic(inner),
-                    };
-                } else if stack.len() < 32 && next.is_some_and(|c| !c.is_whitespace()) {
-                    stack.push((marker, out.len()));
-                    out.push(Inline::Text(marker.to_owned()));
-                } else {
-                    literal(&mut out, &stack, marker)
-                }
-                s = tail;
-                continue;
-            }
-            _ => {}
-        }
-        literal(&mut out, &stack, &s[..ch.len_utf8()]);
-        s = rest;
-    }
-    out
 }
 
 fn cells(line: &str) -> Vec<&str> {
@@ -271,18 +149,107 @@ fn table(header: &str, delimiter: &str) -> Option<Vec<Alignment>> {
         .collect()
 }
 
-fn list(line: &str) -> Option<(Option<usize>, &str)> {
-    let (start, body) = if let Some(body) = line.strip_prefix(['-', '*', '+']) {
-        (None, body)
+/// The unread rest of a line and the column it starts at.
+#[derive(Clone, Copy)]
+struct Cursor<'a> {
+    rest: &'a str,
+    col: usize,
+    /// Columns left over from a tab that was only partly used as indentation.
+    pad: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(rest: &'a str) -> Self {
+        Self {
+            rest,
+            col: 0,
+            pad: 0,
+        }
+    }
+    fn is_blank(&self) -> bool {
+        self.rest.trim_start().is_empty()
+    }
+    /// Columns of leading white space.
+    fn indent(&self) -> usize {
+        let mut col = self.col;
+        for b in self.rest.bytes() {
+            match b {
+                b' ' => col += 1,
+                b'\t' => col += TAB - col % TAB,
+                _ => break,
+            }
+        }
+        col - self.col + self.pad
+    }
+    /// Consumes at most `n` columns of white space.
+    fn skip(&mut self, mut n: usize) {
+        while n > 0 {
+            if self.pad > 0 {
+                let used = self.pad.min(n);
+                self.pad -= used;
+                n -= used;
+            } else if let Some(rest) = self.rest.strip_prefix(' ') {
+                self.rest = rest;
+                self.col += 1;
+                n -= 1;
+            } else if let Some(rest) = self.rest.strip_prefix('\t') {
+                self.rest = rest;
+                self.pad = TAB - self.col % TAB;
+                self.col += self.pad;
+            } else {
+                break;
+            }
+        }
+    }
+    /// Consumes `n` bytes of an ASCII marker.
+    fn advance(&mut self, n: usize) {
+        self.rest = &self.rest[n..];
+        self.col += n;
+    }
+    /// Consumes a quote marker and the space after it.
+    fn quote(&mut self) -> bool {
+        if !self.text().starts_with('>') {
+            return false;
+        }
+        self.skip(self.indent());
+        self.advance(1);
+        self.skip(1);
+        true
+    }
+    /// The rest without its indentation.
+    fn text(&self) -> &'a str {
+        self.rest.trim_start_matches([' ', '\t'])
+    }
+}
+
+/// A bullet or number: the number, the width of the marker, and whether nothing follows it.
+fn marker(line: &str) -> Option<(Option<usize>, usize, bool)> {
+    let (start, width) = if line.starts_with(['-', '*', '+']) {
+        (None, 1)
     } else {
-        let (digits, body) = line.split_once('.')?;
-        if digits.len() > 9 || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=9).contains(&digits) || !line[digits..].starts_with(['.', ')']) {
             return None;
         }
-        (Some(digits.parse().ok()?), body)
+        (Some(line[..digits].parse().ok()?), digits + 1)
     };
-    Some((start, body.strip_prefix(char::is_whitespace)?.trim_start()))
+    let body = &line[width..];
+    (body.is_empty() || body.starts_with([' ', '\t'])).then(|| {
+        let empty = body.trim_start().is_empty();
+        (start, width, empty)
+    })
 }
+
+/// The state of a `[ ]` or `[x]` at the start of an item.
+fn task(body: &str) -> Option<bool> {
+    let checked = match body.get(..3)? {
+        "[ ]" => false,
+        "[x]" | "[X]" => true,
+        _ => return None,
+    };
+    (body.len() == 3 || body[3..].starts_with(char::is_whitespace)).then_some(checked)
+}
+
 fn rule(line: &str) -> bool {
     let mut marks = line.chars().filter(|c| !c.is_whitespace());
     let first = marks.next();
@@ -292,131 +259,540 @@ fn rule(line: &str) -> bool {
         && marks.all(|c| Some(c) == first)
 }
 
-fn flush(blocks: &mut Vec<Block>, p: &mut String) {
-    if !p.is_empty() {
-        blocks.push(Block::Paragraph(spans(p)));
-        p.clear()
+fn heading(line: &str) -> Option<Block> {
+    let level = line.bytes().take_while(|&c| c == b'#').count();
+    let body = &line[level..];
+    if !(1..=6).contains(&level) || !(body.is_empty() || body.starts_with(char::is_whitespace)) {
+        return None;
+    }
+    let title = body.trim_end_matches('#');
+    let title = if title.ends_with(char::is_whitespace) {
+        title
+    } else {
+        body
+    };
+    Some(Block::Heading {
+        level: level as u8,
+        content: spans(title.trim()),
+    })
+}
+
+/// The mark, its count and the tag of a line that opens a fence.
+fn fence(line: &str) -> Option<(u8, usize, &str)> {
+    let mark = *line.as_bytes().first()?;
+    if !matches!(mark, b'`' | b'~') {
+        return None;
+    }
+    let count = line.bytes().take_while(|&c| c == mark).count();
+    let info = &line[count..];
+    // Backticks later on the line make it a code span.
+    if count < 3 || (mark == b'`' && info.contains('`')) {
+        return None;
+    }
+    Some((
+        mark,
+        count,
+        info.split_whitespace().next().unwrap_or_default(),
+    ))
+}
+
+/// Cells of a body row, at most `columns` of them.
+fn row(line: &str, columns: usize) -> Vec<Vec<Inline>> {
+    // A pipe has to be escaped to stay inside a cell, even in a code span, so the backslash
+    // belongs to the table syntax and is removed before inline parsing.
+    cells(line)
+        .into_iter()
+        .take(columns)
+        .map(|cell| spans(&cell.replace("\\|", "|")))
+        .collect()
+}
+
+/// A list whose last item is still open.
+#[derive(Clone)]
+struct OpenList {
+    start: Option<usize>,
+    items: Vec<ListItem>,
+    tight: bool,
+    /// A blank line came after the latest content of this list.
+    gap: bool,
+    /// Columns a line needs to belong to the open item.
+    offset: usize,
+    checked: Option<bool>,
+    blocks: Vec<Block>,
+    /// A blank line right after a lone marker ends the item.
+    ended: bool,
+}
+
+impl OpenList {
+    fn end_item(&mut self) {
+        self.items.push(ListItem {
+            checked: self.checked.take(),
+            blocks: std::mem::take(&mut self.blocks),
+        });
+        self.ended = false;
+    }
+}
+
+#[derive(Clone)]
+enum Container {
+    Quote(Vec<Block>),
+    List(OpenList),
+}
+
+/// The block that takes the next line of text.
+#[derive(Clone, Default)]
+enum Leaf {
+    #[default]
+    None,
+    Paragraph {
+        text: String,
+        /// Where the latest line starts, which may turn out to be a table header.
+        last: usize,
+    },
+    Code {
+        mark: u8,
+        count: usize,
+        indent: usize,
+        tag: String,
+        code: Option<String>,
+    },
+    Table {
+        headers: Vec<Vec<Inline>>,
+        alignments: Vec<Alignment>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
+}
+
+/// Everything still open after the lines read so far.
+#[derive(Clone, Default)]
+struct State {
+    open: Vec<Container>,
+    leaf: Leaf,
+}
+
+impl State {
+    /// Adds a finished block to the innermost container.
+    fn push(&mut self, block: Block, done: &mut Vec<Block>) {
+        match self.open.last_mut() {
+            Some(Container::Quote(blocks)) => blocks.push(block),
+            Some(Container::List(list)) => list.blocks.push(block),
+            None => done.push(block),
+        }
+    }
+
+    /// Ends the open leaf and every container below `depth`.
+    fn close(&mut self, depth: usize, done: &mut Vec<Block>) {
+        let leaf = match std::mem::take(&mut self.leaf) {
+            Leaf::None => None,
+            Leaf::Paragraph { text, .. } => Some(Block::Paragraph(spans(&text))),
+            Leaf::Code { tag, code, .. } => Some(Block::Code {
+                tag,
+                code: code.unwrap_or_default(),
+            }),
+            Leaf::Table {
+                headers,
+                alignments,
+                rows,
+            } => Some(Block::Table {
+                headers,
+                alignments,
+                rows,
+            }),
+        };
+        if let Some(block) = leaf {
+            self.push(block, done);
+        }
+        while self.open.len() > depth {
+            let block = match self.open.pop() {
+                Some(Container::Quote(blocks)) => Block::Quote(blocks),
+                Some(Container::List(mut list)) => {
+                    list.end_item();
+                    Block::List {
+                        start: list.start,
+                        tight: list.tight,
+                        items: list.items,
+                    }
+                }
+                None => break,
+            };
+            self.push(block, done);
+        }
+    }
+
+    /// Ends what the coming block does not belong to and notes how it is spaced.
+    fn begin(&mut self, depth: usize, done: &mut Vec<Block>) {
+        self.close(depth, done);
+        let count = self.open.len();
+        for (i, container) in self.open.iter_mut().enumerate() {
+            if let Container::List(list) = container {
+                if i + 1 == count && list.gap && !list.blocks.is_empty() {
+                    list.tight = false;
+                }
+                list.gap = false;
+            }
+        }
+    }
+
+    /// Follows the open containers down the line and returns how many go on.
+    fn descend(&mut self, at: &mut Cursor<'_>) -> usize {
+        let count = self.open.len();
+        for (i, container) in self.open.iter_mut().enumerate() {
+            match container {
+                Container::Quote(_) => {
+                    if !at.quote() {
+                        return i;
+                    }
+                }
+                Container::List(list) => {
+                    if at.is_blank() {
+                        list.ended |= i + 1 == count
+                            && list.blocks.is_empty()
+                            && list.checked.is_none()
+                            && matches!(self.leaf, Leaf::None);
+                    } else if list.ended || at.indent() < list.offset {
+                        return i;
+                    }
+                    at.skip(list.offset);
+                }
+            }
+        }
+        count
+    }
+
+    /// Reads one line, without its line break.
+    fn line(&mut self, raw: &str, done: &mut Vec<Block>) {
+        let mut at = Cursor::new(raw.strip_suffix('\r').unwrap_or(raw));
+        let mut depth = self.descend(&mut at);
+        let inside = depth == self.open.len();
+        if inside && self.code_line(at, done) {
+            return;
+        }
+        if inside && self.table_line(at.text().trim_end(), done) {
+            return;
+        }
+        let paragraph = matches!(self.leaf, Leaf::Paragraph { .. });
+        let mut opened = false;
+        while !at.is_blank() {
+            let text = at.text().trim_end();
+            if text.starts_with('>') && depth < MAX_DEPTH {
+                self.begin(depth, done);
+                self.open.push(Container::Quote(Vec::new()));
+                at.quote();
+            } else if let Some(block) = heading(text) {
+                self.begin(depth, done);
+                self.push(block, done);
+                return;
+            } else if let Some((mark, count, tag)) = fence(text) {
+                self.begin(depth, done);
+                self.leaf = Leaf::Code {
+                    mark,
+                    count,
+                    indent: at.indent(),
+                    tag: tag.to_owned(),
+                    code: None,
+                };
+                return;
+            } else if rule(text) {
+                self.begin(depth, done);
+                self.push(Block::Rule, done);
+                return;
+            } else if let Some((start, width, empty)) = marker(text) {
+                // Only a list that clearly is one may break into a paragraph.
+                let unclear = empty || start.is_some_and(|n| n != 1);
+                if unclear && paragraph && inside && !opened {
+                    break;
+                }
+                let goes_on = matches!(self.open.get(depth), Some(Container::List(list))
+                    if list.start.is_some() == start.is_some());
+                if !goes_on && depth >= MAX_DEPTH {
+                    break;
+                }
+                if self.item(start, width, goes_on, depth, &mut at, done) {
+                    opened = true;
+                    break;
+                }
+            } else {
+                break;
+            }
+            depth += 1;
+            opened = true;
+        }
+        if at.is_blank() {
+            if !opened {
+                self.close(depth, done);
+                // Lines within a quote are not blank to the list around it.
+                for container in self.open.iter_mut().rev() {
+                    match container {
+                        Container::List(list) => list.gap = true,
+                        Container::Quote(_) => break,
+                    }
+                }
+            }
+            return;
+        }
+        let text = at.text().trim();
+        match &mut self.leaf {
+            // A paragraph goes on even where its quote or item marker was left out.
+            Leaf::Paragraph { text: all, last } if !opened => {
+                all.push(' ');
+                *last = all.len();
+                all.push_str(text);
+            }
+            _ => {
+                if !opened {
+                    self.begin(depth, done);
+                }
+                self.leaf = Leaf::Paragraph {
+                    text: text.to_owned(),
+                    last: 0,
+                };
+            }
+        }
+    }
+
+    /// Opens a list item, in the list at `depth` when that one goes on. Returns whether the rest
+    /// of the line is the text of a task.
+    fn item(
+        &mut self,
+        start: Option<usize>,
+        width: usize,
+        goes_on: bool,
+        depth: usize,
+        at: &mut Cursor<'_>,
+        done: &mut Vec<Block>,
+    ) -> bool {
+        let indent = at.indent();
+        at.skip(indent);
+        at.advance(width);
+        let space = at.indent();
+        // A lone marker, or one far from its text, takes one space.
+        let space = if at.is_blank() || space > 4 { 1 } else { space };
+        at.skip(space);
+        let offset = indent + width + space;
+        let checked = task(at.text());
+        if checked.is_some() {
+            at.skip(at.indent());
+            at.advance(3);
+        }
+        if goes_on {
+            self.close(depth + 1, done);
+            for (i, container) in self.open.iter_mut().enumerate() {
+                if let Container::List(list) = container {
+                    if i == depth {
+                        list.tight &= !list.gap;
+                        list.end_item();
+                        list.offset = offset;
+                        list.checked = checked;
+                    }
+                    list.gap = false;
+                }
+            }
+        } else {
+            self.begin(depth, done);
+            self.open.push(Container::List(OpenList {
+                start,
+                items: Vec::new(),
+                tight: true,
+                gap: false,
+                offset,
+                checked,
+                blocks: Vec::new(),
+                ended: false,
+            }));
+        }
+        checked.is_some()
+    }
+
+    /// Takes a line of an open fence.
+    fn code_line(&mut self, mut at: Cursor<'_>, done: &mut Vec<Block>) -> bool {
+        let Leaf::Code {
+            mark,
+            count,
+            indent,
+            code,
+            ..
+        } = &mut self.leaf
+        else {
+            return false;
+        };
+        // The content loses as much indentation as the fence had.
+        at.skip(*indent);
+        let end = at.text().trim_end();
+        if end.len() >= *count && at.indent() < 4 && end.bytes().all(|b| b == *mark) {
+            let depth = self.open.len();
+            self.close(depth, done);
+            return true;
+        }
+        let code = match code {
+            Some(code) => {
+                code.push('\n');
+                code
+            }
+            None => code.insert(String::new()),
+        };
+        code.extend(std::iter::repeat_n(' ', at.pad));
+        code.push_str(at.rest);
+        true
+    }
+
+    /// Takes the delimiter below a table header, or a row of an open table.
+    fn table_line(&mut self, line: &str, done: &mut Vec<Block>) -> bool {
+        match &mut self.leaf {
+            Leaf::Paragraph { text, last } if line.contains('|') => {
+                let Some(alignments) = table(&text[*last..], line) else {
+                    return false;
+                };
+                let headers = row(&text[*last..], alignments.len());
+                text.truncate(last.saturating_sub(1));
+                if text.is_empty() {
+                    self.leaf = Leaf::None;
+                }
+                let depth = self.open.len();
+                self.close(depth, done);
+                self.leaf = Leaf::Table {
+                    headers,
+                    alignments,
+                    rows: Vec::new(),
+                };
+                true
+            }
+            Leaf::Table {
+                alignments, rows, ..
+            } if line.contains('|') => {
+                let starts_block = line.starts_with('>')
+                    || heading(line).is_some()
+                    || fence(line).is_some()
+                    || rule(line)
+                    || marker(line).is_some();
+                if !starts_block {
+                    rows.push(row(line, alignments.len()));
+                }
+                !starts_block
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Reads a growing text. Lines are read once, and only blocks still open are finished anew.
+#[derive(Default)]
+pub(crate) struct Stream {
+    /// Blocks that later text can no longer change.
+    done: Vec<Block>,
+    state: State,
+    /// Bytes of complete lines read.
+    len: usize,
+}
+
+impl Stream {
+    fn read(&mut self, text: &str) {
+        while let Some(n) = text[self.len..].find('\n') {
+            let line = &text[self.len..self.len + n];
+            self.state.line(line, &mut self.done);
+            self.len += n + 1;
+        }
+    }
+
+    /// The document for `text`, which only ever grew since the last call. Equal to
+    /// [`parse`] of the same text.
+    pub(crate) fn document(&mut self, text: &str) -> Document {
+        self.read(text);
+        let mut blocks = self.done.clone();
+        let mut state = self.state.clone();
+        if self.len < text.len() {
+            state.line(&text[self.len..], &mut blocks);
+        }
+        state.close(0, &mut blocks);
+        Document { blocks }
     }
 }
 
 /// Parses Markdown into an owned document. Soft line breaks become spaces.
-/// Unclosed fences extend to EOF. Links accept HTTP(S), mailto, or relative
-/// references and are never opened by this library.
+///
+/// Quotes and list items hold blocks and may nest, 32 levels deep. Indentation alone never makes
+/// code. Unclosed fences extend to the end of their container. Links accept HTTP(S), mailto, or
+/// relative references, a bare `http://` or `https://` address is a link too, and none is ever
+/// opened by this library.
 #[must_use]
 pub fn parse(source: &str) -> Document {
-    let mut blocks = Vec::new();
-    let mut p = String::new();
-    let mut lines = source.lines().peekable();
-    while let Some(raw) = lines.next() {
-        let line = raw.trim();
-        let level = line.bytes().take_while(|&c| c == b'#').count();
-        let block = if line.is_empty() {
-            flush(&mut blocks, &mut p);
-            continue;
-        } else if line.starts_with("```") || line.starts_with("~~~") {
-            let n = line
-                .bytes()
-                .take_while(|&c| c == line.as_bytes()[0])
-                .count();
-            let tag = line[n..]
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            let mut code = Vec::new();
-            for src in lines.by_ref() {
-                let end = src.trim();
-                if end.len() >= n && end.bytes().all(|b| b == line.as_bytes()[0]) {
-                    break;
-                }
-                code.push(src);
-            }
-            Block::Code {
-                tag,
-                code: code.join("\n"),
-            }
-        } else if (1..=6).contains(&level)
-            && (line.len() == level || line[level..].starts_with(char::is_whitespace))
-        {
-            let title = line[level..].trim_end_matches('#');
-            let title = if title.ends_with(char::is_whitespace) {
-                title
-            } else {
-                &line[level..]
-            };
-            Block::Heading {
-                level: level as u8,
-                content: spans(title.trim()),
-            }
-        } else if rule(line) {
-            Block::Rule
-        } else if let Some(first) = line.strip_prefix('>') {
-            let mut q = first.trim().to_owned();
-            while let Some(more) = lines.next_if(|l| l.trim_start().starts_with('>')) {
-                q.push(' ');
-                q.push_str(more.trim_start()[1..].trim())
-            }
-            Block::Quote(spans(&q))
-        } else if let Some((start, first)) = list(line) {
-            let mut bodies = vec![first];
-            while let Some((num, body)) = lines.peek().and_then(|s| list(s.trim())) {
-                if num.is_some() != start.is_some() || lines.peek().is_some_and(|l| rule(l)) {
-                    break;
-                }
-                bodies.push(body);
-                lines.next();
-            }
-            let items = bodies
-                .into_iter()
-                .map(|body| {
-                    let (checked, text) = match body.get(..3) {
-                        Some(token @ ("[ ]" | "[x]" | "[X]"))
-                            if body.len() == 3 || body[3..].starts_with(char::is_whitespace) =>
-                        {
-                            (Some(token != "[ ]"), body[3..].trim_start())
-                        }
-                        _ => (None, body),
-                    };
-                    ListItem {
-                        checked,
-                        content: spans(text),
-                    }
-                })
-                .collect();
-            Block::List { start, items }
-        } else if let Some(alignments) = lines.peek().and_then(|l| table(line, l)) {
-            lines.next();
-            // A pipe has to be escaped to stay inside a cell, even in a code span, so the
-            // backslash belongs to the table syntax and is removed before inline parsing.
-            let parse_row = |s: &str| {
-                cells(s)
-                    .into_iter()
-                    .take(alignments.len())
-                    .map(|cell| spans(&cell.replace("\\|", "|")))
-                    .collect()
-            };
-            let headers = parse_row(line);
-            let mut rows = Vec::new();
-            while let Some(row) = lines.next_if(|s| {
-                s.contains('|') && !s.trim().starts_with("```") && !s.trim().starts_with("~~~")
-            }) {
-                rows.push(parse_row(row));
-            }
-            Block::Table {
-                headers,
-                alignments,
-                rows,
-            }
-        } else {
-            if !p.is_empty() {
-                p.push(' ')
-            }
-            p.push_str(line);
-            continue;
-        };
-        flush(&mut blocks, &mut p);
-        blocks.push(block);
+    let mut stream = Stream::default();
+    stream.read(source);
+    if stream.len < source.len() {
+        stream.state.line(&source[stream.len..], &mut stream.done);
     }
-    flush(&mut blocks, &mut p);
-    Document { blocks }
+    stream.state.close(0, &mut stream.done);
+    Document {
+        blocks: stream.done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::inline::work::BYTES;
+    use super::*;
+
+    /// Everything a chat reply mixes, with the awkward spots next to each other.
+    const SAMPLE: &str = "# Title\n\nRun ```cargo test``` and `x`, see https://example.com/a_(b).\n\
+        ```not a fence``` here\n\n1. one\n   more\n\n   second paragraph\n   - nested **b**\n     1. deep\n\n\
+        \u{20}       deeper é\n   - ```rust\n     let a = 1;\n\n       let b = 2;\n     ```\n2. two\nlazy\n\
+        \n~~~~md\n~~~\n```\n~~~~\n\n> quote\n> - item\n>   > inner → 🦀\n>   ~~~\n>   code\n>\n>   ~~~\n\
+        lazy no more\n>> two\n> one\n\n- [ ] task\n\t- [x] tab\n-\n  late\n\n| a | b |\n|---|:-:|\n| 1 \\| 2 | \
+        (https://example.com) |\n> after\r\n\r\n```\r\ncrlf\r\n```\r\n[l](https://example.com \n***\n```sh\nopen";
+
+    fn boundaries(text: &str) -> impl Iterator<Item = usize> {
+        (0..=text.len()).filter(|&i| text.is_char_boundary(i))
+    }
+
+    #[test]
+    fn a_text_split_anywhere_reads_like_the_whole() {
+        let whole = parse(SAMPLE);
+        for at in boundaries(SAMPLE) {
+            let mut stream = Stream::default();
+            assert_eq!(
+                stream.document(&SAMPLE[..at]),
+                parse(&SAMPLE[..at]),
+                "at {at}"
+            );
+            assert_eq!(stream.document(SAMPLE), whole, "split at {at}");
+        }
+    }
+
+    #[test]
+    fn chunks_of_every_size_read_like_the_text_so_far() {
+        for size in 1..24 {
+            let mut stream = Stream::default();
+            for at in boundaries(SAMPLE).step_by(size) {
+                assert_eq!(stream.document(&SAMPLE[..at]), parse(&SAMPLE[..at]));
+            }
+            assert_eq!(stream.document(SAMPLE), parse(SAMPLE));
+        }
+    }
+
+    #[test]
+    fn a_stream_reads_only_what_is_still_open() {
+        // One top-level list or quote that never closes, the worst case for settling blocks.
+        for unit in [
+            "- item with `code`\n  - nested [a](/b)\n\n    more\n",
+            "> quoted text\n>\n> > inner\n>\n",
+            "text\n\n",
+        ] {
+            let text = unit.repeat(400);
+            let mut stream = Stream::default();
+            BYTES.set(0);
+            let mut chunks = 0;
+            for at in (0..text.len()).step_by(7).chain([text.len()]) {
+                stream.document(&text[..at]);
+                chunks += 1;
+            }
+            let read = BYTES.get();
+            // Each chunk may read the paragraph under way again, never the ones before it.
+            let bound = text.len() + chunks * 2 * unit.len();
+            assert!(
+                read <= bound,
+                "{read} bytes read for {} of text",
+                text.len()
+            );
+            assert_eq!(stream.document(&text), parse(&text));
+        }
+    }
 }

@@ -4,8 +4,7 @@ use super::chat_kit::child_ctx;
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, Event, EventResponse, LayoutNode,
     LivePoliteness, MarkdownView, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
-    font,
-    markdown::{Block, Document, parse},
+    font, markdown::Stream,
 };
 
 /// Streaming Markdown response (`TextResponse`).
@@ -22,50 +21,7 @@ pub struct StreamingText {
     height: f32,
     /// The view is behind the text.
     stale: bool,
-    source: Parsed,
-}
-
-/// Parsing progress, so each new chunk costs only the block still being written.
-#[derive(Default)]
-struct Parsed {
-    /// Blocks that later text can no longer change, and the bytes they came from.
-    blocks: Vec<Block>,
-    len: usize,
-    /// Bytes of complete lines already looked at, and the code fence open there.
-    scanned: usize,
-    fence: Option<(u8, usize)>,
-}
-
-impl Parsed {
-    /// The document for `text`, which only ever grew since the last call.
-    fn document(&mut self, text: &str) -> Document {
-        let mut boundary = self.len;
-        while let Some(n) = text[self.scanned..].find('\n') {
-            let line = text[self.scanned..self.scanned + n].trim();
-            self.scanned += n + 1;
-            match self.fence {
-                Some((mark, count)) => {
-                    if line.len() >= count && line.bytes().all(|b| b == mark) {
-                        self.fence = None;
-                    }
-                }
-                // A blank line outside a fence ends every block.
-                None if line.is_empty() => boundary = self.scanned,
-                None if line.starts_with("```") || line.starts_with("~~~") => {
-                    let mark = line.as_bytes()[0];
-                    self.fence = Some((mark, line.bytes().take_while(|&b| b == mark).count()));
-                }
-                None => {}
-            }
-        }
-        if boundary > self.len {
-            self.blocks.extend(parse(&text[self.len..boundary]).blocks);
-            self.len = boundary;
-        }
-        let mut blocks = self.blocks.clone();
-        blocks.extend(parse(&text[self.len..]).blocks);
-        Document { blocks }
-    }
+    source: Stream,
 }
 
 impl std::fmt::Debug for StreamingText {
@@ -93,7 +49,7 @@ impl StreamingText {
             bounds: Rect::ZERO,
             height: 0.,
             stale: false,
-            source: Parsed::default(),
+            source: Stream::default(),
         }
     }
     /// Creates an empty response that is already streaming.
@@ -120,8 +76,6 @@ impl StreamingText {
     /// Marks the response complete (triggers the live-region announcement).
     pub fn finish(&mut self) {
         self.streaming = false;
-        // The finished text is read as a whole, exactly as `new` would.
-        self.reparse();
     }
     /// Whether tokens are still arriving.
     #[must_use]
@@ -144,7 +98,7 @@ impl StreamingText {
         self.view.take_activated_link()
     }
     fn reparse(&mut self) {
-        self.source = Parsed::default();
+        self.source = Stream::default();
         self.stale = true;
     }
     /// Brings the view up to the text.
@@ -256,6 +210,7 @@ impl Widget for StreamingText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::parse;
 
     const SAMPLE: &str = "# Title\n\nSome **bold** and a [link](https://example.com).\n\
         \n- one\n- two\n\n```rust\nlet a = 1;\n\n\nlet b = 2;\n```\n\n\
@@ -275,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn tokens_between_layouts_are_parsed_once_and_settled_blocks_never_again() {
+    fn tokens_between_layouts_are_parsed_once() {
         let mut s = StreamingText::streaming();
         for _ in 0..10_000 {
             s.push("word\n\n");
@@ -283,6 +238,5 @@ mod tests {
         assert!(s.view.document().blocks.is_empty(), "nothing parsed yet");
         s.sync();
         assert_eq!(s.view.document().blocks.len(), 10_000);
-        assert_eq!(s.source.len, s.text.len());
     }
 }

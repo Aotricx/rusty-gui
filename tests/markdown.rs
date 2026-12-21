@@ -24,10 +24,12 @@ fn blocks_and_spans() {
         Block::Rule,
         Block::List {
             start: Some(3),
+            tight: true,
             items: o,
         },
         Block::List {
             start: None,
+            tight: true,
             items: u,
         },
         Block::Rule,
@@ -38,7 +40,7 @@ fn blocks_and_spans() {
     assert!(
         matches!(&p[..], [Inline::Bold(_),_,Inline::Italic(_),_,Inline::Strike(_),_, Inline::Code(c),Inline::Text(t),Inline::Link{url,..}] if c=="λ" && t==" * " && url=="https://example.com/é_(a)?x=1#b")
     );
-    assert!(matches!(q[0], Inline::Bold(_)));
+    assert!(matches!(&q[..], [Block::Paragraph(p)] if matches!(p[0], Inline::Bold(_))));
     assert_eq!(o.len(), 2);
     assert_eq!(
         u.iter().map(|i| i.checked).collect::<Vec<_>>(),

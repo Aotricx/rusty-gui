@@ -151,7 +151,9 @@ impl EmailView {
         header.extend(self.body.blocks.iter().cloned());
         if self.quoted {
             if let Some(quote) = &self.quote {
-                header.push(Block::Quote(vec![Inline::Text(quote.clone())]))
+                header.push(Block::Quote(vec![Block::Paragraph(vec![Inline::Text(
+                    quote.clone(),
+                )])]))
             }
         }
         self.reader = MarkdownView::from_document(Document { blocks: header });

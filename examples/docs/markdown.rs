@@ -288,32 +288,45 @@ impl Renderer<'_> {
                 self.inline(content, &mut html);
                 html.push_str("</p>\n");
             }
-            Block::Quote(content) => {
-                self.remember(&plain(content));
-                html.push_str("<blockquote><p>");
-                self.inline(content, &mut html);
-                html.push_str("</p></blockquote>\n");
+            Block::Quote(blocks) => {
+                self.out.html.push_str("<blockquote>");
+                for block in blocks {
+                    self.block(block);
+                }
+                html.push_str("</blockquote>\n");
             }
             Block::Rule => html.push_str("<hr>\n"),
-            Block::List { start, items } => {
+            Block::List {
+                start,
+                tight,
+                items,
+            } => {
                 let tasks = items.iter().any(|item| item.checked.is_some());
-                match start {
-                    Some(1) => html.push_str("<ol>\n"),
-                    Some(first) => {
-                        let _ = writeln!(html, "<ol start=\"{first}\">");
-                    }
-                    None if tasks => html.push_str("<ul class=\"tasks\">\n"),
-                    None => html.push_str("<ul>\n"),
-                }
+                let open = match start {
+                    Some(1) => "<ol>\n".to_owned(),
+                    Some(first) => format!("<ol start=\"{first}\">\n"),
+                    None if tasks => "<ul class=\"tasks\">\n".to_owned(),
+                    None => "<ul>\n".to_owned(),
+                };
+                self.out.html.push_str(&open);
                 for item in items {
-                    self.remember(&plain(&item.content));
-                    match item.checked {
-                        Some(true) => html.push_str("<li class=\"task done\">"),
-                        Some(false) => html.push_str("<li class=\"task\">"),
-                        None => html.push_str("<li>"),
+                    self.out.html.push_str(match item.checked {
+                        Some(true) => "<li class=\"task done\">",
+                        Some(false) => "<li class=\"task\">",
+                        None => "<li>",
+                    });
+                    for block in &item.blocks {
+                        match block {
+                            Block::Paragraph(content) if *tight => {
+                                self.remember(&plain(content));
+                                let mut text = String::new();
+                                self.inline(content, &mut text);
+                                self.out.html.push_str(&text);
+                            }
+                            _ => self.block(block),
+                        }
                     }
-                    self.inline(&item.content, &mut html);
-                    html.push_str("</li>\n");
+                    self.out.html.push_str("</li>\n");
                 }
                 html.push_str(if start.is_some() {
                     "</ol>\n"

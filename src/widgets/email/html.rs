@@ -82,7 +82,7 @@ impl Body {
         self.doc.blocks.push(if let Some(level) = self.heading {
             Block::Heading { level, content }
         } else if self.quote {
-            Block::Quote(content)
+            Block::Quote(vec![Block::Paragraph(content)])
         } else {
             Block::Paragraph(content)
         });

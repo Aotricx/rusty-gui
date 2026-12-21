@@ -12,7 +12,7 @@ use crate::{
     clipboard::Clipboard,
     font,
     input::CursorIcon,
-    markdown::{Alignment, Block, Document, Inline, Language, parse},
+    markdown::{Alignment, Block, Document, Inline, Language, ListItem, parse},
     text::{WrapMode, layout::StyleRun},
     untrusted::is_safe_link,
 };
@@ -61,6 +61,13 @@ struct Page {
     fragments: Vec<Fragment>,
     actions: Vec<Action>,
     hits: Vec<(Rect, usize)>,
+    /// Middle of the first line set since this was last cleared, where a list marker goes.
+    first_line: Option<f32>,
+}
+
+/// Height of one line of text, including the space between lines.
+fn line_row(size: f32, ctx: &UiContext<'_>) -> f32 {
+    font::line_height(size) + ctx.theme.spacing.s1
 }
 
 fn target(ctx: &UiContext<'_>) -> f32 {
@@ -137,14 +144,13 @@ impl Page {
         let s = ctx.theme.spacing;
         let mut text = String::new();
         let mut styles = Vec::new();
-        let mut row = (font::line_height(size) + s.s1).max(area.height);
+        let plain_row = line_row(size, ctx);
         let min = target(ctx);
         for &(part, style) in &runs {
             let start = text.len();
             text.push_str(part);
             let mut padding = if style.code { s.s1 } else { 0. };
             if style.link.is_some() {
-                row = row.max(min);
                 let w = font::measure_text(part, size, style.weight).width;
                 padding = padding.max((min - w) * 0.5);
             }
@@ -177,6 +183,16 @@ impl Page {
             let mut shift = 0.;
             let mut last_hit = None::<f32>;
             let first = styles.partition_point(|run| run.range.end <= line.range.start);
+            // Only a line that holds a link grows to the size of a target.
+            let linked = (styles.iter().zip(&runs).skip(first))
+                .take_while(|(run, _)| run.range.start < line.range.end)
+                .any(|(_, (_, style))| style.link.is_some());
+            let row = if linked {
+                plain_row.max(min)
+            } else {
+                plain_row
+            };
+            self.first_line.get_or_insert(y + row * 0.5);
             for (j, run) in styles.iter().enumerate().skip(first) {
                 if run.range.start >= line.range.end {
                     break;
@@ -186,26 +202,29 @@ impl Page {
                 let style = runs[j].1;
                 let x = layout.x_for_byte(i, a);
                 let w = layout.x_for_byte(i, b) - x;
-                // A soft wrap can leave just one glyph of a link on this
-                // line. Reserve its minimum hit area before placing neighbors.
-                let occupied = if style.link.is_some() { w.max(min) } else { w };
                 let mut start = left + x + shift;
-                if let (Some(_), Some(right)) = (style.link, last_hit) {
-                    start = start.max(right + s.s2);
-                }
-                if start + occupied > area.right() + 0.01 && start > area.x {
-                    if last_hit.is_some() || x > 0. {
+                if let Some(action) = style.link {
+                    // A soft wrap can leave just one glyph of a link on this line. Its target
+                    // reaches over the text around it, never over another link.
+                    let reach = w.max(min);
+                    let fit = |start: f32| start.min(area.right() - reach).max(area.x);
+                    let free = last_hit.map_or(area.x, |right| right + s.s2);
+                    start = start.max(free);
+                    if last_hit.is_some() && (fit(start) < free || start + w > area.right() + 0.01)
+                    {
                         y += row;
-                        last_hit = None;
+                        start = area.x;
                     }
+                    let hit = Rect::new(fit(start), y, reach, row);
+                    last_hit = Some(hit.right());
+                    self.hits.push((hit, action));
+                } else if start + w > area.right() + 0.01 && shift > 0. {
+                    y += row;
+                    last_hit = None;
                     start = area.x;
                 }
-                let rect = Rect::new(start, y, occupied, row);
-                shift = rect.right() - (left + x + w);
-                if let Some(action) = style.link {
-                    last_hit = Some(rect.right());
-                    self.hits.push((rect, action));
-                }
+                let rect = Rect::new(start, y, w, row);
+                shift = start - (left + x);
                 self.fragments.push(Fragment {
                     rect,
                     size,
@@ -246,22 +265,31 @@ impl Page {
             let top = y;
             for (band, chunk) in cells.chunks(cols).enumerate() {
                 let mut height = target(ctx);
+                let mut set = Vec::with_capacity(chunk.len());
                 for (i, cell) in chunk.iter().enumerate() {
-                    let slot = Rect::new(area.x + i as f32 * col + s.s2, y + s.s1, col - s.s4, 0.);
+                    let slot = Rect::new(area.x + i as f32 * col + s.s2, y, col - s.s4, 0.);
                     let align = alignments
                         .get(band * cols + i)
                         .copied()
                         .unwrap_or(Alignment::Left);
-                    height = height.max(self.paragraph(
-                        cell,
-                        slot,
-                        copy_size(ctx),
-                        index == 0,
-                        align,
-                        ctx,
-                    ));
+                    let from = (self.fragments.len(), self.hits.len());
+                    let used = self.paragraph(cell, slot, copy_size(ctx), index == 0, align, ctx);
+                    height = height.max(used + s.s2);
+                    set.push((from, used));
                 }
-                y += height + s.s2;
+                // Every cell sits in the middle of its row.
+                for (i, &((fragments, hits), used)) in set.iter().enumerate() {
+                    let end = (set.get(i + 1))
+                        .map_or((self.fragments.len(), self.hits.len()), |next| next.0);
+                    let down = (height - used) * 0.5;
+                    for fragment in &mut self.fragments[fragments..end.0] {
+                        fragment.rect.y += down;
+                    }
+                    for (hit, _) in &mut self.hits[hits..end.1] {
+                        hit.y += down;
+                    }
+                }
+                y += height;
             }
             if index == 0 {
                 self.fills.push((
@@ -303,22 +331,228 @@ pub struct MarkdownView {
 }
 
 /// Tag and source of every code block, in document order.
-fn code_sources(document: &Document) -> impl Iterator<Item = (&str, &str)> {
-    document.blocks.iter().filter_map(|block| match block {
-        Block::Code { tag, code } => Some((tag.as_str(), code.as_str())),
-        _ => None,
-    })
+fn code_sources(document: &Document) -> Vec<(&str, &str)> {
+    fn gather<'a>(blocks: &'a [Block], out: &mut Vec<(&'a str, &'a str)>) {
+        for block in blocks {
+            match block {
+                Block::Code { tag, code } => out.push((tag, code)),
+                Block::Quote(blocks) => gather(blocks, out),
+                Block::List { items, .. } => {
+                    for item in items {
+                        gather(&item.blocks, out)
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    gather(&document.blocks, &mut sources);
+    sources
 }
 
 /// The written state of every task, in document order.
 fn task_marks(document: &Document) -> Vec<bool> {
-    let mut marks = Vec::new();
-    for block in &document.blocks {
-        if let Block::List { items, .. } = block {
-            marks.extend(items.iter().filter_map(|item| item.checked));
+    fn gather(blocks: &[Block], marks: &mut Vec<bool>) {
+        for block in blocks {
+            match block {
+                Block::Quote(blocks) => gather(blocks, marks),
+                Block::List { items, .. } => {
+                    for item in items {
+                        marks.extend(item.checked);
+                        gather(&item.blocks, marks);
+                    }
+                }
+                _ => {}
+            }
         }
     }
+    let mut marks = Vec::new();
+    gather(&document.blocks, &mut marks);
     marks
+}
+
+/// Sets blocks onto a page, walking nested ones in document order.
+struct Setter<'a, 'c> {
+    page: Page,
+    code: &'a mut [CodeBlock],
+    code_rects: Vec<Rect>,
+    tasks: usize,
+    ctx: &'a UiContext<'c>,
+}
+
+impl Setter<'_, '_> {
+    /// The narrowest column worth indenting into. Deeper blocks stay at their parent's edge.
+    fn narrowest(&self) -> f32 {
+        self.ctx.theme.spacing.s8 * 4.
+    }
+
+    /// Sets `blocks` below each other, `gap` apart, and returns their height.
+    fn blocks(&mut self, blocks: &[Block], x: f32, top: f32, w: f32, gap: f32) -> f32 {
+        let mut y = top;
+        for (i, block) in blocks.iter().enumerate() {
+            if i > 0 {
+                y += gap;
+            }
+            y += self.block(block, x, y, w);
+        }
+        y - top
+    }
+
+    fn block(&mut self, block: &Block, x: f32, y: f32, w: f32) -> f32 {
+        let ctx = self.ctx;
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let scale = t.type_scale;
+        let area = Rect::new(x, y, w, 0.);
+        let text = copy_size(ctx);
+        match block {
+            Block::Heading { level, content } => {
+                let size = match level {
+                    1 => scale.display,
+                    2 => scale.heading,
+                    3 | 4 => scale.copy_lg,
+                    _ => scale.copy,
+                };
+                (self.page).paragraph(content, area, size, true, Alignment::Left, ctx)
+            }
+            Block::Paragraph(parts) => {
+                (self.page).paragraph(parts, area, text, false, Alignment::Left, ctx)
+            }
+            Block::Quote(blocks) => {
+                let side = if w - s.s8 < self.narrowest() {
+                    0.
+                } else {
+                    s.s4
+                };
+                let fill = self.page.fills.len();
+                let inner = self.blocks(blocks, x + side, y + s.s2, w - side * 2., s.s2);
+                let h = inner.max(line_row(text, ctx)) + s.s4;
+                if side > 0. {
+                    let bar = Rect::new(x, y, t.focus_width, h);
+                    let under = [(Rect::new(x, y, w, h), p.surface_sunken), (bar, p.muted)];
+                    // Below whatever the quoted blocks fill.
+                    self.page.fills.splice(fill..fill, under);
+                }
+                h
+            }
+            Block::Rule => {
+                let h = t.focus_width * 0.5;
+                self.page.fills.push((Rect::new(x, y, w, h), p.border));
+                h
+            }
+            Block::List {
+                start,
+                tight,
+                items,
+            } => self.list(*start, *tight, items, area),
+            Block::Table {
+                headers,
+                alignments,
+                rows,
+            } => self.page.table(headers, alignments, rows, area, ctx),
+            Block::Code { .. } => {
+                let index = self.code_rects.len();
+                let Some(child) = self.code.get_mut(index) else {
+                    return 0.;
+                };
+                let rect = Rect::new(x, y, w, child.height(ctx));
+                // Laying it out places the Copy button.
+                child.layout(rect, ctx);
+                let copy = child.copy_bounds();
+                self.page.first_line.get_or_insert(copy.center().y);
+                self.code_rects.push(rect);
+                let action = self.page.action(Action::Copy(index));
+                self.page.hits.push((copy, action));
+                rect.height
+            }
+        }
+    }
+
+    fn list(&mut self, start: Option<usize>, tight: bool, items: &[ListItem], area: Rect) -> f32 {
+        let ctx = self.ctx;
+        let s = ctx.theme.spacing;
+        let size = copy_size(ctx);
+        let row = line_row(size, ctx);
+        let min = target(ctx);
+        let width = |text: &str| font::measure_text(text, size, FontWeight::Regular).width;
+        let number = |n: usize, i: usize| format!("{}.", n.saturating_add(i));
+        // One column for every marker, so the text of all items lines up.
+        let mut column = ctx.theme.control_heights.xs;
+        if let Some(n) = start {
+            column = column
+                .max(width(&number(n, 0)))
+                .max(width(&number(n, items.len().saturating_sub(1))));
+        }
+        if items.iter().any(|item| item.checked.is_some()) {
+            column = column.max(min);
+        }
+        let indent = column + s.s2;
+        let slot = |y: f32| Rect::new(area.x + indent, y, area.width - indent, 0.);
+        let nests = area.width - indent >= self.narrowest();
+        let (item_gap, block_gap) = match (tight, ctx.compact) {
+            (true, false) => (s.s1, s.s1),
+            (true, true) => (s.s2, s.s2),
+            (false, _) => (s.s3, s.s2),
+        };
+        let mut y = area.y;
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                y += item_gap;
+            }
+            let top = y;
+            // A task is a target, so its first line sits in the middle of one.
+            let mut hit = None;
+            if item.checked.is_some() {
+                let action = self.page.action(Action::Task(self.tasks));
+                self.tasks += 1;
+                hit = Some(self.page.hits.len());
+                self.page.hits.push((Rect::ZERO, action));
+                y += ((min - row) * 0.5).max(0.);
+            }
+            let outer = self.page.first_line.take();
+            for (j, block) in item.blocks.iter().enumerate() {
+                if j > 0 {
+                    y += block_gap;
+                }
+                let text = matches!(block, Block::Paragraph(_) | Block::Heading { .. });
+                let at = if text || nests {
+                    slot(y)
+                } else {
+                    if j == 0 {
+                        // The marker gets a line of its own above a block at its own edge.
+                        self.page.first_line = Some(y + row * 0.5);
+                        y += row + block_gap;
+                    }
+                    Rect::new(area.x, y, area.width, 0.)
+                };
+                y += self.block(block, at.x, y, at.width);
+            }
+            let middle = self.page.first_line.unwrap_or(y + row * 0.5);
+            self.page.first_line = outer.or(Some(middle));
+            y = y.max(middle + row * 0.5);
+            if let Some(hit) = hit {
+                let rect = Rect::new(area.x + column - min, middle - min * 0.5, min, min);
+                self.page.hits[hit].0 = rect;
+                y = y.max(rect.bottom()).max(top + min);
+            } else {
+                let marker = start.map_or_else(|| "•".to_owned(), |n| number(n, i));
+                let w = width(&marker);
+                // Numbers line up on their last digit, bullets in the middle.
+                let side = if start.is_some() { 1. } else { 0.5 };
+                let x = area.x + (column - w) * side;
+                self.page.fragments.push(Fragment {
+                    rect: Rect::new(x, middle - row * 0.5, w, row),
+                    style: Style::default(),
+                    text: marker,
+                    size,
+                    inset: 0.,
+                });
+            }
+        }
+        y - area.y
+    }
 }
 
 impl MarkdownView {
@@ -329,6 +563,7 @@ impl MarkdownView {
     /// Mounts a parsed document.
     pub fn from_document(document: Document) -> Self {
         let code = code_sources(&document)
+            .into_iter()
             .map(|(tag, source)| CodeBlock::new(Language::from_tag(tag), source))
             .collect();
         let tasks = task_marks(&document);
@@ -362,6 +597,7 @@ impl MarkdownView {
             .zip(code_sources(&old));
         let clipboard = &self.clipboard;
         self.code = code_sources(&self.document)
+            .into_iter()
             .map(|(tag, source)| match previous.next() {
                 Some((block, same)) if same == (tag, source) => block,
                 _ => {
@@ -523,112 +759,23 @@ impl MarkdownView {
         {
             self.typeset_count += 1;
         }
-        let t = ctx.theme;
-        let s = t.spacing;
-        let p = &t.palette;
-        let scale = t.type_scale;
-        let (x, w) = (origin.x, width);
-        let mut y = origin.y;
-        let mut page = Page::default();
-        let mut code_rects = Vec::new();
-        let mut code = 0;
-        let mut task = 0;
-        let min = target(ctx);
-        for block in &self.document.blocks {
-            let area = Rect::new(x, y, w, 0.);
-            match block {
-                Block::Heading { level, content } => {
-                    let size = match level {
-                        1 => scale.display,
-                        2 => scale.heading,
-                        3 | 4 => scale.copy_lg,
-                        _ => scale.copy,
-                    };
-                    y += page.paragraph(content, area, size, true, Alignment::Left, ctx);
-                }
-                Block::Paragraph(parts) => {
-                    y += page.paragraph(parts, area, copy_size(ctx), false, Alignment::Left, ctx)
-                }
-                Block::Quote(parts) => {
-                    let slot = Rect::new(x + s.s4, y + s.s2, w - s.s8, 0.);
-                    let h =
-                        page.paragraph(parts, slot, copy_size(ctx), false, Alignment::Left, ctx)
-                            + s.s4;
-                    page.fills.push((Rect::new(x, y, w, h), p.surface_sunken));
-                    page.fills
-                        .push((Rect::new(x, y, t.focus_width, h), p.muted));
-                    y += h
-                }
-                Block::Rule => {
-                    page.fills
-                        .push((Rect::new(x, y, w, t.focus_width * 0.5), p.border));
-                    y += t.focus_width * 0.5;
-                }
-                Block::List { start, items } => {
-                    for (i, item) in items.iter().enumerate() {
-                        if i > 0 {
-                            y += if ctx.compact { s.s2 } else { s.s1 }
-                        }
-                        let mut indent = min;
-                        if item.checked.is_some() {
-                            let a = page.action(Action::Task(task));
-                            page.hits.push((Rect::new(x, y, min, min), a));
-                            task += 1;
-                        } else {
-                            let marker = start.map_or_else(
-                                || "•".into(),
-                                |n| format!("{}.", n.saturating_add(i)),
-                            );
-                            let size = copy_size(ctx);
-                            let m = font::measure_text(&marker, size, FontWeight::Regular);
-                            indent = indent.max(m.width + s.s2);
-                            page.fragments.push(Fragment {
-                                rect: Rect::new(x + (indent - m.width) * 0.5, y, m.width, min),
-                                style: Style::default(),
-                                text: marker,
-                                size,
-                                inset: 0.,
-                            });
-                        }
-                        indent += s.s2;
-                        let slot = Rect::new(x + indent, y, w - indent, min);
-                        y += page.paragraph(
-                            &item.content,
-                            slot,
-                            copy_size(ctx),
-                            false,
-                            Alignment::Left,
-                            ctx,
-                        );
-                    }
-                }
-                Block::Table {
-                    headers,
-                    alignments,
-                    rows,
-                } => y += page.table(headers, alignments, rows, area, ctx),
-                Block::Code { .. } => {
-                    let child = &mut self.code[code];
-                    let h = child.height(ctx);
-                    let rect = Rect::new(x, y, w, h);
-                    // Laying it out places the Copy button.
-                    child.layout(rect, ctx);
-                    code_rects.push(rect);
-                    let action = page.action(Action::Copy(code));
-                    page.hits.push((child.copy_bounds(), action));
-                    code += 1;
-                    y += h;
-                }
-            }
-            y += s.s3;
-        }
+        let mut setter = Setter {
+            page: Page::default(),
+            code: &mut self.code,
+            code_rects: Vec::new(),
+            tasks: 0,
+            ctx,
+        };
+        let gap = ctx.theme.spacing.s3;
+        let height = setter.blocks(&self.document.blocks, origin.x, origin.y, width, gap);
+        let (page, code_rects) = (setter.page, setter.code_rects);
         // An action that is no longer the same one must not receive the press or focus.
         for held in [&mut self.active, &mut self.hover, &mut self.pressed] {
             *held = held.filter(|&i| self.page.actions.get(i) == page.actions.get(i));
         }
         self.page = page;
         self.code_rects = code_rects;
-        y - s.s3 - origin.y
+        height
     }
 
     pub(super) fn scroll(&mut self, to: f32, ctx: &UiContext<'_>) -> bool {

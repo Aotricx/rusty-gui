@@ -1,6 +1,8 @@
 //! A dependency-free Markdown subset and lexical highlighting for code fences.
 pub mod highlight;
+mod inline;
 pub mod parser;
 
 pub use highlight::{HighlightSpan, Language, TokenKind, highlight, highlight_line, token_color};
+pub(crate) use parser::Stream;
 pub use parser::{Alignment, Block, Document, Inline, ListItem, parse};
