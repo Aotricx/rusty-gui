@@ -317,6 +317,14 @@ impl Table {
                     self.body.reveal(i);
                 }
             }
+            Key::PageUp | Key::PageDown if self.header.is_none() && !self.rows.is_empty() => {
+                self.selected = self
+                    .body
+                    .page_target(self.selected, key == Key::PageDown, |_| true);
+                if let Some(i) = self.selected {
+                    self.body.reveal(i);
+                }
+            }
             Key::Enter | Key::Character(' ') => {
                 if let Some(j) = self.header {
                     self.cycle(j);

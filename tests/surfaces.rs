@@ -635,3 +635,44 @@ fn list_rejects_its_trailing_edge() {
     click(&mut h, Point::new(r.right() - 0.25, r.center().y));
     assert_eq!(h.widget.selected_index(), Some(0));
 }
+
+#[test]
+fn page_keys_move_a_screen_of_rows_through_long_lists_and_tables() {
+    let theme = Theme::default_dark();
+    let mut ctx = UiContext {
+        theme: &theme,
+        compact: false,
+        scale_factor: 2.,
+        focused: None,
+        focus_visible: true,
+    };
+    let area = Rect::new(0., 0., 400., 400.);
+    let items = (0..1000)
+        .map(|i| ListRowItem::new(i.to_string(), format!("Row {i}")))
+        .collect();
+    let mut list = List::new(items);
+    ctx.focused = Some(list.id());
+    list.layout(area, &ctx);
+    list.handle_event(&key(Key::Home), &ctx);
+    list.handle_event(&key(Key::PageDown), &ctx);
+    let page = list.selected_index().unwrap();
+    assert!(page > 1 && page < 20, "{page}");
+    list.handle_event(&key(Key::PageDown), &ctx);
+    assert_eq!(list.selected_index(), Some(page * 2));
+    list.handle_event(&key(Key::PageUp), &ctx);
+    assert_eq!(list.selected_index(), Some(page));
+
+    let rows = (0..1000)
+        .map(|i| TableRow::new(i.to_string(), vec![format!("Row {i}")]))
+        .collect();
+    let mut table = Table::new(vec![TableColumn::new("name", "Name")], rows);
+    ctx.focused = Some(table.id());
+    table.layout(area, &ctx);
+    table.handle_event(&key(Key::ArrowDown), &ctx);
+    table.handle_event(&key(Key::ArrowDown), &ctx);
+    let start = table.selected_index().unwrap();
+    table.handle_event(&key(Key::PageDown), &ctx);
+    assert!(table.selected_index().unwrap() > start + 1);
+    table.handle_event(&key(Key::PageUp), &ctx);
+    assert_eq!(table.selected_index(), Some(start));
+}

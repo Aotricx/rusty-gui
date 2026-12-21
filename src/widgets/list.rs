@@ -136,6 +136,31 @@ impl Rows {
             (r.bottom() - self.bounds.bottom()).max(0.)
         });
     }
+    /// The row PageUp or PageDown selects: one viewport of rows away from `current`,
+    /// landing on an enabled row.
+    pub fn page_target(
+        &self,
+        current: Option<usize>,
+        down: bool,
+        enabled: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let last = self.len.checked_sub(1)?;
+        let stride = (self.height + self.gap).max(1.);
+        let page = (((self.bounds.height + self.gap) / stride).floor() as usize).max(1);
+        let from = current.unwrap_or(0);
+        if down {
+            let target = from.saturating_add(page).min(last);
+            (target..self.len)
+                .find(|&i| enabled(i))
+                .or_else(|| (0..target).rev().find(|&i| enabled(i)))
+        } else {
+            let target = from.saturating_sub(page).min(last);
+            (0..=target)
+                .rev()
+                .find(|&i| enabled(i))
+                .or_else(|| (target + 1..self.len).find(|&i| enabled(i)))
+        }
+    }
     pub fn node(&self, id: WidgetId, name: &str) -> LayoutNode {
         LayoutNode::new(id, name, WidgetRole::Container, self.bounds)
             .with_clip_policy(ClipPolicy::ScrollViewport)
@@ -522,6 +547,12 @@ impl Widget for List {
                         navigate(self.selected, self.items.len(), key, |i| {
                             !self.items[i].disabled
                         })
+                    }
+                    Key::PageUp | Key::PageDown => {
+                        self.rows
+                            .page_target(self.selected, key == Key::PageDown, |i| {
+                                !self.items[i].disabled
+                            })
                     }
                     Key::Enter | Key::Character(' ') => self.cursor(),
                     _ => None,
