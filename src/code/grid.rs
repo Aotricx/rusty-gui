@@ -24,12 +24,18 @@ pub fn char_cols(c: char) -> usize {
     }
 }
 
-fn advance(col: usize, c: char, tab: usize) -> usize {
+/// The cell after `c` when it starts at cell `col`.
+pub(crate) fn advance(col: usize, c: char, tab: usize) -> usize {
     if c == '\t' {
         col + tab - col % tab
     } else {
         col + char_cols(c)
     }
+}
+
+/// The cell reached after laying out `text` from cell `start`.
+pub(crate) fn cols_after(text: &str, start: usize, tab: usize) -> usize {
+    text.chars().fold(start, |col, c| advance(col, c, tab))
 }
 
 /// Width of `line` in cells.
@@ -38,21 +44,25 @@ pub fn line_cols(line: &str, tab: usize) -> usize {
     if line.is_ascii() && !line.contains('\t') {
         return line.len();
     }
-    line.chars().fold(0, |col, c| advance(col, c, tab))
+    cols_after(line, 0, tab)
 }
 
 /// Cell column of byte offset `byte` within `line`.
 #[must_use]
 pub fn col_of_byte(line: &str, byte: usize, tab: usize) -> usize {
-    line[..byte.min(line.len())]
-        .chars()
-        .fold(0, |col, c| advance(col, c, tab))
+    cols_after(&line[..byte.min(line.len())], 0, tab)
 }
 
 /// Byte offset of the character edge nearest cell position `col` (fractional).
 #[must_use]
 pub fn byte_at_col(line: &str, col: f32, tab: usize) -> usize {
-    let mut at = 0usize;
+    byte_at_col_from(line, 0, col, tab)
+}
+
+/// [`byte_at_col`] for text that starts at cell `start`; `col` counts from the
+/// line's first cell, as `start` does.
+pub(crate) fn byte_at_col_from(line: &str, start: usize, col: f32, tab: usize) -> usize {
+    let mut at = start;
     for (i, c) in line.char_indices() {
         let next = advance(at, c, tab);
         if col < next as f32 {
@@ -89,6 +99,15 @@ pub fn expand_tabs(text: &str, start: usize, tab: usize) -> String {
 /// `cols` cells. Breaks fall after the last space or `-` that fits, else mid-word.
 #[must_use]
 pub fn wrap_breaks(line: &str, cols: usize, tab: usize) -> Vec<usize> {
+    row_starts(line, cols, tab)
+        .into_iter()
+        .map(|(byte, _)| byte)
+        .collect()
+}
+
+/// [`wrap_breaks`] with the cell each continuation row starts at, so painting a
+/// row never has to walk the line before it.
+pub(crate) fn row_starts(line: &str, cols: usize, tab: usize) -> Vec<(usize, usize)> {
     let mut breaks = Vec::new();
     let (mut col, mut row_start_col, mut row_start) = (0usize, 0usize, 0usize);
     let mut soft: Option<(usize, usize)> = None;
@@ -96,7 +115,7 @@ pub fn wrap_breaks(line: &str, cols: usize, tab: usize) -> Vec<usize> {
         let next = advance(col, c, tab);
         if next - row_start_col > cols && i > row_start {
             let (at, at_col) = soft.filter(|&(b, _)| b > row_start).unwrap_or((i, col));
-            breaks.push(at);
+            breaks.push((at, at_col));
             row_start = at;
             row_start_col = at_col;
             soft = None;
@@ -115,7 +134,8 @@ pub fn wrap_breaks(line: &str, cols: usize, tab: usize) -> Vec<usize> {
 pub struct WrapMap {
     cols: Option<usize>,
     tab: usize,
-    counts: Vec<u32>,
+    /// Per line, the byte and cell each continuation row starts at.
+    breaks: Vec<Vec<(usize, usize)>>,
     prefix: Vec<usize>,
     lines: usize,
 }
@@ -127,7 +147,7 @@ impl WrapMap {
         Self {
             cols: None,
             tab: tab.max(1),
-            counts: Vec::new(),
+            breaks: Vec::new(),
             prefix: Vec::new(),
             lines: 1,
         }
@@ -145,19 +165,21 @@ impl WrapMap {
         self.cols
     }
 
-    fn count(&self, doc: &Document, line: usize) -> u32 {
-        let Some(cols) = self.cols else { return 1 };
+    fn starts_of(&self, doc: &Document, line: usize) -> Vec<(usize, usize)> {
+        let Some(cols) = self.cols else {
+            return Vec::new();
+        };
         let s = doc.line(line);
         if s.len() <= cols && s.is_ascii() && !s.contains('\t') {
-            return 1;
+            return Vec::new();
         }
-        wrap_breaks(s, cols, self.tab).len() as u32 + 1
+        row_starts(s, cols, self.tab)
     }
 
     fn reprefix(&mut self, from: usize) {
-        self.prefix.resize(self.counts.len() + 1, 0);
-        for i in from..self.counts.len() {
-            self.prefix[i + 1] = self.prefix[i] + self.counts[i] as usize;
+        self.prefix.resize(self.breaks.len() + 1, 0);
+        for i in from..self.breaks.len() {
+            self.prefix[i + 1] = self.prefix[i] + self.breaks[i].len() + 1;
         }
     }
 
@@ -166,11 +188,11 @@ impl WrapMap {
         self.cols = cols.map(|c| c.max(2));
         self.lines = doc.line_count();
         if self.cols.is_none() {
-            self.counts.clear();
+            self.breaks.clear();
             self.prefix.clear();
             return;
         }
-        self.counts = (0..self.lines).map(|l| self.count(doc, l)).collect();
+        self.breaks = (0..self.lines).map(|l| self.starts_of(doc, l)).collect();
         self.prefix = vec![0];
         self.reprefix(0);
     }
@@ -181,11 +203,11 @@ impl WrapMap {
         if self.cols.is_none() {
             return;
         }
-        let new: Vec<u32> = (edit.first_line..edit.first_line + edit.new_lines)
-            .map(|l| self.count(doc, l))
+        let new: Vec<_> = (edit.first_line..edit.first_line + edit.new_lines)
+            .map(|l| self.starts_of(doc, l))
             .collect();
-        let end = (edit.first_line + edit.old_lines).min(self.counts.len());
-        self.counts.splice(edit.first_line..end, new);
+        let end = (edit.first_line + edit.old_lines).min(self.breaks.len());
+        self.breaks.splice(edit.first_line..end, new);
         self.reprefix(edit.first_line);
     }
 
@@ -216,7 +238,7 @@ impl WrapMap {
     #[must_use]
     pub fn rows_in(&self, line: usize) -> usize {
         if self.cols.is_some() {
-            self.counts.get(line).map_or(1, |&c| c as usize)
+            self.breaks.get(line).map_or(1, |b| b.len() + 1)
         } else {
             1
         }
@@ -238,20 +260,28 @@ impl WrapMap {
     #[must_use]
     pub fn row_span(&self, doc: &Document, line: usize, sub: usize) -> std::ops::Range<usize> {
         let s = doc.line(line);
-        let Some(cols) = self.cols else {
-            return 0..s.len();
+        let breaks = match self.cols.and(self.breaks.get(line)) {
+            Some(b) if !b.is_empty() => b,
+            _ => return 0..s.len(),
         };
-        if self.rows_in(line) == 1 {
-            return 0..s.len();
-        }
-        let b = wrap_breaks(s, cols, self.tab);
-        let start = if sub == 0 {
-            0
-        } else {
-            b.get(sub - 1).copied().unwrap_or(s.len())
+        // A map that has not seen the latest edit still returns whole characters.
+        let snap = |at: usize| {
+            let mut at = at.min(s.len());
+            while !s.is_char_boundary(at) {
+                at -= 1;
+            }
+            at
         };
-        let end = b.get(sub).copied().unwrap_or(s.len());
-        start..end
+        let edge = |n: usize| breaks.get(n).map_or(s.len(), |&(byte, _)| snap(byte));
+        let start = if sub == 0 { 0 } else { edge(sub - 1) };
+        start..edge(sub).max(start)
+    }
+
+    /// The cell, counted from the line's first, where its `sub`-th row starts.
+    pub(crate) fn row_start_col(&self, line: usize, sub: usize) -> usize {
+        sub.checked_sub(1)
+            .and_then(|n| self.breaks.get(line)?.get(n))
+            .map_or(0, |&(_, col)| col)
     }
 }
 
@@ -265,20 +295,15 @@ impl RowMap for WrapMap {
         let start = doc.line_start(line);
         let s = doc.line(line);
         let at = (offset - start).min(s.len());
-        let mut sub = 0;
-        let mut row_start = 0;
-        if let Some(cols) = self.cols {
-            for (n, b) in wrap_breaks(s, cols, self.tab).into_iter().enumerate() {
-                if b <= at {
-                    sub = n + 1;
-                    row_start = b;
-                }
-            }
-        }
-        let base = col_of_byte(s, row_start, self.tab);
+        let sub = self
+            .cols
+            .and(self.breaks.get(line))
+            .map_or(0, |b| b.partition_point(|&(byte, _)| byte <= at));
+        let from = self.row_span(doc, line, sub).start.min(at);
+        let base = self.row_start_col(line, sub);
         (
             self.first_row(line) + sub,
-            col_of_byte(s, at, self.tab) - base,
+            cols_after(&s[from..at], base, self.tab) - base,
         )
     }
 
@@ -286,8 +311,9 @@ impl RowMap for WrapMap {
         let (line, sub) = self.line_at_row(row);
         let s = doc.line(line);
         let span = self.row_span(doc, line, sub);
-        let base = col_of_byte(s, span.start, self.tab);
-        let mut at = byte_at_col(s, (base + col) as f32, self.tab).clamp(span.start, span.end);
+        let base = self.row_start_col(line, sub);
+        let row_text = &s[span.clone()];
+        let mut at = span.start + byte_at_col_from(row_text, base, (base + col) as f32, self.tab);
         // A wrapped row's end is the next row's start; stay on this row.
         if sub + 1 < self.rows_in(line) && at == span.end {
             at = s[..at]

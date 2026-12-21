@@ -3,14 +3,14 @@
 
 use super::{
     card::{focus, ink},
-    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs},
+    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs, visible, visible_cells},
     copy_size,
 };
 use crate::{
     Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
     MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
-    code::{byte_at_col, col_of_byte, line_cols, wrap_breaks},
+    code::{byte_at_col, byte_at_col_from, cols_after, line_cols, row_starts},
     diff::{DiffLayout, DiffModel, DisplayMap, Row},
     font,
     input::CursorIcon,
@@ -20,13 +20,14 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
 };
 
-/// Below this width the side-by-side layout falls back to unified.
-const SPLIT_MIN_WIDTH: f32 = 640.;
+/// Below this many widest spacing steps the side-by-side layout falls back to
+/// unified.
+const SPLIT_MIN_STEPS: f32 = 20.;
 const TAB: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +95,11 @@ pub struct DiffView {
     m: Metrics,
     heights: Vec<u32>,
     prefix: Vec<usize>,
+    /// Where each wrapped row of a line continues, by display row and whether
+    /// it is the right pane. Filled with `heights`.
+    breaks: HashMap<(usize, bool), Vec<(usize, usize)>>,
+    /// Widest line in cells, found once per row plan.
+    widest: Option<usize>,
     wrap_cols: usize,
     geom: [PaneGeom; 2],
     current: usize,
@@ -135,6 +141,8 @@ impl DiffView {
             },
             heights: Vec::new(),
             prefix: Vec::new(),
+            breaks: HashMap::new(),
+            widest: None,
             wrap_cols: 0,
             geom: [PaneGeom {
                 x: 0.,
@@ -334,6 +342,11 @@ impl DiffView {
             .set((self.effective, self.context, self.expanded.len()));
         self.needs_wrap = true;
         self.sel = None;
+        // Row numbers now name other lines.
+        self.heights.clear();
+        self.prefix.clear();
+        self.breaks.clear();
+        self.widest = None;
     }
 
     // ---- geometry ----------------------------------------------------------
@@ -406,12 +419,14 @@ impl DiffView {
         let pad = ctx.theme.spacing.s2;
         let num = self.digits() as f32 * self.m.cw + pad * 2.;
         let marker = self.m.cw + pad;
-        self.effective =
-            if self.pref == DiffLayout::SideBySide && v.width >= SPLIT_MIN_WIDTH && !ctx.compact {
-                DiffLayout::SideBySide
-            } else {
-                DiffLayout::Unified
-            };
+        self.effective = if self.pref == DiffLayout::SideBySide
+            && v.width >= ctx.theme.spacing.s8 * SPLIT_MIN_STEPS
+            && !ctx.compact
+        {
+            DiffLayout::SideBySide
+        } else {
+            DiffLayout::Unified
+        };
         if self.effective == DiffLayout::SideBySide {
             let half = ((v.width - 1.) * 0.5).floor();
             for (i, x) in [v.x, v.x + half + 1.].into_iter().enumerate() {
@@ -446,6 +461,7 @@ impl DiffView {
             .fold(f32::MAX, f32::min);
         let cols = ((code_w / self.m.cw).floor() as usize).max(8);
         self.wrap_cols = cols;
+        self.breaks.clear();
         if !self.wrap {
             self.heights.clear();
             self.prefix.clear();
@@ -457,21 +473,24 @@ impl DiffView {
         let mut prefix = Vec::with_capacity(n + 1);
         prefix.push(0usize);
         for i in 0..n {
-            let row = self.map.row(&self.model, i);
-            let h = row.as_ref().map_or(1, |r| {
-                panes
-                    .iter()
-                    .filter_map(|&p| self.text_for(r, p))
-                    .map(|t| {
-                        if t.len() <= cols && t.is_ascii() && !t.contains('\t') {
-                            1
-                        } else {
-                            wrap_breaks(t, cols, TAB).len() + 1
-                        }
-                    })
-                    .max()
-                    .unwrap_or(1)
-            });
+            let mut h = 1;
+            let mut found = Vec::new();
+            if let Some(r) = self.map.row(&self.model, i) {
+                for &p in &panes {
+                    let Some(t) = self.text_for(&r, p) else {
+                        continue;
+                    };
+                    if t.len() <= cols && t.is_ascii() && !t.contains('\t') {
+                        continue;
+                    }
+                    let starts = row_starts(t, cols, TAB);
+                    if !starts.is_empty() {
+                        h = h.max(starts.len() + 1);
+                        found.push(((i, p == Pane::Right), starts));
+                    }
+                }
+            }
+            self.breaks.extend(found);
             heights.push(h as u32);
             prefix.push(prefix[i] + h);
         }
@@ -498,6 +517,23 @@ impl DiffView {
             }
         }
         max
+    }
+
+    /// Bytes of `text` on sub-row `sub` of display row `i`, and the cell it
+    /// starts at.
+    fn sub_row(&self, i: usize, pane: Pane, sub: usize, text: &str) -> (usize, usize, usize) {
+        let breaks = self
+            .breaks
+            .get(&(i, pane == Pane::Right))
+            .map_or(&[][..], Vec::as_slice);
+        let edge = |n: usize| breaks.get(n).copied();
+        let (start, col) = if sub == 0 {
+            (0, 0)
+        } else {
+            edge(sub - 1).unwrap_or((text.len(), 0))
+        };
+        let end = edge(sub).map_or(text.len(), |(byte, _)| byte);
+        (start, end.max(start), col)
     }
 
     // ---- selection -----------------------------------------------------------
@@ -531,15 +567,8 @@ impl DiffView {
         let col =
             (pos.x - g.code_x + if self.wrap { 0. } else { self.pane.offset().x }) / self.m.cw;
         let byte = if self.wrap && self.rows_of(i) > 1 {
-            let b = wrap_breaks(text, self.wrap_cols, TAB);
-            let start = if sub == 0 {
-                0
-            } else {
-                b.get(sub - 1).copied().unwrap_or(text.len())
-            };
-            let end = b.get(sub).copied().unwrap_or(text.len());
-            let base = col_of_byte(text, start, TAB) as f32;
-            byte_at_col(text, base + col, TAB).clamp(start, end)
+            let (start, end, base) = self.sub_row(i, pane, sub, text);
+            start + byte_at_col_from(&text[start..end], base, base as f32 + col, TAB)
         } else {
             byte_at_col(text, col, TAB)
         };
@@ -778,35 +807,36 @@ impl DiffView {
         } else {
             col.add_text
         };
-        let ranges: Vec<Range<usize>> = pair
+        let ranges = pair
             .map(|(o, n)| {
                 let (l, r) = self.model.intra(o, n);
                 if new_side { r } else { l }
             })
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| char_to_byte(text, r))
-            .collect();
-        let breaks = if self.rows_of(i) > 1 {
-            wrap_breaks(text, self.wrap_cols, TAB)
-        } else {
-            Vec::new()
-        };
+            .unwrap_or_default();
+        let ranges = chars_to_bytes(text, ranges);
         let scroll_x = if self.wrap { 0. } else { self.pane.offset().x };
         let sel = self.sel.filter(|s| s.pane == pane);
         let clip = Rect::new(g.code_x, top, g.code_w, height);
         c.push_clip(clip);
-        for sub in 0..self.rows_of(i) {
-            let start = if sub == 0 {
-                0
-            } else {
-                breaks.get(sub - 1).copied().unwrap_or(text.len())
-            };
-            let end = breaks.get(sub).copied().unwrap_or(text.len());
+        // A wrapped line may be far taller than the view: only its rows in sight.
+        let v = self.pane.viewport;
+        let last = (((v.bottom() - top) / self.m.row).max(0.).ceil() as usize).min(self.rows_of(i));
+        let first = (((v.y - top) / self.m.row).max(0.) as usize).min(last);
+        for sub in first..last {
+            let (start, end, base) = self.sub_row(i, pane, sub, text);
             let y = top + sub as f32 * self.m.row;
-            let base = col_of_byte(text, start, TAB);
+            let cells = visible_cells(scroll_x, g.code_w, self.m.cw);
+            let (vis, vis_col) = visible(text, start..end, base, TAB, cells);
+            let walked = Cell::new((vis.start, vis_col));
             let x_of = |b: usize| {
-                g.code_x - scroll_x + (col_of_byte(text, b, TAB) - base) as f32 * self.m.cw
+                let b = b.clamp(vis.start, vis.end);
+                let (mut at, mut col) = walked.get();
+                if b < at {
+                    (at, col) = (vis.start, vis_col);
+                }
+                col = cols_after(&text[at..b], col, TAB);
+                walked.set((b, col));
+                g.code_x - scroll_x + (col - base) as f32 * self.m.cw
             };
             for r in &ranges {
                 let (a, b) = (r.start.max(start), r.end.min(end));
@@ -843,9 +873,10 @@ impl DiffView {
                 ctx,
                 &self.m,
                 text,
-                start..end,
+                vis.clone(),
+                vis_col,
                 &tokens,
-                g.code_x - scroll_x,
+                x_of(vis.start),
                 y,
                 TAB,
                 text_bg,
@@ -917,9 +948,18 @@ struct Colors {
     fold: Color,
 }
 
-fn char_to_byte(s: &str, r: Range<usize>) -> Range<usize> {
-    let at = |n: usize| s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
-    at(r.start)..at(r.end)
+/// Byte ranges of the character ranges [`DiffModel::intra`] reports.
+fn chars_to_bytes(s: &str, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    if ranges.is_empty() || s.is_ascii() {
+        return ranges;
+    }
+    // Lines this long are only ever reported whole.
+    if s.len() > 10_000 {
+        return std::iter::once(0..s.len()).collect();
+    }
+    let edges: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+    let at = |n: usize| edges.get(n).copied().unwrap_or(s.len());
+    ranges.into_iter().map(|r| at(r.start)..at(r.end)).collect()
 }
 
 /// The plan held before the first rebuild.
@@ -975,7 +1015,12 @@ impl Widget for DiffView {
         let extra = if self.wrap {
             0.
         } else {
-            let widest = self.max_cols() as f32 * self.m.cw;
+            let cols = match self.widest {
+                Some(cols) => cols,
+                None => self.max_cols(),
+            };
+            self.widest = Some(cols);
+            let widest = cols as f32 * self.m.cw;
             let code_w = self.geom[0].code_w;
             (widest + self.m.cw * 2. - code_w).max(0.)
         };
@@ -1070,9 +1115,10 @@ impl Widget for DiffView {
                         0.
                     };
                     self.auto = (outside != 0.).then_some(outside);
-                    if let Some((_, row, byte)) =
-                        self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)), pane)
-                    {
+                    if let Some((_, row, byte)) = self.hit(
+                        Point::new(pos.x, pos.y.clamp(v.y, (v.bottom() - 1.).max(v.y))),
+                        pane,
+                    ) {
                         if let Some(s) = &mut self.sel {
                             s.head = (row, byte);
                         }
@@ -1188,7 +1234,7 @@ impl Widget for DiffView {
                     if let Some((_, row, byte)) = self.hit(
                         Point::new(
                             self.last_pointer.x,
-                            self.last_pointer.y.clamp(v.y, v.bottom() - 1.),
+                            self.last_pointer.y.clamp(v.y, (v.bottom() - 1.).max(v.y)),
                         ),
                         pane,
                     ) {

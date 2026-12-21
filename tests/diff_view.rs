@@ -368,3 +368,54 @@ fn idle_view_never_asks_for_ticks() {
     let r = v.handle_event(&Event::PointerMove(Point::new(50., 50.)), c);
     assert!(!r.request_tick);
 }
+
+#[test]
+fn a_huge_one_line_diff_paints_only_what_is_on_screen() {
+    let theme = Theme::default_dark();
+    let c = &UiContext {
+        theme: &theme,
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
+    let old = "word\t".repeat(400_000);
+    let new = format!("{old}end");
+    for wrap in [true, false] {
+        let mut v = DiffView::new(DiffModel::from_texts(&old, &new, DiffOptions::default()));
+        v.set_wrap(wrap);
+        v.layout(R, c);
+        let mut px = Pixmap::new(940, 430, 1.);
+        v.paint(&mut px.canvas(), c);
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            v.layout(R, c);
+            v.paint(&mut px.canvas(), c);
+        }
+        assert!(
+            start.elapsed().as_secs() < 20,
+            "{wrap}: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn dragging_in_a_collapsed_view_does_not_panic() {
+    let theme = Theme::default_dark();
+    let c = &UiContext {
+        theme: &theme,
+        compact: false,
+        scale_factor: 1.,
+        focused: None,
+        focus_visible: false,
+    };
+    let mut v = DiffView::new(sample());
+    v.layout(R, c);
+    let p = Point::new(R.x + 200., R.y + 10.);
+    v.handle_event(&down(p), c);
+    v.layout(Rect::new(R.x, R.y, R.width, 0.), c);
+    v.handle_event(&Event::PointerMove(Point::new(p.x, p.y + 50.)), c);
+    v.handle_event(&Event::Tick { dt_ms: 16. }, c);
+    v.handle_event(&up(p), c);
+}

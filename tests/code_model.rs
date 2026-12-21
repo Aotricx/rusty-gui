@@ -468,3 +468,21 @@ fn comments_toggle_after_unicode_indentation() {
         assert!(m.text().contains("// "));
     }
 }
+
+#[test]
+fn wrapped_rows_keep_tab_columns() {
+    let doc = Document::new("a\tbb ccc\tdddd 日本語 e\tf".repeat(3));
+    let mut w = WrapMap::new(4);
+    w.rebuild(&doc, Some(9));
+    let line = doc.line(0);
+    for sub in 0..w.rows_in(0) {
+        let span = w.row_span(&doc, 0, sub);
+        let row = w.first_row(0) + sub;
+        for (at, _) in line[span.clone()].char_indices() {
+            let at = span.start + at;
+            let col = col_of_byte(line, at, 4) - col_of_byte(line, span.start, 4);
+            assert_eq!(w.row_col(&doc, at), (row, col));
+            assert_eq!(w.offset_at(&doc, row, col), at);
+        }
+    }
+}

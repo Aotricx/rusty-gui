@@ -527,3 +527,38 @@ fn goto_line_and_set_text_reset() {
     assert_eq!(e.scroll_offset().y, 0.);
     assert!(!e.model().can_undo());
 }
+
+#[test]
+fn a_huge_line_costs_only_what_is_on_screen() {
+    let theme = Theme::default_dark();
+    let c = ctx(&theme, None, false);
+    let line = "word\t".repeat(400_000);
+    for wrap in [true, false] {
+        let mut e = CodeEditor::new(line.clone(), Lang::Rust).wrapped(wrap);
+        e.layout(R, &c);
+        let mut px = Pixmap::new(740, 380, 1.);
+        e.paint(&mut px.canvas(), &c);
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            e.paint(&mut px.canvas(), &c);
+        }
+        assert!(
+            start.elapsed().as_secs() < 20,
+            "{wrap}: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn dragging_in_a_collapsed_pane_does_not_panic() {
+    let (mut e, theme) = setup("one\ntwo\n", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    let p = Point::new(R.x + 100., R.y + 10.);
+    e.handle_event(&down(p, Modifiers::default()), &c);
+    e.layout(Rect::new(R.x, R.y, R.width, 0.), &c);
+    e.handle_event(&Event::PointerMove(Point::new(p.x, p.y + 50.)), &c);
+    e.handle_event(&Event::Tick { dt_ms: 16. }, &c);
+    e.handle_event(&up(p), &c);
+}
