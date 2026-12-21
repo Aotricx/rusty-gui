@@ -355,9 +355,14 @@ pub(in crate::platform) mod desktop {
                 crate::paint::record_native(self.widget.as_ref(), &ctx, bounds.size(), bg)
             };
             let mut scene_rects = None;
-            if let Some(scene) = self.scene.as_ref().or(recorded.as_ref()) {
+            let recorded = recorded.map(std::sync::Arc::new);
+            if let Some(scene) = self.scene.as_ref().or(recorded.as_deref()) {
                 self.painter.invalidate();
-                let change = self.tracker.compute(scene);
+                // A recorded scene is only made when the window has no scene of its own.
+                let change = match &recorded {
+                    Some(owned) => self.tracker.compute_shared(owned.clone()),
+                    None => self.tracker.compute(scene),
+                };
                 if CpuRenderer::new()
                     .render(&mut self.surface, scene, &change)
                     .is_ok()

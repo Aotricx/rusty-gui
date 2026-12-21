@@ -1470,10 +1470,14 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
     // An explicit window scene takes precedence over the widget's recorded scene.
-    let scene = window.scene.as_ref().or(recorded.as_ref());
+    let recorded = recorded.map(std::sync::Arc::new);
+    let scene = window.scene.as_ref().or(recorded.as_deref());
     let mut damage = if let Some(scene) = scene {
         painter.invalidate();
-        present.tracker.compute(scene)
+        match (&window.scene, &recorded) {
+            (None, Some(owned)) => present.tracker.compute_shared(owned.clone()),
+            _ => present.tracker.compute(scene),
+        }
     } else {
         present.tracker.reset();
         match foreground {

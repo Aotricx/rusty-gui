@@ -1,5 +1,7 @@
 //! Frame-to-frame visual damage representation and `DamageTracker`.
 
+use std::sync::Arc;
+
 use crate::geometry::Rect;
 use crate::scene::primitive::rect_is_finite;
 use crate::scene::recorder::{DrawCommand, Scene};
@@ -40,7 +42,7 @@ impl Damage {
 /// focus rings, and shadows so moving overlays or shadows never leave residual pixels.
 #[derive(Debug, Clone, Default)]
 pub struct DamageTracker {
-    previous: Option<Scene>,
+    previous: Option<Arc<Scene>>,
     force_full: bool,
     font_generation: u64,
 }
@@ -69,9 +71,26 @@ impl DamageTracker {
     }
 
     /// Compares `current` against the previously tracked scene, updates internal state,
-    /// and returns the resulting [`Damage`].
+    /// and returns the resulting [`Damage`]. The scene is copied only when it changed;
+    /// a caller that already owns it can use [`Self::compute_shared`] and copy nothing.
     #[must_use]
     pub fn compute(&mut self, current: &Scene) -> Damage {
+        let damage = self.damage_to(current);
+        if damage != Damage::None {
+            self.previous = Some(Arc::new(current.clone()));
+        }
+        damage
+    }
+
+    /// Like [`Self::compute`], keeping a reference to `current` instead of a copy.
+    #[must_use]
+    pub fn compute_shared(&mut self, current: Arc<Scene>) -> Damage {
+        let damage = self.damage_to(&current);
+        self.previous = Some(current);
+        damage
+    }
+
+    fn damage_to(&mut self, current: &Scene) -> Damage {
         // Text primitives retain their strings when the selected family changes.
         let generation = crate::font::generation();
         let fonts_changed = self.font_generation != generation;
@@ -84,7 +103,6 @@ impl DamageTracker {
         } else {
             Damage::Full
         };
-        self.previous = Some(current.clone());
         damage
     }
 
@@ -209,4 +227,27 @@ fn merge_damage_rects(mut rects: impl Iterator<Item = Rect>) -> (Damage, usize) 
         },
         comparisons,
     )
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+    use crate::Color;
+
+    fn scene(shade: u8) -> Scene {
+        Scene::empty(Color::rgb(shade, shade, shade))
+    }
+
+    #[test]
+    fn a_shared_scene_is_kept_without_a_copy() {
+        let mut tracker = DamageTracker::new();
+        let first = Arc::new(scene(1));
+        assert_eq!(tracker.compute_shared(Arc::clone(&first)), Damage::Full);
+        assert_eq!(Arc::strong_count(&first), 2);
+        assert_eq!(tracker.compute(&scene(1)), Damage::None);
+        // An unchanged scene is not copied over the one already held.
+        assert_eq!(Arc::strong_count(&first), 2);
+        assert_eq!(tracker.compute(&scene(2)), Damage::Full);
+        assert_eq!(Arc::strong_count(&first), 1);
+    }
 }
