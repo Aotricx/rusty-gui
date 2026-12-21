@@ -1,8 +1,10 @@
 //! A tool-approval request with risk level, keyboard shortcuts and resolved states.
-use super::common::{Chrome, Doc, Model, Shell, Stop, metrics, model_widget, text_width};
+use super::common::{
+    Chrome, Cmd, Doc, Model, Shell, Stop, metrics, model_widget, para_height, text_width,
+};
 use crate::{
-    AccessRole, Event, EventResponse, IconName, Key, LivePoliteness, Point, Rect, Semantics,
-    UiContext, widgets::ActivityState, widgets::ButtonVariant,
+    AccessRole, Color, Event, EventResponse, IconName, Key, LivePoliteness, Point, Rect, Semantics,
+    UiContext, font, untrusted::display_text, widgets::ActivityState, widgets::ButtonVariant,
 };
 
 /// How consequential approving the request is.
@@ -77,6 +79,11 @@ const ALWAYS: u64 = 2;
 const APPROVE: u64 = 3;
 
 /// Approval card. Y approves, N or Escape denies, A always allows while the card has focus.
+///
+/// A card that took focus by itself ([`Confirmation::with_autofocus`]) ignores Y and A until the
+/// user moves focus with Tab or an arrow key or presses on the card, so keys typed elsewhere a
+/// moment earlier cannot approve anything. A card too short for its text scrolls the text and
+/// keeps the buttons on screen.
 #[derive(Debug)]
 pub struct Confirmation {
     shell: Shell,
@@ -87,6 +94,13 @@ pub struct Confirmation {
     state: ConfirmationState,
     decision: Option<Decision>,
     autofocus: bool,
+    /// Took focus by itself, so the key hint has two wordings of possibly different height.
+    guarded: bool,
+    /// Whether the letter keys may approve.
+    armed: bool,
+    scroll: f32,
+    /// Scrolling region and its furthest offset from the last layout.
+    overflow: Option<(Rect, f32)>,
 }
 
 impl Confirmation {
@@ -102,6 +116,10 @@ impl Confirmation {
             state: ConfirmationState::Pending,
             decision: None,
             autofocus: false,
+            guarded: false,
+            armed: true,
+            scroll: 0.,
+            overflow: None,
         }
     }
     /// Names the tool being requested.
@@ -126,6 +144,8 @@ impl Confirmation {
     #[must_use]
     pub fn with_autofocus(mut self, autofocus: bool) -> Self {
         self.autofocus = autofocus;
+        self.guarded = autofocus;
+        self.armed = !autofocus;
         self
     }
     /// Current state.
@@ -169,6 +189,197 @@ impl Confirmation {
     }
 }
 
+impl Confirmation {
+    /// Icon, title, risk, description and tool from `top`; returns where they end.
+    fn body(&self, d: &mut Doc, o: Point, w: f32, top: f32, ctx: &UiContext<'_>) -> f32 {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let m = metrics(ctx);
+        let ix = o.x + m.pad;
+        let iw = (w - m.pad * 2.).max(1.);
+        let mut y = top;
+        let rw = text_width(self.risk.label(), m.label);
+        d.icon(
+            Rect::new(ix, y + (m.row - m.icon) * 0.5, m.icon, m.icon),
+            self.risk.icon(),
+            self.risk_ink(ctx),
+        );
+        let tx = ix + m.icon + s.s2;
+        let lead = ((m.row - font::line_height(m.copy)) * 0.5).max(0.);
+        let title_w = (iw - m.icon - rw - s.s4).max(1.);
+        let title_h = d.para(tx, y + lead, title_w, &self.title, m.copy, p.text);
+        d.text(
+            Rect::new(ix + iw - rw, y, rw, m.row),
+            self.risk.label(),
+            m.label,
+            p.muted,
+        );
+        y += (title_h + lead * 2.).max(m.row);
+        let avail = (iw - m.icon - s.s2).max(1.);
+        y += d.para(tx, y, avail, &self.description, m.copy, p.muted);
+        if let Some(tool) = &self.tool {
+            y += s.s2;
+            let tool = display_text(tool);
+            let cw = (text_width(&tool, m.label) + s.s3 * 2.).min(avail);
+            let inner = (cw - s.s3 * 2.).max(1.);
+            let text_h = para_height(&tool, m.label, inner);
+            let chip_h = (text_h + s.s1 * 2.).max(t.control_heights.xs);
+            let radius = if text_h > font::line_height(m.label) * 1.5 {
+                t.radii.control()
+            } else {
+                t.radii.pill
+            };
+            d.rect(
+                Rect::new(tx, y, cw, chip_h),
+                radius,
+                Some(p.surface_sunken),
+                None,
+            );
+            d.para(
+                tx + s.s3,
+                y + (chip_h - text_h) * 0.5,
+                inner,
+                &tool,
+                m.label,
+                p.muted,
+            );
+            y += chip_h;
+        }
+        y
+    }
+
+    fn risk_ink(&self, ctx: &UiContext<'_>) -> Color {
+        let p = &ctx.theme.palette;
+        match self.risk {
+            RiskLevel::Low => p.muted,
+            RiskLevel::Medium => p.warning,
+            RiskLevel::High => p.danger,
+        }
+    }
+
+    /// Key hint and buttons, or the resolved row, from `top`; returns where they end.
+    fn footer(
+        &self,
+        d: &mut Doc,
+        o: Point,
+        w: f32,
+        top: f32,
+        scrolls: bool,
+        ctx: &UiContext<'_>,
+    ) -> f32 {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let p = &t.palette;
+        let m = metrics(ctx);
+        let ix = o.x + m.pad;
+        let iw = (w - m.pad * 2.).max(1.);
+        let tx = ix + m.icon + s.s2;
+        let mut y = top;
+        if !self.pending() {
+            let state = match self.state {
+                ConfirmationState::Denied => ActivityState::Failed,
+                _ => ActivityState::Done,
+            };
+            d.status(Point::new(ix + m.icon * 0.5, y + m.row * 0.5), state);
+            d.text(
+                Rect::new(tx, y, iw - m.icon - s.s2, m.row),
+                self.state.label(),
+                m.copy,
+                p.text,
+            );
+            return y + m.row;
+        }
+        const ARMED: &str = "Keys: Y approve · N deny · A always allow";
+        const UNARMED: &str = "Keys: N deny · Tab enables Y approve and A always allow";
+        let hint = if scrolls {
+            "Scroll or Page Down to read all"
+        } else if self.armed {
+            ARMED
+        } else {
+            UNARMED
+        };
+        let mut hint_h = d.para(ix, y, iw, hint, m.label, p.muted);
+        if self.guarded && !scrolls {
+            // Arming must not move the buttons under a press.
+            let other = if self.armed { UNARMED } else { ARMED };
+            hint_h = hint_h.max(para_height(other, m.label, iw));
+        }
+        y += hint_h + s.s2;
+        let specs = [
+            (DENY, "Deny", ButtonVariant::Secondary, "N"),
+            (ALWAYS, "Always allow", ButtonVariant::Ghost, "A"),
+            (APPROVE, "Approve", ButtonVariant::Primary, "Y"),
+        ];
+        let widths: Vec<f32> = specs
+            .iter()
+            .map(|(_, l, _, _)| (text_width(l, m.copy) + s.s3 * 2.).max(m.row))
+            .collect();
+        let gap = m.gap.max(s.s2);
+        let total: f32 = widths.iter().sum::<f32>() + gap * 2.;
+        let mut x = ix + (iw - total).max(0.);
+        for (i, (key, label, variant, hint)) in specs.iter().enumerate() {
+            if total > iw && x > ix && x + widths[i] > ix + iw {
+                x = ix;
+                y += m.row + gap;
+            }
+            d.stop(
+                Stop::new(*key, Rect::new(x, y, widths[i].min(iw), m.row), *label)
+                    .chrome(Chrome::Button(*variant))
+                    .arrow()
+                    .shortcut(*hint),
+            );
+            x += widths[i] + gap;
+        }
+        y + m.row
+    }
+
+    /// The card at `width`; `height` pins the footer and scrolls the body to fit.
+    fn compose(&self, o: Point, w: f32, height: Option<f32>, ctx: &UiContext<'_>) -> Doc {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let m = metrics(ctx);
+        let mut d = Doc::new();
+        let top = o.y + m.pad;
+        let y = match height {
+            None => {
+                let y = self.body(&mut d, o, w, top, ctx) + s.s3;
+                self.footer(&mut d, o, w, y, false, ctx)
+            }
+            Some(h) => {
+                let body_h = self.body(&mut Doc::new(), o, w, top, ctx) - top;
+                let footer_h = self.footer(&mut Doc::new(), o, w, 0., true, ctx);
+                let view_h = (h - m.pad * 2. - footer_h - s.s3).max(0.);
+                let view = Rect::new(o.x, top, w, view_h);
+                let max = (body_h - view_h).max(0.);
+                d.overflow = Some((view, max));
+                d.cmds.push(Cmd::Clip(view));
+                self.body(&mut d, o, w, top - self.scroll.min(max), ctx);
+                d.cmds.push(Cmd::Unclip);
+                self.footer(&mut d, o, w, view.bottom() + s.s3, true, ctx)
+            }
+        };
+        d.height = y + m.pad - o.y;
+        d.card_behind(Rect::new(o.x, o.y, w, d.height), t);
+        if self.pending() {
+            d.rect(
+                Rect::new(o.x, o.y, w, d.height),
+                t.radii.lg,
+                None,
+                Some((t.focus_width, self.risk_ink(ctx))),
+            );
+        }
+        d
+    }
+
+    fn scroll_by(&mut self, delta: f32) -> bool {
+        let max = self.overflow.map_or(0., |(_, max)| max);
+        let old = self.scroll;
+        self.scroll = (old + delta).clamp(0., max);
+        self.scroll != old
+    }
+}
+
 impl Model for Confirmation {
     fn shell(&self) -> &Shell {
         &self.shell
@@ -177,118 +388,30 @@ impl Model for Confirmation {
         &mut self.shell
     }
     fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
-        let t = ctx.theme;
-        let s = t.spacing;
-        let p = &t.palette;
-        let m = metrics(ctx);
-        let mut d = Doc::new();
-        let ix = o.x + m.pad;
-        let iw = (w - m.pad * 2.).max(1.);
-        let mut y = o.y + m.pad;
-        let risk_ink = match self.risk {
-            RiskLevel::Low => p.muted,
-            RiskLevel::Medium => p.warning,
-            RiskLevel::High => p.danger,
-        };
-        let rw = text_width(self.risk.label(), m.label);
-        d.icon(
-            Rect::new(ix, y + (m.row - m.icon) * 0.5, m.icon, m.icon),
-            self.risk.icon(),
-            risk_ink,
-        );
-        let tx = ix + m.icon + s.s2;
-        d.text(
-            Rect::new(tx, y, (iw - m.icon - rw - s.s4).max(0.), m.row),
-            &self.title,
-            m.copy,
-            p.text,
-        );
-        d.text(
-            Rect::new(ix + iw - rw, y, rw, m.row),
-            self.risk.label(),
-            m.label,
-            p.muted,
-        );
-        y += m.row;
-        y += d.para(
-            tx,
-            y,
-            (iw - m.icon - s.s2).max(1.),
-            &self.description,
-            m.copy,
-            p.muted,
-        );
-        if let Some(tool) = &self.tool {
-            y += s.s2;
-            let chip_h = t.control_heights.xs;
-            let cw = (text_width(tool, m.label) + s.s3 * 2.).min(iw - m.icon - s.s2);
-            let chip = Rect::new(tx, y, cw, chip_h);
-            d.rect(chip, t.radii.pill, Some(p.surface_sunken), None);
-            d.text_center(chip, tool, m.label, p.muted);
-            y += chip_h;
-        }
-        y += s.s3;
-        if self.pending() {
-            let hint = "Keys: Y approve · N deny · A always allow";
-            y += d.para(ix, y, iw, hint, m.label, p.muted) + s.s2;
-            let specs = [
-                (DENY, "Deny", ButtonVariant::Secondary, "N"),
-                (ALWAYS, "Always allow", ButtonVariant::Ghost, "A"),
-                (APPROVE, "Approve", ButtonVariant::Primary, "Y"),
-            ];
-            let widths: Vec<f32> = specs
-                .iter()
-                .map(|(_, l, _, _)| (text_width(l, m.copy) + s.s3 * 2.).max(m.row))
-                .collect();
-            let gap = m.gap.max(s.s2);
-            let total: f32 = widths.iter().sum::<f32>() + gap * 2.;
-            let mut x = ix + (iw - total).max(0.);
-            for (i, (key, label, variant, hint)) in specs.iter().enumerate() {
-                if total > iw && x > ix && x + widths[i] > ix + iw {
-                    x = ix;
-                    y += m.row + gap;
-                }
-                d.stop(
-                    Stop::new(*key, Rect::new(x, y, widths[i].min(iw), m.row), *label)
-                        .chrome(Chrome::Button(*variant))
-                        .arrow()
-                        .shortcut(*hint),
-                );
-                x += widths[i] + gap;
-            }
-            y += m.row;
+        self.compose(o, w, None, ctx)
+    }
+    fn build_bounded(&self, o: Point, w: f32, h: f32, ctx: &UiContext<'_>) -> Doc {
+        let d = self.compose(o, w, None, ctx);
+        if d.height <= h + 0.5 {
+            d
         } else {
-            let (state, ink) = match self.state {
-                ConfirmationState::Denied => (ActivityState::Failed, p.text),
-                _ => (ActivityState::Done, p.text),
-            };
-            d.status(Point::new(ix + m.icon * 0.5, y + m.row * 0.5), state);
-            d.text(
-                Rect::new(tx, y, iw - m.icon - s.s2, m.row),
-                self.state.label(),
-                m.copy,
-                ink,
-            );
-            y += m.row;
+            self.compose(o, w, Some(h), ctx)
         }
-        y += m.pad;
-        d.height = y - o.y;
-        d.card_behind(Rect::new(o.x, o.y, w, d.height), t);
-        if self.pending() {
-            d.rect(
-                Rect::new(o.x, o.y, w, d.height),
-                t.radii.lg,
-                None,
-                Some((t.focus_width, risk_ink)),
-            );
-        }
-        d
+    }
+    fn laid_out(&mut self, doc: &Doc) {
+        self.overflow = doc.overflow;
+        self.scroll = self.scroll.min(doc.overflow.map_or(0., |(_, max)| max));
     }
     fn semantics(&self) -> Semantics {
         if self.pending() {
             Semantics::new(AccessRole::Alert)
                 .named(format!("Approval required: {}", self.title))
-                .described(format!("{}. {}", self.risk.label(), self.description))
+                .described(match &self.tool {
+                    Some(tool) => {
+                        format!("{}. Tool: {tool}. {}", self.risk.label(), self.description)
+                    }
+                    None => format!("{}. {}", self.risk.label(), self.description),
+                })
                 .live(LivePoliteness::Assertive)
         } else {
             Semantics::new(AccessRole::Status)
@@ -313,7 +436,12 @@ impl Model for Confirmation {
         }
     }
     fn pre_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
-        if self.autofocus && self.pending() && !matches!(e, Event::PointerDown { .. }) {
+        if matches!(e, Event::PointerDown { .. }) {
+            // A press is the user choosing this card: nothing left to steal, keys may approve.
+            self.autofocus = false;
+            self.armed = true;
+        }
+        if self.autofocus && self.pending() {
             self.autofocus = false;
             // Land on the safest choice first.
             self.shell.nav.focus_on(DENY);
@@ -322,6 +450,10 @@ impl Model for Confirmation {
                 needs_repaint: true,
                 ..EventResponse::IGNORED
             });
+        }
+        if let Event::Scroll { pos, delta_y, .. } = e {
+            let inside = self.overflow.is_some_and(|(r, _)| r.contains(*pos));
+            return (inside && self.scroll_by(*delta_y)).then_some(EventResponse::HANDLED_REPAINT);
         }
         let Event::KeyDown { key, modifiers, .. } = e else {
             return None;
@@ -334,7 +466,21 @@ impl Model for Confirmation {
         {
             return None;
         }
+        if matches!(key, Key::PageUp | Key::PageDown) {
+            let page = self.overflow.map_or(0., |(r, _)| r.height);
+            let step = if *key == Key::PageUp { -page } else { page };
+            return self
+                .scroll_by(step)
+                .then_some(EventResponse::HANDLED_REPAINT);
+        }
+        if matches!(
+            key,
+            Key::Tab | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End
+        ) {
+            self.armed = true;
+        }
         let decision = match key {
+            Key::Character('y' | 'Y' | 'a' | 'A') if !self.armed => return None,
             Key::Character('y' | 'Y') => Decision::Approve,
             Key::Character('n' | 'N') | Key::Escape => Decision::Deny,
             Key::Character('a' | 'A') => Decision::AlwaysAllow,

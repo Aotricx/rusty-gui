@@ -1106,3 +1106,70 @@ fn widgets_compose_in_a_column_with_tab_order() {
     assert!(tree.find_by_name("Thought for 3s").is_some());
     assert!(tree.find_by_name("Approve").is_some());
 }
+
+#[test]
+fn confirmation_autofocus_ignores_typed_letters_until_focus_is_moved() {
+    let mut h = host(confirm().with_autofocus(true));
+    h.layout();
+    let r = h.dispatch(&Event::Resize {
+        width: W as f32,
+        height: H as f32,
+    });
+    assert!(r.request_focus);
+    h.layout();
+    for c in ['a', 'y', 'A', 'Y'] {
+        h.dispatch(&key(Key::Character(c)));
+    }
+    assert_eq!(h.widget.take_decision(), None);
+    h.dispatch(&key(Key::Tab));
+    h.dispatch(&key(Key::Character('y')));
+    assert_eq!(h.widget.take_decision(), Some(Decision::Approve));
+}
+
+#[test]
+fn confirmation_wraps_the_whole_command_and_names_the_tool() {
+    let command = "rm -rf /srv/project/build/cache ".repeat(10);
+    let make = |title: &str, tool: &str| {
+        Confirmation::new(title.to_owned(), "Runs a command.").with_tool(tool.to_owned())
+    };
+    let narrow = |c: Confirmation| {
+        let mut h = HeadlessHost::new(c, Theme::default_dark(), 320, H, 2., false);
+        let ctx = h.context();
+        h.widget
+            .measure(Constraints::loose(Size::new(320., 4000.)), &ctx)
+            .height
+    };
+    let short = narrow(make("Run", "sh"));
+    assert!(narrow(make(&command, "sh")) > short + 60.);
+    assert!(narrow(make("Run", &command)) > short + 60.);
+    let mut h = host(make("Run", "shell_exec"));
+    let n = node(&mut h, "Approval required: Run");
+    assert!(
+        n.description
+            .as_deref()
+            .is_some_and(|d| d.contains("shell_exec"))
+    );
+}
+
+#[test]
+fn confirmation_keeps_its_buttons_when_the_text_does_not_fit() {
+    let long = "delete everything under the build directory ".repeat(230);
+    for compact in [false, true] {
+        let c = Confirmation::new("Run a shell command", long.clone());
+        let mut h = HeadlessHost::new(c, Theme::default_dark(), 420, 300, 2., compact);
+        h.layout();
+        for name in ["Deny", "Always allow", "Approve"] {
+            let n = node(&mut h, name);
+            assert!(n.bounds.bottom() <= 300.5, "{name} compact={compact}");
+        }
+        assert!(h.audit().is_empty(), "{:#?}", h.audit());
+        let pos = Point::new(200., 60.);
+        let r = h.dispatch(&Event::Scroll {
+            pos,
+            delta_x: 0.,
+            delta_y: 120.,
+            modifiers: Modifiers::default(),
+        });
+        assert!(r.handled);
+    }
+}

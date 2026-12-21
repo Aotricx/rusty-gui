@@ -197,6 +197,9 @@ pub(crate) enum Cmd {
         b: Point,
         ink: Color,
     },
+    /// Clips everything until the matching [`Cmd::Unclip`].
+    Clip(Rect),
+    Unclip,
     Stop(Stop),
 }
 
@@ -205,6 +208,8 @@ pub(crate) enum Cmd {
 pub(crate) struct Doc {
     pub cmds: Vec<Cmd>,
     pub height: f32,
+    /// A scrolling region and the furthest it can scroll, when a bounded build overflows.
+    pub overflow: Option<(Rect, f32)>,
 }
 
 impl Doc {
@@ -388,6 +393,8 @@ impl Doc {
                 Cmd::Icon { r, icon, ink } => symbol(c, *r, *icon, *ink, ctx),
                 Cmd::Status { center, state } => draw_status(c, *center, *state, false, t),
                 Cmd::Line { a, b, ink } => c.draw_line(*a, *b, t.focus_width * 0.5, *ink),
+                Cmd::Clip(r) => c.push_clip(*r),
+                Cmd::Unclip => c.pop_clip(),
                 Cmd::Stop(s) => {
                     let hot = nav.hover == Some(s.key) && !s.disabled;
                     let down = hot && nav.pressed == Some(s.key);
@@ -786,6 +793,13 @@ pub(crate) trait Model {
     fn shell(&self) -> &Shell;
     fn shell_mut(&mut self) -> &mut Shell;
     fn build(&self, origin: Point, width: f32, ctx: &UiContext<'_>) -> Doc;
+    /// [`Self::build`] for a widget given only `height`: widgets whose actions must stay on
+    /// screen scroll their content to fit.
+    fn build_bounded(&self, origin: Point, width: f32, _height: f32, ctx: &UiContext<'_>) -> Doc {
+        self.build(origin, width, ctx)
+    }
+    /// Records geometry from the document that was just laid out.
+    fn laid_out(&mut self, _doc: &Doc) {}
     fn semantics(&self) -> Semantics;
     fn node_name(&self) -> &'static str;
     fn activate(&mut self, key: u64, ctx: &UiContext<'_>) -> EventResponse;
@@ -819,7 +833,8 @@ pub(crate) fn model_measure<M: Model>(m: &M, c: Constraints, ctx: &UiContext<'_>
 }
 
 pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-    let doc = m.build(Point::new(r.x, r.y), r.width, ctx);
+    let doc = m.build_bounded(Point::new(r.x, r.y), r.width, r.height, ctx);
+    m.laid_out(&doc);
     let semantics = m.semantics();
     let name = m.node_name();
     let own = m.shell().id;
@@ -881,7 +896,7 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
 
 pub(crate) fn model_paint<M: Model>(m: &M, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
     let b = m.shell().bounds;
-    let doc = m.build(Point::new(b.x, b.y), b.width, ctx);
+    let doc = m.build_bounded(Point::new(b.x, b.y), b.width, b.height, ctx);
     doc.paint(c, ctx, &m.shell().nav, m.shell().id, b);
 }
 
