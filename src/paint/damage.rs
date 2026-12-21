@@ -21,6 +21,8 @@ use crate::scene::ImageData;
 const CELL: f32 = 32.0;
 /// Most regions a frame repaints separately; more are merged.
 const MAX_REGIONS: usize = 3;
+/// Above this many separate regions, searching for the closest pair costs more than it saves.
+const MAX_PAIRWISE: usize = 32;
 /// A frame whose damage covers more than this share of the window repaints in full.
 const FULL_SHARE: f32 = 0.6;
 
@@ -286,7 +288,22 @@ fn area(r: Rect) -> f32 {
     r.width * r.height
 }
 
-/// Merges `rects` pairwise, always the pair that adds the least empty area, down to `max`.
+/// Unions `rects` into at most `max` horizontal bands, in one pass.
+fn row_bands(rects: Vec<Rect>, max: usize) -> Vec<Rect> {
+    let top = rects.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+    let bottom = rects.iter().map(|r| r.y).fold(f32::MIN, f32::max);
+    let height = (bottom - top).max(1.0) / max.max(1) as f32;
+    let mut bands: Vec<Option<Rect>> = vec![None; max.max(1)];
+    for r in rects {
+        let last = bands.len() - 1;
+        let band = &mut bands[(((r.y - top) / height) as usize).min(last)];
+        *band = Some(band.map_or(r, |b| union(b, r)));
+    }
+    bands.into_iter().flatten().collect()
+}
+
+/// Merges `rects` pairwise, always the pair that adds the least empty area, down to `max`;
+/// too many to pair become row bands.
 fn merge_regions(mut rects: Vec<Rect>, max: usize) -> Vec<Rect> {
     // Touching or overlapping regions always merge.
     let mut i = 0;
@@ -305,6 +322,9 @@ fn merge_regions(mut rects: Vec<Rect>, max: usize) -> Vec<Rect> {
         if !merged {
             i += 1;
         }
+    }
+    if rects.len() > max.max(MAX_PAIRWISE) {
+        return row_bands(rects, max);
     }
     while rects.len() > max {
         let mut best = (f32::MAX, 0, 1);
@@ -723,6 +743,33 @@ mod tests {
         let merged = merge_regions(rects.clone(), 3);
         assert_eq!(merged.len(), 3);
         for r in rects {
+            assert!(
+                merged.iter().any(|m| m.x <= r.x
+                    && m.y <= r.y
+                    && m.right() >= r.right()
+                    && m.bottom() >= r.bottom()),
+                "{r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn thousands_of_isolated_cells_merge_without_pairing_them() {
+        let cells: Vec<Rect> = (0..2_000)
+            .map(|i| {
+                Rect::new(
+                    (i % 50) as f32 * 3.0 * CELL,
+                    (i / 50) as f32 * 3.0 * CELL,
+                    CELL,
+                    CELL,
+                )
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let merged = merge_regions(cells.clone(), MAX_REGIONS);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(merged.len() <= MAX_REGIONS);
+        for r in cells {
             assert!(
                 merged.iter().any(|m| m.x <= r.x
                     && m.y <= r.y
