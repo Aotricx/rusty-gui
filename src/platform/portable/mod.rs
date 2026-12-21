@@ -30,6 +30,48 @@ thread_local! {
     static MEASURE:Cell<Option<Measure>>=const{Cell::new(None)};
     static CACHE:RefCell<(usize,Metrics)>=RefCell::new((0,HashMap::new()));
     static CLIP:RefCell<Option<Option<String>>>=const{RefCell::new(None)};
+    static SOURCE:Cell<InputSource>=const{Cell::new(InputSource::Other)};
+    static GESTURE:Cell<bool>=const{Cell::new(false)};
+    static QUEUED:RefCell<Option<String>>=const{RefCell::new(None)};
+}
+
+/// What the portable host is dispatching right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputSource {
+    /// Not a key or clipboard event from a portable host.
+    Other,
+    /// A key the person typed, so Ctrl chords are control bytes to a terminal.
+    Key,
+    /// A clipboard request from a menu or a Cmd shortcut, never a control byte.
+    Command,
+}
+pub(crate) fn input_source() -> InputSource {
+    SOURCE.get()
+}
+/// Runs `f` where the person's gesture does not count, for writes a program asked for.
+pub(crate) fn without_gesture<R>(f: impl FnOnce() -> R) -> R {
+    let gesture = GESTURE.replace(false);
+    let slot = CLIP.take();
+    let result = f();
+    GESTURE.set(gesture);
+    CLIP.set(slot);
+    result
+}
+/// Marks one dispatch, restoring the idle state on every way out.
+struct Dispatch;
+impl Dispatch {
+    fn new(source: InputSource, gesture: bool) -> Self {
+        SOURCE.set(source);
+        GESTURE.set(gesture);
+        QUEUED.set(None);
+        Self
+    }
+}
+impl Drop for Dispatch {
+    fn drop(&mut self) {
+        SOURCE.set(InputSource::Other);
+        GESTURE.set(false);
+    }
 }
 
 /// Registers a synchronous text measurement callback for the current UI thread.
@@ -72,15 +114,22 @@ pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
 pub(crate) fn read_clipboard() -> Option<Option<String>> {
     CLIP.with_borrow(Clone::clone)
 }
+/// Takes a clipboard write for the host: inside copy and cut events, and during a press or key
+/// the person made, which the host then writes before its gesture ends.
 pub(crate) fn write_clipboard(text: &str) -> bool {
-    CLIP.with_borrow_mut(|slot| {
+    let taken = CLIP.with_borrow_mut(|slot| {
         if let Some(s) = slot {
             *s = Some(text.to_owned());
             true
         } else {
             false
         }
-    })
+    });
+    if !taken && GESTURE.get() {
+        QUEUED.set(Some(text.to_owned()));
+        return true;
+    }
+    taken
 }
 fn key(s: &str) -> Key {
     match s {
@@ -228,7 +277,8 @@ impl<W: Widget> PortableHost<W> {
         self.dirty = true;
         self.flags()
     }
-    /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8.
+    /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8, and 16 when
+    /// the widget copied something the host must write to the system clipboard now.
     pub fn event(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
         let take = || String::from_utf8_lossy(&self.text).into_owned();
         let text = if self.text.is_empty() {
@@ -252,6 +302,15 @@ impl<W: Widget> PortableHost<W> {
             _ => MouseButton::Left,
         };
         let pos = Point::new(x, y);
+        // A copy or cut with Ctrl alone is a typed chord on hosts that turn it into a command.
+        let typed = mods & 2 != 0 && mods & 9 == 0;
+        let source = match kind {
+            7 => InputSource::Key,
+            24 | 25 if typed => InputSource::Key,
+            23..=25 => InputSource::Command,
+            _ => InputSource::Other,
+        };
+        let dispatch = Dispatch::new(source, matches!(kind, 2 | 3 | 7 | 16 | 19));
         let r = match kind {
             28 => self.host.dispatch(&Event::Tick { dt_ms: 0. }),
             0 => self
@@ -372,9 +431,15 @@ impl<W: Widget> PortableHost<W> {
                 response
             }
         };
+        drop(dispatch);
+        let copied = QUEUED.take();
+        let wrote = copied.is_some();
+        if let Some(text) = copied {
+            self.clip = text;
+        }
         self.dirty |=
             r.needs_repaint || r.request_focus || r.release_focus || kind == 14 || kind == 15;
-        self.flags() | i32::from(r.handled)
+        self.flags() | i32::from(r.handled) | (i32::from(wrote) * 16)
     }
     /// Produces at most one frame per call and skips idle work entirely.
     pub fn frame(&mut self) -> i32 {
