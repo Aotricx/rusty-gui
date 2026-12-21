@@ -41,6 +41,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             return measure.measureText(string(ptr,len)).width;
         },
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),
+        rg_epoch_ms:()=>Date.now(),
         rg_now_ms:()=>performance.now()
     }};
     // A compiled module is instantiated directly, so several mounts can share one compilation.

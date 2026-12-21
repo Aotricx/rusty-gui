@@ -10,6 +10,7 @@
 //! offset or [`TimeZone`] instead of reading the machine's clock or zone.
 
 use std::sync::OnceLock;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SECS_PER_DAY: i64 = 86_400;
@@ -281,9 +282,17 @@ pub fn format_duration(seconds: i64) -> String {
 /// Current Unix time in whole seconds (`0` if the clock is before 1970).
 #[must_use]
 pub fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    // `SystemTime::now` panics on wasm32-unknown-unknown, so the web host supplies it.
+    #[cfg(target_arch = "wasm32")]
+    {
+        (crate::platform::portable::epoch_ms() / 1000.) as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    }
 }
 
 // ------------------------------------------------------------------------- time zones

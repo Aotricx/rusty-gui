@@ -13,6 +13,17 @@ use std::{
     fmt::Write,
 };
 
+/// Wall-clock milliseconds since the Unix epoch.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn epoch_ms() -> f64 {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn rg_epoch_ms() -> f64;
+    }
+    // SAFETY: synchronous clock import, no pointers or callbacks.
+    unsafe { rg_epoch_ms() }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn utc_days() -> u64 {
     #[link(wasm_import_module = "env")]

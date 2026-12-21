@@ -65,6 +65,13 @@ mod web {
         static APP:RefCell<ApplicationHost<Counter>> = RefCell::new(ApplicationHost::new(WindowId(1)));
     }
 
+    /// Both used to reach `SystemTime::now`, which traps on wasm32.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn wall_clock_reads() -> u64 {
+        drop(rusty_gui::diagram::DiagramState::default());
+        rusty_gui::civil::unix_now() as u64
+    }
+
     #[unsafe(no_mangle)]
     pub extern "C" fn pointer_timestamp() -> u64 {
         rusty_gui::PointerInfo::now().time_ms

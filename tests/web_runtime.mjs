@@ -9,12 +9,16 @@ const { instance } = await WebAssembly.instantiate(await readFile(
   process.argv[2] ?? "target/wasm32-unknown-unknown/release/examples/web_runtime.wasm"
 ), { env: {
   rg_now_ms: () => now,
+  rg_epoch_days: () => 20000,
+  rg_epoch_ms: () => 20000 * 86400000,
   rg_wake_after(ms) {
     assert.ok(ms >= 0 && Number.isFinite(ms), "finite wake request");
     wakes += 1;
     next = Math.min(next, now + ms);
   }
 }});
+// The clock reads that trap on wasm32 when they go through SystemTime.
+assert.equal(instance.exports.wall_clock_reads(), 20000n * 86400n);
 // A direct pointer event on wasm must use the host clock, including at startup.
 assert.equal(instance.exports.pointer_timestamp(), 0n);
 function render(at) {
