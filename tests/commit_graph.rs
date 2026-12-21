@@ -405,3 +405,18 @@ fn visible_rows_are_exposed_and_can_be_picked() {
         }
     }
 }
+
+#[test]
+fn parents_that_never_arrive_do_not_grow_rows_forever() {
+    let commits: Vec<Commit> = (0..10_000)
+        .map(|i| {
+            Commit::new(
+                format!("c{i}"),
+                &[&format!("gone{i}"), &format!("also{i}")],
+                "x",
+            )
+        })
+        .collect();
+    let rows = layout_commits(&commits);
+    assert!(rows.iter().all(|r| r.width <= 32 && r.segments.len() <= 66));
+}
