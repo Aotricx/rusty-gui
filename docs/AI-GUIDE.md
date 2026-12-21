@@ -92,6 +92,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_png`/`decode_bmp`/`decode_ppm` |
+| Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
 | Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |

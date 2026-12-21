@@ -28,7 +28,10 @@ pub use crate::graphics::{
     CanvasProgram, Fill, FillRule, Frame, Geometry, GeometryCache, LineCap, LineJoin, Path,
     PathBuilder, Stroke, Transform2D, VectorCanvas,
 };
-pub use crate::image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
+pub use crate::image::{
+    GifDecoder, GifFrame, ImageError, decode as decode_image, decode_bmp, decode_gif, decode_png,
+    decode_ppm,
+};
 pub use crate::input::{
     ActionId, BindingTarget, CaptureManager, ContextPredicate, CursorIcon, DispatchOutcome,
     DispatchResult, FocusManager, FocusNode, FocusPath, GroupOrientation, HitBehavior,
@@ -82,18 +85,18 @@ pub use crate::tree::{
 pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use crate::widgets::{
     ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel, Agenda,
-    AgendaAction, AgentAvatar, AgentCard, AgentPointer, ArtifactAction, ArtifactCard, ArtifactKind,
-    Availability, Avatar, AvatarSize, AvatarStatus, Badge, Bars, BrowserEntry, BrowserRequest,
-    Button, ButtonSize, ButtonVariant, Calendar, Card, CardVariant, ChainOfThought, ChainStep,
-    ChangeReview, ChangeReviewEvent, Checkbox, Checkpoint, Chip, Citation, CodeBlock, Collapse,
-    ColorPicker, Column, ColumnAlign, ComboBox, Component, Composer, ComposerAction,
-    ComposerSetting, ComposerStyle, Confirmation, ConfirmationState, Container, ContentFit,
-    ContextMenu, ContextUsage, ControlAction, ControlBar, ControlState, Conversation, Crossfade,
-    DataTooLong, DatePicker, Decision, DesktopView, Details, Dialog, DialogResult, DialogSize,
-    DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EffortLevel,
-    EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser, FileChange,
-    FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree, Grid,
-    Heatmap, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, Image,
+    AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,
+    ArtifactCard, ArtifactKind, Availability, Avatar, AvatarSize, AvatarStatus, Badge, Bars,
+    BrowserEntry, BrowserRequest, Button, ButtonSize, ButtonVariant, Calendar, Card, CardVariant,
+    ChainOfThought, ChainStep, ChangeReview, ChangeReviewEvent, Checkbox, Checkpoint, Chip,
+    Citation, CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Composer,
+    ComposerAction, ComposerSetting, ComposerStyle, Confirmation, ConfirmationState, Container,
+    ContentFit, ContextMenu, ContextUsage, ControlAction, ControlBar, ControlState, Conversation,
+    Crossfade, DataTooLong, DatePicker, Decision, DesktopView, Details, Dialog, DialogResult,
+    DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing,
+    EffortLevel, EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser,
+    FileChange, FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree,
+    Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, Image,
     IndicatorSize, IndicatorStyle, InlineCitation, KeyValue, KeyValueItem, Lazy, List, ListRow,
     ListRowItem, ListVariant, MarkdownView, Meeting, Menu, MenuBar, MenuButton, MenuItem, Message,
     MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter, MeterPart, ModelOption,

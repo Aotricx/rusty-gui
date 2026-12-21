@@ -1,10 +1,12 @@
-//! Bounded decoders for portable pixmaps, Windows bitmaps and non-interlaced PNG.
+//! Bounded decoders for portable pixmaps, Windows bitmaps, GIF and non-interlaced PNG.
 //! Input and RGBA output are each limited to [`MAX_IMAGE_BYTES`].
+mod gif;
 mod inflate;
 mod png;
 
 pub use crate::scene::{ImageData, MAX_IMAGE_BYTES};
 use ImageError::*;
+pub use gif::{GifDecoder, GifFrame, decode_gif};
 pub use png::decode_png;
 
 /// Reason an image could not be decoded.
@@ -47,10 +49,17 @@ fn buffer(len: usize) -> Result<Vec<u8>> {
     pixels.try_reserve_exact(len).map_err(|_| TooLarge)?;
     Ok(pixels)
 }
-/// Detects the image format from the file signature.
+/// Detects the image format from the file signature. For GIFs this decodes only the first frame.
 pub fn decode(bytes: &[u8]) -> Result<ImageData> {
     match bytes {
         [b'P', b'3' | b'6', ..] => decode_ppm(bytes),
+        [b'G', b'I', b'F', ..] => {
+            let mut decoder = decode_gif(bytes)?;
+            let frame = decoder.next_frame()?.ok_or(Invalid)?;
+            decoder.has_next_frame()?;
+            drop(decoder);
+            Ok(std::sync::Arc::unwrap_or_clone(frame.image))
+        }
         [b'B', b'M', ..] => decode_bmp(bytes),
         [137, b'P', b'N', b'G', ..] => decode_png(bytes),
         _ => Err(Unsupported),

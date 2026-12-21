@@ -132,7 +132,7 @@ Every single demo below is recorded live through `HeadlessHost` at 20 fps — ze
 - **Full Pure-`std` Engine Included:**
   - `.ttf`/`.ttc` TrueType parser & analytical scanline rasterizer (+ macOS CoreText color emoji & CJK fallback)
   - 64×64 tiled dirty-region CPU SDF renderer **and** zero-dep macOS Metal GPU backend
-  - Pure-Rust PNG/BMP/PPM codecs, Reed-Solomon QR code encoder, retained 2D vector canvas
+  - Pure-Rust PNG/BMP/PPM codecs, [streaming GIF playback](examples/gif.rs), Reed-Solomon QR code encoder, retained 2D vector canvas
   - Pure-`std` async `Task`/`Subscription`/`RuntimeDriver` with deterministic `FakeClock` testing
   - Pure-`std` RFC 8259 JSON, HTTP/1.1, RFC 6455 WebSocket, and Unix socket JSON-RPC IPC
 
@@ -239,7 +239,7 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Inputs & Pickers:** `Button`, `IconButton`, `TextBox`, `TextEditor`, `SearchField`, `ComboBox`, `PickList`, `DatePicker`, `Checkbox`, `Radio`, `Switch`, `Slider`, `VerticalSlider`, `ColorPicker`, `ThemeSelector`
 - **Navigation & Workspace:** `Tabs`, `DocumentTabs`, `SegmentedControl`, `MenuBar`, `ContextMenu`, `MenuButton`, `Scrollable`, `VirtualList` (100k+ rows), `DragList`, `DropZone`, `PaneGrid`, `SplitView`, `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `Rule`, `Space`, `Themer`, `MouseArea`, `Hover`, `Opaque`, `Sensor`, `Lazy`, `Component`
 - **Motion & Animation:** `Spring` (analytical critically damped), `Keyframe`, `AnimationTimeline`, `stagger_delay`, `Interpolate` (`f32`, `Point`, `Color`, `Size`, `Rect`, `CornerRadii`), `Animated`, `Easing`, `Pace`, `SpringlessTransition`, `Fade`, `Slide` (`SlideDirection`), `Collapse`, `Crossfade`, `Transition`, smooth `Dialog`/`Sheet`/`PromptCard` (`open_animated`), smooth `Scrollable`/`VirtualList` scrolling
-- **Content & Media:** `Text`, `RichText`, `MarkdownView`, `CodeBlock`, `Terminal`, `Card`, `Tile`, `TileStrip`, `List`, `Table`, `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState`, `Avatar`, `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details`, `Image` (PNG/BMP/PPM), `QrCode`, `VectorCanvas`, `Icon`
+- **Content & Media:** `Text`, `RichText`, `MarkdownView`, `CodeBlock`, `Terminal`, `Card`, `Tile`, `TileStrip`, `List`, `Table`, `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState`, `Avatar`, `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details`, `Image` (PNG/BMP/PPM/GIF), `AnimatedImage` (GIF), `QrCode`, `VectorCanvas`, `Icon`
 - **Data Viz & Agent Activity:** `Sparkline`, `StatTile`, `Bars`, `Meter`, `ProgressBar`, `RingGauge`, `DualRing`, `ProgressRing`, `Heatmap`, `UptimeStrip`, `Timeline`, `Skeleton`, `SkeletonText`, `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard`
 - **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
 - **Pure-`std` Core Subsystems:** `color` (OKLCH), `theme` & `theme_presets`, `animation`, `font` & `ttf`, `paint` & `scene` & `renderer`, `graphics`, `image` & `png`, `layout_engine`, `text` & `clipboard`, `input` & `overlay`, `tree` & `runtime` (async executor + `FakeClock`), `markdown`, `terminal` (VT100 + POSIX PTY), `ipc` (JSON, HTTP/1.1, WebSocket RFC 6455, Unix JSON-RPC), `probe`

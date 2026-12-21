@@ -267,6 +267,7 @@ pub mod agent;
 pub mod agent_pointer;
 pub mod agent_run_model;
 pub mod animated;
+pub mod animated_image;
 pub mod avatar;
 pub mod badge;
 pub mod button;
@@ -344,6 +345,7 @@ pub use agent::{
 pub use agent_pointer::{AgentPointer, DesktopView, PointerStyle};
 pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
+pub use animated_image::AnimatedImage;
 pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
 pub use button::{Button, ButtonSize, ButtonVariant};

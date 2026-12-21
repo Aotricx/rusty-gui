@@ -44,8 +44,8 @@ impl ContentFit {
 #[derive(Debug)]
 pub struct Image {
     id: WidgetId,
-    data: Arc<ImageData>,
-    bounds: Rect,
+    pub(super) data: Arc<ImageData>,
+    pub(super) bounds: Rect,
     fit: ContentFit,
     opacity: f32,
     radii: Option<CornerRadii>,

@@ -72,7 +72,10 @@ pub use font::{
     shape_run,
 };
 pub use geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
-pub use image::{ImageError, decode as decode_image, decode_bmp, decode_png, decode_ppm};
+pub use image::{
+    GifDecoder, GifFrame, ImageError, decode as decode_image, decode_bmp, decode_gif, decode_png,
+    decode_ppm,
+};
 pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
 pub use paint::{Canvas, Pixmap};
 pub use platform::dialogs::{
@@ -93,18 +96,18 @@ pub use theme_presets::{
 pub use widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use widgets::{
     ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel, Agenda,
-    AgendaAction, AgentAvatar, AgentCard, AgentPointer, ArtifactAction, ArtifactCard, ArtifactKind,
-    Availability, Avatar, AvatarSize, AvatarStatus, Badge, Bars, BrowserEntry, BrowserRequest,
-    Button, ButtonSize, ButtonVariant, Calendar, Card, CardVariant, ChainOfThought, ChainStep,
-    ChangeReview, ChangeReviewEvent, Checkbox, Checkpoint, Chip, Citation, CodeBlock, Collapse,
-    ColorPicker, Column, ColumnAlign, ComboBox, Component, Composer, ComposerAction,
-    ComposerSetting, ComposerStyle, Confirmation, ConfirmationState, Container, ContentFit,
-    ContextMenu, ContextUsage, ControlAction, ControlBar, ControlState, Conversation, Crossfade,
-    DataTooLong, DatePicker, Decision, DesktopView, Details, Dialog, DialogResult, DialogSize,
-    DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EffortLevel,
-    EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser, FileChange,
-    FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree, Grid,
-    Heatmap, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, Image,
+    AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,
+    ArtifactCard, ArtifactKind, Availability, Avatar, AvatarSize, AvatarStatus, Badge, Bars,
+    BrowserEntry, BrowserRequest, Button, ButtonSize, ButtonVariant, Calendar, Card, CardVariant,
+    ChainOfThought, ChainStep, ChangeReview, ChangeReviewEvent, Checkbox, Checkpoint, Chip,
+    Citation, CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Composer,
+    ComposerAction, ComposerSetting, ComposerStyle, Confirmation, ConfirmationState, Container,
+    ContentFit, ContextMenu, ContextUsage, ControlAction, ControlBar, ControlState, Conversation,
+    Crossfade, DataTooLong, DatePicker, Decision, DesktopView, Details, Dialog, DialogResult,
+    DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing,
+    EffortLevel, EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser,
+    FileChange, FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree,
+    Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, Image,
     IndicatorSize, IndicatorStyle, InlineCitation, KeyValue, KeyValueItem, Lazy, List, ListRow,
     ListRowItem, ListVariant, MarkdownView, Meeting, Menu, MenuBar, MenuButton, MenuItem, Message,
     MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter, MeterPart, ModelOption,
