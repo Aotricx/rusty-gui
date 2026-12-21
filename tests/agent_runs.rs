@@ -205,3 +205,14 @@ fn merge_reveals_result_and_can_return_to_run_list() {
         );
     });
 }
+
+#[test]
+fn a_run_command_still_waiting_for_the_host_is_not_queued_again() {
+    cases(|c| {
+        let mut w = mount(V::Controls);
+        press(&mut w, "Stop Research", c);
+        press(&mut w, "Stop Research", c);
+        assert!(w.take_action().is_some());
+        assert!(w.take_action().is_none());
+    })
+}
