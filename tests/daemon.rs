@@ -324,3 +324,27 @@ fn staged_runtime_loads_sibling_code_and_keys_even_same_size_replacements() {
     assert!(start.elapsed() < Duration::from_secs(4));
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn bundle_metadata_and_sealed_resources_belong_to_the_runtime() {
+    use rusty_gui::platform::daemon::DaemonRuntime;
+    let home = scratch("bundle");
+    let app = home.join("Fixture.app/Contents");
+    let command = app.join("MacOS/fixture");
+    std::fs::create_dir_all(app.join("MacOS")).unwrap();
+    std::fs::create_dir_all(app.join("_CodeSignature")).unwrap();
+    std::fs::write(&command, "program").unwrap();
+    std::fs::write(app.join("Info.plist"), "identity").unwrap();
+    std::fs::write(app.join("_CodeSignature/CodeResources"), "seal").unwrap();
+    let image = DaemonRuntime::discover(&command).unwrap();
+    let stage = home.join("stage");
+    std::fs::create_dir(&stage).unwrap();
+    image.copy_into(&stage).unwrap();
+    assert!(stage.join("Fixture.app/Contents/Info.plist").is_file());
+    std::fs::write(app.join("_CodeSignature/CodeResources"), "edit").unwrap();
+    assert_ne!(
+        image.digest(),
+        DaemonRuntime::discover(&command).unwrap().digest()
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
