@@ -129,10 +129,18 @@ impl DamageTracker {
         let prev_end = prev_cmds.len() - suffix;
         let curr_end = curr_cmds.len() - suffix;
 
-        // Stream changed bounds to avoid storing an unbounded intermediate list.
-        let changed = prev_cmds[prefix..prev_end]
-            .iter()
-            .chain(&curr_cmds[prefix..curr_end])
+        // Independent edits (e.g. hover and a blinking caret) can bracket
+        // a whole unchanged panel. Aligned equal commands retain their
+        // relative order. Any insertion or removal that shifts the rest
+        // conservatively damages both sides until they line up again.
+        let old = &prev_cmds[prefix..prev_end];
+        let new = &curr_cmds[prefix..curr_end];
+        let changed = (0..old.len().max(new.len()))
+            .flat_map(|index| match (old.get(index), new.get(index)) {
+                (Some(a), Some(b)) if resolved_command_eq(previous, a, current, b) => [None, None],
+                (a, b) => [a, b],
+            })
+            .flatten()
             .map(|cmd| cmd.bounds)
             .filter(|r| rect_is_finite(*r) && !r.is_empty())
             .map(|r| r.inflate(DAMAGE_AA_INFLATE));

@@ -6,7 +6,7 @@ use super::macos::{
 };
 use crate::{
     Color, CornerRadii, Pixmap, Point, Rect, font,
-    renderer::{DirtyRect, GlyphAtlas, GlyphKey},
+    renderer::{DirtyRect, GlyphAtlas, GlyphKey, PixelRect},
     scene::{Primitive, Scene},
 };
 use std::{ffi::c_void, ptr};
@@ -72,6 +72,9 @@ inline float sdf(float2 p,constant Instance &i) {
 }
 inline float4 premul(float4 c,float coverage){
     return float4(c.rgb,1.0f)*(c.a*coverage);
+}
+fragment float4 clear_fs(Vertex v [[stage_in]],constant Instance* instances [[buffer(0)]]) {
+    return premul(instances[v.index].fill,1.0f);
 }
 fragment float4 quad_fs(Vertex v [[stage_in]],constant Instance* instances [[buffer(0)]]) {
     constant Instance &i=instances[v.index];
@@ -159,7 +162,11 @@ fn pipeline(device: Id, library: Id, vertex: Id, name: &str) -> Option<Owned> {
         msg_void_id(desc.0, sel("setFragmentFunction:"), fragment.0);
         let color = attachment(desc.0);
         send!(color, "setPixelFormat:", (), usize => BGRA8);
-        msg_void_bool(color, sel("setBlendingEnabled:"), YES);
+        msg_void_bool(
+            color,
+            sel("setBlendingEnabled:"),
+            if name == "clear_fs" { NO } else { YES },
+        );
         // Premultiplied source-over (One, OneMinusSourceAlpha).
         send!(color, "setSourceRGBBlendFactor:", (), usize => 1);
         send!(color, "setSourceAlphaBlendFactor:", (), usize => 1);
@@ -273,6 +280,7 @@ fn bounds(r: Rect, p: Point, s: f32) -> [f32; 4] {
 
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum Kind {
+    Clear,
     Quad,
     Shadow,
     Glyph(usize),
@@ -285,9 +293,8 @@ struct Batch {
 #[derive(Default)]
 struct DrawList {
     batches: Vec<Batch>,
-    /// Texture ids referenced by `Kind::Image`; kept alive by `owned` or the image cache.
+    /// Texture ids referenced by `Kind::Image`; kept alive by the renderer or image cache.
     images: Vec<Id>,
-    owned: Vec<Owned>,
     /// Number of draw instances skipped texture re-uploads for (cache hits).
     cache_hits: usize,
 }
@@ -304,11 +311,6 @@ impl DrawList {
             instances: vec![i],
         });
     }
-    fn image(&mut self, texture: Owned, instance: Instance) {
-        self.push(Kind::Image(self.images.len()), instance);
-        self.images.push(texture.0);
-        self.owned.push(texture);
-    }
 }
 
 /// Immutable image textures shared by every frame slot, keyed by the image allocation. The
@@ -324,6 +326,7 @@ const IMAGE_CACHE_BYTES: usize = 128 << 20;
 // command buffer retains immutable resources until the GPU finishes with them.
 struct Frame {
     pending: Option<Owned>,
+    trace: bool,
     atlas: GlyphAtlas,
     masks: Vec<Owned>,
 }
@@ -331,6 +334,7 @@ impl Default for Frame {
     fn default() -> Self {
         Self {
             pending: None,
+            trace: std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some(),
             atlas: GlyphAtlas::new(PAGE, PAGE, MAX_PAGES),
             masks: Vec::new(),
         }
@@ -390,6 +394,7 @@ impl Frame {
         scene: &Scene,
         scale: f32,
         viewport: [f32; 2],
+        dirty: &[PixelRect],
     ) -> Option<DrawList> {
         let mut list = DrawList::default();
         let mut used = [None; MAX_PAGES];
@@ -404,7 +409,15 @@ impl Frame {
         let plan = scene.render_plan();
         for &command_index in &plan.order {
             let cmd = &scene.commands[command_index];
-            if cmd.bounds.is_empty() {
+            if cmd.bounds.is_empty()
+                || (!dirty.is_empty()
+                    && !dirty.iter().any(|r| {
+                        cmd.bounds.x * scale < (r.x + r.width) as f32
+                            && cmd.bounds.y * scale < (r.y + r.height) as f32
+                            && cmd.bounds.right() * scale > r.x as f32
+                            && cmd.bounds.bottom() * scale > r.y as f32
+                    }))
+            {
                 continue;
             }
             let p = scene.transform_offset(cmd.transform);
@@ -592,6 +605,7 @@ impl Frame {
 }
 
 struct Pipelines {
+    clear: Owned,
     quad: Owned,
     shadow: Owned,
     glyph: Owned,
@@ -608,6 +622,7 @@ impl Pipelines {
             )?;
             let make = |name| pipeline(device, library.0, vertex.0, name);
             Some(Self {
+                clear: make("clear_fs")?,
                 quad: make("quad_fs")?,
                 shadow: make("shadow_fs")?,
                 glyph: make("glyph_fs")?,
@@ -616,12 +631,12 @@ impl Pipelines {
         }
     }
 
-    fn encode(&self, pass: Pass, frame: &Frame, list: &DrawList) -> Option<()> {
+    fn encode(&self, pass: Pass<'_>, frame: &Frame, list: &DrawList) -> Option<()> {
         unsafe {
             let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
             let target = attachment(desc);
             msg_void_id(target, sel("setTexture:"), pass.texture);
-            send!(target, "setLoadAction:", (), usize => 2); // Clear
+            send!(target, "setLoadAction:", (), usize => if pass.dirty.is_empty() {2} else {1}); // Clear or Load
             send!(target, "setStoreAction:", (), usize => 1); // Store
             #[repr(C)]
             struct ClearColor([f64; 4]);
@@ -635,8 +650,44 @@ impl Pipelines {
             send!(
                 encoder, "setVertexBytes:length:atIndex:", (),
                 *const f32 => pass.size.as_ptr(), usize => 8, usize => 1);
+            if pass.dirty.is_empty() {
+                self.draw(encoder, frame, list);
+            } else {
+                // Replace, including alpha. Source-over would leave ghosts
+                // behind removed primitives on transparent backgrounds.
+                let mut clear = DrawList::default();
+                clear.push(
+                    Kind::Clear,
+                    Instance {
+                        bounds: [0., 0., pass.size[0], pass.size[1]],
+                        fill: color(pass.clear),
+                        ..Default::default()
+                    },
+                );
+                for r in pass.dirty {
+                    #[repr(C)]
+                    struct Scissor([usize; 4]);
+                    let scissor = Scissor([
+                        r.x as usize,
+                        r.y as usize,
+                        r.width as usize,
+                        r.height as usize,
+                    ]);
+                    send!(encoder,"setScissorRect:",(),Scissor => scissor);
+                    self.draw(encoder, frame, &clear);
+                    self.draw(encoder, frame, list);
+                }
+            }
+            msg_void(encoder, sel("endEncoding"));
+        }
+        Some(())
+    }
+
+    fn draw(&self, encoder: Id, frame: &Frame, list: &DrawList) {
+        unsafe {
             for batch in &list.batches {
                 let (pipeline, tex) = match batch.kind {
+                    Kind::Clear => (self.clear.0, ptr::null_mut()),
                     Kind::Quad => (self.quad.0, ptr::null_mut()),
                     Kind::Shadow => (self.shadow.0, ptr::null_mut()),
                     Kind::Glyph(index) => (self.glyph.0, frame.masks[index].0),
@@ -659,20 +710,53 @@ impl Pipelines {
                         usize => 4, usize => 0, usize => 4, usize => chunk.len()); // Triangle strip
                 }
             }
-            msg_void(encoder, sel("endEncoding"));
         }
-        Some(())
     }
 }
 
-struct Pass {
+struct Pass<'a> {
+    // Empty on a full pass. Partial rectangles are disjoint physical scissors.
+    dirty: &'a [PixelRect],
     command: Id,
     texture: Id,
     size: [f32; 2],
     clear: Color,
 }
 
+// Drawables rotate and have undefined initial contents. Keep a GPU-owned
+// target on the same command queue, then blit it to the next drawable.
+struct Backing {
+    target: Owned,
+    size: [u32; 2],
+    // Present only when CPU-rendered pixels are the source.
+    rgba: Option<Owned>,
+}
+
+impl Backing {
+    fn new(device: Id, width: u32, height: u32, software: bool) -> Option<Self> {
+        unsafe {
+            let desc = send!(
+                cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                usize => BGRA8, usize => width as usize, usize => height as usize, Bool => NO);
+            send!(desc, "setStorageMode:", (), usize => 2); // Private
+            send!(desc, "setUsage:", (), usize => 4); // RenderTarget
+            let target = Owned::new(send!(device,"newTextureWithDescriptor:", Id, Id => desc))?;
+            let rgba = if software {
+                Some(texture(device, RGBA8, width, height)?)
+            } else {
+                None
+            };
+            Some(Self {
+                target,
+                size: [width, height],
+                rgba,
+            })
+        }
+    }
+}
+
 pub(super) struct MetalRenderer {
+    backing: Option<Backing>,
     device: Owned,
     queue: Owned,
     pipelines: Pipelines,
@@ -694,6 +778,7 @@ impl MetalRenderer {
             let layer = Owned::new(msg_id(cls("CAMetalLayer"), sel("new")))?;
             msg_void_id(layer.0, sel("setDevice:"), device.0);
             send!(layer.0, "setPixelFormat:", (), usize => BGRA8);
+            msg_void_bool(layer.0, sel("setFramebufferOnly:"), NO);
             msg_void_bool(layer.0, sel("setOpaque:"), NO);
             msg_void_bool(layer.0, sel("setHidden:"), YES);
             // Keep AppKit's own backing layer intact for CoreGraphics fallback.
@@ -708,50 +793,127 @@ impl MetalRenderer {
                 queue,
                 pipelines,
                 layer,
+                backing: None,
                 frames: Default::default(),
                 images: ImageCache::default(),
             })
         }
     }
 
-    pub(super) fn present(&mut self, scene: Option<&Scene>, pixmap: &Pixmap, rect: NSRect) -> bool {
+    pub(super) fn present(
+        &mut self,
+        scene: Option<&Scene>,
+        pixmap: &Pixmap,
+        rect: NSRect,
+        rects: &[PixelRect],
+    ) -> bool {
+        // If a primitive required software rendering, keep using the same
+        // upload texture on partial frames. Retry native drawing on a full
+        // invalidation. Mixing the two rasterizers mid-scene creates seams.
+        if scene.is_some()
+            && self.backing.as_ref().is_some_and(|b| b.rgba.is_some())
+            && !rects
+                .iter()
+                .any(|r| r.width == pixmap.width && r.height == pixmap.height)
+        {
+            return false;
+        }
         // Native resize and fallback switches must not acquire implicit animations.
         unsafe {
             let transaction = cls("CATransaction");
             msg_void(transaction, sel("begin"));
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
-            let ok = self.submit(scene, pixmap, rect).is_some();
+            let ok = self.submit(scene, pixmap, rect, rects).is_some();
+            if !ok {
+                self.backing = None;
+            }
             msg_void_bool(self.layer.0, sel("setHidden:"), if ok { NO } else { YES });
             msg_void(transaction, sel("commit"));
             ok
         }
     }
 
-    fn submit(&mut self, scene: Option<&Scene>, pixmap: &Pixmap, rect: NSRect) -> Option<()> {
+    fn submit(
+        &mut self,
+        scene: Option<&Scene>,
+        pixmap: &Pixmap,
+        rect: NSRect,
+        rects: &[PixelRect],
+    ) -> Option<()> {
         let (w, h) = (pixmap.width, pixmap.height);
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
             return None;
         }
         let size = [w as f32, h as f32];
         let scale = pixmap.scale_factor;
+        let reset = self
+            .backing
+            .as_ref()
+            .is_none_or(|b| b.size != [w, h] || b.rgba.is_some() != scene.is_none());
+        if reset {
+            self.backing = Some(Backing::new(self.device.0, w, h, scene.is_none())?);
+        }
+        let backing = self.backing.as_ref()?;
+        let full = PixelRect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        };
+        let rects = if reset {
+            std::slice::from_ref(&full)
+        } else {
+            rects
+        };
+        let dirty = if rects == [full] { &[][..] } else { rects };
+        if !reset && backing.rgba.is_some() {
+            // replaceRegion writes immediately. Finish the most recent read
+            // of this shared upload texture before modifying it on the CPU.
+            if let Some(last) = &self.frames[2].pending {
+                unsafe {
+                    msg_void(last.0, sel("waitUntilCompleted"));
+                }
+            }
+        }
         let frame = &mut self.frames[0];
         unsafe {
             if let Some(last) = frame.pending.take() {
                 msg_void(last.0, sel("waitUntilCompleted"));
+                if frame.trace {
+                    let start = send!(last.0, "GPUStartTime", f64);
+                    let end = send!(last.0, "GPUEndTime", f64);
+                    eprintln!("metal_completed gpu_us={:.0}", (end - start) * 1e6);
+                }
                 if send!(last.0, "status", usize) == 5 {
                     return None;
                 }
             }
             let (list, clear) = if let Some(scene) = scene {
                 (
-                    frame.prepare(self.device.0, &mut self.images, scene, scale, size)?,
+                    frame.prepare(self.device.0, &mut self.images, scene, scale, size, dirty)?,
                     scene.background,
                 )
             } else {
                 let mut list = DrawList::default();
                 let full = [0., 0., size[0], size[1]];
-                list.image(
-                    rgba_texture(self.device.0, w, h, &pixmap.data)?,
+                let tex = backing.rgba.as_ref()?.0;
+                for r in rects {
+                    upload(
+                        tex,
+                        DirtyRect {
+                            x: r.x,
+                            y: r.y,
+                            width: r.width,
+                            height: r.height,
+                        },
+                        &pixmap.data,
+                        w as usize * 4,
+                        4,
+                    )?;
+                }
+                list.images.push(tex);
+                list.push(
+                    Kind::Image(0),
                     Instance {
                         bounds: full,
                         clip: full,
@@ -779,13 +941,20 @@ impl MetalRenderer {
             self.pipelines.encode(
                 Pass {
                     command,
-                    texture,
+                    texture: backing.target.0,
+                    dirty,
                     size,
                     clear,
                 },
                 frame,
                 &list,
             )?;
+            let blit = msg_id(command, sel("blitCommandEncoder"));
+            if blit.is_null() {
+                return None;
+            }
+            send!(blit,"copyFromTexture:toTexture:",(),Id => backing.target.0, Id => texture);
+            msg_void(blit, sel("endEncoding"));
             msg_void_id(command, sel("presentDrawable:"), drawable);
             msg_void(command, sel("commit"));
             frame.pending = Owned::new(msg_id(command, sel("retain")));
@@ -885,13 +1054,14 @@ mod tests {
             let size = [64., 64.];
             let mut cache = ImageCache::default();
             let list = frame
-                .prepare(device, &mut cache, &scene, 1., size)
+                .prepare(device, &mut cache, &scene, 1., size, &[])
                 .ok_or("prepare")?;
             let command = msg_id(queue.0, sel("commandBuffer"));
             pipelines
                 .encode(
                     Pass {
                         command,
+                        dirty: &[],
                         texture: output.0,
                         size,
                         clear: scene.background,
@@ -946,6 +1116,101 @@ mod tests {
     }
 
     #[test]
+    fn incremental_metal_matches_full_after_movement_and_removal() -> Result<(), &'static str> {
+        use crate::renderer::{PhysicalSize, damage_pixel_rects};
+        use crate::scene::{DamageTracker, Quad, SceneBuilder};
+        unsafe {
+            let _pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))).ok_or("pool")?;
+            let Some(device) = Owned::new(MTLCreateSystemDefaultDevice()) else {
+                eprintln!("Metal unavailable");
+                return Ok(());
+            };
+            let device = device.0;
+            let queue = Owned::new(msg_id(device, sel("newCommandQueue"))).ok_or("queue")?;
+            let pipelines = Pipelines::new(device).ok_or("pipelines")?;
+            let target = || {
+                let desc = send!(
+                    cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                    usize => BGRA8, usize => 192, usize => 128, Bool => NO);
+                cpu_accessible(desc);
+                send!(desc, "setUsage:", (), usize => 4);
+                Owned::new(send!(device, "newTextureWithDescriptor:", Id, Id => desc))
+                    .ok_or("target")
+            };
+            let partial = target()?;
+            let reference = target()?;
+            let mut frame = Frame::default();
+            let mut cache = ImageCache::default();
+            let mut tracker = DamageTracker::new();
+            for i in 0..6 {
+                let mut b = SceneBuilder::with_background(Color::rgba(20, 30, 120, 90));
+                b.quad(Quad::filled(
+                    Rect::new(20., 20., 60., 20.),
+                    CornerRadii::all(3.),
+                    Color::WHITE,
+                ));
+                if i % 2 == 0 {
+                    b.quad(Quad::filled(
+                        Rect::new(2., 1., 2., 12.),
+                        CornerRadii::ZERO,
+                        Color::BLACK,
+                    ));
+                }
+                b.quad(Quad::filled(
+                    Rect::new(55. + i as f32 * 3.5, 30., 14., 12.),
+                    CornerRadii::all(4.),
+                    Color::rgba(120, 20, 35, 128),
+                ));
+                let scene = b.finish();
+                let rects =
+                    damage_pixel_rects(&tracker.compute(&scene), 2., PhysicalSize::new(192, 128));
+                let mut render =
+                    |texture: Id, dirty: &[PixelRect]| -> Result<Vec<u8>, &'static str> {
+                        let size = [192., 128.];
+                        let list = frame
+                            .prepare(device, &mut cache, &scene, 2., size, dirty)
+                            .ok_or("prepare")?;
+                        let command = msg_id(queue.0, sel("commandBuffer"));
+                        pipelines
+                            .encode(
+                                Pass {
+                                    command,
+                                    texture,
+                                    size,
+                                    dirty,
+                                    clear: scene.background,
+                                },
+                                &frame,
+                                &list,
+                            )
+                            .ok_or("encode")?;
+                        if send!(texture, "storageMode", usize) == 1 {
+                            let blit = msg_id(command, sel("blitCommandEncoder"));
+                            msg_void_id(blit, sel("synchronizeResource:"), texture);
+                            msg_void(blit, sel("endEncoding"));
+                        }
+                        msg_void(command, sel("commit"));
+                        msg_void(command, sel("waitUntilCompleted"));
+                        assert_eq!(send!(command, "status", usize), 4);
+                        let mut pixels = vec![0u8; 192 * 128 * 4];
+                        send!(texture,"getBytes:bytesPerRow:fromRegion:mipmapLevel:",(),
+                      *mut u8 => pixels.as_mut_ptr(),usize => 192*4,
+                      Region => Region{origin:[0,0,0],size:[192,128,1]},usize => 0);
+                        Ok(pixels)
+                    };
+                let got = render(partial.0, if i == 0 { &[] } else { &rects })?;
+                let want = render(reference.0, &[])?;
+                assert_eq!(
+                    got.iter().zip(want).position(|(a, b)| *a != b),
+                    None,
+                    "frame {i}"
+                );
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
     fn fallback_text_stays_on_the_gpu_and_textures_are_cached() -> Result<(), &'static str> {
         use crate::FontWeight;
         use crate::scene::{SceneBuilder, TextRun};
@@ -970,7 +1235,7 @@ mod tests {
             let mut frame = Frame::default();
             let mut cache = ImageCache::default();
             let first = frame
-                .prepare(device.0, &mut cache, &scene, 2., [400., 100.])
+                .prepare(device.0, &mut cache, &scene, 2., [400., 100.], &[])
                 .ok_or("fallback text must not decline the frame")?;
             assert!(
                 first
@@ -979,7 +1244,7 @@ mod tests {
                     .any(|b| matches!(b.kind, Kind::Image(_)))
             );
             let second = frame
-                .prepare(device.0, &mut cache, &scene, 2., [400., 100.])
+                .prepare(device.0, &mut cache, &scene, 2., [400., 100.], &[])
                 .ok_or("second prepare")?;
             assert!(
                 second.cache_hits > 0,

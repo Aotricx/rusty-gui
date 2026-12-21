@@ -1274,3 +1274,37 @@ fn image_attachment_offers_binary_actions_and_alt_text() {
         }
     }
 }
+
+#[test]
+fn voice_controls_fit_demo_and_phone_panels() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            for width in [320, 390, 424, 560] {
+                let mut h = HeadlessHost::new(
+                    voice().with_mode(TalkMode::PushToTalk),
+                    theme.clone(),
+                    width,
+                    H,
+                    2.,
+                    compact,
+                )
+                .with_padding(Insets::all(0.));
+                let findings = h.audit();
+                assert!(
+                    findings.is_empty(),
+                    "{width} compact={compact}: {findings:#?}"
+                );
+                let mic = h.widget.control_bounds(0);
+                let end = h.widget.control_bounds(3);
+                assert!(end.right() <= width as f32 - theme.spacing.s4 + 0.01);
+                assert_eq!(mic.y < end.y, width <= 424);
+                h.dispatch(&down(mic.center()));
+                assert!(h.widget.is_talking());
+                h.dispatch(&up(mic.center()));
+                h.dispatch(&key(Key::End));
+                h.dispatch(&key(Key::Enter));
+                assert!(h.widget.is_ended());
+            }
+        }
+    }
+}

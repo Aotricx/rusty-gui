@@ -89,7 +89,7 @@ pub fn damage_pixel_rects(damage: &Damage, scale: f32, size: PhysicalSize) -> Ve
     }
     // Blitting most of the surface piecewise costs more than one blit.
     let area: u64 = out.iter().map(PixelRect::area).sum();
-    if area * 4 >= full.area() * 3 {
+    if area * 10 >= full.area() * 9 {
         return vec![full];
     }
     out.sort_by_key(|r| (r.y, r.x));

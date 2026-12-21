@@ -10,7 +10,7 @@ use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRende
 use crate::input::{Composition, CursorIcon, editing_shortcut};
 use crate::{
     WindowError, WindowId,
-    renderer::{CpuRenderer, CpuSurface, Renderer},
+    renderer::{CpuRenderer, CpuSurface, PixelRect, Renderer, crop_rect, damage_pixel_rects},
     scene::{Damage, DamageTracker, Scene},
     window::{WindowAction, WindowCommandExecutor, WindowSettings, WindowState},
 };
@@ -130,6 +130,8 @@ pub enum WindowContent {
 #[derive(Default)]
 struct PresentState {
     tracker: DamageTracker,
+    pending: bool,
+    quartz: bool,
     /// The window currently shows the last scene (so an identical scene needs no present).
     shown: bool,
     /// The CPU pixmap holds the last scene (false after a Metal frame or a resize).
@@ -399,9 +401,7 @@ extern "C" fn motion_changed(delegate: Id, selector: Sel, _notice: Id) {
         };
         if changed {
             dispatch_live_event(view, &Event::Tick { dt_ms: 0. });
-            unsafe {
-                msg_void_bool(view, sel("setNeedsDisplay:"), YES);
-            }
+            request_frame(view);
         }
     }
 }
@@ -442,7 +442,7 @@ impl LiveState {
         }
     }
     fn sync_timer(&mut self, view: Id) {
-        if !self.input.armed {
+        if !self.input.armed && !self.present.pending {
             self.stop_timer();
             return;
         }
@@ -497,9 +497,17 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
         let now = Instant::now();
         let elapsed = now.duration_since(*last);
         *last = now;
-        elapsed.as_secs_f32() * 1000.
+        s.input.armed.then_some(elapsed.as_secs_f32() * 1000.)
     };
-    dispatch_live_event(view, &Event::Tick { dt_ms });
+    if let Some(dt_ms) = dt_ms {
+        dispatch_live_event(view, &Event::Tick { dt_ms });
+    }
+    if state.try_borrow().is_ok_and(|s| s.present.pending) {
+        render_frame(view, None);
+    }
+    if let Ok(mut s) = state.try_borrow_mut() {
+        s.sync_timer(view);
+    }
 }
 
 fn set_cursor(icon: CursorIcon) {
@@ -558,9 +566,7 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
         set_cursor(icon);
     }
     if resp.needs_repaint || focus_changed {
-        unsafe {
-            msg_void_bool(view, sel("setNeedsDisplay:"), YES);
-        }
+        request_frame(view);
     }
     resp.handled
 }
@@ -603,9 +609,7 @@ pub(super) fn dispatch_live_action(
         (resp, focus_changed)
     };
     if resp.needs_repaint || focus_changed {
-        unsafe {
-            msg_void_bool(view, sel("setNeedsDisplay:"), YES);
-        }
+        request_frame(view);
     }
     resp.handled || resp.needs_repaint || resp.request_focus
 }
@@ -627,7 +631,51 @@ extern "C" fn view_accepts_first_responder(_self: Id, _cmd: Sel) -> Bool {
     YES
 }
 
-extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
+// Coalesce requests before recording. Metal can present directly; only
+// Quartz needs an AppKit draw, and we know the dirty rectangles by then.
+fn request_frame(view: Id) {
+    let Some(state) = live(view) else { return };
+    let Ok(mut state) = state.try_borrow_mut() else {
+        return;
+    };
+    if std::mem::replace(&mut state.present.pending, true) {
+        return;
+    }
+    // Pace submissions on the same display link as animations. Otherwise
+    // rapid pointer or redraw requests can exhaust the drawable pool and
+    // block the event loop in nextDrawable. A redraw alone never ticks a widget.
+    if state.present.shown {
+        state.sync_timer(view);
+        if state.timer.is_some() {
+            return;
+        }
+    }
+    // Initial layout can precede attachment to a display.
+    let id = state.window.id;
+    MacWindowExecutor::defer(move |_| {
+        if let Ok(view) = MacWindowExecutor::view(id) {
+            render_frame(view, None);
+        }
+    });
+}
+
+fn invalidate_rect(view: Id, rect: NSRect) {
+    unsafe {
+        let invalidate: unsafe extern "C" fn(Id, Sel, NSRect) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        invalidate(view, sel("setNeedsDisplayInRect:"), rect);
+    }
+}
+
+extern "C" fn view_draw_rect(this: Id, _cmd: Sel, dirty: NSRect) {
+    render_frame(this, Some(dirty));
+}
+
+fn render_frame(this: Id, exposure: Option<NSRect>) {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let start = TRACE
+        .get_or_init(|| std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some())
+        .then(Instant::now);
     let bounds = unsafe { msg_rect(this, sel("bounds")) };
     let window = unsafe { msg_id(this, sel("window")) };
     let scale = if !window.is_null() {
@@ -656,6 +704,18 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         };
         state = updated;
     }
+    if state.present.shown {
+        if let Some(dirty) = exposure {
+            if state.present.quartz {
+                draw_quartz(this, &state.pixmap, bounds, dirty);
+                return;
+            }
+        }
+        if exposure.is_some() || !state.present.pending {
+            return;
+        }
+    }
+    state.present.pending = false;
     let LiveState {
         input,
         window,
@@ -701,22 +761,46 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     // An explicit window scene takes precedence over the widget's recorded scene.
     let scene = window.scene.as_ref().or(recorded.as_ref());
     let mut damage = scene.map_or(Damage::Full, |scene| present.tracker.compute(scene));
+    let physical = crate::renderer::PhysicalSize::new(pixmap.width, pixmap.height);
+    let mut rects = damage_pixel_rects(&damage, scale, physical);
+    let record_us = start.map_or(0, |t| t.elapsed().as_micros());
+    // CPU wall time only. Metal rasterization is asynchronous and included
+    // here only to the extent that submitting the frame blocks on the GPU.
+    let report = |backend: &str, raster_us: u64, damage: &Damage| {
+        if let Some(t) = start {
+            let total = t.elapsed().as_micros();
+            let present = total.saturating_sub(record_us + u128::from(raster_us));
+            let area: u64 = damage_pixel_rects(damage, scale, physical)
+                .iter()
+                .map(PixelRect::area)
+                .sum();
+            eprintln!(
+                "frame {backend} {}x{} dirty_px={area} record_us={record_us} raster_us={raster_us} present_us={present} total_us={total}",
+                physical.width, physical.height
+            );
+        }
+    };
     // Identical scene already on screen (layer contents persist): present nothing.
-    if scene.is_some() && matches!(damage, Damage::None) && present.shown {
+    if scene.is_some() && rects.is_empty() && present.shown {
+        report("skip", 0, &damage);
         return;
     }
     present.shown = false;
+    present.quartz = false;
     if let Some(renderer) = metal {
-        if renderer.present(scene, pixmap, bounds) {
+        if renderer.present(scene, pixmap, bounds, &rects) {
             present.shown = true;
             present.pixmap_current = false;
+            report("metal", 0, &damage);
             return;
         }
     }
+    let mut raster_us = 0;
     if let Some(scene) = scene {
         // The pixmap is stale after a Metal frame: repaint it completely once.
         if !present.pixmap_current {
             damage = Damage::Full;
+            rects = damage_pixel_rects(&damage, scale, physical);
         }
         let mut surface = CpuSurface {
             pixmap: std::mem::replace(pixmap, Pixmap::new(1, 1, 1.)),
@@ -729,13 +813,90 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             present.pixmap_current = false;
             return;
         }
+        raster_us = rendered.map_or(0, |stats| stats.raster_us);
         present.pixmap_current = true;
+        // Unsupported scenes can still use Metal for a dirty RGBA upload.
+        if let Some(renderer) = metal {
+            if renderer.present(None, pixmap, bounds, &rects) {
+                present.shown = true;
+                report("upload", raster_us, &damage);
+                return;
+            }
+        }
     }
+    present.quartz = true;
+    present.shown = true;
+    if let Some(dirty) = exposure {
+        draw_quartz(this, pixmap, bounds, dirty);
+    } else {
+        drop(state);
+        for r in rects {
+            invalidate_rect(this, quartz_rect(bounds, r, scale));
+        }
+        unsafe {
+            msg_void(this, sel("displayIfNeeded"));
+        }
+    }
+    report("quartz", raster_us, &damage);
+}
+
+// The NSView is unflipped, while the backing pixels start at the top left.
+fn quartz_rect(bounds: NSRect, r: PixelRect, scale: f32) -> NSRect {
+    let scale = f64::from(scale);
+    NSRect {
+        origin: NSPoint {
+            x: f64::from(r.x) / scale,
+            y: bounds.size.height - f64::from(r.y + r.height) / scale,
+        },
+        size: NSSize {
+            width: f64::from(r.width) / scale,
+            height: f64::from(r.height) / scale,
+        },
+    }
+}
+
+fn draw_quartz(view: Id, pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
+    // drawRect receives the bounding box. Ask for the actual invalid
+    // rectangles while AppKit owns them, including any exposed regions.
+    let mut rects: *const NSRect = ptr::null();
+    let mut count: isize = 0;
     unsafe {
-        let ns_ctx = msg_id(cls("NSGraphicsContext"), sel("currentContext"));
-        if ns_ctx.is_null() {
+        let get: unsafe extern "C" fn(Id, Sel, *mut *const NSRect, *mut isize) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        get(
+            view,
+            sel("getRectsBeingDrawn:count:"),
+            &mut rects,
+            &mut count,
+        );
+        if !rects.is_null() && count > 0 {
+            for &r in std::slice::from_raw_parts(rects, count as usize) {
+                draw_quartz_rect(pixmap, bounds, r);
+            }
             return;
         }
+    }
+    draw_quartz_rect(pixmap, bounds, dirty);
+}
+
+fn draw_quartz_rect(pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
+    let scale = f64::from(pixmap.scale_factor);
+    let top = bounds.size.height - dirty.origin.y;
+    let x = (dirty.origin.x * scale).floor() as u32;
+    let y = ((top - dirty.size.height) * scale).floor() as u32;
+    let right = (((dirty.origin.x + dirty.size.width) * scale).ceil() as u32).min(pixmap.width);
+    let bottom = ((top * scale).ceil() as u32).min(pixmap.height);
+    if x >= right || y >= bottom {
+        return;
+    }
+    let r = PixelRect {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    };
+    unsafe {
+        let ns_ctx = msg_id(cls("NSGraphicsContext"), sel("currentContext"));
         let cg_ctx = msg_id(ns_ctx, sel("CGContext"));
         if cg_ctx.is_null() {
             return;
@@ -746,7 +907,9 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         }
         // Quartz may defer consuming the image beyond drawRect. Transfer
         // the backing bytes to the provider until its final release.
-        let bytes = pixmap.data.clone().into_boxed_slice();
+        let mut bytes = Vec::with_capacity(r.area() as usize * 4);
+        crop_rect(&pixmap.data, pixmap.width, &r, &mut bytes);
+        let bytes = bytes.into_boxed_slice();
         let len = bytes.len();
         let data = Box::into_raw(bytes).cast::<c_void>();
         let provider = CGDataProviderCreateWithData(ptr::null_mut(), data, len, release_pixels);
@@ -758,11 +921,11 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         // kCGBitmapByteOrderDefault (0) | kCGImageAlphaLast (3) => RGBA8 non-premultiplied.
         let bitmap_info: u32 = 3;
         let image = CGImageCreate(
-            pixmap.width as usize,
-            pixmap.height as usize,
+            r.width as usize,
+            r.height as usize,
             8,
             32,
-            (pixmap.width as usize) * 4,
+            (r.width as usize) * 4,
             color_space,
             bitmap_info,
             provider,
@@ -771,9 +934,8 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             0,
         );
         if !image.is_null() {
-            CGContextDrawImage(cg_ctx, bounds, image);
+            CGContextDrawImage(cg_ctx, quartz_rect(bounds, r, pixmap.scale_factor), image);
             CGImageRelease(image);
-            present.shown = true;
         }
         CGDataProviderRelease(provider);
         CGColorSpaceRelease(color_space);
@@ -1344,6 +1506,7 @@ impl WindowCommandExecutor for MacWindowExecutor {
     }
     fn screenshot(&mut self, id: WindowId) -> Result<Pixmap, WindowError> {
         let view = Self::view(id)?;
+        render_frame(view, None);
         unsafe {
             msg_void(view, sel("displayIfNeeded"));
         }
@@ -1391,7 +1554,7 @@ impl WindowCommandExecutor for MacWindowExecutor {
                     );
                     msg_void_bool(view, sel("setNeedsDisplay:"), YES);
                 }
-                WindowAction::RequestRedraw => msg_void_bool(view, sel("setNeedsDisplay:"), YES),
+                WindowAction::RequestRedraw => request_frame(view),
                 WindowAction::Focus => {
                     msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut())
                 }
