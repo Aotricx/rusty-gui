@@ -42,32 +42,47 @@ pub struct Pixmap {
 
 impl Pixmap {
     /// Allocates a new transparent pixmap sized for logical dimensions at `scale_factor`.
+    ///
+    /// A size over 32768 a side or [`MAX_IMAGE_BYTES`](crate::scene::MAX_IMAGE_BYTES) in all,
+    /// or one the system cannot allocate, yields a 1×1 pixmap.
     #[must_use]
     pub fn new(logical_width: u32, logical_height: u32, scale_factor: f32) -> Self {
         let scale = scale_factor.clamp(1.0, 4.0);
         let width = ((logical_width as f32) * scale).round().max(1.0) as u32;
         let height = ((logical_height as f32) * scale).round().max(1.0) as u32;
-        Self {
-            width,
-            height,
-            scale_factor: scale,
-            data: vec![0; (width as usize) * (height as usize) * 4],
-        }
+        Self::allocate(width, height, scale)
     }
 
     /// Allocates a transparent pixmap with an exact physical size at `scale_factor`.
     ///
     /// Unlike [`Pixmap::new`], the dimensions are physical pixels, so offscreen layers
-    /// can be sized to whole device pixels. Empty sizes are clamped to one pixel.
+    /// can be sized to whole device pixels. Empty sizes are clamped to one pixel, and
+    /// sizes over the limits of [`Pixmap::new`] yield a 1×1 pixmap.
     #[must_use]
     pub fn with_physical_size(width: u32, height: u32, scale_factor: f32) -> Self {
-        let width = width.max(1);
-        let height = height.max(1);
-        Self {
-            width,
-            height,
-            scale_factor: scale_factor.clamp(1.0, 4.0),
-            data: vec![0; (width as usize) * (height as usize) * 4],
+        Self::allocate(width.max(1), height.max(1), scale_factor.clamp(1.0, 4.0))
+    }
+
+    fn allocate(width: u32, height: u32, scale_factor: f32) -> Self {
+        let data = ImageData::byte_len(width, height).and_then(|len| {
+            let mut data = Vec::new();
+            data.try_reserve_exact(len).ok()?;
+            data.resize(len, 0);
+            Some(data)
+        });
+        match data {
+            Some(data) => Self {
+                width,
+                height,
+                scale_factor,
+                data,
+            },
+            None => Self {
+                width: 1,
+                height: 1,
+                scale_factor,
+                data: vec![0; 4],
+            },
         }
     }
 
