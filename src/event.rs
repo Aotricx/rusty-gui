@@ -394,6 +394,18 @@ pub struct EventResponse {
 }
 
 impl EventResponse {
+    /// Consume input in a popup while leaving unclaimed text keys for the native IME.
+    /// Return directly to the host so the event cannot reach a lower layer.
+    pub(crate) fn in_popup(mut self, event: &Event) -> Self {
+        self.handled |= !matches!(
+            event,
+            Event::KeyDown {
+                key: Key::Character(_) | Key::Unknown, modifiers, ..
+            } if !modifiers.meta && !modifiers.ctrl
+        );
+        self
+    }
+
     /// Event was ignored with no visual change.
     pub const IGNORED: Self = Self {
         handled: false,
