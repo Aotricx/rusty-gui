@@ -450,7 +450,7 @@ fn link_parts(s: &str, budget: &mut usize) -> Option<(String, String, usize)> {
         return None;
     }
     scan_link(s)
-        .map_err(|scanned| *budget = budget.saturating_sub(scanned))
+        .inspect_err(|&scanned| *budget = budget.saturating_sub(scanned))
         .ok()
 }
 

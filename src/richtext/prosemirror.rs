@@ -434,7 +434,7 @@ impl Reader {
                 match type_of(part) {
                     "bullet_list" | "bulletList" | "ordered_list" | "orderedList" | "task_list"
                     | "taskList" => self.block(part, indent + 1, depth + 1),
-                    _ => match head.as_mut() {
+                    _ => match head {
                         None => {
                             let before = self.blocks.len();
                             if type_of(part) == "image" {
@@ -448,7 +448,10 @@ impl Reader {
                             }
                         }
                         // More paragraphs in one item continue it after a line break.
-                        Some(at) => self.continue_item(at, part, &item_kind, indent),
+                        Some(mut at) => {
+                            self.continue_item(&mut at, part, &item_kind, indent);
+                            head = Some(at);
+                        }
                     },
                 }
             }
