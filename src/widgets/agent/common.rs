@@ -9,13 +9,11 @@ use crate::widgets::{
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Key, LayoutNode, Modifiers, MouseButton, OverlapPolicy,
-    Point, Rect, Semantics, Size, Theme, UiContext, WidgetId, WidgetRole, font, text::TextLayout,
+    Point, Rect, Semantics, Size, Theme, UiContext, WidgetId, WidgetRole, font,
+    text::{TextLayout, WrapMode, with_shared_line_cache},
     untrusted::display_text,
 };
-use std::collections::HashMap;
-
-/// Display state of a copy affordance.
-pub(crate) const FEEDBACK_MS: f32 = 1500.;
+use std::{collections::HashMap, sync::Arc};
 
 /// Token-derived sizes shared by every agent widget.
 #[derive(Clone, Copy, Debug)]
@@ -67,15 +65,24 @@ pub(crate) fn para_height(text: &str, size: f32, width: f32) -> f32 {
     if text.is_empty() {
         return 0.;
     }
-    TextLayout::wrapped(
-        &display_text(text),
-        size,
-        FontWeight::Regular,
-        width.max(1.),
-    )
-    .size
-    .height
-    .max(font::line_height(size))
+    wrapped(&display_text(text), size, width)
+        .size
+        .height
+        .max(font::line_height(size))
+}
+
+/// Word-wrapped layout from the shared cache, so unchanged text is shaped once.
+fn wrapped(text: &str, size: f32, width: f32) -> Arc<TextLayout> {
+    with_shared_line_cache(|cache| {
+        cache.layout(
+            text,
+            size,
+            FontWeight::Regular,
+            WrapMode::Word,
+            Some(width.max(1.)),
+            1.,
+        )
+    })
 }
 
 /// Interactive element chrome.
@@ -472,18 +479,18 @@ impl Doc {
 /// Draws wrapped, clipped text and returns its height.
 pub(crate) fn paragraph(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color) -> f32 {
     let text = display_text(text);
-    let layout = TextLayout::wrapped(&text, size, FontWeight::Regular, r.width.max(1.));
+    let layout = wrapped(&text, size, r.width);
     c.push_clip(r);
+    let view = c.current_clip();
     for (i, line) in layout.lines.iter().enumerate() {
+        let top = r.y + line.bounds.y;
+        // Long output is mostly off screen.
+        if top + line.bounds.height < view.y || top > view.bottom() {
+            continue;
+        }
         let s = layout.line_text(i);
         if !s.is_empty() {
-            c.draw_text(
-                s,
-                Point::new(r.x, r.y + line.bounds.y),
-                size,
-                FontWeight::Regular,
-                ink,
-            );
+            c.draw_text(s, Point::new(r.x, top), size, FontWeight::Regular, ink);
         }
     }
     c.pop_clip();

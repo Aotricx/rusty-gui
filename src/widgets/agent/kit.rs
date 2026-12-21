@@ -249,6 +249,9 @@ pub(crate) fn row_focus(c: &mut Canvas<'_>, r: Rect, radii: CornerRadii, t: &The
     c.stroke_rounded_rect(r, radii, t.focus_width, t.palette.focus);
 }
 
+/// How long a copy confirmation stays up.
+const FEEDBACK_MS: f32 = 1500.;
+
 /// Shared clipboard handle with transient "copied" confirmation.
 pub(crate) struct Copier {
     clipboard: Rc<RefCell<dyn Clipboard>>,
@@ -275,10 +278,18 @@ impl Copier {
     }
     pub fn copy(&mut self, text: &str) {
         self.failed = self.clipboard.borrow_mut().write_text(text).is_err();
-        self.feedback_ms = 1500.;
+        self.feedback_ms = FEEDBACK_MS;
     }
     pub fn copied(&self) -> bool {
         self.feedback_ms > 0. && !self.failed
+    }
+    /// Whether the clipboard refused the last copy and that is still being shown.
+    pub fn failed(&self) -> bool {
+        self.feedback_ms > 0. && self.failed
+    }
+    /// Drops the confirmation.
+    pub fn clear(&mut self) {
+        self.feedback_ms = 0.;
     }
     pub fn pending(&self) -> bool {
         self.feedback_ms > 0.
@@ -289,6 +300,7 @@ impl Copier {
             return false;
         }
         self.feedback_ms = (self.feedback_ms - dt_ms.max(0.)).max(0.);
-        true
+        // Nothing on screen changes until the confirmation expires.
+        self.feedback_ms == 0.
     }
 }

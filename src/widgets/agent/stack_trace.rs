@@ -544,11 +544,15 @@ impl Widget for StackTrace {
             self.copy_rect,
             Some(if self.copier.copied() {
                 IconName::Check
+            } else if self.copier.failed() {
+                IconName::Warning
             } else {
                 IconName::Copy
             }),
             if self.copier.copied() {
                 "Copied"
+            } else if self.copier.failed() {
+                "Copy failed"
             } else {
                 "Copy"
             },

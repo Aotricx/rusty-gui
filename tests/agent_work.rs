@@ -1222,3 +1222,55 @@ fn hostile_names_are_spelled_out_on_screen_and_to_assistive_technology() {
         assert!(!n.description.as_deref().is_some_and(hidden));
     }
 }
+
+#[test]
+fn tool_call_shapes_long_output_once_and_shows_the_rest_on_request() {
+    use rusty_gui::text::with_shared_line_cache;
+    let shaped = || with_shared_line_cache(|c| c.stats().misses);
+    let output = "a line of tool output that goes on and on\n".repeat(50_000);
+    let call = ToolCall::new("cat", ToolState::Completed)
+        .with_output(output)
+        .with_open(true);
+    let mut h = HeadlessHost::new(call, Theme::default_dark(), W, 1_200, 2., false);
+    let full_height = |h: &mut HeadlessHost<ToolCall>| {
+        let ctx = h.context();
+        h.widget
+            .measure(Constraints::loose(Size::new(512., 4_000_000.)), &ctx)
+            .height
+    };
+    let short = full_height(&mut h);
+    assert!(short < 1_200., "{short}");
+    h.layout();
+    h.render();
+    let before = shaped();
+    h.layout();
+    h.render();
+    assert_eq!(shaped(), before, "unchanged text is not shaped again");
+    let more = node(&mut h, "Show more");
+    h.perform_accessibility_action(more.id, &AccessAction::Press);
+    assert!(full_height(&mut h) > 100_000.);
+}
+
+#[test]
+fn tool_call_says_when_copying_failed_and_repaints_only_when_that_ends() {
+    struct Refuses;
+    impl Clipboard for Refuses {
+        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(None)
+        }
+        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Err(ClipboardError::Failed("refused".into()))
+        }
+    }
+    let call = ToolCall::new("cat", ToolState::Completed)
+        .with_output("text")
+        .with_clipboard(Refuses)
+        .with_open(true);
+    let mut h = host(call);
+    click_node(&mut h, "Copy result");
+    assert!(!h.widget.copied());
+    assert!(has(&mut h, "Copy result: copy failed"));
+    let r = h.dispatch(&Event::Tick { dt_ms: 100. });
+    assert!(r.request_tick && !r.needs_repaint);
+    assert!(h.dispatch(&Event::Tick { dt_ms: 2_000. }).needs_repaint);
+}

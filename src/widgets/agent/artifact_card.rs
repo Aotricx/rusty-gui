@@ -249,6 +249,7 @@ impl ArtifactCard {
         match a {
             ArtifactAction::Open => "Open",
             ArtifactAction::Copy if self.copier.copied() => "Copied",
+            ArtifactAction::Copy if self.copier.failed() => "Copy failed",
             ArtifactAction::Copy => "Copy",
             ArtifactAction::Download => "Download",
         }
@@ -410,6 +411,8 @@ impl Widget for ArtifactCard {
             let icon = Self::action_icon(*a).map(|icon| {
                 if *a == ArtifactAction::Copy && self.copier.copied() {
                     IconName::Check
+                } else if *a == ArtifactAction::Copy && self.copier.failed() {
+                    IconName::Warning
                 } else {
                     icon
                 }

@@ -1,14 +1,12 @@
 //! A collapsible tool-invocation card with parameters, result or error, and copy actions.
 use super::common::{
-    Chrome, Doc, FEEDBACK_MS, Model, Shell, Stop, metrics, model_widget, text_width,
+    Chrome, Doc, Model, Shell, Stop, metrics, model_widget, para_height, text_width,
 };
+use super::kit::Copier;
 use crate::{
     AccessRole, Event, EventResponse, IconName, Point, Rect, Semantics, UiContext,
-    clipboard::{Clipboard, SystemClipboard},
-    font,
-    widgets::ActivityState,
+    clipboard::Clipboard, font, widgets::ActivityState, widgets::ButtonVariant,
 };
-use std::{cell::RefCell, rc::Rc};
 
 /// Lifecycle of a tool invocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +51,26 @@ impl ToolState {
 const HEADER: u64 = 0;
 const COPY_INPUT: u64 = 1;
 const COPY_OUTPUT: u64 = 2;
+/// "Show more" stops of the parameters, result and error sections.
+const MORE: [u64; 3] = [3, 4, 5];
+/// Text shown before "Show more": enough to read, cheap to shape.
+const PREVIEW_LINES: usize = 40;
+const PREVIEW_BYTES: usize = 4_000;
+
+/// The start of `text` that shows while its section is collapsed.
+fn preview(text: &str, full: bool) -> &str {
+    if full {
+        return text;
+    }
+    let mut end = text.len().min(PREVIEW_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if let Some((i, _)) = text[..end].match_indices('\n').nth(PREVIEW_LINES - 1) {
+        end = i;
+    }
+    &text[..end]
+}
 
 /// A tool invocation card.
 pub struct ToolCall {
@@ -65,9 +83,11 @@ pub struct ToolCall {
     output: Option<String>,
     error: Option<String>,
     open: bool,
-    clipboard: Rc<RefCell<dyn Clipboard>>,
-    copied: Option<(u64, f32)>,
-    copy_failed: bool,
+    copier: Copier,
+    /// The copy stop the confirmation belongs to.
+    copy_key: u64,
+    /// Which long sections are shown whole.
+    full: [bool; 3],
 }
 
 impl ToolCall {
@@ -84,9 +104,9 @@ impl ToolCall {
             output: None,
             error: None,
             open: false,
-            clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
-            copied: None,
-            copy_failed: false,
+            copier: Copier::new(),
+            copy_key: COPY_INPUT,
+            full: [false; 3],
         }
     }
     /// Shows the elapsed time, e.g. `1.2s`.
@@ -136,7 +156,7 @@ impl ToolCall {
     /// Uses an application-supplied clipboard.
     #[must_use]
     pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
-        self.clipboard = Rc::new(RefCell::new(clipboard));
+        self.copier.set(clipboard);
         self
     }
     /// Updates the lifecycle state.
@@ -177,7 +197,7 @@ impl ToolCall {
     /// Whether a successful copy is being confirmed.
     #[must_use]
     pub fn copied(&self) -> bool {
-        self.copied.is_some() && !self.copy_failed
+        self.copier.copied()
     }
     /// Header hit rectangle after layout.
     #[must_use]
@@ -207,11 +227,36 @@ impl ToolCall {
         })
     }
     fn copy_icon(&self, key: u64) -> IconName {
-        if self.copied.is_some_and(|(k, _)| k == key) && !self.copy_failed {
+        if self.copy_key == key && self.copier.copied() {
             IconName::Check
+        } else if self.copy_key == key && self.copier.failed() {
+            IconName::Warning
         } else {
             IconName::Copy
         }
+    }
+    fn copy_name(&self, key: u64, name: &str) -> String {
+        if self.copy_key == key && self.copier.failed() {
+            format!("{name}: copy failed")
+        } else {
+            name.to_owned()
+        }
+    }
+    /// The expander under a section too long to show at once.
+    fn more(&self, d: &mut Doc, y: &mut f32, which: usize, x: f32, ctx: &UiContext<'_>) {
+        let m = metrics(ctx);
+        let name = if self.full[which] {
+            "Show less"
+        } else {
+            "Show more"
+        };
+        let w = text_width(name, m.copy) + ctx.theme.spacing.s3 * 2.;
+        d.stop(
+            Stop::new(MORE[which], Rect::new(x, *y, w.max(m.row), m.row), name)
+                .chrome(Chrome::Button(ButtonVariant::Ghost))
+                .expanded(self.full[which]),
+        );
+        *y += m.row + ctx.theme.spacing.s2;
     }
 }
 
@@ -301,39 +346,53 @@ impl Model for ToolCall {
                     &mut y,
                     "Parameters",
                     p.muted,
-                    Some((COPY_INPUT, "Copy parameters".into())),
+                    Some((COPY_INPUT, self.copy_name(COPY_INPUT, "Copy parameters"))),
                 );
-                let ph = super::common::para_height(code, m.label, iw - s.s4 * 2.);
+                let shown = preview(code, self.full[0]);
+                let ph = para_height(shown, m.label, iw - s.s4 * 2.);
                 let r = Rect::new(ix, y, iw, ph + s.s3 * 2.);
                 d.rect(r, t.radii.sm, Some(p.surface_sunken), None);
                 d.para(
                     r.x + s.s4,
                     r.y + s.s3,
                     r.width - s.s4 * 2.,
-                    code,
+                    shown,
                     m.label,
                     p.text,
                 );
                 y = r.bottom() + s.s2;
+                if preview(code, false).len() < code.len() {
+                    self.more(&mut d, &mut y, 0, ix, ctx);
+                }
             } else if !self.params.is_empty() {
                 section(
                     &mut d,
                     &mut y,
                     "Parameters",
                     p.muted,
-                    Some((COPY_INPUT, "Copy parameters".into())),
+                    Some((COPY_INPUT, self.copy_name(COPY_INPUT, "Copy parameters"))),
                 );
-                let kw = self
-                    .params
+                let rows = if self.full[0] {
+                    self.params.len()
+                } else {
+                    self.params.len().min(PREVIEW_LINES)
+                };
+                let long = self.params.len() > PREVIEW_LINES
+                    || self
+                        .params
+                        .iter()
+                        .take(rows)
+                        .any(|(_, v)| preview(v, false).len() < v.len());
+                let kw = self.params[..rows]
                     .iter()
                     .map(|(k, _)| text_width(k, m.label))
                     .fold(0., f32::max)
                     .min(iw * 0.4);
                 let vx = ix + kw + s.s3;
                 let vw = (ix + iw - vx).max(1.);
-                for (k, v) in &self.params {
+                for (k, v) in &self.params[..rows] {
                     let h = d
-                        .para(vx, y + s.s0_5, vw, v, m.copy, p.text)
+                        .para(vx, y + s.s0_5, vw, preview(v, self.full[0]), m.copy, p.text)
                         .max(font::line_height(m.copy));
                     d.text(
                         Rect::new(ix, y, kw, font::line_height(m.copy) + s.s1),
@@ -344,6 +403,9 @@ impl Model for ToolCall {
                     y += h + s.s2;
                 }
                 y += s.s1;
+                if long {
+                    self.more(&mut d, &mut y, 0, ix, ctx);
+                }
             }
             if let Some(out) = &self.output {
                 section(
@@ -351,20 +413,24 @@ impl Model for ToolCall {
                     &mut y,
                     "Result",
                     p.muted,
-                    Some((COPY_OUTPUT, "Copy result".into())),
+                    Some((COPY_OUTPUT, self.copy_name(COPY_OUTPUT, "Copy result"))),
                 );
-                let ph = super::common::para_height(out, m.label, iw - s.s4 * 2.);
+                let shown = preview(out, self.full[1]);
+                let ph = para_height(shown, m.label, iw - s.s4 * 2.);
                 let r = Rect::new(ix, y, iw, ph + s.s3 * 2.);
                 d.rect(r, t.radii.sm, Some(p.surface_sunken), None);
                 d.para(
                     r.x + s.s4,
                     r.y + s.s3,
                     r.width - s.s4 * 2.,
-                    out,
+                    shown,
                     m.label,
                     p.text,
                 );
                 y = r.bottom() + s.s2;
+                if preview(out, false).len() < out.len() {
+                    self.more(&mut d, &mut y, 1, ix, ctx);
+                }
             }
             if let Some(err) = &self.error {
                 let ink = if p.danger.contrast_ratio(p.surface_sunken) >= 4.5 {
@@ -373,7 +439,8 @@ impl Model for ToolCall {
                     p.text
                 };
                 section(&mut d, &mut y, "Error", ink, None);
-                let ph = super::common::para_height(err, m.label, iw - s.s4 * 2.);
+                let shown = preview(err, self.full[2]);
+                let ph = para_height(shown, m.label, iw - s.s4 * 2.);
                 let r = Rect::new(ix, y, iw, ph + s.s3 * 2.);
                 d.rect(
                     r,
@@ -385,11 +452,14 @@ impl Model for ToolCall {
                     r.x + s.s4,
                     r.y + s.s3,
                     r.width - s.s4 * 2.,
-                    err,
+                    shown,
                     m.label,
                     ink,
                 );
                 y = r.bottom() + s.s2;
+                if preview(err, false).len() < err.len() {
+                    self.more(&mut d, &mut y, 2, ix, ctx);
+                }
             }
             y += m.pad - s.s2;
         } else {
@@ -417,8 +487,13 @@ impl Model for ToolCall {
                     self.output.clone()
                 };
                 if let Some(text) = text {
-                    self.copy_failed = self.clipboard.borrow_mut().write_text(&text).is_err();
-                    self.copied = Some((key, FEEDBACK_MS));
+                    self.copier.copy(&text);
+                    self.copy_key = key;
+                }
+            }
+            _ if MORE.contains(&key) => {
+                for (full, more) in self.full.iter_mut().zip(MORE) {
+                    *full ^= key == more;
                 }
             }
             _ => {}
@@ -427,23 +502,18 @@ impl Model for ToolCall {
     }
     fn pre_event(&mut self, e: &Event, _ctx: &UiContext<'_>) -> Option<EventResponse> {
         if matches!(e, Event::FocusLost) {
-            self.copied = None;
+            self.copier.clear();
         }
         None
     }
     fn tick(&mut self, dt_ms: f32, _ctx: &UiContext<'_>) -> EventResponse {
-        if let Some((k, left)) = self.copied {
-            let left = left - dt_ms.max(0.);
-            self.copied = (left > 0.).then_some((k, left));
-            return EventResponse {
-                needs_repaint: true,
-                ..EventResponse::IGNORED
-            };
+        EventResponse {
+            needs_repaint: self.copier.tick(dt_ms),
+            ..EventResponse::IGNORED
         }
-        EventResponse::IGNORED
     }
     fn animating(&self, _ctx: &UiContext<'_>) -> bool {
-        self.copied.is_some()
+        self.copier.pending()
     }
 }
 model_widget!(ToolCall);
