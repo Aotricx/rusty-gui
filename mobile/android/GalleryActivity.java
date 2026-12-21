@@ -14,6 +14,7 @@ import android.widget.FrameLayout;
 public final class GalleryActivity extends Activity {
     private RustView host;
     private SafeArea root;
+    private int instance;
 
     // Paint only the system strips. Painting the whole window behind each
     // opaque scene needlessly doubles full-screen fill on every frame.
@@ -44,7 +45,7 @@ public final class GalleryActivity extends Activity {
         else getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
-        Native.init(dark, !ValueAnimator.areAnimatorsEnabled());
+        instance = Native.init(dark, !ValueAnimator.areAnimatorsEnabled());
         root = new SafeArea();
         getWindow().setBackgroundDrawable(null);
         host = new RustView(this);
@@ -90,7 +91,7 @@ public final class GalleryActivity extends Activity {
     @Override protected void onResume() { super.onResume(); host.resume(); }
     @Override protected void onDestroy() {
         host.close();
-        Native.destroy();
+        Native.destroy(instance);
         super.onDestroy();
     }
 
