@@ -564,10 +564,8 @@ fn dragging_in_a_collapsed_pane_does_not_panic() {
 }
 
 #[test]
-fn alt_gr_letters_are_not_shortcuts() {
-    if cfg!(target_os = "macos") {
-        return;
-    }
+fn an_alt_gr_keystroke_types_without_running_a_shortcut() {
+    // The Windows layer delivers AltGr typing as an unknown key followed by its text.
     let (mut e, theme) = setup("keep", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
@@ -575,14 +573,12 @@ fn alt_gr_letters_are_not_shortcuts() {
         alt: true,
         ..primary()
     };
-    for ch in ['a', 'x', 'z', '/'] {
-        let event = Event::KeyDown {
-            keypad: false,
-            key: Key::Character(ch),
-            modifiers: alt_gr,
-        };
-        assert!(!e.handle_event(&event, &c).handled, "{ch}");
-    }
+    let event = Event::KeyDown {
+        keypad: false,
+        key: Key::Unknown,
+        modifiers: alt_gr,
+    };
+    assert!(!e.handle_event(&event, &c).handled);
     assert_eq!(e.text(), "keep");
     assert!(e.model().primary().is_empty());
 }

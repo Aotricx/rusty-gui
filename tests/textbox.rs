@@ -889,19 +889,15 @@ fn focused_caret_blinks_resets_on_input_and_respects_reduced_motion() {
 }
 
 #[test]
-fn alt_gr_letters_are_not_shortcuts() {
-    if cfg!(target_os = "macos") {
-        return;
-    }
+fn an_alt_gr_keystroke_types_without_running_a_shortcut() {
+    // The Windows layer delivers AltGr typing as an unknown key followed by its text.
     let alt_gr = Modifiers {
         ctrl: true,
         alt: true,
         ..Default::default()
     };
     let mut h = field("keep");
-    for c in ['a', 'c', 'x', 'v', 'z'] {
-        assert!(!h.dispatch(&modified(Key::Character(c), alt_gr)).handled);
-    }
+    assert!(!h.dispatch(&modified(Key::Unknown, alt_gr)).handled);
     assert_eq!(h.widget.value(), "keep");
     assert_eq!(h.widget.selected_text(), "");
 }

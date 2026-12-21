@@ -243,6 +243,15 @@ mod win32 {
         fn KillTimer(hwnd: Handle, id: usize) -> i32;
         fn ScreenToClient(hwnd: Handle, point: *mut WinPoint) -> i32;
         fn GetKeyState(key: i32) -> i16;
+        fn GetKeyboardState(state: *mut u8) -> i32;
+        fn ToUnicode(
+            vk: u32,
+            scan_code: u32,
+            state: *const u8,
+            buffer: *mut u16,
+            size: i32,
+            flags: u32,
+        ) -> i32;
         fn GetPointerInfo(id: u32, info: *mut PointerInfo) -> i32;
         fn GetCapture() -> Handle;
         fn SetCapture(hwnd: Handle) -> Handle;
@@ -473,6 +482,29 @@ mod win32 {
             alt: down(0x12),
             meta: down(0x5b) || down(0x5c),
         }
+    }
+
+    /// Whether the keyboard layout types a character, or starts a dead key, for this
+    /// keystroke with the keys now held.
+    fn types_text(vk: u32, l: isize) -> bool {
+        let mut state = [0u8; 256];
+        let mut buffer = [0u16; 8];
+        // SAFETY: arrays of the sizes the calls require.
+        let count = unsafe {
+            if GetKeyboardState(state.as_mut_ptr()) == 0 {
+                return false;
+            }
+            // Flag 4 leaves the pending dead key alone.
+            ToUnicode(
+                vk,
+                (l >> 16) as u32 & 0xff,
+                state.as_ptr(),
+                buffer.as_mut_ptr(),
+                buffer.len() as i32,
+                4,
+            )
+        };
+        count < 0 || (count > 0 && buffer[0] >= 0x20)
     }
 
     fn point(l: isize) -> Point {
@@ -1044,10 +1076,20 @@ mod win32 {
                     });
                 }
                 WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
-                    let key = translate_virtual_key(w as u32);
+                    let mut key = translate_virtual_key(w as u32);
                     let keypad = is_keypad_virtual_key(w as u32, l & (1 << 24) != 0);
                     let modifiers = modifiers();
-                    let event = if matches!(id, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    let down = matches!(id, WM_KEYDOWN | WM_SYSKEYDOWN);
+                    // AltGr typing: WM_CHAR brings the text, so this is no shortcut and
+                    // must not be consumed, or the text would never be translated.
+                    let alt_gr = down
+                        && modifiers.ctrl
+                        && modifiers.alt
+                        && crate::event::is_alt_gr(true, modifiers, types_text(w as u32, l));
+                    if alt_gr {
+                        key = crate::Key::Unknown;
+                    }
+                    let event = if down {
                         Event::KeyDown {
                             key,
                             modifiers,
@@ -1056,7 +1098,7 @@ mod win32 {
                     } else {
                         Event::KeyUp { key, modifiers }
                     };
-                    if self.host.dispatch(event) {
+                    if self.host.dispatch(event) && !alt_gr {
                         result = Some(1);
                     } else if matches!(id, WM_SYSKEYDOWN | WM_SYSKEYUP) {
                         result = None; // Preserve Alt+F4 and system menu behavior.

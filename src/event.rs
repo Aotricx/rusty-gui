@@ -34,12 +34,19 @@ impl Modifiers {
     }
 }
 
-/// Whether `m` asks for a shortcut: Control or Command is held, and the two keys
-/// are not how `AltGr` arrives. Off macOS `AltGr` is Control+Alt and types a
-/// character, so a shortcut on it would fire instead of the letter.
+/// Whether `m` asks for a shortcut: Control or Command is held. A keystroke that `AltGr`
+/// used to type a character never gets here as one, see `is_alt_gr`.
 pub(crate) const fn is_shortcut(m: Modifiers) -> bool {
-    let alt_gr = !cfg!(target_os = "macos") && m.ctrl && m.alt;
-    (m.ctrl || m.meta) && !alt_gr
+    m.ctrl || m.meta
+}
+
+/// Whether Control+Alt was `AltGr` typing a character, so the keystroke is text and not a
+/// chord. Only Windows reports `AltGr` that way, and only the layout knows: `types_text`
+/// says whether it has a character (or dead key) there. Elsewhere `AltGr` is its own
+/// level shift and Control+Alt is an ordinary chord.
+#[cfg(any(windows, test))]
+pub(crate) const fn is_alt_gr(windows: bool, m: Modifiers, types_text: bool) -> bool {
+    windows && m.ctrl && m.alt && types_text
 }
 
 /// Mouse or pointer button.
@@ -452,13 +459,27 @@ mod shortcut_tests {
     use super::*;
 
     #[test]
-    fn alt_gr_is_not_a_shortcut() {
+    fn control_or_command_asks_for_a_shortcut() {
         let none = Modifiers::default();
         let ctrl = Modifiers { ctrl: true, ..none };
         assert!(!is_shortcut(none));
         assert!(is_shortcut(ctrl));
         assert!(is_shortcut(Modifiers { meta: true, ..none }));
-        let alt_gr = Modifiers { alt: true, ..ctrl };
-        assert_eq!(is_shortcut(alt_gr), cfg!(target_os = "macos"));
+        assert!(is_shortcut(Modifiers { alt: true, ..ctrl }));
+    }
+
+    #[test]
+    fn control_alt_is_alt_gr_only_on_windows_when_it_types() {
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        let both = Modifiers { alt: true, ..ctrl };
+        assert!(is_alt_gr(true, both, true));
+        // No character on the layout: Control+Alt+1 stays a heading shortcut.
+        assert!(!is_alt_gr(true, both, false));
+        // Linux and macOS never report AltGr as Control+Alt.
+        assert!(!is_alt_gr(false, both, true));
+        assert!(!is_alt_gr(true, ctrl, true));
     }
 }
