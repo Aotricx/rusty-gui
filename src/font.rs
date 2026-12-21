@@ -11,7 +11,7 @@ pub use families::{
     system_font_dirs,
 };
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::ops::Range;
@@ -184,8 +184,24 @@ fn face(index: usize) -> Option<&'static TrueTypeFont> {
     }
     FACES
         .get(index)?
-        .get_or_init(|| TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0))
+        .get_or_init(|| {
+            #[cfg(test)]
+            FILE_READS.set(FILE_READS.get() + 1);
+            TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0)
+        })
         .as_ref()
+}
+
+#[cfg(test)]
+thread_local! {
+    static FILE_READS: Cell<usize> = const { Cell::new(0) };
+    static SHAPED_LINES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Lines shaped from scratch on this thread.
+#[cfg(test)]
+pub(crate) fn shaped_lines() -> usize {
+    SHAPED_LINES.get()
 }
 
 fn primary() -> Option<usize> {
@@ -305,26 +321,32 @@ fn dynamic_face(slot: usize) -> Option<&'static TrueTypeFont> {
 
 /// Reads (once) and registers a family face, returning its face-table index.
 fn register_face(face: &FontFace) -> Option<usize> {
-    let mut table = DYNAMIC.lock().unwrap_or_else(|e| e.into_inner());
-    let slot = match table
-        .iter()
-        .position(|d| d.path == face.path && d.collection == face.collection_index)
-    {
+    let lock = || DYNAMIC.lock().unwrap_or_else(|e| e.into_inner());
+    let same = |d: &DynamicFace| d.path == face.path && d.collection == face.collection_index;
+    let known = lock().iter().position(same);
+    let slot = match known {
         Some(slot) => slot,
         None => {
+            // Read outside the lock: painting looks faces up through it.
             let font = fs::read(&face.path)
                 .ok()
-                .and_then(|bytes| TrueTypeFont::from_bytes(bytes, face.collection_index))
-                .map(|f| &*Box::leak(Box::new(f)));
-            table.push(DynamicFace {
-                path: face.path.clone(),
-                collection: face.collection_index,
-                font,
-            });
-            table.len() - 1
+                .and_then(|bytes| TrueTypeFont::from_bytes(bytes, face.collection_index));
+            let mut table = lock();
+            // Another thread may have registered it meanwhile.
+            match table.iter().position(same) {
+                Some(slot) => slot,
+                None => {
+                    table.push(DynamicFace {
+                        path: face.path.clone(),
+                        collection: face.collection_index,
+                        font: font.map(|f| &*Box::leak(Box::new(f))),
+                    });
+                    table.len() - 1
+                }
+            }
         }
     };
-    table[slot].font?;
+    lock()[slot].font?;
     Some(FACES.len() + slot * 2)
 }
 
@@ -563,10 +585,56 @@ pub struct ShapedRun {
     pub width: f32,
 }
 
+/// Longest line whose shaping is retained, in bytes.
+const MAX_CACHED_LINE: usize = 16 << 10;
+/// Glyphs retained across all of a thread's cached lines.
+const MAX_CACHED_GLYPHS: usize = 1 << 17;
+
+/// [`tracking_key`], size bits and weight.
+type LineStyle = (u64, u32, FontWeight);
+
+#[derive(Default)]
+struct Lines {
+    runs: HashMap<LineStyle, HashMap<String, ShapedRun>>,
+    glyphs: usize,
+}
+
+thread_local! {
+    static LINES: RefCell<Lines> = RefCell::new(Lines::default());
+}
+
 /// Shapes a single line. This implements left-to-right cluster mapping and pair
 /// kerning. Contextual substitutions and bidi reordering are not performed.
 #[must_use]
 pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
+    let style = (tracking_key(), font_size.to_bits(), weight);
+    let known = LINES.with_borrow(|lines| lines.runs.get(&style)?.get(text).cloned());
+    if let Some(run) = known {
+        return run;
+    }
+    let (run, host_measured) = shape_line(text, font_size, weight);
+    // A measuring host keeps its own cache, and its answers may change as its fonts load.
+    if !host_measured && text.len() <= MAX_CACHED_LINE {
+        LINES.with_borrow_mut(|lines| {
+            if lines.glyphs >= MAX_CACHED_GLYPHS {
+                *lines = Lines::default();
+            }
+            lines.glyphs += run.glyphs.len() + 1;
+            lines
+                .runs
+                .entry(style)
+                .or_default()
+                .insert(text.to_owned(), run.clone());
+        });
+    }
+    run
+}
+
+/// [`shape_run`] without the cache; also says whether the host measured any cluster.
+fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, bool) {
+    #[cfg(test)]
+    SHAPED_LINES.set(SHAPED_LINES.get() + 1);
+    let mut host_measured = false;
     let chain = Chain::current(weight);
     let mut glyphs = Vec::with_capacity(text.len());
     let mut width = 0.;
@@ -577,6 +645,7 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
         if let Some(advance) =
             crate::platform::portable::width(&text[start..end], font_size, weight)
         {
+            host_measured = true;
             glyphs.push(ShapedGlyph {
                 cluster: start..end,
                 face_index: usize::MAX,
@@ -596,15 +665,11 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
             if let Some(GlyphBitmap::Color { advance, .. }) =
                 native_bitmap(&text[start..end], font_size, weight, [255; 3])
             {
-                let (face_index, glyph_id) = text[start..end]
-                    .chars()
-                    .next()
-                    .map(|c| resolve(c, &chain))
-                    .unwrap_or((usize::MAX, 0));
+                // CoreText draws this cluster, so no font file is read looking for it.
                 glyphs.push(ShapedGlyph {
                     cluster: start..end,
-                    face_index,
-                    glyph_id,
+                    face_index: chain.head.or_else(primary).unwrap_or(usize::MAX),
+                    glyph_id: 0,
                     advance,
                     offset: Point::ZERO,
                     hidden: false,
@@ -653,7 +718,7 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
         }
         start = end;
     }
-    ShapedRun { glyphs, width }
+    (ShapedRun { glyphs, width }, host_measured)
 }
 
 /// Current CPU glyph cache accounting. Counters are cumulative since process start.
@@ -970,6 +1035,27 @@ pub(crate) fn fallback_glyph(ch: char) -> FallbackGlyph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_shaped_once() {
+        let text = "shaped exactly once";
+        let before = shaped_lines();
+        let first = shape_run(text, 13., FontWeight::Regular);
+        assert_eq!(shape_run(text, 13., FontWeight::Regular), first);
+        assert_eq!(shaped_lines(), before + 1);
+        let _ = shape_run(text, 14., FontWeight::Regular);
+        assert_eq!(shaped_lines(), before + 2);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_emoji_line_reads_no_font_files() {
+        let _ = primary();
+        let before = FILE_READS.get();
+        let run = shape_run("\u{1f680}\u{1f3a8}", 15., FontWeight::Regular);
+        assert!(run.width > 0.);
+        assert_eq!(FILE_READS.get(), before);
+    }
 
     #[test]
     fn missing_mapping_uses_the_first_installed_alternative() {
