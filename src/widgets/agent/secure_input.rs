@@ -273,6 +273,7 @@ impl Widget for SecureInput {
                 Semantics::new(AccessRole::TextBox)
                     .named(self.label.clone())
                     .described(format!("Protected field. {status}"))
+                    .protected(true)
                     .disabled(self.disabled),
             )
             .with_interactive(!self.disabled)
