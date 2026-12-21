@@ -166,6 +166,10 @@ impl Conversation {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+    /// Takes the link the user followed in any response. The host decides whether to open it.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        self.items.iter_mut().find_map(Message::take_activated_link)
+    }
     /// Mutable access to a message. Its cached height is re-measured on the next layout.
     pub fn message_mut(&mut self, index: usize) -> Option<&mut Message> {
         if let Some(m) = self.measured.get_mut(index) {
@@ -539,6 +543,31 @@ impl Widget for Conversation {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
+        // An open reaction picker reaches over neighbouring messages, so it sees the pointer
+        // before they do.
+        let down = matches!(e, Event::PointerDown { .. });
+        if down
+            || matches!(
+                e,
+                Event::PointerMove(_) | Event::PointerUp { .. } | Event::MultiClick { .. }
+            )
+        {
+            let open = self.visible.iter().map(|&(i, _)| i);
+            if let Some(i) = open.into_iter().find(|&i| self.items[i].picker_open()) {
+                let mut ic = self.item_ctx(ctx, i);
+                if down {
+                    ic.focused = Some(self.items[i].id());
+                }
+                let mut r = self.items[i].handle_event(e, &ic);
+                if r.handled {
+                    if down {
+                        self.focus = Some(Focus::Message(i));
+                        r.request_focus = true;
+                    }
+                    return r;
+                }
+            }
+        }
         match *e {
             Event::Scroll {
                 pos,

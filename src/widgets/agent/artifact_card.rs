@@ -49,6 +49,29 @@ pub enum ArtifactAction {
     Download,
 }
 
+/// The widget inside a card. Markdown keeps its type so its links can reach the host.
+enum Preview {
+    Markdown(Box<MarkdownView>),
+    Other(Box<dyn Widget>),
+}
+impl std::ops::Deref for Preview {
+    type Target = dyn Widget;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Markdown(view) => view.as_ref(),
+            Self::Other(widget) => widget.as_ref(),
+        }
+    }
+}
+impl std::ops::DerefMut for Preview {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Markdown(view) => view.as_mut(),
+            Self::Other(widget) => widget.as_mut(),
+        }
+    }
+}
+
 /// A card with a title, kind badge, actions and a live preview built from existing widgets.
 ///
 /// Code and plain-text previews use [`CodeBlock`], which already provides its own copy control, so
@@ -58,7 +81,7 @@ pub struct ArtifactCard {
     bounds: Rect,
     title: String,
     kind: ArtifactKind,
-    preview: Box<dyn Widget>,
+    preview: Preview,
     preview_rect: Rect,
     preview_focused: bool,
     preview_height: f32,
@@ -80,12 +103,7 @@ impl std::fmt::Debug for ArtifactCard {
     }
 }
 impl ArtifactCard {
-    fn build(
-        title: String,
-        kind: ArtifactKind,
-        preview: Box<dyn Widget>,
-        copy_text: String,
-    ) -> Self {
+    fn build(title: String, kind: ArtifactKind, preview: Preview, copy_text: String) -> Self {
         let mut actions = vec![ArtifactAction::Open];
         if !matches!(
             kind,
@@ -119,7 +137,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Image,
-            Box::new(image),
+            Preview::Other(Box::new(image)),
             String::new(),
         )
     }
@@ -134,7 +152,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Code,
-            Box::new(CodeBlock::new(language, source.clone())),
+            Preview::Other(Box::new(CodeBlock::new(language, source.clone()))),
             source,
         )
     }
@@ -145,7 +163,9 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Text,
-            Box::new(CodeBlock::new(Language::Plain, text.clone()).line_numbers(false)),
+            Preview::Other(Box::new(
+                CodeBlock::new(Language::Plain, text.clone()).line_numbers(false),
+            )),
             text,
         )
     }
@@ -156,7 +176,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Markdown,
-            Box::new(MarkdownView::new(&source)),
+            Preview::Markdown(Box::new(MarkdownView::new(&source))),
             source,
         )
     }
@@ -175,7 +195,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Table,
-            Box::new(Table::new(columns, rows)),
+            Preview::Other(Box::new(Table::new(columns, rows))),
             tsv,
         )
     }
@@ -223,6 +243,14 @@ impl ArtifactCard {
             .iter()
             .position(|a| *a == action)
             .map_or(Rect::ZERO, |i| self.rects[i])
+    }
+    /// Takes the link the user followed in a Markdown preview, only ever a safe one. The host
+    /// decides whether to open it.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        match &mut self.preview {
+            Preview::Markdown(view) => view.take_activated_link(),
+            Preview::Other(_) => None,
+        }
     }
     /// Rectangle of the embedded preview after layout.
     #[must_use]

@@ -1,12 +1,13 @@
 //! A single chat message: user, assistant, system or error.
 
 use super::chat_kit::{child_ctx, icon_in, text_in, text_w};
+use super::file_tree::short_name;
 use super::message_actions::{MessageActionEvent, MessageActions};
 use super::streaming_text::StreamingText;
 use crate::{
     AccessRole, Avatar, AvatarSize, Canvas, Constraints, CornerRadii, Event, EventResponse,
     FontWeight, IconName, Insets, Key, LayoutNode, OverlapPolicy, Rect, Semantics, Size, Text,
-    UiContext, Widget, WidgetId, WidgetRole, font,
+    UiContext, Widget, WidgetId, WidgetRole, font, untrusted::display_text,
 };
 
 /// Who a message is from and how it is presented.
@@ -74,6 +75,8 @@ pub struct Message {
     plan: Plan,
     hovered: bool,
     focus: Focus,
+    /// Tokens arrived since the toolbar was last given the text to copy.
+    copy_stale: bool,
 }
 
 impl std::fmt::Debug for Message {
@@ -110,6 +113,7 @@ impl Message {
             plan: Plan::default(),
             hovered: false,
             focus: Focus::None,
+            copy_stale: false,
         }
     }
     /// A message typed by the user.
@@ -187,6 +191,7 @@ impl Message {
     pub fn push_token(&mut self, token: &str) {
         if let Body::Stream(s) = &mut self.body {
             s.push(token);
+            self.copy_stale = true;
         }
     }
     /// Completes a streaming assistant message.
@@ -194,10 +199,16 @@ impl Message {
         if let Body::Stream(s) = &mut self.body {
             s.finish();
         }
-        if let Some(a) = &mut self.actions {
-            if let Body::Stream(s) = &self.body {
-                a.set_copy_text(s.text());
-            }
+        self.copy_stale = true;
+        self.refresh_copy();
+    }
+    /// Hands the toolbar the text as it reads now.
+    fn refresh_copy(&mut self) {
+        if !std::mem::take(&mut self.copy_stale) {
+            return;
+        }
+        if let (Some(a), Body::Stream(s)) = (&mut self.actions, &self.body) {
+            a.set_copy_text(s.text());
         }
     }
     /// Whether the response is still streaming.
@@ -207,25 +218,51 @@ impl Message {
     }
     /// Mutable access to the toolbar.
     pub fn actions_mut(&mut self) -> Option<&mut MessageActions> {
+        self.refresh_copy();
         self.actions.as_mut()
     }
     /// Pops the oldest toolbar event.
     pub fn take_action(&mut self) -> Option<MessageActionEvent> {
         self.actions.as_mut()?.take_event()
     }
+    /// Takes the link the user followed in an assistant response. The host decides whether to
+    /// open it.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        match &mut self.body {
+            Body::Stream(s) => s.take_activated_link(),
+            Body::Plain(..) => None,
+        }
+    }
     /// Whether the keyboard can enter this message.
     #[must_use]
     pub fn is_focusable(&self) -> bool {
+        self.has_links() || self.has_toolbar()
+    }
+    /// Moves keyboard focus to the first or last link or toolbar button.
+    pub fn focus_edge(&mut self, first: bool) {
+        if self.has_links() && (first || !self.has_toolbar()) {
+            if let Body::Stream(s) = &mut self.body {
+                s.focus_edge(first);
+                self.focus = Focus::Body;
+            }
+        } else if let Some(a) = &mut self.actions {
+            a.focus_edge(first);
+            self.focus = Focus::Actions;
+        }
+    }
+    fn has_links(&self) -> bool {
+        matches!(&self.body, Body::Stream(s) if s.has_links())
+    }
+    fn has_toolbar(&self) -> bool {
         self.actions
             .as_ref()
             .is_some_and(MessageActions::is_focusable)
     }
-    /// Moves keyboard focus into the toolbar at its first or last button.
-    pub fn focus_edge(&mut self, first: bool) {
-        if let Some(a) = &mut self.actions {
-            a.focus_edge(first);
-            self.focus = Focus::Actions;
-        }
+    /// Whether the reaction picker is up; it reaches past the message's own bounds.
+    pub(super) fn picker_open(&self) -> bool {
+        self.actions
+            .as_ref()
+            .is_some_and(MessageActions::is_picker_open)
     }
     /// Last laid-out bounds.
     #[must_use]
@@ -425,9 +462,6 @@ impl Widget for Message {
         let s = t.spacing;
         let fc = child_ctx(ctx, self.id, self.child_focus());
         if let Some(a) = &mut self.actions {
-            if matches!(self.body, Body::Stream(_)) {
-                // Keep Copy in step with streamed text.
-            }
             a.set_revealed(self.hovered || self.focus == Focus::Actions);
         }
         let mut children = Vec::new();
@@ -444,7 +478,7 @@ impl Widget for Message {
             };
             children.push(
                 LayoutNode::new(
-                    WidgetId::next(),
+                    self.id.derived(0),
                     label.clone(),
                     WidgetRole::Text,
                     shift(plan.header, dx, dy),
@@ -458,10 +492,10 @@ impl Widget for Message {
             Body::Stream(st) => st.layout(body_rect, &fc),
             Body::Plain(tx, _) => tx.layout(body_rect, &fc),
         });
-        for (rect, name) in &self.plan.attachments {
+        for (i, (rect, name)) in self.plan.attachments.iter().enumerate() {
             children.push(
                 LayoutNode::new(
-                    WidgetId::next(),
+                    self.id.derived(i as u32 + 1),
                     name.clone(),
                     WidgetRole::Text,
                     shift(*rect, dx, dy),
@@ -480,7 +514,6 @@ impl Widget for Message {
             MessageRole::Error => AccessRole::Alert,
             _ => AccessRole::Group,
         };
-        let _ = s;
         LayoutNode::new(
             self.id,
             self.role.name(),
@@ -612,10 +645,13 @@ impl Widget for Message {
                 );
                 x += s.s4 + s.s1;
             }
+            let width = (r.right() - s.s2 - x).max(0.);
+            let shown = display_text(name);
+            let short = short_name(&shown, width, t.type_scale.label);
             text_in(
                 c,
-                Rect::new(x, r.y, (r.right() - s.s2 - x).max(0.), r.height),
-                name,
+                Rect::new(x, r.y, width, r.height),
+                short.as_deref().unwrap_or(&shown),
                 t.type_scale.label,
                 FontWeight::Medium,
                 p.text,
@@ -627,11 +663,34 @@ impl Widget for Message {
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if matches!(e, Event::PointerUp { .. } | Event::KeyDown { .. }) {
+            self.refresh_copy();
+        }
         let fc = child_ctx(ctx, self.id, self.child_focus());
         let mut resp = EventResponse::IGNORED;
         let (dx, dy) = (self.bounds.x, self.bounds.y);
         let actions_rect = shift(self.plan.actions, dx, dy);
         let body_rect = shift(self.plan.body, dx, dy);
+        // The open picker lies outside the toolbar's row, so it sees the pointer first.
+        if matches!(
+            e,
+            Event::PointerMove(_)
+                | Event::PointerDown { .. }
+                | Event::PointerUp { .. }
+                | Event::MultiClick { .. }
+        ) && self.picker_open()
+        {
+            if let Some(a) = &mut self.actions {
+                let mut r = a.handle_event(e, &fc);
+                if r.handled {
+                    if matches!(e, Event::PointerDown { .. }) {
+                        self.focus = Focus::Actions;
+                        r.request_focus = true;
+                    }
+                    return r;
+                }
+            }
+        }
         match e {
             Event::PointerMove(pos) => {
                 let was = self.hovered;
@@ -750,7 +809,19 @@ impl Widget for Message {
         action: &crate::AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        self.refresh_copy();
         let fc = child_ctx(ctx, self.id, self.child_focus());
+        if let Body::Stream(st) = &mut self.body {
+            let r = st.handle_accessibility_action(
+                target,
+                action,
+                &child_ctx(ctx, self.id, Some(st.id())),
+            );
+            if r.request_focus {
+                self.focus = Focus::Body;
+                return r;
+            }
+        }
         if let Some(a) = &mut self.actions {
             let r = a.handle_accessibility_action(target, action, &fc);
             if r.handled || r.needs_repaint || r.request_focus {
@@ -771,22 +842,43 @@ impl Message {
             request_focus: true,
             ..EventResponse::HANDLED_REPAINT
         };
-        match (self.focus, back) {
-            (Focus::Actions, _) => {
+        match self.focus {
+            Focus::Actions => {
                 if let Some(a) = &mut self.actions {
                     let r = a.handle_event(e, &fc);
                     if r.handled {
                         return r;
                     }
                 }
+                if back && self.has_links() {
+                    if let Body::Stream(st) = &mut self.body {
+                        st.focus_edge(false);
+                        self.focus = Focus::Body;
+                    }
+                    return repaint;
+                }
                 self.focus = Focus::None;
                 EventResponse::IGNORED
             }
-            (Focus::Body, false) if self.is_focusable() => {
-                self.focus_edge(true);
-                repaint
+            Focus::Body => {
+                if self.has_links() {
+                    if let Body::Stream(st) = &mut self.body {
+                        let r = st.handle_event(e, &child_ctx(ctx, self.id, Some(st.id())));
+                        if r.handled {
+                            return r;
+                        }
+                    }
+                }
+                if !back && self.has_toolbar() {
+                    if let Some(a) = &mut self.actions {
+                        a.focus_edge(true);
+                        self.focus = Focus::Actions;
+                    }
+                    return repaint;
+                }
+                EventResponse::IGNORED
             }
-            _ => EventResponse::IGNORED,
+            Focus::None => EventResponse::IGNORED,
         }
     }
 }

@@ -658,7 +658,7 @@ impl FileTree {
 }
 // Keep a short file extension visible when the base name needs truncation.
 // The ordinary label helper handles dotfiles and exceptionally narrow slots.
-fn short_name(name: &str, width: f32, size: f32) -> Option<String> {
+pub(super) fn short_name(name: &str, width: f32, size: f32) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
     let fits = |s: &str| font::measure_text(s, size, FontWeight::Medium).width <= width;
     if stem.is_empty() || ext.is_empty() || fits(name) {

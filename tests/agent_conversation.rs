@@ -1185,3 +1185,112 @@ fn a_link_pressed_while_tokens_arrive_still_activates() {
         );
     });
 }
+
+/// Clipboard whose contents stay readable after a widget takes it.
+#[derive(Clone, Default)]
+struct Written(Rc<RefCell<String>>);
+impl Clipboard for Written {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(Some(self.0.borrow().clone()))
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        *self.0.borrow_mut() = text.to_owned();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_response_link_reaches_the_host_once_and_only_when_safe() {
+    matrix(|c| {
+        let mut conv = Conversation::new();
+        conv.push(Message::assistant(
+            "[Docs](https://example.com/docs) [Run](javascript:alert(1))",
+        ));
+        let v = Rect::new(0., 0., 560., 400.);
+        let n = conv.layout(v, c);
+        let link = find(&n, "Link").expect("link");
+        assert_eq!(
+            sem(link).description.as_deref(),
+            Some("https://example.com/docs")
+        );
+        click(&mut conv, link.bounds.center(), c);
+        assert_eq!(
+            conv.take_activated_link().as_deref(),
+            Some("https://example.com/docs")
+        );
+        assert_eq!(conv.take_activated_link(), None);
+        conv.handle_accessibility_action(link.id, &AccessAction::Press, c);
+        assert!(conv.take_activated_link().is_some());
+    });
+}
+
+#[test]
+fn response_links_are_reachable_with_tab() {
+    matrix(|c| {
+        let mut m = Message::assistant("[Docs](https://example.com/docs)");
+        let h = m.fit(400., c);
+        m.layout(Rect::new(0., 0., 400., h), c);
+        assert!(m.is_focusable());
+        m.focus_edge(true);
+        let fc = focused(c, m.id());
+        m.handle_event(&key(Key::Enter), &fc);
+        assert!(m.take_activated_link().is_some());
+    });
+}
+
+#[test]
+fn copy_while_streaming_writes_the_text_on_screen() {
+    matrix(|c| {
+        let clip = Written::default();
+        let mut m = Message::assistant_streaming()
+            .with_actions(MessageActions::standard().with_clipboard(clip.clone()));
+        m.push_token("Partial ");
+        m.push_token("answer");
+        let h = m.fit(400., c);
+        let r = Rect::new(0., 100., 400., h);
+        m.layout(r, c);
+        m.handle_event(&Event::PointerMove(r.center()), c);
+        let n = m.layout(r, c);
+        let copy = find(&n, "Copy message").expect("copy").bounds.center();
+        click(&mut m, copy, c);
+        assert_eq!(clip.0.borrow().as_str(), "Partial answer");
+        assert_eq!(m.take_action(), Some(MessageActionEvent::Copy));
+    });
+}
+
+#[test]
+fn a_repeated_regenerate_press_queues_one_command() {
+    matrix(|c| {
+        let mut m = Message::assistant("Done").with_actions(MessageActions::standard());
+        let h = m.fit(400., c);
+        let r = Rect::new(0., 100., 400., h);
+        m.layout(r, c);
+        m.handle_event(&Event::PointerMove(r.center()), c);
+        let n = m.layout(r, c);
+        let at = find(&n, "Regenerate response").expect("button").bounds;
+        click(&mut m, at.center(), c);
+        click(&mut m, at.center(), c);
+        assert_eq!(m.take_action(), Some(MessageActionEvent::Regenerate));
+        assert_eq!(m.take_action(), None);
+    });
+}
+
+#[test]
+fn the_reaction_picker_of_a_message_works_with_a_pointer() {
+    matrix(|c| {
+        let mut m = Message::assistant("Done").with_actions(
+            MessageActions::new([MessageAction::React]).with_reactions(["Agree", "Disagree"]),
+        );
+        let h = m.fit(400., c);
+        let r = Rect::new(0., 200., 400., h);
+        m.layout(r, c);
+        m.handle_event(&Event::PointerMove(r.center()), c);
+        let n = m.layout(r, c);
+        let open = find(&n, "Add reaction").expect("button").bounds.center();
+        click(&mut m, open, c);
+        let n = m.layout(r, c);
+        let choice = find(&n, "Disagree").expect("choice").bounds.center();
+        click(&mut m, choice, c);
+        assert_eq!(m.take_action(), Some(MessageActionEvent::React(1)));
+    });
+}

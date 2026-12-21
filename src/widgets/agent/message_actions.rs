@@ -327,6 +327,13 @@ impl MessageActions {
         }
     }
 
+    /// Queues a command unless it is already waiting for the host.
+    fn push_once(&mut self, event: MessageActionEvent) {
+        if !self.events.contains(&event) {
+            self.events.push_back(event);
+        }
+    }
+
     fn activate(&mut self, i: usize, ctx: &UiContext<'_>) {
         let Some(&part) = self.kinds.get(i) else {
             return;
@@ -341,13 +348,16 @@ impl MessageActions {
                     .write_text(&self.copy_text)
                     .is_ok();
                 self.copied = ok;
-                self.events.push_back(MessageActionEvent::Copy);
+                // Only a copy that happened is reported as one.
+                if ok {
+                    self.events.push_back(MessageActionEvent::Copy);
+                }
             }
             Part::Action(MessageAction::Regenerate) => {
-                self.events.push_back(MessageActionEvent::Regenerate);
+                self.push_once(MessageActionEvent::Regenerate);
             }
             Part::Action(MessageAction::Edit) => {
-                self.events.push_back(MessageActionEvent::Edit);
+                self.push_once(MessageActionEvent::Edit);
             }
             Part::Action(a @ (MessageAction::Like | MessageAction::Dislike)) => {
                 let want = if a == MessageAction::Like {

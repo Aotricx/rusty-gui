@@ -2,8 +2,9 @@
 
 use super::chat_kit::child_ctx;
 use crate::{
-    AccessRole, Canvas, Constraints, Event, EventResponse, LayoutNode, LivePoliteness,
-    MarkdownView, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessRole, Canvas, Constraints, Event, EventResponse, LayoutNode,
+    LivePoliteness, MarkdownView, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    font,
     markdown::{Block, Document, parse},
 };
 
@@ -132,7 +133,13 @@ impl StreamingText {
     pub fn text(&self) -> &str {
         &self.text
     }
-    /// Takes the latest activated link target.
+    pub(crate) fn has_links(&self) -> bool {
+        self.view.has_links()
+    }
+    pub(crate) fn focus_edge(&mut self, first: bool) {
+        self.view.focus_edge(first);
+    }
+    /// Takes the latest activated link target, only ever a safe one.
     pub fn take_activated_link(&mut self) -> Option<String> {
         self.view.take_activated_link()
     }
@@ -224,6 +231,18 @@ impl Widget for StreamingText {
                 t.palette.accent,
             );
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        let fc = child_ctx(ctx, self.id, Some(self.view.id()));
+        self.view.handle_accessibility_action(target, action, &fc)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.text.is_empty() {
