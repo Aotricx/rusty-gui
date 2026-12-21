@@ -527,6 +527,81 @@ extern "C" fn motion_changed(delegate: Id, selector: Sel, _notice: Id) {
     }
 }
 
+/// Which clock drives frames. macOS 14 has display links, older systems only a run-loop timer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FramePacing {
+    /// `CADisplayLink` from the view, with drawables requested off the main thread.
+    View,
+    /// `NSTimer`, all that macOS 13 and older offer.
+    Timer,
+}
+
+impl FramePacing {
+    /// `RUSTY_GUI_FRAME_PACING=view|timer` runs an older system's path on a current one, so the
+    /// fallbacks can be measured and tested without that hardware.
+    pub(super) fn forced() -> Option<Self> {
+        static FORCED: std::sync::OnceLock<Option<FramePacing>> = std::sync::OnceLock::new();
+        *FORCED.get_or_init(|| {
+            Self::parse(&std::env::var("RUSTY_GUI_FRAME_PACING").unwrap_or_default())
+        })
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "view" => Some(Self::View),
+            "timer" => Some(Self::Timer),
+            _ => None,
+        }
+    }
+}
+
+/// The refresh rate a reported `maximumFramesPerSecond` stands for. Missing or absurd values
+/// (a virtual display can report zero) count as 60 Hz.
+fn refresh_rate(reported: Option<usize>) -> f32 {
+    reported
+        .filter(|fps| (24..=1000).contains(fps))
+        .map_or(60., |fps| fps as f32)
+}
+
+/// The refresh rate of the display `view`'s window is on.
+fn view_refresh_rate(view: Id) -> f32 {
+    unsafe {
+        let window = msg_id(view, sel("window"));
+        let mut screen = if window.is_null() {
+            ptr::null_mut()
+        } else {
+            msg_id(window, sel("screen"))
+        };
+        if screen.is_null() {
+            screen = msg_id(cls("NSScreen"), sel("mainScreen"));
+        }
+        // macOS 12 and later.
+        let selector = sel("maximumFramesPerSecond");
+        let supports: unsafe extern "C" fn(Id, Sel, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        if screen.is_null() || supports(screen, sel("respondsToSelector:"), selector) == NO {
+            return refresh_rate(None);
+        }
+        refresh_rate(Some(msg_usize(screen, selector)))
+    }
+}
+
+/// Asks `link` for the display's full rate. A lower ceiling than the display's own makes the
+/// system pick a divisor of it: 120 on a 144 Hz display runs at 72.
+fn set_link_rate(link: Id, rate: f32) {
+    #[repr(C)]
+    struct RateRange(f32, f32, f32);
+    unsafe {
+        let set: unsafe extern "C" fn(Id, Sel, RateRange) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        set(
+            link,
+            sel("setPreferredFrameRateRange:"),
+            RateRange(rate.min(30.), rate, rate),
+        );
+    }
+}
+
 // macOS 14+ synchronizes callbacks with the view's current display, including
 // refresh-rate changes and suspension when the window is hidden.
 fn display_link(view: Id) -> Id {
@@ -534,7 +609,9 @@ fn display_link(view: Id) -> Id {
         let selector = sel("displayLinkWithTarget:selector:");
         let supports: unsafe extern "C" fn(Id, Sel, Sel) -> Bool =
             std::mem::transmute(objc_msgSend as *const c_void);
-        if supports(view, sel("respondsToSelector:"), selector) == NO {
+        if FramePacing::forced() == Some(FramePacing::Timer)
+            || supports(view, sel("respondsToSelector:"), selector) == NO
+        {
             return ptr::null_mut();
         }
         let make: unsafe extern "C" fn(Id, Sel, Id, Sel) -> Id =
@@ -646,8 +723,14 @@ impl LiveState {
             .as_ref()
             .map_or_else(Instant::now, |(_, last, _)| *last);
         self.stop_timer();
+        // Animations run at the rate of the display, whichever clock drives them.
+        let mut interval = period.as_secs_f64();
         if period <= fast {
+            let rate = view_refresh_rate(view);
+            with_stats(|stats| stats.display_rate(rate));
+            interval = 1. / f64::from(rate);
             if let Some(link) = self.metal.as_ref().and_then(MetalRenderer::display_link) {
+                set_link_rate(link, rate);
                 self.timer = Some((link, last, period));
                 unsafe {
                     msg_void_bool(link, sel("setPaused:"), NO);
@@ -656,6 +739,7 @@ impl LiveState {
             }
             let link = display_link(view);
             if !link.is_null() {
+                set_link_rate(link, rate);
                 self.timer = Some((link, last, period));
                 return;
             }
@@ -666,7 +750,7 @@ impl LiveState {
             let timer = schedule(
                 cls("NSTimer"),
                 sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
-                period.as_secs_f64(),
+                interval,
                 view,
                 sel("rustyTick:"),
                 ptr::null_mut(),
@@ -1400,7 +1484,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
         let now = Instant::now();
         with_stats(|s| {
             let latency_ms = s.take_latency(now);
-            s.frame(Frame {
+            let frame = Frame {
                 layout_ms,
                 paint_ms,
                 present_ms: now.duration_since(present_start).as_secs_f32() * 1000.0,
@@ -1410,7 +1494,8 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
                 damage_share: stats.damage_share,
                 full: stats.full,
                 latency_ms,
-            });
+            };
+            s.frame(frame, now);
             if let Some(at) = stats.opaque_at {
                 eprintln!("frame-stats full repaint: pixel-reading call at {at}");
             }
@@ -1986,6 +2071,7 @@ pub(super) fn register_objc_classes() {
                 ("windowDidMiniaturize:", visibility_changed),
                 ("windowDidDeminiaturize:", visibility_changed),
                 ("windowDidResize:", window_resized),
+                ("windowDidChangeScreen:", screen_changed),
                 ("windowDidEndLiveResize:", live_resize_ended),
                 ("windowDidExitFullScreen:", window_resized),
                 ("windowDidEnterFullScreen:", window_resized),
@@ -2205,6 +2291,18 @@ extern "C" fn visibility_changed(view: Id, _cmd: Sel, _notice: Id) {
             ..Default::default()
         };
         state.painter.invalidate();
+        state.sync_timer(view);
+    }
+}
+
+/// Restarts a running clock so it follows the new display's refresh rate.
+extern "C" fn screen_changed(view: Id, _cmd: Sel, _notice: Id) {
+    let Some(live) = live(view) else { return };
+    let Ok(mut state) = live.try_borrow_mut() else {
+        return;
+    };
+    if state.timer.is_some() {
+        state.stop_timer();
         state.sync_timer(view);
     }
 }
@@ -2659,6 +2757,19 @@ impl WindowCommandExecutor for MacWindowExecutor {
 mod tests {
     use super::*;
     use crate::input::committed_text;
+
+    #[test]
+    fn frame_clock_follows_the_display_rate_on_every_pacing_path() {
+        assert_eq!(refresh_rate(Some(120)), 120.);
+        // A 144 Hz display must not be capped at 120, which it can only divide down to 72.
+        assert_eq!(refresh_rate(Some(144)), 144.);
+        for missing in [None, Some(0), Some(usize::MAX)] {
+            assert_eq!(refresh_rate(missing), 60.);
+        }
+        assert_eq!(FramePacing::parse("view"), Some(FramePacing::View));
+        assert_eq!(FramePacing::parse("timer"), Some(FramePacing::Timer));
+        assert_eq!(FramePacing::parse(""), None);
+    }
 
     #[test]
     fn keypad_keys_are_recognised_by_key_code() {

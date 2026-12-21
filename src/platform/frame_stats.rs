@@ -62,6 +62,12 @@ pub(crate) struct Frame {
 pub(crate) struct FrameStats {
     since: Instant,
     frames: Vec<Frame>,
+    /// Milliseconds between consecutive frames of a running animation. Gaps of a quarter second
+    /// or more are idle time, not pacing.
+    intervals: Vec<f32>,
+    last_frame: Option<Instant>,
+    /// Refresh rate of the display the window is on, in Hz.
+    display_hz: f32,
     ticks: u32,
     inputs: u32,
     pending_input: Option<Instant>,
@@ -83,6 +89,9 @@ impl FrameStats {
         Self {
             since: Instant::now(),
             frames: Vec::new(),
+            intervals: Vec::new(),
+            last_frame: None,
+            display_hz: 0.0,
             ticks: 0,
             inputs: 0,
             pending_input: None,
@@ -117,8 +126,19 @@ impl FrameStats {
             .map(|t| now.duration_since(t).as_secs_f32() * 1000.0)
     }
 
-    /// Records a drawn frame.
-    pub(crate) fn frame(&mut self, frame: Frame) {
+    /// Notes the refresh rate the frame clock was started for.
+    pub(crate) fn display_rate(&mut self, hz: f32) {
+        self.display_hz = hz;
+    }
+
+    /// Records a frame that finished drawing at `now`.
+    pub(crate) fn frame(&mut self, frame: Frame, now: Instant) {
+        if let Some(last) = self.last_frame.replace(now) {
+            let gap = now.duration_since(last);
+            if gap < Duration::from_millis(250) {
+                self.intervals.push(gap.as_secs_f32() * 1000.0);
+            }
+        }
         self.frames.push(frame);
     }
 
@@ -131,6 +151,7 @@ impl FrameStats {
         let line = self.summary(secs);
         self.since = now;
         self.frames.clear();
+        self.intervals.clear();
         self.ticks = 0;
         self.inputs = 0;
         Some(line)
@@ -157,7 +178,7 @@ impl FrameStats {
         };
         let mut latency: Vec<f32> = self.frames.iter().filter_map(|f| f.latency_ms).collect();
         format!(
-            "frame-stats fps {:.1} ticks {} inputs {} presenter metal {}/cpu {} | ms layout {:.2} paint {:.2} (track {:.2} repaint {:.2} damage {:.0}% full {}) present {:.2} | frame p50 {:.2} p95 {:.2} max {:.2} | input-to-frame p50 {:.2} max {:.2}",
+            "frame-stats fps {:.1} ticks {} inputs {} presenter metal {}/cpu {} | ms layout {:.2} paint {:.2} (track {:.2} repaint {:.2} damage {:.0}% full {}) present {:.2} | frame p50 {:.2} p95 {:.2} max {:.2} | input-to-frame p50 {:.2} max {:.2} | display {:.0}Hz interval p50 {:.2} p95 {:.2}",
             n as f32 / secs,
             self.ticks,
             self.inputs,
@@ -175,6 +196,9 @@ impl FrameStats {
             percentile(&mut total, 1.0),
             percentile(&mut latency.clone(), 0.5),
             percentile(&mut latency, 1.0),
+            self.display_hz,
+            percentile(&mut self.intervals.clone(), 0.5),
+            percentile(&mut self.intervals.clone(), 0.95),
         )
     }
 }
@@ -206,7 +230,7 @@ mod tests {
         stats.repaint_requested();
         let latency = stats.take_latency(t0 + Duration::from_millis(9));
         assert!(latency.is_some_and(|l| (l - 9.0).abs() < 0.5));
-        stats.frame(frame(4.0, latency));
+        stats.frame(frame(4.0, latency), t0);
         assert!(stats.report(t0 + Duration::from_millis(500)).is_none());
         let line = stats
             .report(t0 + Duration::from_millis(1100))
@@ -219,6 +243,23 @@ mod tests {
             .unwrap_or_default();
         assert!(next.contains("ticks 0"), "{next}");
         assert!(next.contains("metal 0/cpu 0"), "{next}");
+    }
+
+    #[test]
+    fn intervals_measure_delivered_cadence_and_skip_idle_gaps() {
+        let t0 = Instant::now();
+        let mut stats = FrameStats::new();
+        stats.display_rate(120.0);
+        for ms in [0, 8, 16, 24, 700, 708] {
+            stats.frame(frame(1.0, None), t0 + Duration::from_millis(ms));
+        }
+        let line = stats
+            .report(t0 + Duration::from_secs(2))
+            .unwrap_or_default();
+        assert!(
+            line.contains("display 120Hz interval p50 8.00 p95 8.00"),
+            "{line}"
+        );
     }
 
     #[test]

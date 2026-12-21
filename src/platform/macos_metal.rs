@@ -1108,16 +1108,16 @@ impl MetalRenderer {
             }
             msg_void_id(parent, sel("addSublayer:"), layer.0);
             // Available from macOS 14. Let Core Animation own drawable
-            // availability and the display deadline together.
-            let link = Owned::new(send!(msg_id(cls("CAMetalDisplayLink"),sel("alloc")),
-                "initWithMetalLayer:",Id, Id => layer.0));
+            // availability and the display deadline together. The class is
+            // missing on older systems, and messaging nil gives no link.
+            let link = if super::macos::FramePacing::forced().is_some() {
+                None
+            } else {
+                Owned::new(send!(msg_id(cls("CAMetalDisplayLink"),sel("alloc")),
+                    "initWithMetalLayer:",Id, Id => layer.0))
+            };
             if let Some(link) = &link {
                 msg_void_bool(link.0, sel("setPaused:"), YES);
-                // Permit ProMotion while allowing the system to choose a
-                // lower cadence on slower or power-limited displays.
-                #[repr(C)]
-                struct RateRange(f32, f32, f32);
-                send!(link.0,"setPreferredFrameRateRange:",(),RateRange => RateRange(30.,120.,120.));
                 msg_void_id(link.0, sel("setDelegate:"), view);
                 super::macos::add_display_link(link.0);
             }
