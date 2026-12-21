@@ -390,6 +390,19 @@ impl Page {
         self.document(&format!("<style>{}</style>", self.stylesheet()))
     }
 
+    /// A `Content-Security-Policy` header value for [`Self::render`]: nothing loads or
+    /// runs except this page's own stylesheet (allowed by its SHA-256), images from this
+    /// site or over HTTPS, and forms posting back to this site. It also suits
+    /// [`Self::render_external`] when the stylesheet is served from the same site.
+    #[must_use]
+    pub fn content_security_policy(&self) -> String {
+        let hash = crate::ipc::base64_encode(&crate::crypto::sha256(self.stylesheet().as_bytes()));
+        format!(
+            "default-src 'none'; style-src 'self' 'sha256-{hash}'; img-src 'self' https:; \
+             form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        )
+    }
+
     /// HTML for a strict policy with external CSS. Serve [`Self::stylesheet`] at `path`.
     pub fn render_external(&self, path: &str) -> Result<String, InvalidUrl> {
         if !local(path) {

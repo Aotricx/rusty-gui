@@ -563,6 +563,25 @@ fn ed25519_rfc8032_vectors() -> R {
 }
 
 #[test]
+fn ed25519_rejects_small_order_keys() {
+    // The identity, the point of order 2, both of order 4 and two of order 8.
+    for key in [
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    ] {
+        assert_eq!(
+            Ed25519PublicKey::from_bytes(&h(key)).err(),
+            Some(CryptoError::InvalidPoint),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn ed25519_rejects_malformed_input() -> R {
     let pk = h("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
     let sig = h(

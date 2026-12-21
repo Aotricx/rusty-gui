@@ -185,7 +185,10 @@ fn refused_connection_and_bad_input_are_errors() {
         l.local_addr().unwrap().port()
     };
     let cfg = TlsConfig::new().with_timeouts(Duration::from_secs(3), Duration::from_secs(3));
+    let started = Instant::now();
     assert!(tls::connect("127.0.0.1", port, &cfg).is_err());
+    // A failed connect has nothing to close, so dropping it must not wait.
+    assert!(started.elapsed() < Duration::from_secs(2));
     for host in ["", "bad host", "a/b", "x\r\ny"] {
         assert!(matches!(
             tls::connect(host, 443, &cfg),
@@ -324,4 +327,25 @@ fn public_https_endpoint() {
         s.protocol_version(),
         s.alpn_protocol()
     );
+}
+
+#[test]
+fn a_dripping_server_cannot_outlast_the_connect_timeout() {
+    let fake = PlainFake::start(1, |_, s| {
+        let mut sink = [0u8; 512];
+        let _ = s.read(&mut sink);
+        // The start of a large handshake record, then its body a byte at a time.
+        let _ = s.write_all(&[22, 3, 3, 0x20, 0]);
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(100));
+            if s.write_all(&[0]).is_err() {
+                break;
+            }
+        }
+    });
+    let cfg = TlsConfig::new().with_timeouts(Duration::from_millis(500), Duration::from_secs(10));
+    let started = Instant::now();
+    assert!(tls::connect("127.0.0.1", fake.port, &cfg).is_err());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    fake.finish();
 }

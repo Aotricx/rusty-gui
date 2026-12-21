@@ -20,7 +20,8 @@ pub mod ws;
 use crate::ipc::IpcError;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 pub use https::{HttpsClient, RedirectPolicy, Request, Response, StreamingResponse};
 pub use sse::{SseEvent, SseReader, SseStream};
@@ -63,7 +64,9 @@ impl Scheme {
 }
 
 /// A parsed absolute `http`, `https`, `ws` or `wss` URL without user info or fragment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` output redacts the query, which often carries a token; `Display` does not.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Url {
     /// Scheme.
     pub scheme: Scheme,
@@ -73,6 +76,17 @@ pub struct Url {
     pub port: u16,
     /// Origin-form target: path and optional query, always starting with `/`.
     pub path: String,
+}
+
+impl std::fmt::Debug for Url {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Url")
+            .field("scheme", &self.scheme)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("path", &crate::ipc::http::redact_target(&self.path))
+            .finish()
+    }
 }
 
 impl Url {
@@ -148,7 +162,7 @@ impl Url {
     /// `?query` or relative path) against this URL.
     pub fn join(&self, reference: &str) -> Result<Self, IpcError> {
         let reference = reference.trim();
-        if reference.contains("://") {
+        if has_scheme(reference) {
             return Self::parse(reference);
         }
         if let Some(rest) = reference.strip_prefix("//") {
@@ -205,6 +219,55 @@ impl std::fmt::Display for Url {
     }
 }
 
+/// Whether `reference` starts with a URI scheme (RFC 3986 section 3.1). A `://` later on,
+/// such as in a query (`/login?next=https://x/`), does not make a reference absolute.
+fn has_scheme(reference: &str) -> bool {
+    let head = reference.split(['/', '?', '#']).next().unwrap_or_default();
+    head.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+    })
+}
+
+/// Shuts a socket down when a total deadline passes. Per-operation timeouts restart on
+/// every byte, so only this stops a peer that drips one byte at a time.
+pub(crate) struct Watchdog {
+    done: Option<mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<bool>>,
+}
+
+impl Watchdog {
+    pub(crate) fn arm(tcp: &TcpStream, deadline: Instant) -> io::Result<Self> {
+        let tcp = tcp.try_clone()?;
+        let (done, wait) = mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("rusty-gui-deadline".into())
+            .spawn(move || {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let expired = wait.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout);
+                if expired {
+                    let _ = tcp.shutdown(std::net::Shutdown::Both);
+                }
+                expired
+            })?;
+        Ok(Self {
+            done: Some(done),
+            thread: Some(thread),
+        })
+    }
+
+    /// Stops watching. `true` when the deadline passed and the socket was shut down.
+    pub(crate) fn disarm(mut self) -> bool {
+        // Dropping the sender wakes the thread.
+        self.done.take();
+        self.thread
+            .take()
+            .is_some_and(|thread| thread.join().unwrap_or(false))
+    }
+}
+
 fn normalize_path(path: &str) -> String {
     let (p, q) = match path.split_once('?') {
         Some((p, q)) => (p, Some(q)),
@@ -243,6 +306,20 @@ pub enum NetStream {
 }
 
 impl NetStream {
+    /// Bounds all I/O until [`Self::disarm_deadline`] by `deadline`.
+    pub(crate) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
+        match self {
+            Self::Plain(s) => deadline.and_then(|at| Watchdog::arm(s, at).ok()),
+            Self::Tls(s) => s.arm_deadline(deadline),
+        }
+    }
+
+    /// Lifts the deadline; `true` when it passed and ended the connection.
+    pub(crate) fn disarm_deadline(&mut self, watchdog: Option<Watchdog>) -> bool {
+        self.arm_deadline(None);
+        watchdog.is_some_and(Watchdog::disarm)
+    }
+
     /// Connects to `url`'s host and port, using TLS for `https` and `wss`.
     /// Plaintext schemes are only accepted when `allow_plain` is true.
     pub fn connect(

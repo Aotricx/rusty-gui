@@ -82,6 +82,37 @@ const RUNS_CODE: &[&str] = &[
     "diagcab",
     "mof",
     "rdp",
+    "wsb",
+    "sct",
+    "shb",
+    "msh",
+    "msh1",
+    "msh2",
+    "mshxml",
+    "msh1xml",
+    "msh2xml",
+    "msu",
+    "pyz",
+    "pyzw",
+    "pyc",
+    "docm",
+    "dotm",
+    "xlsm",
+    "xlsb",
+    "xltm",
+    "xla",
+    "pptm",
+    "ppsm",
+    "potm",
+    "sldm",
+    "mdb",
+    "accdb",
+    "accde",
+    "ade",
+    "adp",
+    "mde",
+    "theme",
+    "themepack",
     // macOS.
     "app",
     "command",
@@ -98,6 +129,15 @@ const RUNS_CODE: &[&str] = &[
     "webloc",
     "inetloc",
     "fileloc",
+    "scptd",
+    "prefpane",
+    "saver",
+    "qlgenerator",
+    "mobileconfig",
+    "shortcut",
+    "bundle",
+    "ftploc",
+    "afploc",
     // Linux and anything with a shebang.
     "sh",
     "bash",
@@ -111,6 +151,8 @@ const RUNS_CODE: &[&str] = &[
     "desktop",
     "deb",
     "rpm",
+    "flatpakref",
+    "snap",
     "py",
     "pyw",
     "pl",
@@ -123,8 +165,9 @@ const RUNS_CODE: &[&str] = &[
 #[must_use]
 pub fn runs_code(name: &str) -> bool {
     let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+    // `.bat` has no stem, yet Windows still runs it.
     name.rsplit_once('.')
-        .is_some_and(|(stem, ext)| !stem.is_empty() && RUNS_CODE.contains(&ext))
+        .is_some_and(|(_, ext)| RUNS_CODE.contains(&ext))
 }
 
 pub use crate::untrusted::reorders_text as name_reorders_text;
@@ -132,7 +175,8 @@ pub use crate::untrusted::reorders_text as name_reorders_text;
 /// Why a file is revealed instead of opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevealReason {
-    /// Its extension (or its symlink target's) is one that runs code.
+    /// Its extension (or its symlink target's) is one that runs code, or the path could
+    /// not be resolved, so what it leads to is unknown.
     RunsCode,
     /// Its name contains bidirectional controls that disguise the real extension.
     ReorderedName,
@@ -165,9 +209,14 @@ fn file_name(path: &Path) -> String {
 }
 
 /// Judges `path` without launching anything. Symlinks are judged by both their own name
-/// and their final target; the path must exist.
+/// and their final target; a path that cannot be resolved is never opened.
 #[must_use]
 pub fn decide(path: &Path) -> OpenDecision {
+    judge(path, path.canonicalize().ok().as_deref())
+}
+
+/// [`decide`] for a target already resolved, so the file judged is the file launched.
+fn judge(path: &Path, real: Option<&Path>) -> OpenDecision {
     let own = file_name(path);
     if own.chars().any(name_reorders_text) {
         return OpenDecision::Reveal(RevealReason::ReorderedName);
@@ -175,10 +224,10 @@ pub fn decide(path: &Path) -> OpenDecision {
     if runs_code(&own) {
         return OpenDecision::Reveal(RevealReason::RunsCode);
     }
-    let Ok(real) = path.canonicalize() else {
-        return OpenDecision::Open;
+    let Some(real) = real else {
+        return OpenDecision::Reveal(RevealReason::RunsCode);
     };
-    let target = file_name(&real);
+    let target = file_name(real);
     if target.chars().any(name_reorders_text) {
         return OpenDecision::Reveal(RevealReason::ReorderedName);
     }
@@ -188,7 +237,7 @@ pub fn decide(path: &Path) -> OpenDecision {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let executable = std::fs::metadata(&real)
+        let executable = std::fs::metadata(real)
             .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false);
         if executable {
@@ -285,7 +334,7 @@ pub fn open_or_reveal(path: &Path) -> io::Result<OpenOutcome> {
 pub fn open_or_reveal_with(launcher: &dyn Launcher, path: &Path) -> io::Result<OpenOutcome> {
     // Hand the OS an absolute canonical path: it can never be read as an option.
     let canonical = path.canonicalize()?;
-    match decide(path) {
+    match judge(path, Some(&canonical)) {
         OpenDecision::Open => launcher.open(&canonical).map(|()| OpenOutcome::Opened),
         OpenDecision::Reveal(reason) => launcher
             .reveal(&canonical)
@@ -308,16 +357,17 @@ pub fn zone_identifier(host_url: Option<&str>, referrer_url: Option<&str>) -> St
     out
 }
 
-/// Marks a file just written as downloaded from the internet (Mark-of-the-Web) so Windows
-/// warns before running or trusting it. On other platforms there is nothing to do.
+/// Marks a file just written as downloaded from the internet, so the OS still asks before
+/// trusting it: the Mark-of-the-Web on Windows, `com.apple.quarantine` (which Gatekeeper
+/// checks) on macOS. Other platforms have nothing to set.
 ///
 /// # Errors
-/// On Windows, fails when the volume has no alternate data streams (FAT/exFAT).
+/// Fails when the volume cannot store the mark (FAT/exFAT).
 pub fn mark_downloaded(path: &Path) -> io::Result<()> {
     mark_downloaded_from(path, None, None)
 }
 
-/// [`mark_downloaded`] recording where the file came from.
+/// [`mark_downloaded`] recording where the file came from (Windows only).
 ///
 /// # Errors
 /// See [`mark_downloaded`].
@@ -332,7 +382,12 @@ pub fn mark_downloaded_from(
         stream.push(":Zone.Identifier");
         std::fs::write(stream, zone_identifier(host_url, referrer_url))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (host_url, referrer_url);
+        quarantine(path)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (path, host_url, referrer_url);
         Ok(())
@@ -340,23 +395,127 @@ pub fn mark_downloaded_from(
 }
 
 #[cfg(target_os = "macos")]
+fn quarantine(path: &Path) -> io::Result<()> {
+    use crate::crypto::{OsRandom, SecureRandom, hex_encode};
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::os::unix::ffi::OsStrExt;
+
+    unsafe extern "C" {
+        fn setxattr(
+            path: *const c_char,
+            name: *const c_char,
+            value: *const c_void,
+            size: usize,
+            position: u32,
+            options: c_int,
+        ) -> c_int;
+    }
+
+    let file = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let id = hex_encode(
+        &OsRandom
+            .bytes::<16>()
+            .map_err(|e| io::Error::other(e.to_string()))?,
+    );
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // The name shown in Gatekeeper's prompt; `;` separates the fields.
+    let app: String = std::env::current_exe()
+        .ok()
+        .map(|exe| file_name(&exe))
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| *c != ';' && !c.is_control())
+        .collect();
+    let value = format!(
+        "0081;{seconds:08x};{app};{}-{}-{}-{}-{}",
+        &id[..8],
+        &id[8..12],
+        &id[12..16],
+        &id[16..20],
+        &id[20..]
+    );
+    // SAFETY: both strings are NUL terminated and `value` is live for `value.len()` bytes.
+    let status = unsafe {
+        setxattr(
+            file.as_ptr(),
+            c"com.apple.quarantine".as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Starts a launcher helper and waits for it on a short-lived thread, so no zombie is left
+/// and a failure is at least logged.
+#[cfg(unix)]
+fn launch(
+    mut command: std::process::Command,
+) -> io::Result<std::thread::JoinHandle<Option<std::process::ExitStatus>>> {
+    let mut child = command.spawn()?;
+    std::thread::Builder::new()
+        .name("rusty-gui-launcher".into())
+        .spawn(move || {
+            let status = child.wait().ok();
+            if let Some(status) = status.filter(|s| !s.success()) {
+                eprintln!("safe_open: the launcher helper failed ({status})");
+            }
+            status
+        })
+}
+
+/// `C:\...` for `\\?\C:\...` and `\\server\share` for `\\?\UNC\server\share`, which is what
+/// Explorer understands. `None` keeps the path as it is: it is not of those forms, or
+/// Windows would read the plain form as another file (trailing dots or spaces).
+#[cfg(any(windows, test))]
+fn plain_windows_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    if rest.split('\\').any(|part| part.ends_with(['.', ' '])) {
+        return None;
+    }
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    let b = rest.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+        .then(|| rest.to_owned())
+}
+
+#[cfg(target_os = "macos")]
 mod system {
+    use super::launch;
     use std::{io, path::Path, process::Command};
 
     pub fn open(path: &Path) -> io::Result<()> {
-        Command::new("open").arg(path).spawn().map(drop)
+        let mut command = Command::new("open");
+        command.arg(path);
+        launch(command).map(drop)
     }
     pub fn reveal(path: &Path) -> io::Result<()> {
-        Command::new("open").arg("-R").arg(path).spawn().map(drop)
+        let mut command = Command::new("open");
+        command.arg("-R").arg(path);
+        launch(command).map(drop)
     }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod system {
+    use super::launch;
     use std::{io, path::Path, process::Command};
 
     pub fn open(path: &Path) -> io::Result<()> {
-        Command::new("xdg-open").arg(path).spawn().map(drop)
+        let mut command = Command::new("xdg-open");
+        command.arg(path);
+        launch(command).map(drop)
     }
     pub fn reveal(path: &Path) -> io::Result<()> {
         let dir = if path.is_dir() {
@@ -364,7 +523,9 @@ mod system {
         } else {
             path.parent().unwrap_or(path)
         };
-        Command::new("xdg-open").arg(dir).spawn().map(drop)
+        let mut command = Command::new("xdg-open");
+        command.arg(dir);
+        launch(command).map(drop)
     }
 }
 
@@ -388,9 +549,16 @@ mod system {
         s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
+    /// `path` without the `\\?\` prefix `canonicalize` adds, which the shell mishandles.
+    fn shell_path(path: &Path) -> std::ffi::OsString {
+        path.to_str()
+            .and_then(super::plain_windows_path)
+            .map_or_else(|| path.as_os_str().to_owned(), Into::into)
+    }
+
     pub fn open(path: &Path) -> io::Result<()> {
         let verb = wide(std::ffi::OsStr::new("open"));
-        let file = wide(path.as_os_str());
+        let file = wide(&shell_path(path));
         // SAFETY: all pointers are NUL-terminated buffers alive for the call.
         let result = unsafe {
             ShellExecuteW(
@@ -411,8 +579,39 @@ mod system {
 
     pub fn reveal(path: &Path) -> io::Result<()> {
         std::process::Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .raw_arg(format!(
+                "/select,\"{}\"",
+                Path::new(&shell_path(path)).display()
+            ))
             .spawn()
             .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explorer_gets_paths_without_the_verbatim_prefix() {
+        let plain = |p: &str| plain_windows_path(p);
+        assert_eq!(plain(r"\\?\C:\a b\c.txt").as_deref(), Some(r"C:\a b\c.txt"));
+        assert_eq!(
+            plain(r"\\?\UNC\server\share\c.txt").as_deref(),
+            Some(r"\\server\share\c.txt")
+        );
+        assert_eq!(plain(r"C:\c.txt"), None);
+        assert_eq!(plain(r"\\?\Volume{1}\c.txt"), None);
+        assert_eq!(plain(r"\\?\C:\dir.\c.txt"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launcher_helpers_are_reaped() -> io::Result<()> {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "exit 3"]);
+        let status = launch(command)?.join().ok().flatten();
+        assert_eq!(status.and_then(|s| s.code()), Some(3));
+        Ok(())
     }
 }
