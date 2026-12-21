@@ -191,6 +191,18 @@ impl FocusManager {
         }
     }
 
+    /// Carries each roving group's last focused member over from the registry of the previous
+    /// layout, so Tab still returns to it after a rebuild.
+    pub(crate) fn inherit_group_stops(&mut self, previous: &Self) {
+        for (id, group) in &mut self.groups {
+            let last = previous.groups.get(id).and_then(|g| g.active);
+            if let Some(member) = last.filter(|m| group.members.contains(m)) {
+                group.active = Some(member);
+                self.order = None;
+            }
+        }
+    }
+
     /// The group containing `id`, if any.
     #[must_use]
     pub fn group_of(&self, id: WidgetId) -> Option<WidgetId> {

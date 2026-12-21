@@ -433,6 +433,14 @@ impl DeclarativeWidget<&'static str> for Leaf {
         out: &mut dyn MessageSink<&'static str>,
     ) -> EventStatus {
         if ctx.is_focused(l.id) {
+            if matches!(e, Event::TextInput(t) if t == "Q" || t == "q") {
+                out.emit(if matches!(e, Event::TextInput(t) if t == "Q") {
+                    "text-Q"
+                } else {
+                    "text-q"
+                });
+                return EventStatus::Captured;
+            }
             if let Event::KeyDown {
                 key: Key::Character(c),
                 keypad,
@@ -553,6 +561,30 @@ fn host_replays_abandoned_sequence_after_timeout() {
     h.dispatch(&key("x"));
     h.dispatch(&key("y"));
     assert_eq!(h.app().log.last(), Some(&"save-as"));
+}
+
+#[test]
+fn an_abandoned_prefix_key_still_types_after_a_tick() {
+    let clock = FakeClock::new();
+    let mut h = host(&clock);
+    let mut b = KeyBindings::new().with_os(Os::Linux);
+    b.bind("q w", SAVE_AS, Some("Workspace")).expect("bind");
+    h.set_keybindings(b);
+    // A platform that sends the text, and one that sends none for a consumed key.
+    for (typed, expected) in [(Some("Q"), "text-Q"), (None, "text-q")] {
+        let before = h.app().log.len();
+        let response = h.dispatch(&key("q"));
+        assert!(response.handled && response.request_tick);
+        if let Some(text) = typed {
+            h.dispatch(&Event::TextInput(text.to_owned()));
+        }
+        assert!(rusty_gui::Widget::wants_tick(&h));
+        assert_eq!(h.app().log.len(), before);
+        clock.advance(Duration::from_millis(1200));
+        h.dispatch(&Event::Tick { dt_ms: 16. });
+        h.step();
+        assert_eq!(h.app().log[before..], ["leaf-key", expected]);
+    }
 }
 
 #[test]
