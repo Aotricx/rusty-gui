@@ -286,8 +286,25 @@ pub fn os_keystore(service: &str) -> Result<Box<dyn KeyStore>, KeyStoreError> {
 /// The OS store when there is one, otherwise an [`EncryptedFileStore`] in `fallback_dir`
 /// whose key sits in a `0600` file beside it (weaker: anyone who can read the directory can
 /// decrypt; [`describe`](KeyStore::describe) says so).
+///
+/// Only a missing store falls back. A dismissed unlock prompt or a slow service returns the
+/// OS store, whose calls report the error, so secrets are never silently downgraded.
 pub fn default_keystore(service: &str, fallback_dir: &Path) -> Box<dyn KeyStore> {
-    match os_keystore(service) {
+    // Not `os_keystore`: its probe fails for a refusal as well as for a missing store.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let os: Result<Box<dyn KeyStore>, KeyStoreError> =
+        Ok(Box::new(SecretServiceStore::new(service)));
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let os = os_keystore(service);
+    with_fallback(os, service, fallback_dir)
+}
+
+fn with_fallback(
+    os: Result<Box<dyn KeyStore>, KeyStoreError>,
+    service: &str,
+    fallback_dir: &Path,
+) -> Box<dyn KeyStore> {
+    match os {
         Ok(store)
             if !matches!(
                 store.get("rusty-gui-probe"),
@@ -301,5 +318,35 @@ pub fn default_keystore(service: &str, fallback_dir: &Path) -> Box<dyn KeyStore>
             let key = fallback_dir.join(format!("{service}.keystore.key"));
             Box::new(EncryptedFileStore::with_key_file(file, key))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Refusing;
+
+    impl KeyStore for Refusing {
+        fn get(&self, _: &str) -> Result<Option<String>, KeyStoreError> {
+            Err(KeyStoreError::Denied("dismissed".into()))
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), KeyStoreError> {
+            Err(KeyStoreError::Denied("dismissed".into()))
+        }
+        fn delete(&self, _: &str) -> Result<(), KeyStoreError> {
+            Ok(())
+        }
+        fn describe(&self) -> String {
+            "refusing".into()
+        }
+    }
+
+    #[test]
+    fn a_refused_os_store_is_not_replaced_by_a_file() {
+        let dir = std::env::temp_dir().join(format!("rg-refused-{}", std::process::id()));
+        let store = with_fallback(Ok(Box::new(Refusing)), "svc", &dir);
+        assert!(matches!(store.set("a", "b"), Err(KeyStoreError::Denied(_))));
+        assert!(!dir.exists(), "no key file may be created");
     }
 }

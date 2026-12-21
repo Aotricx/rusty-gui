@@ -3,7 +3,8 @@
 use super::MicConfig;
 use super::MicError;
 use super::blocking::Reader;
-use super::pulse::Library;
+use super::pulse::symbol;
+use crate::platform::synth::dl::Library;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use std::ptr;
 
@@ -29,12 +30,11 @@ impl AlsaReader {
         let library = Library::open(&[c"libasound.so.2", c"libasound.so"])
             .ok_or_else(|| MicError::Unsupported("libasound is not installed".into()))?;
         // The signatures are those of alsa/pcm.h.
-        let open: Open = unsafe { std::mem::transmute(library.symbol("snd_pcm_open\0")?) };
-        let set_params: SetParams =
-            unsafe { std::mem::transmute(library.symbol("snd_pcm_set_params\0")?) };
-        let read: ReadI = unsafe { std::mem::transmute(library.symbol("snd_pcm_readi\0")?) };
-        let recover: Recover = unsafe { std::mem::transmute(library.symbol("snd_pcm_recover\0")?) };
-        let close: Close = unsafe { std::mem::transmute(library.symbol("snd_pcm_close\0")?) };
+        let open: Open = symbol(&library, c"snd_pcm_open")?;
+        let set_params: SetParams = symbol(&library, c"snd_pcm_set_params")?;
+        let read: ReadI = symbol(&library, c"snd_pcm_readi")?;
+        let recover: Recover = symbol(&library, c"snd_pcm_recover")?;
+        let close: Close = symbol(&library, c"snd_pcm_close")?;
         let mut pcm: *mut c_void = ptr::null_mut();
         // SND_PCM_STREAM_CAPTURE = 1
         let status = unsafe { open(&mut pcm, c"default".as_ptr(), 1, 0) };

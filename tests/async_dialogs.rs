@@ -200,3 +200,47 @@ fn linux_helper_commands_are_built_for_zenity_and_kdialog() {
     let multi = helper_args("zenity", DialogKind::OpenFiles, &d);
     assert!(multi.contains(&"--multiple".to_string()));
 }
+
+#[test]
+fn a_remote_default_name_cannot_choose_the_folder() {
+    use rusty_gui::platform::dialogs::helper_args;
+    use rusty_gui::untrusted::safe_file_name;
+    for name in [
+        "..\\..\\x",
+        "../../.bashrc",
+        "/etc/passwd",
+        "a:b\"c",
+        "-rf",
+        "..",
+    ] {
+        let safe = safe_file_name(name);
+        let built = FileDialog::new().with_default_name(name);
+        assert_eq!(built.default_name.as_deref(), Some(safe.as_str()));
+        // The field is public, so it is checked again when used.
+        let mut raw = FileDialog::new().with_directory("/tmp");
+        raw.default_name = Some(name.into());
+        let zenity = helper_args("zenity", DialogKind::SaveFile, &raw);
+        assert!(
+            zenity.contains(&format!("--filename=/tmp/{safe}")),
+            "{zenity:?}"
+        );
+        let kdialog = helper_args("kdialog", DialogKind::SaveFile, &raw);
+        assert_eq!(kdialog[1], format!("/tmp/{safe}"));
+        raw.directory = None;
+        let bare = helper_args("kdialog", DialogKind::SaveFile, &raw);
+        assert!(
+            !bare[1].starts_with('-') && !bare[1].contains(".."),
+            "{bare:?}"
+        );
+    }
+}
+
+#[test]
+fn paste_and_match_style_is_not_a_plain_paste() {
+    use rusty_gui::platform::dialogs::MenuRole;
+    assert!(MenuRole::PasteAndMatchStyle.key_event().is_some());
+    assert_ne!(
+        MenuRole::PasteAndMatchStyle.key_event(),
+        MenuRole::Paste.key_event()
+    );
+}

@@ -6,6 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How long stopping waits for a read in progress before leaving the thread to finish alone.
+const STOP_WAIT: Duration = Duration::from_millis(500);
 
 /// A device opened on the reader thread whose `read` fills a whole buffer (blocking).
 pub(super) trait Reader {
@@ -13,7 +17,8 @@ pub(super) trait Reader {
     fn read(&mut self, out: &mut [i16]) -> Result<(), MicError>;
 }
 
-/// The running thread; stopping joins it, so the device is closed when `stop` returns.
+/// The running thread; stopping joins it, so the device is closed when `stop` returns unless
+/// its read is stalled or `stop` runs on the thread itself.
 pub(super) struct ReaderThread {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -74,12 +79,25 @@ impl ReaderThread {
         }
     }
 
-    /// Asks the thread to finish after its current read and waits for it.
+    /// Asks the thread to finish after its current read and waits a bounded time for it.
+    /// A thread that cannot be waited for (the caller's own, or one stalled in a read) is
+    /// detached; it sees the flag and delivers nothing more.
     pub(super) fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        if thread.thread().id() == std::thread::current().id() {
+            return;
         }
+        let deadline = Instant::now() + STOP_WAIT;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _ = thread.join();
     }
 }
 
@@ -133,5 +151,60 @@ mod tests {
 
         let failed = ReaderThread::spawn(|| Err::<Fake, _>(MicError::NotFound), 16, sink);
         assert!(matches!(failed, Err(MicError::NotFound)));
+    }
+
+    struct Stalled(Arc<AtomicBool>);
+    impl Reader for Stalled {
+        fn read(&mut self, _: &mut [i16]) -> Result<(), MicError> {
+            while !self.0.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stopping_returns_while_a_read_is_stalled() {
+        let release = Arc::new(AtomicBool::new(false));
+        let device = Stalled(release.clone());
+        let mut thread =
+            ReaderThread::spawn(move || Ok(device), 4, Arc::new(Collect::default())).ok();
+        assert!(thread.is_some());
+        // Would never return if it joined unconditionally.
+        if let Some(t) = thread.as_mut() {
+            t.stop();
+        }
+        release.store(true, Ordering::Release);
+    }
+
+    struct DropsItself {
+        thread: Mutex<Option<ReaderThread>>,
+        dropped: Mutex<mpsc::Sender<()>>,
+    }
+    impl PcmSink for DropsItself {
+        fn pcm(&self, _: &[i16]) {
+            let thread = self.thread.lock().ok().and_then(|mut t| t.take());
+            if thread.is_some() {
+                drop(thread);
+                if let Ok(done) = self.dropped.lock() {
+                    let _ = done.send(());
+                }
+            }
+        }
+        fn failed(&self, _: MicError) {}
+    }
+
+    #[test]
+    fn the_sink_may_drop_the_thread_that_calls_it() {
+        let (done, finished) = mpsc::channel();
+        let sink = Arc::new(DropsItself {
+            thread: Mutex::new(None),
+            dropped: Mutex::new(done),
+        });
+        let thread = ReaderThread::spawn(|| Ok(Fake(1)), 4, sink.clone()).ok();
+        if let Ok(mut slot) = sink.thread.lock() {
+            *slot = thread;
+        }
+        assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok());
     }
 }

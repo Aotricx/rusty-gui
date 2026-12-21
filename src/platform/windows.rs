@@ -41,6 +41,37 @@ pub fn is_keypad_virtual_key(vk: u32, extended: bool) -> bool {
     matches!(vk, 0x60..=0x6f) || (vk == 0x0d && extended)
 }
 
+/// Punctuation keys, whose character depends on the keyboard layout.
+fn is_oem_key(vk: u32) -> bool {
+    matches!(vk, 0xba..=0xc0 | 0xdb..=0xdf | 0xe2)
+}
+
+/// The logical key of a punctuation key, given the layout's unshifted character for a virtual
+/// key (`MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR)`, whose top bit marks a dead key).
+fn oem_key(vk: u32, unshifted: impl Fn(u32) -> u32) -> Key {
+    char::from_u32(unshifted(vk) & 0x7fff_ffff)
+        .filter(|c| !c.is_control())
+        .map_or(Key::Unknown, |c| Key::Character(c.to_ascii_lowercase()))
+}
+
+/// Whether a key press with Ctrl and the right Alt key is AltGr typing text rather than a
+/// shortcut. `produced` and `first` are what `ToUnicodeEx` returned for it: a negative count
+/// is a dead key.
+fn is_altgr_text(ctrl: bool, right_alt: bool, produced: i32, first: u16) -> bool {
+    ctrl && right_alt && (produced < 0 || (produced > 0 && first >= 0x20 && first != 0x7f))
+}
+
+/// Runs every callback, containing panics, which must not cross into the system's window
+/// procedure. Returns whether one panicked.
+fn run_isolated<T>(callbacks: Vec<Box<dyn FnOnce(&mut T) + Send>>, target: &mut T) -> bool {
+    let mut panicked = false;
+    for callback in callbacks {
+        let run = std::panic::AssertUnwindSafe(|| callback(target));
+        panicked |= std::panic::catch_unwind(run).is_err();
+    }
+    panicked
+}
+
 /// Per-window decoder for UTF-16 WM_CHAR messages.
 #[derive(Default)]
 pub struct Utf16Input(Option<u16>);
@@ -77,7 +108,7 @@ pub(in crate::platform) use dialogs_impl::blocking_dialog;
 #[allow(clashing_extern_declarations)] // the shared `platform::win32` helpers declare some of these with integer handles
 mod win32 {
     use super::{
-        Utf16Input, is_keypad_virtual_key,
+        Utf16Input, is_altgr_text, is_keypad_virtual_key, is_oem_key, oem_key, run_isolated,
         shared::desktop::{Host, WHEEL_STEP},
         translate_virtual_key,
     };
@@ -243,6 +274,19 @@ mod win32 {
         fn KillTimer(hwnd: Handle, id: usize) -> i32;
         fn ScreenToClient(hwnd: Handle, point: *mut WinPoint) -> i32;
         fn GetKeyState(key: i32) -> i16;
+        fn GetKeyboardState(state: *mut u8) -> i32;
+        fn GetKeyboardLayout(thread: u32) -> Handle;
+        fn ToUnicodeEx(
+            vk: u32,
+            scan: u32,
+            state: *const u8,
+            buffer: *mut u16,
+            length: i32,
+            flags: u32,
+            layout: Handle,
+        ) -> i32;
+        fn MapVirtualKeyW(code: u32, kind: u32) -> u32;
+        fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
         fn GetPointerInfo(id: u32, info: *mut PointerInfo) -> i32;
         fn GetCapture() -> Handle;
         fn SetCapture(hwnd: Handle) -> Handle;
@@ -475,6 +519,35 @@ mod win32 {
         }
     }
 
+    /// Whether this key-down is AltGr (reported as Ctrl+Alt) typing a character, which
+    /// `WM_CHAR` then commits.
+    fn types_altgr_text(vk: u32, scan: u32) -> bool {
+        let down = |key| unsafe { GetKeyState(key) < 0 };
+        // VK_CONTROL and VK_RMENU.
+        let (ctrl, right_alt) = (down(0x11), down(0xa5));
+        if !(ctrl && right_alt) {
+            return false;
+        }
+        let mut state = [0u8; 256];
+        let mut units = [0u16; 8];
+        let produced = unsafe {
+            if GetKeyboardState(state.as_mut_ptr()) == 0 {
+                return false;
+            }
+            // Flag 4 leaves the keyboard's dead-key state untouched.
+            ToUnicodeEx(
+                vk,
+                scan,
+                state.as_ptr(),
+                units.as_mut_ptr(),
+                units.len() as i32,
+                4,
+                GetKeyboardLayout(0),
+            )
+        };
+        is_altgr_text(ctrl, right_alt, produced, units[0])
+    }
+
     fn point(l: isize) -> Point {
         Point::new(l as i16 as f32, (l >> 16) as i16 as f32)
     }
@@ -627,6 +700,16 @@ mod win32 {
         layered: Option<Surface>,
         /// Style and rectangle to restore when leaving fullscreen.
         windowed: Option<(isize, Rect)>,
+        /// Calls that dispatch messages, performed once the registry borrow has ended.
+        actions: Vec<NativeAction>,
+    }
+
+    /// A Win32 request that re-enters the window procedure.
+    enum NativeAction {
+        /// Runs the system's modal window move.
+        MoveWindow,
+        /// Title, chrome and control requests from the window handle.
+        Apply(WindowUpdates),
     }
 
     // One blocking message pump per calling thread. Never hold an exclusive
@@ -641,6 +724,24 @@ mod win32 {
     static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
     /// A live window of the running pump, which `defer` posts to (0 when none).
     static NOTIFY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        /// Messages that arrived while the registry was borrowed, to be posted again.
+        static POSTPONED: RefCell<Vec<(usize, u32, usize, isize)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    fn postpone(hwnd: Handle, id: u32, w: usize, l: isize) {
+        POSTPONED.with_borrow_mut(|messages| {
+            messages.retain(|m| (m.0, m.1) != (hwnd as usize, id));
+            messages.push((hwnd as usize, id, w, l));
+        });
+    }
+
+    fn repost_postponed() {
+        for (hwnd, id, w, l) in POSTPONED.take() {
+            unsafe { PostMessageW(hwnd as Handle, id, w, l) };
+        }
+    }
 
     impl Window {
         /// Answers `WM_PAINT`: the system lost part of the window, so the exposed rectangle is
@@ -737,39 +838,6 @@ mod win32 {
             }
         }
 
-        /// Applies title, chrome and control requests posted through the window handle.
-        fn apply(&mut self, updates: WindowUpdates) {
-            unsafe {
-                if let Some(title) = updates.title {
-                    SetWindowTextW(self.hwnd, wide(&title).as_ptr());
-                }
-                if let Some(chrome) = updates
-                    .chrome
-                    .filter(|_| self.host.kind() == WindowKind::Normal)
-                {
-                    // GWL_STYLE = -16; SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
-                    SetWindowLongPtrW(self.hwnd, -16, (style_for(&chrome) | 0x10000000) as isize);
-                    SetWindowPos(self.hwnd, null_mut(), 0, 0, 0, 0, 0x37);
-                    tint_caption(self.hwnd, &chrome);
-                }
-                for control in updates.controls {
-                    match control {
-                        WindowControl::Close => {
-                            PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
-                        }
-                        WindowControl::Minimize => {
-                            ShowWindow(self.hwnd, 6); // SW_MINIMIZE
-                        }
-                        WindowControl::ToggleMaximize => {
-                            // SW_RESTORE when zoomed, SW_MAXIMIZE otherwise.
-                            let command = if IsZoomed(self.hwnd) != 0 { 9 } else { 3 };
-                            ShowWindow(self.hwnd, command);
-                        }
-                    }
-                }
-            }
-        }
-
         /// Hit-test of the invisible resize border of a frameless window.
         fn border_hit(&self, l: isize) -> isize {
             const HTCLIENT: isize = 1;
@@ -801,7 +869,7 @@ mod win32 {
         }
         /// Re-snapshots the UIA tree after layout; free until a UIA client first connects.
         fn refresh_accessibility(&mut self, force: bool) {
-            if (force || ax::is_active()) && !self.hwnd.is_null() {
+            if (force || ax::is_active(self.hwnd)) && !self.hwnd.is_null() {
                 let (layout, focus) = self.host.accessibility_layout();
                 ax::update(self.hwnd, &layout, focus);
             }
@@ -809,7 +877,7 @@ mod win32 {
 
         /// Performs actions queued by UIA pattern methods, then refreshes the snapshot.
         fn perform_accessibility_actions(&mut self) {
-            for (target, action, center) in ax::take_actions() {
+            for (target, action, center) in ax::take_actions(self.hwnd) {
                 self.host
                     .perform_accessibility_action(target, &action, center);
             }
@@ -891,10 +959,7 @@ mod win32 {
             }
             // An unhandled press in a custom title bar band moves the window (HTCAPTION).
             if !handled && id == WM_LBUTTONDOWN && self.host.is_title_bar(pos) {
-                unsafe {
-                    ReleaseCapture();
-                    SendMessageW(self.hwnd, WM_NCLBUTTONDOWN, 2, 0);
-                }
+                self.actions.push(NativeAction::MoveWindow);
             }
         }
 
@@ -968,9 +1033,12 @@ mod win32 {
                 }
                 WM_WAKE => {
                     self.host.pump_wakes();
-                    let updates = self.host.take_updates();
+                    let mut updates = self.host.take_updates();
+                    if self.host.kind() != WindowKind::Normal {
+                        updates.chrome = None;
+                    }
                     if !updates.is_empty() {
-                        self.apply(updates);
+                        self.actions.push(NativeAction::Apply(updates));
                     }
                 }
                 WM_NCCALCSIZE if w != 0 && self.host.chrome().is_custom() => {
@@ -1043,8 +1111,20 @@ mod win32 {
                         modifiers: modifiers(),
                     });
                 }
+                WM_KEYDOWN | WM_SYSKEYDOWN
+                    if types_altgr_text(w as u32, (l >> 16) as u32 & 0xff) =>
+                {
+                    // Unhandled, so the pump translates it and WM_CHAR commits the text.
+                    return Some(0);
+                }
                 WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
-                    let key = translate_virtual_key(w as u32);
+                    let vk = w as u32;
+                    let key = if is_oem_key(vk) {
+                        // MAPVK_VK_TO_CHAR = 2.
+                        oem_key(vk, |vk| unsafe { MapVirtualKeyW(vk, 2) })
+                    } else {
+                        translate_virtual_key(vk)
+                    };
                     let keypad = is_keypad_virtual_key(w as u32, l & (1 << 24) != 0);
                     let modifiers = modifiers();
                     let event = if matches!(id, WM_KEYDOWN | WM_SYSKEYDOWN) {
@@ -1091,34 +1171,132 @@ mod win32 {
         }
     }
 
+    /// Applies title, chrome and control requests posted through the window handle. These
+    /// calls send messages back to the window, so the registry must not be borrowed.
+    fn apply_updates(hwnd: Handle, updates: WindowUpdates) {
+        unsafe {
+            if let Some(title) = updates.title {
+                SetWindowTextW(hwnd, wide(&title).as_ptr());
+            }
+            if let Some(chrome) = updates.chrome {
+                // SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
+                SetWindowLongPtrW(hwnd, GWL_STYLE, (style_for(&chrome) | 0x1000_0000) as isize);
+                SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
+                tint_caption(hwnd, &chrome);
+            }
+            for control in updates.controls {
+                match control {
+                    WindowControl::Close => {
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    }
+                    WindowControl::Minimize => {
+                        ShowWindow(hwnd, 6); // SW_MINIMIZE
+                    }
+                    WindowControl::ToggleMaximize => {
+                        // SW_RESTORE when zoomed, SW_MAXIMIZE otherwise.
+                        let command = if IsZoomed(hwnd) != 0 { 9 } else { 3 };
+                        ShowWindow(hwnd, command);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Gives the host the client size the window really has.
+    fn follow_client_size(hwnd: Handle) {
+        let mut rect = Rect::default();
+        if unsafe { GetClientRect(hwnd, &mut rect) } == 0 {
+            return;
+        }
+        WINDOWS.with(|slot| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return;
+            };
+            let Some(window) = guard.iter_mut().find(|window| window.hwnd == hwnd) else {
+                return;
+            };
+            let (width, height) = (rect.right.max(0) as u32, rect.bottom.max(0) as u32);
+            let resize = std::panic::AssertUnwindSafe(|| {
+                let resized = window.host.resize(width, height);
+                window.sync();
+                resized
+            });
+            match std::panic::catch_unwind(resize) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => window.error = Some(error),
+                Err(_) => window.error = Some("Widget panicked during a resize".into()),
+            }
+        });
+    }
+
+    fn perform(hwnd: Handle, actions: Vec<NativeAction>) {
+        if actions.is_empty() {
+            return;
+        }
+        for action in actions {
+            match action {
+                NativeAction::MoveWindow => unsafe {
+                    ReleaseCapture();
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, 2, 0);
+                    // Deliver anything queued while the move loop ran.
+                    PostMessageW(hwnd, WM_WAKE, 0, 0);
+                },
+                NativeAction::Apply(updates) => apply_updates(hwnd, updates),
+            }
+        }
+        follow_client_size(hwnd);
+    }
+
     unsafe extern "system" fn procedure(hwnd: Handle, id: u32, w: usize, l: isize) -> isize {
         if id == WM_DEFER {
             // Run commands with no window borrowed: they open, move and close windows.
+            if WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {
+                postpone(hwnd, id, w, l);
+                return 0;
+            }
             let callbacks = match DEFERRED.lock() {
                 Ok(mut queue) => std::mem::take(&mut *queue),
                 Err(_) => Vec::new(),
             };
-            for callback in callbacks {
-                callback(&mut Win32WindowExecutor);
+            if run_isolated(callbacks, &mut Win32WindowExecutor) {
+                WINDOWS.with(|slot| {
+                    if let Ok(mut windows) = slot.try_borrow_mut() {
+                        if let Some(window) = windows.first_mut() {
+                            window.error = Some("A deferred window command panicked".into());
+                        }
+                    }
+                });
             }
             return 0;
         }
         // Creation messages arrive before the window is registered. User32 may also
         // reenter for cursor/capture changes or during a widget callback.
         let reply = WINDOWS.with(|slot| {
-            let mut guard = slot.try_borrow_mut().ok()?;
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                // A nested message loop inside a widget callback: these must not be lost.
+                if matches!(id, WM_WAKE | WM_SIZE) {
+                    postpone(hwnd, id, w, l);
+                }
+                return None;
+            };
             let window = guard.iter_mut().find(|window| window.hwnd == hwnd)?;
             let response =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| window.message(id, w, l)));
-            match response {
+            let response = match response {
                 Ok(value) => value,
                 Err(_) => {
                     window.error = Some("Widget panicked during Win32 message dispatch".into());
                     Some(0)
                 }
-            }
+            };
+            Some((response, std::mem::take(&mut window.actions)))
         });
-        reply.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, id, w, l) })
+        let response = reply.and_then(|(response, actions)| {
+            perform(hwnd, actions);
+            repost_postponed();
+            response
+        });
+        response.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, id, w, l) })
     }
 
     /// Keeps the window thread in a single-threaded COM apartment while UIA may call into it.
@@ -1153,6 +1331,7 @@ mod win32 {
 
     fn pump() -> Result<(), String> {
         loop {
+            repost_postponed();
             if let Some(error) =
                 WINDOWS.with_borrow_mut(|windows| windows.iter_mut().find_map(|w| w.error.take()))
             {
@@ -1173,7 +1352,7 @@ mod win32 {
                     0 => return Ok(()),
                     _ => {}
                 }
-                if msg.id == WM_KEYDOWN && is_ours(msg.hwnd) {
+                if matches!(msg.id, WM_KEYDOWN | WM_SYSKEYDOWN) && is_ours(msg.hwnd) {
                     // As on AppKit, a consumed key must not also commit text.
                     if DispatchMessageW(&msg) == 0 {
                         TranslateMessage(&msg);
@@ -1304,12 +1483,17 @@ mod win32 {
                 error: None,
                 layered: None,
                 windowed: None,
+                actions: Vec::new(),
             };
             if let Some(handle) = window.host.handle() {
                 // PostMessageW is thread-safe; the address stays valid until `close()`.
                 let address = hwnd as usize;
+                let failed = handle.clone();
                 handle.bind_native(std::sync::Arc::new(move || {
-                    PostMessageW(address as Handle, WM_WAKE, 0, 0);
+                    // A full message queue drops the post; let the next request try again.
+                    if PostMessageW(address as Handle, WM_WAKE, 0, 0) == 0 {
+                        failed.notify_failed();
+                    }
                 }));
             }
             tint_caption(hwnd, &chrome);
@@ -1320,6 +1504,11 @@ mod win32 {
             window.sync();
             WINDOWS.with_borrow_mut(|windows| windows.push(window));
             refresh_notify();
+            if kind == WindowKind::Normal && chrome.is_custom() {
+                // The frame was computed before the window was registered: compute it again.
+                SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
+                follow_client_size(hwnd);
+            }
             let passive = matches!(kind, WindowKind::Panel(p) if !p.focusable);
             ShowWindow(hwnd, if passive { 4 } else { 5 }); // SW_SHOWNOACTIVATE / SW_SHOW
             UpdateWindow(hwnd);
@@ -1576,24 +1765,34 @@ mod win32 {
             return Ok(());
         }
         let _apartment = ComApartment(ax::initialize_thread());
+        let _teardown = Teardown;
         let mut executor = Win32WindowExecutor;
         for (settings, content) in windows {
             executor
                 .open_content(settings, content)
                 .map_err(|e| e.to_string())?;
         }
-        let result = pump();
-        // WM_DESTROY clears each handle. External WM_QUIT or pump errors still require
-        // teardown of what remains.
-        let remaining = WINDOWS.take();
-        for window in remaining {
-            if !window.hwnd.is_null() {
-                unsafe { DestroyWindow(window.hwnd) };
+        pump()
+    }
+
+    /// Destroys every window and closes its handle however the pump ends: WM_DESTROY, a
+    /// failed open, an external WM_QUIT or a pump error.
+    struct Teardown;
+
+    impl Drop for Teardown {
+        fn drop(&mut self) {
+            for window in WINDOWS.take() {
+                if !window.hwnd.is_null() {
+                    if let Some(handle) = window.host.handle() {
+                        handle.close();
+                    }
+                    unsafe { DestroyWindow(window.hwnd) };
+                }
             }
+            POSTPONED.take();
+            LIVE.set(0);
+            NOTIFY.store(0, std::sync::atomic::Ordering::SeqCst);
         }
-        LIVE.set(0);
-        NOTIFY.store(0, std::sync::atomic::Ordering::SeqCst);
-        result
     }
 
     /// Opens a native Win32 widget window and pumps messages until it closes.
@@ -1602,5 +1801,54 @@ mod win32 {
             WindowSettings::from(config),
             WindowContent::Widget(Box::new(widget)),
         )])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn punctuation_keys_take_the_layout_character() {
+        let layout = |vk| match vk {
+            0xdb => u32::from('['),
+            0xbd => u32::from('-'),
+            // A dead key: the top bit is set.
+            0xdc => 0x8000_0000 | u32::from('^'),
+            _ => 0,
+        };
+        for (vk, key) in [
+            (0xdb, Key::Character('[')),
+            (0xbd, Key::Character('-')),
+            (0xdc, Key::Character('^')),
+            (0xbe, Key::Unknown),
+        ] {
+            assert!(is_oem_key(vk));
+            assert_eq!(oem_key(vk, layout), key);
+        }
+        assert!(!is_oem_key(0x41));
+    }
+
+    #[test]
+    fn altgr_that_types_is_not_a_shortcut() {
+        let at = u16::from(b'@');
+        assert!(is_altgr_text(true, true, 1, at));
+        assert!(is_altgr_text(true, true, -1, 0), "dead key");
+        assert!(!is_altgr_text(true, true, 0, 0), "no character");
+        assert!(!is_altgr_text(true, true, 1, 0x11), "control code");
+        assert!(!is_altgr_text(true, false, 1, at), "left Alt");
+        assert!(!is_altgr_text(false, true, 1, at));
+    }
+
+    #[test]
+    fn a_panicking_callback_does_not_stop_the_others() {
+        let callbacks: Vec<Box<dyn FnOnce(&mut u32) + Send>> = vec![
+            Box::new(|n| *n += 1),
+            Box::new(|_| std::panic::resume_unwind(Box::new(()))),
+            Box::new(|n| *n += 1),
+        ];
+        let mut ran = 0;
+        assert!(run_isolated(callbacks, &mut ran));
+        assert_eq!(ran, 2);
     }
 }

@@ -5,10 +5,13 @@
 
 #![allow(clashing_extern_declarations)]
 
-use super::{Backend, DEFAULT_ACTION, Notification, NotificationEvent, NotifyError, Slot};
+use super::{
+    Backend, CloseReason, DEFAULT_ACTION, Notification, NotificationEvent, NotifyError, Slot,
+};
 use crate::platform::events::EventSink;
 use crate::platform::tray::windows::{NotifyIconData, Shell_NotifyIconW};
 use crate::platform::win32::{Handler, MessageWindow, destroy_icon, fill_wide, icon_from_rgba};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 const WM_APP_CALLBACK: u32 = 0x8001;
@@ -30,61 +33,97 @@ struct Pending {
 
 struct Win {
     window: MessageWindow,
-    queue: Arc<Mutex<Vec<(NotifyIconDataBox, Pending)>>>,
+    queue: Arc<Mutex<VecDeque<(NotifyIconDataBox, Pending)>>>,
 }
 
 struct NotifyIconDataBox(NotifyIconData);
 // SAFETY: plain data handed to the window thread, which is the only user.
 unsafe impl Send for NotifyIconDataBox {}
 
+/// The `Closed` event owed for `pending`; untracked notifications owe none.
+fn closed(pending: &Pending, reason: CloseReason) -> Option<NotificationEvent> {
+    pending.slot.is_some().then(|| NotificationEvent::Closed {
+        token: pending.token.clone(),
+        reason,
+    })
+}
+
+/// The one way a balloon ends: removes its shell icon, destroys the `HICON` and reports.
+fn retire(
+    mut data: NotifyIconData,
+    event: Option<NotificationEvent>,
+    sink: &EventSink<NotificationEvent>,
+) {
+    // SAFETY: valid NOTIFYICONDATAW; deleting an icon that was never added only fails.
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &mut data) };
+    if data.icon != 0 {
+        destroy_icon(data.icon);
+    }
+    if let Some(event) = event {
+        sink(event);
+    }
+}
+
 pub(super) fn create(
     _app_name: &str,
     sink: EventSink<NotificationEvent>,
 ) -> Result<Box<dyn Backend>, NotifyError> {
-    let queue: Arc<Mutex<Vec<(NotifyIconDataBox, Pending)>>> = Arc::new(Mutex::new(Vec::new()));
+    let queue: Arc<Mutex<VecDeque<(NotifyIconDataBox, Pending)>>> =
+        Arc::new(Mutex::new(VecDeque::new()));
     let q = queue.clone();
     let window = MessageWindow::spawn("RustyGuiNotify", move |hwnd| {
         let mut current: Option<(NotifyIconData, Pending)> = None;
         let handler: Handler = Box::new(move |h, msg, _w, l| {
             if msg == WM_APP_SHOW {
-                let next = q.lock().unwrap_or_else(|p| p.into_inner()).pop();
+                let next = q.lock().unwrap_or_else(|p| p.into_inner()).pop_front();
                 if let Some((mut data, pending)) = next {
                     data.0.hwnd = hwnd;
-                    // SAFETY: valid NOTIFYICONDATAW for our window.
-                    unsafe {
-                        if let Some((mut old, _)) = current.take() {
-                            Shell_NotifyIconW(NIM_DELETE, &mut old);
-                        }
-                        Shell_NotifyIconW(NIM_ADD, &mut data.0);
-                        Shell_NotifyIconW(NIM_MODIFY, &mut data.0);
+                    if let Some((old, replaced)) = current.take() {
+                        let closed = closed(&replaced, CloseReason::Programmatic);
+                        retire(old, closed, &sink);
                     }
-                    current = Some((data.0, pending));
+                    // SAFETY: valid NOTIFYICONDATAW for our window.
+                    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &mut data.0) } != 0;
+                    if added {
+                        // SAFETY: as above.
+                        unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut data.0) };
+                        current = Some((data.0, pending));
+                    } else {
+                        let closed = closed(&pending, CloseReason::Unknown);
+                        retire(data.0, closed, &sink);
+                    }
                 }
                 return Some(0);
             }
             if msg == WM_APP_CALLBACK {
                 let code = (l as usize) & 0xFFFF;
                 if code == NIN_BALLOONUSERCLICK || code == NIN_BALLOONTIMEOUT {
-                    if let Some((mut data, pending)) = current.take() {
-                        if code == NIN_BALLOONUSERCLICK && pending.slot.is_some() {
-                            sink(NotificationEvent::Activated {
-                                token: pending.token.clone(),
-                                action: DEFAULT_ACTION.into(),
-                            });
-                        }
-                        if let Some(icon) = Some(data.icon).filter(|i| *i != 0) {
-                            destroy_icon(icon);
-                        }
-                        // SAFETY: valid NOTIFYICONDATAW for our window.
-                        unsafe { Shell_NotifyIconW(NIM_DELETE, &mut data) };
+                    if let Some((data, pending)) = current.take() {
+                        let event = if code == NIN_BALLOONTIMEOUT {
+                            closed(&pending, CloseReason::Expired)
+                        } else {
+                            pending
+                                .slot
+                                .is_some()
+                                .then(|| NotificationEvent::Activated {
+                                    token: pending.token.clone(),
+                                    action: DEFAULT_ACTION.into(),
+                                })
+                        };
+                        retire(data, event, &sink);
                     }
                 }
                 return Some(0);
             }
             if msg == 0x0010 {
-                if let Some((mut data, _)) = current.take() {
-                    // SAFETY: valid NOTIFYICONDATAW for our window.
-                    unsafe { Shell_NotifyIconW(NIM_DELETE, &mut data) };
+                if let Some((data, pending)) = current.take() {
+                    let closed = closed(&pending, CloseReason::Programmatic);
+                    retire(data, closed, &sink);
+                }
+                let queued = std::mem::take(&mut *q.lock().unwrap_or_else(|p| p.into_inner()));
+                for (data, pending) in queued {
+                    let closed = closed(&pending, CloseReason::Programmatic);
+                    retire(data.0, closed, &sink);
                 }
             }
             let _ = h;
@@ -111,13 +150,16 @@ impl Backend for Win {
         if !n.sound {
             data.info_flags |= NIIF_NOSOUND;
         }
-        self.queue.lock().unwrap_or_else(|p| p.into_inner()).push((
-            NotifyIconDataBox(data),
-            Pending {
-                token: n.token.clone(),
-                slot,
-            },
-        ));
+        self.queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back((
+                NotifyIconDataBox(data),
+                Pending {
+                    token: n.token.clone(),
+                    slot,
+                },
+            ));
         self.window.post(WM_APP_SHOW, 0, 0);
         Ok(())
     }

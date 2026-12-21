@@ -281,7 +281,7 @@ impl Backend {
 
     fn read_process(&mut self, pid: u32) -> Option<(Process, (u64, Instant))> {
         let base = format!("/proc/{pid}");
-        let stat = procfs::parse_pid_stat(&read(format!("{base}/stat"))?)?;
+        let stat = procfs::parse_pid_stat(&procfs::read_lossy(format!("{base}/stat"))?)?;
         let now = Instant::now();
         let cpu_percent = self.procs.get(&pid).and_then(|(ticks, at)| {
             let dt = now.duration_since(*at).as_secs_f64();

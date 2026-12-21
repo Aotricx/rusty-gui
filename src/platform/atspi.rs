@@ -21,12 +21,14 @@ use super::atspi_bus::{
 use super::atspi_map::{
     atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
 };
+use crate::accessibility::uia::{self, UiaError};
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
     AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, diff_trees,
 };
 use crate::{LayoutNode, Point, Rect, WidgetId};
 use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 /// Path prefix of every exported object.
@@ -155,12 +157,59 @@ fn selectable_container(n: &AccessibilityNode) -> bool {
     ) && n.children.iter().any(|c| c.states.selected.is_some())
 }
 
-/// Text exposed through `Text`: the value text when present, else the name.
+/// Text exposed through `Text`: the value text when present, else the name. A text field's
+/// name is never its content, and a secret's content is never exported.
 fn node_text(n: &AccessibilityNode) -> String {
     match &n.value {
+        _ if n.states.protected => String::new(),
         Some(AccessValue::Text(t)) => t.clone(),
+        _ if is_text_role(n.access_role) || n.access_role == AccessRole::ComboBox => String::new(),
         _ => n.label.clone(),
     }
+}
+
+/// D-Bus strings cannot hold U+0000, and remote text shown in a widget can.
+fn scrub(node: &mut AccessibilityNode) {
+    let clean = |text: &mut String| {
+        if text.contains('\0') {
+            *text = text.replace('\0', "\u{fffd}");
+        }
+    };
+    clean(&mut node.label);
+    if let Some(AccessValue::Text(t) | AccessValue::Number { text: Some(t), .. }) = &mut node.value
+    {
+        clean(t);
+    }
+    [
+        &mut node.description,
+        &mut node.shortcut,
+        &mut node.placeholder,
+        &mut node.identifier,
+        &mut node.role_description,
+    ]
+    .into_iter()
+    .flatten()
+    .for_each(clean);
+    node.children.iter_mut().for_each(scrub);
+}
+
+/// Runs `work` on its own thread, calling `wake` once its result is ready to be received.
+fn in_background<T: Send + 'static>(
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+    wake: impl FnOnce() + Send + 'static,
+) -> Receiver<T> {
+    let (tx, rx) = mpsc::channel();
+    // A failed spawn drops the sender, which the receiver sees as "no result".
+    let _ = std::thread::Builder::new()
+        .name("rusty-gui-atspi".into())
+        .spawn(move || {
+            if let Some(value) = work() {
+                if tx.send(value).is_ok() {
+                    wake();
+                }
+            }
+        });
+    rx
 }
 
 fn number_of(n: &AccessibilityNode) -> Option<(f64, f64, f64, f64)> {
@@ -266,7 +315,11 @@ impl Model {
                 };
                 Some(Info {
                     node: Some(node),
-                    role: atspi_role(node.access_role),
+                    role: if node.states.protected {
+                        role::PASSWORD_TEXT
+                    } else {
+                        atspi_role(node.access_role)
+                    },
                     name: node.label.clone(),
                     description: node.description.clone().unwrap_or_default(),
                     parent: if id == tree.root.id {
@@ -566,8 +619,10 @@ impl Model {
             (EDITABLE_TEXT, "SetTextContents") => match (obj, args.first().and_then(Value::as_str))
             {
                 (Obj::Node(id), Some(t)) => {
-                    queued.push((id, AccessAction::SetValueText(t.to_owned())));
-                    ok(vec![Value::Bool(true)])
+                    let action = node.and_then(|n| uia::value_set_action(n, t).ok());
+                    let accepted = action.is_some();
+                    queued.extend(action.map(|a| (id, a)));
+                    ok(vec![Value::Bool(accepted)])
                 }
                 _ => fail(errors::INVALID_ARGS, "expected text"),
             },
@@ -577,30 +632,42 @@ impl Model {
                 else {
                     return fail(errors::INVALID_ARGS, "expected (position, text, length)");
                 };
-                let mut chars: Vec<char> =
-                    node.map(node_text).unwrap_or_default().chars().collect();
+                // A secret cannot be read back, so it cannot be edited in part.
+                let Some(n) = node.filter(|n| !n.states.protected) else {
+                    return ok(vec![Value::Bool(false)]);
+                };
+                let mut chars: Vec<char> = node_text(n).chars().collect();
                 let at = pos.clamp(0, chars.len() as i32) as usize;
                 let tail = chars.split_off(at);
                 chars.extend(t.chars());
                 chars.extend(tail);
-                queued.push((id, AccessAction::SetValueText(chars.into_iter().collect())));
-                ok(vec![Value::Bool(true)])
+                let text: String = chars.into_iter().collect();
+                let action = uia::value_set_action(n, &text).ok();
+                let accepted = action.is_some();
+                queued.extend(action.map(|a| (id, a)));
+                ok(vec![Value::Bool(accepted)])
             }
             (EDITABLE_TEXT, "DeleteText") => {
                 let (Obj::Node(id), Some(s), Some(e)) = (obj, int(0), int(1)) else {
                     return fail(errors::INVALID_ARGS, "expected (start, end)");
                 };
-                let mut chars: Vec<char> =
-                    node.map(node_text).unwrap_or_default().chars().collect();
+                let Some(n) = node.filter(|n| !n.states.protected) else {
+                    return ok(vec![Value::Bool(false)]);
+                };
+                let mut chars: Vec<char> = node_text(n).chars().collect();
                 let (s, e) = (
                     s.clamp(0, chars.len() as i32) as usize,
                     e.clamp(0, chars.len() as i32) as usize,
                 );
+                let mut accepted = false;
                 if s < e {
                     chars.drain(s..e);
-                    queued.push((id, AccessAction::SetValueText(chars.into_iter().collect())));
+                    let text: String = chars.into_iter().collect();
+                    let action = uia::value_set_action(n, &text).ok();
+                    accepted = action.is_some();
+                    queued.extend(action.map(|a| (id, a)));
                 }
-                ok(vec![Value::Bool(s < e)])
+                ok(vec![Value::Bool(accepted)])
             }
             (EDITABLE_TEXT, "CopyText" | "CutText" | "PasteText") => ok(vec![Value::Bool(false)]),
             (SELECTION, _) => self.selection_call(msg, node, &member, queued),
@@ -758,7 +825,13 @@ impl PropertySource for Props<'_> {
         match (interface, name) {
             (VALUE, "CurrentValue") => {
                 let v = value.as_f64().ok_or(errors::INVALID_ARGS)?;
-                self.0.pending.push((id, AccessAction::SetValueNumber(v)));
+                let node = self.0.tree.as_ref().and_then(|t| t.find(id));
+                let node = node.ok_or(errors::UNKNOWN_OBJECT)?;
+                let action = uia::range_set_action(node, v).map_err(|e| match e {
+                    UiaError::InvalidArg => errors::INVALID_ARGS,
+                    _ => errors::PROPERTY_READ_ONLY,
+                })?;
+                self.0.pending.push((id, action));
                 Ok(())
             }
             _ => Err(errors::PROPERTY_READ_ONLY),
@@ -916,6 +989,17 @@ impl AtspiAdapter {
         Self::with_connection(conn, app_name).ok()
     }
 
+    /// [`Self::connect`] on a worker thread, so a slow or stalled bus never delays the window.
+    /// `wake` runs when the adapter is ready; the receiver disconnects when there is none.
+    #[must_use]
+    pub fn connect_in_background(
+        app_name: &str,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Receiver<Self> {
+        let app_name = app_name.to_owned();
+        in_background(move || Self::connect(&app_name), wake)
+    }
+
     /// Wraps an already-authenticated connection and registers with the AT-SPI registry via
     /// `Socket.Embed` (the reply is processed asynchronously).
     pub fn with_connection(mut conn: Connection, app_name: &str) -> Result<Self> {
@@ -932,8 +1016,8 @@ impl AtspiAdapter {
             conn,
             model: Model {
                 bus_name,
-                app_name: app_name.to_owned(),
-                title: app_name.to_owned(),
+                app_name: app_name.replace('\0', "\u{fffd}"),
+                title: app_name.replace('\0', "\u{fffd}"),
                 origin: Point::new(0., 0.),
                 parent_ref: (String::new(), NULL_PATH.to_owned()),
                 tree: None,
@@ -959,7 +1043,7 @@ impl AtspiAdapter {
 
     /// Sets the window title shown on the frame object.
     pub fn set_title(&mut self, title: &str) {
-        title.clone_into(&mut self.model.title);
+        self.model.title = title.replace('\0', "\u{fffd}");
     }
 
     /// Screen position of the window's top-left corner, used for screen-relative extents.
@@ -984,7 +1068,13 @@ impl AtspiAdapter {
 
     fn flush_outbox(&mut self) -> Result<()> {
         for m in std::mem::take(&mut self.outbox) {
-            self.conn.send(m)?;
+            match self.conn.send(m) {
+                // One unencodable message must not end accessibility for the window.
+                Err(Error::Protocol(_)) => {}
+                sent => {
+                    sent?;
+                }
+            }
         }
         self.conn.flush()
     }
@@ -1050,7 +1140,8 @@ impl AtspiAdapter {
     }
 
     /// Like [`AtspiAdapter::update`] for an existing snapshot.
-    pub fn update_tree(&mut self, tree: AccessibilityTree) -> Result<()> {
+    pub fn update_tree(&mut self, mut tree: AccessibilityTree) -> Result<()> {
+        scrub(&mut tree.root);
         if self.model.tree.as_ref() == Some(&tree) {
             return Ok(());
         }
@@ -1117,6 +1208,7 @@ impl AtspiAdapter {
         new: &AccessibilityTree,
         old_locs: &HashMap<WidgetId, Loc>,
     ) {
+        let (old_nodes, new_nodes) = (old.by_id(), new.by_id());
         for change in diff_trees(old, new) {
             match change {
                 AccessibilityChange::Created { id, parent } => {
@@ -1152,7 +1244,7 @@ impl AtspiAdapter {
                     );
                 }
                 AccessibilityChange::Changed { id, changes } => {
-                    let (Some(o), Some(n)) = (old.find(id), new.find(id)) else {
+                    let (Some(&o), Some(&n)) = (old_nodes.get(&id), new_nodes.get(&id)) else {
                         continue;
                     };
                     let obj = Obj::Node(id);
@@ -1204,7 +1296,7 @@ impl AtspiAdapter {
                     }
                 }
                 AccessibilityChange::FocusMoved { from, to } => {
-                    if let Some(f) = from.filter(|f| new.find(*f).is_some()) {
+                    if let Some(f) = from.filter(|f| new_nodes.contains_key(f)) {
                         self.emit_state(Obj::Node(f), state::FOCUSED, false);
                     }
                     if let Some(t) = to {
@@ -1273,5 +1365,27 @@ impl AtspiAdapter {
     #[must_use]
     pub fn queued_signals(&self) -> &[Message] {
         &self.outbox
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_stalled_connection_does_not_block_the_caller() {
+        let (release, stalled) = mpsc::channel::<u8>();
+        let (woke, wakes) = mpsc::channel();
+        let ready = in_background(
+            move || stalled.recv().ok(),
+            move || {
+                let _ = woke.send(());
+            },
+        );
+        assert!(ready.try_recv().is_err());
+        release.send(7).ok();
+        assert!(wakes.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert_eq!(ready.try_recv().ok(), Some(7));
     }
 }

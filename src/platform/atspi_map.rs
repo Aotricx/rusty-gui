@@ -34,6 +34,8 @@ pub mod role {
     pub const PAGE_TAB: u32 = 37;
     /// `ATSPI_ROLE_PAGE_TAB_LIST`
     pub const PAGE_TAB_LIST: u32 = 38;
+    /// `ATSPI_ROLE_PASSWORD_TEXT`
+    pub const PASSWORD_TEXT: u32 = 40;
     /// `ATSPI_ROLE_PANEL`
     pub const PANEL: u32 = 39;
     /// `ATSPI_ROLE_POPUP_MENU`
@@ -202,6 +204,7 @@ pub fn role_name(role: u32) -> &'static str {
         self::role::LIST_ITEM => "list item",
         self::role::MENU_BAR => "menu bar",
         self::role::MENU_ITEM => "menu item",
+        self::role::PASSWORD_TEXT => "password text",
         self::role::PAGE_TAB => "page tab",
         self::role::PAGE_TAB_LIST => "page tab list",
         self::role::PANEL => "panel",

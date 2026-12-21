@@ -80,6 +80,34 @@ fn write_private(path: &Path, bytes: &[u8], create_new: bool) -> std::io::Result
     file.sync_all()
 }
 
+/// Publishes a fresh key at `path` only once it is complete on disk. A key another thread or
+/// process published first wins.
+fn create_key(path: &Path) -> Result<[u8; 32], KeyStoreError> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let key = random32()?;
+    let temp = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        TMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    write_private(&temp, hex_encode(&key).as_bytes(), true)?;
+    // Linking never replaces an existing file; renaming is for file systems without links.
+    let published = std::fs::hard_link(&temp, path).or_else(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => std::fs::rename(&temp, path),
+    });
+    let _ = std::fs::remove_file(&temp);
+    match published {
+        Ok(()) => Ok(key),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            parse_key_hex(&std::fs::read_to_string(path)?, "the key file")
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 impl EncryptedFileStore {
     fn new(path: impl Into<PathBuf>, source: KeySource) -> Self {
         Self {
@@ -122,23 +150,20 @@ impl EncryptedFileStore {
                 None => Ok(None),
             },
             KeySource::File(path) => match std::fs::read_to_string(path) {
+                // A crash can leave the first key empty; with no data yet nothing is lost.
+                Ok(text) if text.trim().is_empty() && !self.path.exists() => {
+                    if !create {
+                        return Ok(None);
+                    }
+                    std::fs::remove_file(path)?;
+                    create_key(path).map(Some)
+                }
                 Ok(text) => parse_key_hex(&text, "the key file").map(Some),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     if !create {
                         return Ok(None);
                     }
-                    if let Some(dir) = path.parent() {
-                        std::fs::create_dir_all(dir)?;
-                    }
-                    let key = random32()?;
-                    match write_private(path, hex_encode(&key).as_bytes(), true) {
-                        Ok(()) => Ok(Some(key)),
-                        // Another thread or process won the race: use its key.
-                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                            parse_key_hex(&std::fs::read_to_string(path)?, "the key file").map(Some)
-                        }
-                        Err(e) => Err(e.into()),
-                    }
+                    create_key(path).map(Some)
                 }
                 Err(e) => Err(e.into()),
             },

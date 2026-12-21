@@ -32,6 +32,7 @@ use crate::accessibility::uia::{
 };
 use crate::{AccessAction, AccessibilityNode, AccessibilityTree, LayoutNode, Point, WidgetId};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -308,19 +309,22 @@ struct AxState {
 }
 
 thread_local! {
-    static AX: RefCell<AxState> = const {
-        RefCell::new(AxState { tree: None, active: false, queue: Vec::new() })
-    };
+    /// One state per window: every window of the thread has its own tree, client and queue.
+    static AX: RefCell<BTreeMap<isize, AxState>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Runs `f` against the node `id` in the current snapshot.
+/// Runs `f` against the node `id` in the current snapshot of `hwnd`.
 fn with_node<R>(
+    hwnd: Handle,
     id: WidgetId,
     f: impl FnOnce(&AccessibilityNode, &AccessibilityTree) -> R,
 ) -> Result<R, Hresult> {
     AX.with(|state| {
         let state = state.try_borrow().map_err(|_| UNAVAILABLE)?;
-        let tree = state.tree.as_ref().ok_or(UNAVAILABLE)?;
+        let tree = state
+            .get(&(hwnd as isize))
+            .and_then(|s| s.tree.as_ref())
+            .ok_or(UNAVAILABLE)?;
         let node = tree.find(id).ok_or(UNAVAILABLE)?;
         Ok(f(node, tree))
     })
@@ -333,7 +337,8 @@ fn submit(
     decide: impl FnOnce(&AccessibilityNode) -> Result<Option<AccessAction>, UiaError>,
 ) -> Hresult {
     let queued = AX.with(|state| {
-        let mut state = state.try_borrow_mut().map_err(|_| UNAVAILABLE)?;
+        let mut states = state.try_borrow_mut().map_err(|_| UNAVAILABLE)?;
+        let state = states.get_mut(&(hwnd as isize)).ok_or(UNAVAILABLE)?;
         let node = {
             let tree = state.tree.as_ref().ok_or(UNAVAILABLE)?;
             let node = tree.find(id).ok_or(UNAVAILABLE)?;
@@ -413,11 +418,11 @@ fn slot_for_iid(iid: &Guid) -> Option<usize> {
 }
 
 /// Whether the provider for `id` may be queried for the interface in `slot`.
-fn slot_available(id: WidgetId, slot: usize) -> bool {
+fn slot_available(hwnd: Handle, id: WidgetId, slot: usize) -> bool {
     match slot {
         SLOT_SIMPLE | SLOT_FRAGMENT => true,
-        SLOT_ROOT => with_node(id, |_, tree| tree.root.id == id).unwrap_or(false),
-        s => with_node(id, |node, _| {
+        SLOT_ROOT => with_node(hwnd, id, |_, tree| tree.root.id == id).unwrap_or(false),
+        s => with_node(hwnd, id, |node, _| {
             SLOT_PATTERNS
                 .get(s - SLOT_INVOKE)
                 .is_some_and(|p| uia::patterns_for(node).contains(*p))
@@ -487,9 +492,9 @@ unsafe extern "system" fn query_interface<const I: usize>(
     // Safety: COM contract; `this` is a live slot-`I` interface pointer.
     let provider = unsafe { base::<I>(this) };
     // Safety: the object is alive during the call.
-    let id = unsafe { &*provider }.id;
+    let (hwnd, id) = unsafe { ((*provider).hwnd, (*provider).id) };
     match slot_for_iid(&wanted) {
-        Some(slot) if slot_available(id, slot) => {
+        Some(slot) if slot_available(hwnd, id, slot) => {
             // Safety: `out` is writable; the returned interface carries its own reference.
             unsafe {
                 *out = slot_ptr(provider, slot);
@@ -801,7 +806,7 @@ fn int_safe_array(values: &[i32]) -> *mut c_void {
 /// Provider pointer for `id`, or null when it is not in the current snapshot.
 fn provider_if_present(hwnd: Handle, id: Option<WidgetId>) -> *mut c_void {
     match id {
-        Some(id) if with_node(id, |_, _| ()).is_ok() => new_provider(hwnd, id),
+        Some(id) if with_node(hwnd, id, |_, _| ()).is_ok() => new_provider(hwnd, id),
         _ => null_mut(),
     }
 }
@@ -830,7 +835,7 @@ unsafe extern "system" fn simple_get_pattern_provider(
         return S_OK;
     };
     let slot = SLOT_INVOKE + index;
-    if !slot_available(provider.id, slot) {
+    if !slot_available(provider.hwnd, provider.id, slot) {
         return S_OK;
     }
     // Safety: `this` is live; the pattern interface returned carries its own reference.
@@ -853,7 +858,7 @@ unsafe extern "system" fn simple_get_property_value(
     unsafe { *out = Variant::empty() };
     // Safety: COM contract; `this` is a live slot-0 interface pointer.
     let provider = unsafe { obj::<SLOT_SIMPLE>(this) };
-    let value = with_node(provider.id, |node, _| {
+    let value = with_node(provider.hwnd, provider.id, |node, _| {
         uia::property_value(node, property_id)
     });
     match value {
@@ -878,7 +883,7 @@ unsafe extern "system" fn simple_host_provider(
     unsafe { write_provider(out, null_mut()) };
     // Safety: COM contract; `this` is a live slot-0 interface pointer.
     let provider = unsafe { obj::<SLOT_SIMPLE>(this) };
-    if slot_available(provider.id, SLOT_ROOT) {
+    if slot_available(provider.hwnd, provider.id, SLOT_ROOT) {
         // Safety: `out` is writable; UiaHostProviderFromHwnd returns an owned reference.
         return unsafe { UiaHostProviderFromHwnd(provider.hwnd, out) };
     }
@@ -904,7 +909,7 @@ unsafe extern "system" fn fragment_navigate(
     let Some(direction) = NavigateDirection::from_raw(direction) else {
         return E_INVALIDARG;
     };
-    match with_node(provider.id, |_, tree| {
+    match with_node(provider.hwnd, provider.id, |_, tree| {
         uia::navigate(tree, provider.id, direction)
     }) {
         Ok(target) => {
@@ -924,11 +929,11 @@ unsafe extern "system" fn fragment_runtime_id(this: *mut c_void, out: *mut *mut 
     unsafe { write_provider(out, null_mut()) };
     // Safety: COM contract; `this` is a live slot-1 interface pointer.
     let provider = unsafe { obj::<SLOT_FRAGMENT>(this) };
-    if slot_available(provider.id, SLOT_ROOT) {
+    if slot_available(provider.hwnd, provider.id, SLOT_ROOT) {
         // The window's fragment root takes its runtime id from the HWND.
         return S_OK;
     }
-    if with_node(provider.id, |_, _| ()).is_err() {
+    if with_node(provider.hwnd, provider.id, |_, _| ()).is_err() {
         return UNAVAILABLE;
     }
     // Safety: `out` is writable; the caller owns (and destroys) the returned SAFEARRAY.
@@ -939,7 +944,7 @@ unsafe extern "system" fn fragment_runtime_id(this: *mut c_void, out: *mut *mut 
 unsafe extern "system" fn fragment_bounds(this: *mut c_void, out: *mut UiaRect) -> Hresult {
     // Safety: COM contract; `this` is a live slot-1 interface pointer.
     let provider = unsafe { obj::<SLOT_FRAGMENT>(this) };
-    let bounds = with_node(provider.id, |node, _| node.bounds);
+    let bounds = with_node(provider.hwnd, provider.id, |node, _| node.bounds);
     match bounds {
         Ok(bounds) => {
             let r = uia::bounds_to_screen(bounds, client_origin(provider.hwnd), 1.);
@@ -980,7 +985,7 @@ unsafe extern "system" fn fragment_get_root(this: *mut c_void, out: *mut *mut c_
     unsafe { write_provider(out, null_mut()) };
     // Safety: COM contract; `this` is a live slot-1 interface pointer.
     let provider = unsafe { obj::<SLOT_FRAGMENT>(this) };
-    match with_node(provider.id, |_, tree| tree.root.id) {
+    match with_node(provider.hwnd, provider.id, |_, tree| tree.root.id) {
         Ok(root) => {
             // Safety: `out` is writable.
             unsafe { write_provider(out, new_provider(provider.hwnd, root)) };
@@ -1004,7 +1009,9 @@ unsafe extern "system" fn root_from_point(
     // Safety: COM contract; `this` is a live slot-2 interface pointer.
     let provider = unsafe { obj::<SLOT_ROOT>(this) };
     let point = uia::screen_to_logical(x, y, client_origin(provider.hwnd), 1.);
-    match with_node(provider.id, |_, tree| uia::hit_test(tree, point)) {
+    match with_node(provider.hwnd, provider.id, |_, tree| {
+        uia::hit_test(tree, point)
+    }) {
         Ok(hit) => {
             // Safety: `out` is writable.
             unsafe { write_provider(out, provider_if_present(provider.hwnd, hit)) };
@@ -1022,7 +1029,9 @@ unsafe extern "system" fn root_get_focus(this: *mut c_void, out: *mut *mut c_voi
     unsafe { write_provider(out, null_mut()) };
     // Safety: COM contract; `this` is a live slot-2 interface pointer.
     let provider = unsafe { obj::<SLOT_ROOT>(this) };
-    match with_node(provider.id, |_, tree| tree.focused().map(|n| n.id)) {
+    match with_node(provider.hwnd, provider.id, |_, tree| {
+        tree.focused().map(|n| n.id)
+    }) {
         Ok(focused) => {
             // Safety: `out` is writable.
             unsafe { write_provider(out, provider_if_present(provider.hwnd, focused)) };
@@ -1051,7 +1060,10 @@ unsafe extern "system" fn toggle_toggle(this: *mut c_void) -> Hresult {
 unsafe extern "system" fn toggle_get_state(this: *mut c_void, out: *mut i32) -> Hresult {
     // Safety: COM contract; `this` is a live slot-4 interface pointer.
     let p = unsafe { obj::<SLOT_TOGGLE>(this) };
-    put_result(out, with_node(p.id, |n, _| uia::node_toggle_state(n)))
+    put_result(
+        out,
+        with_node(p.hwnd, p.id, |n, _| uia::node_toggle_state(n)),
+    )
 }
 
 unsafe extern "system" fn range_set_value(this: *mut c_void, value: f64) -> Hresult {
@@ -1063,7 +1075,7 @@ unsafe extern "system" fn range_set_value(this: *mut c_void, value: f64) -> Hres
 fn range_field(this: *mut c_void, out: *mut f64, pick: fn(&uia::RangeInfo) -> f64) -> Hresult {
     // Safety: COM contract; `this` is a live slot-5 interface pointer.
     let p = unsafe { obj::<SLOT_RANGE>(this) };
-    let value = with_node(p.id, |n, _| uia::range_info(n).map(|r| pick(&r)))
+    let value = with_node(p.hwnd, p.id, |n, _| uia::range_info(n).map(|r| pick(&r)))
         .and_then(|v| v.ok_or(uia::UIA_E_NOTSUPPORTED));
     put_result(out, value)
 }
@@ -1087,8 +1099,10 @@ unsafe extern "system" fn range_small_change(this: *mut c_void, out: *mut f64) -
 unsafe extern "system" fn range_is_read_only(this: *mut c_void, out: *mut i32) -> Hresult {
     // Safety: COM contract; `this` is a live slot-5 interface pointer.
     let p = unsafe { obj::<SLOT_RANGE>(this) };
-    let value = with_node(p.id, |n, _| uia::range_info(n).map(|r| bool32(r.read_only)))
-        .and_then(|v| v.ok_or(uia::UIA_E_NOTSUPPORTED));
+    let value = with_node(p.hwnd, p.id, |n, _| {
+        uia::range_info(n).map(|r| bool32(r.read_only))
+    })
+    .and_then(|v| v.ok_or(uia::UIA_E_NOTSUPPORTED));
     put_result(out, value)
 }
 
@@ -1106,7 +1120,7 @@ unsafe extern "system" fn value_value(this: *mut c_void, out: *mut *mut u16) -> 
     }
     // Safety: COM contract; `this` is a live slot-6 interface pointer.
     let p = unsafe { obj::<SLOT_VALUE>(this) };
-    match with_node(p.id, |n, _| uia::value_info(n).0) {
+    match with_node(p.hwnd, p.id, |n, _| uia::value_info(n).0) {
         // The caller owns and frees the returned BSTR.
         Ok(text) => put(out, alloc_bstr(&text)),
         Err(code) => {
@@ -1120,7 +1134,10 @@ unsafe extern "system" fn value_value(this: *mut c_void, out: *mut *mut u16) -> 
 unsafe extern "system" fn value_is_read_only(this: *mut c_void, out: *mut i32) -> Hresult {
     // Safety: COM contract; `this` is a live slot-6 interface pointer.
     let p = unsafe { obj::<SLOT_VALUE>(this) };
-    put_result(out, with_node(p.id, |n, _| bool32(uia::value_info(n).1)))
+    put_result(
+        out,
+        with_node(p.hwnd, p.id, |n, _| bool32(uia::value_info(n).1)),
+    )
 }
 
 unsafe extern "system" fn expand_expand(this: *mut c_void) -> Hresult {
@@ -1140,7 +1157,7 @@ unsafe extern "system" fn expand_state(this: *mut c_void, out: *mut i32) -> Hres
     let p = unsafe { obj::<SLOT_EXPAND>(this) };
     put_result(
         out,
-        with_node(p.id, |n, _| {
+        with_node(p.hwnd, p.id, |n, _| {
             uia::expand_collapse_state(n.states.expanded.unwrap_or(false))
         }),
     )
@@ -1176,7 +1193,7 @@ unsafe extern "system" fn selection_is_selected(this: *mut c_void, out: *mut i32
     let p = unsafe { obj::<SLOT_SELECTION>(this) };
     put_result(
         out,
-        with_node(p.id, |n, _| bool32(uia::node_is_selected(n))),
+        with_node(p.hwnd, p.id, |n, _| bool32(uia::node_is_selected(n))),
     )
 }
 
@@ -1210,9 +1227,12 @@ pub(in crate::platform) fn uninitialize_thread() {
     unsafe { CoUninitialize() };
 }
 
-/// Whether an assistive technology has asked for the UIA tree at least once.
-pub(in crate::platform) fn is_active() -> bool {
-    AX.with(|s| s.try_borrow().is_ok_and(|s| s.active))
+/// Whether an assistive technology has asked for this window's UIA tree at least once.
+pub(in crate::platform) fn is_active(hwnd: Handle) -> bool {
+    AX.with(|s| {
+        s.try_borrow()
+            .is_ok_and(|s| s.get(&(hwnd as isize)).is_some_and(|s| s.active))
+    })
 }
 
 /// Whether a `WM_GETOBJECT` `lparam` requests the UIA root provider.
@@ -1223,7 +1243,8 @@ pub(in crate::platform) fn is_root_request(lparam: isize) -> bool {
 /// Answers a UIA `WM_GETOBJECT` with the root provider. Call [`update`] first so a snapshot exists.
 pub(in crate::platform) fn get_object(hwnd: Handle, wparam: usize, lparam: isize) -> isize {
     let root = AX.with(|s| {
-        let mut s = s.try_borrow_mut().ok()?;
+        let mut states = s.try_borrow_mut().ok()?;
+        let s = states.entry(hwnd as isize).or_default();
         s.active = true;
         s.tree.as_ref().map(|t| t.root.id)
     });
@@ -1237,19 +1258,24 @@ pub(in crate::platform) fn get_object(hwnd: Handle, wparam: usize, lparam: isize
 }
 
 /// Takes the actions queued by pattern methods, with each target's center for pointer fallback.
-pub(in crate::platform) fn take_actions() -> Vec<(WidgetId, AccessAction, Point)> {
+pub(in crate::platform) fn take_actions(hwnd: Handle) -> Vec<(WidgetId, AccessAction, Point)> {
     AX.with(|s| {
         s.try_borrow_mut()
-            .map(|mut s| std::mem::take(&mut s.queue))
+            .ok()
+            .and_then(|mut s| {
+                s.get_mut(&(hwnd as isize))
+                    .map(|s| std::mem::take(&mut s.queue))
+            })
             .unwrap_or_default()
     })
 }
 
-/// Replaces the snapshot with one built from `layout` and raises the resulting UIA events.
-pub(in crate::platform) fn update(hwnd: Handle, layout: &LayoutNode, focused: Option<WidgetId>) {
-    let tree = AccessibilityTree::from_layout(layout, focused);
-    let events = AX.with(|state| {
-        let mut state = state.try_borrow_mut().ok()?;
+/// Stores `tree` as the snapshot of `hwnd` and returns the events its change owes, or `None`
+/// when nothing changed.
+fn store(hwnd: Handle, tree: AccessibilityTree) -> Option<Vec<UiaEvent>> {
+    AX.with(|state| {
+        let mut states = state.try_borrow_mut().ok()?;
+        let state = states.entry(hwnd as isize).or_default();
         if state.tree.as_ref() == Some(&tree) {
             return None;
         }
@@ -1260,7 +1286,12 @@ pub(in crate::platform) fn update(hwnd: Handle, layout: &LayoutNode, focused: Op
             .unwrap_or_default();
         state.tree = Some(tree);
         Some(events)
-    });
+    })
+}
+
+/// Replaces the snapshot with one built from `layout` and raises the resulting UIA events.
+pub(in crate::platform) fn update(hwnd: Handle, layout: &LayoutNode, focused: Option<WidgetId>) {
+    let events = store(hwnd, AccessibilityTree::from_layout(layout, focused));
     // Events are raised after the borrow ends: UIA may call back into the providers.
     let Some(events) = events else { return };
     // Safety: no preconditions.
@@ -1322,21 +1353,50 @@ fn raise(hwnd: Handle, event: &UiaEvent) {
     }
 }
 
-/// Disconnects UIA from the window and drops the snapshot. Call from `WM_DESTROY`.
+/// Disconnects UIA from the window and drops its snapshot. Call from `WM_DESTROY`.
 pub(in crate::platform) fn shutdown(hwnd: Handle) {
-    let was_active = AX.with(|s| {
-        s.try_borrow_mut().is_ok_and(|mut s| {
-            let active = s.active;
-            *s = AxState::default();
-            active
+    let (was_active, others_active) = AX.with(|s| {
+        s.try_borrow_mut().map_or((false, false), |mut s| {
+            let was = s.remove(&(hwnd as isize)).is_some_and(|s| s.active);
+            (was, s.values().any(|s| s.active))
         })
     });
     if was_active {
-        // Safety: a null provider with zero parameters tells UIA to forget this window; the
-        // disconnect releases every provider UIA still holds.
+        // Safety: a null provider with zero parameters tells UIA to forget this window. Its
+        // remaining providers find no snapshot and report themselves unavailable.
         unsafe {
             UiaReturnRawElementProvider(hwnd, 0, 0, null_mut());
-            UiaDisconnectAllProviders();
         }
+        // Disconnecting is process-wide, so it waits for the last window with a client.
+        if !others_active {
+            // Safety: no preconditions.
+            unsafe { UiaDisconnectAllProviders() };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Rect, WidgetRole};
+
+    #[test]
+    fn each_window_keeps_its_own_snapshot() {
+        let (one, two) = (1 as Handle, 2 as Handle);
+        let tree = |id| {
+            let id = WidgetId::from_raw(id);
+            let root = LayoutNode::new(id, "root", WidgetRole::Container, Rect::ZERO);
+            AccessibilityTree::from_layout(&root, None)
+        };
+        for _ in 0..2 {
+            store(one, tree(1));
+            store(two, tree(2));
+        }
+        assert!(with_node(one, WidgetId::from_raw(1), |_, _| ()).is_ok());
+        assert!(with_node(two, WidgetId::from_raw(2), |_, _| ()).is_ok());
+        assert!(with_node(one, WidgetId::from_raw(2), |_, _| ()).is_err());
+        shutdown(one);
+        assert!(with_node(one, WidgetId::from_raw(1), |_, _| ()).is_err());
+        assert!(with_node(two, WidgetId::from_raw(2), |_, _| ()).is_ok());
     }
 }

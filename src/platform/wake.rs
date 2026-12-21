@@ -20,12 +20,19 @@ use super::chrome::{WindowChrome, WindowControl, WindowUpdates};
 use crate::event::{Event, UserEvent};
 use crate::{Color, Pixmap, Point};
 
+/// Most events a window keeps queued while its UI thread is busy.
+const MAX_QUEUED_EVENTS: usize = 65_536;
+/// Most [`Event::User`] payload bytes a window keeps queued.
+const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+
 /// A thread-safe callback that wakes a window's event loop.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct State {
     queue: VecDeque<Event>,
+    /// [`Event::User`] payload bytes in `queue`.
+    queued_bytes: usize,
     redraw: bool,
     wake_event: bool,
     notified: bool,
@@ -152,13 +159,34 @@ impl WindowHandle {
         self.request(|s| s.redraw = true)
     }
 
-    /// Queues `event` for in-order delivery on the UI thread and wakes the loop.
-    /// Returns `false` when the window has closed.
+    /// Queues `event` for in-order delivery on the UI thread and wakes the loop. The window
+    /// repaints only if the widget that handles the event asks for it.
+    ///
+    /// Returns `false`, dropping the event, when the window has closed or the UI thread is so
+    /// far behind that the queue is full.
     pub fn post_event(&self, event: Event) -> bool {
-        self.request(|s| {
-            s.redraw = true;
-            s.queue.push_back(event);
-        })
+        let bytes = match &event {
+            Event::User(user) => user.data.len(),
+            _ => 0,
+        };
+        let mut queued = false;
+        let open = self.request(|s| {
+            if s.queue.len() < MAX_QUEUED_EVENTS
+                && (bytes == 0 || s.queued_bytes.saturating_add(bytes) <= MAX_QUEUED_BYTES)
+            {
+                s.queued_bytes = s.queued_bytes.saturating_add(bytes);
+                s.queue.push_back(event);
+                queued = true;
+            }
+        });
+        open && queued
+    }
+
+    /// Records that the last notification never reached the native loop (a full message
+    /// queue), so that the next request notifies again.
+    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
+    pub(crate) fn notify_failed(&self) {
+        self.lock().notified = false;
     }
 
     /// Delivers [`Event::User`] with `tag` and `data` on the UI thread.
@@ -324,6 +352,7 @@ impl WindowHandle {
         state.closed = true;
         state.notify = None;
         state.queue.clear();
+        state.queued_bytes = 0;
         state.redraw = false;
         state.wake_event = false;
     }
@@ -336,6 +365,7 @@ impl WindowHandle {
             let mut state = self.lock();
             state.notified = false;
             let events: Vec<Event> = state.queue.drain(..).collect();
+            state.queued_bytes = 0;
             let redraw = std::mem::take(&mut state.redraw);
             let wake = std::mem::take(&mut state.wake_event);
             (events, redraw, wake)
@@ -374,5 +404,41 @@ mod tests {
         handle.close();
         registry.request_redraw();
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_notification_is_retried_by_the_next_request() {
+        let handle = WindowHandle::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        handle.bind(Arc::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+        handle.wake();
+        handle.notify_failed();
+        handle.wake();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn posted_events_do_not_force_a_repaint() {
+        let handle = WindowHandle::new();
+        assert!(handle.post_user_event(1, "x"));
+        assert_eq!(handle.drain(|_| {}), Some(false));
+    }
+
+    #[test]
+    fn the_event_queue_is_bounded_and_drains_back_to_empty() {
+        let handle = WindowHandle::new();
+        for _ in 0..MAX_QUEUED_EVENTS {
+            assert!(handle.post_event(Event::Wake));
+        }
+        assert!(!handle.post_event(Event::Wake), "full queue");
+        let big = "x".repeat(MAX_QUEUED_BYTES / 2 + 1);
+        handle.drain(|_| {});
+        assert!(handle.post_user_event(1, big.clone()));
+        assert!(!handle.post_user_event(1, big.clone()), "too many bytes");
+        handle.drain(|_| {});
+        assert!(handle.post_user_event(1, big));
     }
 }

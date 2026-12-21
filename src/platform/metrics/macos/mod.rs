@@ -120,6 +120,7 @@ struct ProcTaskInfo {
 unsafe extern "C" {
     fn mach_host_self() -> u32;
     fn mach_task_self() -> u32;
+    fn mach_port_deallocate(task: u32, name: u32) -> c_int;
     fn mach_timebase_info(info: *mut TimebaseInfo) -> c_int;
     fn host_processor_info(
         host: u32,
@@ -146,6 +147,8 @@ unsafe extern "C" {
         new_len: usize,
     ) -> c_int;
     fn getloadavg(load: *mut f64, n: c_int) -> c_int;
+    // The plain symbol on Intel is the old 32-bit-inode call with a different layout.
+    #[cfg_attr(target_arch = "x86_64", link_name = "getfsstat$INODE64")]
     fn getfsstat(buf: *mut StatFs, size: c_int, flags: c_int) -> c_int;
     fn if_indextoname(index: u32, name: *mut c_char) -> *mut c_char;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int)
@@ -153,6 +156,7 @@ unsafe extern "C" {
     fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
     fn notify_register_check(name: *const c_char, token: *mut c_int) -> u32;
     fn notify_get_state(token: c_int, state: *mut u64) -> u32;
+    fn notify_cancel(token: c_int) -> u32;
     fn gethostname(name: *mut c_char, len: usize) -> c_int;
 }
 
@@ -256,6 +260,8 @@ pub(super) struct Backend {
     temp_keys: Vec<SensorKey>,
     fan_count: usize,
     thermal_token: Option<c_int>,
+    /// The host port: every `mach_host_self` call adds a port reference, so it is kept.
+    host: u32,
 }
 
 impl Backend {
@@ -304,6 +310,8 @@ impl Backend {
             temp_keys,
             fan_count,
             thermal_token,
+            // SAFETY: no arguments.
+            host: unsafe { mach_host_self() },
         }
     }
 
@@ -318,7 +326,7 @@ impl Backend {
         // SAFETY: out pointers are valid; the returned array is released with vm_deallocate below.
         let rc = unsafe {
             host_processor_info(
-                mach_host_self(),
+                self.host,
                 PROCESSOR_CPU_LOAD_INFO,
                 &mut count,
                 &mut info,
@@ -371,7 +379,7 @@ impl Backend {
         self.cpu_prev = Some((total, cores));
     }
 
-    fn memory(machine: &mut Machine) {
+    fn memory(&self, machine: &mut Machine) {
         let mem = &mut machine.memory;
         let total = sysctl_u64("hw.memsize");
         mem.total_bytes = total;
@@ -382,12 +390,7 @@ impl Backend {
         let mut count = (size_of::<VmStatistics64>() / 4) as u32;
         // SAFETY: `vm` is the documented `vm_statistics64` layout and `count` its size in words.
         let rc = unsafe {
-            host_statistics64(
-                mach_host_self(),
-                HOST_VM_INFO64,
-                (&raw mut vm).cast(),
-                &mut count,
-            )
+            host_statistics64(self.host, HOST_VM_INFO64, (&raw mut vm).cast(), &mut count)
         };
         if rc == 0 {
             // Activity Monitor's "Memory Used": app memory + wired + compressed.
@@ -743,7 +746,7 @@ impl Backend {
             m.load = Some(load);
         }
         self.cpu(&mut m);
-        Self::memory(&mut m);
+        self.memory(&mut m);
         self.disks(&mut m);
         self.network(&mut m);
         self.sensors(&mut m);
@@ -1035,6 +1038,17 @@ fn parse_procargs(buf: &[u8]) -> Option<String> {
     Some(args.join(" ")).filter(|s| !s.is_empty())
 }
 
+impl Drop for Backend {
+    fn drop(&mut self) {
+        if let Some(token) = self.thermal_token.take() {
+            // SAFETY: a token registered in `new`, cancelled once.
+            unsafe { notify_cancel(token) };
+        }
+        // SAFETY: gives back the one reference `new` took.
+        unsafe { mach_port_deallocate(mach_task_self(), self.host) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1083,5 +1097,36 @@ mod tests {
         assert_eq!(size_of::<ProcBsdInfo>(), 136);
         assert_eq!(size_of::<ProcTaskInfo>(), 96);
         assert_eq!(size_of::<VmStatistics64>(), 152);
+    }
+
+    #[test]
+    fn sampling_keeps_one_host_port_reference_and_lists_the_root_disk() {
+        unsafe extern "C" {
+            fn mach_port_get_refs(task: u32, name: u32, right: u32, refs: *mut u32) -> c_int;
+        }
+        let mut backend = Backend::new();
+        let refs = |host| {
+            let mut n = 0u32;
+            // SAFETY: the task's own port and a valid out pointer. 0 is a send right.
+            let rc = unsafe { mach_port_get_refs(mach_task_self(), host, 0, &mut n) };
+            assert_eq!(rc, 0);
+            n
+        };
+        let before = refs(backend.host);
+        let mut machine = Machine::default();
+        for _ in 0..200 {
+            backend.cpu(&mut machine);
+        }
+        // Other tests may build samplers of their own meanwhile.
+        assert!(refs(backend.host) < before + 50);
+        backend.disks(&mut machine);
+        assert!(
+            machine
+                .disks
+                .iter()
+                .any(|d| d.mount == "/" && d.total_bytes > 0),
+            "{:?}",
+            machine.disks
+        );
     }
 }

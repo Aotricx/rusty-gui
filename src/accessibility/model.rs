@@ -151,6 +151,9 @@ pub struct AccessStates {
     pub invalid: bool,
     /// Element is hidden from assistive technology.
     pub hidden: bool,
+    /// The content is a secret (a password or key): its text is never exported and assistive
+    /// technology may only replace it as a whole.
+    pub protected: bool,
 }
 
 /// Current value of an element.
@@ -418,6 +421,12 @@ impl Semantics {
     #[must_use]
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.states.read_only = read_only;
+        self
+    }
+    /// Marks the content as a secret, see [`AccessStates::protected`].
+    #[must_use]
+    pub fn protected(mut self, protected: bool) -> Self {
+        self.states.protected = protected;
         self
     }
     /// Marks input required.

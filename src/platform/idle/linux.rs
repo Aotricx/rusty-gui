@@ -1,6 +1,7 @@
 //! X11 MIT-SCREEN-SAVER, or the session bus idle monitors on Wayland and headless-X setups.
 use super::IdleError;
 use crate::platform::dbus::{Connection, Value};
+use crate::platform::synth::dl::Library;
 use std::ffi::{c_char, c_int, c_ulong, c_void};
 use std::time::Duration;
 
@@ -16,41 +17,10 @@ struct ScreenSaverInfo {
     event_mask: c_ulong,
 }
 
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> Handle;
-    fn dlsym(handle: Handle, symbol: *const c_char) -> Handle;
-    fn dlclose(handle: Handle) -> c_int;
-}
-
-struct Library(Handle);
-impl Drop for Library {
-    fn drop(&mut self) {
-        // SAFETY: the handle came from a successful dlopen and is closed once.
-        unsafe { dlclose(self.0) };
-    }
-}
-
-fn open(names: &[&std::ffi::CStr]) -> Option<Library> {
-    names
-        .iter()
-        // SAFETY: names are NUL-terminated; RTLD_NOW = 2.
-        .map(|n| unsafe { dlopen(n.as_ptr(), 2) })
-        .find(|h| !h.is_null())
-        .map(Library)
-}
-
 macro_rules! sym {
-    ($lib:expr, $name:literal, $ty:ty) => {{
-        // SAFETY: dlsym of a NUL-terminated name; the signature is the documented one.
-        let p = unsafe { dlsym($lib.0, concat!($name, "\0").as_ptr().cast()) };
-        if p.is_null() {
-            None
-        } else {
-            // SAFETY: POSIX dlsym returns a callable address for a function symbol.
-            Some(unsafe { std::mem::transmute::<Handle, $ty>(p) })
-        }
-    }};
+    ($lib:expr, $name:literal, $ty:ty) => {
+        $lib.symbol::<$ty>($name)
+    };
 }
 
 /// `unsigned long` milliseconds as `u64` (the same type on LP64, widened on 32-bit Linux).
@@ -68,10 +38,10 @@ pub fn idle_from_x11() -> Result<Duration, IdleError> {
     if std::env::var_os("DISPLAY").is_none() {
         return Err(err("no X11 display"));
     }
-    let x11 =
-        open(&[c"libX11.so.6", c"libX11.so"]).ok_or_else(|| err("libX11 is not installed"))?;
-    let xss =
-        open(&[c"libXss.so.1", c"libXss.so"]).ok_or_else(|| err("libXss is not installed"))?;
+    let x11 = Library::open(&[c"libX11.so.6", c"libX11.so"])
+        .ok_or_else(|| err("libX11 is not installed"))?;
+    let xss = Library::open(&[c"libXss.so.1", c"libXss.so"])
+        .ok_or_else(|| err("libXss is not installed"))?;
     type OpenDisplay = unsafe extern "C" fn(*const c_char) -> Handle;
     type CloseDisplay = unsafe extern "C" fn(Handle) -> c_int;
     type Root = unsafe extern "C" fn(Handle, c_int) -> c_ulong;
@@ -80,15 +50,15 @@ pub fn idle_from_x11() -> Result<Duration, IdleError> {
     type Query = unsafe extern "C" fn(Handle, c_ulong, *mut ScreenSaverInfo) -> c_int;
     type Free = unsafe extern "C" fn(*mut c_void) -> c_int;
     let (open_display, close_display, root, default_screen, free) = (
-        sym!(x11, "XOpenDisplay", OpenDisplay),
-        sym!(x11, "XCloseDisplay", CloseDisplay),
-        sym!(x11, "XRootWindow", Root),
-        sym!(x11, "XDefaultScreen", DefaultScreen),
-        sym!(x11, "XFree", Free),
+        sym!(x11, c"XOpenDisplay", OpenDisplay),
+        sym!(x11, c"XCloseDisplay", CloseDisplay),
+        sym!(x11, c"XRootWindow", Root),
+        sym!(x11, c"XDefaultScreen", DefaultScreen),
+        sym!(x11, c"XFree", Free),
     );
     let (alloc, query) = (
-        sym!(xss, "XScreenSaverAllocInfo", Alloc),
-        sym!(xss, "XScreenSaverQueryInfo", Query),
+        sym!(xss, c"XScreenSaverAllocInfo", Alloc),
+        sym!(xss, c"XScreenSaverQueryInfo", Query),
     );
     let (Some(open_display), Some(close_display), Some(root), Some(default_screen), Some(free)) =
         (open_display, close_display, root, default_screen, free)

@@ -273,6 +273,9 @@ pub(in crate::platform) mod desktop {
             };
             self.dirty |= redraw;
             let updates = handle.take_updates();
+            if let Some(title) = &updates.title {
+                self.config.title.clone_from(title);
+            }
             if let Some(chrome) = updates.chrome {
                 self.config.chrome = chrome;
                 self.dirty = true;
@@ -525,6 +528,11 @@ pub(in crate::platform) mod desktop {
     // --- AT-SPI hook (Linux only; kept apart from the rendering code above) ---------------
     #[cfg(target_os = "linux")]
     impl Host {
+        /// Remembers a title set on the window, for accessibility.
+        pub(in crate::platform) fn set_title(&mut self, title: &str) {
+            title.clone_into(&mut self.config.title);
+        }
+
         /// Window title, used to name the accessibility application.
         pub(in crate::platform) fn a11y_title(&self) -> String {
             self.config.title.clone()
@@ -892,19 +900,28 @@ pub fn detect_multiclick(
     count
 }
 
+/// A window size the software surface can back: the server may report one far beyond the
+/// renderer's limit (16384 pixels a side), which must not end the event loop.
+#[cfg(not(target_os = "windows"))]
+#[must_use]
+pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
+    (width.min(16_384), height.min(16_384))
+}
+
 #[cfg(target_os = "linux")]
 pub use x11::{X11WindowExecutor, run_window, run_windows};
 
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::{
+        clamp_surface,
         desktop::{Host, WHEEL_STEP},
         detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
     };
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
-        platform::{WindowContent, WindowControl},
+        platform::{WindowContent, WindowControl, synth::dl::Library},
         scene::Scene,
         window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
@@ -912,6 +929,7 @@ mod x11 {
     use std::ptr::{null, null_mut};
     use std::rc::Rc;
     use std::sync::Arc;
+    use std::sync::mpsc::{Receiver, TryRecvError};
 
     type Handle = *mut c_void;
     type Xid = c_ulong;
@@ -923,17 +941,12 @@ mod x11 {
         revents: i16,
     }
 
-    #[link(name = "dl")]
     unsafe extern "C" {
-        fn dlopen(name: *const c_char, flags: c_int) -> Handle;
-        fn dlsym(handle: Handle, symbol: *const c_char) -> Handle;
-        fn dlclose(handle: Handle) -> c_int;
         fn poll(fds: *mut c_void, count: c_ulong, timeout: c_int) -> c_int;
-        fn pipe(fds: *mut c_int) -> c_int;
+        fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
         fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
         fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
         fn close(fd: c_int) -> c_int;
-        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     }
 
     /// Non-blocking self-pipe whose write end any thread may poke to interrupt `poll`.
@@ -945,15 +958,9 @@ mod x11 {
     impl WakePipe {
         fn new() -> Result<Self, String> {
             let mut fds = [0 as c_int; 2];
-            if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+            // O_CLOEXEC (0o2000000) keeps the pipe out of child processes; O_NONBLOCK = 0o4000.
+            if unsafe { pipe2(fds.as_mut_ptr(), 0o2_000_000 | 0o4000) } != 0 {
                 return Err(format!("pipe: {}", std::io::Error::last_os_error()));
-            }
-            for fd in fds {
-                // F_GETFL = 3, F_SETFL = 4, O_NONBLOCK = 0o4000 on Linux.
-                unsafe {
-                    let flags = fcntl(fd, 3, 0);
-                    fcntl(fd, 4, flags | 0o4000);
-                }
             }
             Ok(Self {
                 read: fds[0],
@@ -1078,15 +1085,6 @@ mod x11 {
         pad: [c_long; 24],
     }
 
-    struct Library(Handle);
-    impl Drop for Library {
-        fn drop(&mut self) {
-            unsafe {
-                dlclose(self.0);
-            }
-        }
-    }
-
     // Keep the library alive until after all display resources have been freed.
     macro_rules! xlib {
         ($($name:ident($($arg:ty),*) -> $ret:ty;)+) => {
@@ -1098,20 +1096,15 @@ mod x11 {
 
             impl Xlib {
                 fn load() -> Result<Self, String> {
-                    let handle = [c"libX11.so.6", c"libX11.so"].into_iter()
-                        .map(|name| unsafe { dlopen(name.as_ptr(), 2) }) // RTLD_NOW
-                        .find(|ptr| !ptr.is_null())
+                    let library = Library::open(&[c"libX11.so.6", c"libX11.so"])
                         .ok_or("Cannot load libX11.so.6. Install the X11 runtime or use HeadlessHost.")?;
-                    let library = Library(handle);
                     Ok(Self {
                         $($name: {
+                            let missing = || format!("X11 lacks {}. Use HeadlessHost.", stringify!($name));
                             let name = concat!(stringify!($name), "\0");
-                            let ptr = unsafe { dlsym(handle, name.as_ptr().cast()) };
-                            if ptr.is_null() {
-                                return Err(format!("X11 lacks {}. Use HeadlessHost.", stringify!($name)));
-                            }
-                            // POSIX dlsym returns a callable address for a function symbol.
-                            unsafe { std::mem::transmute::<Handle, unsafe extern "C" fn($($arg),*) -> $ret>(ptr) }
+                            let name = std::ffi::CStr::from_bytes_with_nul(name.as_bytes())
+                                .map_err(|_| missing())?;
+                            library.symbol(name).ok_or_else(missing)?
                         },)+
                         _library: library,
                     })
@@ -1164,6 +1157,14 @@ mod x11 {
         XResizeWindow(Handle, Xid, u32, u32) -> i32;
         XRaiseWindow(Handle, Xid) -> i32;
         XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
+        XTranslateCoordinates(Handle, Xid, Xid, i32, i32, *mut i32, *mut i32, *mut Xid) -> i32;
+        XSetErrorHandler(Option<unsafe extern "C" fn(Handle, *mut c_void) -> c_int>) -> *mut c_void;
+    }
+
+    /// Xlib's default handler exits the process on any protocol error, such as a request for a
+    /// window that was just destroyed.
+    unsafe extern "C" fn ignore_error(_: Handle, _: *mut c_void) -> c_int {
+        0
     }
 
     /// `XSetWindowAttributes`.
@@ -1225,41 +1226,12 @@ mod x11 {
 
     impl Xext {
         fn load() -> Option<Self> {
-            let handle = [c"libXext.so.6", c"libXext.so"]
-                .into_iter()
-                .map(|name| unsafe { dlopen(name.as_ptr(), 2) })
-                .find(|ptr| !ptr.is_null())?;
-            let library = Library(handle);
-            let find = |name: &std::ffi::CStr| {
-                let ptr = unsafe { dlsym(handle, name.as_ptr()) };
-                (!ptr.is_null()).then_some(ptr)
-            };
-            let rectangles = find(c"XShapeCombineRectangles")?;
-            let mask = find(c"XShapeCombineMask")?;
-            // dlsym returns the address of the named C function with the declared signature.
-            unsafe {
-                Some(Self {
-                    combine_rectangles: std::mem::transmute::<
-                        Handle,
-                        unsafe extern "C" fn(
-                            Handle,
-                            Xid,
-                            i32,
-                            i32,
-                            i32,
-                            *const c_void,
-                            i32,
-                            i32,
-                            i32,
-                        ),
-                    >(rectangles),
-                    combine_mask: std::mem::transmute::<
-                        Handle,
-                        unsafe extern "C" fn(Handle, Xid, i32, i32, i32, Xid, i32),
-                    >(mask),
-                    _library: library,
-                })
-            }
+            let library = Library::open(&[c"libXext.so.6", c"libXext.so"])?;
+            Some(Self {
+                combine_rectangles: library.symbol(c"XShapeCombineRectangles")?,
+                combine_mask: library.symbol(c"XShapeCombineMask")?,
+                _library: library,
+            })
         }
     }
 
@@ -1350,6 +1322,7 @@ mod x11 {
                 if display.is_null() {
                     return Err("Cannot open X11 display. Check DISPLAY or use platform::headless::HeadlessHost.".into());
                 }
+                (x.XSetErrorHandler)(Some(ignore_error));
                 let screen = (x.XDefaultScreen)(display);
                 let selection =
                     CString::new(format!("_XSETTINGS_S{screen}")).map_err(|e| e.to_string())?;
@@ -1408,8 +1381,6 @@ mod x11 {
         /// `_NET_WM_WINDOW_TYPE_DOCK` type with always-on-top, skip-taskbar and sticky
         /// states, and no decorations.
         fn open(c: &Rc<Conn>, settings: &WindowSettings) -> Result<Self, String> {
-            let title =
-                CString::new(settings.title.replace('\0', "")).map_err(|e| e.to_string())?;
             let (x, display) = (&c.x, c.display);
             let panel = match settings.kind {
                 WindowKind::Panel(style) => Some(style),
@@ -1473,7 +1444,7 @@ mod x11 {
                     return Err("Could not create X11 window".into());
                 }
                 window.id = id;
-                (x.XStoreName)(display, id, title.as_ptr());
+                window.set_title(&settings.title);
                 let mut delete = c.delete;
                 (x.XSetWMProtocols)(display, id, &mut delete, 1);
                 (x.XSelectInput)(display, id, INPUT_MASK);
@@ -1497,6 +1468,46 @@ mod x11 {
                 (x.XFlush)(display);
                 Ok(window)
             }
+        }
+
+        /// Sets both the legacy name and the UTF-8 `_NET_WM_NAME` that window managers read.
+        fn set_title(&self, title: &str) {
+            let title = title.replace('\0', "");
+            let Ok(legacy) = CString::new(title.as_str()) else {
+                return;
+            };
+            let (name, utf8) = (self.atom(c"_NET_WM_NAME"), self.atom(c"UTF8_STRING"));
+            unsafe {
+                (self.c.x.XStoreName)(self.c.display, self.id, legacy.as_ptr());
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    name,
+                    utf8,
+                    8,
+                    0, // PropModeReplace
+                    title.as_ptr(),
+                    title.len() as i32,
+                );
+            }
+        }
+
+        /// Screen position of the client area's top-left corner.
+        fn origin(&self) -> Point {
+            let (mut x, mut y, mut child) = (0, 0, 0);
+            unsafe {
+                (self.c.x.XTranslateCoordinates)(
+                    self.c.display,
+                    self.id,
+                    self.c.root,
+                    0,
+                    0,
+                    &mut x,
+                    &mut y,
+                    &mut child,
+                );
+            }
+            Point::new(x as f32, y as f32)
         }
 
         /// Window type, stacking and focus hints of an overlay panel.
@@ -1650,9 +1661,7 @@ mod x11 {
         /// should close.
         fn apply(&self, updates: crate::platform::WindowUpdates) -> bool {
             if let Some(title) = updates.title {
-                if let Ok(title) = CString::new(title.replace('\0', "")) {
-                    unsafe { (self.c.x.XStoreName)(self.c.display, self.id, title.as_ptr()) };
-                }
+                self.set_title(&title);
             }
             if let Some(chrome) = updates.chrome {
                 self.decorate(chrome.is_custom());
@@ -1902,17 +1911,41 @@ mod x11 {
         window: Window,
         host: Host,
         a11y: Option<crate::platform::atspi::AtspiAdapter>,
+        /// The adapter while it is still connecting on its own thread.
+        a11y_pending: Option<Receiver<crate::platform::atspi::AtspiAdapter>>,
         last: Option<(u32, Point, MouseButton, u8)>,
         cursor: CursorIcon,
         closing: bool,
         exposed: Vec<Expose>,
     }
 
+    impl Slot {
+        /// Takes over the accessibility adapter once its connection is up.
+        fn adopt_accessibility(&mut self) {
+            let Some(pending) = self.a11y_pending.as_ref() else {
+                return;
+            };
+            match pending.try_recv() {
+                Ok(mut adapter) => {
+                    adapter.set_title(&self.host.a11y_title());
+                    adapter.set_window_origin(self.window.origin());
+                    self.a11y = Some(adapter);
+                    self.a11y_pending = None;
+                    // Publishes the tree on this pass.
+                    self.host.dirty = true;
+                }
+                Err(TryRecvError::Disconnected) => self.a11y_pending = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+    }
+
     type Deferred = Box<dyn FnOnce(&mut X11WindowExecutor) + Send>;
 
     static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
-    /// Write end of the running loop's wake pipe, or -1 when no loop runs.
-    static WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    /// The running loop's wake pipe. Holding it here keeps its descriptor from being closed
+    /// and reused while another thread writes to it.
+    static WAKE: std::sync::Mutex<Option<Arc<WakePipe>>> = std::sync::Mutex::new(None);
 
     /// Owns every window of an X11 event loop and runs commands against them. Obtain one
     /// inside the loop through [`X11WindowExecutor::defer`].
@@ -1924,10 +1957,13 @@ mod x11 {
 
     impl X11WindowExecutor {
         fn connect() -> Result<Self, String> {
+            let conn = Conn::open()?;
             let wake = Arc::new(WakePipe::new()?);
-            WAKE_FD.store(wake.write, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(mut published) = WAKE.lock() {
+                *published = Some(Arc::clone(&wake));
+            }
             Ok(Self {
-                conn: Conn::open()?,
+                conn,
                 slots: Vec::new(),
                 wake,
             })
@@ -1939,10 +1975,10 @@ mod x11 {
             if let Ok(mut queue) = DEFERRED.lock() {
                 queue.push(Box::new(callback));
             }
-            let fd = WAKE_FD.load(std::sync::atomic::Ordering::SeqCst);
-            if fd >= 0 {
-                let byte = 1u8;
-                unsafe { write(fd, (&byte as *const u8).cast(), 1) };
+            if let Ok(wake) = WAKE.lock() {
+                if let Some(pipe) = wake.as_ref() {
+                    pipe.poke();
+                }
             }
         }
 
@@ -1976,10 +2012,16 @@ mod x11 {
                 let wake = Arc::clone(&self.wake);
                 handle.bind_native(Arc::new(move || wake.poke()));
             }
+            let ready = Arc::clone(&self.wake);
+            let a11y_pending = crate::platform::atspi::AtspiAdapter::connect_in_background(
+                &host.a11y_title(),
+                move || ready.poke(),
+            );
             self.slots.push(Slot {
                 id,
                 window,
-                a11y: crate::platform::atspi::AtspiAdapter::connect(&host.a11y_title()),
+                a11y: None,
+                a11y_pending: Some(a11y_pending),
                 host,
                 last: None,
                 cursor: CursorIcon::Default,
@@ -2041,6 +2083,7 @@ mod x11 {
                 host,
                 last,
                 closing,
+                a11y,
                 ..
             } = slot;
             unsafe {
@@ -2049,7 +2092,11 @@ mod x11 {
                     CONFIGURE => {
                         let e = event.configure;
                         if e.width > 0 && e.height > 0 {
-                            host.resize(e.width as u32, e.height as u32)?;
+                            let (w, h) = clamp_surface(e.width as u32, e.height as u32);
+                            host.resize(w, h)?;
+                        }
+                        if let Some(adapter) = a11y {
+                            adapter.set_window_origin(window.origin());
                         }
                     }
                     FOCUS_IN => {
@@ -2093,7 +2140,11 @@ mod x11 {
         fn service(&mut self) -> Result<(), String> {
             for slot in &mut self.slots {
                 slot.host.pump_wakes();
+                slot.adopt_accessibility();
                 let updates = slot.host.take_updates();
+                if let (Some(title), Some(adapter)) = (&updates.title, slot.a11y.as_mut()) {
+                    adapter.set_title(title);
+                }
                 if !updates.is_empty() && slot.window.apply(updates) {
                     slot.closing = true;
                 }
@@ -2221,7 +2272,15 @@ mod x11 {
 
     impl Drop for X11WindowExecutor {
         fn drop(&mut self) {
-            WAKE_FD.store(-1, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(mut published) = WAKE.lock() {
+                *published = None;
+            }
+            // An error ends the loop with windows still open; their senders must learn that.
+            for slot in &self.slots {
+                if let Some(handle) = slot.host.handle() {
+                    handle.close();
+                }
+            }
         }
     }
 
@@ -2246,9 +2305,11 @@ mod x11 {
                     flush();
                 },
                 WindowAction::SetTitle(title) => {
-                    let title = CString::new(title)
-                        .map_err(|e| WindowError::CreationFailed(e.to_string()))?;
-                    unsafe { (c.x.XStoreName)(c.display, win, title.as_ptr()) };
+                    slot.window.set_title(&title);
+                    slot.host.set_title(&title);
+                    if let Some(adapter) = slot.a11y.as_mut() {
+                        adapter.set_title(&title);
+                    }
                     flush();
                 }
                 WindowAction::Focus => {
@@ -2327,5 +2388,33 @@ mod x11 {
             WindowSettings::from(config),
             WindowContent::Widget(Box::new(widget)),
         )])
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        unsafe extern "C" {
+            fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+        }
+
+        #[test]
+        fn the_wake_pipe_stays_out_of_child_processes() {
+            let pipe = WakePipe::new().expect("pipe");
+            for fd in [pipe.read, pipe.write] {
+                // F_GETFD = 1, FD_CLOEXEC = 1.
+                assert_eq!(unsafe { fcntl(fd, 1) } & 1, 1);
+            }
+        }
+
+        #[test]
+        fn a_failed_connect_publishes_no_wake_pipe() {
+            // Only meaningful where no display can be opened, as on a headless builder.
+            if std::env::var_os("DISPLAY").is_some() {
+                return;
+            }
+            assert!(X11WindowExecutor::connect().is_err());
+            assert!(WAKE.lock().is_ok_and(|wake| wake.is_none()));
+        }
     }
 }

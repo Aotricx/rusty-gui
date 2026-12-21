@@ -158,6 +158,10 @@ extern "C" fn tray_click(_this: Id, _cmd: Sel, _sender: Id) {
                 return;
             }
             IN_MENU.set(true);
+            // Menu tracking runs the app's handlers, which may drop the tray and release
+            // both objects before `performClick:` returns.
+            msg_id(item, sel("retain"));
+            msg_id(menu, sel("retain"));
             msg_void_id(item, sel("setMenu:"), menu);
             msg_void_id(
                 msg_id(item, sel("button")),
@@ -165,6 +169,8 @@ extern "C" fn tray_click(_this: Id, _cmd: Sel, _sender: Id) {
                 std::ptr::null_mut(),
             );
             msg_void_id(item, sel("setMenu:"), std::ptr::null_mut());
+            msg_void(menu, sel("release"));
+            msg_void(item, sel("release"));
             IN_MENU.set(false);
         } else {
             sink(TrayEvent::Click);

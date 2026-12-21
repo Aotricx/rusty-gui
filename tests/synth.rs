@@ -233,3 +233,41 @@ fn memory_clipboard_round_trip() {
     c.write_text("héllo ✓").unwrap();
     assert_eq!(c.read_text().unwrap().as_deref(), Some("héllo ✓"));
 }
+
+#[test]
+fn remote_numbers_are_bounded() {
+    let (mut i, ops) = input(None);
+    i.scroll(i32::MIN, i32::MAX).unwrap();
+    assert!(i.move_to(Point::new(f32::NAN, 0.)).is_err());
+    i.move_to(Point::new(1e30, -1e30)).unwrap();
+    i.click(Point::new(0., 0.), MouseButton::Left, u8::MAX)
+        .unwrap();
+    let ops = ops.borrow();
+    assert_eq!(ops[0], Op::Scroll(-100, 100));
+    assert_eq!(ops[1], Op::Move(1_000_000., -1_000_000., None));
+    let presses = ops
+        .iter()
+        .filter(|o| matches!(o, Op::Button(_, true, ..)))
+        .count();
+    assert_eq!(presses, 3);
+}
+
+#[test]
+fn a_huge_drag_or_text_is_cut_short() {
+    let (mut i, ops) = input(None);
+    i.drag(
+        Point::new(0., 0.),
+        Point::new(10., 10.),
+        MouseButton::Left,
+        u32::MAX,
+    )
+    .unwrap();
+    assert_eq!(
+        ops.borrow()
+            .iter()
+            .filter(|o| matches!(o, Op::Move(..)))
+            .count(),
+        1_001
+    );
+    assert!(i.type_text(&"x".repeat(1 << 20)).is_err());
+}

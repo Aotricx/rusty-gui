@@ -108,8 +108,8 @@ unsafe fn configure_panel(config: &FileDialog, kind: DialogKind) -> Result<Id, S
                 sel("setAllowsMultipleSelection:"),
                 (kind == DialogKind::OpenFiles) as Bool,
             );
-        } else if let Some(name) = &config.default_name {
-            msg_void_id(p, sel("setNameFieldStringValue:"), title(name));
+        } else if let Some(name) = config.safe_default_name() {
+            msg_void_id(p, sel("setNameFieldStringValue:"), title(&name));
         }
         if let Some(label) = &config.title {
             msg_void_id(p, sel("setTitle:"), title(label));
@@ -280,11 +280,18 @@ extern "C" fn activate(_: Id, _: Sel, sender: Id) {
         }
     }
 }
+/// The AppKit key equivalent and modifier mask for a hint such as `Shift+Cmd+Z`, `Cmd++`
+/// or `F5`. A hint without a modifier has none.
 fn shortcut(value: &str) -> (String, usize) {
-    let mut parts = value.rsplit('+');
-    let key = parts.next().unwrap_or_default().to_lowercase();
+    // The key itself can be `+`: `Cmd++`.
+    let (modifiers, key) = match value.strip_suffix('+') {
+        Some(rest) if rest.is_empty() || rest.ends_with('+') => {
+            (rest.strip_suffix('+').unwrap_or(rest), "+")
+        }
+        _ => value.rsplit_once('+').unwrap_or(("", value)),
+    };
     let mut mask = 0;
-    for part in parts {
+    for part in modifiers.split('+') {
         mask |= match part.to_ascii_lowercase().as_str() {
             "shift" => 1 << 17,
             "ctrl" | "control" => 1 << 18,
@@ -293,7 +300,38 @@ fn shortcut(value: &str) -> (String, usize) {
             _ => 0,
         }
     }
-    (key, if mask == 0 { 1 << 20 } else { mask })
+    (key_equivalent(key), mask)
+}
+/// Named keys become the characters AppKit matches them by.
+fn key_equivalent(key: &str) -> String {
+    let name = key.to_ascii_lowercase();
+    let function = |code: u32| char::from_u32(code).map(String::from).unwrap_or_default();
+    if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()) {
+        if (1..=35).contains(&n) {
+            // NSF1FunctionKey is U+F704 and the rest follow.
+            return function(0xF703 + n);
+        }
+    }
+    match name.as_str() {
+        "enter" | "return" => "\r".into(),
+        "tab" => "\t".into(),
+        "space" => " ".into(),
+        "esc" | "escape" => "\u{1b}".into(),
+        "backspace" => "\u{8}".into(),
+        "plus" => "+".into(),
+        "minus" => "-".into(),
+        "up" | "arrowup" => function(0xF700),
+        "down" | "arrowdown" => function(0xF701),
+        "left" | "arrowleft" => function(0xF702),
+        "right" | "arrowright" => function(0xF703),
+        "insert" => function(0xF727),
+        "delete" => function(0xF728),
+        "home" => function(0xF729),
+        "end" => function(0xF72B),
+        "pageup" => function(0xF72C),
+        "pagedown" => function(0xF72D),
+        _ => key.to_lowercase(),
+    }
 }
 unsafe fn menu_item(label: &str, key: &str, action: Sel) -> Id {
     unsafe {
@@ -581,6 +619,42 @@ pub(super) unsafe fn accept_drops(view: Id) {
         msg_void_id(view, sel("registerForDraggedTypes:"), types);
     }
 }
+/// Largest dragged image and text taken from another application, in bytes and UTF-16 units.
+const MAX_DROP_IMAGE: usize = 64 << 20;
+const MAX_DROP_TEXT: usize = 8 << 20;
+/// Most files accepted from one drag.
+const MAX_DROP_FILES: usize = 4096;
+
+/// Reading a payload can stall (image data is fetched and converted), so only a drop reads it.
+fn drag_payload(
+    phase: DragPhase,
+    read: impl FnOnce() -> Option<DropPayload>,
+) -> Option<DropPayload> {
+    if phase == DragPhase::Drop {
+        read()
+    } else {
+        None
+    }
+}
+unsafe fn oversized_image(board: Id) -> bool {
+    unsafe {
+        [NSPasteboardTypePNG, NSPasteboardTypeTIFF]
+            .into_iter()
+            .any(|ty| {
+                let data = object(board, "dataForType:", ty);
+                !data.is_null() && msg_usize(data, sel("length")) > MAX_DROP_IMAGE
+            })
+    }
+}
+unsafe fn dragged_text(board: Id, ty: Id) -> Option<String> {
+    unsafe {
+        let value = object(board, "stringForType:", ty);
+        if value.is_null() || msg_usize(value, sel("length")) > MAX_DROP_TEXT {
+            return None;
+        }
+        string(value)
+    }
+}
 unsafe fn payload(board: Id) -> Option<DropPayload> {
     unsafe {
         let files: Vec<_> = objects(msg_id(board, sel("pasteboardItems")))
@@ -597,13 +671,19 @@ unsafe fn payload(board: Id) -> Option<DropPayload> {
                 }
                 path(url)
             })
+            .take(MAX_DROP_FILES)
             .collect();
         if files.is_empty() {
-            crate::clipboard::macos::pasteboard_png(board)
+            let png = if oversized_image(board) {
+                None
+            } else {
+                crate::clipboard::macos::pasteboard_png(board)
+            };
+            png.filter(|png| png.len() <= MAX_DROP_IMAGE)
                 .map(DropPayload::Png)
                 .or_else(|| {
-                    string(object(board, "stringForType:", NSPasteboardTypeURL))
-                        .or_else(|| string(object(board, "stringForType:", NSPasteboardTypeString)))
+                    dragged_text(board, NSPasteboardTypeURL)
+                        .or_else(|| dragged_text(board, NSPasteboardTypeString))
                         .map(DropPayload::Text)
                 })
         } else {
@@ -623,11 +703,7 @@ fn drag(view: Id, info: Id, phase: DragPhase) -> bool {
             point.x as f32,
             (msg_rect(view, sel("bounds")).size.height - point.y) as f32,
         );
-        let payload = if matches!(phase, DragPhase::Enter | DragPhase::Drop) {
-            payload(msg_id(info, sel("draggingPasteboard")))
-        } else {
-            None
-        };
+        let payload = drag_payload(phase, || payload(msg_id(info, sel("draggingPasteboard"))));
         dispatch_live_event(
             view,
             &Event::FileDrop {
@@ -894,6 +970,43 @@ pub(crate) fn rasterize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_hints_parse_plus_named_keys_and_bare_keys() {
+        const SHIFT: usize = 1 << 17;
+        const CMD: usize = 1 << 20;
+        for (hint, key, mask) in [
+            ("Cmd+S", "s", CMD),
+            ("Shift+Cmd+Z", "z", SHIFT | CMD),
+            ("Cmd++", "+", CMD),
+            ("+", "+", 0),
+            ("F5", "\u{f708}", 0),
+            ("Cmd+F12", "\u{f70f}", CMD),
+            ("F", "f", 0),
+            ("Cmd+Enter", "\r", CMD),
+            ("Escape", "\u{1b}", 0),
+            ("", "", 0),
+        ] {
+            assert_eq!(shortcut(hint), (key.to_string(), mask), "{hint}");
+        }
+    }
+
+    #[test]
+    fn only_a_drop_reads_the_dragged_payload() {
+        let mut reads = 0;
+        for phase in [
+            DragPhase::Enter,
+            DragPhase::Hover,
+            DragPhase::Leave,
+            DragPhase::Drop,
+        ] {
+            drag_payload(phase, || {
+                reads += 1;
+                None
+            });
+        }
+        assert_eq!(reads, 1);
+    }
 
     #[test]
     fn private_pasteboard_preserves_file_order_spaces_unicode_and_text() {

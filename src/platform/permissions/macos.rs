@@ -1,9 +1,12 @@
 //! macOS TCC: CoreGraphics, ApplicationServices (AX and Apple events) and AVFoundation.
 use super::{Permission, Status};
-use std::ffi::{c_char, c_int, c_ulong, c_void};
+use std::ffi::{c_char, c_void};
 use std::io;
 use std::process::Command;
-use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// How long a permission prompt is waited for.
+const PROMPT_WAIT: Duration = Duration::from_secs(60);
 
 type Cf = *mut c_void;
 type Id = *mut c_void;
@@ -60,7 +63,6 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
     fn sel_registerName(name: *const c_char) -> Id;
     fn objc_msgSend();
-    static _NSConcreteStackBlock: [*const c_void; 0];
 }
 
 const fn four(code: &[u8; 4]) -> u32 {
@@ -129,75 +131,6 @@ fn av_to_status(raw: i64) -> Status {
         2 => Status::Denied,
         1 => Status::Restricted,
         _ => Status::NotDetermined,
-    }
-}
-
-#[repr(C)]
-struct Descriptor {
-    reserved: c_ulong,
-    size: c_ulong,
-}
-
-static DESCRIPTOR: Descriptor = Descriptor {
-    reserved: 0,
-    size: size_of::<Completion>() as c_ulong,
-};
-
-/// An Objective-C block `void (^)(BOOL)` capturing one pointer to the wait state.
-#[repr(C)]
-struct Completion {
-    isa: *const c_void,
-    flags: c_int,
-    reserved: c_int,
-    invoke: unsafe extern "C" fn(*const Completion, bool),
-    descriptor: *const Descriptor,
-    wait: *const (Mutex<bool>, Condvar),
-}
-
-unsafe extern "C" fn on_answer(block: *const Completion, _granted: bool) {
-    // SAFETY: the block captured a pointer to a wait state the requesting thread keeps
-    // alive until it observes this signal.
-    let (done, cv) = unsafe { &*(*block).wait };
-    if let Ok(mut done) = done.lock() {
-        *done = true;
-    }
-    cv.notify_all();
-}
-
-fn request_microphone() {
-    let wait = Arc::new((Mutex::new(false), Condvar::new()));
-    let block = Completion {
-        isa: (&raw const _NSConcreteStackBlock).cast(),
-        flags: 0,
-        reserved: 0,
-        invoke: on_answer,
-        descriptor: &DESCRIPTOR,
-        wait: Arc::as_ptr(&wait),
-    };
-    // SAFETY: `+requestAccessForMediaType:completionHandler:` copies the plain-memory
-    // block (no captured objects), and `wait` outlives the wait below.
-    unsafe {
-        let class = objc_getClass(c"AVCaptureDevice".as_ptr());
-        if class.is_null() {
-            return;
-        }
-        let send: unsafe extern "C" fn(Id, Id, Id, *const Completion) =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        send(
-            class,
-            sel_registerName(c"requestAccessForMediaType:completionHandler:".as_ptr()),
-            AVMediaTypeAudio,
-            &block,
-        );
-    }
-    let (done, cv) = &*wait;
-    if let Ok(mut guard) = done.lock() {
-        while !*guard {
-            guard = match cv.wait(guard) {
-                Ok(g) => g,
-                Err(_) => return,
-            };
-        }
     }
 }
 
@@ -273,9 +206,10 @@ pub(super) fn request(permission: &Permission) -> Status {
         }
         Permission::Accessibility => grant(accessibility(true)),
         Permission::Microphone => {
-            if av_status() == 0 {
-                request_microphone();
-            }
+            // The microphone module's request checks the usage description first (the
+            // system kills a bundle that asks without one) and bounds the wait. Its error
+            // means nothing was asked, which the status below reports.
+            let _ = crate::platform::mic::request_microphone_permission(PROMPT_WAIT);
             av_to_status(av_status())
         }
         Permission::Automation(bundle) => automation(bundle, true),
@@ -309,5 +243,17 @@ pub(super) fn open_url(url: &str) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!("open exited with {status}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asking_for_the_microphone_without_a_usage_description_returns() {
+        // A test binary has no Info.plist: asking the system would kill it.
+        let after = request(&Permission::Microphone);
+        assert_eq!(after, status(&Permission::Microphone));
     }
 }

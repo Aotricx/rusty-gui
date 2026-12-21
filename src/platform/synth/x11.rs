@@ -6,6 +6,7 @@ use crate::event::MouseButton;
 use crate::geometry::Point;
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use std::ptr;
+use std::time::Duration;
 
 type Display = *mut c_void;
 
@@ -20,6 +21,7 @@ dynamic_api! {
         XGetKeyboardMapping: fn(Display, u8, c_int, *mut c_int) -> *mut c_ulong;
         XChangeKeyboardMapping: fn(Display, c_int, c_int, *const c_ulong, c_int) -> c_int;
         XFree: fn(*mut c_void) -> c_int;
+        XkbGetState: fn(Display, c_uint, *mut c_void) -> c_int;
     }
 }
 
@@ -134,30 +136,73 @@ impl Backend {
         }
     }
 
-    /// A keycode with no keysyms, usable to type characters the layout lacks.
-    fn spare_keycode(&self) -> Result<(c_int, c_int), SynthError> {
+    /// The core keyboard mapping.
+    fn mapping(&self) -> Result<Mapping, SynthError> {
         let (mut min, mut max) = (0, 0);
         unsafe { (self.x.XDisplayKeycodes)(self.display, &mut min, &mut max) };
         let count = max - min + 1;
         let mut per = 0;
         let map = unsafe { (self.x.XGetKeyboardMapping)(self.display, min as u8, count, &mut per) };
-        if map.is_null() || per <= 0 {
+        if map.is_null() || per <= 0 || count <= 0 {
             return Err(SynthError::Failed(
                 "cannot read the keyboard mapping".into(),
             ));
         }
-        let mut found = None;
-        for i in (0..count).rev() {
-            let row = (0..per).all(|j| unsafe { *map.add((i * per + j) as usize) } == 0);
-            if row {
-                found = Some((min + i, per));
-                break;
-            }
-        }
+        let keysyms = unsafe { std::slice::from_raw_parts(map, (count * per) as usize) }.to_vec();
         unsafe { (self.x.XFree)(map.cast()) };
-        found.ok_or_else(|| SynthError::Failed("no spare keycode to type with".into()))
+        Ok(Mapping {
+            keysyms,
+            per: per as usize,
+            first: min,
+        })
+    }
+
+    /// Whether the first layout is active with no modifier held or locked (Num Lock aside),
+    /// so the first two columns of the mapping mean what they say.
+    fn plain_keyboard_state(&self) -> bool {
+        // XkbStateRec is smaller than this: the group is byte 0, the effective modifiers byte 6.
+        let mut state = [0_u16; 16];
+        // XkbUseCoreKbd = 0x100; zero is success.
+        let status =
+            unsafe { (self.x.XkbGetState)(self.display, 0x100, state.as_mut_ptr().cast()) };
+        let bytes: Vec<u8> = state.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        status == 0 && bytes[0] == 0 && bytes[6] & !0x10 == 0
     }
 }
+
+/// Keysyms of every keycode, `per` to a keycode, starting at keycode `first`.
+struct Mapping {
+    keysyms: Vec<c_ulong>,
+    per: usize,
+    first: c_int,
+}
+
+impl Mapping {
+    fn rows(&self) -> std::slice::ChunksExact<'_, c_ulong> {
+        self.keysyms.chunks_exact(self.per.max(1))
+    }
+
+    /// The keycode, and whether Shift is needed, that types `sym` on this layout.
+    fn key_for(&self, sym: c_ulong) -> Option<(c_uint, bool)> {
+        [false, true].into_iter().find_map(|shift| {
+            let column = usize::from(shift);
+            let row = self.rows().position(|row| row.get(column) == Some(&sym))?;
+            Some((self.first as c_uint + row as c_uint, shift))
+        })
+    }
+
+    /// A keycode with no keysyms, usable to type characters the layout lacks.
+    fn spare(&self) -> Option<c_int> {
+        let row = self
+            .rows()
+            .rposition(|row| row.iter().all(|&sym| sym == 0))?;
+        Some(self.first + row as c_int)
+    }
+}
+
+/// How long clients get to read a key before the spare keycode changes meaning again: they
+/// look the keysym up when they handle the event, which `XSync` does not wait for.
+const REMAP_DELAY: Duration = Duration::from_millis(20);
 
 impl Drop for Backend {
     fn drop(&mut self) {
@@ -174,18 +219,51 @@ fn x_button(b: MouseButton) -> c_uint {
 }
 
 impl Backend {
-    /// Types each character through the spare `code`, which has `per` keysyms per keycode.
-    fn type_chars(&self, text: &str, code: c_int, per: c_int) -> Result<(), SynthError> {
+    fn tap(&self, code: c_uint) {
+        self.fake_key(code, true);
+        self.fake_key(code, false);
+        unsafe { (self.x.XSync)(self.display, 0) };
+    }
+
+    /// Gives `code` the meaning `sym` in every column.
+    fn remap(&self, code: c_int, per: usize, sym: c_ulong) {
+        std::thread::sleep(REMAP_DELAY);
+        let row = vec![sym; per];
+        unsafe {
+            (self.x.XChangeKeyboardMapping)(self.display, code, per as c_int, row.as_ptr(), 1);
+            // The server must tell clients about the new mapping before the key arrives.
+            (self.x.XSync)(self.display, 0);
+        }
+    }
+
+    /// Types each character with the layout's own key where it has one, otherwise through a
+    /// spare keycode, which is recorded in `spare` so it can be cleared.
+    fn type_chars(
+        &self,
+        text: &str,
+        map: &Mapping,
+        spare: &mut Option<c_int>,
+    ) -> Result<(), SynthError> {
+        let plain = self.plain_keyboard_state();
         for c in text.chars() {
-            let row = vec![char_keysym(c); per as usize];
-            unsafe {
-                (self.x.XChangeKeyboardMapping)(self.display, code, per, row.as_ptr(), 1);
-                // The server must tell clients about the new mapping before the key arrives.
-                (self.x.XSync)(self.display, 0);
+            let sym = char_keysym(c);
+            match map.key_for(sym).filter(|_| plain) {
+                Some((code, false)) => self.tap(code),
+                Some((code, true)) => {
+                    let shift = self.keycode(modifier_keysym(Modifier::Shift))?;
+                    self.fake_key(shift, true);
+                    self.tap(code);
+                    self.fake_key(shift, false);
+                }
+                None => {
+                    let code = spare.or_else(|| map.spare()).ok_or_else(|| {
+                        SynthError::Failed("no spare keycode to type with".into())
+                    })?;
+                    *spare = Some(code);
+                    self.remap(code, map.per, sym);
+                    self.tap(code as c_uint);
+                }
             }
-            self.fake_key(code as c_uint, true);
-            self.fake_key(code as c_uint, false);
-            unsafe { (self.x.XSync)(self.display, 0) };
         }
         Ok(())
     }
@@ -245,12 +323,11 @@ impl InputBackend for Backend {
     }
 
     fn text(&mut self, text: &str) -> Result<(), SynthError> {
-        let (code, per) = self.spare_keycode()?;
-        let result = self.type_chars(text, code, per);
-        let empty = vec![0 as c_ulong; per as usize];
-        unsafe {
-            (self.x.XChangeKeyboardMapping)(self.display, code, per, empty.as_ptr(), 1);
-            (self.x.XSync)(self.display, 0);
+        let map = self.mapping()?;
+        let mut spare = None;
+        let result = self.type_chars(text, &map, &mut spare);
+        if let Some(code) = spare {
+            self.remap(code, map.per, 0);
         }
         result
     }
@@ -259,6 +336,21 @@ impl InputBackend for Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn characters_on_the_layout_need_no_spare_keycode() {
+        let pair = |a: char, b: char| [char_keysym(a), char_keysym(b)];
+        let map = Mapping {
+            keysyms: [pair('a', 'A'), pair('1', '!'), [0, 0]].concat(),
+            per: 2,
+            first: 8,
+        };
+        assert_eq!(map.key_for(char_keysym('a')), Some((8, false)));
+        assert_eq!(map.key_for(char_keysym('A')), Some((8, true)));
+        assert_eq!(map.key_for(char_keysym('!')), Some((9, true)));
+        assert_eq!(map.key_for(char_keysym('é')), None);
+        assert_eq!(map.spare(), Some(10));
+    }
 
     #[test]
     fn keysyms_follow_the_x11_tables() {

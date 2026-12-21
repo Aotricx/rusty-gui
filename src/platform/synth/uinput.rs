@@ -8,6 +8,7 @@ use std::ffi::{c_int, c_ulong};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::fd::AsRawFd;
+use std::path::Path;
 
 unsafe extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
@@ -150,20 +151,24 @@ pub(super) fn ascii_key(c: char) -> Option<(KeyCode, bool)> {
     (c.is_ascii_alphanumeric() || BASE.contains(c)).then_some((KeyCode::Char(c), false))
 }
 
-/// The size of the desktop in pixels: the X root window when an X server answers (Xwayland),
-/// otherwise the preferred mode of the first connected output in `/sys/class/drm`.
+/// The size of the desktop in pixels: the preferred mode of the first connected output in
+/// `/sys/class/drm`.
 pub(super) fn screen_size() -> Option<(i32, i32)> {
-    for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
+    connected_mode(Path::new("/sys/class/drm"))
+}
+
+fn connected_mode(drm: &Path) -> Option<(i32, i32)> {
+    // The directory also lists cards and render nodes, which have no `status`.
+    std::fs::read_dir(drm).ok()?.flatten().find_map(|entry| {
         let path = entry.path();
-        let connected = std::fs::read_to_string(path.join("status")).ok()?;
-        if connected.trim() != "connected" {
-            continue;
+        let status = std::fs::read_to_string(path.join("status")).ok()?;
+        if status.trim() != "connected" {
+            return None;
         }
         let modes = std::fs::read_to_string(path.join("modes")).ok()?;
         let (w, h) = modes.lines().next()?.split_once('x')?;
-        return Some((w.parse().ok()?, h.parse().ok()?));
-    }
-    None
+        Some((w.parse().ok()?, h.parse().ok()?))
+    })
 }
 
 #[repr(C)]
@@ -340,6 +345,32 @@ impl InputBackend for Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outputs_without_a_status_or_mode_are_skipped() {
+        let root = std::env::temp_dir().join(format!("rusty-gui-drm-{}", std::process::id()));
+        for (name, status, modes) in [
+            ("card0", None, None),
+            ("renderD128", None, None),
+            ("card0-HDMI-1", Some("connected\n"), Some("")),
+            (
+                "card0-DP-1",
+                Some("connected\n"),
+                Some("2560x1440\n1920x1080\n"),
+            ),
+        ] {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).expect("dir");
+            for (file, text) in [("status", status), ("modes", modes)] {
+                if let Some(text) = text {
+                    std::fs::write(dir.join(file), text).expect("file");
+                }
+            }
+        }
+        let found = connected_mode(&root);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(found, Some((2560, 1440)));
+    }
 
     #[test]
     fn linux_key_codes_and_ascii_typing() {
