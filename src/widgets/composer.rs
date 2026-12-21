@@ -7,7 +7,7 @@ use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
     LayerStack, LayoutNode, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 /// Arrangement of the tools around a multiline draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +113,7 @@ pub struct Composer {
     footer: bool,
     focus: Part,
     plan: Plan,
-    action: Option<ComposerAction>,
+    actions: VecDeque<ComposerAction>,
 }
 
 impl Composer {
@@ -164,7 +164,7 @@ impl Composer {
             footer: true,
             focus: Part::Draft,
             plan: Plan::default(),
-            action: None,
+            actions: VecDeque::new(),
         }
     }
     fn picker(
@@ -272,9 +272,9 @@ impl Composer {
     pub fn set_generating(&mut self, generating: bool) {
         self.generating = generating;
     }
-    /// Consumes the latest host request once.
+    /// Consumes the oldest pending host request; call until `None` to drain them.
     pub fn take_action(&mut self) -> Option<ComposerAction> {
-        self.action.take()
+        self.actions.pop_front()
     }
     fn ready(&self) -> bool {
         !self.value().trim().is_empty() || !self.files.is_empty()
@@ -289,7 +289,7 @@ impl Composer {
         };
         self.editor.set_value("");
         self.focus = Part::Draft;
-        self.action = Some(if queue {
+        self.actions.push_back(if queue {
             ComposerAction::Queue(draft)
         } else {
             ComposerAction::Send(draft)
@@ -519,16 +519,16 @@ impl Composer {
     }
     fn collect(&mut self) {
         if self.attach.was_clicked() {
-            self.action = Some(ComposerAction::Attach);
+            self.actions.push_back(ComposerAction::Attach);
         }
         if self.dictate.was_clicked() {
-            self.action = Some(ComposerAction::Dictate);
+            self.actions.push_back(ComposerAction::Dictate);
         }
         if self.voice.was_clicked() {
-            self.action = Some(ComposerAction::Voice);
+            self.actions.push_back(ComposerAction::Voice);
         }
         if self.stop.was_clicked() {
-            self.action = Some(ComposerAction::Stop);
+            self.actions.push_back(ComposerAction::Stop);
         }
         if self.send.was_clicked() {
             self.submit(false);
@@ -538,7 +538,8 @@ impl Composer {
         }
         for (name, preview, _) in &mut self.files {
             if preview.was_clicked() {
-                self.action = Some(ComposerAction::Preview(name.clone()))
+                self.actions
+                    .push_back(ComposerAction::Preview(name.clone()))
             }
         }
         if let Some(i) = self.files.iter_mut().position(|(_, _, b)| b.was_clicked()) {
