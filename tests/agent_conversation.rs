@@ -1490,3 +1490,23 @@ fn a_revealed_secret_hides_again_on_submit_blur_and_clear() {
         assert!(!w.is_revealed());
     });
 }
+
+#[test]
+fn resting_the_pointer_over_an_open_model_list_does_not_repaint() {
+    matrix(|c| {
+        let many: Vec<ModelOption> = (0..5_000)
+            .map(|i| ModelOption::new(format!("m{i}"), format!("Model {i}"), "Acme"))
+            .collect();
+        let mut w = ModelSelector::new(many);
+        w.set_viewport(Rect::new(0., 0., 640., 520.));
+        let r = Rect::new(24., 40., 200., c.control_height());
+        w.layout(r, c);
+        click(&mut w, r.center(), c);
+        let n = w.layout(r, c);
+        let row = find(&n, "Model 1").expect("row").bounds.center();
+        w.handle_event(&Event::PointerMove(row), c);
+        assert!(!w.handle_event(&Event::PointerMove(row), c).needs_repaint);
+        click(&mut w, row, c);
+        assert_eq!(w.selected().map(|m| m.name.as_str()), Some("Model 1"));
+    });
+}
