@@ -1191,8 +1191,8 @@ impl Widget for RichTextEditor {
                             let a = Point::new(box_r.x + side * 0.25, box_r.y + side * 0.52);
                             let b = Point::new(box_r.x + side * 0.43, box_r.y + side * 0.7);
                             let d = Point::new(box_r.x + side * 0.75, box_r.y + side * 0.3);
-                            c.draw_line(a, b, w, p.accent_ink);
-                            c.draw_line(b, d, w, p.accent_ink);
+                            c.draw_line(a, b, w, p.accent_text);
+                            c.draw_line(b, d, w, p.accent_text);
                         } else {
                             c.stroke_rounded_rect(box_r, br, 1.5, p.border_strong);
                         }

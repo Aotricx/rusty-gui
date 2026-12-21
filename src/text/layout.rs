@@ -130,6 +130,11 @@ impl StyleRun {
     }
 }
 
+/// Whether a line may break after `c`: white space other than the no-break spaces.
+fn breaks_after(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\u{A0}' | '\u{2007}' | '\u{202F}')
+}
+
 struct Cluster {
     range: Range<usize>,
     advance: f32,
@@ -269,7 +274,7 @@ impl TextLayout {
                         advance += padding;
                     }
                     clusters.push(Cluster {
-                        whitespace: self.text[range.clone()].starts_with(char::is_whitespace),
+                        whitespace: self.text[range.clone()].starts_with(breaks_after),
                         range,
                         advance,
                         kern: group[0].offset.x,
@@ -286,17 +291,24 @@ impl TextLayout {
                 let mut row = vec![(0, 0.)];
                 let line_start = clusters.get(i).map_or(start, |c| c.range.start);
                 while let Some(c) = clusters.get(j) {
-                    let next = width
+                    let mut next = width
                         + (if i == j {
                             c.advance - c.kern
                         } else {
                             c.advance
                         });
+                    // Spaces that do not fit hang at the end of the line they follow, so the
+                    // next line starts with a word.
+                    let hangs = self.wrap == WrapMode::Word && c.whitespace && j > i;
+                    if let (true, Some(max)) = (hangs, self.limit) {
+                        next = next.min(max.max(width));
+                    }
                     if j > i
+                        && !hangs
                         && self.wrap != WrapMode::None
                         && self.limit.is_some_and(|max| next > max)
                     {
-                        if self.wrap == WrapMode::Word && word_break > i && !c.whitespace {
+                        if self.wrap == WrapMode::Word && word_break > i {
                             j = word_break;
                             row.truncate(j - i + 1);
                             width = row[j - i].1;

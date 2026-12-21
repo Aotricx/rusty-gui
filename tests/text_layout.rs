@@ -314,7 +314,8 @@ fn paragraph_reflow_is_local_and_matches_fresh_layout() {
         assert_eq!(layout.text(), buffer.text());
         for (i, line) in layout.lines.iter().enumerate().step_by(11) {
             let width = font::measure_text(layout.line_text(i), 13., FontWeight::Regular).width;
-            assert!((width - line.bounds.width).abs() < 0.001);
+            // A space that hangs past the margin adds no width.
+            assert!((width.min(130.) - line.bounds.width).abs() < 0.001);
             assert_eq!(
                 layout.hit_test(line.bounds.center()),
                 fresh.hit_test(line.bounds.center())
@@ -378,4 +379,32 @@ fn word_motion_crosses_blank_lines() {
     assert_eq!(rusty_gui::text::word_range_at(text, 4), 3..5);
     assert_eq!(rusty_gui::text::word_range_at(text, 5), 5..6);
     assert_eq!(rusty_gui::text::word_range_at(text, text.len()), 11..12);
+}
+
+#[test]
+fn a_space_that_does_not_fit_hangs_instead_of_indenting_the_next_line() {
+    let text = "alpha beta  gamma";
+    let whole = TextLayout::wrapped(text, 14., FontWeight::Regular, 1_000.);
+    for tenths in 0..2_000 {
+        let limit = tenths as f32 * 0.1;
+        let layout = TextLayout::wrapped(text, 14., FontWeight::Regular, limit);
+        for line in &layout.lines {
+            let shown = &text[line.range.clone()];
+            assert!(!shown.starts_with(' '), "{limit}: {shown:?}");
+        }
+        assert_eq!(layout.lines.last().map(|l| l.range.end), Some(text.len()));
+    }
+    // The hanging space keeps a caret position inside the line.
+    let word = whole.x_for_byte(0, 5);
+    let layout = TextLayout::wrapped(text, 14., FontWeight::Regular, word + 0.5);
+    assert_eq!(layout.lines[0].range, 0..6);
+    assert!(layout.x_for_byte(0, 6) <= word + 0.51);
+}
+
+#[test]
+fn a_no_break_space_keeps_its_words_together() {
+    let text = "price 10\u{A0}EUR";
+    let limit = TextLayout::wrapped(text, 14., FontWeight::Regular, 1_000.).x_for_byte(0, 11);
+    let layout = TextLayout::wrapped(text, 14., FontWeight::Regular, limit);
+    assert_eq!(&text[layout.lines[1].range.clone()], "10\u{A0}EUR");
 }
