@@ -7,13 +7,13 @@
 //! Any web page a person visits can open a WebSocket to any host, their own machine
 //! included, and the browser sends their cookies along. Accept such connections with
 //! [`WsConnection::accept_from`] and an [`OriginPolicy`] (or check the request yourself
-//! with [`WsConnection::accept_if`]), never with [`WsConnection::accept`]. An allowed
+//! with [`WsConnection::accept_if`]), never with [`WsConnection::accept`]; for a plain TCP
+//! socket prefer [`WsConnection::accept_tcp`], which also bounds a silent peer. An allowed
 //! origin is not a signed-in person: authenticate as well.
 use super::{IpcError, base64_decode, base64_encode, http, is_retryable, sha1};
 use IpcError::{Limit, Protocol};
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-#[cfg(unix)]
 use std::time::Duration;
 
 /// Maximum size of both a frame and an entire reassembled data message.
@@ -120,6 +120,7 @@ pub struct OriginPolicy {
     origins: Vec<String>,
     hosts: Vec<String>,
     without_origin: bool,
+    handshake_timeout: Option<Duration>,
 }
 
 impl OriginPolicy {
@@ -148,6 +149,17 @@ impl OriginPolicy {
     pub fn allow_missing_origin(mut self) -> Self {
         self.without_origin = true;
         self
+    }
+
+    /// Changes how long a peer may take over its handshake request once it has started
+    /// to send it (ten seconds by default).
+    pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
+        self.handshake_timeout = Some(timeout);
+        self
+    }
+
+    fn handshake_timeout(&self) -> Duration {
+        self.handshake_timeout.unwrap_or(http::REQUEST_HEAD_TIMEOUT)
     }
 
     /// Whether `request` satisfies the policy. Repeated `Origin` or `Host` headers never do.
@@ -228,6 +240,23 @@ impl WsConnection<TcpStream> {
             let _ = (addr, path, host);
             Err(Protocol("provide system entropy via connect_with_random"))
         }
+    }
+}
+
+impl WsConnection<TcpStream> {
+    /// [`Self::accept_from`] for a TCP socket, with a silent peer bounded too: the
+    /// handshake runs under read and write timeouts of at most the policy's handshake
+    /// timeout. The socket's own timeouts are restored afterwards.
+    pub fn accept_tcp(stream: TcpStream, policy: &OriginPolicy) -> Result<Self, IpcError> {
+        let limit = policy.handshake_timeout();
+        let (read, write) = (stream.read_timeout()?, stream.write_timeout()?);
+        let within = |own: Option<Duration>| Some(own.map_or(limit, |own| own.min(limit)));
+        stream.set_read_timeout(within(read))?;
+        stream.set_write_timeout(within(write))?;
+        let connection = Self::accept_from(stream, policy)?;
+        connection.stream.set_read_timeout(read)?;
+        connection.stream.set_write_timeout(write)?;
+        Ok(connection)
     }
 }
 
@@ -387,11 +416,16 @@ impl<S: Read + Write> WsConnection<S> {
     }
 
     /// Accepts an upgrade that `policy` allows, answering any other with `403 Forbidden`.
-    /// This is the way to accept connections a browser can make. The caller owns socket
-    /// timeouts: set them first, so a silent client cannot hold the thread.
+    /// This is the way to accept connections a browser can make.
+    ///
+    /// A request that has not fully arrived within the policy's handshake timeout of its
+    /// first byte fails, however slowly it drips. A peer that sends nothing is bounded
+    /// only by the stream's own read timeout: set one first, or use
+    /// [`WsConnection::accept_tcp`] for a TCP socket.
     pub fn accept_from(stream: S, policy: &OriginPolicy) -> Result<Self, IpcError> {
         Self::upgrade(
             stream,
+            policy.handshake_timeout(),
             |request| policy.allows(request),
             Some("WebSocket origin or host not allowed"),
         )
@@ -402,17 +436,18 @@ impl<S: Read + Write> WsConnection<S> {
         stream: S,
         allow: impl FnOnce(&http::HttpRequest) -> bool,
     ) -> Result<Self, IpcError> {
-        Self::upgrade(stream, allow, None)
+        Self::upgrade(stream, http::REQUEST_HEAD_TIMEOUT, allow, None)
     }
 
     /// The server handshake. With `forbidden`, a request `allow` turns down is answered
     /// with a 403 and reported with that message.
     fn upgrade(
         mut stream: S,
+        limit: Duration,
         allow: impl FnOnce(&http::HttpRequest) -> bool,
         forbidden: Option<&'static str>,
     ) -> Result<Self, IpcError> {
-        let req = http::request_head(&mut stream)?;
+        let req = http::request_head_within(&mut stream, limit)?;
         check_upgrade(&req.headers)?;
         let key = http::single(&req.headers, "Sec-WebSocket-Key")?
             .ok_or(Protocol("missing WebSocket key"))?;

@@ -3,7 +3,7 @@
 use super::{IpcError, JsonValue, is_retryable, parse_json};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Maximum bytes in the start line and header section, including CRLFs.
 pub const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
@@ -362,7 +362,75 @@ fn body(reader: &mut impl Read, mode: Framing, response: bool) -> Result<Vec<u8>
     }
 }
 
-pub(super) fn request_head(reader: &mut impl Read) -> Result<HttpRequest> {
+/// How long a peer may take to send a request head once its first byte is in.
+pub(super) const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// The same for a buffered request body.
+const REQUEST_BODY_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Fails I/O on `inner` after a deadline. A socket timeout restarts with every byte, so
+/// only this stops a peer that drips. One call may overrun by the socket's own timeout.
+struct Timed<'a, S: ?Sized> {
+    inner: &'a mut S,
+    deadline: Option<Instant>,
+    /// Starts the clock at the first byte read, so that an idle connection is not cut.
+    from_first_byte: Option<Duration>,
+}
+
+impl<'a, S: ?Sized> Timed<'a, S> {
+    fn until(inner: &'a mut S, deadline: Option<Instant>) -> Self {
+        Self {
+            inner,
+            deadline,
+            from_first_byte: None,
+        }
+    }
+
+    fn from_first_byte(inner: &'a mut S, limit: Duration) -> Self {
+        Self {
+            inner,
+            deadline: None,
+            from_first_byte: Some(limit),
+        }
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.deadline.is_some_and(|at| Instant::now() >= at) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+}
+
+impl<S: Read + ?Sized> Read for Timed<'_, S> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.check()?;
+        let n = self.inner.read(out)?;
+        if n > 0 {
+            if let Some(limit) = self.from_first_byte.take() {
+                self.deadline = Instant::now().checked_add(limit);
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl<S: Write + ?Sized> Write for Timed<'_, S> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.check()?;
+        self.inner.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// [`request_head`], failing once a started head has taken longer than `limit`.
+pub(super) fn request_head_within(reader: &mut impl Read, limit: Duration) -> Result<HttpRequest> {
+    request_head(&mut Timed::from_first_byte(reader, limit))
+}
+
+fn request_head(reader: &mut impl Read) -> Result<HttpRequest> {
     let mut budget = MAX_HTTP_HEADER_BYTES;
     let start = line(reader, &mut budget)?;
     let (verb, target) = start
@@ -384,10 +452,22 @@ pub(super) fn request_head(reader: &mut impl Read) -> Result<HttpRequest> {
 }
 
 /// Reads exactly one HTTP/1.1 request, leaving subsequent bytes untouched.
-/// The caller owns socket timeouts and connection lifetime.
+///
+/// The head must arrive within 10 seconds of its first byte and the body within five
+/// minutes, or the call fails with [`io::ErrorKind::TimedOut`]. The caller owns socket
+/// timeouts, which bound a peer that sends nothing, and the connection lifetime.
 pub fn read_http_request(reader: &mut impl Read) -> Result<HttpRequest> {
-    let mut req = request_head(reader)?;
-    req.body = body(reader, framing(&req.headers)?, false)?;
+    read_request_within(reader, REQUEST_HEAD_TIMEOUT, REQUEST_BODY_TIMEOUT)
+}
+
+fn read_request_within(
+    reader: &mut impl Read,
+    head_limit: Duration,
+    body_limit: Duration,
+) -> Result<HttpRequest> {
+    let mut req = request_head_within(reader, head_limit)?;
+    let mut timed = Timed::from_first_byte(reader, body_limit);
+    req.body = body(&mut timed, framing(&req.headers)?, false)?;
     Ok(req)
 }
 
@@ -782,28 +862,39 @@ pub(crate) fn dial(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStr
 
 /// Performs a single request with per-address connect and per-I/O timeouts.
 /// DNS resolution uses the system resolver. Host defaults to the peer address.
+///
+/// The whole call is limited to ten times `timeout`, so that a server which drips its
+/// answer cannot hold the caller for ever.
 pub fn http_request_tcp(
     addr: impl ToSocketAddrs,
     req: &HttpRequest,
     timeout: Duration,
 ) -> Result<HttpResponse> {
-    let stream = dial(addr, timeout)?;
+    let deadline = total_deadline(timeout);
+    let mut stream = dial(addr, timeout)?;
     let host = stream.peer_addr()?.to_string();
-    exchange(stream, req, &host)
+    exchange(Timed::until(&mut stream, deadline), req, &host)
 }
 
 /// Performs one request over a Unix socket. Timeout applies to reads and
-/// writes after the blocking connect. Host defaults to localhost.
+/// writes after the blocking connect. Host defaults to localhost. The whole call is
+/// limited to ten times `timeout`.
 #[cfg(unix)]
 pub fn http_request_unix(
     path: impl AsRef<std::path::Path>,
     req: &HttpRequest,
     timeout: Duration,
 ) -> Result<HttpResponse> {
-    let stream = std::os::unix::net::UnixStream::connect(path)?;
+    let deadline = total_deadline(timeout);
+    let mut stream = std::os::unix::net::UnixStream::connect(path)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    exchange(stream, req, "localhost")
+    exchange(Timed::until(&mut stream, deadline), req, "localhost")
+}
+
+/// When a one-shot request with the per-I/O `timeout` must be over.
+fn total_deadline(timeout: Duration) -> Option<Instant> {
+    Instant::now().checked_add(timeout.saturating_mul(10))
 }
 
 /// Validates an origin-form request target (path and query).
@@ -814,4 +905,43 @@ pub fn check_request_target(path: &str) -> Result<()> {
 /// Connects over TCP with a per-address connect timeout and per-I/O timeouts.
 pub fn dial_tcp(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStream> {
     dial(addr, timeout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One byte at a time, 20 ms apart.
+    struct Drip(std::vec::IntoIter<u8>);
+
+    impl Read for Drip {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(20));
+            match (self.0.next(), out.first_mut()) {
+                (Some(byte), Some(slot)) => {
+                    *slot = byte;
+                    Ok(1)
+                }
+                _ => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn a_dripped_request_head_or_body_times_out() {
+        let head = "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 40\r\n\r\n";
+        let text = format!("{head}{}", "a".repeat(40));
+        let long = Duration::from_secs(60);
+        let short = Duration::from_millis(100);
+        for (head_limit, body_limit) in [(short, long), (long, short)] {
+            let mut peer = Drip(text.clone().into_bytes().into_iter());
+            let result = read_request_within(&mut peer, head_limit, body_limit);
+            assert!(
+                matches!(&result, Err(IpcError::Io(e)) if e.kind() == io::ErrorKind::TimedOut),
+                "{result:?}"
+            );
+        }
+        let mut peer = Drip(text.into_bytes().into_iter());
+        assert!(read_request_within(&mut peer, long, long).is_ok());
+    }
 }

@@ -16,8 +16,9 @@
 //! (containing `auth`, `token`, `secret`, `api-key`, `apikey`, `cookie`, `session`,
 //! `credential`, `password` or `signature`), plus those named with
 //! [`HttpsClient::with_sensitive_header`], so a bearer token is never forwarded to
-//! another host. The body of a 307 or 308 is sent again, so do not put credentials in it
-//! when following redirects. A hop from `https` to `http` is always refused.
+//! another host. A redirect that would send the request body to another origin, as a 307
+//! or 308 does, fails unless [`HttpsClient::allow_cross_origin_body`] is set. A hop from
+//! `https` to `http` is always refused.
 use super::{NetStream, Scheme, TlsConfig, Url};
 use crate::ipc::{
     HttpBody, HttpMethod, HttpRequest, HttpResponse, IpcError, http::redact_headers, http_exchange,
@@ -197,6 +198,7 @@ pub struct HttpsClient {
     user_agent: Option<String>,
     total_timeout: Duration,
     sensitive: Vec<String>,
+    cross_origin_body: bool,
 }
 
 impl Default for HttpsClient {
@@ -224,6 +226,7 @@ impl HttpsClient {
             user_agent: None,
             total_timeout: Duration::from_secs(300),
             sensitive: vec![],
+            cross_origin_body: false,
         }
     }
 
@@ -251,6 +254,14 @@ impl HttpsClient {
     /// Also drops the header `name` when a redirect leaves the origin.
     pub fn with_sensitive_header(mut self, name: &str) -> Self {
         self.sensitive.push(name.to_owned());
+        self
+    }
+
+    /// Lets a followed redirect send the request body to another origin (off by
+    /// default). A body often holds credentials or private data, and the server that
+    /// redirects chooses where it goes.
+    pub fn allow_cross_origin_body(mut self, allow: bool) -> Self {
+        self.cross_origin_body = allow;
         self
     }
 
@@ -361,6 +372,11 @@ impl HttpsClient {
         next.headers
             .retain(|(k, _)| !k.eq_ignore_ascii_case("host"));
         if !next.url.same_origin(&req.url) {
+            if !next.body.is_empty() && !self.cross_origin_body {
+                return Err(IpcError::Protocol(
+                    "redirect would send the request body to another origin",
+                ));
+            }
             next.headers.retain(|(k, _)| {
                 !is_sensitive(k) && !self.sensitive.iter().any(|s| k.eq_ignore_ascii_case(s))
             });

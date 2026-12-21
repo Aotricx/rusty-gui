@@ -44,8 +44,8 @@ pub use crate::input::{
     with_pointer_info,
 };
 pub use crate::ipc::{
-    HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, RpcClient, RpcMessage,
-    WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,
+    HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, OriginPolicy, RpcClient,
+    RpcMessage, WsConnection, WsMessage, parse_json, to_json_pretty, to_json_string,
 };
 pub use crate::layout::{
     ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole,
