@@ -1,5 +1,6 @@
 package org.rustygui.gallery;
 
+import android.icu.text.BreakIterator;
 import android.os.Build;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -142,11 +143,41 @@ final class EditorConnection extends BaseInputConnection {
     }
     @Override public boolean deleteSurroundingText(int before, int after) {
         if (!active() || before < 0 || after < 0 || before > 4096 || after > 4096) return false;
+        // Android counts UTF-16 units but each key removes one visible character. Without a
+        // document there is nothing to measure, so send one key per unit.
+        if (!refresh()) return erase(before, after, 0);
+        int from = marked == null ? start : candidateStart;
+        BreakIterator characters = BreakIterator.getCharacterInstance();
+        characters.setText(document);
+        int left = 0, right = 0;
+        for (int p = from; p > Math.max(0, from - before); left++) p = characters.preceding(p);
+        for (int p = end; p < Math.min(document.length(), end + after); right++)
+            p = characters.following(p);
+        int selected = 0;
+        if (marked == null)
+            for (int p = start; p < end; selected++) p = characters.following(p);
+        changed = true;
+        return erase(left, right, selected);
+    }
+    // A selection is kept: step out of it, erase around it, then select it again.
+    private boolean erase(int before, int after, int selected) {
+        if (before == 0 && after == 0) return true;
+        if (selected > 0) view.key(KEY_DOWN, "ArrowLeft", 0);
         for (int i=0; i<before; i++) view.key(KEY_DOWN, "Backspace", 0);
+        for (int i=0; i<selected; i++) view.key(KEY_DOWN, "ArrowRight", 0);
         for (int i=0; i<after; i++) view.key(KEY_DOWN, "Delete", 0);
+        for (int i=0; i<selected; i++) view.key(KEY_DOWN, "ArrowLeft", 1);
         return true;
     }
     @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+        if (!active() || before < 0 || after < 0 || before > 4096 || after > 4096) return false;
+        if (refresh()) {
+            int from = marked == null ? start : candidateStart;
+            before = from - document.offsetByCodePoints(from,
+                -Math.min(before, document.codePointCount(0, from)));
+            after = document.offsetByCodePoints(end,
+                Math.min(after, document.codePointCount(end, document.length()))) - end;
+        }
         return deleteSurroundingText(before, after);
     }
     @Override public boolean sendKeyEvent(KeyEvent e) { return active() && handle(view, e); }
@@ -189,8 +220,8 @@ final class EditorConnection extends BaseInputConnection {
         String keyName = name(code);
         if (keyName != null) return view.key(down ? KEY_DOWN : KEY_UP, keyName, mods);
         if (down && shortcut) {
-            if (code == KeyEvent.KEYCODE_C) return view.clipboard(COPY);
-            if (code == KeyEvent.KEYCODE_X) return view.clipboard(CUT);
+            if (code == KeyEvent.KEYCODE_C) return view.clipboard(COPY, mods);
+            if (code == KeyEvent.KEYCODE_X) return view.clipboard(CUT, mods);
             if (code == KeyEvent.KEYCODE_V) return view.clipboard(PASTE);
         }
         int cp = shortcut ? event.getUnicodeChar(0) : event.getUnicodeChar();
