@@ -1100,6 +1100,8 @@ fn editing_text_only_repaints_when_the_caret_toggles() {
     let mut r = Rig::new(empty_scene());
     r.tool(Tool::Text);
     r.click((420., 220.));
+    // Hosts read the cadence when they lay out the frame the click asked for.
+    r.h.layout();
     assert_eq!(r.h.tick_interval_ms(), Some(530.));
     for _ in 0..10 {
         let response = r.h.step_tick(8.).expect("armed while editing");

@@ -1577,7 +1577,7 @@ mod tests {
         Event::KeyDown {
             key,
             modifiers: Modifiers::default(),
-            repeat: false,
+            keypad: false,
         }
     }
 
@@ -1587,7 +1587,8 @@ mod tests {
         let id = editor.id;
         let mut host = HeadlessHost::new(editor, Theme::default_dark(), 1000, 640, 1., false);
         host.layout();
-        host.focus(id);
+        host.focused = Some(id);
+        let mut visited = 0;
         for _ in 0..24 {
             host.dispatch(&key(Key::Tab));
             let ctx = UiContext {
@@ -1601,7 +1602,9 @@ mod tests {
             if host.widget.focus.is_some() {
                 let ringed = host.widget.focused(&panels);
                 assert!(ringed.is_some_and(|i| i.enabled && i.shown));
+                visited += 1;
             }
         }
+        assert!(visited > 5, "Tab reached {visited} controls");
     }
 }
