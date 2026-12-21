@@ -1,6 +1,6 @@
 # rusty-gui Agent & Contributor Guide
 
-Read this file together with [`docs/AI-GUIDE.md`](docs/AI-GUIDE.md), [`docs/UI-DESIGN.md`](docs/UI-DESIGN.md), and [`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md) before designing, implementing, or reviewing any UI, widget, or engine change.
+Read this file together with [`docs/AI-GUIDE.md`](docs/AI-GUIDE.md), [`docs/UI-DESIGN.md`](docs/UI-DESIGN.md), and [`docs/UI-CHECKLIST.md`](docs/UI-CHECKLIST.md) before designing, implementing, or reviewing any UI, widget, or engine change. Read [`docs/UNTRUSTED-INPUT.md`](docs/UNTRUSTED-INPUT.md) before touching anything that a website, peer, file, or model can supply.
 
 ## Rule 0 — Zero Third-Party Dependencies
 

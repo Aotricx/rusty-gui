@@ -270,6 +270,7 @@ The [documentation site](https://aotricx.dev/rusty-gui/) has the guides, the wid
 - [AGENTS.md](AGENTS.md) — Contributor & AI Agent Engineering Rules
 - [docs/UI-DESIGN.md](docs/UI-DESIGN.md) — OKLCH Color System, Surfaces, Geometry, Motion & `:focus-visible`
 - [docs/UI-CHECKLIST.md](docs/UI-CHECKLIST.md) — Verification Checklist
+- [docs/UNTRUSTED-INPUT.md](docs/UNTRUSTED-INPUT.md) — Untrusted input and adding a remote capability safely
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Original architecture proposal and roadmap
 - [CONTRIBUTING.md](CONTRIBUTING.md) — How to Contribute
 - [CHANGELOG.md](CHANGELOG.md) — Release notes

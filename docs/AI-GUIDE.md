@@ -1,7 +1,7 @@
 # AI Builder's Guide to `rusty-gui`
 
 > **Designed for AI coding agents (Claude, GPT/Codex, Gemini, Cursor) and human developers alike.**
-> Use the [design system](UI-DESIGN.md) when planning a view. Start with the [research guide](UI-RESEARCH.md) for sizing and accessibility decisions, then use the [checklist](UI-CHECKLIST.md) to verify the result.
+> Use the [design system](UI-DESIGN.md) when planning a view. Start with the [research guide](UI-RESEARCH.md) for sizing and accessibility decisions, then use the [checklist](UI-CHECKLIST.md) to verify the result. Read [untrusted input](UNTRUSTED-INPUT.md) before handling anything a website, peer, file or model supplies.
 
 ---
 

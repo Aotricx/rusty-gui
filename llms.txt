@@ -8,6 +8,7 @@
 - [docs/AI-GUIDE.md](docs/AI-GUIDE.md): AI Builder's Handbook — 60+ widget picker table, design token cheatsheet, copy-paste app recipes, anti-patterns, and 4-step self-verification loop
 - [docs/UI-DESIGN.md](docs/UI-DESIGN.md): OKLCH 12-step color scales, surfaces, nested radii, 4px spacing scale, typography, bounce-free motion, and `:focus-visible` rules
 - [docs/UI-CHECKLIST.md](docs/UI-CHECKLIST.md): Mandatory automated and visual verification checklist
+- [docs/UNTRUSTED-INPUT.md](docs/UNTRUSTED-INPUT.md): Rules for anything a website, peer, file or model supplies, and how to add a remote capability safely
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Original architecture proposal (Element/Tree, layout engine, Scene/Damage, CPU & Metal renderers, runtime, text, and platform FFI)
 
 ## Key Entry Points
