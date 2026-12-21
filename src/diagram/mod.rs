@@ -12,6 +12,7 @@ pub mod export;
 pub mod freehand;
 mod geom;
 pub mod history;
+mod images;
 pub mod render;
 pub mod rough;
 pub mod scene;

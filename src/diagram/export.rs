@@ -1,5 +1,6 @@
 //! PNG and SVG export of a scene.
 
+use super::images;
 use super::render::{ImageCache, draw_element, element_bounds, parse_color, text_lines, themed};
 use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
@@ -34,13 +35,17 @@ impl Default for ExportOptions {
     }
 }
 
-/// Decodes every embedded image of the scene.
+/// Decodes the embedded images that image elements refer to. Decoded pixels are limited
+/// to [`MAX_IMAGE_BYTES`](crate::image::MAX_IMAGE_BYTES) in total; images past that are
+/// left out and draw as placeholders.
 pub fn decode_images(scene: &Scene) -> ImageCache {
-    scene
-        .files
-        .iter()
-        .filter_map(|f| Some((f.id.clone(), f.decode()?)))
-        .collect()
+    let mut cache = ImageCache::new();
+    let files = images::referenced(&scene.files, scene.elements.iter());
+    images::decode_within(&files, images::IMAGE_BUDGET, |id, data| {
+        cache.insert(id, data);
+        true
+    });
+    cache
 }
 
 fn chosen<'a>(scene: &'a Scene, o: &'a ExportOptions) -> Vec<&'a Element> {
@@ -62,9 +67,31 @@ fn area(items: &[&Element], pad: f64) -> Option<(f64, f64, f64, f64)> {
 pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
     let items = chosen(scene, o);
     let (x0, y0, x1, y1) = area(&items, f64::from(o.padding))?;
-    let size = Size::new((x1 - x0) as f32, (y1 - y0) as f32);
-    let scale = o.scale.clamp(1., 4.);
-    let images = decode_images(scene);
+    let (w, h) = (x1 - x0, y1 - y0);
+    let mut scale = o.scale.clamp(1., 4.);
+    // Lower the scale until the bitmap fits one decodable image; below 1x the content
+    // shrinks instead, since a frame cannot rasterize at less than 1x.
+    let side = 32_768.;
+    let fit = 0.999
+        * ((crate::image::MAX_IMAGE_BYTES / 4) as f64 / (w * h))
+            .sqrt()
+            .min(side / w)
+            .min(side / h);
+    let mut shrink = 1.;
+    if f64::from(scale) > fit {
+        if fit >= 1. {
+            scale = fit as f32;
+        } else {
+            (scale, shrink) = (1., fit as f32);
+        }
+    }
+    let size = Size::new(w as f32 * shrink, h as f32 * shrink);
+    let mut images = ImageCache::new();
+    let files = images::referenced(&scene.files, items.iter().copied());
+    images::decode_within(&files, images::IMAGE_BUDGET, |id, data| {
+        images.insert(id, data);
+        true
+    });
     let mut frame = Frame::new(size, scale);
     let canvas = canvas_color(o);
     if let Some(bg) = &o.background {
@@ -81,17 +108,16 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
             Fill::new(c),
         );
     }
-    frame.with_transform(Transform2D::translate(-(x0 as f32), -(y0 as f32)), |f| {
+    let place =
+        Transform2D::translate(-(x0 as f32), -(y0 as f32)).then(Transform2D::scale(shrink, shrink));
+    frame.with_transform(place, |f| {
         for e in &items {
             draw_element(f, e, &images, o.dark, canvas);
         }
     });
     let image = frame.into_geometry().rasterize(scale);
-    Some(crate::png::encode_png(
-        image.width(),
-        image.height(),
-        image.rgba(),
-    ))
+    let png = crate::png::encode_png(image.width(), image.height(), image.rgba());
+    (image.width() > 0 && !png.is_empty()).then_some(png)
 }
 
 /// The color outlined arrowheads are filled with: the export background, or white.

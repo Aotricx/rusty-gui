@@ -341,6 +341,21 @@ fn a_dash_pattern_that_cannot_advance_leaves_the_line_solid() {
 }
 
 #[test]
+fn a_huge_export_is_scaled_down_instead_of_coming_out_empty() {
+    let s = parsed(
+        r#"{"id":"a","type":"rectangle","width":20,"height":20},
+           {"id":"b","type":"rectangle","x":40000,"width":20,"height":20}"#,
+        "",
+    );
+    let o = ExportOptions {
+        background: None,
+        ..ExportOptions::default()
+    };
+    let image = decode(&export_png(&s, &o).expect("png")).expect("a real png");
+    assert!(image.width() > 30_000 && image.width() <= 32_768);
+}
+
+#[test]
 fn svg_export_only_embeds_inline_raster_images() {
     for url in [
         "https://example.com/x.png",

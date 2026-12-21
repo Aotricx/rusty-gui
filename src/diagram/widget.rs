@@ -29,6 +29,17 @@ pub const BACKGROUND_COLORS: [&str; 6] = [
     "#ffec99",
     "#e9ecef",
 ];
+/// Spoken names of [`STROKE_COLORS`].
+const STROKE_NAMES: [&str; 5] = ["black", "red", "green", "blue", "orange"];
+/// Spoken names of [`BACKGROUND_COLORS`].
+const BACKGROUND_NAMES: [&str; 6] = [
+    "transparent",
+    "light red",
+    "light green",
+    "light blue",
+    "light yellow",
+    "light gray",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
@@ -80,6 +91,8 @@ struct Item {
     glyph: Glyph,
     selected: bool,
     enabled: bool,
+    /// `false` while the item is scrolled out of its panel.
+    shown: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +100,10 @@ struct Panel {
     name: &'static str,
     rect: Rect,
     items: Vec<Item>,
+    /// How far the panel can scroll; zero when everything fits.
+    max_scroll: f32,
+    /// How far it is scrolled.
+    scroll: f32,
 }
 
 struct Metrics {
@@ -149,6 +166,7 @@ fn tool_item(t: Tool, sel: Tool) -> Item {
         glyph: Glyph::Tool(t),
         selected: t == sel,
         enabled: true,
+        shown: true,
     }
 }
 fn item(action: Action, label: &str, glyph: Glyph, selected: bool, enabled: bool) -> Item {
@@ -159,6 +177,7 @@ fn item(action: Action, label: &str, glyph: Glyph, selected: bool, enabled: bool
         glyph,
         selected,
         enabled,
+        shown: true,
     }
 }
 
@@ -167,6 +186,7 @@ fn build_chrome(
     st: &DiagramState,
     ctx: &UiContext<'_>,
     panel_open: bool,
+    scroll: f32,
 ) -> Vec<Panel> {
     let m = metrics(ctx);
     let mut out = Vec::new();
@@ -197,6 +217,8 @@ fn build_chrome(
         name: "Tools",
         rect: tb,
         items: tools,
+        max_scroll: 0.,
+        scroll: 0.,
     });
 
     // Bottom bar.
@@ -258,10 +280,11 @@ fn build_chrome(
             "Stroke".into(),
             STROKE_COLORS
                 .iter()
-                .map(|c| {
+                .zip(STROKE_NAMES)
+                .map(|(c, name)| {
                     item(
                         Action::Style(StyleProp::StrokeColor((*c).into())),
-                        &format!("Stroke {c}"),
+                        &format!("Stroke {name}"),
                         Glyph::Swatch((*c).into()),
                         on(style.stroke_color.eq_ignore_ascii_case(c)),
                         true,
@@ -274,10 +297,11 @@ fn build_chrome(
                 "Background".into(),
                 BACKGROUND_COLORS
                     .iter()
-                    .map(|c| {
+                    .zip(BACKGROUND_NAMES)
+                    .map(|(c, name)| {
                         item(
                             Action::Style(StyleProp::Background((*c).into())),
-                            &format!("Background {c}"),
+                            &format!("Background {name}"),
                             Glyph::Swatch((*c).into()),
                             style.background_color.eq_ignore_ascii_case(c),
                             true,
@@ -468,43 +492,48 @@ fn build_chrome(
         }
         let top = tb.bottom() + m.margin;
         let room = bar_top - m.margin - top - 2. * m.pad;
-        let mut used = 0.;
+        let columns = pcols.max(1);
+        let height = |n: usize| n.div_ceil(columns) as f32 * (m.size + m.gap) - m.gap;
+        let content: f32 = rows
+            .iter()
+            .map(|(_, r)| height(r.len()) + m.gap)
+            .sum::<f32>()
+            - m.gap;
+        let max_scroll = (content - room).max(0.);
+        let scroll = scroll.clamp(0., max_scroll);
+        let view_top = top + m.pad;
+        let view_bottom = view_top + content.min(room);
+        let mut y = view_top - scroll;
         let mut placed: Vec<Item> = Vec::new();
         let mut width = 0f32;
         for (_, mut r) in rows {
-            let n = r.len().min(pcols.max(1));
-            let nrows = r.len().div_ceil(pcols);
-            let need = nrows as f32 * (m.size + m.gap) - m.gap;
-            let add = if placed.is_empty() {
-                need
-            } else {
-                need + m.gap
-            };
-            if used + add > room {
-                break;
-            }
-            let y = top + m.pad + used + if placed.is_empty() { 0. } else { m.gap };
+            let n = r.len().min(columns);
             place_row(
                 &mut r,
                 Point::new(bounds.x + m.margin + m.pad, y),
                 &m,
-                pcols,
+                columns,
             );
+            for it in &mut r {
+                it.shown = it.rect.y >= view_top - 0.5 && it.rect.bottom() <= view_bottom + 0.5;
+            }
             width = width.max(n as f32 * m.size + (n - 1) as f32 * m.gap);
-            used += add;
+            y += height(r.len()) + m.gap;
             placed.extend(r);
         }
-        if !placed.is_empty() {
+        if room >= m.size && !placed.is_empty() {
             let rect = Rect::new(
                 bounds.x + m.margin,
                 top,
                 width + 2. * m.pad,
-                used + 2. * m.pad,
+                content.min(room) + 2. * m.pad,
             );
             out.push(Panel {
                 name: "Properties",
                 rect,
                 items: placed,
+                max_scroll,
+                scroll,
             });
         }
     }
@@ -512,6 +541,8 @@ fn build_chrome(
         name: "View",
         rect: br,
         items: bar,
+        max_scroll: 0.,
+        scroll: 0.,
     });
     out
 }
@@ -523,7 +554,10 @@ pub struct DiagramEditor {
     bounds: Rect,
     hover: Option<Action>,
     pressed: Option<Action>,
-    focus: Option<usize>,
+    focus: Option<Action>,
+    /// Scroll offset of the property panel.
+    scroll: f32,
+    caret_off: bool,
     panel: Option<bool>,
     reduced: bool,
     blink_ms: f32,
@@ -540,13 +574,17 @@ impl Default for DiagramEditor {
 impl DiagramEditor {
     /// An editor with an empty scene.
     pub fn new() -> Self {
+        let mut canvas = VectorCanvas::new(DiagramProgram);
+        canvas.state_mut().set_host_caret();
         Self {
             id: WidgetId::next(),
-            canvas: VectorCanvas::new(DiagramProgram),
+            canvas,
             bounds: Rect::ZERO,
             hover: None,
             pressed: None,
             focus: None,
+            scroll: 0.,
+            caret_off: false,
             panel: None,
             reduced: false,
             blink_ms: 0.,
@@ -587,7 +625,7 @@ impl DiagramEditor {
         self.chrome(ctx)
             .into_iter()
             .flat_map(|p| p.items)
-            .find(|i| i.action == Action::Tool(tool))
+            .find(|i| i.shown && i.action == Action::Tool(tool))
             .map(|i| i.rect)
     }
     /// Window rectangle of the control labelled `label` (for example `Undo`).
@@ -595,7 +633,7 @@ impl DiagramEditor {
         self.chrome(ctx)
             .into_iter()
             .flat_map(|p| p.items)
-            .find(|i| i.label == label)
+            .find(|i| i.shown && i.label == label)
             .map(|i| i.rect)
     }
 
@@ -605,6 +643,7 @@ impl DiagramEditor {
             self.canvas.state(),
             ctx,
             self.panel.unwrap_or(!ctx.compact),
+            self.scroll,
         )
     }
     fn canvas_ctx<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
@@ -621,11 +660,45 @@ impl DiagramEditor {
         panels
             .iter()
             .flat_map(|g| g.items.iter())
-            .find(|i| i.rect.contains_half_open(p))
+            .find(|i| i.shown && i.rect.contains_half_open(p))
             .cloned()
     }
     fn over_chrome(panels: &[Panel], p: Point) -> bool {
         panels.iter().any(|g| g.rect.contains_half_open(p))
+    }
+    /// The controls keyboard focus walks, scrolled-away ones included.
+    fn focusable(panels: &[Panel]) -> impl Iterator<Item = &Item> {
+        panels
+            .iter()
+            .flat_map(|p| p.items.iter())
+            .filter(|i| i.enabled)
+    }
+    /// The control that carries the focus ring and that Enter activates.
+    fn focused<'a>(&self, panels: &'a [Panel]) -> Option<&'a Item> {
+        let action = self.focus.as_ref()?;
+        Self::focusable(panels).find(|i| i.action == *action)
+    }
+    /// Scrolls the panel holding the focused control until it is in view.
+    fn reveal_focus(&mut self, panels: &[Panel], pad: f32) {
+        let Some(action) = &self.focus else { return };
+        for p in panels {
+            let Some(i) = p.items.iter().find(|i| i.action == *action) else {
+                continue;
+            };
+            let (top, bottom) = (p.rect.y + pad, p.rect.bottom() - pad);
+            if p.max_scroll > 0. && !i.shown {
+                let by = if i.rect.y < top {
+                    i.rect.y - top
+                } else {
+                    i.rect.bottom() - bottom
+                };
+                self.scroll = (p.scroll + by).clamp(0., p.max_scroll);
+            }
+        }
+    }
+
+    fn blinking(&self) -> bool {
+        self.canvas.state().editing_text().is_some() && !self.reduced
     }
 
     fn activate(&mut self, a: &Action, ctx: &UiContext<'_>) {
@@ -676,7 +749,7 @@ impl Widget for DiagramEditor {
         for p in self.chrome(ctx) {
             let mut node = LayoutNode::new(self.id, p.name, WidgetRole::Surface, p.rect)
                 .with_overlap_policy(OverlapPolicy::Forbid);
-            for i in &p.items {
+            for i in p.items.iter().filter(|i| i.shown) {
                 let mut n = LayoutNode::new(self.id, i.label.clone(), WidgetRole::Control, i.rect)
                     .with_interactive(i.enabled);
                 if matches!(i.action, Action::Group) {
@@ -709,15 +782,32 @@ impl Widget for DiagramEditor {
     fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         self.canvas.paint(canvas, &self.canvas_ctx(ctx));
         let t = ctx.theme;
+        // Painted over the cached drawing, so a blink leaves the scene raster alone.
+        if !self.caret_off {
+            if let Some((a, b, color)) = self.canvas.state().caret_line(t) {
+                canvas.push_clip(self.bounds);
+                canvas.fill_rect(
+                    Rect::new(
+                        self.bounds.x + a.x - 0.75,
+                        self.bounds.y + a.y,
+                        1.5,
+                        b.y - a.y,
+                    ),
+                    color,
+                );
+                canvas.pop_clip();
+            }
+        }
         let panels = self.chrome(ctx);
-        for (pi, p) in panels.iter().enumerate() {
+        let focused = self.focused(&panels).map(|i| &i.action);
+        for p in &panels {
             let r = p.rect;
             let radius = CornerRadii::all(t.radii.lg);
             canvas.draw_elevation_shadow(r, radius, 1, t.mode);
             canvas.fill_rounded_rect(r, radius, t.palette.surface_overlay);
             canvas.stroke_rounded_rect(r, radius, 1., t.palette.border);
             let mut frame = Frame::new(r.size(), ctx.scale_factor);
-            for it in &p.items {
+            for it in p.items.iter().filter(|i| i.shown) {
                 let local = Rect::new(
                     it.rect.x - r.x,
                     it.rect.y - r.y,
@@ -734,23 +824,32 @@ impl Widget for DiagramEditor {
                 );
             }
             frame.into_geometry().paint(canvas, Point::new(r.x, r.y));
+            if p.max_scroll > 0. {
+                // Scroll position, in the panel's right padding.
+                let track = r.height - 2. * t.spacing.s1_5;
+                let thumb = track * track / (track + p.max_scroll);
+                let at = (track - thumb) * p.scroll / p.max_scroll;
+                canvas.fill_rounded_rect(
+                    Rect::new(
+                        r.right() - t.spacing.s1,
+                        r.y + t.spacing.s1_5 + at,
+                        t.spacing.s0_5,
+                        thumb,
+                    ),
+                    CornerRadii::all(t.spacing.s0_5 / 2.),
+                    t.palette.border_strong,
+                );
+            }
             if ctx.is_focus_visible(self.id) {
-                if let Some(f) = self.focus {
-                    let mut at = f;
-                    for (qi, q) in panels.iter().enumerate() {
-                        if at < q.items.len() {
-                            if qi == pi {
-                                canvas.draw_focus_ring(
-                                    q.items[at].rect,
-                                    CornerRadii::all(t.radii.sm),
-                                    t.focus_width,
-                                    t.focus_offset,
-                                    t.palette.focus,
-                                );
-                            }
-                            break;
-                        }
-                        at -= q.items.len();
+                for it in p.items.iter().filter(|i| i.shown) {
+                    if focused == Some(&it.action) {
+                        canvas.draw_focus_ring(
+                            it.rect,
+                            CornerRadii::all(t.radii.sm),
+                            t.focus_width,
+                            t.focus_offset,
+                            t.palette.focus,
+                        );
                     }
                 }
             }
@@ -805,6 +904,16 @@ impl Widget for DiagramEditor {
                 }
                 return EventResponse::HANDLED_REPAINT;
             }
+            Event::Scroll { pos, delta_y, .. }
+                if panels
+                    .iter()
+                    .any(|p| p.max_scroll > 0. && p.rect.contains_half_open(*pos)) =>
+            {
+                for p in panels.iter().filter(|p| p.max_scroll > 0.) {
+                    self.scroll = (p.scroll + delta_y).clamp(0., p.max_scroll);
+                }
+                return EventResponse::HANDLED_REPAINT;
+            }
             Event::MultiClick { pos, .. } | Event::Scroll { pos, .. }
                 if Self::over_chrome(&panels, *pos) =>
             {
@@ -818,19 +927,21 @@ impl Widget for DiagramEditor {
                 modifiers,
                 ..
             } if ctx.is_focused(self.id) && self.canvas.state().editing_text().is_none() => {
-                let total: usize = panels
+                let stops: Vec<&Item> = Self::focusable(&panels).collect();
+                let total = stops.len();
+                let at = stops
                     .iter()
-                    .map(|p| p.items.iter().filter(|i| i.enabled).count())
-                    .sum();
-                let next = match (self.focus, modifiers.shift) {
+                    .position(|i| Some(&i.action) == self.focus.as_ref());
+                let next = match (at, modifiers.shift) {
                     (None, false) => Some(0),
                     (None, true) => total.checked_sub(1),
                     (Some(f), false) if f + 1 < total => Some(f + 1),
                     (Some(f), true) if f > 0 => Some(f - 1),
                     _ => None,
                 };
-                self.focus = next;
-                return if next.is_some() {
+                self.focus = next.and_then(|n| stops.get(n)).map(|i| i.action.clone());
+                self.reveal_focus(&panels, ctx.theme.spacing.s1_5);
+                return if self.focus.is_some() {
                     EventResponse::HANDLED_REPAINT
                 } else {
                     EventResponse {
@@ -840,24 +951,27 @@ impl Widget for DiagramEditor {
                 };
             }
             Event::KeyDown { key, .. } if self.focus.is_some() && ctx.is_focused(self.id) => {
-                let enabled: Vec<Item> = panels
+                let stops: Vec<&Item> = Self::focusable(&panels).collect();
+                let at = stops
                     .iter()
-                    .flat_map(|p| p.items.iter().filter(|i| i.enabled).cloned())
-                    .collect();
+                    .position(|i| Some(&i.action) == self.focus.as_ref());
                 match key {
                     Key::Enter | Key::Character(' ') => {
-                        if let Some(i) = self.focus.and_then(|f| enabled.get(f)) {
-                            let a = i.action.clone();
+                        if let Some(a) = at.map(|f| stops[f].action.clone()) {
                             self.activate(&a, ctx);
                         }
                     }
-                    Key::ArrowRight | Key::ArrowDown => {
-                        self.focus = self
-                            .focus
-                            .map(|f| (f + 1).min(enabled.len().saturating_sub(1)))
-                    }
-                    Key::ArrowLeft | Key::ArrowUp => {
-                        self.focus = self.focus.map(|f| f.saturating_sub(1))
+                    Key::ArrowRight | Key::ArrowDown | Key::ArrowLeft | Key::ArrowUp => {
+                        let forward = matches!(key, Key::ArrowRight | Key::ArrowDown);
+                        let next = at.map_or(0, |f| {
+                            if forward {
+                                (f + 1).min(stops.len().saturating_sub(1))
+                            } else {
+                                f.saturating_sub(1)
+                            }
+                        });
+                        self.focus = stops.get(next).map(|i| i.action.clone());
+                        self.reveal_focus(&panels, ctx.theme.spacing.s1_5);
                     }
                     Key::Escape => self.focus = None,
                     _ => return EventResponse::IGNORED,
@@ -865,20 +979,28 @@ impl Widget for DiagramEditor {
                 return EventResponse::HANDLED_REPAINT;
             }
             Event::Tick { dt_ms } => {
-                if self.canvas.state().editing_text().is_some() && !self.reduced {
-                    self.blink_ms += dt_ms;
-                    if self.blink_ms >= 530. {
-                        self.blink_ms = 0.;
-                        let on = !self.canvas.state().caret_visible();
-                        self.canvas.state_mut().blink(on);
-                    }
-                    return EventResponse {
-                        needs_repaint: true,
-                        request_tick: true,
-                        ..EventResponse::IGNORED
-                    };
+                let mut repaint = false;
+                if self.canvas.state().images_ready() {
+                    let state = self.canvas.state_mut();
+                    state.poll_images();
+                    self.messages.extend(state.drain_messages());
+                    repaint = true;
                 }
-                return EventResponse::IGNORED;
+                let blinking = self.blinking();
+                if blinking {
+                    self.blink_ms += dt_ms;
+                    // A host ticking at our 530 ms interval may arrive a little early.
+                    if self.blink_ms >= 525. {
+                        self.blink_ms = 0.;
+                        self.caret_off = !self.caret_off;
+                        repaint = true;
+                    }
+                }
+                return EventResponse {
+                    needs_repaint: repaint,
+                    request_tick: blinking || self.canvas.state().images_loading(),
+                    ..EventResponse::IGNORED
+                };
             }
             Event::FileDialog(done)
                 if self
@@ -891,15 +1013,14 @@ impl Widget for DiagramEditor {
                     .take()
                     .unwrap_or((done.request, Point::ZERO));
                 if let DialogOutcome::Picked(paths) = &done.outcome {
-                    for path in paths {
-                        if let Ok(bytes) = std::fs::read(path) {
-                            self.canvas.state_mut().insert_image(&bytes, Some(at));
-                        }
-                    }
+                    self.canvas.state_mut().load_image_files(paths.clone(), at);
                 }
                 self.messages
                     .extend(self.canvas.state_mut().drain_messages());
-                return EventResponse::HANDLED_REPAINT;
+                return EventResponse {
+                    request_tick: self.canvas.state().images_loading(),
+                    ..EventResponse::HANDLED_REPAINT
+                };
             }
             Event::FocusLost => {
                 self.focus = None;
@@ -911,10 +1032,10 @@ impl Widget for DiagramEditor {
         let mut r = self.canvas.handle_event(event, &cctx);
         if matches!(
             event,
-            Event::KeyDown { .. } | Event::TextInput(_) | Event::Ime(_)
+            Event::KeyDown { .. } | Event::PointerDown { .. } | Event::TextInput(_) | Event::Ime(_)
         ) {
             self.blink_ms = 0.;
-            self.canvas.state_mut().blink(true);
+            self.caret_off = false;
         }
         let new = self.canvas.take_messages();
         for m in new {
@@ -932,7 +1053,7 @@ impl Widget for DiagramEditor {
                 _ => self.messages.push(m),
             }
         }
-        if self.canvas.state().editing_text().is_some() && !self.reduced {
+        if self.blinking() || self.canvas.state().images_loading() {
             r.request_tick = true;
         }
         if r.handled {
@@ -947,7 +1068,14 @@ impl Widget for DiagramEditor {
             .map(|r| Rect::new(r.x + self.bounds.x, r.y + self.bounds.y, r.width, r.height))
     }
     fn wants_tick(&self) -> bool {
-        self.canvas.state().editing_text().is_some() && !self.reduced
+        self.blinking() || self.canvas.state().images_loading()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        if self.canvas.state().images_loading() {
+            Some(50.)
+        } else {
+            self.blinking().then_some(530.)
+        }
     }
 }
 
@@ -1435,6 +1563,45 @@ fn draw_tool(f: &mut Frame, tool: Tool, r: Rect, ink: Color, stroke: Stroke) {
                     },
                 );
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::headless::HeadlessHost;
+    use crate::{Modifiers, Theme};
+
+    fn key(key: Key) -> Event {
+        Event::KeyDown {
+            key,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn the_focus_ring_only_visits_controls_that_enter_can_activate() {
+        let editor = DiagramEditor::new();
+        let id = editor.id;
+        let mut host = HeadlessHost::new(editor, Theme::default_dark(), 1000, 640, 1., false);
+        host.layout();
+        host.focus(id);
+        for _ in 0..24 {
+            host.dispatch(&key(Key::Tab));
+            let ctx = UiContext {
+                theme: &Theme::default_dark(),
+                compact: false,
+                focused: Some(id),
+                focus_visible: true,
+                scale_factor: 1.,
+            };
+            let panels = host.widget.chrome(&ctx);
+            if host.widget.focus.is_some() {
+                let ringed = host.widget.focused(&panels);
+                assert!(ringed.is_some_and(|i| i.enabled && i.shown));
+            }
         }
     }
 }

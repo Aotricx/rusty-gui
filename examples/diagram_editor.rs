@@ -68,6 +68,7 @@ fn main() {
         let mut host = HeadlessHost::new(editor, theme, w, h, 2., compact);
         host.layout();
         let st = host.widget.state_mut();
+        st.wait_for_images();
         st.zoom_to_fit();
         st.pan_by(
             if compact { 0. } else { 150. },
