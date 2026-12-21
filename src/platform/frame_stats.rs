@@ -5,6 +5,9 @@
 //! present, which presenter ran, and the input-to-frame latency (from the native event
 //! arriving to the end of the draw that shows it, counting only inputs that asked for a repaint). Nothing is collected without the variable.
 
+//! Also set `RUSTY_GUI_FRAME_SAMPLES=1` to append the ordered layout,paint,present triples
+//! (milliseconds per frame). Pool these across intervals to compute phase percentiles.
+
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::time::{Duration, Instant};
@@ -62,6 +65,7 @@ pub(crate) struct Frame {
 pub(crate) struct FrameStats {
     since: Instant,
     frames: Vec<Frame>,
+    samples: bool,
     ticks: u32,
     inputs: u32,
     pending_input: Option<Instant>,
@@ -83,6 +87,7 @@ impl FrameStats {
         Self {
             since: Instant::now(),
             frames: Vec::new(),
+            samples: std::env::var("RUSTY_GUI_FRAME_SAMPLES").is_ok_and(|v| v == "1"),
             ticks: 0,
             inputs: 0,
             pending_input: None,
@@ -156,7 +161,7 @@ impl FrameStats {
             }
         };
         let mut latency: Vec<f32> = self.frames.iter().filter_map(|f| f.latency_ms).collect();
-        format!(
+        let mut line = format!(
             "frame-stats fps {:.1} ticks {} inputs {} presenter metal {}/cpu {} | ms layout {:.2} paint {:.2} (track {:.2} repaint {:.2} damage {:.0}% full {}) present {:.2} | frame p50 {:.2} p95 {:.2} max {:.2} | input-to-frame p50 {:.2} max {:.2}",
             n as f32 / secs,
             self.ticks,
@@ -175,7 +180,19 @@ impl FrameStats {
             percentile(&mut total, 1.0),
             percentile(&mut latency.clone(), 0.5),
             percentile(&mut latency, 1.0),
-        )
+        );
+        if self.samples && !self.frames.is_empty() {
+            use std::fmt::Write;
+            line.push_str(" | samples");
+            for frame in &self.frames {
+                let _ = write!(
+                    line,
+                    " {},{},{}",
+                    frame.layout_ms, frame.paint_ms, frame.present_ms
+                );
+            }
+        }
+        line
     }
 }
 
@@ -195,6 +212,20 @@ mod tests {
             full: false,
             latency_ms: latency,
         }
+    }
+
+    #[test]
+    fn sample_includes_each_phase_in_frame_order() {
+        let mut stats = FrameStats::new();
+        stats.samples = true;
+        let mut f = frame(2.5, None);
+        f.present_ms = 0.125;
+        stats.frame(f);
+        stats.frame(frame(3.0, None));
+        let line = stats.summary(1.0);
+        assert!(line.ends_with(" | samples 1,2.5,0.125 1,3,1"), "{line}");
+        stats.samples = false;
+        assert!(!stats.summary(1.0).contains("samples"));
     }
 
     #[test]
