@@ -339,6 +339,30 @@ pub trait InputBackend {
     fn text(&mut self, text: &str) -> Result<(), SynthError>;
 }
 
+// Requests can come from a remote controller, so every number is bounded on the way in.
+/// Most lines one scroll moves in each direction.
+const MAX_SCROLL_LINES: i32 = 100;
+/// Farthest coordinate from the origin.
+const MAX_COORDINATE: f32 = 1_000_000.;
+/// Highest click count (a triple click).
+const MAX_CLICKS: u8 = 3;
+/// Most moves in one drag.
+const MAX_DRAG_STEPS: u32 = 1_000;
+/// Longest text typed in one call, in bytes.
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// Longest pause between events.
+const MAX_PAUSE: Duration = Duration::from_secs(1);
+
+fn bounded(point: Point) -> Result<Point, SynthError> {
+    if !(point.x.is_finite() && point.y.is_finite()) {
+        return Err(SynthError::Invalid("coordinates must be numbers".into()));
+    }
+    Ok(Point::new(
+        point.x.clamp(-MAX_COORDINATE, MAX_COORDINATE),
+        point.y.clamp(-MAX_COORDINATE, MAX_COORDINATE),
+    ))
+}
+
 /// Synthesised input with composite gestures and stuck-input protection.
 pub struct Input<B: InputBackend> {
     backend: B,
@@ -410,7 +434,7 @@ impl<B: InputBackend> Input<B> {
     /// press before its release).
     #[must_use]
     pub fn with_pause(mut self, pause: Duration) -> Self {
-        self.pause = pause;
+        self.pause = pause.min(MAX_PAUSE);
         self
     }
 
@@ -437,6 +461,7 @@ impl<B: InputBackend> Input<B> {
 
     /// Moves the pointer.
     pub fn move_to(&mut self, to: Point) -> Result<(), SynthError> {
+        let to = bounded(to)?;
         self.backend
             .pointer_move(to, self.buttons.last().copied())?;
         self.pointer = to;
@@ -445,6 +470,7 @@ impl<B: InputBackend> Input<B> {
 
     /// Presses a button at the current pointer position and remembers it as held.
     pub fn button_down(&mut self, button: MouseButton, count: u8) -> Result<(), SynthError> {
+        let count = count.clamp(1, MAX_CLICKS);
         self.backend.button(button, true, self.pointer, count)?;
         if !self.buttons.contains(&button) {
             self.buttons.push(button);
@@ -455,13 +481,14 @@ impl<B: InputBackend> Input<B> {
     /// Releases a button at the current pointer position.
     pub fn button_up(&mut self, button: MouseButton, count: u8) -> Result<(), SynthError> {
         self.buttons.retain(|b| *b != button);
+        let count = count.clamp(1, MAX_CLICKS);
         self.backend.button(button, false, self.pointer, count)
     }
 
     /// Moves to `at` and clicks `count` times (2 is a double click, 3 a triple click).
     pub fn click(&mut self, at: Point, button: MouseButton, count: u8) -> Result<(), SynthError> {
         self.move_to(at)?;
-        for n in 1..=count.max(1) {
+        for n in 1..=count.clamp(1, MAX_CLICKS) {
             self.button_down(button, n)?;
             self.wait();
             self.button_up(button, n)?;
@@ -479,6 +506,7 @@ impl<B: InputBackend> Input<B> {
         button: MouseButton,
         steps: u32,
     ) -> Result<(), SynthError> {
+        let (from, to) = (bounded(from)?, bounded(to)?);
         self.move_to(from)?;
         self.button_down(button, 1)?;
         let moved = self.drag_moves(from, to, steps);
@@ -487,7 +515,7 @@ impl<B: InputBackend> Input<B> {
     }
 
     fn drag_moves(&mut self, from: Point, to: Point, steps: u32) -> Result<(), SynthError> {
-        let steps = steps.max(1);
+        let steps = steps.clamp(1, MAX_DRAG_STEPS);
         for i in 1..=steps {
             self.wait();
             let t = i as f32 / steps as f32;
@@ -502,7 +530,8 @@ impl<B: InputBackend> Input<B> {
 
     /// Scrolls by lines at the current pointer position.
     pub fn scroll(&mut self, dx: i32, dy: i32) -> Result<(), SynthError> {
-        self.backend.scroll(dx, dy)
+        let lines = |n: i32| n.clamp(-MAX_SCROLL_LINES, MAX_SCROLL_LINES);
+        self.backend.scroll(lines(dx), lines(dy))
     }
 
     /// Presses the modifiers, taps the key and releases everything, in reverse order. Keys
@@ -515,6 +544,10 @@ impl<B: InputBackend> Input<B> {
 
     fn press_inner(&mut self, combo: &Combo) -> Result<(), SynthError> {
         for m in &combo.modifiers {
+            // A repeated modifier is already down.
+            if self.modifiers.contains(m) {
+                continue;
+            }
             self.backend.modifier(*m, true)?;
             self.modifiers.push(*m);
             self.wait();
@@ -543,6 +576,11 @@ impl<B: InputBackend> Input<B> {
 
     /// Types `text`: printable characters as text, line breaks as Return, tabs as Tab.
     pub fn type_text(&mut self, text: &str) -> Result<(), SynthError> {
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(SynthError::Invalid(format!(
+                "text is longer than {MAX_TEXT_BYTES} bytes"
+            )));
+        }
         for part in split_text(text) {
             match part {
                 TextPart::Text(run) => self.backend.text(&run)?,
