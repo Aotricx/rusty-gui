@@ -1164,3 +1164,24 @@ fn conversation_short_history_starts_at_the_top_padding() {
         assert_eq!(first.bounds.y, c.theme.spacing.s4);
     });
 }
+
+#[test]
+fn a_link_pressed_while_tokens_arrive_still_activates() {
+    matrix(|c| {
+        let mut s = StreamingText::streaming();
+        s.push("See [the notes](https://example.com/notes).\n\n");
+        let h = s.fit(400., c);
+        let r = Rect::new(24., 24., 400., h);
+        let n = s.layout(r, c);
+        let at = find(&n, "Link").expect("link").bounds.center();
+        s.handle_event(&press(at), c);
+        s.push("More text arrives.");
+        let h = s.fit(400., c);
+        s.layout(Rect::new(24., 24., 400., h), c);
+        s.handle_event(&release(at), c);
+        assert_eq!(
+            s.take_activated_link().as_deref(),
+            Some("https://example.com/notes")
+        );
+    });
+}
