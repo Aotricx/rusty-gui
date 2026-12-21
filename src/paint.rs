@@ -364,9 +364,19 @@ impl<'a> Raster<'a> {
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
 
+        // A border cannot contribute inside the inner edge. Keep the
+        // entire corner squares and an extra pixel around the AA band.
+        let inset = (sw + 1.).max(r_tl).max(r_tr).max(r_bl).max(r_br);
+        let left = ((cx - hx + inset).ceil() as u32).clamp(x0, x1);
+        let right = ((cx + hx - inset).floor() as u32).clamp(left, x1);
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
-            for px in x0..x1 {
+            let (end, start) = if dy.abs() <= hy - sw - 1. {
+                (left, right)
+            } else {
+                (x1, x1)
+            };
+            for px in (x0..end).chain(start..x1) {
                 let dx = (px as f32 + 0.5) - cx;
                 let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
                 let dist = sd_rounded_box(dx, dy, hx, hy, r);

@@ -204,3 +204,36 @@ fn partial_bgra_conversion_and_crop_touch_only_the_rect() {
         &src[((w + 1) * 4) as usize..((w + 1) * 4 + 4) as usize]
     );
 }
+
+#[test]
+fn simultaneous_hover_and_caret_edits_do_not_dirty_intervening_panel() {
+    use rusty_gui::{CornerRadii, scene::Quad};
+    let size = PhysicalSize::new(1200, 800);
+    let mut presenter = DamagePresenter::new(size, 2.).unwrap_or_else(|e| panic!("{e}"));
+    let mut displayed = vec![0; 1200 * 800 * 4];
+    for step in 0..8 {
+        let mut b = SceneBuilder::with_background(Color::WHITE);
+        let mut fill = |r, color| b.quad(Quad::filled(r, CornerRadii::ZERO, color));
+        fill(Rect::new(8., 8., 60., 28.), Color::rgb(step * 20, 0, 0));
+        // Stable content between two independent edits, including an insertion/removal.
+        fill(Rect::new(0., 50., 600., 300.), Color::BLACK);
+        if step % 2 == 0 {
+            fill(Rect::new(550.5, 360., 1., 18.), Color::BLACK);
+        }
+        let scene = b.finish();
+        let frame = presenter.render(&scene).unwrap_or_else(|e| panic!("{e}"));
+        if step > 0 {
+            assert_eq!(frame.rects.len(), 2);
+            assert!(frame.stats.dirty_tiles < frame.stats.total_tiles / 10);
+        }
+        let src = &presenter.surface().pixmap.data;
+        for r in frame.rects {
+            for y in r.y..r.y + r.height {
+                let start = ((y * size.width + r.x) * 4) as usize;
+                let range = start..start + r.width as usize * 4;
+                displayed[range.clone()].copy_from_slice(&src[range]);
+            }
+        }
+        assert!(displayed == full_render(&scene, size, 2.).pixmap.data);
+    }
+}
