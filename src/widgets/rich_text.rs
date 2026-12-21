@@ -676,10 +676,14 @@ impl Widget for RichText {
                 key, modifiers: m, ..
             } if ctx.is_focused(self.id) => {
                 match key {
-                    Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'c') => {
+                    Key::Character(ch)
+                        if crate::event::is_shortcut(m) && ch.eq_ignore_ascii_case(&'c') =>
+                    {
                         let _ = self.editor.copy(&mut *self.clipboard);
                     }
-                    Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'a') => {
+                    Key::Character(ch)
+                        if crate::event::is_shortcut(m) && ch.eq_ignore_ascii_case(&'a') =>
+                    {
                         self.editor.apply(Edit::SelectAll, None);
                     }
                     Key::Enter | Key::Character(' ') if self.active.is_some() => {

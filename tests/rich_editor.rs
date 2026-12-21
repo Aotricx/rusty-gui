@@ -617,3 +617,21 @@ fn a_reader_shows_a_pointer_over_a_link_and_the_default_cursor_elsewhere() {
     )));
     assert_ne!(resp.cursor, Some(rusty_gui::input::CursorIcon::Text));
 }
+
+#[test]
+fn alt_gr_letters_are_not_shortcuts() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let editor = RichTextEditor::new().with_markdown("keep");
+    let mut h = focused(host(editor, Theme::default_dark(), false));
+    let alt_gr = Modifiers {
+        ctrl: true,
+        alt: true,
+        ..Default::default()
+    };
+    for c in ['a', 'x', 'z', 'b'] {
+        assert!(!h.dispatch(&key(Key::Character(c), alt_gr)).handled, "{c}");
+    }
+    assert_eq!(md(&h), "keep");
+}

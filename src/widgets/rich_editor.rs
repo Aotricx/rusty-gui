@@ -748,7 +748,7 @@ impl RichTextEditor {
     }
 
     fn key(&mut self, key: Key, m: crate::Modifiers, ctx: &UiContext<'_>) -> bool {
-        let primary = m.meta || m.ctrl;
+        let primary = crate::event::is_shortcut(m);
         let e = &mut self.editor;
         let mut keep_goal = false;
         // The mention list takes navigation keys first.
@@ -1603,7 +1603,11 @@ impl RichTextEditor {
         for run in &b.runs {
             let end = at + run.text.len();
             if pos.offset >= at && pos.offset < end {
-                return run.marks.link.clone().filter(|u| crate::untrusted::is_safe_web_link(u));
+                return run
+                    .marks
+                    .link
+                    .clone()
+                    .filter(|u| crate::untrusted::is_safe_web_link(u));
             }
             at = end;
         }
