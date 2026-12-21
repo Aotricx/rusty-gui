@@ -364,7 +364,8 @@ fn unmatched_markdown_openers_stay_linear() {
     for opener in [
         "[", "![", "`", "``a", "*a ", "<u>", "[IMAGE:", "[a](", "_a ", "~~a ",
     ] {
-        let source = opener.repeat(100_000 / opener.len());
+        // The leading word keeps a run of backticks from opening a fenced block.
+        let source = format!("x {}", opener.repeat(100_000 / opener.len()));
         assert!(
             !markdown::parse(&source).plain_text().is_empty(),
             "{opener}"
