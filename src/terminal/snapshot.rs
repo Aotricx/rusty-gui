@@ -179,7 +179,7 @@ impl TerminalState {
     }
 
     fn emit_state(&self, out: &mut String, screen: &Screen, modes: &Modes) {
-        let (cols, rows) = (screen.cols, screen.rows.len());
+        let rows = screen.rows.len();
         if screen.top != 0 || screen.bottom + 1 != rows {
             let _ = write!(out, "\x1b[{};{}r", screen.top + 1, screen.bottom + 1);
         }
