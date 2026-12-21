@@ -142,6 +142,8 @@ pub(crate) struct Raster<'a> {
     skip: bool,
     /// Painting the foreground of a layered frame whose backdrop scene the host took.
     scene_taken: bool,
+    /// While a [`FramePainter`] repaints: blur results of earlier frames.
+    blurs: Option<&'a mut blur::BlurCache>,
 }
 
 impl<'a> Raster<'a> {
@@ -170,6 +172,7 @@ impl<'a> Raster<'a> {
             layered: false,
             skip: false,
             scene_taken: false,
+            blurs: None,
         }
     }
 
@@ -1641,6 +1644,15 @@ impl<'a> Canvas<'a> {
         if let Target::Pixmap(r) = &mut self.target {
             r.set_layered(layered)
         }
+    }
+
+    /// Replays this frame's blurs from `cache`.
+    fn with_blurs(mut self, cache: &'a mut blur::BlurCache) -> Self {
+        cache.rewind();
+        if let Target::Pixmap(r) = &mut self.target {
+            r.blurs = Some(cache);
+        }
+        self
     }
     fn require_pixels(&self) -> bool {
         if let Target::Record(r) = &self.target {

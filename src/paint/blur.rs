@@ -6,6 +6,7 @@
 //! never how a given radius is computed. Edges replicate (no darkening at the region
 //! border) and color is blurred premultiplied (transparent pixels never bleed color).
 
+use super::damage::Hash64;
 use super::{Canvas, PixelBounds, Pixmap, sd_rounded_box, select_corner_radius};
 use crate::geometry::{CornerRadii, Rect};
 
@@ -388,15 +389,84 @@ impl Canvas<'_> {
     }
 }
 
+/// The blurred pixels of one [`Canvas::blur_backdrop`] call, before its shape and clip apply.
+struct Blurred {
+    key: u64,
+    /// RGBA rows of the region the call covers.
+    pixels: Vec<u8>,
+}
+
+/// Blur results kept between frames by [`FramePainter`](super::FramePainter).
+///
+/// A blur reads the pixels drawn before it, which a partial repaint no longer has: the frame on
+/// screen already shows whatever was drawn on top. The recording pass therefore keys each blur by
+/// the hash of everything beneath it, and a repaint takes the kept result while that key holds.
+/// Typing in a dialog over a blurred window costs the field, not the window.
+#[derive(Default)]
+pub(crate) struct BlurCache {
+    kept: Vec<Blurred>,
+    /// Keys of this frame's blurs in call order, and the next call's place in them.
+    keys: Vec<u64>,
+    next: usize,
+}
+
+impl BlurCache {
+    /// Starts a frame that makes the blurs `keys`, dropping results it does not use. Returns
+    /// whether every blur has one, so that a partial repaint is possible.
+    pub(crate) fn begin(&mut self, keys: Vec<u64>) -> bool {
+        self.kept.retain(|b| keys.contains(&b.key));
+        self.keys = keys;
+        self.keys
+            .iter()
+            .all(|key| self.kept.iter().any(|b| b.key == *key))
+    }
+
+    /// Starts one replay of the frame's drawing calls.
+    pub(crate) fn rewind(&mut self) {
+        self.next = 0;
+    }
+
+    /// Drops every result.
+    pub(crate) fn clear(&mut self) {
+        self.kept.clear();
+        self.keys.clear();
+    }
+
+    fn next_key(&mut self) -> Option<u64> {
+        let key = self.keys.get(self.next).copied();
+        self.next += 1;
+        key
+    }
+}
+
 impl super::Raster<'_> {
+    #[track_caller]
     fn blur_backdrop(&mut self, rect: Rect, radii: CornerRadii, radius: f32) {
         if !radius.is_finite() || radius <= 0.0 || rect.is_empty() {
             return;
         }
-        if self.track_opaque() {
+        if self.skip {
             return;
         }
         let rect = self.rel(rect);
+        let clip = self.local_clip();
+        if let Some(tracker) = self.tracker.as_deref_mut() {
+            if tracker.in_backdrop {
+                tracker.mark_opaque(std::panic::Location::caller());
+                return;
+            }
+            let mut op = Hash64::new(16);
+            op.rect(rect)
+                .rect(clip)
+                .f32(radii.top_left)
+                .f32(radii.top_right)
+                .f32(radii.bottom_right)
+                .f32(radii.bottom_left)
+                .f32(radius);
+            tracker.blur(rect, op);
+            return;
+        }
+        let key = self.blurs.as_deref_mut().and_then(BlurCache::next_key);
         let scale = self.pixmap.scale_factor;
         let full = Rect::new(
             0.0,
@@ -410,20 +480,67 @@ impl super::Raster<'_> {
         let Some(region) = self.pixel_bounds_unclipped(area) else {
             return;
         };
-        let clip = self.pixel_bounds(self.local_clip());
-        let Some(clip) = clip else {
+        let kept = key.and_then(|key| {
+            let cache = self.blurs.as_deref_mut()?;
+            let at = cache.kept.iter().position(|b| b.key == key)?;
+            Some(cache.kept.swap_remove(at).pixels)
+        });
+        let blurred = kept.unwrap_or_else(|| {
+            let mut pixels = self.copy_region(&region);
+            blur_pixels(self.pixmap, &region, radius.min(MAX_RADIUS) * scale * 0.5);
+            // Trade places: the pixmap gets its own pixels back and the blur moves out.
+            self.swap_region(&region, &mut pixels);
+            pixels
+        });
+        self.composite_blur(&blurred, &region, rect, radii);
+        if let (Some(cache), Some(key)) = (self.blurs.as_deref_mut(), key) {
+            cache.kept.push(Blurred {
+                key,
+                pixels: blurred,
+            });
+        }
+    }
+
+    /// The bytes of physical row `y` of `region`.
+    fn region_row(&self, region: &PixelBounds, y: u32) -> std::ops::Range<usize> {
+        let start = (y as usize * self.pixmap.width as usize + region.x0 as usize) * 4;
+        start..start + (region.x1 - region.x0) as usize * 4
+    }
+
+    fn copy_region(&self, region: &PixelBounds) -> Vec<u8> {
+        let row = (region.x1 - region.x0) as usize * 4;
+        let mut out = Vec::with_capacity(row * (region.y1 - region.y0) as usize);
+        for y in region.y0..region.y1 {
+            out.extend_from_slice(&self.pixmap.data[self.region_row(region, y)]);
+        }
+        out
+    }
+
+    fn swap_region(&mut self, region: &PixelBounds, pixels: &mut [u8]) {
+        let row = (region.x1 - region.x0) as usize * 4;
+        for (y, pixels) in (region.y0..region.y1).zip(pixels.chunks_exact_mut(row)) {
+            let range = self.region_row(region, y);
+            self.pixmap.data[range].swap_with_slice(pixels);
+        }
+    }
+
+    /// Draws `blurred` (the pixels of `region`) into the rounded shape `rect`, within the clip.
+    fn composite_blur(
+        &mut self,
+        blurred: &[u8],
+        region: &PixelBounds,
+        rect: Rect,
+        radii: CornerRadii,
+    ) {
+        let Some(clip) = self.pixel_bounds(self.local_clip()) else {
             return;
         };
-        let w = (region.x1 - region.x0) as usize;
-        let h = (region.y1 - region.y0) as usize;
-        let stride = self.pixmap.width as usize;
-        let mut original = Vec::with_capacity(w * h * 4);
-        for y in region.y0..region.y1 {
-            let row = (y as usize * stride + region.x0 as usize) * 4;
-            original.extend_from_slice(&self.pixmap.data[row..row + w * 4]);
+        let scale = self.pixmap.scale_factor;
+        let (x0, x1) = (region.x0.max(clip.x0), region.x1.min(clip.x1));
+        let (y0, y1) = (region.y0.max(clip.y0), region.y1.min(clip.y1));
+        if x0 >= x1 {
+            return;
         }
-        blur_pixels(self.pixmap, &region, radius.min(MAX_RADIUS) * scale * 0.5);
-
         let cx = (rect.x + rect.width * 0.5) * scale;
         let cy = (rect.y + rect.height * 0.5) * scale;
         let hx = rect.width * 0.5 * scale;
@@ -434,50 +551,39 @@ impl super::Raster<'_> {
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
         let corner_max = r_tl.max(r_tr).max(r_br).max(r_bl);
-        for y in 0..h {
-            let py = region.y0 + y as u32;
+        let stride = self.pixmap.width as usize;
+        let width = (region.x1 - region.x0) as usize;
+        for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
+            let from =
+                |px: u32| ((py - region.y0) as usize * width + (px - region.x0) as usize) * 4;
+            let to = |px: u32| (py as usize * stride + px as usize) * 4;
             // Rows clear of the rounded corners are fully covered between the side edges:
-            // skip the distance field for that solid span.
-            let solid =
-                (dy.abs() + corner_max + 1.0 <= hy && py >= clip.y0 && py < clip.y1).then(|| {
-                    let lo = (cx - hx + 1.0).max(clip.x0 as f32);
-                    let hi = (cx + hx - 1.0).min(clip.x1 as f32);
-                    // Pixel centres at px + 0.5 must lie within [lo, hi].
-                    let first = (lo - 0.5).ceil().max(region.x0 as f32) as u32;
-                    let last = (hi - 0.5).floor().min(region.x1 as f32 - 1.0);
-                    (first, last)
-                });
-            let mut x = 0;
-            while x < w {
-                let px = region.x0 + x as u32;
-                if let Some((first, last)) = solid {
-                    if px >= first && last >= 0.0 && px as f32 <= last {
-                        x = (last as u32 + 1 - region.x0) as usize;
-                        continue;
-                    }
-                }
-                let col = x;
-                x += 1;
-                let inside_clip = px >= clip.x0 && px < clip.x1 && py >= clip.y0 && py < clip.y1;
+            // copy that span without the distance field.
+            let mut solid = x1..x1;
+            if dy.abs() + corner_max + 1.0 <= hy {
+                let first = ((cx - hx + 0.5).ceil().max(0.0) as u32).clamp(x0, x1);
+                let end = ((cx + hx - 0.5).floor().max(0.0) as u32).clamp(first, x1);
+                self.pixmap.data[to(first)..to(end)]
+                    .copy_from_slice(&blurred[from(first)..from(end)]);
+                solid = first..end;
+            }
+            for px in (x0..solid.start).chain(solid.end..x1) {
                 let dx = (px as f32 + 0.5) - cx;
                 let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
-                let cov = if inside_clip {
-                    (0.5 - sd_rounded_box(dx, dy, hx, hy, r)).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                if cov >= 0.999 {
+                let cov = (0.5 - sd_rounded_box(dx, dy, hx, hy, r)).clamp(0.0, 1.0);
+                if cov <= 0.0 {
                     continue;
                 }
-                let i = (py as usize * stride + px as usize) * 4;
-                let o = (y * w + col) * 4;
+                let (i, o) = (to(px), from(px));
                 for c in 0..4 {
-                    let blurred = f32::from(self.pixmap.data[i + c]);
-                    let before = f32::from(original[o + c]);
-                    self.pixmap.data[i + c] = (before + (blurred - before) * cov)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
+                    let before = f32::from(self.pixmap.data[i + c]);
+                    let after = f32::from(blurred[o + c]);
+                    self.pixmap.data[i + c] = if cov >= 0.999 {
+                        blurred[o + c]
+                    } else {
+                        (before + (after - before) * cov).round().clamp(0.0, 255.0) as u8
+                    };
                 }
             }
         }

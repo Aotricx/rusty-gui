@@ -7,8 +7,10 @@
 //! same paint runs again clipped to them over a cleared region. The persistent pixmap is
 //! therefore always the exact result of a full repaint (every call that touches a repainted
 //! pixel replays in order), while the cost of a hover, a caret blink or a pulse is the cost of
-//! its own cells. Calls that read the pixels beneath them (blur, layers, rotated blits) cannot be
-//! hashed, so a frame that makes one repaints in full.
+//! its own cells. A backdrop blur reads the pixels beneath it, so it is keyed by the hash of the cells
+//! it covers and its result kept: the frame repaints in full only when something under a blur
+//! changes. Other calls that read pixels (layers, rotated blits) cannot be hashed, so a frame that
+//! makes one repaints in full.
 
 use crate::color::Color;
 use crate::geometry::{CornerRadii, Rect};
@@ -76,6 +78,8 @@ pub struct Tracker {
     saw_backdrop: bool,
     backdrop_unsupported: bool,
     backdrop_hash: Hash64,
+    /// Key of each backdrop blur, in call order.
+    blurs: Vec<u64>,
     /// Whether the sink took a scene this frame.
     pub(crate) scene_taken: bool,
 }
@@ -121,8 +125,32 @@ impl Tracker {
             saw_backdrop: false,
             backdrop_unsupported: false,
             backdrop_hash: Hash64::new(12),
+            blurs: Vec::new(),
             scene_taken: false,
         }
+    }
+
+    /// The columns and rows of the cells `r` touches (at least one of each).
+    fn cell_span(&self, r: Rect) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let x0 = ((r.x / CELL).floor().max(0.0) as usize).min(self.cols - 1);
+        let y0 = ((r.y / CELL).floor().max(0.0) as usize).min(self.rows - 1);
+        let x1 = (((r.right() / CELL).ceil() as usize).max(x0 + 1)).min(self.cols);
+        let y1 = (((r.bottom() / CELL).ceil() as usize).max(y0 + 1)).min(self.rows);
+        (x0..x1, y0..y1)
+    }
+
+    /// Records a blur of the pixels under `rect` whose parameters hash to `op`. It reads nothing
+    /// outside `rect`, so the cells there say whether its result can change.
+    pub(crate) fn blur(&mut self, rect: Rect, mut op: Hash64) {
+        let (xs, ys) = self.cell_span(rect);
+        for y in ys {
+            for cell in &self.cells[y * self.cols + xs.start..y * self.cols + xs.end] {
+                op.u64(*cell);
+            }
+        }
+        let key = op.finish();
+        self.blurs.push(key);
+        self.record(rect, rect, key);
     }
 
     /// Folds `op` into every cell touched by `bounds` (logical, window space) within `clip`.
@@ -135,12 +163,9 @@ impl Tracker {
             h.rect(clip);
             h.finish()
         };
-        let x0 = ((r.x / CELL).floor().max(0.0) as usize).min(self.cols - 1);
-        let y0 = ((r.y / CELL).floor().max(0.0) as usize).min(self.rows - 1);
-        let x1 = (((r.right() / CELL).ceil() as usize).max(x0 + 1)).min(self.cols);
-        let y1 = (((r.bottom() / CELL).ceil() as usize).max(y0 + 1)).min(self.rows);
-        for y in y0..y1 {
-            for x in x0..x1 {
+        let (xs, ys) = self.cell_span(r);
+        for y in ys {
+            for x in xs.clone() {
                 let cell = &mut self.cells[y * self.cols + x];
                 *cell = (*cell ^ op ^ clip_hash.rotate_left(7))
                     .wrapping_mul(0x0000_0100_0000_01b3)
@@ -217,6 +242,7 @@ pub struct FramePainter {
     /// Whether the last frame was layered (its pixmap holds the foreground only).
     layered: bool,
     backdrop_hash: u64,
+    blurs: super::blur::BlurCache,
     /// Timings of the last frame, for instrumentation.
     last: PaintReport,
 }
@@ -320,6 +346,7 @@ impl FramePainter {
     /// Forgets the last frame, so the next one is full.
     pub fn invalidate(&mut self) {
         self.previous.clear();
+        self.blurs.clear();
     }
 
     /// Paints one frame onto `pixmap` over background `bg` using `paint`, which draws the whole
@@ -335,7 +362,8 @@ impl FramePainter {
             self.previous.clear();
         }
         if !self.enabled() {
-            Self::full(pixmap, bg, None, &mut paint);
+            self.blurs.clear();
+            self.full(pixmap, bg, None, &mut paint);
             self.last = PaintReport {
                 full: true,
                 damage_share: 1.0,
@@ -386,6 +414,7 @@ impl FramePainter {
         if !tracker.saw_backdrop
             || tracker.backdrop_unsupported
             || tracker.opaque_at.get().is_some()
+            || !tracker.blurs.is_empty()
         {
             // The caller paints this frame plainly, which drops a layered frame's hashes (they
             // describe the foreground only). A window that never layers keeps its own, so its
@@ -420,12 +449,13 @@ impl FramePainter {
     }
 
     fn full(
+        &mut self,
         pixmap: &mut Pixmap,
         bg: Color,
         layered: Option<bool>,
         paint: &mut dyn FnMut(&mut Canvas<'_>),
     ) {
-        let mut canvas = pixmap.canvas();
+        let mut canvas = pixmap.canvas().with_blurs(&mut self.blurs);
         canvas.set_layered(layered);
         canvas.clear(bg);
         paint(&mut canvas);
@@ -469,12 +499,19 @@ impl FramePainter {
         let previous = std::mem::replace(&mut self.previous, tracker.cells.clone());
         let same_size = self.key == key && previous.len() == tracker.cells.len();
         self.key = key;
-        if tracker.opaque_at.get().is_some() || !same_size {
-            Self::full(pixmap, bg, layered, paint);
-            if tracker.opaque_at.get().is_some() {
-                // The next frame has nothing hashed to compare with.
-                self.previous.clear();
-            }
+        if tracker.opaque_at.get().is_some() {
+            // Neither the next frame nor a blur over the unhashed call has anything to compare
+            // with.
+            self.previous.clear();
+            self.blurs.clear();
+            self.full(pixmap, bg, layered, paint);
+            return FrameDamage::Full;
+        }
+        if !same_size {
+            self.blurs.clear();
+        }
+        if !self.blurs.begin(tracker.blurs) || !same_size {
+            self.full(pixmap, bg, layered, paint);
             return FrameDamage::Full;
         }
         let mut dirty = Vec::new();
@@ -489,7 +526,7 @@ impl FramePainter {
         }
         let covered = dirty.len() as f32 * CELL * CELL;
         if covered > FULL_SHARE * lw * lh {
-            Self::full(pixmap, bg, layered, paint);
+            self.full(pixmap, bg, layered, paint);
             return FrameDamage::Full;
         }
         let window = Rect::new(0.0, 0.0, lw, lh);
@@ -498,7 +535,7 @@ impl FramePainter {
             .filter_map(|r| r.intersection(&window))
             .collect();
         for region in &regions {
-            let mut canvas = pixmap.canvas();
+            let mut canvas = pixmap.canvas().with_blurs(&mut self.blurs);
             canvas.set_layered(layered);
             canvas.limit_replay(*region);
             canvas.clear_clip(bg);
@@ -582,17 +619,96 @@ mod tests {
         let mut painter = FramePainter::new();
         let mut pixmap = Pixmap::new(200, 100, 1.0);
         let bg = Color::rgb(0, 0, 0);
-        let blurry = |c: &mut Canvas<'_>| {
-            c.fill_rect(Rect::new(0.0, 0.0, 50.0, 50.0), Color::WHITE);
-            c.blur_backdrop(Rect::new(0.0, 0.0, 60.0, 60.0), CornerRadii::ZERO, 4.0);
-        };
-        painter.paint(&mut pixmap, bg, blurry);
-        assert_eq!(painter.paint(&mut pixmap, bg, blurry), FrameDamage::Full);
         let sample = |c: &mut Canvas<'_>| {
             let _ = c.read_pixel(crate::Point::ZERO);
         };
         painter.paint(&mut pixmap, bg, sample);
         assert_eq!(painter.paint(&mut pixmap, bg, sample), FrameDamage::Full);
+    }
+
+    /// A window blurred under a rounded dialog: `below` shows through the blur, `field` is typed
+    /// text above it and `overlay` a second, smaller blur over both.
+    fn dialog(c: &mut Canvas<'_>, below: u8, field: f32, overlay: bool) {
+        for i in 0..8 {
+            let stripe = Rect::new(i as f32 * 60.0, 0.0, 30.0, 300.0);
+            c.fill_rect(stripe, Color::rgb(below, 40, 200));
+        }
+        c.fill_rounded_rect(
+            Rect::new(40.0, 40.0, 200.0, 60.0),
+            CornerRadii::all(9.0),
+            Color::WHITE,
+        );
+        let window = Rect::new(0.0, 0.0, 480.0, 300.0);
+        c.draw_frosted(window, CornerRadii::ZERO, 12.0, Color::rgba(0, 0, 0, 90));
+        let card = Rect::new(90.5, 60.0, 260.0, 180.0);
+        c.draw_frosted(
+            card,
+            CornerRadii::all(16.0),
+            5.0,
+            Color::rgba(30, 30, 40, 120),
+        );
+        c.fill_rect(Rect::new(120.0, 120.0, field, 20.0), Color::WHITE);
+        if overlay {
+            let menu = Rect::new(100.0, 110.0, 90.0, 60.0);
+            c.push_clip(Rect::new(100.0, 110.0, 70.0, 60.0));
+            c.draw_frosted(menu, CornerRadii::all(8.0), 6.0, Color::rgba(90, 0, 0, 60));
+            c.pop_clip();
+        }
+    }
+
+    #[test]
+    fn typing_above_a_blur_repaints_only_the_field_and_matches_a_full_paint() {
+        let bg = Color::rgb(10, 12, 14);
+        for scale in [1.0, 1.5, 2.0] {
+            let mut painter = FramePainter::new();
+            let mut pixmap = Pixmap::new(480, 300, scale);
+            // (below, field, overlay, expected full)
+            let frames = [
+                (10, 10.0, false, true),
+                (10, 18.0, false, false),
+                (10, 26.0, false, false),
+                // A second blur appears over the field, then the field changes beneath it.
+                (10, 26.0, true, true),
+                (10, 34.0, true, true),
+                // It closes again, and then the window under everything changes.
+                (10, 34.0, false, false),
+                (99, 34.0, false, true),
+                (99, 40.0, false, false),
+            ];
+            for (i, (below, field, overlay, full)) in frames.into_iter().enumerate() {
+                let damage = painter.paint(&mut pixmap, bg, |c| dialog(c, below, field, overlay));
+                assert_eq!(
+                    damage == FrameDamage::Full,
+                    full,
+                    "frame {i} at {scale}: {damage:?}"
+                );
+                assert_ne!(damage, FrameDamage::None, "frame {i} at {scale}");
+                let mut reference = Pixmap::new(480, 300, scale);
+                let mut c = reference.canvas();
+                c.clear(bg);
+                dialog(&mut c, below, field, overlay);
+                assert!(
+                    pixmap.data == reference.data,
+                    "frame {i} at {scale} differs"
+                );
+            }
+            let same = painter.paint(&mut pixmap, bg, |c| dialog(c, 99, 40.0, false));
+            assert_eq!(same, FrameDamage::None);
+        }
+    }
+
+    #[test]
+    fn a_blur_over_an_unhashed_call_is_never_reused() {
+        let mut painter = FramePainter::new();
+        let mut pixmap = Pixmap::new(200, 100, 1.0);
+        let frame = |c: &mut Canvas<'_>| {
+            let _ = c.read_pixel(crate::Point::ZERO);
+            c.blur_backdrop(Rect::new(0.0, 0.0, 60.0, 60.0), CornerRadii::ZERO, 4.0);
+        };
+        for _ in 0..3 {
+            let damage = painter.paint(&mut pixmap, Color::BLACK, frame);
+            assert_eq!(damage, FrameDamage::Full);
+        }
     }
 
     #[test]
