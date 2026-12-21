@@ -145,3 +145,27 @@ fn context_menu_and_file_drop_reach_the_child_under_the_pointer() {
     }
     assert!(first_log.borrow().events.is_empty());
 }
+
+#[test]
+fn a_slider_released_outside_a_scroll_viewport_keeps_its_value() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    let mut view = Scrollable::new(Slider::new(0., 100., 0.));
+    let r = Rect::new(20., 20., 200., 64.);
+    let slider = view.layout(r, &c).children[0].bounds;
+    let inside = Point::new(slider.center().x, slider.center().y);
+    let outside = Point::new(slider.center().x + 40., r.bottom() + 80.);
+    view.handle_event(&press(inside), &c);
+    view.handle_event(&Event::PointerMove(outside), &c);
+    let dragged = view.child.value();
+    assert!(dragged > 50. && dragged < 100., "{dragged}");
+    view.handle_event(
+        &Event::PointerUp {
+            pos: outside,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        },
+        &c,
+    );
+    assert_eq!(view.child.value(), dragged);
+}
