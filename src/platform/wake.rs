@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use super::chrome::{WindowChrome, WindowControl, WindowUpdates};
 use crate::event::{Event, UserEvent};
@@ -44,6 +44,42 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     requests: AtomicU64,
+}
+
+/// The windows of native backends.
+static NATIVE: Registry = Registry(Mutex::new(Vec::new()));
+
+struct Registry(Mutex<Vec<Weak<Shared>>>);
+
+impl Registry {
+    fn add(&self, handle: &WindowHandle) {
+        let mut list = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|w| w.strong_count() > 0);
+        list.push(Arc::downgrade(&handle.shared));
+    }
+
+    fn request_redraw(&self) {
+        // Collected first: a notifier must not run under the list lock.
+        let handles: Vec<WindowHandle> = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|w| {
+                Some(WindowHandle {
+                    shared: w.upgrade()?,
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.request_redraw();
+        }
+    }
+}
+
+/// Repaints every open native window.
+pub(crate) fn redraw_native_windows() {
+    NATIVE.request_redraw();
 }
 
 /// Cloneable, `Send + Sync` handle used to wake a window from any thread.
@@ -274,6 +310,14 @@ impl WindowHandle {
         }
     }
 
+    /// [`Self::bind`] for a native window, called on its UI thread. The window is
+    /// repainted when work that thread did not wait for (a fallback font) is ready.
+    pub(crate) fn bind_native(&self, notify: Waker) {
+        crate::font_fallback::mark_native_thread();
+        NATIVE.add(self);
+        self.bind(notify);
+    }
+
     /// Stops accepting requests and drops queued work. Called by backends on window close.
     pub fn close(&self) {
         let mut state = self.lock();
@@ -306,5 +350,29 @@ impl WindowHandle {
             dispatch(&Event::Wake);
         }
         Some(redraw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn registered_windows_are_redrawn_until_closed() {
+        let registry = Registry(Mutex::new(Vec::new()));
+        let handle = WindowHandle::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&wakes);
+        handle.bind(Arc::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+        registry.add(&handle);
+        registry.request_redraw();
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(handle.drain(|_| {}), Some(true));
+        handle.close();
+        registry.request_redraw();
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
     }
 }

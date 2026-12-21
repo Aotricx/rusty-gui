@@ -207,59 +207,6 @@ impl TrueTypeFont {
         (id != 0 && (ch.is_whitespace() || self.has_outline(id))).then_some(id)
     }
 
-    /// Merged ranges of the characters [`Self::drawable`] accepts, so a face that is dropped
-    /// can be found again.
-    pub(crate) fn coverage(&self) -> Vec<(u32, u32)> {
-        let Some((fmt, sub_off)) = self.cmap else {
-            return Vec::new();
-        };
-        let mut segments = Vec::new();
-        if fmt == 12 {
-            let count = read_u32(&self.data, sub_off + 12).unwrap_or(0) as usize;
-            for i in 0..count.min(1 << 16) {
-                let rec = sub_off + 16 + i * 12;
-                let (Some(start), Some(end)) =
-                    (read_u32(&self.data, rec), read_u32(&self.data, rec + 4))
-                else {
-                    break;
-                };
-                segments.push((start, end));
-            }
-        } else {
-            let count = usize::from(read_u16(&self.data, sub_off + 6).unwrap_or(0)) / 2;
-            let ends = sub_off + 14;
-            let starts = ends + count * 2 + 2;
-            for i in 0..count {
-                let (Some(start), Some(end)) = (
-                    read_u16(&self.data, starts + i * 2),
-                    read_u16(&self.data, ends + i * 2),
-                ) else {
-                    break;
-                };
-                segments.push((u32::from(start), u32::from(end)));
-            }
-        }
-        let mut out: Vec<(u32, u32)> = Vec::new();
-        // Bounds the walk when a malformed table repeats or widens its segments.
-        let mut budget = 1usize << 18;
-        for (start, end) in segments {
-            for cp in start..=end.min(0x10_FFFF) {
-                if budget == 0 {
-                    return out;
-                }
-                budget -= 1;
-                if char::from_u32(cp).and_then(|c| self.drawable(c)).is_none() {
-                    continue;
-                }
-                match out.last_mut() {
-                    Some(last) if last.1 + 1 == cp => last.1 = cp,
-                    _ => out.push((cp, cp)),
-                }
-            }
-        }
-        out
-    }
-
     /// Returns horizontal advance width in pixels for `glyph_id` at `px_size`.
     #[must_use]
     pub fn advance_px(&self, glyph_id: u16, px_size: f32) -> f32 {
@@ -896,6 +843,50 @@ fn embolden_horizontal(buf: &mut [u8], width: usize, height: usize, amount: f32)
     buf.copy_from_slice(&tmp);
 }
 
+/// Sorted, disjoint ranges of the characters a `cmap` table has segments for. A
+/// superset of what its face draws: a segment can still map a character to nothing.
+pub(crate) fn cmap_coverage(cmap: &[u8]) -> Vec<(u32, u32)> {
+    let Some((fmt, sub_off)) = TrueTypeFont::select_cmap(cmap, 0) else {
+        return Vec::new();
+    };
+    let mut segments = Vec::new();
+    if fmt == 12 {
+        let count = read_u32(cmap, sub_off + 12).unwrap_or(0) as usize;
+        for i in 0..count.min(1 << 16) {
+            let rec = sub_off + 16 + i * 12;
+            let (Some(start), Some(end)) = (read_u32(cmap, rec), read_u32(cmap, rec + 4)) else {
+                break;
+            };
+            segments.push((start, end));
+        }
+    } else {
+        let count = usize::from(read_u16(cmap, sub_off + 6).unwrap_or(0)) / 2;
+        let ends = sub_off + 14;
+        let starts = ends + count * 2 + 2;
+        for i in 0..count {
+            let (Some(start), Some(end)) =
+                (read_u16(cmap, starts + i * 2), read_u16(cmap, ends + i * 2))
+            else {
+                break;
+            };
+            // 0xFFFF only closes the table.
+            if start != 0xFFFF {
+                segments.push((u32::from(start), u32::from(end)));
+            }
+        }
+    }
+    segments.retain(|&(start, end)| start <= end && start <= 0x10_FFFF);
+    segments.sort_unstable();
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (start, end) in segments {
+        match out.last_mut() {
+            Some(last) if start <= last.1.saturating_add(1) => last.1 = last.1.max(end),
+            _ => out.push((start, end)),
+        }
+    }
+    out
+}
+
 fn lookup_cmap_format4(data: &[u8], sub_off: usize, cp: u16) -> Option<u16> {
     let seg_count = usize::from(read_u16(data, sub_off + 6)?) / 2;
     let end_codes_off = sub_off + 14;
@@ -1120,7 +1111,13 @@ mod tests {
             panic!("the test font parses");
         };
         assert_eq!((font.glyph_index('A'), font.glyph_index('B')), (1, 0));
-        assert_eq!(font.coverage(), vec![(65, 65), (67, 67)]);
+        let data = testfont::build(&['A', 'C'], 1000, &[testfont::square()], None);
+        let cmap = data[12..]
+            .chunks_exact(16)
+            .find(|record| record.starts_with(b"cmap"))
+            .and_then(|record| read_u32(record, 8));
+        let cmap = &data[cmap.unwrap_or(0) as usize..];
+        assert_eq!(cmap_coverage(cmap), vec![(65, 65), (67, 67)]);
         assert!(!font.rasterize(1, 100., 0.).coverage.is_empty());
     }
 

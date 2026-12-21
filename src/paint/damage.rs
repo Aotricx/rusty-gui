@@ -240,6 +240,8 @@ impl FrameDamage {
 pub struct FramePainter {
     previous: Vec<u64>,
     key: (u32, u32, u32),
+    /// Font generation of the last frame: the same text can draw other glyphs after it.
+    font_generation: u64,
     off: Option<bool>,
     /// Whether the last frame was layered (its pixmap holds the foreground only).
     layered: bool,
@@ -369,6 +371,14 @@ impl FramePainter {
         self.blurs.clear();
     }
 
+    fn check_fonts(&mut self) {
+        let generation = crate::font::generation();
+        if generation != self.font_generation {
+            self.font_generation = generation;
+            self.invalidate();
+        }
+    }
+
     /// Paints one frame onto `pixmap` over background `bg` using `paint`, which draws the whole
     /// window and may be called several times. Returns what changed.
     pub fn paint(
@@ -377,6 +387,7 @@ impl FramePainter {
         bg: Color,
         mut paint: impl FnMut(&mut Canvas<'_>),
     ) -> FrameDamage {
+        self.check_fonts();
         if self.layered {
             self.layered = false;
             self.previous.clear();
@@ -422,6 +433,7 @@ impl FramePainter {
         if !self.enabled() {
             return None;
         }
+        self.check_fonts();
         let (lw, lh) = Self::logical(pixmap);
         sink.begin();
         let started = crate::runtime::Instant::now();

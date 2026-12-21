@@ -105,7 +105,8 @@ pub(in crate::platform) mod desktop {
             widget: impl Widget + 'static,
         ) -> Result<Self, String> {
             let surface = surface(config.width, config.height)?;
-            let handle = config.handle.clone();
+            // Every window has one, so a late fallback font can repaint it.
+            let handle = Some(config.handle.clone().unwrap_or_default());
             let preference = MotionPreference::new(&config.theme);
             let mut host = Self {
                 handle,
@@ -354,9 +355,14 @@ pub(in crate::platform) mod desktop {
                 crate::paint::record_native(self.widget.as_ref(), &ctx, bounds.size(), bg)
             };
             let mut scene_rects = None;
-            if let Some(scene) = self.scene.as_ref().or(recorded.as_ref()) {
+            let recorded = recorded.map(std::sync::Arc::new);
+            if let Some(scene) = self.scene.as_ref().or(recorded.as_deref()) {
                 self.painter.invalidate();
-                let change = self.tracker.compute(scene);
+                // A recorded scene is only made when the window has no scene of its own.
+                let change = match &recorded {
+                    Some(owned) => self.tracker.compute_shared(owned.clone()),
+                    None => self.tracker.compute(scene),
+                };
                 if CpuRenderer::new()
                     .render(&mut self.surface, scene, &change)
                     .is_ok()
@@ -1968,7 +1974,7 @@ mod x11 {
             host.update_motion(self.conn.reduced_motion());
             if let Some(handle) = host.handle() {
                 let wake = Arc::clone(&self.wake);
-                handle.bind(Arc::new(move || wake.poke()));
+                handle.bind_native(Arc::new(move || wake.poke()));
             }
             self.slots.push(Slot {
                 id,

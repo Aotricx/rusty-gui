@@ -204,6 +204,24 @@ pub(crate) fn shaped_lines() -> usize {
     SHAPED_LINES.get()
 }
 
+/// Whether built-in candidate `index` is worth reading for `ch`: its `cmap` alone
+/// answers, so a character no face has costs no whole file.
+fn candidate_may_draw(index: usize, ch: char) -> bool {
+    static COVERAGE: [OnceLock<Vec<(u32, u32)>>; CANDIDATES.len()] =
+        [const { OnceLock::new() }; CANDIDATES.len()];
+    if FACES[index].get().is_some() {
+        return true;
+    }
+    let ranges = COVERAGE[index].get_or_init(|| {
+        let path = std::path::Path::new(CANDIDATES[index]);
+        crate::font_fallback::file_coverage(path, u64::MAX)
+            .into_iter()
+            .find_map(|(face, ranges)| (face == 0).then_some(ranges))
+            .unwrap_or_default()
+    });
+    crate::font_fallback::covers(ranges, ch)
+}
+
 fn primary() -> Option<usize> {
     static PRIMARY: OnceLock<Option<usize>> = OnceLock::new();
     *PRIMARY.get_or_init(|| (0..FACES.len()).find(|&i| face(i).is_some()))
@@ -228,6 +246,9 @@ fn resolve(ch: char, chain: &Chain) -> (usize, u16) {
         return (chain.head.unwrap_or(usize::MAX), 0);
     };
     for i in first..FACES.len() {
+        if !candidate_may_draw(i, ch) {
+            continue;
+        }
         if let Some(f) = face(i) {
             let id = f.glyph_index(ch);
             if id != 0 {
@@ -444,7 +465,12 @@ pub fn default_mono_family() -> Option<String> {
     default_mono().map(|f| f.name.clone())
 }
 
-/// Incremented every time a family selection changes. Widgets and hosts that cache text
+/// Drops cached shaping after a fallback face arrives.
+pub(crate) fn invalidate_shaping() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Incremented every time a family selection changes or a late fallback face arrives. Widgets and hosts that cache text
 /// measurements should key them on this value; after changing it call
 /// [`WindowHandle::request_redraw`](crate::platform::WindowHandle::request_redraw) so every
 /// window lays out again.
