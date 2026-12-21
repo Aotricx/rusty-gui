@@ -114,8 +114,22 @@ pub fn ops_to_path(ops: &[Op]) -> Path {
     b.build()
 }
 
-/// Splits stroked polylines into dashes of `on`/`off` length.
+/// Most dashes one stroke is split into.
+const MAX_DASHES: f32 = 20_000.;
+
+/// Splits stroked polylines into dashes of `on`/`off` length. A pattern that is not
+/// positive and finite, or that would exceed 20,000 dashes, leaves the lines solid.
 pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
+    let total: f32 = polylines
+        .iter()
+        .flat_map(|l| l.points.windows(2))
+        .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
+        .sum();
+    let usable = |v: f32| v.is_finite() && v > 0.;
+    let count = total / (on + off);
+    if !usable(on) || !usable(off) || count.is_nan() || count > MAX_DASHES {
+        return polylines.to_vec();
+    }
     let mut out = Vec::new();
     for line in polylines {
         let mut pts = line.points.clone();
