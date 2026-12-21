@@ -6,8 +6,9 @@ use super::{
     copy_size, draw_icon,
 };
 use crate::{
-    Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets,
-    Key, LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessRole, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    UiContext, Widget, WidgetId, WidgetRole,
     clipboard::Clipboard,
     font,
     input::CursorIcon,
@@ -374,6 +375,21 @@ impl MarkdownView {
         self.clipboard = Some(shared);
         self
     }
+    /// Whether the last layout offered a link.
+    pub(crate) fn has_links(&self) -> bool {
+        self.page
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::Link(_)))
+    }
+    /// Puts the keyboard on the first or last action.
+    pub(crate) fn focus_edge(&mut self, first: bool) {
+        self.active = if first {
+            (!self.page.actions.is_empty()).then_some(0)
+        } else {
+            self.page.actions.len().checked_sub(1)
+        };
+    }
     /// Takes the latest unconsumed link activation.
     pub fn take_activated_link(&mut self) -> Option<String> {
         self.activated.take()
@@ -497,15 +513,19 @@ impl MarkdownView {
             y += s.s3;
         }
         for &(r, a) in &page.hits {
-            let name = match page.actions[a] {
-                Action::Link(_) => "Link",
-                Action::Task(_) => "Task",
+            let (name, semantics) = match &page.actions[a] {
+                // The destination is read out before anyone follows it.
+                Action::Link(url) => (
+                    "Link",
+                    Some(Semantics::new(AccessRole::Link).described(url.clone())),
+                ),
+                Action::Task(_) => ("Task", None),
                 Action::Copy(_) => continue,
             };
-            children.push(
-                LayoutNode::new(WidgetId::next(), name, WidgetRole::Control, r)
-                    .with_contrast(p.text, p.bg, false),
-            );
+            let mut node = LayoutNode::new(self.id.derived(a as u32), name, WidgetRole::Control, r)
+                .with_contrast(p.text, p.bg, false);
+            node.semantics = semantics;
+            children.push(node);
         }
         self.limit = (y - s.s3 + self.offset - inner.bottom()).max(0.);
         // An action that is no longer the same one must not receive the press or focus.
@@ -859,6 +879,32 @@ impl Widget for MarkdownView {
             );
         }
         c.pop_clip();
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let hit = self
+            .page
+            .hits
+            .iter()
+            .map(|&(_, a)| a)
+            .find(|&a| self.id.derived(a as u32) == target);
+        let Some(a) = hit else {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        };
+        match action {
+            AccessAction::Press => self.activate(a),
+            AccessAction::Focus => {}
+            _ => return EventResponse::IGNORED,
+        }
+        self.active = Some(a);
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let mut resp = self.input(e, ctx);
