@@ -221,3 +221,68 @@ fn modal_blocks_context_trigger_and_shortcut() {
     assert!(host.dispatch(&shortcut).handled);
     assert_eq!(host.widget.take_action().as_deref(), Some("remove"));
 }
+
+#[test]
+fn standard_menu_roles_keep_their_ids_labels_and_shortcuts() {
+    assert_eq!(MenuRole::ALL.len(), 15);
+    for role in MenuRole::ALL {
+        assert_eq!(MenuRole::from_id(role.id()), Some(role));
+        assert!(role.id().starts_with("rusty.role."));
+        let NativeMenuItem::Action {
+            id,
+            label,
+            shortcut,
+            enabled,
+            checked,
+        } = NativeMenuItem::role(role, "Symbiotes")
+        else {
+            panic!("A role is an action");
+        };
+        assert_eq!(id, role.id());
+        assert_eq!(label, role.label("Symbiotes"));
+        assert_eq!(shortcut.as_deref(), role.shortcut());
+        assert!(enabled && !checked);
+    }
+    assert_eq!(MenuRole::from_id("open"), None);
+    assert_eq!(MenuRole::About.label("Symbiotes"), "About Symbiotes");
+    assert_eq!(MenuRole::Hide.label("Symbiotes"), "Hide Symbiotes");
+    assert_eq!(MenuRole::HideOthers.label("Symbiotes"), "Hide Others");
+    assert_eq!(MenuRole::ShowAll.label("Symbiotes"), "Show All");
+    assert_eq!(MenuRole::BringAllToFront.label("x"), "Bring All to Front");
+    assert_eq!(MenuRole::HideOthers.shortcut(), Some("Alt+Cmd+H"));
+    assert_eq!(MenuRole::Redo.shortcut(), Some("Shift+Cmd+Z"));
+    assert_eq!(
+        MenuRole::PasteAndMatchStyle.shortcut(),
+        Some("Alt+Shift+Cmd+V")
+    );
+    assert_eq!(MenuRole::Delete.shortcut(), None);
+    assert_eq!(MenuRole::Zoom.shortcut(), None);
+    // Edit roles reach the focused editor as the shortcut it already handles.
+    let copy = MenuRole::Copy.key_event().expect("copy key");
+    assert!(
+        matches!(copy, Event::KeyDown { key: Key::Character('c'), modifiers, .. } if modifiers.meta && !modifiers.shift)
+    );
+    let redo = MenuRole::Redo.key_event().expect("redo key");
+    assert!(
+        matches!(redo, Event::KeyDown { key: Key::Character('z'), modifiers, .. } if modifiers.meta && modifiers.shift)
+    );
+    assert!(matches!(
+        MenuRole::Delete.key_event(),
+        Some(Event::KeyDown {
+            key: Key::Delete,
+            ..
+        })
+    ));
+    assert!(MenuRole::About.key_event().is_none());
+    assert!(MenuRole::Minimize.key_event().is_none());
+}
+
+#[test]
+fn guarded_close_and_quit_requests_use_reserved_menu_actions() {
+    assert_ne!(CLOSE_REQUESTED, QUIT_REQUESTED);
+    assert!(MenuRole::from_id(CLOSE_REQUESTED).is_none());
+    assert!(MenuRole::from_id(QUIT_REQUESTED).is_none());
+    // Without a native application the dock menu cannot be installed.
+    #[cfg(not(target_os = "macos"))]
+    assert!(install_dock_menu(&NativeMenu::new("Dock", vec![])).is_err());
+}

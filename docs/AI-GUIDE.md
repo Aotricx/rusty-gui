@@ -157,6 +157,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |
 | Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
+| Standard menu roles, Dock menu, quit guard | `NativeMenuItem::role(MenuRole::Copy, app)`, `install_dock_menu(&menu)`, `MacWindowExecutor::set_close_guard(id, true)` | Roles go to AppKit or the focused editor; a guarded window receives `MenuAction(CLOSE_REQUESTED)` / `MenuAction(QUIT_REQUESTED)` instead of closing or terminating |
 
 ---
 

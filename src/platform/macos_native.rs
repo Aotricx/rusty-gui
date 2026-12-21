@@ -263,7 +263,11 @@ extern "C" fn activate(_: Id, _: Sel, sender: Id) {
         if win.is_null() {
             win = msg_id(app, sel("mainWindow"));
         }
-        let view = msg_id(win, sel("contentView"));
+        let mut view = msg_id(win, sel("contentView"));
+        // The Dock menu works while no window is key or main.
+        if live(view).is_none() {
+            view = any_view().unwrap_or(view);
+        }
         let Some(state) = live(view) else { return };
         if state.try_borrow().is_ok() {
             dispatch_live_event(view, &Event::MenuAction(id));
@@ -343,14 +347,52 @@ pub(super) unsafe fn build_menu_for(
         let set: unsafe extern "C" fn(Id, Sel, usize) =
             std::mem::transmute(objc_msgSend as *const c_void);
         for item in items {
-            let row = match item {
-                NativeMenuItem::Action {
-                    id,
-                    label,
-                    shortcut: hint,
-                    enabled,
-                    checked,
-                } => {
+            let role = match item {
+                NativeMenuItem::Action { id, .. } => MenuRole::from_id(id),
+                _ => None,
+            };
+            let row = match (item, role) {
+                (
+                    NativeMenuItem::Action {
+                        label,
+                        shortcut: hint,
+                        enabled,
+                        checked,
+                        ..
+                    },
+                    Some(role),
+                ) => {
+                    let (key, mask) = shortcut(hint.as_deref().unwrap_or_default());
+                    let row = menu_item(label, &key, sel(role_selector(role)));
+                    // Application roles go to NSApp; the others travel the responder chain to
+                    // the key window and its focused view.
+                    let app_target = matches!(
+                        role,
+                        MenuRole::About
+                            | MenuRole::Hide
+                            | MenuRole::HideOthers
+                            | MenuRole::ShowAll
+                            | MenuRole::BringAllToFront
+                    );
+                    if app_target {
+                        let app = msg_id(cls("NSApplication"), sel("sharedApplication"));
+                        msg_void_id(row, sel("setTarget:"), app);
+                    }
+                    msg_void_bool(row, sel("setEnabled:"), *enabled as Bool);
+                    set(row, sel("setKeyEquivalentModifierMask:"), mask);
+                    set(row, sel("setState:"), usize::from(*checked));
+                    row
+                }
+                (
+                    NativeMenuItem::Action {
+                        id,
+                        label,
+                        shortcut: hint,
+                        enabled,
+                        checked,
+                    },
+                    None,
+                ) => {
                     let (key, mask) = shortcut(hint.as_deref().unwrap_or_default());
                     let row = menu_item(label, &key, action_sel);
                     msg_void_id(row, sel("setTarget:"), target);
@@ -360,8 +402,8 @@ pub(super) unsafe fn build_menu_for(
                     set(row, sel("setState:"), usize::from(*checked));
                     row
                 }
-                NativeMenuItem::Separator => msg_id(cls("NSMenuItem"), sel("separatorItem")),
-                NativeMenuItem::Submenu { label, items } => {
+                (NativeMenuItem::Separator, _) => msg_id(cls("NSMenuItem"), sel("separatorItem")),
+                (NativeMenuItem::Submenu { label, items }, _) => {
                     submenu_for(label, items, target, action_sel)
                 }
             };
@@ -370,6 +412,69 @@ pub(super) unsafe fn build_menu_for(
         msg_id(menu, sel("autorelease"))
     }
 }
+/// The AppKit action a standard role sends.
+fn role_selector(role: MenuRole) -> &'static str {
+    match role {
+        MenuRole::About => "orderFrontStandardAboutPanel:",
+        MenuRole::Hide => "hide:",
+        MenuRole::HideOthers => "hideOtherApplications:",
+        MenuRole::ShowAll => "unhideAllApplications:",
+        MenuRole::Undo => "undo:",
+        MenuRole::Redo => "redo:",
+        MenuRole::Cut => "cut:",
+        MenuRole::Copy => "copy:",
+        MenuRole::Paste => "paste:",
+        MenuRole::PasteAndMatchStyle => "pasteAsPlainText:",
+        MenuRole::Delete => "delete:",
+        MenuRole::SelectAll => "selectAll:",
+        MenuRole::Minimize => "performMiniaturize:",
+        MenuRole::Zoom => "performZoom:",
+        MenuRole::BringAllToFront => "arrangeInFront:",
+    }
+}
+
+/// An editing role chosen from the menu reaches the focused widget as its shortcut.
+extern "C" fn edit_role(view: Id, cmd: Sel, _sender: Id) {
+    let Some(role) = [
+        MenuRole::Undo,
+        MenuRole::Redo,
+        MenuRole::Cut,
+        MenuRole::Copy,
+        MenuRole::Paste,
+        MenuRole::PasteAndMatchStyle,
+        MenuRole::Delete,
+        MenuRole::SelectAll,
+    ]
+    .into_iter()
+    .find(|role| sel(role_selector(*role)) == cmd) else {
+        return;
+    };
+    if let Some(event) = role.key_event() {
+        dispatch_live_event(view, &event);
+    }
+}
+
+thread_local! {static DOCK:Cell<Id>=const{Cell::new(ptr::null_mut())};}
+
+/// `applicationDockMenu:` answers the menu set by [`install_dock_menu`].
+pub(super) extern "C" fn dock_menu(_delegate: Id, _cmd: Sel, _app: Id) -> Id {
+    DOCK.get()
+}
+
+/// Replaces the extra items AppKit shows above the standard ones in the Dock icon's menu.
+/// Actions arrive as [`Event::MenuAction`] at the key, main or first live window.
+pub fn install_dock_menu(menu: &NativeMenu) -> Result<(), String> {
+    let (_pool, _) = appkit()?;
+    unsafe {
+        let built = msg_id(build_menu(&menu.label, &menu.items), sel("retain"));
+        let old = DOCK.replace(built);
+        if !old.is_null() {
+            msg_void(old, sel("release"));
+        }
+    }
+    Ok(())
+}
+
 /// Replaces the application's main menu on the main thread.
 pub fn install_menu_bar(bar: &NativeMenuBar) -> Result<(), String> {
     let (_pool, app) = appkit()?;
@@ -558,6 +663,23 @@ pub(super) fn register(view: Id, bool_arg: &CStr) {
             activate as *const c_void,
             c"v@:@".as_ptr(),
         );
+        for role in [
+            MenuRole::Undo,
+            MenuRole::Redo,
+            MenuRole::Cut,
+            MenuRole::Copy,
+            MenuRole::Paste,
+            MenuRole::PasteAndMatchStyle,
+            MenuRole::Delete,
+            MenuRole::SelectAll,
+        ] {
+            class_addMethod(
+                view,
+                sel(role_selector(role)),
+                edit_role as *const c_void,
+                c"v@:@".as_ptr(),
+            );
+        }
         let protocol = objc_getProtocol(c"NSDraggingDestination".as_ptr());
         if !protocol.is_null() {
             class_addProtocol(view, protocol);

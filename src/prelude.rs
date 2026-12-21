@@ -61,8 +61,9 @@ pub use crate::overlay::{
 };
 pub use crate::paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use crate::platform::dialogs::{
-    DialogKind, FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
-    install_menu_bar, install_tray, remove_tray, show_context_menu,
+    CLOSE_REQUESTED, DialogKind, FileDialog, FileFilter, MenuRole, NativeMenu, NativeMenuBar,
+    NativeMenuItem, QUIT_REQUESTED, TrayMenuConfig, install_dock_menu, install_menu_bar,
+    install_tray, remove_tray, show_context_menu,
 };
 pub use crate::platform::{
     ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,

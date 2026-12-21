@@ -155,6 +155,8 @@ pub(super) struct LiveState {
 struct Host {
     // Only opted-in windows. The value records whether user close ordered the window out.
     hide_on_close: HashMap<WindowId, bool>,
+    // Windows whose user close and application termination ask the widget first.
+    close_guard: std::collections::BTreeSet<WindowId>,
     views: HashMap<usize, WindowId>,
     windows: HashMap<WindowId, Rc<RefCell<LiveState>>>,
 }
@@ -191,16 +193,64 @@ pub(super) fn live(view: Id) -> Option<Rc<RefCell<LiveState>>> {
 // NSWindow asks this only for a user close (including performClose:).
 // A direct close or application termination retains AppKit's usual lifecycle.
 extern "C" fn window_should_close(view: Id, _cmd: Sel, window: Id) -> Bool {
-    let hide = HOST.with_borrow_mut(|h| {
-        let id = *h.views.get(&(view as usize))?;
-        *h.hide_on_close.get_mut(&id)? = true;
-        Some(())
+    let (hide, guarded) = HOST.with_borrow_mut(|h| {
+        let Some(&id) = h.views.get(&(view as usize)) else {
+            return (None, false);
+        };
+        let hide = h.hide_on_close.get_mut(&id).map(|hidden| *hidden = true);
+        (hide, h.close_guard.contains(&id))
     });
     if hide.is_none() {
+        if guarded {
+            // The widget answers: it may confirm, then quit or close the window itself.
+            request(view, super::dialogs::CLOSE_REQUESTED);
+            return NO;
+        }
         return YES;
     }
     unsafe { msg_void_id(window, sel("orderOut:"), ptr::null_mut()) };
     NO
+}
+
+/// Deliver a lifecycle request to `view` now, or on the next loop turn when a widget callback
+/// holds its state (a synchronous close from inside an event).
+pub(super) fn request(view: Id, id: &'static str) {
+    let event = Event::MenuAction(id.into());
+    let busy = live(view).is_some_and(|state| state.try_borrow().is_err());
+    if busy {
+        let address = view as usize;
+        MacWindowExecutor::defer(move |_| {
+            dispatch_live_event(address as Id, &event);
+        });
+    } else {
+        dispatch_live_event(view, &event);
+    }
+}
+
+/// The first guarded window's view, which answers application termination requests.
+fn guarded_view() -> Option<Id> {
+    HOST.with_borrow(|h| {
+        let id = h.close_guard.iter().next()?;
+        h.views
+            .iter()
+            .find_map(|(&view, window)| (window == id).then_some(view as Id))
+    })
+}
+
+/// A live view for application-level menu commands when no window is key or main (the Dock).
+pub(super) fn any_view() -> Option<Id> {
+    guarded_view().or_else(|| HOST.with_borrow(|h| h.views.keys().min().map(|&v| v as Id)))
+}
+
+// NSApplicationTerminateReply: NSTerminateCancel = 0, NSTerminateNow = 1.
+extern "C" fn app_should_terminate(_delegate: Id, _cmd: Sel, _app: Id) -> usize {
+    match guarded_view() {
+        Some(view) => {
+            request(view, super::dialogs::QUIT_REQUESTED);
+            0
+        }
+        None => 1,
+    }
 }
 
 extern "C" fn app_reopen(_delegate: Id, _cmd: Sel, _app: Id, _visible: Bool) -> Bool {
@@ -244,6 +294,7 @@ extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
     let removed = HOST.with_borrow_mut(|host| {
         let id = host.views.remove(&(view as usize))?;
         host.hide_on_close.remove(&id);
+        host.close_guard.remove(&id);
         host.windows.remove(&id)
     });
     drop(removed);
@@ -1679,6 +1730,18 @@ pub(super) fn register_objc_classes() {
                 app_should_terminate_after_last_window as *const c_void,
                 bool_arg.as_ptr(),
             );
+            class_addMethod(
+                delegate,
+                sel("applicationShouldTerminate:"),
+                app_should_terminate as *const c_void,
+                c"Q@:@".as_ptr(),
+            );
+            class_addMethod(
+                delegate,
+                sel("applicationDockMenu:"),
+                super::macos_native::dock_menu as *const c_void,
+                c"@@:@".as_ptr(),
+            );
             let reopen = if cfg!(target_arch = "aarch64") {
                 c"B@:@B"
             } else {
@@ -2081,6 +2144,29 @@ impl MacWindowExecutor {
         Ok(())
     }
 
+    /// Ask before a user close (the close button, performClose:) or application termination
+    /// (the Dock's Quit, logout, `terminate:`) ends this window. The window receives
+    /// [`crate::Event::MenuAction`] with [`super::dialogs::CLOSE_REQUESTED`] or
+    /// [`super::dialogs::QUIT_REQUESTED`] instead, and decides itself. Hide-on-close takes
+    /// precedence for the close button. Explicit [`WindowAction::Close`] still closes.
+    pub fn set_close_guard(&mut self, id: WindowId, enabled: bool) -> Result<(), WindowError> {
+        Self::view(id)?;
+        HOST.with_borrow_mut(|h| {
+            if enabled {
+                h.close_guard.insert(id);
+            } else {
+                h.close_guard.remove(&id);
+            }
+        });
+        Ok(())
+    }
+
+    /// Whether [`Self::set_close_guard`] is on for `id`.
+    #[must_use]
+    pub fn close_guarded(id: WindowId) -> bool {
+        HOST.with_borrow(|h| h.close_guard.contains(&id))
+    }
+
     /// Request the same close AppKit performs when the user clicks the close button.
     pub fn perform_close(&mut self, id: WindowId) -> Result<(), WindowError> {
         let view = Self::view(id)?;
@@ -2335,6 +2421,89 @@ mod tests {
         assert!(live(views[1]).is_some());
         window_will_close(views[1], ptr::null_mut(), ptr::null_mut());
         assert!(HOST.with_borrow(|h| h.views.is_empty() && h.windows.is_empty()));
+    }
+
+    #[test]
+    fn guarded_windows_answer_close_and_termination_themselves() {
+        struct Recorder(crate::WidgetId, Rc<RefCell<Vec<String>>>);
+        impl crate::Widget for Recorder {
+            fn id(&self) -> crate::WidgetId {
+                self.0
+            }
+            fn measure(&self, _: crate::Constraints, _: &UiContext<'_>) -> Size {
+                Size::ZERO
+            }
+            fn layout(&mut self, r: crate::Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+                crate::LayoutNode::new(self.0, "Recorder", crate::WidgetRole::Container, r)
+            }
+            fn paint(&self, _: &mut crate::Canvas<'_>, _: &UiContext<'_>) {}
+            fn handle_event(&mut self, event: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+                if let Event::MenuAction(id) = event {
+                    self.1.borrow_mut().push(id.clone());
+                }
+                crate::EventResponse::IGNORED
+            }
+        }
+        let mut token = 0u8;
+        let view: Id = (&mut token as *mut u8).cast();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        register_view(
+            view,
+            LiveState {
+                input: Default::default(),
+                timer: None,
+                ime: Default::default(),
+                anchor: None,
+                preference: MotionPreference::new(&crate::Theme::default_light()),
+                window: WindowState::new(WindowSettings::default()),
+                widget: Some(Box::new(Recorder(crate::WidgetId::next(), seen.clone()))),
+                pixmap: Pixmap::new(1, 1, 1.),
+                painter: crate::paint::FramePainter::new(),
+                metal: None,
+                handle: None,
+                present: Default::default(),
+                ax: Default::default(),
+            },
+        );
+        // A Dock Quit arrives while another application is active.
+        if let Some(state) = live(view) {
+            state.borrow_mut().input.blurred = true;
+        }
+        let id = HOST.with_borrow(|h| h.views[&(view as usize)]);
+        // Unguarded: AppKit closes and terminates as usual.
+        assert_eq!(
+            window_should_close(view, ptr::null_mut(), ptr::null_mut()),
+            YES
+        );
+        assert_eq!(
+            app_should_terminate(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            1
+        );
+        assert!(seen.borrow().is_empty());
+        HOST.with_borrow_mut(|h| h.close_guard.insert(id));
+        assert!(MacWindowExecutor::close_guarded(id));
+        assert_eq!(
+            window_should_close(view, ptr::null_mut(), ptr::null_mut()),
+            NO
+        );
+        assert_eq!(
+            app_should_terminate(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            0
+        );
+        assert_eq!(
+            *seen.borrow(),
+            [
+                super::super::dialogs::CLOSE_REQUESTED,
+                super::super::dialogs::QUIT_REQUESTED
+            ]
+        );
+        assert_eq!(any_view(), Some(view));
+        window_will_close(view, ptr::null_mut(), ptr::null_mut());
+        assert!(!MacWindowExecutor::close_guarded(id));
+        assert_eq!(
+            app_should_terminate(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            1
+        );
     }
 
     #[test]
