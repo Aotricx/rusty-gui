@@ -735,15 +735,15 @@ impl Widget for FileBrowser {
                         self.focus = Files;
                         return EventResponse::HANDLED_REPAINT;
                     }
-                    Key::ArrowLeft if modifiers.alt => {
+                    Key::ArrowLeft if modifiers.alt && self.focus != Search => {
                         self.back();
                         return EventResponse::HANDLED_REPAINT;
                     }
-                    Key::ArrowRight if modifiers.alt => {
+                    Key::ArrowRight if modifiers.alt && self.focus != Search => {
                         self.forward();
                         return EventResponse::HANDLED_REPAINT;
                     }
-                    Key::ArrowUp if modifiers.primary() => {
+                    Key::ArrowUp if modifiers.primary() && self.focus != Search => {
                         self.parent();
                         return EventResponse::HANDLED_REPAINT;
                     }
