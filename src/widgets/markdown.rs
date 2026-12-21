@@ -34,6 +34,7 @@ struct Fragment {
     inset: f32,
 }
 
+#[derive(PartialEq)]
 enum Action {
     Link(String),
     Task(usize),
@@ -279,6 +280,26 @@ pub struct MarkdownView {
     pressed: Option<usize>,
     activated: Option<String>,
     toggled: Option<(usize, bool)>,
+    clipboard: Option<Rc<RefCell<dyn Clipboard>>>,
+}
+
+/// Tag and source of every code block, in document order.
+fn code_sources(document: &Document) -> impl Iterator<Item = (&str, &str)> {
+    document.blocks.iter().filter_map(|block| match block {
+        Block::Code { tag, code } => Some((tag.as_str(), code.as_str())),
+        _ => None,
+    })
+}
+
+/// The written state of every task, in document order.
+fn task_marks(document: &Document) -> Vec<bool> {
+    let mut marks = Vec::new();
+    for block in &document.blocks {
+        if let Block::List { items, .. } = block {
+            marks.extend(items.iter().filter_map(|item| item.checked));
+        }
+    }
+    marks
 }
 
 impl MarkdownView {
@@ -288,19 +309,10 @@ impl MarkdownView {
     }
     /// Mounts a parsed document.
     pub fn from_document(document: Document) -> Self {
-        let mut code = Vec::new();
-        let mut tasks = Vec::new();
-        for block in &document.blocks {
-            match block {
-                Block::Code { tag, code: source } => {
-                    code.push(CodeBlock::new(Language::from_tag(tag), source))
-                }
-                Block::List { items, .. } => {
-                    tasks.extend(items.iter().filter_map(|item| item.checked))
-                }
-                _ => {}
-            }
-        }
+        let code = code_sources(&document)
+            .map(|(tag, source)| CodeBlock::new(Language::from_tag(tag), source))
+            .collect();
+        let tasks = task_marks(&document);
         Self {
             id: WidgetId::next(),
             document,
@@ -315,7 +327,42 @@ impl MarkdownView {
             pressed: None,
             activated: None,
             toggled: None,
+            clipboard: None,
         }
+    }
+    /// Swaps in a newer version of the document, keeping the reader's focus, press, scroll
+    /// position, ticked tasks and unchanged code blocks. Recompose before the next paint.
+    pub(crate) fn set_document(&mut self, document: Document) {
+        let old = std::mem::replace(&mut self.document, document);
+        let mut previous = std::mem::take(&mut self.code)
+            .into_iter()
+            .zip(code_sources(&old));
+        let clipboard = &self.clipboard;
+        self.code = code_sources(&self.document)
+            .map(|(tag, source)| match previous.next() {
+                Some((block, same)) if same == (tag, source) => block,
+                _ => {
+                    let mut block = CodeBlock::new(Language::from_tag(tag), source);
+                    if let Some(shared) = clipboard {
+                        block.clipboard = shared.clone();
+                    }
+                    block
+                }
+            })
+            .collect();
+        let written = task_marks(&old);
+        let mut tasks = task_marks(&self.document);
+        for ((task, now), was) in tasks.iter_mut().zip(&self.tasks).zip(written) {
+            if *now != was {
+                *task = *now;
+            }
+        }
+        self.tasks = tasks;
+    }
+    /// The mounted document.
+    #[cfg(test)]
+    pub(crate) fn document(&self) -> &Document {
+        &self.document
     }
     /// Shares a clipboard between all embedded Copy actions.
     #[must_use]
@@ -324,6 +371,7 @@ impl MarkdownView {
         for block in &mut self.code {
             block.clipboard = shared.clone()
         }
+        self.clipboard = Some(shared);
         self
     }
     /// Takes the latest unconsumed link activation.
@@ -460,6 +508,10 @@ impl MarkdownView {
             );
         }
         self.limit = (y - s.s3 + self.offset - inner.bottom()).max(0.);
+        // An action that is no longer the same one must not receive the press or focus.
+        for held in [&mut self.active, &mut self.hover, &mut self.pressed] {
+            *held = held.filter(|&i| self.page.actions.get(i) == page.actions.get(i));
+        }
         self.page = page;
         children
     }
@@ -513,13 +565,20 @@ impl MarkdownView {
         }
     }
     fn activate(&mut self, a: usize) {
-        match &self.page.actions[a] {
-            Action::Link(url) => self.activated = Some(url.clone()),
-            Action::Task(i) => {
-                self.tasks[*i] = !self.tasks[*i];
-                self.toggled = Some((*i, self.tasks[*i]));
+        match self.page.actions.get(a) {
+            Some(Action::Link(url)) => self.activated = Some(url.clone()),
+            Some(&Action::Task(i)) => {
+                if let Some(task) = self.tasks.get_mut(i) {
+                    *task = !*task;
+                    self.toggled = Some((i, *task));
+                }
             }
-            Action::Copy(i) => self.code[*i].copy(),
+            Some(&Action::Copy(i)) => {
+                if let Some(code) = self.code.get_mut(i) {
+                    code.copy();
+                }
+            }
+            None => {}
         }
     }
 
