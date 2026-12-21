@@ -8,12 +8,15 @@ use super::{
     copy_size,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
-    Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
+    EventResponse, FontWeight, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics,
+    Size, UiContext, Widget, WidgetId, WidgetRole, font,
     graph::{Commit, GraphRow, Half, LaneBuilder, Segment},
     input::CursorIcon,
     layout_engine::ScrollAxes,
     theme_presets::data_color,
+    untrusted::display_text,
+    widget::keyboard_action,
 };
 use std::{cell::Cell, collections::BTreeSet, ops::Range};
 
@@ -50,7 +53,8 @@ pub struct CommitGraph {
     pane: ScrollPane,
     row_h: f32,
     changed: bool,
-    activated: Option<usize>,
+    /// Id of the activated commit; positions shift when history is replaced.
+    activated: Option<String>,
     load_more: bool,
     painted: Cell<usize>,
 }
@@ -116,6 +120,8 @@ impl CommitGraph {
         self.selected.clear();
         self.anchor = None;
         self.active = None;
+        self.hovered = None;
+        self.visible.clear();
         self.changed = true;
         self.pane.set_offset(0., 0.);
         self.append(commits);
@@ -131,6 +137,9 @@ impl CommitGraph {
     }
 
     fn refilter(&mut self) {
+        // The anchor and cursor are positions in `visible`: note their commits.
+        let commit_at = |pos: Option<usize>| pos.and_then(|p| self.visible.get(p)).copied();
+        let (anchor, active) = (commit_at(self.anchor), commit_at(self.active));
         let q = self.filter.trim().to_lowercase();
         self.visible = if q.is_empty() {
             (0..self.commits.len()).collect()
@@ -145,8 +154,15 @@ impl CommitGraph {
                 })
                 .collect()
         };
-        self.anchor = self.anchor.filter(|&a| a < self.visible.len());
-        self.active = self.active.filter(|&a| a <= self.visible.len());
+        let shown = &self.visible;
+        let place = |commit: usize| shown.binary_search(&commit).ok();
+        self.anchor = anchor.and_then(place);
+        self.active = match active {
+            Some(commit) => place(commit),
+            // The footer row, which appended history may now fill.
+            None => self.active.map(|a| a.min(shown.len())),
+        };
+        self.hovered = None;
     }
 
     /// Commits loaded so far.
@@ -202,7 +218,7 @@ impl CommitGraph {
 
     /// Id of a commit activated by double-click or Enter, once.
     pub fn take_activated(&mut self) -> Option<String> {
-        self.activated.take().map(|i| self.commits[i].id.clone())
+        self.activated.take()
     }
 
     /// True once after the user asked for older history.
@@ -223,6 +239,45 @@ impl CommitGraph {
     }
 
     // ---- geometry -----------------------------------------------------------
+
+    /// Accessibility id of the row at visible position `pos`.
+    fn row_node(&self, pos: usize) -> WidgetId {
+        self.id
+            .derived(self.visible.get(pos).map_or(u32::MAX, |&i| i as u32))
+    }
+
+    /// Nodes for the rows in view, so assistive technology can read and pick them.
+    fn row_nodes(&self) -> Vec<LayoutNode> {
+        let v = self.pane.viewport;
+        let oy = self.pane.offset().y;
+        self.row_range()
+            .map(|pos| {
+                let (name, selected) = match self.visible.get(pos) {
+                    Some(&i) => {
+                        let c = &self.commits[i];
+                        let parts = [c.subject.as_str(), &c.author, &c.when, c.short_id()]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        (
+                            display_text(&parts).into_owned(),
+                            self.selected.contains(&i),
+                        )
+                    }
+                    None => ("Load more history".to_owned(), false),
+                };
+                let top = v.y + pos as f32 * self.row_h - oy;
+                let bounds = Rect::new(v.x, top, v.width, self.row_h);
+                LayoutNode::new(self.row_node(pos), &name, WidgetRole::Text, bounds).with_semantics(
+                    Semantics::new(AccessRole::ListBoxOption)
+                        .named(name)
+                        .selected(selected)
+                        .with_actions(&[AccessActionKind::Press]),
+                )
+            })
+            .collect()
+    }
 
     fn row_count(&self) -> usize {
         self.visible.len() + usize::from(self.has_more)
@@ -309,7 +364,7 @@ impl CommitGraph {
 
     fn activate(&mut self, pos: usize) {
         match self.visible.get(pos) {
-            Some(&i) => self.activated = Some(i),
+            Some(&i) => self.activated = Some(self.commits[i].id.clone()),
             None if self.has_more && pos == self.visible.len() => self.load_more = true,
             None => {}
         }
@@ -690,8 +745,32 @@ impl Widget for CommitGraph {
         self.pane.configure(viewport, content, ctx);
         let p = &ctx.theme.palette;
         LayoutNode::new(self.id, "CommitGraph", WidgetRole::Surface, r)
+            .with_semantics(Semantics::new(AccessRole::ListBox).named("Commit history"))
             .with_clip_policy(crate::ClipPolicy::ScrollViewport)
             .with_contrast(p.text, p.surface_sunken, false)
+            .with_children(self.row_nodes())
+    }
+
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let row = (0..self.row_count()).find(|&pos| self.row_node(pos) == target);
+        let (AccessAction::Press, Some(pos)) = (action, row) else {
+            return keyboard_action(self, target, action, ctx);
+        };
+        if pos < self.visible.len() {
+            self.pick(pos, Modifiers::default());
+            self.ensure_visible(pos);
+        } else {
+            self.load_more = true;
+        }
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
     }
 
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {

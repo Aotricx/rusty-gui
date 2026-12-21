@@ -351,3 +351,57 @@ fn wheel_scrolls_and_pointer_moves_report_cursor() {
     );
     assert!(g.scroll_offset().y > 0.);
 }
+
+#[test]
+fn activation_keeps_the_commit_when_history_is_replaced() {
+    let theme = Theme::default_dark();
+    let mut g = CommitGraph::new(many(100));
+    let c = ctx(&theme, Some(g.id()), false);
+    g.layout(R, &c);
+    g.handle_event(&key(Key::End, false), &c);
+    g.handle_event(&key(Key::Enter, false), &c);
+    let id = g.commits()[99].id.clone();
+    g.set_commits(many(3));
+    assert_eq!(g.take_activated(), Some(id));
+}
+
+#[test]
+fn filtering_keeps_the_cursor_on_its_commit() {
+    let theme = Theme::default_dark();
+    let mut g = CommitGraph::new(diamond());
+    let c = ctx(&theme, Some(g.id()), false);
+    g.layout(R, &c);
+    assert!(g.select("b"));
+    g.set_filter("right");
+    assert_eq!(g.active_id(), Some("b"));
+    g.set_filter("");
+    assert_eq!(g.active_id(), Some("b"));
+    g.set_filter("left");
+    assert_eq!(g.active_id(), None);
+}
+
+#[test]
+fn visible_rows_are_exposed_and_can_be_picked() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut g = CommitGraph::new(diamond());
+            let c = ctx(&theme, None, compact);
+            let n = g.layout(R, &c);
+            assert!(
+                audit_tree(&n, R, compact).is_empty(),
+                "{:?}",
+                audit_tree(&n, R, compact)
+            );
+            let row = &n.children[1];
+            let semantics = row.semantics.as_ref().expect("row semantics");
+            assert!(
+                semantics
+                    .name
+                    .as_deref()
+                    .is_some_and(|s| s.contains("left"))
+            );
+            g.handle_accessibility_action(row.id, &AccessAction::Press, &c);
+            assert_eq!(g.selected_ids(), ["a"]);
+        }
+    }
+}
