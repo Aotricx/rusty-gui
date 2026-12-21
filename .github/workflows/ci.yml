@@ -35,7 +35,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps
       - name: Run full test suite
-        run: cargo test
+        run: cargo test --no-fail-fast
       - name: Test the animation example
         run: cargo test --example animations
 

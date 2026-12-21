@@ -185,10 +185,15 @@ fn refused_connection_and_bad_input_are_errors() {
         l.local_addr().unwrap().port()
     };
     let cfg = TlsConfig::new().with_timeouts(Duration::from_secs(3), Duration::from_secs(3));
+    // Windows retries a refused port for about two seconds, so compare with a plain connect.
+    let started = Instant::now();
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    assert!(std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3)).is_err());
+    let refusal = started.elapsed();
     let started = Instant::now();
     assert!(tls::connect("127.0.0.1", port, &cfg).is_err());
     // A failed connect has nothing to close, so dropping it must not wait.
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(started.elapsed() < refusal + Duration::from_secs(1));
     for host in ["", "bad host", "a/b", "x\r\ny"] {
         assert!(matches!(
             tls::connect(host, 443, &cfg),
