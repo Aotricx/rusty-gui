@@ -185,6 +185,49 @@ unsafe fn pasteboard_type_string() -> Result<Id, ClipboardError> {
     ))
 }
 
+/// The type clipboard managers check before keeping a copy (<http://nspasteboard.org>).
+const CONCEALED: &str = "org.nspasteboard.ConcealedType";
+
+/// Replaces the contents of `pb`. A secret is marked before its text is written, so a clipboard
+/// manager never sees the text without the mark.
+unsafe fn replace_text(pb: Id, text: &str, secret: bool) -> Result<(), ClipboardError> {
+    unsafe {
+        let plain = pasteboard_type_string()?;
+        let _ = msg_isize(pb, sel("clearContents"));
+        if secret {
+            let kind = alloc_nsstring_from_str(CONCEALED);
+            let empty = alloc_nsstring_from_str("");
+            let marked = !kind.is_null()
+                && !empty.is_null()
+                && msg_bool_id_id(pb, sel("setString:forType:"), empty, kind) != 0;
+            for object in [kind, empty] {
+                if !object.is_null() {
+                    msg_void(object, sel("release"));
+                }
+            }
+            if !marked {
+                return Err(ClipboardError::Failed(
+                    "could not mark the clipboard content as concealed".to_string(),
+                ));
+            }
+        }
+        let value = alloc_nsstring_from_str(text);
+        if value.is_null() {
+            return Err(ClipboardError::Failed(
+                "failed to allocate NSString for clipboard write".to_string(),
+            ));
+        }
+        let ok = msg_bool_id_id(pb, sel("setString:forType:"), value, plain);
+        msg_void(value, sel("release"));
+        if ok == 0 {
+            return Err(ClipboardError::Failed(
+                "NSPasteboard setString:forType: failed".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Native macOS clipboard backend powered by `NSPasteboard.generalPasteboard`.
 #[derive(Debug, Default)]
 pub struct MacOsClipboard;
@@ -218,23 +261,12 @@ impl Clipboard for MacOsClipboard {
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         let _pool = AutoreleasePool::new();
-        let pb = unsafe { general_pasteboard() }?;
-        let ptype = unsafe { pasteboard_type_string() }?;
-        let _ = unsafe { msg_isize(pb, sel("clearContents")) };
-        let ns_str = unsafe { alloc_nsstring_from_str(text) };
-        if ns_str.is_null() {
-            return Err(ClipboardError::Failed(
-                "failed to allocate NSString for clipboard write".to_string(),
-            ));
-        }
-        let ok = unsafe { msg_bool_id_id(pb, sel("setString:forType:"), ns_str, ptype) };
-        unsafe { msg_void(ns_str, sel("release")) };
-        if ok == 0 {
-            return Err(ClipboardError::Failed(
-                "NSPasteboard setString:forType: failed".to_string(),
-            ));
-        }
-        Ok(())
+        unsafe { replace_text(general_pasteboard()?, text, false) }
+    }
+
+    fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
+        let _pool = AutoreleasePool::new();
+        unsafe { replace_text(general_pasteboard()?, text, true) }
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
@@ -342,5 +374,47 @@ pub(crate) unsafe fn pasteboard_png(pb: Id) -> Option<Vec<u8>> {
             ptr::null_mut(),
         );
         ns_data_to_vec(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A private pasteboard. The tests never touch the clipboard of the person running them.
+    fn with_pasteboard(run: impl FnOnce(Id)) {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let pb = msg_id(cls("NSPasteboard"), sel("pasteboardWithUniqueName"));
+            assert!(!pb.is_null());
+            run(pb);
+            msg_void(pb, sel("releaseGlobally"));
+        }
+    }
+
+    unsafe fn holds(pb: Id, kind: &str) -> bool {
+        unsafe {
+            let kind = alloc_nsstring_from_str(kind);
+            let found = !msg_id_id(pb, sel("stringForType:"), kind).is_null();
+            msg_void(kind, sel("release"));
+            found
+        }
+    }
+
+    #[test]
+    fn only_a_secret_is_marked_as_concealed_and_the_mark_leaves_with_it() {
+        with_pasteboard(|pb| unsafe {
+            assert!(replace_text(pb, "plain", false).is_ok());
+            assert!(!holds(pb, CONCEALED));
+
+            assert!(replace_text(pb, "fixture-secret", true).is_ok());
+            assert!(holds(pb, CONCEALED));
+            let text = msg_id_id(pb, sel("stringForType:"), NSPasteboardTypeString);
+            let text = CStr::from_ptr(msg_cstr(text, sel("UTF8String")));
+            assert_eq!(text.to_bytes(), b"fixture-secret");
+
+            assert!(replace_text(pb, "plain again", false).is_ok());
+            assert!(!holds(pb, CONCEALED));
+        });
     }
 }
