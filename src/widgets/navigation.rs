@@ -5,8 +5,9 @@ use super::{
     list::{List, ListRowItem, ListVariant},
 };
 use crate::{
-    AccessRole, Button, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
-    LayoutNode, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessRole, Button, Canvas, Constraints, CornerRadii, Event, EventResponse,
+    Insets, Key, LayoutNode, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
+    font,
 };
 
 macro_rules! heading {
@@ -207,6 +208,21 @@ impl Widget for PageHeader {
             a.paint(c, &child_ctx(ctx, self.id, a.id()));
         }
     }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        let id = self.id;
+        self.action.as_mut().map_or(EventResponse::IGNORED, |a| {
+            let sub = child_ctx(ctx, id, a.id());
+            a.handle_accessibility_action(target, action, &sub)
+        })
+    }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         self.action.as_mut().map_or(EventResponse::IGNORED, |a| {
             a.handle_event(e, &child_ctx(ctx, self.id, a.id()))
@@ -312,6 +328,29 @@ impl Widget for Toolbar {
             let sub = child_ctx(ctx, self.id, b.id());
             b.paint(c, if self.cursor == i { &sub } else { ctx });
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        for (i, b) in self.buttons.iter_mut().enumerate() {
+            let response = b.handle_accessibility_action(target, action, ctx);
+            if super::claimed(&response) {
+                if response.request_focus {
+                    self.cursor = i;
+                }
+                if b.was_clicked() {
+                    self.action = Some(i);
+                }
+                return response;
+            }
+        }
+        EventResponse::IGNORED
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if let Event::KeyDown {
@@ -607,6 +646,34 @@ impl Widget for SplitView {
                 label(c, desc, s, t.type_scale.copy, p.muted, false);
             }
         }
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        if self.detail {
+            let sub = child_ctx(ctx, self.id, self.back.id());
+            let response = self.back.handle_accessibility_action(target, action, &sub);
+            if self.back.was_clicked() {
+                self.detail = false;
+                self.back.handle_event(&Event::FocusLost, ctx);
+                self.layout(self.bounds, ctx);
+            }
+            return response;
+        }
+        let sub = child_ctx(ctx, self.id, self.list.id());
+        let response = self.list.handle_accessibility_action(target, action, &sub);
+        if self.list.was_activated() && ctx.compact {
+            self.detail = true;
+            self.list.handle_event(&Event::FocusLost, ctx);
+            self.layout(self.bounds, ctx);
+        }
+        response
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.detail {

@@ -503,7 +503,14 @@ impl Widget for Tabs {
                 pointer_action(self, self.tab_bounds(i).center(), ctx)
             }
             Some(_) => EventResponse::IGNORED,
-            None => keyboard_action(self, target, action, ctx),
+            None => {
+                let response = keyboard_action(self, target, action, ctx);
+                // Unhandled, the host would click the middle of the strip and switch tabs.
+                if target == self.id && matches!(action, AccessAction::Press) && !response.handled {
+                    return FOCUS;
+                }
+                response
+            }
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
@@ -1236,7 +1243,14 @@ impl Widget for DocumentTabs {
         };
         match pos {
             Some(p) => pointer_action(self, p, ctx),
-            None => keyboard_action(self, target, action, ctx),
+            None => {
+                let response = keyboard_action(self, target, action, ctx);
+                // Unhandled, the host would click the middle of the strip and switch documents.
+                if target == self.id && !response.handled {
+                    return FOCUS;
+                }
+                response
+            }
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {

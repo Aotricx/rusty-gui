@@ -856,3 +856,48 @@ fn inspect_document_edges() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn choices_report_their_selection_and_picker_areas_are_sliders() {
+    let theme = Theme::default_dark();
+    let ctx = context(&theme, false);
+    let area = Rect::new(10., 10., 360., 600.);
+    let states = |node: &LayoutNode, label: &str| {
+        let n = node.children.iter().find(|n| n.label == label).unwrap();
+        n.semantics.clone().unwrap()
+    };
+
+    let mut segments = SegmentedControl::new(vec![
+        SegmentOption::new("a", "List"),
+        SegmentOption::new("b", "Grid"),
+    ]);
+    let node = segments.layout(area, &ctx);
+    assert_eq!(states(&node, "List").states.selected, Some(true));
+    assert_eq!(states(&node, "Grid").states.selected, Some(false));
+
+    let mut chip = Chip::new("Open").with_selected(true);
+    let node = chip.layout(area, &ctx);
+    assert!(node.semantics.unwrap().states.pressed.is_some());
+
+    let mut selector = ThemeSelector::new();
+    let node = selector.layout(Rect::new(0., 0., 400., 900.), &ctx);
+    let radios: Vec<_> = node
+        .children
+        .iter()
+        .filter_map(|n| n.semantics.as_ref())
+        .filter(|s| s.role == Some(AccessRole::Radio))
+        .collect();
+    assert!(radios.iter().any(|s| s.states.selected == Some(true)));
+    assert!(radios.iter().any(|s| s.states.selected == Some(false)));
+
+    let mut picker = ColorPicker::new(Color::rgb(255, 0, 0));
+    let node = picker.layout(area, &ctx);
+    for label in ["Saturation and brightness", "Hue"] {
+        let semantics = states(&node, label);
+        assert_eq!(semantics.role, Some(AccessRole::Slider));
+        assert!(matches!(semantics.value, Some(AccessValue::Number { .. })));
+    }
+    let hue = node.children.iter().find(|n| n.label == "Hue").unwrap().id;
+    picker.handle_accessibility_action(hue, &AccessAction::Increment, &ctx);
+    assert!(picker.take_changed());
+}

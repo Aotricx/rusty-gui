@@ -8,8 +8,10 @@ use super::{
     },
 };
 use crate::{
-    Animated, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, LayoutNode,
-    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Event,
+    EventResponse, Insets, LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext,
+    Widget, WidgetId, WidgetRole,
+    widget::{keyboard_action, pointer_action},
 };
 
 /// An individual choice on a segmented track.
@@ -168,6 +170,29 @@ impl Widget for SegmentedControl {
     fn id(&self) -> WidgetId {
         self.id
     }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if let Some(i) = self.ids.iter().position(|&id| id == target) {
+            if self.options[i].disabled {
+                return EventResponse::IGNORED;
+            }
+            return match action {
+                AccessAction::Press => pointer_action(self, self.segment_bounds(i).center(), ctx),
+                AccessAction::Focus => FOCUS,
+                _ => EventResponse::IGNORED,
+            };
+        }
+        let response = keyboard_action(self, target, action, ctx);
+        // Unhandled, the host would click the middle of the track and change the choice.
+        if target == self.id && matches!(action, AccessAction::Press) && !response.handled {
+            return FOCUS;
+        }
+        response
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let width = self
             .options
@@ -194,6 +219,13 @@ impl Widget for SegmentedControl {
                     &item.label,
                     WidgetRole::Control,
                     self.segment_bounds(i),
+                )
+                .with_semantics(
+                    Semantics::new(AccessRole::Radio)
+                        .named(item.label.clone())
+                        .checked(self.active == Some(i))
+                        .selected(self.active == Some(i))
+                        .disabled(item.disabled),
                 )
                 .with_interactive(!item.disabled)
                 .with_contrast(ink, bg, false)

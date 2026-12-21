@@ -22,8 +22,8 @@
 //!   arrow keys move to the spatial neighbor. Keyboard moves scroll the target into view.
 
 use crate::{
-    Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode, Point, Rect,
-    Scrollable, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Key, LayoutNode, Point,
+    Rect, Scrollable, Size, UiContext, Widget, WidgetId, WidgetRole,
     layout_engine::{
         BalancedLayout, BalancedSpec, GridDirection, ScrollAxes, ScrollState, solve_balanced_grid,
     },
@@ -38,19 +38,6 @@ struct Cell {
 
 fn has_focusable(n: &LayoutNode) -> bool {
     n.interactive || n.children.iter().any(has_focusable)
-}
-
-fn pointer_position(e: &Event) -> Option<Point> {
-    match *e {
-        Event::PointerMove(pos)
-        | Event::PointerDown { pos, .. }
-        | Event::PointerUp { pos, .. }
-        | Event::Scroll { pos, .. }
-        | Event::MultiClick { pos, .. }
-        | Event::ContextMenu { pos }
-        | Event::FileDrop { pos, .. } => Some(pos),
-        _ => None,
-    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -271,6 +258,35 @@ impl Widget for Cells {
         self.id
     }
 
+    fn wants_tick(&self) -> bool {
+        self.cells.iter().any(|cell| cell.child.wants_tick())
+    }
+
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let ctx = self.child_context(c);
+        for i in 0..self.cells.len() {
+            let mut response = self.cells[i]
+                .child
+                .handle_accessibility_action(target, action, &ctx);
+            if super::claimed(&response) {
+                if response.request_focus {
+                    let previous = self.focus.clone();
+                    let key = self.cells[i].key.clone();
+                    self.set_focus(Some(key));
+                    self.active = true;
+                    self.blur(previous.as_deref(), c, &mut response);
+                }
+                return response;
+            }
+        }
+        EventResponse::IGNORED
+    }
+
     fn measure(&self, _: Constraints, c: &UiContext<'_>) -> Size {
         let min = self
             .pinned_spec(c)
@@ -325,6 +341,39 @@ impl Widget for Cells {
     }
 
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let previous = self.focus.clone();
+        let mut response = self.route(e, c);
+        self.blur(previous.as_deref(), c, &mut response);
+        response
+    }
+
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        if !self.active {
+            return None;
+        }
+        self.cells
+            .get(self.focus_index()?)?
+            .child
+            .ime_cursor_rect(&self.child_context(c))
+    }
+}
+
+impl Cells {
+    /// Tells the cell focus moved away from.
+    fn blur(&mut self, previous: Option<&str>, c: &UiContext<'_>, result: &mut EventResponse) {
+        let Some(old) = previous.filter(|&old| self.focus.as_deref() != Some(old)) else {
+            return;
+        };
+        let Some(i) = self.index_of(old) else {
+            return;
+        };
+        let ctx = self.child_context(c);
+        let response = self.cells[i].child.handle_event(&Event::FocusLost, &ctx);
+        result.needs_repaint |= response.needs_repaint;
+        result.request_tick |= response.request_tick;
+    }
+
+    fn route(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         if matches!(
             e,
             Event::FocusLost | Event::FocusGained | Event::Tick { .. } | Event::Resize(_)
@@ -341,7 +390,7 @@ impl Widget for Cells {
                     acc.merge(cell.child.handle_event(e, &ctx))
                 });
         }
-        if let Some(pos) = pointer_position(e) {
+        if let Some(pos) = e.pointer_position() {
             return self.pointer(e, pos, c);
         }
         if !self.active {
@@ -365,16 +414,6 @@ impl Widget for Cells {
             }
         }
         result
-    }
-
-    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
-        if !self.active {
-            return None;
-        }
-        self.cells
-            .get(self.focus_index()?)?
-            .child
-            .ime_cursor_rect(&self.child_context(c))
     }
 }
 
@@ -682,6 +721,24 @@ impl BalancedGrid {
 impl Widget for BalancedGrid {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.scroll.wants_tick()
+    }
+
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, c);
+        }
+        let ctx = self.scroll_context(c);
+        self.scroll
+            .handle_accessibility_action(target, action, &ctx)
     }
 
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {

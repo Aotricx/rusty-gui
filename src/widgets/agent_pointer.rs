@@ -227,6 +227,7 @@ impl Widget for AgentPointer {
         }
         let p = &ctx.theme.palette;
         LayoutNode::new(self.id, "AgentPointer", WidgetRole::Overlay, b)
+            .with_passive()
             .with_semantics(
                 Semantics::new(AccessRole::Image).named(format!("{} pointer", self.name)),
             )

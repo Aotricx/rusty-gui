@@ -195,3 +195,18 @@ fn removable_files_and_growing_drafts() {
         matches!(h.widget.take_action(), Some(ComposerAction::Send(s)) if s.attachments == ["notes.md"])
     );
 }
+
+#[test]
+fn unread_requests_are_delivered_in_order() {
+    let mut h = mount(ComposerStyle::Minimal, Theme::default_dark(), false, 800);
+    hit(&mut h, "TextEditor(Message)");
+    h.dispatch(&Event::TextInput("keep me".into()));
+    hit(&mut h, "Send message");
+    hit(&mut h, "Attach file");
+    assert!(matches!(
+        h.widget.take_action(),
+        Some(ComposerAction::Send(s)) if s.text == "keep me"
+    ));
+    assert_eq!(h.widget.take_action(), Some(ComposerAction::Attach));
+    assert_eq!(h.widget.take_action(), None);
+}

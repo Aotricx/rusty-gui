@@ -685,3 +685,34 @@ fn lively_loading_arms_ticks_until_stopped_or_reduced() {
         }
     }
 }
+
+#[test]
+fn streamed_steps_keep_scroll_selection_expansion_and_ids() {
+    let step = |id: u64| {
+        ActivityStep::new(id, "Read", format!("file-{id}"), ActivityState::Done).with_detail("Line")
+    };
+    let mut steps: Vec<_> = (0..20).map(step).collect();
+    let mut r = ActivityRail::new(steps.clone()).with_active(true);
+    let t = Theme::default_dark();
+    let mut ctx = context(&t);
+    ctx.focused = Some(r.id());
+    let area = Rect::new(0., 0., 300., 240.);
+    r.layout(area, &ctx);
+    for _ in 0..12 {
+        r.handle_event(&key(Key::ArrowDown), &ctx);
+    }
+    r.handle_event(&key(Key::Enter), &ctx);
+    let before = r.layout(area, &ctx);
+    steps.push(step(20));
+    r.set_steps(steps);
+    let after = r.layout(area, &ctx);
+    assert_eq!(r.row_count(), 21);
+    assert_eq!(r.selected_row(), Some(12));
+    assert!(r.is_expanded(12));
+    assert_eq!(before.children.len(), after.children.len());
+    for (a, b) in before.children.iter().zip(&after.children) {
+        if a.label != "Stop" {
+            assert_eq!((a.id, a.bounds), (b.id, b.bounds));
+        }
+    }
+}

@@ -1,5 +1,4 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
-use super::mouse_area::position;
 use crate::{
     AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
     OverlapPolicy, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, layout_engine::*,
@@ -9,7 +8,10 @@ struct Item {
     child: Box<dyn Widget>,
     sizing: Sizing,
     rect: Rect,
+    /// Painted above its siblings.
     overlay: bool,
+    /// Takes all input while shown.
+    modal: bool,
     focusable: bool,
 }
 impl Item {
@@ -19,6 +21,7 @@ impl Item {
             sizing,
             rect: Rect::ZERO,
             overlay: false,
+            modal: false,
             focusable: false,
         }
     }
@@ -36,12 +39,11 @@ struct Group {
     focus: Option<usize>,
     hover: Option<usize>,
     capture: Option<usize>,
+    /// Tab ran off the end of a child that gave focus up, so the next Tab starts over.
+    left: bool,
 }
 fn focusable(n: &LayoutNode) -> bool {
     n.interactive || n.children.iter().any(focusable)
-}
-fn has_overlay(n: &LayoutNode) -> bool {
-    n.role == WidgetRole::Overlay || n.children.iter().any(has_overlay)
 }
 impl Group {
     fn new(flow: Flow) -> Self {
@@ -53,6 +55,7 @@ impl Group {
             focus: None,
             hover: None,
             capture: None,
+            left: false,
         }
     }
     fn gap(&self, c: &UiContext<'_>) -> f32 {
@@ -91,6 +94,19 @@ impl Group {
             })
             .collect();
         (spec, items)
+    }
+    /// Tells the child focus moved away from, so it drops composition, press and hover.
+    fn blur(&mut self, previous: Option<usize>, c: &UiContext<'_>, result: &mut EventResponse) {
+        let Some(old) = previous.filter(|&old| self.focus != Some(old)) else {
+            return;
+        };
+        let ctx = UiContext {
+            focused: self.focus.map(|i| self.items[i].child.id()),
+            ..*c
+        };
+        let response = self.items[old].child.handle_event(&Event::FocusLost, &ctx);
+        result.needs_repaint |= response.needs_repaint;
+        result.request_tick |= response.request_tick;
     }
     fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
         if c.is_focused(self.id) {
@@ -161,7 +177,8 @@ impl Widget for Group {
         for (i, item) in self.items.iter_mut().enumerate() {
             item.rect = rects.get(i).copied().unwrap_or_default();
             let node = item.child.layout(item.rect, &ctx);
-            item.overlay = has_overlay(&node);
+            item.overlay = node.has_overlay(false);
+            item.modal = node.has_overlay(true);
             item.focusable = focusable(&node);
             root.children.push(node);
         }
@@ -189,12 +206,13 @@ impl Widget for Group {
     ) -> EventResponse {
         let ctx = self.context(c);
         for i in (0..self.items.len()).rev() {
-            let response = self.items[i]
+            let mut response = self.items[i]
                 .child
                 .handle_accessibility_action(target, action, &ctx);
-            if response.handled || response.needs_repaint || response.request_focus {
+            if super::claimed(&response) {
                 if response.request_focus {
-                    self.focus = Some(i);
+                    let previous = self.focus.replace(i);
+                    self.blur(previous, c, &mut response);
                 }
                 return response;
             }
@@ -217,8 +235,8 @@ impl Widget for Group {
             }
             return result;
         }
-        let pos = position(e);
-        let overlay = self.items.iter().rposition(|i| i.overlay);
+        let pos = e.pointer_position();
+        let overlay = self.items.iter().rposition(|i| i.modal);
         let bubble = matches!(self.flow, Flow::Stack)
             && overlay.is_none()
             && self.capture.is_none()
@@ -239,6 +257,7 @@ impl Widget for Group {
         if matches!(e, Event::PointerUp { .. }) {
             self.capture = None;
         }
+        let previous = self.focus;
         while let Some(i) = target {
             let response = self.items[i].child.handle_event(e, &ctx);
             if matches!(e, Event::PointerDown { .. }) && response.handled {
@@ -266,20 +285,25 @@ impl Widget for Group {
             ..
         } = e
         {
-            if !result.handled && c.is_focused(self.id) {
+            let here = c.is_focused(self.id) || (self.left && c.focused.is_none());
+            if !result.handled && here {
+                // A child that gave focus up has already cleared `self.focus`.
                 let mut indices = 0..self.items.len();
                 self.focus = if modifiers.shift {
                     indices
                         .rev()
-                        .find(|&i| self.items[i].focusable && self.focus.is_none_or(|f| i < f))
+                        .find(|&i| self.items[i].focusable && previous.is_none_or(|f| i < f))
                 } else {
-                    indices.find(|&i| self.items[i].focusable && self.focus.is_none_or(|f| i > f))
+                    indices.find(|&i| self.items[i].focusable && previous.is_none_or(|f| i > f))
                 };
                 result.needs_repaint = true;
                 result.handled = self.focus.is_some();
                 result.request_focus = result.handled;
+                result.release_focus &= !result.handled;
+                self.left = !result.handled && result.release_focus;
             }
         }
+        self.blur(previous, c, &mut result);
         result
     }
 }
@@ -477,7 +501,7 @@ impl Widget for Responsive {
     }
 
     fn wants_tick(&self) -> bool {
-        self.views.iter().any(|v| v.wants_tick())
+        self.views[self.active].wants_tick()
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.views[Self::index(l.max_width)].measure(l, c)

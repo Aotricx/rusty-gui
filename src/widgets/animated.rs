@@ -13,6 +13,10 @@ struct Visibility {
     id: WidgetId,
     viewport: Rect,
     clipped: bool,
+    /// The child holds a pointer press.
+    pressed: bool,
+    /// The child is following that press as a drag, so it needs real positions.
+    dragged: bool,
     shown: bool,
     tween: Animated<f32>,
 }
@@ -23,6 +27,8 @@ impl Visibility {
             id: WidgetId::next(),
             viewport: Rect::ZERO,
             clipped: false,
+            pressed: false,
+            dragged: false,
             shown,
             tween: Animated::new(fraction(shown), Pace::Normal, Easing::EaseInOutCubic),
         }
@@ -111,7 +117,8 @@ impl Visibility {
             return response;
         }
         let ctx = self.context(ctx, child.id());
-        let outside = |pos| !self.viewport.contains_half_open(pos);
+        let (viewport, pressed, dragged) = (self.viewport, self.pressed, self.dragged);
+        let outside = |pos| !viewport.contains_half_open(pos);
         // A partially revealed child can extend beyond its viewport. Do not
         // activate the clipped portion. A release must still clear capture.
         let child_response = match *event {
@@ -124,14 +131,14 @@ impl Visibility {
             {
                 EventResponse::IGNORED
             }
-            Event::PointerMove(pos) if outside(pos) && self.clipped => {
+            Event::PointerMove(pos) if !pressed && outside(pos) && self.clipped => {
                 child.handle_event(&Event::PointerMove(Point::new(-1., -1.)), &ctx)
             }
             Event::PointerUp {
                 pos,
                 button,
                 modifiers,
-            } if outside(pos) && self.clipped => child.handle_event(
+            } if !dragged && outside(pos) && self.clipped => child.handle_event(
                 &Event::PointerUp {
                     pos: Point::new(-1., -1.),
                     button,
@@ -141,6 +148,18 @@ impl Visibility {
             ),
             _ => child.handle_event(event, &ctx),
         };
+        match event {
+            Event::PointerDown { .. } => {
+                self.pressed = child_response.handled;
+                self.dragged = false;
+            }
+            Event::PointerMove(_) if self.pressed => self.dragged |= child_response.handled,
+            Event::PointerUp { .. } | Event::FocusLost => {
+                self.pressed = false;
+                self.dragged = false;
+            }
+            _ => {}
+        }
         response.merge(child_response)
     }
 }
@@ -191,7 +210,23 @@ macro_rules! visibility {
             }
 
             fn wants_tick(&self) -> bool {
-                self.state.tween.active() || self.child.wants_tick()
+                // A hidden child receives no ticks, so it cannot ask for them.
+                self.state.tween.active() || (self.state.shown && self.child.wants_tick())
+            }
+            fn handle_accessibility_action(
+                &mut self,
+                target: WidgetId,
+                action: &crate::AccessAction,
+                ctx: &UiContext,
+            ) -> EventResponse {
+                if target == self.state.id {
+                    return crate::widget::keyboard_action(self, target, action, ctx);
+                }
+                if !self.state.shown {
+                    return EventResponse::IGNORED;
+                }
+                let ctx = self.state.context(ctx, self.child.id());
+                self.child.handle_accessibility_action(target, action, &ctx)
             }
             fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
                 self.desired_size(c, &self.state.context(ctx, self.child.id()))
@@ -417,7 +452,30 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
     }
 
     fn wants_tick(&self) -> bool {
-        self.state.tween.active() || self.first.wants_tick() || self.second.wants_tick()
+        let shown = if self.is_second() {
+            self.second.wants_tick()
+        } else {
+            self.first.wants_tick()
+        };
+        self.state.tween.active() || shown
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext,
+    ) -> EventResponse {
+        if target == self.state.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        let second = self.is_second();
+        let ctx = self.context(second, ctx);
+        if second {
+            self.second
+                .handle_accessibility_action(target, action, &ctx)
+        } else {
+            self.first.handle_accessibility_action(target, action, &ctx)
+        }
     }
     fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
         let a = self.first.measure(c, &self.context(false, ctx));
@@ -459,8 +517,7 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
         // The incoming view is one composited layer. Fading each primitive
         // separately would show the outgoing view through its text and fills.
         let scale = ctx.scale_factor.clamp(1., 4.);
-        let width = (clip.right() * scale).ceil() as u32;
-        let height = (clip.bottom() * scale).ceil() as u32;
+        let (origin, width, height) = layer_area(clip, scale);
         if let Some(len) = ImageData::byte_len(width, height) {
             let mut layer = Pixmap {
                 width,
@@ -468,13 +525,18 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
                 scale_factor: scale,
                 data: vec![0; len],
             };
-            let mut canvas = layer.canvas();
+            let mut canvas = layer.canvas_at(origin);
             canvas.push_clip(clip);
             canvas.fill_rect(clip, ctx.theme.palette.surface);
             self.second.paint(&mut canvas, &second);
             if let Some(image) = ImageData::new(width, height, layer.data).map(std::sync::Arc::new)
             {
-                let mapping = Rect::new(0., 0., width as f32 / scale, height as f32 / scale);
+                let mapping = Rect::new(
+                    origin.x,
+                    origin.y,
+                    width as f32 / scale,
+                    height as f32 / scale,
+                );
                 c.draw_shared_image(&image, mapping, clip, CornerRadii::ZERO, p);
             }
         }
@@ -497,5 +559,29 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
         } else {
             self.first.ime_cursor_rect(&self.context(false, ctx))
         }
+    }
+}
+
+/// The top-left corner and pixel size of an offscreen layer covering only `clip`,
+/// snapped outwards to device pixels.
+fn layer_area(clip: Rect, scale: f32) -> (Point, u32, u32) {
+    let (x, y) = ((clip.x * scale).floor(), (clip.y * scale).floor());
+    (
+        Point::new(x / scale, y / scale),
+        ((clip.right() * scale).ceil() - x).max(0.) as u32,
+        ((clip.bottom() * scale).ceil() - y).max(0.) as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layer_covers_its_clip_not_the_window_above_and_left_of_it() {
+        let (origin, width, height) = layer_area(Rect::new(600., 400., 40., 20.), 2.);
+        assert_eq!((origin.x, origin.y, width, height), (600., 400., 80, 40));
+        let (origin, width, height) = layer_area(Rect::new(10.25, 10.25, 4., 4.), 2.);
+        assert_eq!((origin.x, origin.y, width, height), (10., 10., 9, 9));
     }
 }

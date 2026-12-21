@@ -106,6 +106,11 @@ macro_rules! choice {
                 ));)?
                 response
             }
+            $(
+                fn wants_tick(&self) -> bool {
+                    self.$slide.value() != f32::from(self.checked)
+                }
+            )?
         }
     };
 }

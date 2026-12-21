@@ -297,3 +297,24 @@ fn a_twelve_megapixel_png_round_trips() {
     let bytes = png::encode_rgba(w, h, &rgba);
     assert_eq!(decode_png(&bytes).unwrap().rgba(), rgba);
 }
+
+#[test]
+fn a_qr_payload_stays_out_of_its_name_and_debug_output() {
+    use rusty_gui::{Rect, UiContext, Widget};
+    let mut qr = QrCode::new("https://example.com/pair?token=hunter2secret").unwrap();
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        compact: false,
+        scale_factor: 2.,
+        focused: None,
+        focus_visible: false,
+    };
+    let node = qr.layout(Rect::new(0., 0., 200., 200.), &ctx);
+    assert_eq!(node.label, "QR code");
+    let debug = format!("{qr:?}");
+    assert!(
+        !debug.contains("hunter2secret") && !debug.contains("cells"),
+        "{debug}"
+    );
+}

@@ -163,7 +163,8 @@ impl Widget for TitleBar {
         };
         for (i, (control, name)) in list.iter().enumerate() {
             self.buttons.push(ControlButton {
-                id: WidgetId::next(),
+                // Derived, so a screen reader keeps its place across layouts.
+                id: self.id.derived(i as u32 + 1),
                 control: *control,
                 name,
                 rect: Rect::new(start + step * i as f32, self.bounds.y, step, h),
@@ -191,8 +192,13 @@ impl Widget for TitleBar {
         let mut node = LayoutNode::new(self.id, "TitleBar", WidgetRole::Container, self.bounds);
         if self.chrome.show_title && !self.title_rect.is_empty() {
             node.children.push(
-                LayoutNode::new(WidgetId::next(), "Title", WidgetRole::Text, self.title_rect)
-                    .with_contrast(ink, bg, false),
+                LayoutNode::new(
+                    self.id.derived(0),
+                    "Title",
+                    WidgetRole::Text,
+                    self.title_rect,
+                )
+                .with_contrast(ink, bg, false),
             );
         }
         for b in &self.buttons {

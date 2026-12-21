@@ -103,6 +103,8 @@ pub struct Scrollable<W> {
     bar: ScrollbarSpec,
     drag: Option<Drag>,
     captured: bool,
+    /// The pressed child is following the pointer, so it needs the real release position.
+    child_drag: bool,
     inside: bool,
     child_focus: bool,
     /// Union of the child's open overlay layers (dropdown popups), which escape the viewport.
@@ -111,7 +113,9 @@ pub struct Scrollable<W> {
 
 /// Union of every `Overlay` node's bounds below `node`.
 fn overlay_union(node: &LayoutNode) -> Option<Rect> {
-    let own = (node.role == WidgetRole::Overlay).then_some(node.bounds);
+    // A closed or passive layer must not widen the area that captures the pointer.
+    let own = (node.role == WidgetRole::Overlay && !node.bounds.is_empty() && !node.passive)
+        .then_some(node.bounds);
     node.children
         .iter()
         .filter_map(overlay_union)
@@ -142,6 +146,7 @@ impl<W: Widget> Scrollable<W> {
             bar: ScrollbarSpec::default(),
             drag: None,
             captured: false,
+            child_drag: false,
             inside: false,
             child_focus: false,
             overlay: None,
@@ -537,6 +542,7 @@ impl<W: Widget> Scrollable<W> {
                     }
                 }
                 self.captured = true;
+                self.child_drag = false;
             }
             Event::PointerMove(pos) => {
                 if let Some(d) = self.drag {
@@ -569,10 +575,13 @@ impl<W: Widget> Scrollable<W> {
                         return EventResponse::HANDLED_REPAINT;
                     }
                 }
+                let dragged = std::mem::take(&mut self.child_drag);
                 if !std::mem::take(&mut self.captured) {
                     return EventResponse::IGNORED;
                 }
-                if !self.bounds.contains_half_open(pos) && !self.in_overlay(pos) {
+                // A release outside cancels a press. A drag keeps its real position, so a
+                // value being dragged does not jump.
+                if !dragged && !self.bounds.contains_half_open(pos) && !self.in_overlay(pos) {
                     return self.child.handle_event(
                         &Event::PointerUp {
                             pos: Point::new(f32::MIN, f32::MIN),
@@ -589,11 +598,15 @@ impl<W: Widget> Scrollable<W> {
             Event::FocusLost => {
                 self.drag = None;
                 self.captured = false;
+                self.child_drag = false;
                 self.inside = false;
             }
             _ => {}
         }
         let mut response = self.child.handle_event(e, &child_ctx);
+        if matches!(e, Event::PointerMove(_)) && self.captured && response.handled {
+            self.child_drag = true;
+        }
         if response.request_focus {
             self.child_focus = true
         }

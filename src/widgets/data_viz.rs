@@ -32,6 +32,10 @@ impl Fill {
     pub(super) fn value(&self, t: &Theme) -> f32 {
         super::button::sample(&self.sample, self.target, t)
     }
+    /// A setter moved the value and no frame has caught up with it.
+    pub(super) fn pending(&self) -> bool {
+        self.sample.value() != self.target
+    }
     pub(super) fn tick(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         super::button::animate(&mut self.sample, self.target, event, ctx, false)
     }
@@ -55,12 +59,15 @@ pub fn load_tone(fraction: f32, warn: f32, danger: f32, theme: &Theme) -> Color 
 pub(super) struct Frame {
     pub(super) id: WidgetId,
     pub(super) bounds: Rect,
+    /// Whether the theme of the last layout runs looping indicators on its own.
+    pub(super) lively: bool,
 }
 impl Frame {
     pub(super) fn new() -> Self {
         Self {
             id: WidgetId::next(),
             bounds: Rect::ZERO,
+            lively: false,
         }
     }
 }
@@ -77,6 +84,8 @@ macro_rules! display_widget {
             }
             fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
                 self.frame.bounds = r;
+                let motion = ctx.theme.motion;
+                self.frame.lively = motion.is_lively() && motion.slow_ms > 0.;
                 let mut node =
                     LayoutNode::new(self.id(), stringify!($name), WidgetRole::Surface, r);
                 if let Some(ink) = self.indicator(ctx.theme) {
@@ -98,6 +107,9 @@ macro_rules! display_widget {
             fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
                 self.tick(event, ctx)
             }
+            fn wants_tick(&self) -> bool {
+                self.animating()
+            }
         }
     };
 }
@@ -107,6 +119,9 @@ pub(super) trait DisplayWidget {
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, ctx: &UiContext<'_>);
     fn tick(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED
+    }
+    fn animating(&self) -> bool {
+        false
     }
     fn indicator(&self, _: &Theme) -> Option<Color> {
         None
@@ -240,6 +255,9 @@ impl DisplayWidget for Meter {
         } else {
             EventResponse::IGNORED
         }
+    }
+    fn animating(&self) -> bool {
+        self.parts.is_empty() && self.fraction.pending()
     }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         chart_size(ctx.theme, self.header(ctx.theme) + ctx.theme.spacing.s4)
@@ -998,6 +1016,9 @@ impl DisplayWidget for RingGauge {
     fn tick(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         self.quota.fill.tick(event, ctx)
     }
+    fn animating(&self) -> bool {
+        self.quota.fill.pending()
+    }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         let d = ctx.theme.spacing.s8 * 3.;
         Size::new(d, d)
@@ -1082,6 +1103,9 @@ impl DisplayWidget for DualRing {
             .fill
             .tick(event, ctx)
             .merge(self.inner.tick(event, ctx))
+    }
+    fn animating(&self) -> bool {
+        self.outer.fill.pending() || self.inner.pending()
     }
     fn size(&self, ctx: &UiContext<'_>) -> Size {
         let d = ctx.theme.spacing.s8 * 3. + ctx.theme.spacing.s4;
@@ -1480,6 +1504,9 @@ impl DisplayWidget for Skeleton {
     fn tick(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         advance(&mut self.phase, e, ctx.theme)
     }
+    fn animating(&self) -> bool {
+        self.frame.lively
+    }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let corners = CornerRadii::all(t.radii.sm);
@@ -1533,6 +1560,9 @@ impl DisplayWidget for SkeletonText {
             return EventResponse::IGNORED;
         }
         self.block.tick(e, ctx)
+    }
+    fn animating(&self) -> bool {
+        self.frame.lively && self.lines > 0
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, ctx: &UiContext<'_>) {
         let s = ctx.theme.spacing;

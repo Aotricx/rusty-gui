@@ -34,6 +34,8 @@ pub struct AnimatedImage {
     paused: bool,
     more: bool,
     error: Option<ImageError>,
+    /// Whether the theme of the last layout allows motion.
+    motion: bool,
     viewport: Option<Rect>,
     clip: Cell<Option<Rect>>,
     catch_up: Duration,
@@ -65,6 +67,7 @@ impl AnimatedImage {
             paused: false,
             more,
             error: None,
+            motion: false,
             viewport: None,
             clip: Cell::new(None),
             catch_up: CATCH_UP,
@@ -112,6 +115,15 @@ impl AnimatedImage {
         self.error
     }
 
+    /// The part of the image inside the viewport and the last painted clip.
+    fn visible(&self) -> Rect {
+        let mut visible = self.image.bounds;
+        for clip in [self.viewport, self.clip.get()].into_iter().flatten() {
+            visible = visible.intersection(&clip).unwrap_or(Rect::ZERO);
+        }
+        visible
+    }
+
     fn playing(&self) -> bool {
         self.more
             || (self.index > 0
@@ -148,7 +160,16 @@ impl Widget for AnimatedImage {
     }
 
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.motion = !ctx.theme.motion.reduced;
         self.image.layout(r, ctx)
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.motion
+            && !self.paused
+            && self.error.is_none()
+            && self.playing()
+            && !self.visible().is_empty()
     }
 
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -165,11 +186,7 @@ impl Widget for AnimatedImage {
         {
             return EventResponse::IGNORED;
         }
-        let mut visible = self.image.bounds;
-        for clip in [self.viewport, self.clip.get()].into_iter().flatten() {
-            visible = visible.intersection(&clip).unwrap_or(Rect::ZERO);
-        }
-        if visible.is_empty() {
+        if self.visible().is_empty() {
             // Native windows may gain focus before their first layout.
             return EventResponse {
                 request_tick: matches!(event, Event::FocusGained)

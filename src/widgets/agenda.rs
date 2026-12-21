@@ -467,7 +467,7 @@ impl Model for Availability {
         if slots.is_empty() {
             y += d.para(x, y, width, "No openings in working hours", m.copy, p.muted)
         } else {
-            for r in slots.iter().take(4) {
+            for r in &slots {
                 let name = clock(r.start);
                 let b = (text_width(&name, m.copy) + s.s6).max(m.row).min(width);
                 if left > x && left + b > x + width {

@@ -9,7 +9,7 @@ use crate::{
     LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
     WidgetRole,
 };
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 /// Lifecycle of an agent or individual operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,6 +276,9 @@ impl DisplayWidget for ProgressRing {
             EventResponse::IGNORED
         }
     }
+    fn animating(&self) -> bool {
+        self.frame.lively && self.percent.is_none()
+    }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let ink = t.palette.accent_ink;
@@ -385,6 +388,7 @@ pub struct ActivityRail {
     tokens: u64,
     cost: String,
     active: bool,
+    forced_active: Option<bool>,
     stop_id: WidgetId,
     stop: Option<Rect>,
     requested: bool,
@@ -407,6 +411,7 @@ impl ActivityRail {
             tokens: 0,
             cost: "$0.00".into(),
             active,
+            forced_active: None,
             stop_id: WidgetId::next(),
             stop: None,
             requested: false,
@@ -429,7 +434,56 @@ impl ActivityRail {
     #[must_use]
     pub fn with_active(mut self, active: bool) -> Self {
         self.active = active;
+        self.forced_active = Some(active);
         self
+    }
+    /// Replaces the steps, keeping scroll, and keeping selection, expansion and
+    /// row identity on the rows that still hold the same step ids.
+    pub fn set_steps(&mut self, steps: Vec<ActivityStep>) {
+        let mut rows = group(&steps);
+        let ids: HashMap<u64, WidgetId> = self
+            .rows
+            .iter()
+            .map(|row| (self.steps[row.steps.start].id, row.id))
+            .collect();
+        let mut homes = HashMap::new();
+        for (index, row) in rows.iter_mut().enumerate() {
+            if let Some(&id) = ids.get(&steps[row.steps.start].id) {
+                row.id = id;
+            }
+            for step in &steps[row.steps.clone()] {
+                homes.insert(step.id, index);
+            }
+        }
+        let follow = |i: usize| -> Option<usize> {
+            let row = self.rows.get(i)?;
+            self.steps[row.steps.clone()]
+                .iter()
+                .find_map(|step| homes.get(&step.id).copied())
+        };
+        let active = self
+            .forced_active
+            .unwrap_or_else(|| steps.iter().any(|s| s.state.active()));
+        let last = rows.len().saturating_sub(1);
+        let on_stop = !self.rows.is_empty() && self.selected == self.rows.len();
+        let selected = if on_stop && active {
+            rows.len()
+        } else {
+            follow(self.selected).unwrap_or(self.selected.min(last))
+        };
+        let expanded = self.expanded.and_then(follow).filter(|&i| {
+            let range = &rows[i].steps;
+            range.len() > 1 || steps[range.start].detail.is_some()
+        });
+        let hover = self.hover.and_then(follow);
+        let pressed = self.pressed.and_then(follow);
+        self.selected = selected;
+        self.expanded = expanded;
+        self.hover = hover;
+        self.pressed = pressed;
+        self.active = active;
+        self.rows = rows;
+        self.steps = steps;
     }
     /// Number of display rows after folding.
     #[must_use]
@@ -971,6 +1025,9 @@ impl AgentCard {
 impl Widget for AgentCard {
     fn id(&self) -> WidgetId {
         self.control.id
+    }
+    fn wants_tick(&self) -> bool {
+        self.spinning() && self.progress.wants_tick()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;

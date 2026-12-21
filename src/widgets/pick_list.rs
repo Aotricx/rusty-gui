@@ -16,7 +16,9 @@ use std::{
 pub struct PickList {
     control: Control,
     entrance: super::dialog::Entrance,
-    options: Vec<(WidgetId, String)>,
+    options: Vec<(WidgetId, Rc<str>)>,
+    /// The rows are search results, so only the ones on screen are measured.
+    results: bool,
     label_width: Cell<Option<(f32, f32)>>,
     selected: Option<usize>,
     active: usize,
@@ -47,7 +49,10 @@ impl PickList {
     pub fn new(options: impl IntoIterator<Item = impl Into<String>>) -> Self {
         let options: Vec<_> = options
             .into_iter()
-            .map(|s| (WidgetId::next(), s.into()))
+            .map(|s| {
+                let label: String = s.into();
+                (WidgetId::next(), Rc::from(label))
+            })
             .collect();
         Self {
             control: Control::new(),
@@ -55,6 +60,7 @@ impl PickList {
             label_width: Cell::new(None),
             selected: (!options.is_empty()).then_some(0),
             options,
+            results: false,
             active: 0,
             empty_feedback: false,
             pressed_row: None,
@@ -85,9 +91,13 @@ impl PickList {
     pub fn set_options(&mut self, options: impl IntoIterator<Item = impl Into<String>>) {
         self.close();
         self.label_width.set(None);
+        self.results = false;
         self.options = options
             .into_iter()
-            .map(|s| (WidgetId::next(), s.into()))
+            .map(|s| {
+                let label: String = s.into();
+                (WidgetId::next(), Rc::from(label))
+            })
             .collect();
         self.selected = None;
         self.changed = None;
@@ -141,8 +151,13 @@ impl PickList {
                 return width;
             }
         }
-        let width = self
-            .options
+        let measured = if self.results {
+            let first = self.first.min(self.options.len());
+            &self.options[first..(first + self.visible).min(self.options.len())]
+        } else {
+            &self.options[..]
+        };
+        let width = measured
             .iter()
             .map(|(_, name)| super::card::width(name, size))
             .fold(0_f32, f32::max)
@@ -389,12 +404,13 @@ impl PickList {
         &mut self,
         id: WidgetId,
         bounds: Rect,
-        options: Vec<(WidgetId, String)>,
+        options: Vec<(WidgetId, Rc<str>)>,
         ctx: &UiContext<'_>,
     ) {
         self.control.id = id;
         self.control.bounds = bounds;
         self.empty_feedback = options.is_empty();
+        self.results = true;
         self.label_width.set(None);
         self.options = options;
         if self.empty_feedback {
@@ -468,7 +484,7 @@ impl Widget for PickList {
             .disabled(self.control.disabled)
             .read_only(true);
         if let Some((_, text)) = self.selected.and_then(|i| self.options.get(i)) {
-            trigger = trigger.with_text_value(text.clone());
+            trigger = trigger.with_text_value(text.to_string());
         }
         let mut node = LayoutNode::new(self.id(), "PickList", WidgetRole::Control, r)
             .with_semantics(trigger)
@@ -481,7 +497,7 @@ impl Widget for PickList {
                     let (id, text) = &self.options[i];
                     LayoutNode::new(
                         *id,
-                        text,
+                        &**text,
                         if self.empty_feedback {
                             WidgetRole::Text
                         } else {
@@ -495,7 +511,7 @@ impl Widget for PickList {
                         } else {
                             AccessRole::ListBoxOption
                         })
-                        .named(text.clone())
+                        .named(text.to_string())
                         .selected(self.selected == Some(i)),
                     )
                     .with_contrast(
