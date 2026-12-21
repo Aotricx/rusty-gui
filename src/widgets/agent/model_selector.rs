@@ -404,7 +404,7 @@ impl Widget for ModelSelector {
                 }
                 match &self.rows[i] {
                     Row::Header(h) => rows.push(
-                        LayoutNode::new(WidgetId::next(), h.clone(), WidgetRole::Text, rr)
+                        LayoutNode::new(self.id.derived(i as u32), h.clone(), WidgetRole::Text, rr)
                             .with_semantics(Semantics::new(AccessRole::StaticText).named(h.clone()))
                             .with_contrast(p.muted, p.surface_overlay, false),
                     ),
@@ -443,7 +443,7 @@ impl Widget for ModelSelector {
             if self.rows.is_empty() {
                 rows.push(
                     LayoutNode::new(
-                        WidgetId::next(),
+                        self.id.derived(u32::MAX),
                         "No matching models",
                         WidgetRole::Text,
                         self.list,
@@ -455,7 +455,7 @@ impl Widget for ModelSelector {
                 );
             }
             let list = LayoutNode::new(
-                WidgetId::next(),
+                self.id.derived(u32::MAX - 1),
                 "Model list",
                 WidgetRole::Container,
                 self.list,

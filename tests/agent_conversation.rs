@@ -1294,3 +1294,63 @@ fn the_reaction_picker_of_a_message_works_with_a_pointer() {
         assert_eq!(m.take_action(), Some(MessageActionEvent::React(1)));
     });
 }
+
+#[test]
+fn citations_show_the_host_a_link_really_leads_to() {
+    for (url, host) in [
+        ("https://google.com@evil.example/a", "evil.example"),
+        ("https://www.example.com/docs", "example.com"),
+        ("javascript:x://google.com", ""),
+        ("file:///etc/passwd", ""),
+    ] {
+        assert_eq!(Citation::new("t", url, "s").host(), host, "{url}");
+    }
+    matrix(|c| {
+        let mut w = InlineCitation::new(1, Citation::new("t", "javascript:x://google.com", "s"));
+        let fc = focused(c, w.id());
+        w.layout(Rect::new(0., 0., 44., 44.), &fc);
+        w.handle_event(&key(Key::Enter), &fc);
+        assert_eq!(w.take_activated(), None);
+    });
+}
+
+#[test]
+fn citation_card_repaints_on_hover_changes_and_opens_on_long_press() {
+    matrix(|c| {
+        let mut w = InlineCitation::new(1, cites().remove(0));
+        let r = Rect::new(40., 200., 44., 44.);
+        w.layout(r, c);
+        let away = Event::PointerMove(Point::new(400., 10.));
+        assert!(!w.handle_event(&away, c).needs_repaint);
+        w.handle_event(&Event::ContextMenu { pos: r.center() }, c);
+        assert!(w.is_card_open());
+    });
+}
+
+#[test]
+fn layout_keeps_node_ids_from_one_pass_to_the_next() {
+    fn ids(n: &LayoutNode, out: &mut Vec<WidgetId>) {
+        out.push(n.id);
+        n.children.iter().for_each(|c| ids(c, out));
+    }
+    fn stable(w: &mut dyn Widget, r: Rect, c: &UiContext<'_>) {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        ids(&w.layout(r, c), &mut a);
+        ids(&w.layout(r, c), &mut b);
+        assert_eq!(a, b);
+    }
+    matrix(|c| {
+        let r = Rect::new(20., 20., 440., 300.);
+        let mut message = Message::user("Hi")
+            .with_author("Ada Lovelace")
+            .with_attachments(["a.txt", "b.txt"]);
+        stable(&mut message, r, c);
+        stable(&mut ReasoningEffort::standard(), r, c);
+        let mut prompt = PromptInput::new().with_attachments(["a.txt"]);
+        stable(&mut prompt, r, c);
+        let mut card = InlineCitation::new(1, cites().remove(0));
+        card.layout(r, c);
+        card.handle_event(&Event::ContextMenu { pos: r.center() }, c);
+        stable(&mut card, r, c);
+    });
+}

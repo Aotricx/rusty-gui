@@ -484,29 +484,39 @@ impl Widget for PromptInput {
             .with_interactive(!self.disabled)
             .with_contrast(p.text, p.surface_sunken, true);
             nodes.push(
-                LayoutNode::new(WidgetId::next(), name.clone(), WidgetRole::Surface, *rect)
-                    .with_semantics(
-                        Semantics::new(AccessRole::Group).named(format!("Attachment {name}")),
-                    )
-                    .with_contrast(p.text, p.surface_sunken, false)
-                    .with_children(vec![rn]),
+                LayoutNode::new(
+                    self.id.derived(i as u32),
+                    name.clone(),
+                    WidgetRole::Surface,
+                    *rect,
+                )
+                .with_semantics(
+                    Semantics::new(AccessRole::Group).named(format!("Attachment {name}")),
+                )
+                .with_contrast(p.text, p.surface_sunken, false)
+                .with_children(vec![rn]),
             );
         }
         nodes.push(enode);
         nodes.extend(slot_nodes);
         if let Some(text) = self.counter_text() {
             nodes.push(
-                LayoutNode::new(WidgetId::next(), text.clone(), WidgetRole::Text, counter)
-                    .with_semantics(Semantics::new(AccessRole::StaticText).named(text))
-                    .with_contrast(
-                        if self.is_over_limit() {
-                            p.text
-                        } else {
-                            p.muted
-                        },
-                        p.bg,
-                        false,
-                    ),
+                LayoutNode::new(
+                    self.id.derived(u32::MAX),
+                    text.clone(),
+                    WidgetRole::Text,
+                    counter,
+                )
+                .with_semantics(Semantics::new(AccessRole::StaticText).named(text))
+                .with_contrast(
+                    if self.is_over_limit() {
+                        p.text
+                    } else {
+                        p.muted
+                    },
+                    p.bg,
+                    false,
+                ),
             );
         }
         let si = self.attachments.len();
