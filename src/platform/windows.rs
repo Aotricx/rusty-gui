@@ -869,7 +869,7 @@ mod win32 {
         }
         /// Re-snapshots the UIA tree after layout; free until a UIA client first connects.
         fn refresh_accessibility(&mut self, force: bool) {
-            if (force || ax::is_active()) && !self.hwnd.is_null() {
+            if (force || ax::is_active(self.hwnd)) && !self.hwnd.is_null() {
                 let (layout, focus) = self.host.accessibility_layout();
                 ax::update(self.hwnd, &layout, focus);
             }
@@ -877,7 +877,7 @@ mod win32 {
 
         /// Performs actions queued by UIA pattern methods, then refreshes the snapshot.
         fn perform_accessibility_actions(&mut self) {
-            for (target, action, center) in ax::take_actions() {
+            for (target, action, center) in ax::take_actions(self.hwnd) {
                 self.host
                     .perform_accessibility_action(target, &action, center);
             }
