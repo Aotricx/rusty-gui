@@ -28,7 +28,10 @@
 //! The daemon itself decides how it listens (a Unix socket, a loopback TCP port) and calls
 //! [`publish_endpoint`] once it does. [`DaemonDir::spawn`] returns when the daemon has
 //! published, or after the timeout with [`DaemonRecord::endpoint`] still `None`; no polling
-//! is involved. [`DaemonDir::connect`] then opens a [`DaemonStream`].
+//! of the process table is involved. Early abnormal exit fails the launch immediately. [`DaemonDir::connect`] then opens a [`DaemonStream`].
+
+mod runtime;
+pub use runtime::DaemonRuntime;
 
 use super::events::{json_parse, json_string};
 use crate::crypto::{OsRandom, SecureRandom};
@@ -339,6 +342,7 @@ impl DaemonDir {
         let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
 
         let ready = TcpListener::bind(("127.0.0.1", 0))?;
+        ready.set_nonblocking(true)?;
         command
             .env
             .push((RECORD_ENV.into(), path.display().to_string()));
@@ -357,18 +361,10 @@ impl DaemonDir {
         };
         write_record(&path, &record)?;
         let (tx, rx) = mpsc::channel();
-        let waiter = std::thread::Builder::new()
-            .name("daemon-ready".into())
-            .spawn(move || {
-                let _ = tx.send(ready.accept().is_ok());
-            })?;
-        let pid = match sys::spawn(command) {
+        let pid = match sys::spawn(command, tx) {
             Ok(pid) => pid,
             Err(e) => {
                 let _ = fs::remove_file(&path);
-                // Unblock the waiter by connecting to ourselves is unnecessary: it ends
-                // with the process; detach it.
-                drop(waiter);
                 return Err(e);
             }
         };
@@ -378,16 +374,40 @@ impl DaemonDir {
                 .find(|p| p.pid == pid)
                 .and_then(|p| p.start_time_ms)
         });
-        // Only the daemon's own writes may add the endpoint, so merge after it spoke.
-        let published = rx.recv_timeout(ready_timeout).unwrap_or(false);
-        let stored = fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| DaemonRecord::decode(&t));
-        record.endpoint = stored.and_then(|r| r.endpoint);
-        write_record(&path, &record)?;
-        if published {
-            let _ = waiter.join();
+        // Keep the listener scoped to this launch. A failed exec or a timeout
+        // must not strand a thread in accept(). The existing child reaper
+        // wakes us immediately if the loader exits without publishing.
+        let start = std::time::Instant::now();
+        loop {
+            match ready.accept() {
+                Ok(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+            let remaining = ready_timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            match rx.recv_timeout(remaining.min(Duration::from_millis(10))) {
+                Ok(status) if status.success() => break,
+                Ok(status) => {
+                    let _ = fs::remove_file(&path);
+                    return Err(io::Error::other(format!(
+                        "daemon exited before readiness ({status})"
+                    )));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(io::Error::other("daemon reaper unavailable"));
+                }
+            }
         }
+        record.endpoint = fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| DaemonRecord::decode(&t))
+            .filter(|r| r.token == record.token)
+            .and_then(|r| r.endpoint);
+        write_record(&path, &record)?;
         Ok(record)
     }
 
@@ -524,7 +544,7 @@ mod unix_spawn {
     /// Waits for the child on its own thread so it never lingers as a zombie while the
     /// application runs.
     #[cfg(target_vendor = "apple")]
-    fn reap(pid: i32) {
+    fn reap(pid: i32, exit: mpsc::Sender<std::process::ExitStatus>) {
         let _ = std::thread::Builder::new()
             .name("daemon-reaper".into())
             .spawn(move || {
@@ -534,11 +554,16 @@ mod unix_spawn {
                     && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
                 {
                 }
+                use std::os::unix::process::ExitStatusExt;
+                let _ = exit.send(std::process::ExitStatus::from_raw(status));
             });
     }
 
     #[cfg(not(target_vendor = "apple"))]
-    pub(super) fn spawn(command: DaemonCommand) -> io::Result<u32> {
+    pub(super) fn spawn(
+        command: DaemonCommand,
+        exit: mpsc::Sender<std::process::ExitStatus>,
+    ) -> io::Result<u32> {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         unsafe extern "C" {
@@ -589,13 +614,18 @@ mod unix_spawn {
             .name("daemon-reaper".into())
             .spawn(move || {
                 let mut child = child;
-                let _ = child.wait();
+                if let Ok(status) = child.wait() {
+                    let _ = exit.send(status);
+                }
             });
         Ok(pid)
     }
 
     #[cfg(target_vendor = "apple")]
-    pub(super) fn spawn(command: DaemonCommand) -> io::Result<u32> {
+    pub(super) fn spawn(
+        command: DaemonCommand,
+        exit: mpsc::Sender<std::process::ExitStatus>,
+    ) -> io::Result<u32> {
         use std::ffi::{CString, c_char, c_void};
         use std::os::unix::ffi::OsStrExt;
         type Attr = *mut c_void;
@@ -768,7 +798,7 @@ mod unix_spawn {
         }
         drop(high);
         let pid = result?;
-        reap(pid as i32);
+        reap(pid as i32, exit);
         Ok(pid)
     }
 }
@@ -804,7 +834,10 @@ mod windows_spawn {
         Ok(cmd)
     }
 
-    pub(super) fn spawn(command: DaemonCommand) -> io::Result<u32> {
+    pub(super) fn spawn(
+        command: DaemonCommand,
+        exit: mpsc::Sender<std::process::ExitStatus>,
+    ) -> io::Result<u32> {
         let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
         // A job that forbids breakaway rejects the flag: then the daemon stays in the
         // job (and ends with it) because Windows offers no other way out.
@@ -820,7 +853,9 @@ mod windows_spawn {
             .name("daemon-reaper".into())
             .spawn(move || {
                 let mut child = child;
-                let _ = child.wait();
+                if let Ok(status) = child.wait() {
+                    let _ = exit.send(status);
+                }
             });
         Ok(pid)
     }

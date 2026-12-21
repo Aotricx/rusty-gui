@@ -1231,10 +1231,9 @@ impl CodeEditor {
         }
         self.bar_actions();
         Some(EventResponse {
-            handled: true,
             needs_repaint: true,
             request_focus: in_bar && matches!(e, Event::PointerDown { .. }),
-            ..resp
+            ..resp.in_popup(e)
         })
     }
 

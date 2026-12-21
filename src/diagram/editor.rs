@@ -1703,7 +1703,8 @@ impl DiagramState {
                 'z' => {}
                 _ => return IGNORED,
             },
-            Key::Character(_) | Key::Tab => {}
+            // AppKit needs an unhandled character key to start or commit text.
+            Key::Tab => {}
             _ => return IGNORED,
         }
         HANDLED

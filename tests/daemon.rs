@@ -229,3 +229,122 @@ fn only_the_chosen_descriptors_are_inherited() {
     assert!(text.contains("OPEN=[3]"), "{text}");
     let _ = kill_process_group(record.pid);
 }
+
+#[test]
+fn early_exit_interrupts_the_readiness_wait() {
+    let root = scratch("failed");
+    let dir = DaemonDir::new(&root).unwrap();
+    let cmd = DaemonCommand::new("/usr/bin/false")
+        .env("HOME", root.to_str().unwrap())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let start = Instant::now();
+    let error = dir
+        .spawn("failed", cmd, Duration::from_secs(5))
+        .unwrap_err();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(error.to_string().contains("exited"), "{error}");
+    assert!(!root.join("failed.json").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn staged_runtime_loads_sibling_code_and_keys_even_same_size_replacements() {
+    use rusty_gui::platform::daemon::DaemonRuntime;
+    let home = scratch("runtime");
+    let bundle = home.join("Fixture.app/Contents/MacOS");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let run = |program: &str, args: &[&str]| {
+        assert!(
+            Command::new(program)
+                .current_dir(&bundle)
+                .args(args)
+                .env("HOME", &home)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    std::fs::write(bundle.join("core.c"), "int value(void) {return 42;}").unwrap();
+    std::fs::write(
+        bundle.join("app.c"),
+        "extern int value(void); int main(void) {return value()!=42;}",
+    )
+    .unwrap();
+    run(
+        "/usr/bin/cc",
+        &[
+            "-dynamiclib",
+            "core.c",
+            "-install_name",
+            "@rpath/variable.dylib",
+            "-o",
+            "variable.dylib",
+        ],
+    );
+    run(
+        "/usr/bin/cc",
+        &[
+            "app.c",
+            "variable.dylib",
+            "-Wl,-rpath,@executable_path",
+            "-o",
+            "app",
+        ],
+    );
+    let exe = bundle.join("app");
+    let other = bundle.join("libother-123.dylib");
+    std::fs::write(&other, b"abc").unwrap();
+    let runtime = DaemonRuntime::discover(&exe).unwrap();
+    let stage = home.join("stage");
+    std::fs::create_dir(&stage).unwrap();
+    runtime.copy_into(&stage).unwrap();
+    assert!(runtime.matches(&stage).unwrap());
+    assert!(!stage.join("app.c").exists());
+    std::fs::write(&other, b"def").unwrap();
+    let new = DaemonRuntime::discover(&exe).unwrap();
+    assert_ne!(runtime.digest(), new.digest());
+    assert!(!new.matches(&stage).unwrap());
+    std::fs::remove_file(bundle.join("variable.dylib")).unwrap();
+    run(stage.join("app").to_str().unwrap(), &[]);
+    std::fs::remove_file(stage.join("variable.dylib")).unwrap();
+    assert!(!runtime.matches(&stage).unwrap());
+    let dir = DaemonDir::new(home.join("records")).unwrap();
+    let cmd = DaemonCommand::new(stage.join("app").to_str().unwrap())
+        .env("HOME", home.to_str().unwrap())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let start = Instant::now();
+    assert!(
+        dir.spawn("unloadable", cmd, Duration::from_secs(10))
+            .is_err()
+    );
+    assert!(start.elapsed() < Duration::from_secs(4));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn bundle_metadata_and_sealed_resources_belong_to_the_runtime() {
+    use rusty_gui::platform::daemon::DaemonRuntime;
+    let home = scratch("bundle");
+    let app = home.join("Fixture.app/Contents");
+    let command = app.join("MacOS/fixture");
+    std::fs::create_dir_all(app.join("MacOS")).unwrap();
+    std::fs::create_dir_all(app.join("_CodeSignature")).unwrap();
+    std::fs::write(&command, "program").unwrap();
+    std::fs::write(app.join("Info.plist"), "identity").unwrap();
+    std::fs::write(app.join("_CodeSignature/CodeResources"), "seal").unwrap();
+    let image = DaemonRuntime::discover(&command).unwrap();
+    let stage = home.join("stage");
+    std::fs::create_dir(&stage).unwrap();
+    image.copy_into(&stage).unwrap();
+    assert!(stage.join("Fixture.app/Contents/Info.plist").is_file());
+    std::fs::write(app.join("_CodeSignature/CodeResources"), "edit").unwrap();
+    assert_ne!(
+        image.digest(),
+        DaemonRuntime::discover(&command).unwrap().digest()
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

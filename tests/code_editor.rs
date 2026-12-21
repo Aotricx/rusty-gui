@@ -319,6 +319,7 @@ fn find_replace_through_the_bar() {
     e.handle_event(&chord('h'), &c);
     assert!(e.find_open());
     e.layout(R, &c);
+    assert!(!e.handle_event(&key(Key::Character('f')), &c).handled);
     typed(&mut e, &c, "foo");
     assert_eq!(e.finder().matches().len(), 3);
     assert_eq!(e.model().primary().range(), 0..3);
@@ -338,6 +339,7 @@ fn find_replace_through_the_bar() {
     );
     assert_eq!(e.finder().matches().len(), 2);
     e.handle_event(&key(Key::Tab), &c);
+    assert!(!e.handle_event(&key(Key::Character('q')), &c).handled);
     typed(&mut e, &c, "qux");
     e.handle_event(&key(Key::Enter), &c);
     e.handle_event(&key(Key::Enter), &c);

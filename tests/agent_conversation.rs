@@ -1060,6 +1060,7 @@ fn model_selector_groups_filters_and_selects() {
         assert_eq!(next.y - first.bottom(), if c.compact { 8. } else { 4. });
         assert_eq!(w.visible_models().len(), 4);
         // Type to filter (search field receives text).
+        assert!(!w.handle_event(&key(Key::Character('m')), c).handled);
         w.handle_event(&Event::TextInput("max".into()), c);
         assert_eq!(w.query(), "max");
         assert_eq!(w.visible_models(), ["Lovelace Max"]);

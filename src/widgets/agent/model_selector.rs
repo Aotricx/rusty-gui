@@ -677,7 +677,10 @@ impl Widget for ModelSelector {
                             let sc = self.sctx(ctx);
                             let r = self.search.handle_event(e, &sc);
                             self.sync_query(ctx);
-                            return r.merge(repaint);
+                            return EventResponse {
+                                needs_repaint: true,
+                                ..r.in_popup(e)
+                            };
                         }
                     }
                     return repaint;
