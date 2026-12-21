@@ -3,7 +3,9 @@ use super::model::{
     AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue, LivePoliteness, Semantics,
 };
 use crate::{LayoutNode, Rect, WidgetId};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 /// Coarse layout role retained for compatibility with layout-only consumers.
 pub use crate::WidgetRole as Role;
@@ -152,7 +154,9 @@ impl AccessibilityTree {
         scan(root, &mut owners);
         struct Walk {
             claimed: HashSet<WidgetId>,
-            counter: u32,
+            /// How many duplicates with the same id and content came before.
+            repeats: HashMap<(WidgetId, u64), u32>,
+            derived: HashSet<WidgetId>,
         }
         fn visit(
             node: &LayoutNode,
@@ -174,8 +178,20 @@ impl AccessibilityTree {
                 if wants_real {
                     walk.claimed.insert(node.id);
                 } else {
-                    walk.counter += 1;
-                    resolved.id = node.id.derived(walk.counter);
+                    // Named after what the element is, not where it comes, so inserting a
+                    // row does not rename every row after it.
+                    let mut hasher = DefaultHasher::new();
+                    (&resolved.label, resolved.access_role).hash(&mut hasher);
+                    let content = hasher.finish();
+                    let repeat = walk.repeats.entry((node.id, content)).or_insert(0);
+                    let mut index = (content as u32).wrapping_add(*repeat);
+                    *repeat += 1;
+                    let mut id = node.id.derived(index);
+                    while owners.contains_key(&id) || !walk.derived.insert(id) {
+                        index = index.wrapping_add(1);
+                        id = node.id.derived(index);
+                    }
+                    resolved.id = id;
                     resolved.focused = false;
                 }
             }
@@ -192,7 +208,8 @@ impl AccessibilityTree {
         }
         let mut walk = Walk {
             claimed: HashSet::new(),
-            counter: 0,
+            repeats: HashMap::new(),
+            derived: HashSet::new(),
         };
         let mut top = Vec::new();
         visit(root, root, focused, &owners, &mut walk, &mut top);
@@ -210,6 +227,11 @@ impl AccessibilityTree {
     #[must_use]
     pub fn find(&self, id: WidgetId) -> Option<&AccessibilityNode> {
         self.root.find(id)
+    }
+
+    /// Every node keyed by identity, for callers that look up many at once.
+    pub(crate) fn by_id(&self) -> HashMap<WidgetId, &AccessibilityNode> {
+        self.iter().map(|node| (node.id, node)).collect()
     }
 
     /// First node whose accessible name equals `name`.
@@ -232,5 +254,40 @@ impl AccessibilityTree {
             stack.extend(node.children.iter().rev());
             Some(node)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::uia::events_for;
+    use crate::{Rect, WidgetRole};
+
+    fn rows(names: impl Iterator<Item = String>) -> AccessibilityTree {
+        let id = WidgetId::from_raw(7);
+        let row = |name: String| LayoutNode::new(id, name, WidgetRole::Control, Rect::ZERO);
+        let root = LayoutNode::new(
+            WidgetId::from_raw(1),
+            "list",
+            WidgetRole::Control,
+            Rect::ZERO,
+        )
+        .with_children(names.map(row).collect());
+        AccessibilityTree::from_layout(&root, None)
+    }
+
+    #[test]
+    fn inserting_a_row_renames_no_other_row() {
+        let before = rows((0..5000).map(|i| format!("row {i}")));
+        let after =
+            rows(std::iter::once("new".to_owned()).chain((0..5000).map(|i| format!("row {i}"))));
+        let events = events_for(&before, &after);
+        assert!(events.len() < 5, "{} events", events.len());
+    }
+
+    #[test]
+    fn identical_duplicates_still_get_distinct_ids() {
+        let tree = rows((0..100).map(|_| "same".to_owned()));
+        assert_eq!(tree.by_id().len(), 101);
     }
 }
