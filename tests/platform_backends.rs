@@ -200,3 +200,10 @@ fn win32_keypad_virtual_keys_and_extended_enter() {
         assert_eq!(windows::translate_virtual_key(vk), Key::Character(c));
     }
 }
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn oversized_x11_windows_are_clamped_to_the_surface_limit() {
+    assert_eq!(linux::clamp_surface(800, 600), (800, 600));
+    assert_eq!(linux::clamp_surface(20_000, u32::MAX), (16_384, 16_384));
+}
