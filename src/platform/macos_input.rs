@@ -12,16 +12,16 @@ use std::{
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct NativeRange {
+pub(super) struct NativeRange {
     location: usize,
     length: usize,
 }
 impl NativeRange {
-    const NONE: Self = Self {
+    pub(super) const NONE: Self = Self {
         location: isize::MAX as usize,
         length: 0,
     };
-    fn units(self) -> Option<Range<usize>> {
+    pub(super) fn units(self) -> Option<Range<usize>> {
         if self.location >= Self::NONE.location {
             return None;
         }
@@ -110,7 +110,7 @@ pub(super) fn interpret(view: Id, event: Id) {
     }
 }
 
-fn string(value: Id) -> String {
+pub(super) fn string(value: Id) -> String {
     unsafe {
         let is_kind: unsafe extern "C" fn(Id, Sel, Id) -> Bool =
             std::mem::transmute(objc_msgSend as *const c_void);

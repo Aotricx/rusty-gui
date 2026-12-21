@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::accessibility::text_edit::{self, TextEdit};
 use crate::accessibility::{AccessAction, keyboard_equivalent};
 use crate::event::{Event, EventResponse, Modifiers};
 use crate::geometry::{Constraints, Point, Rect, Size};
@@ -135,7 +136,8 @@ pub trait Widget {
     /// The default implementation handles actions aimed at this widget's own [`Self::id`] by
     /// replaying the equivalent keyboard input while presenting the widget as focused: `Press`
     /// acts like Enter, `Increment`/`Decrement` like ArrowUp/ArrowDown, `Expand`/`Collapse` like
-    /// ArrowRight/ArrowLeft, and `Focus` requests keyboard focus. Actions aimed at other ids are
+    /// ArrowRight/ArrowLeft, and `Focus` requests keyboard focus. Text edits reach the editor as
+    /// typing does. Actions aimed at other ids are
     /// [`EventResponse::IGNORED`]. Container widgets must forward the call to their children;
     /// widgets that expose several accessibility nodes or accept `SetValue` override it.
     fn handle_accessibility_action(
@@ -167,12 +169,23 @@ pub fn keyboard_action<W: Widget + ?Sized>(
             ..EventResponse::HANDLED_REPAINT
         };
     }
-    let Some(key) = keyboard_equivalent(action) else {
-        return EventResponse::IGNORED;
-    };
     let focused_ctx = UiContext {
         focused: Some(target),
         ..*ctx
+    };
+    if let Some(edit) = TextEdit::of(action) {
+        let (response, accepted) = text_edit::deliver(target, vec![edit], |event| {
+            widget.handle_event(event, &focused_ctx)
+        });
+        let accepted = accepted == Some(true);
+        return EventResponse {
+            handled: accepted,
+            request_focus: accepted,
+            ..response
+        };
+    }
+    let Some(key) = keyboard_equivalent(action) else {
+        return EventResponse::IGNORED;
     };
     let mut response = widget.handle_event(
         &Event::KeyDown {

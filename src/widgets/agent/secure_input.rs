@@ -1,6 +1,7 @@
 //! Masked secret input (API keys, tokens).
 
 use super::chat_kit::{Targets, part_action, state_fill, text_in, text_w};
+use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
@@ -152,6 +153,24 @@ impl SecureInput {
         self.value.extend(text.chars().filter(|c| !c.is_control()));
         self.changed |= self.value.len() != before;
         self.blink = 0.;
+    }
+    /// Applies an edit from assistive technology. The field has no caret to move, and a
+    /// selection would tell how long the secret is.
+    fn accessible_edit(&mut self, edit: TextEdit) -> bool {
+        self.cur = Part::Field;
+        match edit {
+            TextEdit::Select(_) => return false,
+            TextEdit::Insert(text) => {
+                let before = self.value.len();
+                self.insert(&text);
+                return text.is_empty() || self.value.len() != before;
+            }
+            TextEdit::Replace(text) => {
+                self.clear();
+                self.insert(&text);
+            }
+        }
+        true
     }
     fn parts(&self) -> Vec<Part> {
         let mut v = Vec::new();
@@ -391,6 +410,7 @@ impl Widget for SecureInput {
         if !ctx.is_focused(self.id) || self.cur != Part::Field || self.disabled {
             return None;
         }
+        crate::input::note_editor(self.id);
         // Only publish the anchor. Never export a surrounding-text document,
         // even when Show is active. Blinking affects paint alone.
         let area = self.text_area(ctx);
@@ -484,8 +504,13 @@ impl Widget for SecureInput {
         if !focused {
             return EventResponse::IGNORED;
         }
+        let edited = text_edit::receive(self.id, e, |edit| self.accessible_edit(edit));
         let request_tick = !ctx.theme.motion.reduced && self.cur == Part::Field;
         let mut out = match e {
+            Event::TextInput(_) if edited.is_some() => match edited {
+                Some(true) => repaint,
+                _ => return EventResponse::IGNORED,
+            },
             Event::TextInput(text) if self.cur == Part::Field => {
                 self.insert(text);
                 repaint
@@ -566,12 +591,8 @@ impl Widget for SecureInput {
             let c = self.targets.rects[i].center();
             return part_action(self, c, action, ctx);
         }
-        if target == self.id {
-            if let AccessAction::SetValueText(text) = action {
-                self.clear();
-                self.insert(text);
-                return EventResponse::HANDLED_REPAINT;
-            }
+        if self.disabled {
+            return EventResponse::IGNORED;
         }
         keyboard_action(self, target, action, ctx)
     }

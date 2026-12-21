@@ -217,7 +217,8 @@ impl<W: Widget> HeadlessHost<W> {
     /// Snapshot of the current layout as an accessibility tree.
     pub fn accessibility_tree(&mut self) -> crate::AccessibilityTree {
         let root = self.layout();
-        crate::AccessibilityTree::from_layout(&root, self.focused)
+        let focused = super::HostInput::reading_focus(&self.widget, &root, &self.context());
+        crate::AccessibilityTree::from_layout(&root, focused)
     }
 
     /// Performs an assistive-technology action on the node `target`, exactly as the equivalent

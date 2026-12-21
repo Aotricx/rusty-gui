@@ -8,6 +8,8 @@ use super::{
     code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs, visible, visible_cells},
     copy_size,
 };
+use crate::accessibility::AccessActionKind::{Focus, SetSelectedText, SetTextSelection, SetValue};
+use crate::accessibility::text_edit::{self, TextEdit};
 use crate::{
     AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     ImeEvent, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext,
@@ -340,9 +342,20 @@ impl CodeEditor {
             .then(|| Point::new(x, y))
     }
 
-    /// The text on screen, for assistive technology: bounded however large the
-    /// document or its lines are.
-    fn visible_text(&self) -> &str {
+    /// The part of the text assistive technology gets: all of it, or what is on screen when
+    /// it is too large to hand over on every frame.
+    fn exported(&self) -> Range<usize> {
+        const WHOLE: usize = 64 * 1024;
+        let len = self.model.doc().len();
+        if len <= WHOLE {
+            0..len
+        } else {
+            self.visible_range()
+        }
+    }
+
+    /// The text on screen: bounded however large the document or its lines are.
+    fn visible_range(&self) -> Range<usize> {
         const MOST: usize = 4096;
         let doc = self.model.doc();
         let first = (self.pane.offset().y / self.m.row) as usize;
@@ -359,7 +372,43 @@ impl CodeEditor {
         while !doc.text().is_char_boundary(end) {
             end -= 1;
         }
-        doc.slice(start..end)
+        start..end
+    }
+
+    /// Applies an edit from assistive technology with the commands typing uses. Its ranges
+    /// count from the start of [`Self::exported`].
+    fn accessible_edit(&mut self, edit: TextEdit) -> bool {
+        let part = self.exported();
+        let whole = part.len() == self.model.doc().len();
+        if self.preedit.is_some() || self.preedit_prior.is_some() {
+            self.end_composition();
+        }
+        match edit {
+            TextEdit::Select(range) => {
+                let place = |at: usize| part.start.saturating_add(at).min(part.end);
+                self.model.select(place(range.start)..place(range.end));
+                self.reveal = true;
+                self.blink_ms = 0.;
+            }
+            _ if self.read_only => return false,
+            TextEdit::Insert(text) if text.is_empty() => {
+                if self.model.selections().iter().any(|s| !s.is_empty()) {
+                    self.edit(CodeModel::backspace);
+                }
+            }
+            TextEdit::Insert(text) => {
+                self.edit(|m| m.insert(&text));
+            }
+            TextEdit::Replace(_) if !whole => return false,
+            TextEdit::Replace(text) => {
+                if self.text() == text {
+                    self.model.select(text.len()..text.len());
+                } else {
+                    self.edit(|m| m.replace_ranges(&[part], &text));
+                }
+            }
+        }
+        true
     }
 
     fn scroll_x(&self) -> f32 {
@@ -770,13 +819,27 @@ impl Widget for CodeEditor {
             self.reveal_caret();
         }
         self.update_tick(ctx);
+        let part = self.exported();
+        let selected = self.model.primary().range();
+        let mut actions = vec![Focus, SetTextSelection];
+        if !self.read_only {
+            actions.push(SetSelectedText);
+            if part.len() == self.model.doc().len() {
+                actions.push(SetValue);
+            }
+        }
+        let mut semantics = Semantics::new(AccessRole::MultilineTextBox)
+            .named("Code editor")
+            .with_text_value(self.model.doc().slice(part.clone()))
+            .read_only(self.read_only)
+            .with_actions(&actions);
+        // The caret can be out of the part that is handed over.
+        if part.start <= selected.start && selected.end <= part.end {
+            semantics = semantics
+                .with_text_selection(selected.start - part.start..selected.end - part.start);
+        }
         LayoutNode::new(self.id, "CodeEditor", WidgetRole::Surface, r)
-            .with_semantics(
-                Semantics::new(AccessRole::MultilineTextBox)
-                    .named("Code editor")
-                    .with_text_value(self.visible_text())
-                    .read_only(self.read_only),
-            )
+            .with_semantics(semantics)
             .with_clip_policy(crate::ClipPolicy::ScrollViewport)
             .with_contrast(p.text, p.surface_sunken, false)
             .with_children(children)
@@ -1025,7 +1088,17 @@ impl Widget for CodeEditor {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
         let focused = ctx.is_focused(self.id);
-        let mut resp = self.dispatch(e, ctx, focused);
+        let edited = focused
+            .then(|| text_edit::receive(self.id, e, |edit| self.accessible_edit(edit)))
+            .flatten();
+        let mut resp = match edited {
+            Some(true) => {
+                self.bar.focus = FindFocus::None;
+                repaint
+            }
+            Some(false) => EventResponse::IGNORED,
+            None => self.dispatch(e, ctx, focused),
+        };
         self.update_tick(&UiContext {
             focused: if resp.release_focus {
                 None
@@ -1041,7 +1114,6 @@ impl Widget for CodeEditor {
         if resp.handled {
             resp.needs_repaint = true;
         }
-        let _ = repaint;
         resp
     }
 
@@ -1054,7 +1126,10 @@ impl Widget for CodeEditor {
         let field: &dyn Widget = match self.bar.focus {
             FindFocus::Query => &self.bar.query,
             FindFocus::Replace => &self.bar.with,
-            FindFocus::None if self.read_only => return None,
+            FindFocus::None if self.read_only => {
+                crate::input::note_editor(self.id);
+                return None;
+            }
             FindFocus::None => {
                 let primary = self.model.primary();
                 let p = self.point_of(primary.head)?;

@@ -3,6 +3,7 @@
 //! The document model, Markdown and HTML live in [`crate::richtext`]; this widget lays the
 //! blocks out, draws them and turns keyboard, pointer and input-method events into edits.
 
+use crate::accessibility::text_edit::{self, TextEdit};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -1014,6 +1015,7 @@ impl Widget for RichTextEditor {
                 Semantics::new(role)
                     .named(name)
                     .with_text_value(self.editor.doc().plain_text())
+                    .with_text_selection(self.selected_range())
                     .read_only(self.disabled),
             )
             .with_padding(self.pad_of(ctx))
@@ -1388,7 +1390,11 @@ impl Widget for RichTextEditor {
             self.preedit.clone(),
         );
         let mut response = EventResponse::HANDLED_REPAINT;
+        let edited = focused
+            .then(|| text_edit::receive(self.id, event, |edit| self.accessible_edit(edit)))
+            .flatten();
         match event {
+            Event::TextInput(_) if edited == Some(true) => {}
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
@@ -1784,6 +1790,53 @@ impl RichTextEditor {
             at = end;
         }
         None
+    }
+    /// Selected bytes of the plain text, in document order.
+    fn selected_range(&self) -> std::ops::Range<usize> {
+        let (doc, s) = (self.editor.doc(), self.editor.selection());
+        doc.flat_offset(s.start())..doc.flat_offset(s.end())
+    }
+    /// Applies an edit from assistive technology with the commands typing uses.
+    fn accessible_edit(&mut self, edit: TextEdit) -> bool {
+        self.preedit = None;
+        self.goal_x = None;
+        let clean = |text: String| -> String {
+            text.chars()
+                .filter(|c| !c.is_control() || *c == '\n')
+                .collect()
+        };
+        match edit {
+            TextEdit::Select(range) => {
+                let doc = self.editor.doc();
+                let (anchor, head) = (doc.pos_at(range.start), doc.pos_at(range.end));
+                self.editor.set_selection(Selection { anchor, head });
+            }
+            TextEdit::Insert(text) => {
+                let asked = !text.is_empty();
+                let value = clean(text);
+                if !value.is_empty() {
+                    self.editor.insert_text(&value);
+                } else if asked {
+                    return false;
+                } else if !self.editor.selection().is_collapsed() {
+                    self.editor.backspace();
+                }
+            }
+            TextEdit::Replace(text) => {
+                let value = clean(text);
+                if self.editor.doc().plain_text() != value {
+                    self.editor.select_all();
+                    if value.is_empty() {
+                        self.editor.backspace();
+                    } else {
+                        self.editor.insert_text(&value);
+                    }
+                }
+                let end = self.editor.doc().end();
+                self.editor.set_selection(Selection::caret(end));
+            }
+        }
+        true
     }
     fn after_edit(&mut self, ctx: &UiContext<'_>) {
         self.layout_rev += 1;

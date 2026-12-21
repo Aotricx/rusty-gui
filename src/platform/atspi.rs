@@ -1291,7 +1291,10 @@ impl AtspiAdapter {
                                     }
                                 }
                             }
-                            NodeChange::Actions | NodeChange::Bounds | NodeChange::Children => {}
+                            NodeChange::TextSelection
+                            | NodeChange::Actions
+                            | NodeChange::Bounds
+                            | NodeChange::Children => {}
                         }
                     }
                 }

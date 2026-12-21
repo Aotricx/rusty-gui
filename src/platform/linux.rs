@@ -503,7 +503,8 @@ pub(in crate::platform) mod desktop {
             let bounds = self.content_bounds();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
             let root = self.widget.layout(bounds, &ctx);
-            (root, self.focus.filter(|_| !self.input.blurred))
+            let focused = HostInput::reading_focus(self.widget.as_ref(), &root, &ctx);
+            (root, focused.filter(|_| !self.input.blurred))
         }
 
         /// Performs an assistive-technology action exactly like the equivalent input.
@@ -572,7 +573,9 @@ pub(in crate::platform) mod desktop {
             }
             if self.dirty {
                 let layout = self.accessibility_layout();
-                adapter.update(&layout, self.focus)?;
+                let ctx = context(&self.config, self.focus, self.input.focus_visible);
+                let focused = HostInput::reading_focus(self.widget.as_ref(), &layout, &ctx);
+                adapter.update(&layout, focused)?;
             }
             Ok(())
         }

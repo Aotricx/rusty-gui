@@ -674,6 +674,25 @@ impl LiveState {
         }
     }
 
+    /// The accessibility node with the keyboard. An inactive window has one too: it is what the
+    /// window goes back to.
+    pub(super) fn reading_focus(&self) -> Option<crate::WidgetId> {
+        let window = &self.window;
+        let ctx = UiContext {
+            theme: &window.theme,
+            focused: window
+                .focused
+                .or(self.input.restore.filter(|_| self.input.blurred)),
+            scale_factor: window.scale_factor,
+            compact: window.compact,
+            focus_visible: self.input.focus_visible,
+        };
+        match (&self.widget, &window.layout) {
+            (Some(widget), Some(layout)) => HostInput::reading_focus(widget.as_ref(), layout, &ctx),
+            _ => ctx.focused,
+        }
+    }
+
     // The CPU backing may be stale after a direct Metal frame or hold only
     // the foreground. Repaint into a separate surface for one-off readback.
     fn snapshot(&self) -> Result<Pixmap, WindowError> {
@@ -1250,6 +1269,19 @@ pub(super) fn dispatch_live_action(
         let (resp, focus) = input.perform_action(widget.as_mut(), target, action, bounds, ctx);
         let focus_changed = focus != window.focused;
         window.focus(focus);
+        // A covered window may not draw for a long time, and whoever acted reads back now.
+        if state.ax.is_live() {
+            state.layout_widget();
+            let focused = state.reading_focus();
+            let LiveState { ax, window, .. } = &mut *state;
+            if window
+                .layout
+                .as_ref()
+                .is_some_and(|layout| ax.update(layout, focused))
+            {
+                macos_accessibility::schedule_flush(view);
+            }
+        }
         state.sync_timer(view);
         (resp, focus_changed)
     };
@@ -1401,6 +1433,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     if state.input.armed {
         state.sync_timer(this);
     }
+    let reading_focus = state.ax.is_live().then(|| state.reading_focus()).flatten();
     let layout_ms = layout_start.elapsed().as_secs_f32() * 1000.0;
     let paint_start = Instant::now();
     let LiveState {
@@ -1462,7 +1495,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
         }
     }
     if let Some(layout) = window.layout.as_ref() {
-        if ax.update(layout, window.focused) {
+        if ax.update(layout, reading_focus) {
             macos_accessibility::schedule_flush(this);
         }
     }

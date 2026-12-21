@@ -240,6 +240,10 @@ pub enum AccessActionKind {
     Decrement,
     /// Replace the value.
     SetValue,
+    /// Type at the caret, over any selected text.
+    SetSelectedText,
+    /// Move the caret or select text.
+    SetTextSelection,
     /// Expand a disclosure.
     Expand,
     /// Collapse a disclosure.
@@ -265,6 +269,10 @@ pub enum AccessAction {
     SetValueText(String),
     /// Replace the numeric value.
     SetValueNumber(f64),
+    /// Insert at the caret, or replace the selected text. The editor treats it as typing.
+    SetSelectedText(String),
+    /// Select these UTF-8 bytes of the text value; an empty range places the caret.
+    SetTextSelection(std::ops::Range<usize>),
     /// Expand a disclosure (same as ArrowRight).
     Expand,
     /// Collapse a disclosure (same as ArrowLeft).
@@ -285,6 +293,8 @@ impl AccessAction {
             Self::Increment => AccessActionKind::Increment,
             Self::Decrement => AccessActionKind::Decrement,
             Self::SetValueText(_) | Self::SetValueNumber(_) => AccessActionKind::SetValue,
+            Self::SetSelectedText(_) => AccessActionKind::SetSelectedText,
+            Self::SetTextSelection(_) => AccessActionKind::SetTextSelection,
             Self::Expand => AccessActionKind::Expand,
             Self::Collapse => AccessActionKind::Collapse,
             Self::ScrollIntoView => AccessActionKind::ScrollIntoView,
@@ -324,6 +334,9 @@ pub struct Semantics {
     pub shortcut: Option<String>,
     /// Current value.
     pub value: Option<AccessValue>,
+    /// Selected UTF-8 bytes of a text value, empty at the caret. Setting it lets assistive
+    /// technology move the selection and type over it. Leave it out for secrets.
+    pub text_selection: Option<std::ops::Range<usize>>,
     /// States.
     pub states: AccessStates,
     /// Live-region politeness.
@@ -381,6 +394,12 @@ impl Semantics {
     #[must_use]
     pub fn with_text_value(self, text: impl Into<String>) -> Self {
         self.with_value(AccessValue::Text(text.into()))
+    }
+    /// Sets the selected UTF-8 bytes of the text value, see [`Self::text_selection`].
+    #[must_use]
+    pub fn with_text_selection(mut self, range: std::ops::Range<usize>) -> Self {
+        self.text_selection = Some(range);
+        self
     }
     /// Sets a numeric value with range.
     #[must_use]
@@ -495,14 +514,16 @@ impl Semantics {
     /// Actions implied by `role` when none are declared.
     #[must_use]
     pub fn default_actions(role: AccessRole, interactive: bool) -> Vec<AccessActionKind> {
-        use AccessActionKind::{Collapse, Decrement, Expand, Focus, Increment, Press, SetValue};
+        use AccessActionKind::{
+            Collapse, Decrement, Expand, Focus, Increment, Press, SetSelectedText, SetValue,
+        };
         if !interactive {
             return Vec::new();
         }
         match role {
             AccessRole::Slider => vec![Focus, Increment, Decrement, SetValue],
             AccessRole::TextBox | AccessRole::MultilineTextBox | AccessRole::SearchBox => {
-                vec![Focus, SetValue]
+                vec![Focus, SetValue, SetSelectedText]
             }
             AccessRole::ComboBox => vec![Focus, Press, Expand, Collapse],
             AccessRole::Group | AccessRole::StaticText | AccessRole::Separator => vec![Focus],

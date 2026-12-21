@@ -10,12 +10,13 @@ use crate::widget::{UiContext, Widget, WidgetId, keyboard_action};
 use crate::{AccessAction, AccessRole, Semantics};
 
 use crate::Modifiers;
+use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::input::CursorIcon;
 use crate::text::{
     Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
 };
-use std::{cell::RefCell, fmt, rc::Rc};
+use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
 /// Single-line input with horizontal scrolling and grapheme-aware editing.
 pub type TextBox = TextField<false>;
@@ -598,6 +599,53 @@ impl<const M: bool> TextField<M> {
         true
     }
 
+    /// Selected bytes, in document order.
+    pub(super) fn selected_range(&self) -> Range<usize> {
+        self.editor.selection.range()
+    }
+
+    /// Applies an edit from assistive technology with the commands typing uses.
+    fn accessible_edit(&mut self, edit: TextEdit) -> bool {
+        let clean = |text: String| {
+            if M { text } else { sanitize_single_line(&text) }
+        };
+        self.stop_drag();
+        match edit {
+            TextEdit::Select(range) => {
+                self.editor.finish_preedit();
+                let place = |at| clamp_to_grapheme_boundary(self.editor.text(), at);
+                let (start, end) = (place(range.start), place(range.end));
+                self.editor.history.break_coalescing();
+                self.editor.selection = Selection::new(start, end);
+                self.editor.affinity = Affinity::Downstream;
+                self.editor.preferred_x = None;
+            }
+            TextEdit::Insert(text) => {
+                let asked = !text.is_empty();
+                let value = clean(text);
+                if self.composition().is_some() {
+                    self.editor.commit_composition(&value);
+                } else if !value.is_empty() {
+                    self.editor.apply(Edit::Insert(value), None);
+                } else if asked {
+                    return false;
+                } else if !self.editor.selection.is_empty() {
+                    self.editor.apply(Edit::DeleteBackward, None);
+                }
+            }
+            TextEdit::Replace(text) => {
+                let value = clean(text);
+                self.editor.finish_preedit();
+                let (len, end) = (self.value().len(), value.len());
+                if self.value() != value {
+                    self.editor.apply(Edit::Replace(0..len, value), None);
+                }
+                self.editor.selection = Selection::caret(end);
+            }
+        }
+        true
+    }
+
     fn paint_error_indicator(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let size = self.error_icon_size(ctx);
@@ -636,17 +684,7 @@ impl<const M: bool> Widget for TextField<M> {
         if target != self.id || self.disabled {
             return EventResponse::IGNORED;
         }
-        match action {
-            AccessAction::SetValueText(text) => {
-                self.set_value(text.clone());
-                self.set_caret(self.value().chars().count());
-                EventResponse {
-                    request_focus: true,
-                    ..EventResponse::HANDLED_REPAINT
-                }
-            }
-            _ => keyboard_action(self, target, action, ctx),
-        }
+        keyboard_action(self, target, action, ctx)
     }
 
     fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
@@ -713,6 +751,7 @@ impl<const M: bool> Widget for TextField<M> {
         })
         .named(name)
         .with_text_value(self.value())
+        .with_text_selection(self.selected_range())
         .disabled(self.disabled)
         .invalid(self.error);
         let semantics = semantics.with_placeholder(self.placeholder.clone());
@@ -831,7 +870,11 @@ impl<const M: bool> Widget for TextField<M> {
         }
         let focused = ctx.is_focused(self.id);
         let revision = self.editor.buffer.revision();
+        let edited = focused
+            .then(|| text_edit::receive(self.id, event, |edit| self.accessible_edit(edit)))
+            .flatten();
         match event {
+            Event::TextInput(_) if edited == Some(true) => {}
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,

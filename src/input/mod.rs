@@ -37,4 +37,4 @@ pub(crate) use text::query_document;
 pub use text::{
     Composition, committed_text, editing_shortcut, set_ime_document, utf8_to_utf16, utf16_to_utf8,
 };
-pub(crate) use text::{query_editor, set_editor_document};
+pub(crate) use text::{focused_editor, note_editor, query_editor, set_editor_document};

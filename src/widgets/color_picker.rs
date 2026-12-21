@@ -716,6 +716,14 @@ impl Widget for ColorPicker {
             }
             return match action {
                 AccessAction::Press | AccessAction::Focus => FOCUS,
+                AccessAction::SetSelectedText(_) | AccessAction::SetTextSelection(_) => {
+                    let focused = UiContext {
+                        focused: Some(target),
+                        ..*ctx
+                    };
+                    self.field
+                        .handle_accessibility_action(target, action, &focused)
+                }
                 _ => EventResponse::IGNORED,
             };
         } else {

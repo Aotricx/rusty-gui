@@ -237,9 +237,176 @@ impl HostInput {
         // Assistive technology may act on inactive windows (native AppKit controls allow it),
         // so lift the blur gate for this action only and restore it afterwards.
         let blurred = std::mem::replace(&mut self.blurred, false);
-        let result = self.perform_action_unblurred(widget, target, action, bounds, ctx);
+        let edit = crate::accessibility::text_edit::TextEdit::of(action);
+        let result = match edit {
+            Some(edit) => self.edit_text(widget, target, action, edit, bounds, ctx),
+            None => self.perform_action_unblurred(widget, target, action, bounds, ctx),
+        };
         self.blurred = blurred;
+        if blurred && result.0.request_focus {
+            // What was acted on has the keyboard when the window comes back.
+            self.restore = result.1.or(self.restore);
+        }
         result
+    }
+
+    /// The accessibility node with the keyboard: the text editor that would receive typing, else
+    /// what the window focused. A `layout` that hides the editor leaves the latter.
+    pub(crate) fn reading_focus(
+        widget: &dyn Widget,
+        layout: &crate::LayoutNode,
+        ctx: &UiContext<'_>,
+    ) -> Option<WidgetId> {
+        fn shows(node: &crate::LayoutNode, id: WidgetId) -> bool {
+            node.id == id || node.children.iter().any(|child| shows(child, id))
+        }
+        let editor = ctx.focused.and_then(|_| {
+            crate::input::focused_editor(|| {
+                widget.ime_cursor_rect(ctx);
+            })
+        });
+        editor.filter(|&id| shows(layout, id)).or(ctx.focused)
+    }
+
+    /// Routes a text edit to the editor `target` as typing. An editor that does not have the
+    /// keyboard is focused first, with a click if nothing on the way to it implements
+    /// [`Widget::handle_accessibility_action`].
+    fn edit_text(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        edit: crate::accessibility::text_edit::TextEdit,
+        bounds: crate::Rect,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        use crate::accessibility::text_edit::{TextEdit, deliver};
+        let find = |widget: &mut dyn Widget, ctx: &UiContext<'_>| {
+            let layout = widget.layout(bounds, ctx);
+            crate::AccessibilityTree::from_layout(&layout, None)
+                .find(target)
+                .cloned()
+        };
+        let mut resp = EventResponse::IGNORED;
+        let before = ctx.focused;
+        // Widgets have always been able to take a new value in their own way.
+        let own = matches!(edit, TextEdit::Replace(_));
+        if own {
+            resp = widget.handle_accessibility_action(target, action, &ctx);
+            if resp.handled || resp.needs_repaint || resp.request_focus {
+                let focus = resp.request_focus.then(|| widget.id()).or(before);
+                return (resp, focus);
+            }
+        }
+        let offered = find(widget, &ctx).filter(|n| n.supports(action.kind()));
+        let Some(node) = offered.filter(|n| !n.states.disabled) else {
+            return (EventResponse::IGNORED, before);
+        };
+        let done = |resp: EventResponse, id| {
+            let resp = EventResponse {
+                request_focus: true,
+                ..resp.merge(EventResponse::HANDLED_REPAINT)
+            };
+            (resp, Some(id))
+        };
+        let id = widget.id();
+        // An inactive window keeps its focus for later, and the edit goes where it was.
+        ctx.focused = ctx.focused.or(self.restore);
+        for focus_first in [false, true] {
+            if focus_first {
+                let focus =
+                    widget.handle_accessibility_action(target, &crate::AccessAction::Focus, &ctx);
+                resp = resp.merge(focus);
+                if !focus.request_focus {
+                    break;
+                }
+                ctx.focused = Some(id);
+            }
+            if ctx.focused.is_some() {
+                let ((typed, _), accepted) = deliver(target, vec![edit.clone()], |event| {
+                    self.dispatch(widget, event, ctx)
+                });
+                resp = resp.merge(typed);
+                if accepted == Some(true) {
+                    return done(resp, id);
+                }
+                if accepted == Some(false) {
+                    resp.handled = false;
+                    return (resp, before);
+                }
+            }
+        }
+        if !own {
+            let direct = widget.handle_accessibility_action(target, action, &ctx);
+            resp = resp.merge(direct);
+            if direct.handled {
+                return done(resp, id);
+            }
+        }
+        // The click moves the caret, so put it back before typing.
+        let mut steps = Vec::new();
+        if let (TextEdit::Insert(_), Some(range)) = (&edit, node.text_selection) {
+            steps.push(TextEdit::Select(range));
+        }
+        steps.push(edit);
+        let (clicked, focus) = self.click(widget, target, true, bounds, ctx);
+        resp = resp.merge(clicked);
+        ctx.focused = focus;
+        let ((typed, _), accepted) =
+            deliver(target, steps, |event| self.dispatch(widget, event, ctx));
+        resp = resp.merge(typed);
+        if accepted == Some(true) {
+            return done(resp, id);
+        }
+        resp.handled = false;
+        (resp, focus)
+    }
+
+    /// Clicks `target`, scrolling it into view first. With `clear_of_children` the click keeps
+    /// off the controls inside it.
+    fn click(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        clear_of_children: bool,
+        bounds: crate::Rect,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        let mut resp = EventResponse::IGNORED;
+        let mut at = crate::accessibility::reach::press_point(target, |scroll| {
+            if let Some(event) = scroll {
+                let (r, focus) = self.dispatch(widget, event, ctx);
+                ctx.focused = focus;
+                resp = resp.merge(r);
+            }
+            Some(widget.layout(bounds, &ctx))
+        });
+        if clear_of_children {
+            let layout = widget.layout(bounds, &ctx);
+            let tree = crate::AccessibilityTree::from_layout(&layout, None);
+            at = at.and_then(|at| tree.find(target)?.spot_clear_of_children(at));
+        }
+        let modifiers = crate::Modifiers::default();
+        let button = crate::MouseButton::Left;
+        for event in at.into_iter().flat_map(|pos| {
+            [
+                Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                },
+            ]
+        }) {
+            let (r, focus) = self.dispatch(widget, &event, ctx);
+            ctx.focused = focus;
+            resp = resp.merge(r);
+        }
+        (resp, ctx.focused)
     }
 
     fn perform_action_unblurred(
@@ -259,34 +426,9 @@ impl HostInput {
             ctx.focused = Some(widget.id());
         }
         if !resp.handled && !resp.needs_repaint && matches!(action, crate::AccessAction::Press) {
-            let at = crate::accessibility::reach::press_point(target, |scroll| {
-                if let Some(event) = scroll {
-                    let (r, focus) = self.dispatch(widget, event, ctx);
-                    ctx.focused = focus;
-                    resp = resp.merge(r);
-                }
-                Some(widget.layout(bounds, &ctx))
-            });
-            let modifiers = crate::Modifiers::default();
-            let button = crate::MouseButton::Left;
-            for event in at.into_iter().flat_map(|pos| {
-                [
-                    Event::PointerDown {
-                        pos,
-                        button,
-                        modifiers,
-                    },
-                    Event::PointerUp {
-                        pos,
-                        button,
-                        modifiers,
-                    },
-                ]
-            }) {
-                let (r, focus) = self.dispatch(widget, &event, ctx);
-                ctx.focused = focus;
-                resp = resp.merge(r);
-            }
+            let (clicked, focus) = self.click(widget, target, false, bounds, ctx);
+            resp = resp.merge(clicked);
+            ctx.focused = focus;
         }
         if matches!(action, crate::AccessAction::Press) {
             // Assistive technology has no pointer. A press may be realized as a synthesized

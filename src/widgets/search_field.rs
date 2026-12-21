@@ -85,6 +85,10 @@ impl SearchField {
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }
+    /// Selected bytes of the query, in document order.
+    pub(super) fn selected_range(&self) -> std::ops::Range<usize> {
+        self.field.selected_range()
+    }
     fn clear_query(&mut self) {
         self.set_value("");
         self.changed = true;
@@ -136,6 +140,7 @@ impl Widget for SearchField {
                     .named(name)
                     .with_placeholder(hint.unwrap_or_default())
                     .with_text_value(self.value())
+                    .with_text_selection(self.selected_range())
                     .disabled(!enabled)
                     .with_actions(&[AccessActionKind::Focus, AccessActionKind::SetValue]),
             )
@@ -154,17 +159,6 @@ impl Widget for SearchField {
         if target == self.clear.id && matches!(action, AccessAction::Press) {
             self.clear_query();
             return EventResponse::HANDLED_REPAINT;
-        }
-        if target == self.id {
-            if let AccessAction::SetValueText(text) = action {
-                let before = self.field.revision();
-                self.set_value(text.clone());
-                self.changed |= before != self.field.revision();
-                return EventResponse {
-                    request_focus: true,
-                    ..EventResponse::HANDLED_REPAINT
-                };
-            }
         }
         keyboard_action(self, target, action, ctx)
     }
@@ -224,7 +218,10 @@ impl Widget for SearchField {
         }
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.field.ime_cursor_rect(&self.child(ctx))
+        let caret = self.field.ime_cursor_rect(&self.child(ctx))?;
+        // The field inside is hidden from assistive technology.
+        crate::input::note_editor(self.id);
+        Some(caret)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.field.is_disabled() {
@@ -292,6 +289,9 @@ impl Widget for SearchField {
                 });
                 return FOCUS;
             }
+        }
+        if matches!(e, Event::TextInput(_)) {
+            crate::accessibility::text_edit::pass_on(self.id, self.field.id());
         }
         let before = self.field.revision();
         let response = self.field.handle_event(e, &self.child(ctx));
