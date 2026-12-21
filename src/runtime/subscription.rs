@@ -15,7 +15,7 @@ use std::time::Duration;
 use crate::event::Event;
 use crate::runtime::clock::{Clock, FakeClock, SystemClock};
 use crate::runtime::executor::Executor;
-use crate::runtime::mailbox::MailboxSender;
+use crate::runtime::mailbox::{MailboxSender, Room, WaitForRoom};
 use crate::runtime::task::BoxFuture;
 use crate::runtime::timer::{TimerBackend, TimerId, TimerQueue, TimerThread, recurring_deadline};
 
@@ -75,7 +75,9 @@ impl SubscriptionId {
 type CancelHook = Box<dyn FnOnce() + Send>;
 
 struct CancelWaiters {
-    wakers: Vec<Waker>,
+    /// One waker for each pending [`CancelledFuture`], removed when it is dropped.
+    wakers: Vec<(u64, Waker)>,
+    next_key: u64,
     hooks: Vec<CancelHook>,
 }
 
@@ -117,6 +119,7 @@ impl Cancellation {
                 cancelled: AtomicBool::new(false),
                 waiters: Mutex::new(CancelWaiters {
                     wakers: Vec::new(),
+                    next_key: 0,
                     hooks: Vec::new(),
                 }),
             }),
@@ -143,7 +146,7 @@ impl Cancellation {
         for hook in hooks {
             hook();
         }
-        for waker in wakers {
+        for (_, waker) in wakers {
             waker.wake();
         }
     }
@@ -159,6 +162,7 @@ impl Cancellation {
     pub fn cancelled(&self) -> CancelledFuture {
         CancelledFuture {
             inner: Arc::clone(&self.inner),
+            key: None,
         }
     }
 
@@ -191,6 +195,20 @@ impl Cancellation {
 /// Future returned by [`Cancellation::cancelled`] that completes when cancellation is triggered.
 pub struct CancelledFuture {
     inner: Arc<CancellationInner>,
+    key: Option<u64>,
+}
+
+impl Drop for CancelledFuture {
+    fn drop(&mut self) {
+        if let Some(key) = self.key {
+            self.inner
+                .waiters
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .wakers
+                .retain(|(k, _)| *k != key);
+        }
+    }
 }
 
 impl fmt::Debug for CancelledFuture {
@@ -205,18 +223,26 @@ impl Future for CancelledFuture {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.inner.cancelled.load(Ordering::Acquire) {
+        let this = self.get_mut();
+        if this.inner.cancelled.load(Ordering::Acquire) {
             return Poll::Ready(());
         }
-        let mut guard = self
+        let mut guard = this
             .inner
             .waiters
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if self.inner.cancelled.load(Ordering::Acquire) {
+        if this.inner.cancelled.load(Ordering::Acquire) {
             return Poll::Ready(());
         }
-        guard.wakers.push(cx.waker().clone());
+        let key = *this.key.get_or_insert_with(|| {
+            guard.next_key += 1;
+            guard.next_key
+        });
+        match guard.wakers.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, waker)) => waker.clone_from(cx.waker()),
+            None => guard.wakers.push((key, cx.waker().clone())),
+        }
         Poll::Pending
     }
 }
@@ -226,12 +252,14 @@ impl Future for CancelledFuture {
 /// Any message sent after the owning subscription generation has been removed or superseded is
 /// discarded automatically and [`Self::send`] returns `false`.
 pub struct SubscriptionSender<M> {
+    room: Arc<dyn Room>,
     emit: Arc<dyn Fn(M) -> bool + Send + Sync>,
 }
 
 impl<M> Clone for SubscriptionSender<M> {
     fn clone(&self) -> Self {
         Self {
+            room: Arc::clone(&self.room),
             emit: Arc::clone(&self.emit),
         }
     }
@@ -246,6 +274,7 @@ impl<M> fmt::Debug for SubscriptionSender<M> {
 impl<M: Send + 'static> SubscriptionSender<M> {
     fn gated(alive: Arc<AtomicBool>, mailbox: MailboxSender<M>) -> Self {
         Self {
+            room: mailbox.room(),
             emit: Arc::new(move |msg| {
                 if !alive.load(Ordering::Acquire) {
                     return false;
@@ -264,11 +293,20 @@ impl<M: Send + 'static> SubscriptionSender<M> {
         (self.emit)(message)
     }
 
+    /// Waits until the runtime's queue has room, then behaves like [`Self::send`]. A worker
+    /// reading a socket or a terminal should send this way, so a fast peer is slowed to the
+    /// speed of the UI instead of filling memory.
+    pub async fn send_when_ready(&self, message: M) -> bool {
+        WaitForRoom(&*self.room).await;
+        self.send(message)
+    }
+
     fn contramap<I: Send + 'static>(
         self,
         mapper: Arc<dyn Fn(I) -> M + Send + Sync>,
     ) -> SubscriptionSender<I> {
         SubscriptionSender {
+            room: self.room,
             emit: Arc::new(move |input| (self.emit)(mapper(input))),
         }
     }
@@ -985,5 +1023,30 @@ impl<M: Send + 'static> SubscriptionManager<M> {
 impl<M: Send + 'static> Drop for SubscriptionManager<M> {
     fn drop(&mut self) {
         self.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polling_for_cancellation_keeps_one_waker_per_live_future() {
+        let token = Cancellation::new();
+        let waiting = || token.inner.waiters.lock().map(|w| w.wakers.len()).ok();
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut long_lived = token.cancelled();
+        for _ in 0..10_000 {
+            assert!(Pin::new(&mut long_lived).poll(&mut cx).is_pending());
+        }
+        assert_eq!(waiting(), Some(1));
+        // A select loop makes a new future for every message.
+        for _ in 0..10_000 {
+            let mut short = token.cancelled();
+            assert!(Pin::new(&mut short).poll(&mut cx).is_pending());
+        }
+        assert_eq!(waiting(), Some(1));
+        token.cancel();
+        assert!(Pin::new(&mut long_lived).poll(&mut cx).is_ready());
     }
 }
