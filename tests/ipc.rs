@@ -612,3 +612,86 @@ fn json_caps_the_number_of_values() {
         Err(IpcError::Limit(_))
     ));
 }
+
+/// Sends its bytes one at a time, 20 ms apart, and swallows what is written.
+struct Drip(std::vec::IntoIter<u8>);
+
+impl Read for Drip {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        thread::sleep(Duration::from_millis(20));
+        match (self.0.next(), out.first_mut()) {
+            (Some(byte), Some(slot)) => {
+                *slot = byte;
+                Ok(1)
+            }
+            _ => Ok(0),
+        }
+    }
+}
+
+impl Write for Drip {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn timed_out<T>(result: &Result<T>) -> bool {
+    matches!(result, Err(IpcError::Io(e)) if matches!(
+        e.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ))
+}
+
+#[test]
+fn ws_handshake_has_a_total_time_limit() {
+    let policy = OriginPolicy::new()
+        .allow_origin("https://app.example.com")
+        .allow_host("h")
+        .with_handshake_timeout(Duration::from_millis(200));
+    // Well over the limit in total, though every byte is prompt.
+    let request = upgrade_request("Host: h\r\nOrigin: https://app.example.com\r\n");
+    let result = WsConnection::accept_from(Drip(request.into_iter()), &policy).map(drop);
+    assert!(timed_out(&result), "{result:?}");
+}
+
+#[test]
+fn ws_accept_tcp_bounds_a_silent_peer() -> Result {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let _silent = TcpStream::connect(listener.local_addr()?)?;
+    let (stream, _) = listener.accept()?;
+    let policy = OriginPolicy::new().with_handshake_timeout(Duration::from_millis(200));
+    let started = std::time::Instant::now();
+    let result = WsConnection::accept_tcp(stream, &policy).map(drop);
+    assert!(timed_out(&result), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    Ok(())
+}
+
+#[test]
+fn one_shot_requests_cannot_be_held_by_a_dripping_server() -> Result {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let server = thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = read_http_request(&mut stream);
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nX-Slow: ");
+        for _ in 0..150 {
+            thread::sleep(Duration::from_millis(50));
+            if stream.write_all(b"a").is_err() {
+                break;
+            }
+        }
+    });
+    let request = HttpRequest::new(HttpMethod::Get, "/");
+    let started = std::time::Instant::now();
+    let result = http_request_tcp(address, &request, Duration::from_millis(200));
+    assert!(timed_out(&result), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    server.join().unwrap_or_else(|_| panic!("server failed"));
+    Ok(())
+}
