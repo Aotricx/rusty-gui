@@ -1,13 +1,13 @@
 //! Inline citation chips with a source card, and a collapsible source list.
 
 use super::chat_kit::{
-    Pop, Targets, host_of, icon_in, part_action, state_fill, text_in, text_w, wrap_lines,
+    Pop, Targets, clip_host, host_of, icon_in, part_action, state_fill, text_in, text_w, wrap_lines,
 };
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     IconName, Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton, OverlapPolicy, Rect,
     Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, overlay::AnchorPlacement,
-    widget::keyboard_action,
+    untrusted::display_host, widget::keyboard_action,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -98,9 +98,11 @@ impl InlineCitation {
     pub fn is_card_open(&self) -> bool {
         self.pop.is_open()
     }
-    /// Takes the pending activation, returning the URL to open.
+    /// Takes the pending activation, returning the URL to open: only ever `http` or `https`.
     pub fn take_activated(&mut self) -> Option<String> {
-        std::mem::take(&mut self.activated).then(|| self.citation.url.clone())
+        std::mem::take(&mut self.activated)
+            .then(|| self.citation.url.clone())
+            .filter(|url| display_host(url).is_some())
     }
     fn side(ctx: &UiContext<'_>) -> f32 {
         if ctx.compact {
@@ -193,7 +195,7 @@ impl Widget for InlineCitation {
             let mut y = card.y + s.s3;
             let mut kids = vec![
                 LayoutNode::new(
-                    WidgetId::next(),
+                    self.pop.id().derived(0),
                     self.citation.title.clone(),
                     WidgetRole::Text,
                     Rect::new(
@@ -211,7 +213,7 @@ impl Widget for InlineCitation {
             y += font::line_height(t.copy) + s.s1;
             kids.push(
                 LayoutNode::new(
-                    WidgetId::next(),
+                    self.pop.id().derived(1),
                     self.citation.host(),
                     WidgetRole::Text,
                     Rect::new(
@@ -286,7 +288,7 @@ impl Widget for InlineCitation {
             text_in(
                 c,
                 Rect::new(card.x + s.s3, y, w, font::line_height(tt.label)),
-                &self.citation.host(),
+                &clip_host(&self.citation.host(), w, tt.label, FontWeight::Medium),
                 tt.label,
                 FontWeight::Medium,
                 p.muted,
@@ -318,8 +320,15 @@ impl Widget for InlineCitation {
         let mut resp = EventResponse::IGNORED;
         match *e {
             Event::PointerMove(p) => {
+                let was = self.hovered;
                 self.hovered = self.bounds.contains_half_open(p);
-                resp.needs_repaint = true;
+                resp.needs_repaint = was != self.hovered;
+            }
+            // A long press on touch screens, where nothing hovers, opens the card to read.
+            Event::ContextMenu { pos } if self.bounds.contains_half_open(pos) => {
+                self.pinned = true;
+                self.pressed = false;
+                resp = EventResponse::HANDLED_REPAINT;
             }
             Event::PointerDown {
                 pos,
@@ -423,6 +432,14 @@ impl Sources {
     fn row_h(ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
     }
+    /// Touch rows keep their distance.
+    fn row_gap(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            ctx.theme.spacing.touch_gap
+        } else {
+            0.
+        }
+    }
     fn height(&self, ctx: &UiContext<'_>) -> f32 {
         let pad = ctx.theme.spacing.s1;
         let rows = if self.expanded {
@@ -430,7 +447,7 @@ impl Sources {
         } else {
             0.
         };
-        2. * pad + Self::row_h(ctx) * (1. + rows)
+        2. * pad + Self::row_h(ctx) * (1. + rows) + Self::row_gap(ctx) * rows
     }
 }
 
@@ -458,6 +475,9 @@ impl Widget for Sources {
                     Self::row_h(ctx),
                 ));
             }
+        }
+        for (i, row) in rects.iter_mut().enumerate() {
+            row.y += i as f32 * Self::row_gap(ctx);
         }
         let n = rects.len();
         self.targets.set(rects, vec![true; n]);
@@ -555,8 +575,9 @@ impl Widget for Sources {
                     p.muted,
                     true,
                 );
-                let host = cit.host();
-                let hw = text_w(&host, t.type_scale.label, FontWeight::Regular).min(r.width * 0.35);
+                let size_h = t.type_scale.label;
+                let host = clip_host(&cit.host(), r.width * 0.35, size_h, FontWeight::Regular);
+                let hw = text_w(&host, size_h, FontWeight::Regular).min(r.width * 0.35);
                 text_in(
                     c,
                     Rect::new(r.right() - s.s3 - hw, r.y, hw, r.height),
@@ -608,7 +629,11 @@ impl Widget for Sources {
         if let Some(i) = act {
             if i == 0 {
                 self.expanded = !self.expanded;
-            } else {
+            } else if self
+                .items
+                .get(i - 1)
+                .is_some_and(|c| display_host(&c.url).is_some())
+            {
                 self.activated = Some(i - 1);
             }
         }

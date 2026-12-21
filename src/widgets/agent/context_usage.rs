@@ -245,11 +245,11 @@ impl Widget for ContextUsage {
                 + font::line_height(t.label)
                 + s.s3;
             let mut rows = Vec::new();
-            for (label, n) in &self.parts {
+            for (i, (label, n)) in self.parts.iter().enumerate() {
                 let txt = format!("{label} {}", fmt_tokens(*n));
                 rows.push(
                     LayoutNode::new(
-                        WidgetId::next(),
+                        self.pop.id().derived(i as u32),
                         txt.clone(),
                         WidgetRole::Text,
                         Rect::new(card.x + s.s3, y, card.width - 2. * s.s3, row),
@@ -426,8 +426,9 @@ impl Widget for ContextUsage {
         let mut resp = EventResponse::IGNORED;
         match *e {
             Event::PointerMove(p) => {
+                let was = self.hovered;
                 self.hovered = self.bounds.contains_half_open(p);
-                resp.needs_repaint = true;
+                resp.needs_repaint = was != self.hovered;
             }
             Event::PointerDown {
                 pos,

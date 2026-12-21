@@ -386,11 +386,23 @@ pub(super) fn wrap_lines(
     lines
 }
 
-/// Host name of a URL (`https://www.example.com/a` → `example.com`).
+/// Host an `http(s)` URL really leads to (`https://www.example.com/a` → `example.com`), empty
+/// for anything else.
 pub(super) fn host_of(url: &str) -> String {
-    let rest = url.split("://").nth(1).unwrap_or(url);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = crate::untrusted::display_host(url).unwrap_or_default();
     host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+/// `host` cut from the front to fit `width`: the end of a host is the part that says who runs it.
+pub(super) fn clip_host(host: &str, width: f32, size: f32, weight: FontWeight) -> String {
+    if text_w(host, size, weight) <= width {
+        return host.to_owned();
+    }
+    host.char_indices()
+        .skip(1)
+        .map(|(i, _)| format!("…{}", &host[i..]))
+        .find(|short| text_w(short, size, weight) <= width)
+        .unwrap_or_else(|| "…".to_owned())
 }
 
 /// Compact token count (`1234` → `1.2k`).
