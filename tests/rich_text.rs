@@ -167,3 +167,15 @@ fn ellipsis_drag_maps_to_the_last_visible_source_cluster() {
         h.widget.display_text().trim_end_matches('…')
     );
 }
+
+#[test]
+fn span_ids_are_stable_across_layouts() {
+    let text = RichText::new([TextSpan::new("one "), TextSpan::new("two").link(1)]);
+    let mut h = HeadlessHost::new(text, Theme::default_dark(), 300, 100, 1., false);
+    let ids = |h: &mut HeadlessHost<RichText>| -> Vec<_> {
+        h.layout().children.iter().map(|n| n.id).collect()
+    };
+    let first = ids(&mut h);
+    assert!(!first.is_empty());
+    assert_eq!(ids(&mut h), first);
+}

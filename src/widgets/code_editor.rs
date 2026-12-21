@@ -5,17 +5,19 @@
 use super::{
     Button, ButtonVariant, IconButton, SearchField, TextBox,
     card::focus,
-    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs},
+    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs, visible, visible_cells},
     copy_size,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, ImeEvent, Key,
-    LayoutNode, Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
+    ImeEvent, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext,
+    Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
     code::{
-        CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col, col_of_byte,
-        line_cols,
+        CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col_from,
+        cols_after, line_cols,
     },
+    event::is_shortcut,
     font,
     input::CursorIcon,
     layout_engine::ScrollAxes,
@@ -24,6 +26,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     ops::Range,
     rc::Rc,
 };
@@ -95,6 +98,8 @@ pub struct CodeEditor {
     text_w: f32,
     wrap_cols: Option<usize>,
     max_cols: Cell<usize>,
+    /// Lines already counted into `max_cols`, at one document revision.
+    measured: RefCell<(u64, HashSet<usize>)>,
     blink_ms: f32,
     ticking: bool,
     dragging: bool,
@@ -165,6 +170,7 @@ impl CodeEditor {
             text_w: 0.,
             wrap_cols: None,
             max_cols: Cell::new(0),
+            measured: RefCell::default(),
             blink_ms: 0.,
             ticking: false,
             dragging: false,
@@ -234,6 +240,7 @@ impl CodeEditor {
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.model.set_text(text);
         self.max_cols.set(0);
+        self.measured.replace(Default::default());
         self.after_edit(false);
         self.pane.set_offset(0., 0.);
     }
@@ -328,6 +335,28 @@ impl CodeEditor {
         let v = self.pane.viewport;
         (y >= v.y - self.m.row && y <= v.bottom() && x >= v.x && x <= v.right())
             .then(|| Point::new(x, y))
+    }
+
+    /// The text on screen, for assistive technology: bounded however large the
+    /// document or its lines are.
+    fn visible_text(&self) -> &str {
+        const MOST: usize = 4096;
+        let doc = self.model.doc();
+        let first = (self.pane.offset().y / self.m.row) as usize;
+        let rows = (self.pane.viewport.height / self.m.row).ceil() as usize;
+        let last = (first + rows).min(self.wrap_map.total_rows().saturating_sub(1));
+        let at = |row: usize| {
+            let (line, sub) = self.wrap_map.line_at_row(row);
+            (doc.line_start(line), self.wrap_map.row_span(doc, line, sub))
+        };
+        let (line, span) = at(first.min(last));
+        let start = line + span.start;
+        let (line, span) = at(last);
+        let mut end = (line + span.end).min(start.saturating_add(MOST)).max(start);
+        while !doc.text().is_char_boundary(end) {
+            end -= 1;
+        }
+        doc.slice(start..end)
     }
 
     fn scroll_x(&self) -> f32 {
@@ -477,9 +506,11 @@ impl CodeEditor {
         let (line, sub) = self.wrap_map.line_at_row(row);
         let text = doc.line(line);
         let span = self.wrap_map.row_span(doc, line, sub);
-        let base = col_of_byte(text, span.start, self.wrap_map.tab()) as f32;
+        let base = self.wrap_map.row_start_col(line, sub);
         let col = (pos.x - self.text_x + self.scroll_x()) / self.m.cw;
-        let mut b = byte_at_col(text, base + col, self.wrap_map.tab()).clamp(span.start, span.end);
+        let tab = self.wrap_map.tab();
+        let row_text = &text[span.clone()];
+        let mut b = span.start + byte_at_col_from(row_text, base, base as f32 + col, tab);
         if sub + 1 < self.wrap_map.rows_in(line) && b == span.end {
             b = text[..b]
                 .char_indices()
@@ -709,6 +740,12 @@ impl Widget for CodeEditor {
         }
         self.update_tick(ctx);
         LayoutNode::new(self.id, "CodeEditor", WidgetRole::Surface, r)
+            .with_semantics(
+                Semantics::new(AccessRole::MultilineTextBox)
+                    .named("Code editor")
+                    .with_text_value(self.visible_text())
+                    .read_only(self.read_only),
+            )
             .with_clip_policy(crate::ClipPolicy::ScrollViewport)
             .with_contrast(p.text, p.surface_sunken, false)
             .with_children(children)
@@ -759,12 +796,24 @@ impl Widget for CodeEditor {
             let text = doc.line(line);
             let y = v.y + row as f32 * self.m.row - oy;
             let span = self.wrap_map.row_span(doc, line, sub);
-            let base_col = col_of_byte(text, span.start, tab);
+            let row_col = self.wrap_map.row_start_col(line, sub);
+            let cells = visible_cells(ox, v.width, self.m.cw);
+            let (vis, vis_col) = visible(text, span.clone(), row_col, tab, cells);
+            // Walks forward from the last position asked for, inside `vis` only.
+            let walked = Cell::new((vis.start, vis_col));
             let x_of = |b: usize| {
-                self.text_x - ox + (col_of_byte(text, b, tab) - base_col) as f32 * self.m.cw
+                let b = b.clamp(vis.start, vis.end);
+                let (mut at, mut col) = walked.get();
+                if b < at {
+                    (at, col) = (vis.start, vis_col);
+                }
+                col = cols_after(&text[at..b], col, tab);
+                walked.set((b, col));
+                self.text_x - ox + (col - row_col) as f32 * self.m.cw
             };
             let line_start = doc.line_start(line);
             let abs = span.start + line_start..span.end + line_start;
+            let shown = vis.start + line_start..vis.end + line_start;
             let is_caret_line = line == caret_line && sels.iter().all(Selection::is_empty);
             let bg = if is_caret_line && focused { hot } else { base };
             if is_caret_line && focused {
@@ -774,7 +823,13 @@ impl Widget for CodeEditor {
                 );
             }
             if sub == 0 {
-                widest = widest.max(line_cols(text, tab));
+                let mut measured = self.measured.borrow_mut();
+                if measured.0 != doc.revision() {
+                    *measured = (doc.revision(), HashSet::new());
+                }
+                if measured.1.insert(line) {
+                    widest = widest.max(line_cols(text, tab));
+                }
                 if self.numbers {
                     let n = (line + 1).to_string();
                     mono(|| {
@@ -807,8 +862,8 @@ impl Widget for CodeEditor {
             ));
             // Find matches.
             let ms = self.finder.matches();
-            let from = ms.partition_point(|m| m.end <= abs.start);
-            for m in ms[from..].iter().take_while(|m| m.start < abs.end) {
+            let from = ms.partition_point(|m| m.end <= shown.start);
+            for m in ms[from..].iter().take_while(|m| m.start < shown.end) {
                 let (a, b) = (
                     m.start.max(abs.start) - line_start,
                     m.end.min(abs.end) - line_start,
@@ -841,7 +896,7 @@ impl Widget for CodeEditor {
             }
             if let Some((a, b)) = bracket {
                 for o in [a, b] {
-                    if o >= abs.start && o < abs.end {
+                    if shown.contains(&o) {
                         let x = x_of(o - line_start);
                         c.stroke_rounded_rect(
                             Rect::new(x, y, self.m.cw, self.m.row),
@@ -866,9 +921,10 @@ impl Widget for CodeEditor {
                 ctx,
                 &self.m,
                 text,
-                span.clone(),
+                vis.clone(),
+                vis_col,
                 &tokens,
-                self.text_x - ox,
+                x_of(vis.start),
                 y,
                 tab,
                 bg,
@@ -878,7 +934,8 @@ impl Widget for CodeEditor {
             if self.caret_visible(ctx) {
                 for s in sels {
                     let h = s.head;
-                    if h >= abs.start
+                    if h >= shown.start
+                        && h <= shown.end
                         && (h < abs.end || (h == abs.end && sub + 1 == self.wrap_map.rows_in(line)))
                     {
                         let x = x_of(h - line_start);
@@ -890,7 +947,7 @@ impl Widget for CodeEditor {
                 }
             }
             if let Some(pre) = &self.preedit {
-                if primary.head >= abs.start && primary.head <= abs.end {
+                if primary.head >= shown.start && primary.head <= shown.end {
                     let x = x_of(primary.head - line_start);
                     let w = pre.chars().count() as f32 * self.m.cw;
                     c.fill_rect(Rect::new(x, y, w, self.m.row), base);
@@ -1100,19 +1157,24 @@ impl CodeEditor {
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Character(ch)
-                        if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'c' | 'ç') =>
+                        if modifiers.alt
+                            && !modifiers.ctrl
+                            && matches!(ch.to_ascii_lowercase(), 'c' | 'ç') =>
                     {
                         self.toggle_option(true);
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Character(ch)
-                        if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'w' | '∑') =>
+                        if modifiers.alt
+                            && !modifiers.ctrl
+                            && matches!(ch.to_ascii_lowercase(), 'w' | '∑') =>
                     {
                         self.toggle_option(false);
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Character(ch)
                         if modifiers.primary()
+                            && is_shortcut(*modifiers)
                             && matches!(ch.to_ascii_lowercase(), 'f' | 'h' | 'g') =>
                     {
                         return None;
@@ -1254,7 +1316,10 @@ impl CodeEditor {
                         0.
                     };
                     self.auto = (outside != 0.).then_some(outside);
-                    let o = self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)));
+                    let o = self.hit(Point::new(
+                        pos.x,
+                        pos.y.clamp(v.y, (v.bottom() - 1.).max(v.y)),
+                    ));
                     self.drag_to(o);
                     return EventResponse {
                         request_tick: self.auto.is_some(),
@@ -1325,7 +1390,10 @@ impl CodeEditor {
                         self.pane
                             .set_offset(o.x, o.y + d.signum() * (d.abs() * 0.5 + 4.));
                         let pos = self.last_pointer;
-                        let o = self.hit(Point::new(pos.x, pos.y.clamp(v.y, v.bottom() - 1.)));
+                        let o = self.hit(Point::new(
+                            pos.x,
+                            pos.y.clamp(v.y, (v.bottom() - 1.).max(v.y)),
+                        ));
                         self.drag_to(o);
                         resp = repaint;
                     }
@@ -1347,6 +1415,10 @@ impl CodeEditor {
                 self.dragging = false;
                 self.auto = None;
                 self.preedit = None;
+                if self.bar.open {
+                    // A composing find field has to drop its marked text too.
+                    let _ = self.forward(e, ctx, false);
+                }
                 repaint
             }
             Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse {
@@ -1370,10 +1442,18 @@ impl CodeEditor {
                     ImeEvent::Preedit { text, .. } => {
                         self.preedit = (!text.is_empty()).then(|| text.clone())
                     }
-                    ImeEvent::Commit { text, .. } => {
+                    ImeEvent::Commit { text, replacement } => {
                         self.preedit = None;
                         if !self.read_only {
-                            self.edit(|m| m.insert(text));
+                            self.edit(|m| match replacement {
+                                // macOS press-and-hold swaps the letter just typed.
+                                Some(r) => {
+                                    m.select(r.start..r.end.max(r.start));
+                                    let r = m.primary().range();
+                                    m.replace_ranges(&[r], text)
+                                }
+                                None => m.insert(text),
+                            });
                         }
                     }
                     ImeEvent::Cancel | ImeEvent::End | ImeEvent::Start => self.preedit = None,
@@ -1388,7 +1468,7 @@ impl CodeEditor {
         let page = ((self.pane.viewport.height / self.m.row) as isize).max(1);
         let ext = m.shift;
         if m.primary() {
-            if let Key::Character(ch) = key {
+            if let (Key::Character(ch), true) = (key, is_shortcut(m)) {
                 let c = ch.to_ascii_lowercase();
                 match c {
                     'a' => self.model.select_all(),
@@ -1454,13 +1534,11 @@ impl CodeEditor {
             }
             if m.alt && matches!(key, Key::ArrowUp | Key::ArrowDown) {
                 let d = if key == Key::ArrowUp { -1 } else { 1 };
-                let map = self.wrap_map.clone();
-                self.model.add_cursors_vertical(d, &map);
+                self.model.add_cursors_vertical(d, &self.wrap_map);
                 self.reveal = true;
                 return true;
             }
         }
-        let map = self.wrap_map.clone();
         match key {
             Key::ArrowLeft if m.meta => self.model.move_by(Movement::LineStart, ext),
             Key::ArrowRight if m.meta => self.model.move_by(Movement::LineEnd, ext),
@@ -1470,10 +1548,14 @@ impl CodeEditor {
             Key::ArrowRight => self.model.move_by(Movement::Right, ext),
             Key::ArrowUp if m.meta => self.model.move_by(Movement::DocStart, ext),
             Key::ArrowDown if m.meta => self.model.move_by(Movement::DocEnd, ext),
-            Key::ArrowUp => self.model.move_vertical(-1, ext, &map),
-            Key::ArrowDown => self.model.move_vertical(1, ext, &map),
-            Key::PageUp | Key::Character('\u{f72c}') => self.model.move_vertical(-page, ext, &map),
-            Key::PageDown | Key::Character('\u{f72d}') => self.model.move_vertical(page, ext, &map),
+            Key::ArrowUp => self.model.move_vertical(-1, ext, &self.wrap_map),
+            Key::ArrowDown => self.model.move_vertical(1, ext, &self.wrap_map),
+            Key::PageUp | Key::Character('\u{f72c}') => {
+                self.model.move_vertical(-page, ext, &self.wrap_map)
+            }
+            Key::PageDown | Key::Character('\u{f72d}') => {
+                self.model.move_vertical(page, ext, &self.wrap_map)
+            }
             Key::Home if m.primary() => self.model.move_by(Movement::DocStart, ext),
             Key::End if m.primary() => self.model.move_by(Movement::DocEnd, ext),
             Key::Home => self.model.move_by(Movement::LineStart, ext),

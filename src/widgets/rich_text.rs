@@ -144,6 +144,9 @@ pub struct RichText {
     font_size: Option<f32>,
     scale: f32,
     highlights: Vec<Highlight>,
+    /// Highlight indices by start, each with the furthest end up to it, so a fragment only
+    /// looks at the highlights near it.
+    by_start: Vec<(usize, usize)>,
     pub(super) center_single_line: bool,
 }
 impl RichText {
@@ -172,6 +175,7 @@ impl RichText {
             font_size: None,
             scale: 1.0,
             highlights: vec![],
+            by_start: vec![],
             center_single_line: false,
         }
     }
@@ -256,6 +260,16 @@ impl RichText {
                 })
             })
             .collect();
+        let mut order: Vec<usize> = (0..self.highlights.len()).collect();
+        order.sort_by_key(|&i| self.highlights[i].range.start);
+        let mut furthest = 0;
+        self.by_start = order
+            .into_iter()
+            .map(|i| {
+                furthest = furthest.max(self.highlights[i].range.end);
+                (i, furthest)
+            })
+            .collect();
     }
     /// Builder form of [`Self::set_highlights`].
     #[must_use]
@@ -266,6 +280,7 @@ impl RichText {
     /// Removes every highlight.
     pub fn clear_highlights(&mut self) {
         self.highlights.clear();
+        self.by_start.clear();
     }
     /// The active highlights.
     #[must_use]
@@ -295,6 +310,26 @@ impl RichText {
     }
     pub(super) fn display_text(&self) -> &str {
         self.layout.text()
+    }
+
+    /// The highlights that touch `range`, in the order they were given.
+    fn highlights_in(&self, range: Range<usize>) -> Vec<&Highlight> {
+        let from = self
+            .by_start
+            .partition_point(|&(_, end)| end <= range.start);
+        let to = self
+            .by_start
+            .partition_point(|&(i, _)| self.highlights[i].range.start < range.end);
+        let mut found: Vec<usize> = self
+            .by_start
+            .get(from..to)
+            .unwrap_or_default()
+            .iter()
+            .map(|&(i, _)| i)
+            .filter(|&i| self.highlights[i].range.end > range.start)
+            .collect();
+        found.sort_unstable();
+        found.into_iter().map(|i| &self.highlights[i]).collect()
     }
 
     fn target(ctx: &UiContext<'_>) -> f32 {
@@ -474,9 +509,8 @@ impl Widget for RichText {
                 let rect = Rect::new(origin.x + x, y, width, self.height);
                 let s = &self.spans[span];
                 let hl = self
-                    .highlights
-                    .iter()
-                    .filter(|h| h.range.start < end && h.range.end > start)
+                    .highlights_in(start..end)
+                    .into_iter()
                     .max_by_key(|h| h.kind as u8);
                 let bg = if let Some(h) = hl {
                     h.background(t)
@@ -488,9 +522,15 @@ impl Widget for RichText {
                 if let Some(r) = rect.intersection(&bounds) {
                     let fg = ink(s.tone.map_or(t.palette.text, |tone| tone.color(t)), bg, t);
                     children.push(
-                        LayoutNode::new(WidgetId::next(), "Span", WidgetRole::Text, r)
-                            .with_interactive(false)
-                            .with_contrast(fg, bg, false),
+                        // Fragment order is stable, so the id survives a relayout.
+                        LayoutNode::new(
+                            self.id.derived(self.fragments.len() as u32),
+                            "Span",
+                            WidgetRole::Text,
+                            r,
+                        )
+                        .with_interactive(false)
+                        .with_contrast(fg, bg, false),
                     );
                 }
                 self.fragments.push(Fragment {
@@ -529,9 +569,13 @@ impl Widget for RichText {
         let lh = self.layout.lines[0].bounds.height;
         let selection = self.editor.selection.range();
         let origin = self.text_origin();
+        let visible = c.current_clip();
         for f in &self.fragments {
             let s = &self.spans[f.span];
             let r = f.bounds;
+            if r.bottom() < visible.y || r.y > visible.bottom() {
+                continue;
+            }
             let y = r.center().y - lh * 0.5;
             let rect = Rect::new(r.x, y, r.width, lh);
             let bg = if self.pressed == Some(f.span) {
@@ -549,7 +593,7 @@ impl Widget for RichText {
             let mut fg = ink(s.tone.map_or(p.text, |tone| tone.color(t)), bg, t);
             let line = self.layout.line_and_column(f.bytes.start).0;
             let mut under = bg;
-            for h in &self.highlights {
+            for h in self.highlights_in(f.bytes.clone()) {
                 let (hs, he) = (
                     h.range.start.max(f.bytes.start),
                     h.range.end.min(f.bytes.end),
@@ -676,10 +720,14 @@ impl Widget for RichText {
                 key, modifiers: m, ..
             } if ctx.is_focused(self.id) => {
                 match key {
-                    Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'c') => {
+                    Key::Character(ch)
+                        if crate::event::is_shortcut(m) && ch.eq_ignore_ascii_case(&'c') =>
+                    {
                         let _ = self.editor.copy(&mut *self.clipboard);
                     }
-                    Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'a') => {
+                    Key::Character(ch)
+                        if crate::event::is_shortcut(m) && ch.eq_ignore_ascii_case(&'a') =>
+                    {
                         self.editor.apply(Edit::SelectAll, None);
                     }
                     Key::Enter | Key::Character(' ') if self.active.is_some() => {
@@ -725,5 +773,28 @@ impl Widget for RichText {
             }
             _ => ignored,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_highlights_are_found_in_the_order_given() {
+        let mut text = RichText::new([TextSpan::new("abcdefghij")]);
+        text.set_highlights([
+            Highlight::new(6..8),
+            Highlight::new(0..10),
+            Highlight::new(1..2),
+            Highlight::new(4..5),
+        ]);
+        let found: Vec<_> = text
+            .highlights_in(4..7)
+            .iter()
+            .map(|h| h.range.clone())
+            .collect();
+        assert_eq!(found, [6..8, 0..10, 4..5]);
+        assert!(text.highlights_in(10..10).is_empty());
     }
 }

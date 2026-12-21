@@ -90,39 +90,28 @@ pub fn next_grapheme(text: &str, byte_offset: usize) -> usize {
 /// contiguous run of word or punctuation graphemes before it.
 #[must_use]
 pub fn prev_word(text: &str, byte_offset: usize) -> usize {
-    let mut pos = clamp_to_grapheme_boundary(text, byte_offset);
-    if pos == 0 {
-        return 0;
-    }
-
-    // Skip trailing whitespace/newlines before the caret.
-    while pos > 0 {
-        let prev = prev_grapheme(text, pos);
-        let class = classify_grapheme(&text[prev..pos]);
-        if matches!(class, WordClass::Whitespace | WordClass::Newline) {
-            pos = prev;
-        } else {
-            break;
+    let end = clamp_to_grapheme_boundary(text, byte_offset);
+    // Scan forward from the line holding the last visible character: stepping backwards
+    // would walk back through a whole run of flags once per grapheme.
+    let visible = text[..end].trim_end_matches(char::is_whitespace).len();
+    let mut at = line_start_before(text, visible);
+    let mut class = WordClass::Whitespace;
+    let mut start = 0;
+    while at < end {
+        let next = grapheme_cluster_end(text, at);
+        let found = classify_grapheme(&text[at..next]);
+        if found != class && !matches!(found, WordClass::Whitespace | WordClass::Newline) {
+            start = at;
         }
+        class = found;
+        at = next;
     }
-    if pos == 0 {
-        return 0;
-    }
+    start
+}
 
-    // Skip the contiguous word or punctuation class run.
-    let first_prev = prev_grapheme(text, pos);
-    let target_class = classify_grapheme(&text[first_prev..pos]);
-    pos = first_prev;
-
-    while pos > 0 {
-        let prev = prev_grapheme(text, pos);
-        if classify_grapheme(&text[prev..pos]) == target_class {
-            pos = prev;
-        } else {
-            break;
-        }
-    }
-    pos
+/// The byte offset following the last line break before `pos`.
+fn line_start_before(text: &str, pos: usize) -> usize {
+    text[..pos].rfind(['\n', '\r']).map_or(0, |i| i + 1)
 }
 
 /// Returns the byte offset of the end of the next word after `byte_offset`.
@@ -138,7 +127,7 @@ pub fn next_word(text: &str, byte_offset: usize) -> usize {
 
     // Skip leading whitespace/newlines after the caret.
     while pos < text.len() {
-        let next = next_grapheme(text, pos);
+        let next = grapheme_cluster_end(text, pos);
         let class = classify_grapheme(&text[pos..next]);
         if matches!(class, WordClass::Whitespace | WordClass::Newline) {
             pos = next;
@@ -151,12 +140,12 @@ pub fn next_word(text: &str, byte_offset: usize) -> usize {
     }
 
     // Skip the contiguous word or punctuation class run.
-    let first_next = next_grapheme(text, pos);
+    let first_next = grapheme_cluster_end(text, pos);
     let target_class = classify_grapheme(&text[pos..first_next]);
     pos = first_next;
 
     while pos < text.len() {
-        let next = next_grapheme(text, pos);
+        let next = grapheme_cluster_end(text, pos);
         if classify_grapheme(&text[pos..next]) == target_class {
             pos = next;
         } else {
@@ -180,30 +169,29 @@ pub fn word_range_at(text: &str, byte_offset: usize) -> Range<usize> {
         pos = prev_grapheme(text, pos);
     }
 
-    let mut end = next_grapheme(text, pos);
-    let target_class = classify_grapheme(&text[pos..end]);
-    if target_class == WordClass::Newline {
+    let end = grapheme_cluster_end(text, pos);
+    if classify_grapheme(&text[pos..end]) == WordClass::Newline {
         return pos..end;
     }
 
-    let mut start = pos;
-    while start > 0 {
-        let prev = prev_grapheme(text, start);
-        if classify_grapheme(&text[prev..start]) == target_class {
-            start = prev;
-        } else {
-            break;
+    // One forward pass over the line: stepping backwards would walk back through a whole
+    // run of flags once per grapheme.
+    let mut at = line_start_before(text, pos);
+    let mut start = at;
+    let mut class = None;
+    while at < text.len() {
+        let next = grapheme_cluster_end(text, at);
+        let found = Some(classify_grapheme(&text[at..next]));
+        if found != class {
+            if at > pos {
+                break;
+            }
+            start = at;
+            class = found;
         }
+        at = next;
     }
-    while end < text.len() {
-        let next = next_grapheme(text, end);
-        if classify_grapheme(&text[end..next]) == target_class {
-            end = next;
-        } else {
-            break;
-        }
-    }
-    start..end
+    start..at
 }
 
 /// Returns the byte range of the logical line containing `byte_offset`, excluding any

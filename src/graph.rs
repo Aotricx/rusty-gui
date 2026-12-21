@@ -109,6 +109,11 @@ pub struct GraphRow {
     pub segments: Vec<Segment>,
 }
 
+/// Most parents waited for at once. Filtered, shallow or hostile histories name
+/// parents that never arrive; past this they share the last lane, so each row
+/// stays small however long the list is.
+const MAX_OPEN_LANES: usize = 32;
+
 /// Assigns lanes to commits fed newest first. Feeding in chunks gives the
 /// same rows as feeding everything at once.
 #[derive(Clone, Debug, Default)]
@@ -130,6 +135,22 @@ impl LaneBuilder {
         c
     }
 
+    /// A free lane: an empty one, a new one, or once full the last one other
+    /// than `keep`, which stops waiting for its parent.
+    fn free_lane(&mut self, keep: Option<usize>) -> usize {
+        if let Some(i) = self.lanes.iter().position(Option::is_none) {
+            return i;
+        }
+        if self.lanes.len() < MAX_OPEN_LANES {
+            self.lanes.push(None);
+            return self.lanes.len() - 1;
+        }
+        let last = MAX_OPEN_LANES - 1;
+        let lane = if keep == Some(last) { last - 1 } else { last };
+        self.lanes[lane] = None;
+        lane
+    }
+
     fn expecting(&self, id: &str) -> Option<usize> {
         self.lanes
             .iter()
@@ -147,13 +168,7 @@ impl LaneBuilder {
             .collect();
         let lane = match incoming.first() {
             Some(&i) => i,
-            None => match self.lanes.iter().position(Option::is_none) {
-                Some(i) => i,
-                None => {
-                    self.lanes.push(None);
-                    self.lanes.len() - 1
-                }
-            },
+            None => self.free_lane(None),
         };
         let color = match incoming.first().and_then(|&i| self.lanes[i].as_ref()) {
             Some((_, c)) => *c,
@@ -200,13 +215,7 @@ impl LaneBuilder {
                 });
             } else {
                 let c = self.color();
-                let j = match self.lanes.iter().position(Option::is_none) {
-                    Some(j) => j,
-                    None => {
-                        self.lanes.push(None);
-                        self.lanes.len() - 1
-                    }
-                };
+                let j = self.free_lane(Some(lane));
                 self.lanes[j] = Some((parent.clone(), c));
                 segments.push(Segment {
                     from: lane,

@@ -7,6 +7,11 @@ use std::sync::Arc;
 
 pub use crate::scene::TextRun as CanvasText;
 
+/// Largest font size a frame records, in local units.
+const MAX_FONT_SIZE: f32 = 2000.;
+/// Largest glyph size in pixels rasterized for transformed text; past it the bitmap is scaled.
+const MAX_GLYPH_PIXELS: f32 = 2048.;
+
 /// A shared image mapped into a local rectangle.
 #[derive(Clone, Debug)]
 pub struct ImageInstance {
@@ -29,6 +34,18 @@ struct Command {
     draw: Draw,
     transform: Transform2D,
     clips: Vec<[Point; 4]>,
+}
+
+fn bounding(points: [Point; 4]) -> Rect {
+    let first = points[0];
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+    for p in &points[1..] {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
 fn corners(r: Rect) -> [Point; 4] {
@@ -61,31 +78,7 @@ impl Command {
                     );
                     return;
                 }
-                let rect = t.visual_bounds();
-                if rect.is_empty() {
-                    return;
-                }
-                let mut pixels = Pixmap::new(
-                    rect.width.ceil() as u32,
-                    rect.height.ceil() as u32,
-                    target.scale_factor * map.stretch(),
-                );
-                let origin = Point::new(t.origin.x - rect.x, t.origin.y - rect.y);
-                pixels
-                    .canvas()
-                    .draw_text(&t.text, origin, t.font_size, t.weight, t.color);
-                self.blit(
-                    target,
-                    Rect::new(
-                        rect.x,
-                        rect.y,
-                        pixels.width as f32 / pixels.scale_factor,
-                        pixels.height as f32 / pixels.scale_factor,
-                    ),
-                    pixels.width,
-                    pixels.height,
-                    &pixels.data,
-                );
+                self.text(target, t);
             }
             Draw::Image(img) => self.blit(
                 target,
@@ -95,6 +88,81 @@ impl Command {
                 img.data.rgba(),
             ),
         }
+    }
+
+    /// Transformed or clipped text: rasterizes the part of the line that can show, at its
+    /// final size, and maps that bitmap into place.
+    fn text(&self, target: &mut Pixmap, t: &CanvasText) {
+        let line = t.visual_bounds();
+        if line.is_empty() {
+            return;
+        }
+        let Some(inverse) = self.transform.inverse() else {
+            return;
+        };
+        let mut shown = Rect::new(
+            0.,
+            0.,
+            target.width as f32 / target.scale_factor,
+            target.height as f32 / target.scale_factor,
+        );
+        for clip in &self.clips {
+            let Some(cut) = shown.intersection(&bounding(*clip)) else {
+                return;
+            };
+            shown = cut;
+        }
+        let shown = bounding(corners(shown).map(|p| inverse.transform_point(p)));
+        let Some(visible) = line.intersection(&shown) else {
+            return;
+        };
+        let device = target.scale_factor * self.transform.stretch();
+        let scale = device.clamp(1., 4.);
+        // A pixmap stops at four pixels per unit; past that the text itself grows, until
+        // its glyphs would be too large and the bitmap is scaled up instead.
+        let magnify = (device / scale)
+            .max(1.)
+            .min(MAX_GLYPH_PIXELS / (t.font_size * scale));
+        let range = |from: f32, length: f32, at: f32, span: f32| {
+            let full = ((length * magnify).ceil() * scale).round().max(1.) as u32;
+            let first = (((at - from) * magnify * scale).floor().max(0.) as u32).min(full);
+            let end = ((at + span - from) * magnify * scale).ceil().max(0.) as u32;
+            (first, end.min(full))
+        };
+        let (x0, x1) = range(line.x, line.width, visible.x, visible.width);
+        let (y0, y1) = range(line.y, line.height, visible.y, visible.height);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let (width, height) = (x1 - x0, y1 - y0);
+        let mut pixels = Pixmap::with_physical_size(width, height, scale);
+        if (pixels.width, pixels.height) != (width, height) {
+            return;
+        }
+        let corner = Point::new(x0 as f32 / scale, y0 as f32 / scale);
+        let origin = Point::new(
+            (t.origin.x - line.x) * magnify,
+            (t.origin.y - line.y) * magnify,
+        );
+        pixels.canvas_at(corner).draw_text(
+            &t.text,
+            origin,
+            t.font_size * magnify,
+            t.weight,
+            t.color,
+        );
+        self.blit(
+            target,
+            Rect::new(
+                line.x + corner.x / magnify,
+                line.y + corner.y / magnify,
+                width as f32 / scale / magnify,
+                height as f32 / scale / magnify,
+            ),
+            width,
+            height,
+            &pixels.data,
+        );
     }
 
     fn blit(&self, target: &mut Pixmap, bounds: Rect, width: u32, height: u32, rgba: &[u8]) {
@@ -168,8 +236,13 @@ impl Frame {
     pub fn stroke(&mut self, path: &Path, stroke: Stroke) {
         self.push(Draw::Stroke(path.clone(), stroke));
     }
-    /// Records a line of text at its top-left origin.
-    pub fn text(&mut self, text: CanvasText) {
+    /// Records a line of text at its top-left origin. Font sizes are held to `1..=2000`
+    /// local units; a size that is not a positive number records nothing.
+    pub fn text(&mut self, mut text: CanvasText) {
+        if !text.font_size.is_finite() || text.font_size <= 0. {
+            return;
+        }
+        text.font_size = text.font_size.clamp(1., MAX_FONT_SIZE);
         self.push(Draw::Text(text));
     }
     /// Records a nearest-neighbor image.

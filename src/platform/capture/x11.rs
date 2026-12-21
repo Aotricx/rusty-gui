@@ -3,11 +3,14 @@
 //! [`CaptureError::Unavailable`].
 
 use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
+// The X error handler is process-wide, so it is shared with the clipboard: a failed request
+// sets `X_ERROR` (a window closed, a pixmap is not named).
+use crate::clipboard::x11::{X_ERROR, on_x_error};
 use crate::geometry::Rect;
 use crate::paint::Pixmap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 type Handle = *mut c_void;
 type Xid = c_ulong;
@@ -127,14 +130,6 @@ table! { Xcomposite, [c"libXcomposite.so.1", c"libXcomposite.so"], "libXcomposit
     XCompositeNameWindowPixmap(Handle, Xid) -> Xid;
 }
 
-/// Set by the error handler when a request fails (a window closed, a pixmap is not named).
-static X_ERROR: AtomicBool = AtomicBool::new(false);
-
-unsafe extern "C" fn on_error(_: Handle, _: *mut c_void) -> c_int {
-    X_ERROR.store(true, Ordering::SeqCst);
-    0
-}
-
 struct Connection {
     x: Xlib,
     display: Handle,
@@ -163,7 +158,7 @@ impl Connection {
                 "cannot open the X11 display".into(),
             ));
         }
-        unsafe { (x.XSetErrorHandler)(Some(on_error)) };
+        unsafe { (x.XSetErrorHandler)(Some(on_x_error)) };
         let root = unsafe { (x.XRootWindow)(display, (x.XDefaultScreen)(display)) };
         Ok(Self { x, display, root })
     }

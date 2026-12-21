@@ -179,6 +179,14 @@ impl FakeBus {
         }
     }
 
+    /// Writes `bytes` to every connected client exactly as given, to test messages a
+    /// client cannot use.
+    pub fn emit_raw(&self, bytes: &[u8]) {
+        for c in lock(&self.inner.clients).iter() {
+            let _ = lock(&c.writer).write_all(bytes);
+        }
+    }
+
     /// Calls a method on the client with unique name `client` and waits for its reply.
     ///
     /// # Errors

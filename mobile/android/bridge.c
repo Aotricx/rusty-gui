@@ -31,16 +31,22 @@ float rg_measure(const uint8_t *data, int len, float size, int weight) {
 #define NATIVE(name) Java_org_rustygui_gallery_Native_##name
 #define UNUSED __attribute__((unused))
 
-JNIEXPORT void JNICALL NATIVE(init)(JNIEnv *env, jclass cls, jboolean dark, jboolean reduced) {
+// One instance is live per UI thread. A new activity may start before the old one is destroyed.
+static _Thread_local jint generation;
+
+JNIEXPORT jint JNICALL NATIVE(init)(JNIEnv *env, jclass cls, jboolean dark, jboolean reduced) {
     measure = (*env)->GetStaticMethodID(env, cls, "measure", "([BFI)F");
-    if (!measure) return;
+    if (!measure) return 0;
+    if (bridge) (*env)->DeleteGlobalRef(env, bridge);
     bridge = (*env)->NewGlobalRef(env, cls);
-    if (!bridge) return;
+    if (!bridge) return 0;
     ui = env;
     rg_init(dark, reduced);
+    return ++generation;
 }
 
-JNIEXPORT void JNICALL NATIVE(destroy)(JNIEnv *env, jclass cls UNUSED) {
+JNIEXPORT void JNICALL NATIVE(destroy)(JNIEnv *env, jclass cls UNUSED, jint token) {
+    if (token != generation || !bridge) return;
     rg_destroy();
     (*env)->DeleteGlobalRef(env, bridge);
     ui = NULL;

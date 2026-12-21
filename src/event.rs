@@ -34,6 +34,14 @@ impl Modifiers {
     }
 }
 
+/// Whether `m` asks for a shortcut: Control or Command is held, and the two keys
+/// are not how `AltGr` arrives. Off macOS `AltGr` is Control+Alt and types a
+/// character, so a shortcut on it would fire instead of the letter.
+pub(crate) const fn is_shortcut(m: Modifiers) -> bool {
+    let alt_gr = !cfg!(target_os = "macos") && m.ctrl && m.alt;
+    (m.ctrl || m.meta) && !alt_gr
+}
+
 /// Mouse or pointer button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
@@ -436,5 +444,21 @@ impl EventResponse {
             request_tick: self.request_tick || other.request_tick,
             cursor,
         }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn alt_gr_is_not_a_shortcut() {
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        assert!(!is_shortcut(none));
+        assert!(is_shortcut(ctrl));
+        assert!(is_shortcut(Modifiers { meta: true, ..none }));
+        let alt_gr = Modifiers { alt: true, ..ctrl };
+        assert_eq!(is_shortcut(alt_gr), cfg!(target_os = "macos"));
     }
 }

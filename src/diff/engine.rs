@@ -173,11 +173,26 @@ fn tokens(line: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// Longest line, in bytes, that [`intra_line`] compares word by word. Diff views
+/// call it while painting, so minified files must not cost a bisection there.
+const MAX_INTRA_BYTES: usize = 10_000;
+
 /// Character ranges that differ inside a changed pair of lines: `(in old, in new)`.
 /// Word-level, with adjacent ranges merged. Lines that share nothing return the
-/// whole of each line, as editors do.
+/// whole of each line, as editors do, and so does a differing pair with a line
+/// over 10,000 bytes.
 #[must_use]
 pub fn intra_line(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    if old.len() > MAX_INTRA_BYTES || new.len() > MAX_INTRA_BYTES {
+        let whole = |line: &str| {
+            let chars = line.chars().count();
+            (chars > 0 && old != new).then_some(0..chars)
+        };
+        return (
+            whole(old).into_iter().collect(),
+            whole(new).into_iter().collect(),
+        );
+    }
     let oc: Vec<char> = old.chars().collect();
     let nc: Vec<char> = new.chars().collect();
     let ot = tokens(old);

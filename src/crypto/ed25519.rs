@@ -5,7 +5,8 @@
 //! is deliberately variable-time (simple double-and-add over extended twisted-Edwards
 //! coordinates). It is *cofactorless* and *strict*: `S` must be below the group order,
 //! the public key and `R` must be canonical encodings (`y < p`), and a key whose `x`
-//! recovery fails is rejected.
+//! recovery fails is rejected, as is a public key of small order (one for which a single
+//! signature verifies many messages).
 //!
 //! Accepted key encodings: the raw 32 bytes or the 44-byte DER SubjectPublicKeyInfo
 //! (`302a300506032b6570032100 || key`), matching the hosted `proofKeys` format.
@@ -177,6 +178,15 @@ impl Ctx {
         }
     }
 
+    /// Whether `p` lies in the order-8 subgroup: `[8]p` is the identity.
+    fn has_small_order(&self, p: &Point) -> bool {
+        let mut q = *p;
+        for _ in 0..3 {
+            q = self.add(&q, &q);
+        }
+        self.encode(&q) == self.encode(&self.identity())
+    }
+
     /// Variable-time scalar multiplication (public scalars only).
     fn mul(&self, p: &Point, k: &U256) -> Point {
         let mut acc = self.identity();
@@ -209,7 +219,7 @@ impl Ed25519PublicKey {
     /// # Errors
     /// [`CryptoError::InvalidLength`] for other lengths, [`CryptoError::InvalidEncoding`]
     /// for a wrong SPKI header, [`CryptoError::InvalidPoint`] for non-canonical or
-    /// off-curve encodings.
+    /// off-curve encodings and points of small order.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         let raw: &[u8] = match bytes.len() {
             32 => bytes,
@@ -223,7 +233,11 @@ impl Ed25519PublicKey {
         };
         let mut enc = [0u8; 32];
         enc.copy_from_slice(raw);
-        let point = ctx().decode(&enc).ok_or(CryptoError::InvalidPoint)?;
+        let c = ctx();
+        let point = c.decode(&enc).ok_or(CryptoError::InvalidPoint)?;
+        if c.has_small_order(&point) {
+            return Err(CryptoError::InvalidPoint);
+        }
         Ok(Self { bytes: enc, point })
     }
 

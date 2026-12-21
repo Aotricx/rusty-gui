@@ -190,17 +190,18 @@ impl ElementRegistry {
                 freed.push(slot);
             }
         }
+        let mut from = 0;
         for node in tree.iter() {
             if self.index.contains_key(&node.id) {
                 continue;
             }
-            let slot = match self.slots.iter().position(Option::is_none) {
-                Some(free) => free,
-                None => {
-                    self.slots.push(None);
-                    self.slots.len() - 1
-                }
-            };
+            // Slots fill from the front, so each search resumes where the last one ended.
+            let free = self.slots[from..].iter().position(Option::is_none);
+            let slot = free.map_or(self.slots.len(), |at| from + at);
+            if slot == self.slots.len() {
+                self.slots.push(None);
+            }
+            from = slot + 1;
             self.slots[slot] = Some(node.id);
             self.index.insert(node.id, slot);
         }
@@ -248,9 +249,25 @@ impl Drop for AxState {
 }
 
 impl AxState {
-    /// Takes a fresh snapshot. Returns `true` when notifications became pending and a flush must
+    /// Builds the tree when an assistive client first asks. From then on [`Self::update`] keeps
+    /// it current.
+    fn ensure(&mut self, layout: Option<&LayoutNode>, focused: Option<WidgetId>) {
+        if self.tree.is_none() {
+            if let Some(layout) = layout {
+                let tree = AccessibilityTree::from_layout(layout, focused);
+                self.registry.rebuild(&tree);
+                self.tree = Some(tree);
+            }
+        }
+    }
+
+    /// Takes a fresh snapshot, once a client has asked for one: without any, a frame does no
+    /// accessibility work. Returns `true` when notifications became pending and a flush must
     /// be scheduled.
     pub(super) fn update(&mut self, layout: &LayoutNode, focused: Option<WidgetId>) -> bool {
+        if self.tree.is_none() {
+            return false;
+        }
         let tree = AccessibilityTree::from_layout(layout, focused);
         if self.tree.as_ref() == Some(&tree) {
             return false;
@@ -848,17 +865,8 @@ extern "C" fn view_children(view: Id, _: Sel) -> Id {
         let Ok(mut state) = live.try_borrow_mut() else {
             return ns_array([]);
         };
-        if state.ax.tree.is_none() {
-            let snapshot = state
-                .window
-                .layout
-                .as_ref()
-                .map(|l| AccessibilityTree::from_layout(l, state.window.focused));
-            if let Some(tree) = snapshot {
-                state.ax.registry.rebuild(&tree);
-                state.ax.tree = Some(tree);
-            }
-        }
+        let LiveState { ax, window, .. } = &mut *state;
+        ax.ensure(window.layout.as_ref(), window.focused);
         let id = state.ax.tree.as_ref().map(|t| t.root.id);
         id.map(|id| state.ax.element(view, id))
     };
@@ -872,6 +880,8 @@ extern "C" fn view_focused(view: Id, _: Sel) -> Id {
     let Ok(mut state) = live.try_borrow_mut() else {
         return std::ptr::null_mut();
     };
+    let LiveState { ax, window, .. } = &mut *state;
+    ax.ensure(window.layout.as_ref(), window.focused);
     let focused = state
         .ax
         .tree

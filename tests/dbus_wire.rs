@@ -208,3 +208,15 @@ fn bus_addresses_parse_with_escapes_and_alternatives() {
     assert!(parse_address("tcp:host=localhost,port=1").is_empty());
     assert!(parse_address("").is_empty());
 }
+
+#[test]
+fn a_byte_array_counts_one_value_per_byte() {
+    let decode = |len: usize| {
+        let mut m = Message::signal("/x", "org.example.I", "S")
+            .with_body(vec![Value::byte_array(&vec![0; len])]);
+        m.serial = 1;
+        Message::decode(&m.encode().expect("encode")).map(drop)
+    };
+    assert_eq!(decode(1 << 19), Ok(()));
+    assert_eq!(decode(1 << 20), Err(WireError::TooLarge));
+}

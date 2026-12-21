@@ -221,8 +221,8 @@ pub trait DeclarativeWidget<M> {
         }
         let id = tree.id();
         operation.traverse_container(id, layout.bounds, |op| {
-            for (child, subtree) in children.iter().zip(tree.children_mut()) {
-                let node = find_layout(layout, subtree.id()).unwrap_or(layout);
+            for (index, (child, subtree)) in children.iter().zip(tree.children_mut()).enumerate() {
+                let node = child_layout(layout, index, subtree.id()).unwrap_or(layout);
                 child.operate(subtree, node, op);
             }
         });
@@ -247,9 +247,51 @@ pub trait DeclarativeWidget<M> {
     }
 }
 
+/// The layout node of the child at `index`: usually the node at that position, so a wide
+/// container is not searched once per child on every key press.
+fn child_layout(layout: &LayoutNode, index: usize, id: WidgetId) -> Option<&LayoutNode> {
+    layout
+        .children
+        .get(index)
+        .filter(|node| node.id == id)
+        .or_else(|| find_layout(layout, id))
+}
+
 /// Finds the layout node with `id` strictly below `node`.
 fn find_layout(node: &LayoutNode, id: WidgetId) -> Option<&LayoutNode> {
     node.children
         .iter()
         .find_map(|c| (c.id == id).then_some(c).or_else(|| find_layout(c, id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Rect, WidgetRole};
+
+    #[test]
+    fn a_child_is_found_at_its_own_position_before_any_search() {
+        let node = |id: u64, label: &str, children| {
+            LayoutNode::new(
+                WidgetId::from_raw(id),
+                label,
+                WidgetRole::Container,
+                Rect::default(),
+            )
+            .with_children(children)
+        };
+        let decoy = node(2, "nested", vec![]);
+        let parent = node(
+            9,
+            "parent",
+            vec![node(1, "a", vec![decoy]), node(2, "direct", vec![])],
+        );
+        let found = |index, id| {
+            child_layout(&parent, index, WidgetId::from_raw(id)).map(|n| n.label.as_str())
+        };
+        assert_eq!(found(1, 2), Some("direct"));
+        // Wrapped or reordered children are still found.
+        assert_eq!(found(5, 1), Some("a"));
+        assert_eq!(found(0, 7), None);
+    }
 }

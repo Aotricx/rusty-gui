@@ -5,6 +5,8 @@
 pub mod grid;
 mod handler;
 mod input;
+#[cfg(any(unix, windows))]
+mod input_queue;
 mod modes;
 mod parser;
 pub mod pty;

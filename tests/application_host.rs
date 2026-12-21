@@ -103,6 +103,24 @@ fn key(key: Key) -> Event {
     }
 }
 #[test]
+fn a_refocused_window_gives_the_same_field_focus_back() -> Result<(), rusty_gui::error::Error> {
+    let mut h = ApplicationHost::<App>::with_driver(
+        WindowId(3),
+        RuntimeDriver::with_fake_clock(FakeClock::new()),
+    );
+    h.render(100, 50, 1., false)?;
+    assert!(h.dispatch(&key(Key::Tab)).request_focus);
+    let field = h.focused();
+    assert!(!h.dispatch(&Event::FocusLost).release_focus);
+    assert_eq!(h.focused(), None);
+    h.render(100, 50, 1., false)?;
+    h.dispatch(&Event::FocusGained);
+    assert_eq!(h.focused(), field);
+    assert!(h.dispatch(&key(Key::Enter)).handled);
+    Ok(())
+}
+
+#[test]
 fn focus_state_and_updates_survive_rebuilds_then_idle() -> Result<(), rusty_gui::error::Error> {
     let mut h = ApplicationHost::<App>::with_driver(
         WindowId(7),

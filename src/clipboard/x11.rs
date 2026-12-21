@@ -12,6 +12,7 @@ use crate::platform::synth::dl::dynamic_api;
 use std::ffi::{CString, c_char, c_int, c_long, c_uchar, c_ulong, c_void};
 use std::ptr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 type Display = *mut c_void;
@@ -84,6 +85,16 @@ union Event {
     pad: [c_long; 24],
 }
 
+/// Set when the server rejects a request, such as one naming a window that has closed.
+/// The handler is process-wide, so screen capture shares it.
+pub(crate) static X_ERROR: AtomicBool = AtomicBool::new(false);
+
+/// Records an X error and carries on. Xlib's default handler ends the process.
+pub(crate) unsafe extern "C" fn on_x_error(_: *mut c_void, _: *mut c_void) -> c_int {
+    X_ERROR.store(true, Ordering::SeqCst);
+    0
+}
+
 dynamic_api! {
     struct Xlib in [c"libX11.so.6", c"libX11.so"] {
         XOpenDisplay: fn(*const c_char) -> Display;
@@ -104,6 +115,7 @@ dynamic_api! {
         XConnectionNumber: fn(Display) -> c_int;
         XFlush: fn(Display) -> c_int;
         XFree: fn(*mut c_void) -> c_int;
+        XSetErrorHandler: fn(Option<unsafe extern "C" fn(Display, *mut c_void) -> c_int>) -> *mut c_void;
     }
 }
 
@@ -136,6 +148,8 @@ impl Connection {
                 "cannot open the X display (is DISPLAY set?)".into(),
             ));
         }
+        // A requestor may close before it is answered.
+        unsafe { (x.XSetErrorHandler)(Some(on_x_error)) };
         let window = unsafe {
             let root = (x.XDefaultRootWindow)(display);
             (x.XCreateSimpleWindow)(display, root, -10, -10, 1, 1, 0, 0, 0)
@@ -400,5 +414,42 @@ impl Clipboard for X11Clipboard {
             .spawn(move || serve(conn, text, clipboard))
             .map_err(|e| ClipboardError::Failed(e.to_string()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vanished_requestor_does_not_end_the_process() {
+        // Needs a display, such as Xvfb.
+        let Ok(x) = Xlib::load() else { return };
+        let x = Arc::new(x);
+        let Ok(conn) = Connection::open(&x) else {
+            return;
+        };
+        let gone = unsafe {
+            let root = (x.XDefaultRootWindow)(conn.display);
+            let window = (x.XCreateSimpleWindow)(conn.display, root, 0, 0, 1, 1, 0, 0, 0);
+            (x.XDestroyWindow)(conn.display, window);
+            window
+        };
+        X_ERROR.store(false, Ordering::SeqCst);
+        unsafe {
+            (x.XChangeProperty)(
+                conn.display,
+                gone,
+                XA_STRING,
+                XA_STRING,
+                8,
+                PROP_MODE_REPLACE,
+                b"x".as_ptr(),
+                1,
+            );
+        }
+        // A round trip, so the error has arrived.
+        conn.atom("RUSTY_GUI_CLIPBOARD_TEST");
+        assert!(X_ERROR.load(Ordering::SeqCst));
     }
 }

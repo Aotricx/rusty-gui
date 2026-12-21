@@ -171,7 +171,8 @@ impl Block {
         }
         self.runs.len()
     }
-    fn normalize(&mut self) {
+    /// Drops empty runs and joins equal neighbours, after runs were appended by hand.
+    pub(super) fn normalize(&mut self) {
         self.runs.retain(|r| !r.text.is_empty());
         let mut out: Vec<Run> = Vec::with_capacity(self.runs.len());
         for run in self.runs.drain(..) {

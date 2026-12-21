@@ -1,10 +1,14 @@
 //! Demand-driven GIF playback using the regular image surface.
 use super::{ContentFit, Image};
+use crate::runtime::Instant;
 use crate::{
     Canvas, Constraints, CornerRadii, Event, EventResponse, GifDecoder, ImageError, LayoutNode,
     Rect, Size, UiContext, Widget, WidgetId, image::MAX_IMAGE_BYTES,
 };
-use std::{cell::Cell, io::Cursor, sync::Arc};
+use std::{cell::Cell, io::Cursor, sync::Arc, time::Duration};
+
+/// Decoding one tick may spend catching up; a frame that costs more advances one per tick.
+const CATCH_UP: Duration = Duration::from_millis(8);
 
 /// A GIF surface with lazy frame decoding and browser-style timing.
 ///
@@ -16,7 +20,8 @@ use std::{cell::Cell, io::Cursor, sync::Arc};
 /// tick is sufficient) to rearm playback.
 ///
 /// Replay uses the original compressed bytes. Delays of 0 and 10 ms become
-/// 100 ms. Catch-up is limited to eight decoded frames per tick after a stall.
+/// 100 ms. After a stall a tick decodes at most eight frames and stops early once
+/// decoding has cost 8 ms; time still owed is dropped.
 /// A later decode failure freezes the last good frame; see [`Self::error`].
 pub struct AnimatedImage {
     image: Image,
@@ -33,6 +38,7 @@ pub struct AnimatedImage {
     motion: bool,
     viewport: Option<Rect>,
     clip: Cell<Option<Rect>>,
+    catch_up: Duration,
 }
 
 fn delay(ms: u32) -> f32 {
@@ -64,6 +70,7 @@ impl AnimatedImage {
             motion: false,
             viewport: None,
             clip: Cell::new(None),
+            catch_up: CATCH_UP,
         })
     }
 
@@ -194,6 +201,7 @@ impl Widget for AnimatedImage {
                 self.elapsed_ms += dt_ms.max(0.);
             }
             // Bound catch-up work after suspended windows or a stalled host.
+            let started = Instant::now();
             for _ in 0..8 {
                 if self.elapsed_ms < self.delay_ms || !self.playing() {
                     break;
@@ -204,6 +212,9 @@ impl Widget for AnimatedImage {
                     return response;
                 }
                 response.needs_repaint = true;
+                if started.elapsed() >= self.catch_up {
+                    break;
+                }
             }
             if self.elapsed_ms >= self.delay_ms {
                 self.elapsed_ms = 0.;
@@ -211,5 +222,39 @@ impl Widget for AnimatedImage {
         }
         response.request_tick = self.playing();
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Theme, platform::headless::HeadlessHost};
+
+    /// Three 1x1 frames of 10 ms each (played as 100 ms), looping.
+    fn gif() -> Vec<u8> {
+        let mut data = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        data.extend(b"!\xff\x0bNETSCAPE2.0\x03\x01\0\0\0");
+        for _ in 0..3 {
+            data.extend(b"!\xf9\x04\0\x01\0\0\0,\0\0\0\0\x01\0\x01\0\0");
+            // Clear, colour 0, end of information.
+            data.extend([2, 2, 0x44, 0x01, 0]);
+        }
+        data.push(b';');
+        data
+    }
+
+    #[test]
+    fn a_slow_decode_advances_one_frame_per_tick() {
+        let Ok(mut widget) = AnimatedImage::new(gif()) else {
+            panic!("the test gif decodes");
+        };
+        widget.catch_up = Duration::ZERO;
+        let mut host = HeadlessHost::new(widget, Theme::default_dark(), 64, 64, 1., false);
+        host.layout();
+        host.dispatch(&Event::Tick { dt_ms: 250. });
+        assert_eq!(host.widget.frame_index(), 1);
+        // The surplus was dropped rather than queued for the next tick.
+        host.dispatch(&Event::Tick { dt_ms: 0. });
+        assert_eq!(host.widget.frame_index(), 1);
     }
 }

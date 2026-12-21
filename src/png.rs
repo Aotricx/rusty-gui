@@ -74,6 +74,23 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Like [`encode_png`], but an image that cannot be encoded is an error rather than an empty
+/// vector.
+///
+/// # Errors
+/// [`io::ErrorKind::InvalidInput`] when either side is zero or over 32768, or the pixels would
+/// exceed [`MAX_IMAGE_BYTES`](crate::scene::MAX_IMAGE_BYTES).
+pub fn try_encode_png(width: u32, height: u32, rgba: &[u8]) -> io::Result<Vec<u8>> {
+    let bytes = encode_png(width, height, rgba);
+    if bytes.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "image is empty or too large to encode",
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Encodes tightly packed RGBA8 bytes, returning an empty vector on invalid input.
 #[must_use]
 pub fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
@@ -108,28 +125,75 @@ fn write_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-pub(crate) fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFF_u32;
-    for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            if (crc & 1) != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
+/// Byte-at-a-time remainders of the reflected IEEE polynomial.
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
             } else {
-                crc >>= 1;
-            }
+                crc >> 1
+            };
+            bit += 1;
         }
+        table[i] = crc;
+        i += 1;
     }
-    !crc
+    table
+};
+
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(0xFFFF_FFFF_u32, |crc, &b| {
+        (crc >> 8) ^ CRC_TABLE[usize::from(crc as u8 ^ b)]
+    })
 }
 
 pub(crate) fn adler32(bytes: &[u8]) -> u32 {
     const MOD: u32 = 65521;
+    // The most bytes both sums take before either can overflow 32 bits.
+    const RUN: usize = 5552;
     let mut s1 = 1_u32;
     let mut s2 = 0_u32;
-    for &b in bytes {
-        s1 = (s1 + u32::from(b)) % MOD;
-        s2 = (s2 + s1) % MOD;
+    for run in bytes.chunks(RUN) {
+        for &b in run {
+            s1 += u32::from(b);
+            s2 += s1;
+        }
+        s1 %= MOD;
+        s2 %= MOD;
     }
     (s2 << 16) | s1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksums_match_their_published_values() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+        // Longer than one unreduced run, at the largest byte value.
+        let long = vec![255_u8; 100_000];
+        let (mut s1, mut s2) = (1_u64, 0_u64);
+        for &b in &long {
+            s1 = (s1 + u64::from(b)) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        assert_eq!(u64::from(adler32(&long)), s2 << 16 | s1);
+    }
+
+    #[test]
+    fn an_image_too_large_to_encode_is_an_error_not_an_empty_file() {
+        let rgba = [0; 4];
+        let err = try_encode_png(9_000, 9_000, &rgba).map_err(|e| e.kind());
+        assert_eq!(err, Err(io::ErrorKind::InvalidInput));
+        assert!(try_encode_png(0, 1, &[]).is_err());
+        assert!(try_encode_png(1, 1, &rgba).is_ok_and(|png| !png.is_empty()));
+    }
 }

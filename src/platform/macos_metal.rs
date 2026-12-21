@@ -133,7 +133,10 @@ const MAX_PAGES: usize = 4;
 macro_rules! send {
     ($obj:expr, $name:literal, $ret:ty $(, $ty:ty => $arg:expr)* $(,)?) => {{
         let f:unsafe extern "C" fn(Id,Sel $(,$ty)*)->$ret=std::mem::transmute(objc_msgSend as *const c_void);
-        f($obj,sel($name) $(,$arg)*)
+        // Looked up once per call site: a frame sends hundreds of these.
+        static SELECTOR:std::sync::OnceLock<usize>=std::sync::OnceLock::new();
+        let selector=*SELECTOR.get_or_init(||sel($name) as usize) as Sel;
+        f($obj,selector $(,$arg)*)
     }};
 }
 
@@ -983,7 +986,7 @@ pub(super) struct MetalRenderer {
     frames: [Frame; COUNT],
     flights: Arc<Flights>,
     link: Option<Owned>,
-    legacy: Option<std::sync::mpsc::Receiver<legacy::Drawable>>,
+    legacy: Option<legacy::Pending>,
     acquired: Option<legacy::Drawable>,
     geometry: Option<([u32; 2], f32)>,
     images: ImageCache,
@@ -1042,10 +1045,18 @@ impl crate::paint::BackdropSink for MetalRenderer {
     ) {
         let id = data.texture_id().0;
         if !self.pictures.iter().any(|(k, _)| *k == id) {
-            // Only the newest few pictures stay resident: an animated backdrop sends a new one
-            // per scene frame.
+            // Only a few pictures stay resident: an animated backdrop sends a new one per scene
+            // frame. Never drop one this frame still draws, or the whole frame falls back.
             if self.pictures.len() >= 3 {
-                self.pictures.remove(0);
+                let unused = self.pictures.iter().position(|(kept, _)| {
+                    !self
+                        .backdrop
+                        .iter()
+                        .any(|op| matches!(op, Backdrop::Image { texture, .. } if texture == kept))
+                });
+                if let Some(at) = unused {
+                    self.pictures.remove(at);
+                }
             }
             if let Some(tex) = rgba_texture(self.device.0, data.width(), data.height(), data.rgba())
             {
@@ -1147,22 +1158,22 @@ impl MetalRenderer {
         self.link.as_ref().map(|l| l.0)
     }
 
-    pub(super) fn request_drawable(&mut self) {
+    pub(super) fn request_drawable(&mut self, view: Id) {
         if self.link.is_none() && self.legacy.is_none() && self.geometry.is_some() && self.ready() {
-            self.legacy = legacy::acquire(self.layer.0);
+            self.legacy = legacy::acquire(self.layer.0, view);
         }
     }
 
     // Old systems have no update object. Return immediately on a miss.
-    pub(super) fn can_draw(&mut self, update: Id) -> bool {
+    pub(super) fn can_draw(&mut self, view: Id, update: Id) -> bool {
         if !self.ready() {
             return false;
         }
         if self.link.is_some() {
             return !update.is_null();
         }
-        if let Some(rx) = &self.legacy {
-            match rx.try_recv() {
+        if let Some(pending) = &self.legacy {
+            match pending.take() {
                 Ok(drawable) => {
                     self.legacy = None;
                     self.acquired = Some(drawable);
@@ -1172,7 +1183,7 @@ impl MetalRenderer {
                 Err(_) => self.legacy = None,
             }
         }
-        self.request_drawable();
+        self.request_drawable(view);
         false
     }
 

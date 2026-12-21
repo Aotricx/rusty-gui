@@ -295,6 +295,14 @@ pub fn upgrade(
 }
 
 impl TlsStream {
+    /// Bounds all I/O by `deadline` until called again with `None`.
+    pub(crate) fn arm_deadline(
+        &mut self,
+        deadline: Option<std::time::Instant>,
+    ) -> Option<super::Watchdog> {
+        self.inner.arm_deadline(deadline)
+    }
+
     /// The ALPN protocol the server selected, if any.
     pub fn alpn_protocol(&self) -> Option<&str> {
         self.inner.alpn_protocol()

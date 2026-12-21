@@ -9,6 +9,15 @@
 
 use std::f64::consts::{PI, TAU};
 
+/// Deepest subdivision of one Bezier segment.
+const MAX_BEZIER_DEPTH: u32 = 16;
+/// Most scan lines one hatch fill walks; a taller shape gets a wider gap.
+const MAX_SCAN_LINES: f64 = 10_000.;
+/// Most hatch segments one fill emits.
+const MAX_HATCH_SEGMENTS: usize = 20_000;
+/// Most steps around one ellipse.
+const MAX_ELLIPSE_STEPS: f64 = 2_000.;
+
 /// A point in scene units.
 pub type P = (f64, f64);
 
@@ -384,7 +393,8 @@ impl Rough {
             .o
             .curve_step_count
             .max(self.o.curve_step_count / 200f64.sqrt() * psq)
-            .ceil();
+            .ceil()
+            .min(MAX_ELLIPSE_STEPS);
         let mut rx = (w / 2.).abs();
         let mut ry = (h / 2.).abs();
         let fit = 1. - self.o.curve_fitting;
@@ -748,7 +758,9 @@ fn scan_lines(polys: &[Vec<P>], gap: f64, angle: f64, skip: f64) -> Vec<[P; 2]> 
     for t in &closed {
         for w in t.windows(2) {
             let (s, n) = (w[0], w[1]);
-            if s.1 != n.1 {
+            // A NaN edge would never become active, and the scan would never end.
+            let finite = [s.0, s.1, n.0, n.1].iter().all(|v| v.is_finite());
+            if finite && s.1 != n.1 {
                 let ymin = s.1.min(n.1);
                 edges.push(Edge {
                     ymin,
@@ -772,8 +784,17 @@ fn scan_lines(polys: &[Vec<P>], gap: f64, angle: f64, skip: f64) -> Vec<[P; 2]> 
     let mut pending: std::collections::VecDeque<Edge> = edges.into();
     let mut active: Vec<Edge> = Vec::new();
     let mut y = pending[0].ymin;
+    let height = pending.iter().fold(y, |m, e| m.max(e.ymax)) - y;
+    if !height.is_finite() {
+        return out;
+    }
+    let (mut gap, mut skip) = (gap, skip);
+    if height / gap > MAX_SCAN_LINES || height / skip > 10. * MAX_SCAN_LINES {
+        gap = gap.max(height / MAX_SCAN_LINES);
+        skip = gap;
+    }
     let mut count = 0f64;
-    while !active.is_empty() || !pending.is_empty() {
+    while (!active.is_empty() || !pending.is_empty()) && out.len() < MAX_HATCH_SEGMENTS {
         while pending.front().is_some_and(|e| e.ymin <= y) {
             if let Some(e) = pending.pop_front() {
                 active.push(e);
@@ -835,7 +856,7 @@ fn curve_to_bezier(pts: &[P], tightness: f64) -> Vec<P> {
     out
 }
 
-fn flatten_bezier(t: &[P], tolerance: f64, out: &mut Vec<P>) {
+fn flatten_bezier(t: &[P], tolerance: f64, depth: u32, out: &mut Vec<P>) {
     let (s, n, a, o) = (t[0], t[1], t[2], t[3]);
     let mut h = (3. * n.0 - 2. * s.0 - o.0).powi(2);
     let mut r = (3. * n.1 - 2. * s.1 - o.1).powi(2);
@@ -843,7 +864,13 @@ fn flatten_bezier(t: &[P], tolerance: f64, out: &mut Vec<P>) {
     let c = (3. * a.1 - 2. * o.1 - s.1).powi(2);
     h = h.max(i);
     r = r.max(c);
-    if h + r < tolerance {
+    let spread = h + r;
+    // Huge or non-finite coordinates never flatten: stop, and keep NaN out of the outline.
+    let bounded = |p: &P| p.0.is_finite() && p.1.is_finite();
+    if !spread.is_finite() || !t.iter().all(bounded) {
+        return;
+    }
+    if spread < tolerance || depth == 0 {
         match out.last() {
             Some(&last) => {
                 if dist_sq(last, s).sqrt() > 1. {
@@ -860,8 +887,8 @@ fn flatten_bezier(t: &[P], tolerance: f64, out: &mut Vec<P>) {
         let p = lerp(c1, l, 0.5);
         let f = lerp(l, u, 0.5);
         let d = lerp(p, f, 0.5);
-        flatten_bezier(&[s, c1, p, d], tolerance, out);
-        flatten_bezier(&[d, f, u, o], tolerance, out);
+        flatten_bezier(&[s, c1, p, d], tolerance, depth - 1, out);
+        flatten_bezier(&[d, f, u, o], tolerance, depth - 1, out);
     }
 }
 
@@ -874,32 +901,34 @@ fn segment_dist_sq(p: P, a: P, b: P) -> f64 {
     dist_sq(p, lerp(a, b, t))
 }
 
-/// Ramer-Douglas-Peucker simplification of `t[from..to]`.
-fn simplify_range(t: &[P], from: usize, to: usize, epsilon: f64, out: &mut Vec<P>) {
-    let (h, r) = (t[from], t[to - 1]);
-    let (mut worst, mut at) = (0., 1);
-    for (k, &p) in t.iter().enumerate().take(to - 1).skip(from + 1) {
-        let d = segment_dist_sq(p, h, r);
-        if d > worst {
-            worst = d;
-            at = k;
-        }
-    }
-    if worst.sqrt() > epsilon {
-        simplify_range(t, from, at + 1, epsilon, out);
-        simplify_range(t, at, to, epsilon, out);
-    } else {
-        if out.is_empty() {
-            out.push(h);
-        }
-        out.push(r);
-    }
-}
-
-fn simplify(t: &[P], epsilon: f64) -> Vec<P> {
+/// Ramer-Douglas-Peucker simplification (the `points-on-curve` `simplify` semantics).
+/// Uses an explicit stack: a zigzag splits once per point, too deep to recurse.
+pub(super) fn simplify(t: &[P], epsilon: f64) -> Vec<P> {
     let mut out = Vec::new();
-    if t.len() >= 2 {
-        simplify_range(t, 0, t.len(), epsilon, &mut out);
+    if t.len() < 2 {
+        return out;
+    }
+    let mut ranges = vec![(0, t.len())];
+    while let Some((from, to)) = ranges.pop() {
+        let (h, r) = (t[from], t[to - 1]);
+        let (mut worst, mut at) = (0., 1);
+        for (k, &p) in t.iter().enumerate().take(to - 1).skip(from + 1) {
+            let d = segment_dist_sq(p, h, r);
+            if d > worst {
+                worst = d;
+                at = k;
+            }
+        }
+        if worst.sqrt() > epsilon {
+            // Pushed second half first, so the first half is emitted first.
+            ranges.push((at, to));
+            ranges.push((from, at + 1));
+        } else {
+            if out.is_empty() {
+                out.push(h);
+            }
+            out.push(r);
+        }
     }
     out
 }
@@ -909,7 +938,7 @@ fn points_on_bezier(pts: &[P], distance: f64, simplification: Option<f64>) -> Ve
     let mut out = Vec::new();
     let segments = (pts.len().saturating_sub(1)) / 3;
     for k in 0..segments {
-        flatten_bezier(&pts[3 * k..3 * k + 4], distance, &mut out);
+        flatten_bezier(&pts[3 * k..3 * k + 4], distance, MAX_BEZIER_DEPTH, &mut out);
     }
     match simplification {
         Some(e) if e > 0. => simplify(&out, e),
@@ -1044,4 +1073,33 @@ fn points_on_path(cmds: &[Cmd], distance: f64, simplification: f64) -> Vec<Vec<P
         .map(|s| simplify(&s, simplification))
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simplifying_a_shrinking_zigzag_does_not_recurse_once_per_point() {
+        // Each split peels off one point; on a small stack recursion would overflow.
+        let zigzag: Vec<P> = (0..4_000)
+            .map(|i| {
+                let side = if i % 2 == 0 { 1. } else { -1. };
+                (f64::from(i), side * f64::from(10_000 - 2 * i))
+            })
+            .collect();
+        let kept = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || simplify(&zigzag, 0.75).len())
+            .map(std::thread::JoinHandle::join);
+        assert!(matches!(kept, Ok(Ok(n)) if n > 2));
+    }
+
+    #[test]
+    fn coordinates_that_never_flatten_end_the_subdivision() {
+        for bad in [f64::NAN, f64::INFINITY, 1e300] {
+            let out = points_on_bezier(&[(0., 0.), (bad, 0.), (0., bad), (1., 1.)], 1., None);
+            assert!(out.len() <= 2, "{bad}: {}", out.len());
+        }
+    }
 }

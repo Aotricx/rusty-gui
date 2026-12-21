@@ -93,6 +93,52 @@ impl Parser {
         }
     }
 
+    /// The bytes that bring a new parser to this one's state: an unfinished sequence or
+    /// character. Bounded by the string limits.
+    pub(super) fn pending(&self) -> Vec<u8> {
+        let p = &self.params;
+        let string = |introducer: u8| {
+            let mut out = vec![0x1b, introducer];
+            out.extend_from_slice(&self.buffer);
+            out
+        };
+        let mut out = match self.mode {
+            Mode::Ground => return self.utf8[..self.len].to_vec(),
+            Mode::Escape => vec![0x1b],
+            Mode::EscapeInter => {
+                let mut out = vec![0x1b];
+                out.extend_from_slice(&self.inter);
+                out
+            }
+            // A sequence already given up on only needs to be swallowed.
+            Mode::Csi if self.overflow => return b"\x1b[<<".to_vec(),
+            Mode::Csi => {
+                let mut out = b"\x1b[".to_vec();
+                if p.marker != 0 {
+                    out.push(p.marker);
+                }
+                for i in 0..p.len.min(MAX_PARAMS) {
+                    if i > 0 {
+                        out.push(if p.colon[i] { b':' } else { b';' });
+                    }
+                    if p.values[i] != 0 {
+                        out.extend_from_slice(p.values[i].to_string().as_bytes());
+                    }
+                }
+                out.extend_from_slice(&p.inter[..p.inter_len]);
+                return out;
+            }
+            Mode::Osc | Mode::Dcs if self.overflow => vec![0x1b, b'_'],
+            Mode::Osc => string(b']'),
+            Mode::Dcs => string(b'P'),
+            Mode::Ignore => vec![0x1b, b'_'],
+        };
+        if self.escaped && matches!(self.mode, Mode::Osc | Mode::Dcs | Mode::Ignore) {
+            out.push(0x1b);
+        }
+        out
+    }
+
     fn byte(&mut self, b: u8, t: &mut TerminalState) {
         if matches!(self.mode, Mode::Osc | Mode::Dcs | Mode::Ignore) {
             self.string_byte(b, t);

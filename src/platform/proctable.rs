@@ -54,7 +54,7 @@ pub struct Capabilities {
 }
 
 /// The value of the marker variable in a process.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Marker {
     /// The environment was read and the variable is not set (or no marker was asked for).
     Unset,
@@ -64,8 +64,19 @@ pub enum Marker {
     Unreadable,
 }
 
+/// The value may be a secret, so only its length is printed.
+impl std::fmt::Debug for Marker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unset => f.write_str("Unset"),
+            Self::Value(v) => write!(f, "Value({} bytes)", v.len()),
+            Self::Unreadable => f.write_str("Unreadable"),
+        }
+    }
+}
+
 /// One process.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProcessInfo {
     /// Process id.
     pub pid: u32,
@@ -86,6 +97,22 @@ pub struct ProcessInfo {
     pub cwd: Option<PathBuf>,
     /// Value of the requested marker variable.
     pub marker: Marker,
+}
+
+/// Command lines often carry tokens, so only the number of arguments is printed.
+impl std::fmt::Debug for ProcessInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessInfo")
+            .field("pid", &self.pid)
+            .field("ppid", &self.ppid)
+            .field("pgid", &self.pgid)
+            .field("start_time_ms", &self.start_time_ms)
+            .field("name", &self.name)
+            .field("argv_len", &self.argv.as_ref().map(Vec::len))
+            .field("cwd", &self.cwd)
+            .field("marker", &self.marker)
+            .finish()
+    }
 }
 
 /// A TCP socket in the listening state.
@@ -890,5 +917,26 @@ mod windows_impl {
             .filter(|l| l.pid == pid)
             .map(|l| l.port)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_leaves_out_arguments_and_marker_values() {
+        let info = ProcessInfo {
+            pid: 2,
+            ppid: 1,
+            pgid: None,
+            start_time_ms: None,
+            name: "tool".into(),
+            argv: Some(vec!["--token=s3cret".into()]),
+            cwd: None,
+            marker: Marker::Value("s3cret".into()),
+        };
+        let text = format!("{info:?}");
+        assert!(text.contains("tool") && !text.contains("s3cret"), "{text}");
     }
 }

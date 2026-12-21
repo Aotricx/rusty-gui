@@ -10,9 +10,11 @@ pub type TextEditor = super::textbox::TextField<true>;
 pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> Option<Edit> {
     use Movement::*;
     let shortcut = m.meta || m.ctrl;
+    // Words move with Option on macOS and with Control elsewhere (Alt too).
+    let by_word = m.alt || (!cfg!(target_os = "macos") && m.ctrl);
     let movement = match key {
-        Key::ArrowLeft if m.alt => WordLeft,
-        Key::ArrowRight if m.alt => WordRight,
+        Key::ArrowLeft if by_word => WordLeft,
+        Key::ArrowRight if by_word => WordRight,
         Key::ArrowLeft if shortcut => LineStart,
         Key::ArrowRight if shortcut => LineEnd,
         Key::ArrowLeft => Left,
@@ -47,4 +49,35 @@ pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> O
     } else {
         Edit::Move(movement)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_move_by_the_platforms_units() {
+        let none = Modifiers::default();
+        let mac = cfg!(target_os = "macos");
+        let edit = |key, m| command(key, m, false, 1);
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let (left, right) = if mac {
+            (Movement::LineStart, Movement::LineEnd)
+        } else {
+            (Movement::WordLeft, Movement::WordRight)
+        };
+        assert_eq!(edit(Key::ArrowLeft, ctrl), Some(Edit::Move(left)));
+        assert_eq!(edit(Key::ArrowRight, ctrl), Some(Edit::Move(right)));
+        let alt = Modifiers { alt: true, ..none };
+        assert_eq!(
+            edit(Key::ArrowLeft, alt),
+            Some(Edit::Move(Movement::WordLeft))
+        );
+        let meta = Modifiers { meta: true, ..none };
+        assert_eq!(
+            edit(Key::ArrowRight, meta),
+            Some(Edit::Move(Movement::LineEnd))
+        );
+        assert_eq!(edit(Key::Home, ctrl), Some(Edit::Move(Movement::DocStart)));
+    }
 }

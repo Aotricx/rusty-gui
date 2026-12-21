@@ -1,6 +1,7 @@
 package org.rustygui.gallery;
 
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.MotionEvent;
@@ -17,6 +18,8 @@ final class SemanticTree extends AccessibilityNodeProvider {
     private final AccessibilityManager manager;
     private final SparseArray<JSONObject> children = new SparseArray<>();
     private final int[] origin = new int[2];
+    // Snapshot order is reading and paint order. Ids say nothing about either.
+    private int[] order = new int[0];
     private int revision;
     private float scale;
     private boolean stale;
@@ -49,9 +52,11 @@ final class SemanticTree extends AccessibilityNodeProvider {
         children.clear();
         try {
             JSONArray data = new JSONArray(new String(bytes, StandardCharsets.UTF_8));
+            order = new int[data.length()];
             for (int i = 0; i < data.length(); i++) {
                 JSONObject n = data.getJSONObject(i);
-                children.put(n.getInt("id"), n);
+                order[i] = n.getInt("id");
+                children.put(order[i], n);
             }
         } catch (JSONException e) {
             throw new IllegalStateException("Invalid Rust accessibility snapshot", e);
@@ -67,9 +72,9 @@ final class SemanticTree extends AccessibilityNodeProvider {
     }
     private int hit(float x, float y) {
         refresh();
-        for (int i = children.size()-1; i >= 0; i--) {
-            JSONObject n = children.valueAt(i);
-            if (n.optBoolean("interactive") && bounds(n).contains((int)x,(int)y)) return children.keyAt(i);
+        for (int i = order.length-1; i >= 0; i--) {
+            JSONObject n = children.get(order[i]);
+            if (n.optBoolean("interactive") && bounds(n).contains((int)x,(int)y)) return order[i];
         }
         return HOST_VIEW_ID;
     }
@@ -119,7 +124,7 @@ final class SemanticTree extends AccessibilityNodeProvider {
             host.setScrollable(true);
             host.addAction(ACTION_SCROLL_BACKWARD);
             host.addAction(ACTION_SCROLL_FORWARD);
-            for (int i = 0; i < children.size(); i++) host.addChild(view, children.keyAt(i));
+            for (int child : order) host.addChild(view, child);
             return host;
         }
         JSONObject n = children.get(id);
@@ -142,8 +147,13 @@ final class SemanticTree extends AccessibilityNodeProvider {
         if (n.has("description")) info.setHintText(n.optString("description"));
         info.setText(n.optString("value"));
         info.setSelected(n.optBoolean("selected"));
-        info.setCheckable(n.has("checked"));
-        info.setChecked(n.optBoolean("checked"));
+        info.setCheckable(n.has("checked") || n.has("pressed"));
+        info.setChecked(n.optBoolean("checked") || n.optBoolean("pressed"));
+        if (Build.VERSION.SDK_INT >= 30
+                && ("mixed".equals(n.optString("checked")) || "mixed".equals(n.optString("pressed"))))
+            info.setStateDescription("Partially checked");
+        if (n.has("max")) info.setRangeInfo(RangeInfo.obtain(RangeInfo.RANGE_TYPE_FLOAT,
+            (float)n.optDouble("min"), (float)n.optDouble("max"), (float)n.optDouble("now")));
         info.setAccessibilityFocused(id == focus);
         info.addAction(id == focus ? ACTION_CLEAR_ACCESSIBILITY_FOCUS : ACTION_ACCESSIBILITY_FOCUS);
         if (n.optBoolean("interactive") && info.isEnabled()) {
@@ -169,8 +179,8 @@ final class SemanticTree extends AccessibilityNodeProvider {
         refresh();
         if (type == FOCUS_ACCESSIBILITY)
             return focus == HOST_VIEW_ID ? null : createAccessibilityNodeInfo(focus);
-        for (int i=0; i<children.size(); i++) {
-            if (children.valueAt(i).optBoolean("focused")) return createAccessibilityNodeInfo(children.keyAt(i));
+        for (int child : order) {
+            if (children.get(child).optBoolean("focused")) return createAccessibilityNodeInfo(child);
         }
         return null;
     }

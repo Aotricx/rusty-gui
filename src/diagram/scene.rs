@@ -17,16 +17,37 @@ pub enum SceneError {
     Json,
     /// The JSON is not an Excalidraw scene or clipboard document.
     NotAScene,
+    /// The text is larger than [`MAX_SCENE_BYTES`].
+    TooLarge,
+    /// An element has more points than the editor keeps. The scene is refused rather
+    /// than shortened, so saving it cannot lose strokes.
+    TooManyPoints,
 }
 impl fmt::Display for SceneError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Json => f.write_str("the text is not valid JSON"),
             Self::NotAScene => f.write_str("the JSON is not an Excalidraw scene"),
+            Self::TooLarge => f.write_str("the scene is too large"),
+            Self::TooManyPoints => write!(f, "a stroke has more than {MAX_POINTS} points"),
         }
     }
 }
 impl std::error::Error for SceneError {}
+
+/// Largest scene text [`Scene::parse`] accepts, embedded images included.
+pub const MAX_SCENE_BYTES: usize = 128 * 1024 * 1024;
+
+// Scene text is shared between members, so it is hostile input. These limits are applied
+// once, while reading it, so every consumer sees sane values.
+/// Largest magnitude of a coordinate, size or point, in scene units.
+const MAX_COORD: f64 = 1e6;
+/// Most points (and pressures) one element keeps.
+pub(super) const MAX_POINTS: usize = 20_000;
+
+fn coord(v: f64) -> f64 {
+    v.clamp(-MAX_COORD, MAX_COORD)
+}
 
 /// Shape of an element. Unknown types survive a round trip as [`ElementKind::Other`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -444,8 +465,8 @@ fn binding(v: Option<JsonValue>) -> Option<Binding> {
     let mut f = fields(&v?)?;
     Some(Binding {
         element_id: f.opt_string("elementId")?,
-        focus: f.num("focus", 0.),
-        gap: f.num("gap", 0.),
+        focus: coord(f.num("focus", 0.)),
+        gap: coord(f.num("gap", 0.)),
         extras: f.0,
     })
 }
@@ -482,18 +503,18 @@ impl Element {
         let mut e = Element::new(id, kind, 1);
         f.take("id");
         f.take("type");
-        e.x = f.num("x", 0.);
-        e.y = f.num("y", 0.);
-        e.width = f.num("width", 0.);
-        e.height = f.num("height", 0.);
+        e.x = coord(f.num("x", 0.));
+        e.y = coord(f.num("y", 0.));
+        e.width = coord(f.num("width", 0.));
+        e.height = coord(f.num("height", 0.));
         e.angle = f.num("angle", 0.);
         e.stroke_color = f.string("strokeColor", "#1e1e1e");
         e.background_color = f.string("backgroundColor", "transparent");
         e.fill_style = f.string("fillStyle", "solid");
-        e.stroke_width = f.num("strokeWidth", 2.);
+        e.stroke_width = f.num("strokeWidth", 2.).clamp(0., 100.);
         e.stroke_style = f.string("strokeStyle", "solid");
-        e.roughness = f.num("roughness", 1.);
-        e.opacity = f.num("opacity", 100.);
+        e.roughness = f.num("roughness", 1.).clamp(0., 10.);
+        e.opacity = f.num("opacity", 100.).clamp(0., 100.);
         e.group_ids = string_list(f.take("groupIds"));
         e.frame_id = f.opt_string("frameId");
         e.roundness = f.take("roundness").and_then(|r| {
@@ -501,7 +522,11 @@ impl Element {
             let kind = r.take("type")?.as_i64()?;
             Some(Roundness {
                 kind,
-                value: r.take("value").and_then(|v| v.as_f64()),
+                value: r
+                    .take("value")
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(0., MAX_COORD)),
             })
         });
         e.seed = f.num("seed", 1.) as u32;
@@ -527,29 +552,37 @@ impl Element {
             e.points = a
                 .iter()
                 .filter_map(|p| Some((p.index(0)?.as_f64()?, p.index(1)?.as_f64()?)))
+                .filter(|p| p.0.is_finite() && p.1.is_finite())
+                .take(MAX_POINTS)
+                .map(|p| (coord(p.0), coord(p.1)))
                 .collect();
         }
         e.pressures = num_list(f.take("pressures"));
+        e.pressures.truncate(MAX_POINTS);
+        for p in &mut e.pressures {
+            *p = p.clamp(0., 1.);
+        }
         e.simulate_pressure = f.boolean("simulatePressure", true);
         e.start_binding = binding(f.take("startBinding"));
         e.end_binding = binding(f.take("endBinding"));
         e.start_arrowhead = f.opt_string("startArrowhead");
         e.end_arrowhead = f.opt_string("endArrowhead");
         e.text = f.string("text", "");
-        e.font_size = f.num("fontSize", 20.);
+        e.font_size = f.num("fontSize", 20.).clamp(1., 2000.);
         e.font_family = f.num("fontFamily", 5.) as i64;
         e.text_align = f.string("textAlign", "left");
         e.vertical_align = f.string("verticalAlign", "top");
         e.container_id = f.opt_string("containerId");
         e.original_text = f.string("originalText", &e.text);
-        e.line_height = f.num("lineHeight", 1.25);
+        e.line_height = f.num("lineHeight", 1.25).clamp(0.1, 10.);
         e.file_id = f.opt_string("fileId");
         e.status = f.opt_string("status");
         if let Some(s) = f.take("scale") {
-            e.scale = (
-                s.index(0).and_then(|v| v.as_f64()).unwrap_or(1.),
-                s.index(1).and_then(|v| v.as_f64()).unwrap_or(1.),
-            );
+            let factor = |i| {
+                let v = s.index(i).and_then(|v| v.as_f64());
+                v.filter(|v| v.is_finite()).unwrap_or(1.).clamp(-1e3, 1e3)
+            };
+            e.scale = (factor(0), factor(1));
         }
         e.extras = f.0;
         Some(e)
@@ -675,6 +708,9 @@ impl Element {
 impl Scene {
     /// Parses scene or clipboard JSON text.
     pub fn parse(source: &str) -> Result<Self, SceneError> {
+        if source.len() > MAX_SCENE_BYTES {
+            return Err(SceneError::TooLarge);
+        }
         let v = parse_json(source).map_err(|_| SceneError::Json)?;
         Self::from_json(&v)
     }
@@ -689,16 +725,29 @@ impl Scene {
         let Some(JsonValue::Array(items)) = f.take("elements") else {
             return Err(SceneError::NotAScene);
         };
+        let too_long = |item: &JsonValue| {
+            ["points", "pressures"].iter().any(
+                |key| matches!(item.get(key), Some(JsonValue::Array(a)) if a.len() > MAX_POINTS),
+            )
+        };
+        if items.iter().any(too_long) {
+            return Err(SceneError::TooManyPoints);
+        }
         let elements = items.iter().filter_map(Element::from_json).collect();
         let mut app = AppState::default();
         if let Some(mut a) = f.take("appState").as_ref().and_then(fields) {
             app.view_background_color = a.string("viewBackgroundColor", "#ffffff");
-            app.grid_size = a.take("gridSize").and_then(|v| v.as_f64());
-            app.scroll_x = a.take("scrollX").and_then(|v| v.as_f64());
-            app.scroll_y = a.take("scrollY").and_then(|v| v.as_f64());
-            app.zoom = a
-                .take("zoom")
-                .and_then(|z| z.get("value").and_then(JsonValue::as_f64));
+            let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+            app.grid_size = finite(a.take("gridSize").and_then(|v| v.as_f64()))
+                .filter(|&g| g > 0.)
+                .map(|g| g.clamp(1., 1000.));
+            app.scroll_x = finite(a.take("scrollX").and_then(|v| v.as_f64())).map(coord);
+            app.scroll_y = finite(a.take("scrollY").and_then(|v| v.as_f64())).map(coord);
+            app.zoom = finite(
+                a.take("zoom")
+                    .and_then(|z| z.get("value").and_then(JsonValue::as_f64)),
+            )
+            .map(|z| z.clamp(0.1, 30.));
             app.extras = a.0;
         }
         let mut files = Vec::new();

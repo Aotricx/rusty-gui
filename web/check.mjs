@@ -11,7 +11,7 @@ const api = new WebAssembly.Instance(module, {env:{
         return [...decoder.decode(new Uint8Array(api.memory.buffer,ptr,len))].length * size * 0.53;
     },
     rg_now_ms:()=>performance.now(),rg_wake_after:()=>{},
-    rg_epoch_days:()=>Math.floor(Date.now()/86400000)
+    rg_epoch_days:()=>Math.floor(Date.now()/86400000),rg_epoch_ms:()=>Date.now()
 }}).exports;
 function send(text, dest=api.rg_buffer){
     const bytes = encoder.encode(text);

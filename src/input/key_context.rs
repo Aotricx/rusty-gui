@@ -174,9 +174,15 @@ enum Token {
     Close,
 }
 
+/// Deepest nesting, and most tokens, a predicate may have. Keymaps are loaded from files, and
+/// parsing, evaluating and dropping a predicate all recurse over its tree.
+const MAX_DEPTH: usize = 64;
+const MAX_TOKENS: usize = 256;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -185,6 +191,10 @@ impl Parser {
     }
 
     fn expr(&mut self, min_bp: u8) -> Result<ContextPredicate, String> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err("predicate is nested too deeply".into());
+        }
         let mut left = self.prefix()?;
         loop {
             let (bp, token) = match self.peek() {
@@ -219,6 +229,7 @@ impl Parser {
                 _ => ContextPredicate::Descendant(Box::new(left), Box::new(self.expr(bp + 1)?)),
             };
         }
+        self.depth -= 1;
         Ok(left)
     }
 
@@ -308,7 +319,14 @@ impl ContextPredicate {
             reason,
         };
         let tokens = tokenize(input).map_err(fail)?;
-        let mut parser = Parser { tokens, pos: 0 };
+        if tokens.len() > MAX_TOKENS {
+            return Err(fail("predicate is too long".into()));
+        }
+        let mut parser = Parser {
+            tokens,
+            pos: 0,
+            depth: 0,
+        };
         let predicate = parser.expr(0).map_err(fail)?;
         if parser.pos != parser.tokens.len() {
             return Err(fail(format!(

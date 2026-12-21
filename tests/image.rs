@@ -291,6 +291,14 @@ fn qr_version_boundaries() {
 }
 
 #[test]
+fn a_twelve_megapixel_png_round_trips() {
+    let (w, h) = (4_000, 3_000);
+    let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i % 251) as u8).collect();
+    let bytes = png::encode_rgba(w, h, &rgba);
+    assert_eq!(decode_png(&bytes).unwrap().rgba(), rgba);
+}
+
+#[test]
 fn a_qr_payload_stays_out_of_its_name_and_debug_output() {
     use rusty_gui::{Rect, UiContext, Widget};
     let mut qr = QrCode::new("https://example.com/pair?token=hunter2secret").unwrap();

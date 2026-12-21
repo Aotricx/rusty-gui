@@ -3,6 +3,8 @@
 //! It is a thin layer over [`crate::ipc`]'s HTTP framing: one connection per
 //! request, `Connection: close`, `Content-Length` and chunked bodies decoded.
 //! Plaintext `http://` is refused unless [`HttpsClient::allow_plain_http`] is set.
+//! A request also has a total time limit ([`HttpsClient::with_total_timeout`]), so a
+//! server that drips its answer cannot hold the caller for ever.
 //!
 //! # Redirects
 //!
@@ -10,18 +12,40 @@
 //! caller decides; [`Response::redirect_target`] resolves the `Location`.
 //! [`RedirectPolicy::Follow`] follows up to a bounded number of hops. On every hop to
 //! a different origin (scheme, host or port) the client drops `Authorization`,
-//! `Proxy-Authorization` and `Cookie`, so a bearer token is never forwarded to
-//! another host. A hop from `https` to `http` is always refused.
+//! `Proxy-Authorization`, `Cookie` and any header whose name says it is a credential
+//! (containing `auth`, `token`, `secret`, `api-key`, `apikey`, `cookie`, `session`,
+//! `credential`, `password` or `signature`), plus those named with
+//! [`HttpsClient::with_sensitive_header`], so a bearer token is never forwarded to
+//! another host. A redirect that would send the request body to another origin, as a 307
+//! or 308 does, fails unless [`HttpsClient::allow_cross_origin_body`] is set. A hop from
+//! `https` to `http` is always refused.
 use super::{NetStream, Scheme, TlsConfig, Url};
 use crate::ipc::{
-    HttpBody, HttpMethod, HttpRequest, HttpResponse, IpcError, http_exchange, http_request_stream,
+    HttpBody, HttpMethod, HttpRequest, HttpResponse, IpcError, http::redact_headers, http_exchange,
+    http_request_stream,
 };
 use std::io::{self, BufReader, Read};
 use std::ops::Deref;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// Headers that carry credentials and are removed when leaving an origin.
-const SENSITIVE: [&str; 3] = ["authorization", "proxy-authorization", "cookie"];
+/// Name fragments of headers that carry credentials and are removed when leaving an origin.
+const SENSITIVE: [&str; 10] = [
+    "auth",
+    "token",
+    "secret",
+    "api-key",
+    "apikey",
+    "cookie",
+    "session",
+    "credential",
+    "password",
+    "signature",
+];
+
+fn is_sensitive(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    SENSITIVE.iter().any(|part| name.contains(part))
+}
 
 /// What to do with a 301, 302, 303, 307 or 308 response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +63,7 @@ pub enum RedirectPolicy {
 }
 
 /// One HTTP request to a full URL.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     /// Method.
     pub method: HttpMethod,
@@ -50,6 +74,19 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     /// Request payload.
     pub body: Vec<u8>,
+}
+
+/// Redacts credentials: header values and the URL query are hidden and only the length of
+/// the body is shown.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &redact_headers(&self.headers))
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl Request {
@@ -159,6 +196,9 @@ pub struct HttpsClient {
     redirects: RedirectPolicy,
     allow_plain: bool,
     user_agent: Option<String>,
+    total_timeout: Duration,
+    sensitive: Vec<String>,
+    cross_origin_body: bool,
 }
 
 impl Default for HttpsClient {
@@ -184,6 +224,9 @@ impl HttpsClient {
             redirects: RedirectPolicy::None,
             allow_plain: false,
             user_agent: None,
+            total_timeout: Duration::from_secs(300),
+            sensitive: vec![],
+            cross_origin_body: false,
         }
     }
 
@@ -196,6 +239,29 @@ impl HttpsClient {
     /// Sets the connect and per-operation timeout.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Sets the time allowed for a whole request, redirects included (five minutes by
+    /// default). [`Self::send`] covers everything up to the last body byte;
+    /// [`Self::open`] stops counting once the response head has arrived, so long-lived
+    /// streams are not cut.
+    pub fn with_total_timeout(mut self, timeout: Duration) -> Self {
+        self.total_timeout = timeout;
+        self
+    }
+
+    /// Also drops the header `name` when a redirect leaves the origin.
+    pub fn with_sensitive_header(mut self, name: &str) -> Self {
+        self.sensitive.push(name.to_owned());
+        self
+    }
+
+    /// Lets a followed redirect send the request body to another origin (off by
+    /// default). A body often holds credentials or private data, and the server that
+    /// redirects chooses where it goes.
+    pub fn allow_cross_origin_body(mut self, allow: bool) -> Self {
+        self.cross_origin_body = allow;
         self
     }
 
@@ -239,9 +305,19 @@ impl HttpsClient {
         }
     }
 
-    fn connect(&self, url: &Url) -> Result<NetStream, IpcError> {
+    fn connect(&self, url: &Url, deadline: Option<Instant>) -> Result<NetStream, IpcError> {
         Self::check_scheme(url)?;
-        NetStream::connect(url, &self.tls, self.timeout, self.allow_plain)
+        let mut timeout = self.timeout;
+        if let Some(at) = deadline {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(timed_out());
+            }
+            timeout = timeout.min(left);
+        }
+        let mut stream = NetStream::connect(url, &self.tls, timeout, self.allow_plain)?;
+        stream.set_read_timeout(Some(self.timeout))?;
+        Ok(stream)
     }
 
     /// Next request in a redirect chain, or `None` when `res` is not followed.
@@ -296,8 +372,14 @@ impl HttpsClient {
         next.headers
             .retain(|(k, _)| !k.eq_ignore_ascii_case("host"));
         if !next.url.same_origin(&req.url) {
-            next.headers
-                .retain(|(k, _)| !SENSITIVE.iter().any(|s| k.eq_ignore_ascii_case(s)));
+            if !next.body.is_empty() && !self.cross_origin_body {
+                return Err(IpcError::Protocol(
+                    "redirect would send the request body to another origin",
+                ));
+            }
+            next.headers.retain(|(k, _)| {
+                !is_sensitive(k) && !self.sensitive.iter().any(|s| k.eq_ignore_ascii_case(s))
+            });
         }
         Ok(Some(next))
     }
@@ -307,9 +389,16 @@ impl HttpsClient {
     pub fn send(&self, req: &Request) -> Result<Response, IpcError> {
         let mut req = req.clone();
         let mut hops = 0u8;
+        let deadline = Instant::now().checked_add(self.total_timeout);
         loop {
-            let stream = self.connect(&req.url)?;
-            let res = http_exchange(stream, &self.wire(&req), &req.url.host_header())?;
+            let mut stream = self.connect(&req.url, deadline)?;
+            let watchdog = stream.arm_deadline(deadline);
+            let result = http_exchange(&mut stream, &self.wire(&req), &req.url.host_header());
+            // A cut socket can look like the end of a body, so the clock has the last word.
+            if stream.disarm_deadline(watchdog) || (result.is_err() && expired(deadline)) {
+                return Err(timed_out());
+            }
+            let res = result?;
             match self.next_hop(&req, &res, hops)? {
                 Some(next) => {
                     req = next;
@@ -331,10 +420,22 @@ impl HttpsClient {
     pub fn open(&self, req: &Request) -> Result<StreamingResponse, IpcError> {
         let mut req = req.clone();
         let mut hops = 0u8;
+        let deadline = Instant::now().checked_add(self.total_timeout);
         loop {
-            let stream = self.connect(&req.url)?;
-            let (head, body) =
-                http_request_stream(stream, &self.wire(&req), &req.url.host_header())?;
+            let mut stream = self.connect(&req.url, deadline)?;
+            let watchdog = stream.arm_deadline(deadline);
+            // The body reader owns the stream, so the deadline is lifted through it below.
+            let result = http_request_stream(stream, &self.wire(&req), &req.url.host_header());
+            let (head, mut body) = match result {
+                Ok(parts) => parts,
+                Err(e) => {
+                    let late = watchdog.is_some_and(super::Watchdog::disarm) || expired(deadline);
+                    return Err(if late { timed_out() } else { e });
+                }
+            };
+            if body.transport_mut().disarm_deadline(watchdog) {
+                return Err(timed_out());
+            }
             match self.next_hop(&req, &head, hops)? {
                 Some(next) => {
                     req = next;
@@ -357,6 +458,14 @@ impl HttpsClient {
     pub fn get(&self, url: &str) -> Result<Response, IpcError> {
         self.send(&Request::get(url)?)
     }
+}
+
+fn expired(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|at| Instant::now() >= at)
+}
+
+fn timed_out() -> IpcError {
+    IpcError::Io(io::ErrorKind::TimedOut.into())
 }
 
 #[cfg(test)]

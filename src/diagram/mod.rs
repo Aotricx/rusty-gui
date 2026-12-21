@@ -12,6 +12,7 @@ pub mod export;
 pub mod freehand;
 mod geom;
 pub mod history;
+mod images;
 pub mod render;
 pub mod rough;
 pub mod scene;
@@ -24,5 +25,8 @@ pub use editor::{
 pub use export::{ExportOptions, decode_images, export_png, export_svg};
 pub use history::{History, Snapshot};
 pub use render::{ImageCache, draw_element, draw_scene, element_bounds, scene_bounds};
-pub use scene::{AppState, Binding, Element, ElementKind, FileEntry, Roundness, Scene, SceneError};
+pub use scene::{
+    AppState, Binding, Element, ElementKind, FileEntry, MAX_SCENE_BYTES, Roundness, Scene,
+    SceneError,
+};
 pub use widget::{BACKGROUND_COLORS, DiagramEditor, STROKE_COLORS};

@@ -32,11 +32,15 @@ pub struct ImageData {
     height: u32,
     /// Row-major RGBA8 pixel bytes (`width * height * 4`).
     rgba: Vec<u8>,
+    /// Every pixel has full alpha. Found once: the pixels never change.
+    opaque: bool,
 }
 
 impl PartialEq for ImageData {
     fn eq(&self, other: &Self) -> bool {
-        self.width == other.width && self.height == other.height && self.rgba == other.rgba
+        // Equal ids are clones of one immutable buffer.
+        self.id == other.id
+            || (self.width == other.width && self.height == other.height && self.rgba == other.rgba)
     }
 }
 
@@ -62,11 +66,13 @@ impl ImageData {
         if Self::byte_len(width, height)? != rgba.len() {
             return None;
         }
+        let opaque = rgba.chunks_exact(4).all(|t| t[3] == 255);
         Some(Self {
             id: TextureId::next(),
             width,
             height,
             rgba,
+            opaque,
         })
     }
     /// Returns a solid image or an empty no-op image if allocation is unsafe or fails.
@@ -84,6 +90,7 @@ impl ImageData {
                 width,
                 height,
                 rgba,
+                opaque: color.a == 255,
             }
         } else {
             Self {
@@ -91,6 +98,7 @@ impl ImageData {
                 width: 0,
                 height: 0,
                 rgba,
+                opaque: true,
             }
         }
     }
@@ -109,6 +117,10 @@ impl ImageData {
     /// Whether either dimension is zero. Empty images never draw.
     pub fn is_empty(&self) -> bool {
         self.rgba.is_empty()
+    }
+    /// Whether every pixel has full alpha.
+    pub(crate) const fn is_opaque(&self) -> bool {
+        self.opaque
     }
     /// Number of bytes of pixel storage in use.
     pub fn size_bytes(&self) -> usize {
@@ -570,4 +582,27 @@ pub(crate) fn translate_rect(r: Rect, offset: Point) -> Rect {
         return Rect::ZERO;
     }
     Rect::new(r.x + offset.x, r.y + offset.y, r.width, r.height)
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn opacity_is_known_from_construction() {
+        assert!(ImageData::new(1, 2, vec![255; 8]).is_some_and(|i| i.is_opaque()));
+        assert!(ImageData::new(1, 1, vec![9, 9, 9, 254]).is_some_and(|i| !i.is_opaque()));
+        assert!(ImageData::from_solid(2, 2, Color::WHITE).is_opaque());
+        assert!(!ImageData::from_solid(2, 2, Color::TRANSPARENT).is_opaque());
+    }
+
+    #[test]
+    fn equal_ids_compare_equal_without_reading_pixels() {
+        let a = ImageData::from_solid(2, 2, Color::WHITE);
+        let mut b = a.clone();
+        // Impossible through the public API; shows the pixels are never looked at.
+        b.rgba[0] = 0;
+        assert!(a == b);
+        assert!(a != ImageData::from_solid(2, 2, Color::BLACK));
+    }
 }

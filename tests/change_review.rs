@@ -216,3 +216,30 @@ fn compact_indent_stays_with_code_and_standalone_accepts_tab() {
     h.dispatch(&key(Key::Enter));
     assert!(h.widget.files()[1].is_expanded());
 }
+
+#[test]
+fn a_large_diff_shares_line_nodes_and_keeps_its_height() {
+    let lines = (0..5000)
+        .map(|i| ReviewLine::Added(format!("line {i}")))
+        .collect();
+    let mut h = host();
+    h.widget
+        .set_files(vec![ReviewFile::new("big.rs", lines).with_expanded(true)]);
+    let size = h.widget.measure(
+        Constraints::loose(Size::new(390., f32::INFINITY)),
+        &h.context(),
+    );
+    let node = h.layout();
+    assert!(node.children.len() <= 502, "{}", node.children.len());
+    assert!(node.children.iter().any(|n| n.label.contains("line 4999")));
+    h.widget
+        .set_files(vec![ReviewFile::new("big.rs", vec![]).with_expanded(true)]);
+    let empty = h.widget.measure(
+        Constraints::loose(Size::new(390., f32::INFINITY)),
+        &h.context(),
+    );
+    assert!(
+        size.height > empty.height,
+        "a changed diff is wrapped again"
+    );
+}

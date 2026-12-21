@@ -6,7 +6,7 @@
 //! translates and rotates them.
 
 use super::freehand::{self, Sample};
-use super::rough::{FillKind, Op, OpSet, Options, P, Rough, SetKind};
+use super::rough::{FillKind, Op, OpSet, Options, P, Rough, SetKind, simplify};
 use super::scene::{Element, ElementKind};
 
 /// Which color paints a set.
@@ -474,7 +474,7 @@ pub fn shape_sets(e: &Element) -> Vec<ShapeSet> {
             if is_loop(&e.points) {
                 let o = options_for(e, false);
                 let t = element_tagging(e, &o, true);
-                let simple = simplify_points(&e.points, 0.75);
+                let simple = simplify(&e.points, 0.75);
                 let sets = Rough::new(o).curve(&simple);
                 tag(
                     sets.into_iter()
@@ -518,45 +518,6 @@ fn linear_sets(e: &Element) -> Vec<ShapeSet> {
         if let Some(h) = &e.end_arrowhead {
             out.extend(head_shapes(e, &main, false, h, &mut st));
         }
-    }
-    out
-}
-
-/// Ramer-Douglas-Peucker with the library's `points-on-curve` `simplify` semantics.
-fn simplify_points(points: &[P], epsilon: f64) -> Vec<P> {
-    fn dist_sq_to_segment(p: P, a: P, b: P) -> f64 {
-        let n = (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2);
-        let q = if n == 0. {
-            a
-        } else {
-            let t = (((p.0 - a.0) * (b.0 - a.0) + (p.1 - a.1) * (b.1 - a.1)) / n).clamp(0., 1.);
-            (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
-        };
-        (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)
-    }
-    fn go(t: &[P], from: usize, to: usize, eps: f64, out: &mut Vec<P>) {
-        let (h, r) = (t[from], t[to - 1]);
-        let (mut worst, mut at) = (0., 1);
-        for (k, &p) in t.iter().enumerate().take(to - 1).skip(from + 1) {
-            let d = dist_sq_to_segment(p, h, r);
-            if d > worst {
-                worst = d;
-                at = k;
-            }
-        }
-        if worst.sqrt() > eps {
-            go(t, from, at + 1, eps, out);
-            go(t, at, to, eps, out);
-        } else {
-            if out.is_empty() {
-                out.push(h);
-            }
-            out.push(r);
-        }
-    }
-    let mut out = Vec::new();
-    if points.len() >= 2 {
-        go(points, 0, points.len(), epsilon, &mut out);
     }
     out
 }

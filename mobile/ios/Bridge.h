@@ -15,4 +15,5 @@ void rg_destroy(void);
 float rg_caret(int32_t axis);
 const uint8_t *rg_texture(uint32_t id);
 uint32_t rg_access_revision(void);
+uint32_t rg_editor_id(void);
 int32_t rg_texture_size(uint32_t id);

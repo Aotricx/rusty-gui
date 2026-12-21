@@ -4,18 +4,28 @@
 
 use super::geom::{self, hit, local_box, pivot, raw_bounds, rot, union_bounds};
 use super::history::{History, Snapshot};
-use super::render::{ImageCache, draw_element, measure_text_block, parse_color, themed};
+use super::images::{self, Loaded};
+use super::render::{
+    ImageCache, ShapeCache, draw_element_cached, in_view, measure_text_block, parse_color, themed,
+};
 use super::rough::P;
-use super::scene::{Binding, Element, ElementKind, FileEntry, Roundness, Scene};
+use super::scene::{
+    Binding, Element, ElementKind, FileEntry, MAX_POINTS, Roundness, Scene, SceneError,
+};
 use crate::clipboard::{Clipboard, MemoryClipboard};
 use crate::graphics::{
-    CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, LineCap, LineJoin,
-    PathBuilder, Stroke, Transform2D,
+    CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, Geometry, LineCap,
+    LineJoin, PathBuilder, Stroke, Transform2D,
 };
 use crate::theme::ThemeMode;
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
 use crate::{
-    Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers, MouseButton, Point,
-    Rect, Size, Theme, font,
+    Canvas, Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers,
+    MouseButton, Point, Rect, Size, Theme, font,
 };
 
 /// The active tool.
@@ -123,6 +133,10 @@ pub enum DiagramMessage {
     /// The image tool was used at this scene point: pick a file and call
     /// [`DiagramState::insert_image`].
     ImageRequested(Point),
+    /// A picked or dropped picture was not inserted; the text says why.
+    ImageFailed(String),
+    /// Pasted or dropped scene content was not added.
+    SceneRejected(SceneError),
 }
 
 /// Style applied to new elements and to the selection.
@@ -346,8 +360,17 @@ pub struct DiagramState {
     interaction: Interaction,
     before: Option<Snapshot>,
     history: History,
+    /// The elements of the latest snapshot, which the next one shares.
+    last_snapshot: Vec<Arc<Element>>,
     guides: Vec<Guide>,
     images: ImageCache,
+    /// Bumps whenever `images` changes.
+    images_revision: u64,
+    inbox: images::Inbox,
+    /// Sketch geometry reused between redraws.
+    shapes: RefCell<ShapeCache>,
+    /// The host paints the caret itself, so blinking does not redraw the scene.
+    host_caret: bool,
     text: Option<TextEdit>,
     pointer: Point,
     space: bool,
@@ -376,8 +399,13 @@ impl Default for DiagramState {
             interaction: Interaction::None,
             before: None,
             history: History::default(),
+            last_snapshot: Vec::new(),
             guides: Vec::new(),
             images: ImageCache::new(),
+            images_revision: 0,
+            inbox: images::Inbox::default(),
+            shapes: RefCell::default(),
+            host_caret: false,
             text: None,
             pointer: Point::ZERO,
             space: false,
@@ -406,7 +434,8 @@ fn pt(p: P) -> Point {
     Point::new(p.0 as f32, p.1 as f32)
 }
 fn same(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len() && a.iter().all(|x| b.contains(x))
+    let b_set: HashSet<&String> = b.iter().collect();
+    a.len() == b.len() && a.iter().all(|x| b_set.contains(x))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -417,11 +446,18 @@ impl DiagramState {
     pub fn load(&mut self, scene: Scene) {
         self.scene = scene;
         self.history.clear();
+        self.last_snapshot.clear();
         self.selection.clear();
         self.interaction = Interaction::None;
         self.text = None;
         self.before = None;
-        self.images = super::export::decode_images(&self.scene);
+        // A new inbox drops whatever was still loading for the previous scene.
+        self.images.clear();
+        self.images_revision += 1;
+        self.inbox = images::Inbox::default();
+        self.shapes = RefCell::default();
+        let files = images::referenced(&self.scene.files, self.scene.elements.iter());
+        images::load_scene(&self.inbox, files, images::IMAGE_BUDGET);
         let a = &self.scene.app_state;
         self.zoom = a.zoom.unwrap_or(1.).clamp(0.1, 30.);
         self.scroll = (a.scroll_x.unwrap_or(0.), a.scroll_y.unwrap_or(0.));
@@ -485,7 +521,47 @@ impl DiagramState {
     }
     /// Grid spacing when the grid is on.
     pub fn grid(&self) -> Option<f64> {
-        self.scene.app_state.grid_size
+        let off = self
+            .scene
+            .app_state
+            .extras
+            .iter()
+            .any(|(k, v)| k == "gridModeEnabled" && v.as_bool() == Some(false));
+        self.scene.app_state.grid_size.filter(|_| !off)
+    }
+    /// Whether pictures are still being read or decoded. Call [`Self::poll_images`] to
+    /// show the ones that have arrived.
+    pub fn images_loading(&self) -> bool {
+        Arc::strong_count(&self.inbox) > 1 || images::ready(&self.inbox)
+    }
+    pub(crate) fn images_ready(&self) -> bool {
+        images::ready(&self.inbox)
+    }
+    /// Shows the pictures that have finished loading.
+    pub fn poll_images(&mut self) {
+        for item in images::take(&self.inbox) {
+            match item {
+                Loaded::Scene(id, data) => {
+                    if data.rgba().len() <= self.image_room() {
+                        self.images.insert(id, data);
+                        self.images_revision += 1;
+                    }
+                }
+                Loaded::Picked { bytes, data, at } => {
+                    if !self.insert_decoded(&bytes, data, Some(at)) {
+                        self.fail_image("The picture does not fit in the image memory limit");
+                    }
+                }
+                Loaded::Failed(why) => self.fail_image(&why),
+            }
+        }
+    }
+    /// Blocks until every picture has loaded (snapshots and tests).
+    pub fn wait_for_images(&mut self) {
+        while self.images_loading() {
+            self.poll_images();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
     /// Uses `clipboard` for copy, cut and paste.
     pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
@@ -507,11 +583,8 @@ impl DiagramState {
     pub(crate) fn touch(&self) -> bool {
         self.touch
     }
-    pub(crate) fn caret_visible(&self) -> bool {
-        self.caret_on
-    }
-    pub(crate) fn blink(&mut self, on: bool) {
-        self.caret_on = on;
+    pub(crate) fn set_host_caret(&mut self) {
+        self.host_caret = true;
     }
     /// Screen position of the text caret, for IME candidate windows.
     pub fn caret_screen_rect(&self) -> Option<Rect> {
@@ -621,11 +694,14 @@ impl DiagramState {
     }
     /// Turns the grid on (20 units) or off.
     pub fn toggle_grid(&mut self) {
-        self.scene.app_state.grid_size = if self.scene.app_state.grid_size.is_some() {
-            None
+        let on = self.grid().is_none();
+        let app = &mut self.scene.app_state;
+        if on {
+            app.extras.retain(|(k, _)| k != "gridModeEnabled");
+            app.grid_size = app.grid_size.or(Some(20.));
         } else {
-            Some(20.)
-        };
+            app.grid_size = None;
+        }
     }
     /// Turns snapping to other elements on or off.
     pub fn set_snap_to_objects(&mut self, on: bool) {
@@ -834,7 +910,37 @@ impl DiagramState {
         let Ok(data) = crate::image::decode(bytes) else {
             return false;
         };
-        let data = std::sync::Arc::new(data);
+        self.insert_decoded(bytes, Arc::new(data), at)
+    }
+
+    /// Reads and decodes picked or dropped files off the UI thread, then inserts them
+    /// at `at`. Failures arrive as [`DiagramMessage::ImageFailed`].
+    pub(super) fn load_image_files(&mut self, paths: Vec<std::path::PathBuf>, at: Point) {
+        images::load_files(&self.inbox, paths, at);
+        // Without threads the results are already here.
+        #[cfg(target_arch = "wasm32")]
+        self.poll_images();
+    }
+
+    fn image_room(&self) -> usize {
+        let used: usize = self.images.values().map(|d| d.rgba().len()).sum();
+        images::IMAGE_BUDGET.saturating_sub(used)
+    }
+
+    fn fail_image(&mut self, why: &str) {
+        self.outbox
+            .push(DiagramMessage::ImageFailed(why.to_owned()));
+    }
+
+    fn insert_decoded(
+        &mut self,
+        bytes: &[u8],
+        data: Arc<crate::scene::ImageData>,
+        at: Option<Point>,
+    ) -> bool {
+        if data.rgba().len() > self.image_room() {
+            return false;
+        }
         let mime = if bytes.starts_with(&[0x89, b'P']) {
             "image/png"
         } else if bytes.starts_with(&[0xff, 0xd8]) {
@@ -865,6 +971,7 @@ impl DiagramState {
         e.fill_style = "solid".into();
         let id = e.id.clone();
         self.images.insert(file_id.clone(), data);
+        self.images_revision += 1;
         self.edit(|s| {
             if !s.scene.files.iter().any(|f| f.id == file_id) {
                 s.scene
@@ -881,8 +988,13 @@ impl DiagramState {
     /// Replaces the content with the elements of a copied scene (Excalidraw clipboard
     /// JSON or a scene document), as "New from clipboard" does.
     pub fn paste_scene(&mut self, text: &str, at: Option<P>) -> bool {
-        let Ok(scene) = Scene::parse(text) else {
-            return false;
+        let scene = match Scene::parse(text) {
+            Ok(scene) => scene,
+            Err(why @ (SceneError::TooLarge | SceneError::TooManyPoints)) => {
+                self.outbox.push(DiagramMessage::SceneRejected(why));
+                return false;
+            }
+            Err(_) => return false,
         };
         let ids: Vec<String> = scene
             .elements
@@ -897,11 +1009,9 @@ impl DiagramState {
             (Some(p), Some(b)) => (p.0 - (b.0 + b.2) / 2., p.1 - (b.1 + b.3) / 2.),
             _ => (10., 10.),
         };
-        for f in &scene.files {
-            if let Some(d) = f.decode() {
-                self.images.insert(f.id.clone(), d);
-            }
-        }
+        let mut pictures = images::referenced(&scene.files, scene.elements.iter());
+        pictures.retain(|f| !self.images.contains_key(&f.id));
+        images::load_scene(&self.inbox, pictures, self.image_room());
         let holder = std::mem::replace(&mut self.scene.elements, scene.elements);
         let copies = self.clone_elements(&ids, (dx, dy));
         self.scene.elements = holder;
@@ -925,10 +1035,15 @@ impl DiagramState {
 }
 
 fn time_seed() -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x2545_F491_4F6C_DD1D);
+    // `SystemTime::now` panics on wasm32-unknown-unknown.
+    #[cfg(target_arch = "wasm32")]
+    let n = crate::platform::portable::utc_days().wrapping_mul(0x2545_F491_4F6C_DD1D)
+        ^ crate::platform::portable::now_ms().to_bits();
     (n ^ 0x9E37_79B9_7F4A_7C15).max(1)
 }
 
@@ -973,14 +1088,18 @@ impl DiagramState {
         ((self.next_rand() >> 16) as u32 & 0x7fff_ffff).max(1)
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            elements: self.scene.elements.clone(),
-            selection: self.selection.clone(),
-        }
+    fn snapshot(&mut self) -> Snapshot {
+        let s = Snapshot::sharing(
+            &self.scene.elements,
+            self.selection.clone(),
+            &self.last_snapshot,
+        );
+        self.last_snapshot.clone_from(&s.elements);
+        s
     }
     fn restore(&mut self, s: Snapshot) {
-        self.scene.elements = s.elements;
+        self.scene.elements = s.elements.iter().map(|e| (**e).clone()).collect();
+        self.last_snapshot = s.elements;
         self.selection = s
             .selection
             .into_iter()
@@ -999,7 +1118,12 @@ impl DiagramState {
     }
     fn finish(&mut self) {
         if let Some(b) = self.before.take() {
-            if b.elements != self.scene.elements {
+            let same = b.elements.len() == self.scene.elements.len()
+                && b.elements
+                    .iter()
+                    .zip(&self.scene.elements)
+                    .all(|(old, new)| **old == *new);
+            if !same {
                 self.history.record(b);
                 self.revision += 1;
                 self.outbox.push(DiagramMessage::Changed);
@@ -1028,22 +1152,36 @@ impl DiagramState {
         out
     }
     fn expand_groups(&self, ids: Vec<String>) -> Vec<String> {
+        let mut by_id: HashMap<&str, &Element> = HashMap::new();
+        let mut members: HashMap<&str, Vec<&str>> = HashMap::new();
+        for e in &self.scene.elements {
+            by_id.entry(e.id.as_str()).or_insert(e);
+            if !e.is_deleted && e.container_id.is_none() {
+                for g in &e.group_ids {
+                    members.entry(g.as_str()).or_default().push(e.id.as_str());
+                }
+            }
+        }
         let mut out: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut expanded: HashSet<&str> = HashSet::new();
         for id in ids {
-            let Some(e) = self.scene.element(&id) else {
+            let Some(e) = by_id.get(id.as_str()) else {
                 continue;
             };
             let id = e.container_id.clone().unwrap_or(id);
-            let Some(e) = self.scene.element(&id) else {
+            let Some(e) = by_id.get(id.as_str()) else {
                 continue;
             };
             if let Some(g) = e.group_ids.last() {
-                for m in self.scene.visible() {
-                    if m.group_ids.contains(g) && m.container_id.is_none() && !out.contains(&m.id) {
-                        out.push(m.id.clone());
+                if expanded.insert(g.as_str()) {
+                    for &m in members.get(g.as_str()).into_iter().flatten() {
+                        if seen.insert(m.to_owned()) {
+                            out.push(m.to_owned());
+                        }
                     }
                 }
-            } else if !out.contains(&id) {
+            } else if seen.insert(id.clone()) {
                 out.push(id);
             }
         }
@@ -1577,9 +1715,10 @@ impl DiagramState {
 // ---------------------------------------------------------------------------------------
 impl DiagramState {
     fn selected_elements(&self) -> Vec<&Element> {
+        let ids: HashSet<&str> = self.selection.iter().map(String::as_str).collect();
         self.scene
             .visible()
-            .filter(|e| self.selection.contains(&e.id))
+            .filter(|e| ids.contains(e.id.as_str()))
             .collect()
     }
     fn selection_box(&self) -> Option<OrientedBox> {
@@ -2061,6 +2200,10 @@ impl DiagramState {
                     let last = e.points.last().copied().unwrap_or((0., 0.));
                     let np = (p.0 - ex, p.1 - ey);
                     if (np.0 - last.0).hypot(np.1 - last.1) * self.zoom >= 1.5 {
+                        // A full stroke only moves its end, so it can still be reloaded.
+                        if e.points.len() >= MAX_POINTS {
+                            e.points.pop();
+                        }
                         e.points.push(np);
                         e.fit_to_points();
                     }
@@ -2140,7 +2283,9 @@ impl DiagramState {
             if let Some(last) = e.points.last_mut() {
                 *last = (q.0 - ex, q.1 - ey);
             }
-            e.points.push((q.0 - ex, q.1 - ey));
+            if e.points.len() < MAX_POINTS {
+                e.points.push((q.0 - ex, q.1 - ey));
+            }
             e.fit_to_points();
         }
     }
@@ -2542,7 +2687,9 @@ impl DiagramState {
         let at = self.to_scene(self.pointer);
         let center = self.to_scene(Point::new(self.view.width / 2., self.view.height / 2.));
         if let Ok(Some(text)) = self.clipboard.read_text() {
-            if self.paste_scene(&text, Some(center)) {
+            let told = self.outbox.len();
+            // A refused scene is reported, not pasted as a wall of JSON text.
+            if self.paste_scene(&text, Some(center)) || self.outbox.len() > told {
                 return;
             }
             if !text.trim().is_empty() {
@@ -2681,29 +2828,21 @@ impl DiagramState {
     fn drop_files(&mut self, pos: Point, payload: &DropPayload) -> Handled {
         match payload {
             DropPayload::Png(bytes) => {
-                if bytes.len() <= 25 * 1024 * 1024
+                if bytes.len() as u64 <= images::MAX_FILE_BYTES
                     && self.insert_image(bytes, Some(pt(self.to_scene(pos))))
                 {
                     HANDLED
                 } else {
+                    self.fail_image("The dropped picture is too large or not supported");
                     IGNORED
                 }
             }
             DropPayload::Files(paths) => {
-                let at = self.to_scene(pos);
-                let mut any = false;
-                for path in paths {
-                    let Ok(meta) = std::fs::metadata(path) else {
-                        continue;
-                    };
-                    if meta.len() > 25 * 1024 * 1024 {
-                        continue;
-                    }
-                    if let Ok(bytes) = std::fs::read(path) {
-                        any |= self.insert_image(&bytes, Some(pt(at)));
-                    }
+                if paths.is_empty() {
+                    return IGNORED;
                 }
-                if any { HANDLED } else { IGNORED }
+                self.load_image_files(paths.clone(), pt(self.to_scene(pos)));
+                HANDLED
             }
             DropPayload::Text(text) => {
                 if self.paste_scene(text, Some(self.to_scene(pos))) {
@@ -2810,44 +2949,150 @@ impl DiagramState {
     }
 
     fn draw(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
+        let elements = self.shown_elements(bounds);
+        self.draw_scene_layer(frame, theme, bounds, &elements);
+        frame.with_clip(bounds, |frame| self.draw_overlay(frame, theme));
+    }
+
+    /// The elements on screen as they are to be drawn (erasing and input method text
+    /// applied).
+    fn shown_elements(&self, bounds: Rect) -> Vec<Cow<'_, Element>> {
+        // The part of the scene on screen.
+        let seen = (
+            f64::from(bounds.x) / self.zoom - self.scroll.0,
+            f64::from(bounds.y) / self.zoom - self.scroll.1,
+            f64::from(bounds.right()) / self.zoom - self.scroll.0,
+            f64::from(bounds.bottom()) / self.zoom - self.scroll.1,
+        );
+        let mut out = Vec::new();
+        for e in self.scene.visible() {
+            let mut e = Cow::Borrowed(e);
+            if self.erasing.contains(&e.id) {
+                e.to_mut().opacity *= 0.25;
+            }
+            if let Some(t) = self.text.as_ref().filter(|t| t.id == e.id) {
+                if let Some(pre) = &t.preedit {
+                    let shown = e.to_mut();
+                    let at = shown
+                        .text
+                        .char_indices()
+                        .nth(t.caret)
+                        .map_or(shown.text.len(), |(i, _)| i);
+                    shown.text.insert_str(at, pre);
+                    let (w, h) =
+                        measure_text_block(&shown.text, shown.font_size, shown.line_height);
+                    shown.width = w;
+                    shown.height = h;
+                }
+            }
+            if in_view(&e, seen) {
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    /// Canvas background, grid and elements: everything below the selection overlay.
+    fn draw_scene_layer(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        bounds: Rect,
+        elements: &[Cow<'_, Element>],
+    ) {
         let dark = theme.mode == ThemeMode::Dark;
         let canvas = self.canvas_color(theme);
         frame.fill(&rect_path(bounds), Fill::new(canvas));
         self.draw_grid(frame, theme, bounds);
         let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
             .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
-        let editing = self.text.as_ref();
+        let mut shapes = self.shapes.borrow_mut();
+        shapes.prune(&self.scene);
         frame.with_clip(bounds, |frame| {
             frame.with_transform(view, |f| {
-                for e in self.scene.visible() {
-                    let mut shown;
-                    let mut e = e;
-                    if self.erasing.contains(&e.id) {
-                        shown = e.clone();
-                        shown.opacity *= 0.25;
-                        e = &shown;
-                    }
-                    if let Some(t) = editing.filter(|t| t.id == e.id) {
-                        shown = e.clone();
-                        if let Some(pre) = &t.preedit {
-                            let at = shown
-                                .text
-                                .char_indices()
-                                .nth(t.caret)
-                                .map_or(shown.text.len(), |(i, _)| i);
-                            shown.text.insert_str(at, pre);
-                            let (w, h) =
-                                measure_text_block(&shown.text, shown.font_size, shown.line_height);
-                            shown.width = w;
-                            shown.height = h;
-                        }
-                        e = &shown;
-                    }
-                    draw_element(f, e, &self.images, dark, canvas);
+                for e in elements {
+                    let cache = Some(&mut *shapes);
+                    draw_element_cached(f, e, &self.images, dark, canvas, cache);
                 }
             });
-            self.draw_overlay(frame, theme);
         });
+    }
+
+    fn marquee(&self) -> Option<(P, P)> {
+        match &self.interaction {
+            Interaction::Marquee { from, to, .. } => Some((*from, *to)),
+            _ => None,
+        }
+    }
+
+    /// Paints the editor's two cached layers at `bounds`. The scene is rasterized again
+    /// only when what it shows changes, so hovering and selecting leave it alone.
+    pub(super) fn paint_layers(
+        &self,
+        layers: &mut Layers,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        bounds: Rect,
+        scale: f32,
+    ) {
+        let local = Rect::from_origin_size(Point::ZERO, bounds.size());
+        let origin = Point::new(bounds.x, bounds.y);
+        let view = View {
+            scroll: self.scroll,
+            zoom: self.zoom,
+            size: bounds.size(),
+            scale,
+        };
+
+        let elements = self.shown_elements(local);
+        let key = SceneKey {
+            view,
+            dark: theme.mode == ThemeMode::Dark,
+            canvas: self.canvas_color(theme),
+            grid: self.grid(),
+            grid_color: theme.palette.border_subtle,
+            images: self.images_revision,
+        };
+        let fresh = layers.scene.as_ref().is_some_and(|(k, drawn, _)| {
+            *k == key
+                && drawn.len() == elements.len()
+                && drawn.iter().zip(&elements).all(|(a, b)| *a == **b)
+        });
+        if !fresh {
+            let mut frame = Frame::new(local.size(), scale);
+            self.draw_scene_layer(&mut frame, theme, local, &elements);
+            let drawn = elements.iter().map(|e| (**e).clone()).collect();
+            layers.scene = Some((key, drawn, frame.into_geometry()));
+            layers.scene_builds += 1;
+        }
+        if let Some((_, _, geometry)) = &layers.scene {
+            geometry.paint(canvas, origin);
+        }
+
+        let selected = self.selected_elements();
+        let marquee = self.marquee();
+        if selected.is_empty() && self.guides.is_empty() && marquee.is_none() {
+            layers.overlay = None;
+            return;
+        }
+        let key = OverlayKey {
+            view,
+            selected: selected.into_iter().cloned().collect(),
+            guides: self.guides.clone(),
+            marquee,
+            touch: self.touch,
+            accent: theme.palette.accent,
+            surface: theme.palette.surface,
+            radius: theme.radii.xs,
+        };
+        if layers.overlay.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut frame = Frame::new(local.size(), scale);
+            frame.with_clip(local, |frame| self.draw_overlay(frame, theme));
+            layers.overlay = Some((key, frame.into_geometry()));
+        }
+        if let Some((_, geometry)) = &layers.overlay {
+            geometry.paint(canvas, origin);
+        }
     }
 
     fn draw_grid(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
@@ -2997,32 +3242,77 @@ impl DiagramState {
             frame.fill(&rect_path(r), Fill::new(accent.with_alpha(0.12)));
             frame.stroke(&rect_path(r), Stroke::new(1., accent));
         }
-        // Text caret.
-        if let (Some(t), true) = (&self.text, self.caret_on) {
-            if let Some(e) = self.scene.element(&t.id) {
-                let mut shown = e.clone();
-                let mut caret = t.caret;
-                if let Some(pre) = &t.preedit {
-                    let at = shown
-                        .text
-                        .char_indices()
-                        .nth(t.caret)
-                        .map_or(shown.text.len(), |(i, _)| i);
-                    shown.text.insert_str(at, pre);
-                    caret += pre.chars().count();
-                }
-                let (x, y, h) = caret_geometry(&shown, caret);
-                let (a, b) = (self.to_screen((x, y)), self.to_screen((x, y + h)));
+        if self.caret_on && !self.host_caret {
+            if let Some((a, b, color)) = self.caret_line(theme) {
                 frame.stroke(
                     &PathBuilder::new().move_to(a).line_to(b).build(),
-                    Stroke::new(
-                        1.5,
-                        themed(parse_color(&e.stroke_color), theme.mode == ThemeMode::Dark),
-                    ),
+                    Stroke::new(1.5, color),
                 );
             }
         }
     }
+
+    /// Canvas-local ends and color of the text caret while text is edited.
+    pub(crate) fn caret_line(&self, theme: &Theme) -> Option<(Point, Point, Color)> {
+        let t = self.text.as_ref()?;
+        let e = self.scene.element(&t.id)?;
+        let mut shown = e.clone();
+        let mut caret = t.caret;
+        if let Some(pre) = &t.preedit {
+            let at = shown
+                .text
+                .char_indices()
+                .nth(t.caret)
+                .map_or(shown.text.len(), |(i, _)| i);
+            shown.text.insert_str(at, pre);
+            caret += pre.chars().count();
+        }
+        let (x, y, h) = caret_geometry(&shown, caret);
+        Some((
+            self.to_screen((x, y)),
+            self.to_screen((x, y + h)),
+            themed(parse_color(&e.stroke_color), theme.mode == ThemeMode::Dark),
+        ))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    scroll: P,
+    zoom: f64,
+    size: Size,
+    scale: f32,
+}
+
+#[derive(PartialEq)]
+struct SceneKey {
+    view: View,
+    dark: bool,
+    canvas: Color,
+    grid: Option<f64>,
+    grid_color: Color,
+    images: u64,
+}
+
+#[derive(PartialEq)]
+struct OverlayKey {
+    view: View,
+    selected: Vec<Element>,
+    guides: Vec<Guide>,
+    marquee: Option<(P, P)>,
+    touch: bool,
+    accent: Color,
+    surface: Color,
+    radius: f32,
+}
+
+/// The rasterized layers of [`DiagramState::paint_layers`], with what each shows.
+#[derive(Default)]
+pub(super) struct Layers {
+    scene: Option<(SceneKey, Vec<Element>, Geometry)>,
+    overlay: Option<(OverlayKey, Geometry)>,
+    /// How often the scene layer has been rasterized.
+    pub(super) scene_builds: u64,
 }
 
 /// The [`CanvasProgram`] of the diagram editor.
@@ -3070,5 +3360,122 @@ impl CanvasProgram<DiagramMessage> for DiagramProgram {
             Tool::Hand => CursorIcon::Pointer,
             _ => CursorIcon::Crosshair,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxes(json: &str) -> DiagramState {
+        let text = format!(r#"{{"type":"excalidraw","elements":[{json}]}}"#);
+        let mut st = DiagramState::default();
+        st.load(Scene::parse(&text).unwrap_or_default());
+        st
+    }
+
+    #[test]
+    fn a_pasted_scene_with_an_overlong_stroke_is_reported_not_truncated() {
+        let points = vec!["[0,0]"; MAX_POINTS + 1].join(",");
+        let text = format!(
+            r#"{{"type":"excalidraw","elements":[{{"id":"a","type":"freedraw","points":[{points}]}}]}}"#
+        );
+        let mut st = DiagramState::default();
+        assert!(!st.paste_scene(&text, None));
+        assert!(st.scene().elements.is_empty());
+        let told = DiagramMessage::SceneRejected(SceneError::TooManyPoints);
+        assert!(st.drain_messages().contains(&told));
+    }
+
+    #[test]
+    fn nudging_one_element_of_a_large_scene_does_not_copy_the_rest() {
+        let points = vec!["[1,1]"; 2_000].join(",");
+        let items: Vec<String> = (0..160)
+            .map(|i| format!(r#"{{"id":"e{i}","type":"line","points":[{points}]}}"#))
+            .collect();
+        // About 5 MB of points.
+        let mut st = boxes(&items.join(","));
+        st.set_selection(vec!["e0".into()]);
+        for _ in 0..200 {
+            st.nudge(1., 0.);
+        }
+        let held = st.history.bytes();
+        assert!(held < 20 * 1024 * 1024, "{held}");
+        let mut undone = 0;
+        while st.can_undo() {
+            st.undo();
+            undone += 1;
+        }
+        assert_eq!(undone, 200);
+        assert_eq!(st.scene().elements[0].x, 0.);
+    }
+
+    #[test]
+    fn off_screen_elements_are_not_drawn() {
+        let st = boxes(
+            r#"{"id":"near","x":10,"y":10,"width":50,"height":50},
+               {"id":"far","x":90000,"y":90000,"width":50,"height":50}"#,
+        );
+        let bounds = Rect::new(0., 0., 800., 600.);
+        let mut frame = Frame::new(bounds.size(), 1.);
+        st.draw(&mut frame, &Theme::default_dark(), bounds);
+        assert_eq!(
+            st.shapes.borrow().len(),
+            1,
+            "only the near box was generated"
+        );
+    }
+
+    #[test]
+    fn selecting_a_large_group_is_fast() {
+        let items: Vec<String> = (0..4000)
+            .map(|i| format!(r#"{{"id":"e{i}","width":5,"height":5,"groupIds":["g"]}}"#))
+            .collect();
+        let mut st = boxes(&items.join(","));
+        let start = std::time::Instant::now();
+        st.select_all();
+        assert_eq!(st.selection().len(), 4000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_stored_grid_that_is_switched_off_stays_off() {
+        let text = r#"{"type":"excalidraw","elements":[],
+            "appState":{"gridSize":20,"gridModeEnabled":false}}"#;
+        let mut st = DiagramState::default();
+        st.load(Scene::parse(text).unwrap_or_default());
+        assert_eq!(st.grid(), None);
+        st.toggle_grid();
+        assert_eq!(st.grid(), Some(20.));
+    }
+
+    #[test]
+    fn only_referenced_scene_pictures_are_loaded() {
+        let png = crate::png::encode_png(4, 4, &[255; 64]);
+        let mut scene = Scene::default();
+        for id in ["used", "unused"] {
+            scene
+                .files
+                .push(FileEntry::from_bytes(id, "image/png", &png));
+        }
+        let mut e = Element::new("i", ElementKind::Image, 1);
+        e.file_id = Some("used".into());
+        scene.elements.push(e);
+        let mut st = DiagramState::default();
+        st.load(scene);
+        st.wait_for_images();
+        assert_eq!(st.images.keys().collect::<Vec<_>>(), ["used"]);
+    }
+
+    #[test]
+    fn a_dropped_file_that_is_no_picture_reports_why() {
+        let mut st = DiagramState::default();
+        st.load_image_files(vec![std::env::temp_dir()], Point::ZERO);
+        st.wait_for_images();
+        assert!(
+            st.drain_messages()
+                .iter()
+                .any(|m| matches!(m, DiagramMessage::ImageFailed(_)))
+        );
     }
 }

@@ -10,6 +10,7 @@
 //! offset or [`TimeZone`] instead of reading the machine's clock or zone.
 
 use std::sync::OnceLock;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SECS_PER_DAY: i64 = 86_400;
@@ -281,9 +282,17 @@ pub fn format_duration(seconds: i64) -> String {
 /// Current Unix time in whole seconds (`0` if the clock is before 1970).
 #[must_use]
 pub fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    // `SystemTime::now` panics on wasm32-unknown-unknown, so the web host supplies it.
+    #[cfg(target_arch = "wasm32")]
+    {
+        (crate::platform::portable::epoch_ms() / 1000.) as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    }
 }
 
 // ------------------------------------------------------------------------- time zones
@@ -355,7 +364,7 @@ impl TimeZone {
         let first = Header::parse(bytes)?;
         let (header, wide, body) = if first.version >= b'2' {
             // Skip the legacy 32-bit block and read the 64-bit one.
-            let at = 44 + first.data_len(4);
+            let at = first.data_len(4)?.checked_add(44)?;
             (Header::parse(bytes.get(at..)?)?, true, at + 44)
         } else {
             (first, false, 44)
@@ -364,6 +373,10 @@ impl TimeZone {
             return None;
         }
         let time_size = if wide { 8 } else { 4 };
+        // The counts come from the file: check they fit in it before reserving memory.
+        if header.data_len(time_size)? > bytes.len().checked_sub(body)? {
+            return None;
+        }
         let mut cur = Cursor { bytes, at: body };
         let mut transitions = Vec::with_capacity(header.timecnt);
         for _ in 0..header.timecnt {
@@ -477,14 +490,17 @@ impl Header {
     }
 
     /// Bytes of data following the 44-byte header for `time_size`-byte transition times.
-    fn data_len(&self, time_size: usize) -> usize {
-        self.timecnt * time_size
-            + self.timecnt
-            + self.typecnt * 6
-            + self.charcnt
-            + self.leapcnt * (time_size + 4)
-            + self.isstdcnt
-            + self.isutcnt
+    fn data_len(&self, time_size: usize) -> Option<usize> {
+        [
+            self.timecnt.checked_mul(time_size + 1)?,
+            self.typecnt.checked_mul(6)?,
+            self.charcnt,
+            self.leapcnt.checked_mul(time_size + 4)?,
+            self.isstdcnt,
+            self.isutcnt,
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
     }
 }
 
@@ -641,11 +657,20 @@ impl TzParser<'_> {
             }
             _ => 1,
         };
-        let mut total = self.number()? * 3600;
+        // POSIX allows up to 167 hours; anything larger would overflow the arithmetic.
+        let hours = self.number()?;
+        if hours > 167 {
+            return None;
+        }
+        let mut total = hours * 3600;
         for unit in [60, 1] {
             if self.peek() == Some(b':') {
                 self.at += 1;
-                total += self.number()? * unit;
+                let part = self.number()?;
+                if part > 59 {
+                    return None;
+                }
+                total += part * unit;
             }
         }
         Some(sign * total)
@@ -728,4 +753,27 @@ pub fn format_utc_offset(offset_seconds: i32) -> String {
     let sign = if offset_seconds < 0 { '-' } else { '+' };
     let abs = offset_seconds.unsigned_abs();
     format!("{sign}{:02}:{:02}", abs / 3600, abs % 3600 / 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_larger_than_the_file_are_rejected() {
+        let mut header = b"TZif".to_vec();
+        header.resize(20, 0);
+        for count in [0, 0, 0, u32::MAX, 1, 0u32] {
+            header.extend_from_slice(&count.to_be_bytes());
+        }
+        assert!(TimeZone::parse_tzif(&header).is_none());
+    }
+
+    #[test]
+    fn oversized_footer_offsets_are_rejected() {
+        for footer in ["XXX2000000", "XXX1:2000000000", "XXX-600000YYY"] {
+            assert!(PosixZone::parse(footer).is_none(), "{footer}");
+        }
+        assert!(PosixZone::parse("XXX167YYY").is_some());
+    }
 }

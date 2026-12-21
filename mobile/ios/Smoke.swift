@@ -29,6 +29,10 @@ extension Surface {
     func testHost() {
         do {
             try record("Starting the first frame")
+            check(!defersToTextSystem(editing: true, key: "c", flags: .control), "Ctrl+C kept from Rust")
+            check(!defersToTextSystem(editing: true, key: "b", flags: .alternate), "Alt kept from Rust")
+            check(defersToTextSystem(editing: true, key: "c", flags: .shift), "Typing bypassed the IME")
+            check(editor.autocapitalizationType == .none, "Soft keyboard may capitalise commands")
             prepare()
             let nodes = try Node.read()
             check(!nodes.isEmpty && rg_size() > 96, "Missing initial scene at \(bounds)")

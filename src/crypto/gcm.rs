@@ -62,6 +62,21 @@ pub struct Aes256Gcm {
 }
 
 impl Aes256Gcm {
+    fn wipe_hash_key(&mut self) {
+        // SAFETY: a valid, aligned, exclusive reference; the volatile store is not elided.
+        unsafe { std::ptr::write_volatile(&mut self.h, 0) };
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The AES schedule wipes itself; the hash subkey is wiped here.
+impl Drop for Aes256Gcm {
+    fn drop(&mut self) {
+        self.wipe_hash_key();
+    }
+}
+
+impl Aes256Gcm {
     /// Expands a 32-byte key.
     pub fn new(key: &[u8; 32]) -> Self {
         let aes = Aes256::new(key);
@@ -178,4 +193,17 @@ pub fn aes256_gcm_open(
     sealed: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     Aes256Gcm::new(key).open(nonce, aad, sealed)
+}
+
+#[cfg(test)]
+mod hash_key_tests {
+    use super::*;
+
+    #[test]
+    fn the_hash_subkey_is_wiped() {
+        let mut key = Aes256Gcm::new(&[7; 32]);
+        assert_ne!(key.h, 0);
+        key.wipe_hash_key();
+        assert_eq!(key.h, 0);
+    }
 }

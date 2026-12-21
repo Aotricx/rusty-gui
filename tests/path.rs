@@ -158,3 +158,19 @@ fn zero_length_pen_mark_honors_caps() {
         );
     }
 }
+
+#[test]
+fn huge_curves_share_one_point_budget() {
+    let mut builder = rusty_gui::graphics::PathBuilder::new();
+    let far = 1e15;
+    for _ in 0..100 {
+        builder.move_to(rusty_gui::Point::ZERO).cubic_to(
+            rusty_gui::Point::new(0., far),
+            rusty_gui::Point::new(far, far),
+            rusty_gui::Point::new(far, 0.),
+        );
+    }
+    let path = builder.build();
+    let points: usize = path.flatten(0.1).iter().map(|l| l.points.len()).sum();
+    assert!(points <= (1 << 20) + 2 * path.commands().len(), "{points}");
+}

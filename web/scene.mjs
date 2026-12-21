@@ -17,7 +17,7 @@ function light(argb) {
 
 export function renderer(ctx,decode) {
     const colors = new Map(), images = new Map();
-    let bytes = 0, palette, lightPaper;
+    let bytes = 0, palette, lightPaper, large;
     function css(argb) {
         let result = colors.get(argb);
         if (!result) {
@@ -32,6 +32,7 @@ export function renderer(ctx,decode) {
         return result;
     }
     function image(key,w,h,read) {
+        if (key && large?.key===key) return large.canvas;
         let canvas = images.get(key);
         if (canvas) {
             images.delete(key);
@@ -43,7 +44,9 @@ export function renderer(ctx,decode) {
         canvas.width=w; canvas.height=h;
         canvas.getContext('2d').putImageData(new ImageData(rgba,w,h),0,0);
         const budget = 16 * 1024 * 1024;
-        if (!key || rgba.byteLength > budget) return canvas;
+        if (!key) return canvas;
+        // One image over the budget, such as a 4K desktop frame, stays beside the cache.
+        if (rgba.byteLength > budget) { large={key,canvas}; return canvas; }
         while (bytes+rgba.byteLength > budget || images.size>=256) {
             const id=images.keys().next().value;
             const evicted=images.get(id);

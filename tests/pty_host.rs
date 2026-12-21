@@ -273,3 +273,68 @@ fn terminate_process_group_ends_a_plain_group() {
     let status = child.wait().expect("wait");
     assert!(!status.success());
 }
+
+#[test]
+fn a_large_paste_is_queued_instead_of_blocking_or_truncating() {
+    const TOTAL: usize = 1 << 20;
+    let script = format!("stty raw -echo; echo ready; sleep 1; head -c {TOTAL} | wc -c");
+    let mut pty = PosixPty::spawn_command(&sh(&script), None).expect("spawn");
+    read_until(&mut pty, "ready", Duration::from_secs(10));
+    let started = Instant::now();
+    pty.write_all(&vec![b'x'; TOTAL]).expect("accepted");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let out = read_until(&mut pty, &TOTAL.to_string(), Duration::from_secs(20));
+    assert!(out.contains(&TOTAL.to_string()), "{out}");
+    let refused = pty.write_all(&vec![b'x'; 9 << 20]);
+    assert!(refused.is_err(), "the queue is bounded");
+}
+
+#[test]
+fn a_transport_with_a_waker_never_asks_to_be_polled() {
+    let waker: PtyWaker = Arc::new(|| {});
+    let mut idle = PosixPty::spawn_command(&sh("sleep 5"), Some(waker)).expect("spawn");
+    assert!(!idle.needs_poll());
+}
+
+#[test]
+fn an_endless_wait_returns_when_the_child_exits() {
+    let mut pty = PosixPty::spawn_command(&sh("exit 3"), None).expect("spawn");
+    let status = pty.wait_exit(Duration::MAX).expect("child exits");
+    assert_eq!(status.code, Some(3));
+}
+
+#[test]
+fn drop_hangs_up_members_left_behind_by_an_exited_leader() {
+    let dir = std::env::temp_dir().join(format!("rusty-gui-survivor-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let log = dir.join("hangups");
+    // The member counts hang-ups for at most five seconds. The kernel sends one when the
+    // leader exits; dropping the PTY must send another.
+    let script = format!(
+        "(trap 'echo hup >> \"{log}\"' HUP; echo armed >> \"{log}\"; i=0; \
+         while [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done) & \
+         while [ ! -s \"{log}\" ]; do sleep 0.02; done",
+        log = log.display()
+    );
+    let mut pty = PosixPty::spawn_command(&sh(&script), None).expect("spawn");
+    wait_exit(&mut pty);
+    let count = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("hup")
+            .count()
+    };
+    let settle = || std::thread::sleep(Duration::from_millis(100));
+    settle();
+    settle();
+    settle();
+    let before = count();
+    drop(pty);
+    let end = Instant::now() + Duration::from_secs(3);
+    while count() <= before && Instant::now() < end {
+        settle();
+    }
+    let after = count();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(after > before, "{before} hang-ups before, {after} after");
+}

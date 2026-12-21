@@ -5,7 +5,7 @@ use super::{card::ink, copy_size};
 use crate::{
     Canvas, Color, CornerRadii, Event, FontWeight, Insets, MouseButton, Point, Rect, Size,
     UiContext,
-    code::{col_of_byte, expand_tabs},
+    code::{advance, cols_after, expand_tabs},
     font,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec},
     syntax::{self, Kind, Token},
@@ -209,8 +209,49 @@ impl ScrollPane {
     }
 }
 
-/// Paints one visual row of `line` (bytes `span`) with syntax colours.
-/// `x` is where cell `col_of(span.start)` goes; `y` the row top.
+/// The part of one visual row that falls in `cells` (counted from the row's
+/// start, at cell `row_col`), and the cell that part starts at. Painting works on
+/// this alone, so a very long line costs what is on screen.
+pub(super) fn visible(
+    line: &str,
+    row: Range<usize>,
+    row_col: usize,
+    tab: usize,
+    cells: Range<usize>,
+) -> (Range<usize>, usize) {
+    // Zero-width characters take no cells, so bound the bytes too.
+    let most = cells.len().saturating_add(1).saturating_mul(32);
+    let (lo, hi) = (row_col + cells.start, row_col + cells.end);
+    let mut col = row_col;
+    let mut first = None;
+    for (i, c) in line[row.clone()].char_indices() {
+        let at = row.start + i;
+        let next = advance(col, c, tab);
+        if first.is_none() && next > lo {
+            first = Some((at, col));
+        }
+        if let Some((from, from_col)) = first {
+            if col >= hi || at - from >= most {
+                return (from..at, from_col);
+            }
+        }
+        col = next;
+    }
+    match first {
+        Some((from, from_col)) => (from..row.end, from_col),
+        None => (row.end..row.end, col),
+    }
+}
+
+/// The cells of a row that show when its start is scrolled `scrolled` pixels out
+/// of a `width`-pixel view, with a margin of two on each side.
+pub(super) fn visible_cells(scrolled: f32, width: f32, cw: f32) -> Range<usize> {
+    let first = ((scrolled / cw).max(0.) as usize).saturating_sub(2);
+    first..((scrolled + width) / cw).max(0.).ceil() as usize + 2
+}
+
+/// Paints bytes `span` of `line` with syntax colours. `x` is where its first
+/// character goes, which is at cell `base`; `y` the row top.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_runs(
     c: &mut Canvas<'_>,
@@ -218,6 +259,7 @@ pub(super) fn paint_runs(
     m: &Metrics,
     line: &str,
     span: Range<usize>,
+    base: usize,
     tokens: &[Token],
     x: f32,
     y: f32,
@@ -225,7 +267,6 @@ pub(super) fn paint_runs(
     bg: Color,
     cache: &mut Vec<(Kind, Color)>,
 ) {
-    let base = col_of_byte(line, span.start, tab);
     let clip = c.current_clip();
     mono(|| {
         let plain = [Token {
@@ -237,13 +278,15 @@ pub(super) fn paint_runs(
         } else {
             tokens
         };
+        let (mut at, mut col) = (span.start, base);
         for t in tokens {
             let a = t.range.start.max(span.start);
             let b = t.range.end.min(span.end);
             if a >= b {
                 continue;
             }
-            let col = col_of_byte(line, a, tab);
+            col = cols_after(&line[at..a], col, tab);
+            at = a;
             let px = x + (col - base) as f32 * m.cw;
             let seg = &line[a..b];
             if seg.trim().is_empty() {
@@ -271,4 +314,22 @@ pub(super) fn paint_runs(
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_visible_part_of_a_long_row_is_taken() {
+        let line = "ab\t".repeat(100_000);
+        let cells = visible_cells(800., 400., 8.);
+        let (span, col) = visible(&line, 0..line.len(), 0, 4, cells.clone());
+        assert!(span.len() < 100, "{span:?}");
+        assert_eq!(col, cols_after(&line[..span.start], 0, 4));
+        assert!(col <= cells.start && cols_after(&line[..span.end], 0, 4) >= cells.end);
+        assert_eq!(visible("abc", 0..3, 0, 4, 10..20), (3..3, 3));
+        let marks = "\u{301}".repeat(100_000);
+        assert!(visible(&marks, 0..marks.len(), 0, 4, 0..10).0.len() < 1000);
+    }
 }

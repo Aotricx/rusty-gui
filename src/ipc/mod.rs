@@ -32,6 +32,14 @@ pub enum IpcError {
     Remote(JsonValue),
 }
 
+/// Whether the same operation may simply be tried again on the same stream.
+pub(crate) fn is_retryable(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
+}
+
 impl From<io::Error> for IpcError {
     fn from(err: io::Error) -> Self {
         Self::Io(err)

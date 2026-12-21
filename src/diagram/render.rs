@@ -10,6 +10,7 @@ use crate::graphics::{
 use crate::scene::ImageData;
 use crate::{Color, FontWeight, Point, Rect, font};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Decoded bitmaps by file id.
@@ -114,8 +115,22 @@ pub fn ops_to_path(ops: &[Op]) -> Path {
     b.build()
 }
 
-/// Splits stroked polylines into dashes of `on`/`off` length.
+/// Most dashes one stroke is split into.
+const MAX_DASHES: f32 = 20_000.;
+
+/// Splits stroked polylines into dashes of `on`/`off` length. A pattern that is not
+/// positive and finite, or that would exceed 20,000 dashes, leaves the lines solid.
 pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
+    let total: f32 = polylines
+        .iter()
+        .flat_map(|l| l.points.windows(2))
+        .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
+        .sum();
+    let usable = |v: f32| v.is_finite() && v > 0.;
+    let count = total / (on + off);
+    if !usable(on) || !usable(off) || count.is_nan() || count > MAX_DASHES {
+        return polylines.to_vec();
+    }
     let mut out = Vec::new();
     for line in polylines {
         let mut pts = line.points.clone();
@@ -164,17 +179,16 @@ pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
     out
 }
 
-fn stroke_ops(
+fn stroke_path(
     frame: &mut Frame,
-    ops: &[Op],
+    path: &Path,
     color: Color,
     width: f64,
     dash_to: Option<(f64, f64)>,
 ) {
-    if color.a == 0 || ops.is_empty() {
+    if color.a == 0 {
         return;
     }
-    let path = ops_to_path(ops);
     let stroke = Stroke {
         width: width as f32,
         color,
@@ -182,7 +196,7 @@ fn stroke_ops(
         cap: LineCap::Round,
     };
     match dash_to {
-        None => frame.stroke(&path, stroke),
+        None => frame.stroke(path, stroke),
         Some((on, off)) => {
             for poly in dash(&path.flatten(0.25), on as f32, off as f32) {
                 let mut b = PathBuilder::new();
@@ -200,19 +214,17 @@ fn stroke_ops(
 }
 
 /// Paints the sets of an element's shape: hatch and outline strokes, flat fills.
-fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, dark: bool) {
+fn paint_sets(frame: &mut Frame, e: &Element, shapes: &Shapes, canvas: Color, dark: bool) {
     let alpha = (e.opacity / 100.) as f32;
     let color_of = |ink: Ink| match ink {
         Ink::Stroke => themed(parse_color(&e.stroke_color), dark).with_alpha(alpha),
         Ink::Background => themed(parse_color(&e.background_color), dark).with_alpha(alpha),
         Ink::Canvas => canvas.with_alpha(alpha),
     };
-    for s in sets {
+    for (s, path) in shapes.sets.iter().zip(&shapes.paths) {
         let color = color_of(s.ink);
         match s.kind {
-            SetKind::Path | SetKind::FillSketch => {
-                stroke_ops(frame, &s.ops, color, s.width, s.dash)
-            }
+            SetKind::Path | SetKind::FillSketch => stroke_path(frame, path, color, s.width, s.dash),
             SetKind::FillPath => {
                 if color.a > 0 && !s.ops.is_empty() {
                     let rule = if s.even_odd {
@@ -220,23 +232,113 @@ fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, 
                     } else {
                         FillRule::NonZero
                     };
-                    frame.fill(&ops_to_path(&s.ops), Fill { color, rule });
+                    frame.fill(path, Fill { color, rule });
                 }
             }
         }
     }
 }
 
+/// The generated geometry of one element, in its own space.
+pub(super) struct Shapes {
+    sets: Vec<ShapeSet>,
+    /// The path of each set.
+    paths: Vec<Path>,
+    /// The freehand body of a freedraw element.
+    body: Path,
+}
+
+impl Shapes {
+    fn of(e: &Element) -> Self {
+        let sets = shape_sets(e);
+        let body = if e.kind == ElementKind::Freedraw {
+            freedraw_ops(e)
+        } else {
+            Vec::new()
+        };
+        Self {
+            paths: sets.iter().map(|s| ops_to_path(&s.ops)).collect(),
+            body: ops_to_path(&body),
+            sets,
+        }
+    }
+}
+
+/// Whether two elements generate the same geometry (position, angle and colors aside).
+fn same_shape(a: &Element, b: &Element) -> bool {
+    let clear = |e: &Element| e.background_color.is_empty() || e.background_color == "transparent";
+    a.kind == b.kind
+        && a.seed == b.seed
+        && a.width == b.width
+        && a.height == b.height
+        && a.stroke_width == b.stroke_width
+        && a.stroke_style == b.stroke_style
+        && a.roughness == b.roughness
+        && a.fill_style == b.fill_style
+        && clear(a) == clear(b)
+        && a.roundness == b.roundness
+        && a.simulate_pressure == b.simulate_pressure
+        && a.start_arrowhead == b.start_arrowhead
+        && a.end_arrowhead == b.end_arrowhead
+        && a.points == b.points
+        && a.pressures == b.pressures
+}
+
+/// Geometry kept between redraws, by element id.
+#[derive(Default)]
+pub(super) struct ShapeCache {
+    entries: HashMap<String, (Element, Rc<Shapes>)>,
+}
+
+impl ShapeCache {
+    pub(super) fn get(&mut self, e: &Element) -> Rc<Shapes> {
+        if let Some((key, shapes)) = self.entries.get(&e.id) {
+            if same_shape(key, e) {
+                return shapes.clone();
+            }
+        }
+        let shapes = Rc::new(Shapes::of(e));
+        self.entries
+            .insert(e.id.clone(), (e.clone(), shapes.clone()));
+        shapes
+    }
+    /// Forgets removed elements once they outnumber the live ones.
+    pub(super) fn prune(&mut self, scene: &Scene) {
+        if self.entries.len() > scene.elements.len() + 64 {
+            let live: std::collections::HashSet<&str> =
+                scene.elements.iter().map(|e| e.id.as_str()).collect();
+            self.entries.retain(|id, _| live.contains(id.as_str()));
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Whether the element may paint inside `view` (`(x0, y0, x1, y1)` in scene units). The
+/// slack covers sketch wobble, arrowheads and text wider than its stored box.
+pub(super) fn in_view(e: &Element, view: (f64, f64, f64, f64)) -> bool {
+    let b = element_bounds(e);
+    let size = (b.2 - b.0).max(b.3 - b.1);
+    let mut slack = 64. + 4. * e.stroke_width + 20. * e.roughness + 0.1 * size;
+    if e.kind == ElementKind::Text {
+        let longest = e.text.split('\n').map(|l| l.chars().count()).max();
+        let lines = e.text.split('\n').count();
+        slack += e.font_size * (longest.unwrap_or(0) as f64 + lines as f64 * e.line_height.max(1.));
+    }
+    b.0 - slack <= view.2 && b.2 + slack >= view.0 && b.1 - slack <= view.3 && b.3 + slack >= view.1
+}
+
 /// Draws an element whose shape is generated in its own space, at its position.
-fn draw_local(frame: &mut Frame, e: &Element, canvas: Color, dark: bool) {
+fn draw_local(frame: &mut Frame, e: &Element, shapes: &Shapes, canvas: Color, dark: bool) {
     let at = Transform2D::translate(e.x as f32, e.y as f32);
     frame.with_transform(at, |f| {
-        paint_sets(f, e, &shape_sets(e), canvas, dark);
+        paint_sets(f, e, shapes, canvas, dark);
         if e.kind == ElementKind::Freedraw {
             let color = tint(&e.stroke_color, e.opacity, dark);
-            let ops = freedraw_ops(e);
-            if color.a > 0 && !ops.is_empty() {
-                f.fill(&ops_to_path(&ops), Fill::new(color));
+            if color.a > 0 && e.kind == ElementKind::Freedraw {
+                f.fill(&shapes.body, Fill::new(color));
             }
         }
     });
@@ -309,6 +411,18 @@ pub fn draw_element(
     dark: bool,
     canvas: Color,
 ) {
+    draw_element_cached(frame, e, images, dark, canvas, None);
+}
+
+/// [`draw_element`], reusing the geometry in `cache`.
+pub(super) fn draw_element_cached(
+    frame: &mut Frame,
+    e: &Element,
+    images: &ImageCache,
+    dark: bool,
+    canvas: Color,
+    cache: Option<&mut ShapeCache>,
+) {
     let center = if e.kind.is_linear() {
         let (a, b, c, d) = e.points_bounds();
         Point::new((e.x + (a + c) / 2.) as f32, (e.y + (b + d) / 2.) as f32)
@@ -319,7 +433,13 @@ pub fn draw_element(
     let draw = |f: &mut Frame| match e.kind {
         ElementKind::Text => draw_text(f, e, dark),
         ElementKind::Image => draw_image(f, e, images, dark),
-        _ => draw_local(f, e, canvas, dark),
+        _ => {
+            let shapes = match cache {
+                Some(cache) => cache.get(e),
+                None => Rc::new(Shapes::of(e)),
+            };
+            draw_local(f, e, &shapes, canvas, dark);
+        }
     };
     if e.angle.abs() > 1e-9 {
         frame.with_transform(Transform2D::rotate_about(e.angle as f32, center), draw);

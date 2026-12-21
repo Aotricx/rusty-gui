@@ -74,6 +74,24 @@ fn resolves_references() {
         "http://c.example:81/q"
     );
     assert!(base.join("/a b").is_err());
+    // A URL inside the query does not make the reference absolute.
+    for (reference, resolved) in [
+        (
+            "/login?next=https://x/",
+            "https://a.example/login?next=https://x/",
+        ),
+        (
+            "login?next=https://x/",
+            "https://a.example/dir/login?next=https://x/",
+        ),
+        (
+            "?next=https://x/",
+            "https://a.example/dir/page?next=https://x/",
+        ),
+    ] {
+        assert_eq!(base.join(reference).unwrap().to_string(), resolved);
+    }
+    assert!(base.join("mailto:a@b.example").is_err());
 }
 
 #[test]
