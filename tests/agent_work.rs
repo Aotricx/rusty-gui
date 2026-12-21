@@ -1325,3 +1325,31 @@ fn closing_a_subagent_takes_focus_off_its_hidden_calls() {
     );
     assert!(!h.widget.tool_calls()[0].is_open());
 }
+
+#[test]
+fn queue_survives_deleting_the_row_being_dragged() {
+    let mut h = host(Queue::from_items(vec![
+        QueueItem::new("a", "First"),
+        QueueItem::new("b", "Second"),
+    ]));
+    h.layout();
+    let last = h.widget.row_rect(0, 1).unwrap_or(Rect::ZERO);
+    let pos = Point::new(last.x + 40., last.center().y);
+    h.dispatch(&down(pos));
+    h.focused = Some(h.widget.id());
+    h.dispatch(&key(Key::Delete));
+    h.layout();
+    h.dispatch(&Event::PointerMove(Point::new(pos.x, last.y - 30.)));
+    h.dispatch(&up(pos));
+    assert_eq!(h.widget.len(), 1);
+}
+
+#[test]
+fn queue_touch_targets_keep_their_gap() {
+    let mut h = host_with(queue(), Theme::default_dark(), true);
+    h.layout();
+    let edit = h.widget.edit_rect(0, 0).unwrap_or(Rect::ZERO);
+    let remove = h.widget.remove_rect(0, 0).unwrap_or(Rect::ZERO);
+    assert!(remove.x - edit.right() >= 8. - 0.01);
+    assert!(h.audit().is_empty(), "{:#?}", h.audit());
+}
