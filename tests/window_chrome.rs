@@ -298,3 +298,14 @@ fn title_bar_four_mode_audit_and_colour() {
     assert_eq!(shot.pixel(40, 40), tint);
     assert!(host.audit().is_empty());
 }
+
+#[test]
+fn title_bar_ids_survive_a_relayout() {
+    let handle = WindowHandle::new();
+    let chrome = WindowChrome::custom(40.).with_controls_style(ControlsStyle::Glyphs);
+    let mut host = bar(chrome, &handle);
+    let ids = |node: LayoutNode| node.children.iter().map(|n| n.id).collect::<Vec<_>>();
+    let first = ids(host.layout());
+    assert_eq!(first.len(), 4);
+    assert_eq!(ids(host.layout()), first);
+}
