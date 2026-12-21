@@ -4,7 +4,8 @@ use rusty_gui::font::{self, FontWeight};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{
     Constraints, Event, Insets, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Size,
-    TextBox, Theme, UiContext, Widget, WidgetId, WidgetRole, audit_tree,
+    TextBox, TextEditor, Theme, UiContext, Widget, WidgetId, WidgetRole, audit_tree,
+    scene::Primitive,
 };
 
 fn key_down(key: Key) -> Event {
@@ -899,4 +900,87 @@ fn control_alt_chords_stay_shortcuts() {
     let mut h = field("keep");
     assert!(h.dispatch(&modified(Key::Character('a'), chord)).handled);
     assert_eq!(h.widget.selected_text(), "keep");
+}
+
+/// Painted text runs, top to bottom.
+fn painted_lines<W: Widget>(host: &mut HeadlessHost<W>) -> Vec<(String, Point)> {
+    host.layout();
+    (host.record_scene().commands.iter())
+        .filter_map(|c| match &c.primitive {
+            Primitive::TextRun(run) if !run.text.trim().is_empty() => {
+                Some((run.text.clone(), run.origin))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn wrapped_editor_lines_start_at_a_word_and_keep_the_space_editable() {
+    let text = "Answer waiting questions while you are away,  then say what was decided and why.";
+    let mut wraps = 0;
+    for width in (150..400).step_by(11) {
+        for compact in [false, true] {
+            let editor = TextEditor::new().with_value(text);
+            let mut h = HeadlessHost::new(editor, Theme::default_light(), width, 700, 2., compact);
+            let lines = painted_lines(&mut h);
+            for (line, at) in &lines {
+                assert!(!line.starts_with(' '), "{width}: {line:?}");
+                assert_eq!(at.x, lines[0].1.x, "{width}: {line:?}");
+            }
+            // The text itself is untouched, spaces included.
+            let whole: String = lines.iter().map(|l| l.0.as_str()).collect();
+            assert_eq!(whole, text);
+            assert_eq!(h.widget.value(), text);
+
+            let bounds = h.layout().bounds;
+            let height = font::line_height(if compact { 16. } else { 14. });
+            let first = lines[0].1;
+            h.dispatch(&pointer_down(first));
+            h.dispatch(&pointer_up(first));
+            let mut start = 0;
+            for (line, at) in &lines {
+                // A press on the start of a line lands before its word, not on the space.
+                let press = Point::new(at.x, at.y + height * 0.5);
+                h.dispatch(&pointer_down(press));
+                h.dispatch(&pointer_up(press));
+                assert_eq!(h.widget.caret(), start, "{width}: {line:?}");
+                let caret = h.widget.ime_cursor_rect(&h.context()).unwrap();
+                assert_eq!((caret.x, caret.y), (at.x, at.y), "{width}: {line:?}");
+                start += line.len();
+                // A press past the end keeps the caret on this line, after its space.
+                let press = Point::new(bounds.right() - 1., press.y);
+                h.dispatch(&pointer_down(press));
+                h.dispatch(&pointer_up(press));
+                assert_eq!(h.widget.caret(), start, "{width}: {line:?}");
+                let caret = h.widget.ime_cursor_rect(&h.context()).unwrap();
+                assert_eq!(caret.y, at.y, "{width}: {line:?}");
+                assert!(caret.right() <= bounds.right(), "{width}: {caret:?}");
+            }
+            assert_eq!(start, text.len());
+            // Moving by character crosses every space once, and a selection holds it.
+            h.widget.set_caret(0);
+            for i in 1..=text.len() {
+                h.dispatch(&key_down(Key::ArrowRight));
+                assert_eq!(h.widget.caret(), i);
+            }
+            if let [(line, _), _, ..] = &lines[..] {
+                h.widget.set_caret(line.len());
+                h.dispatch(&Event::KeyDown {
+                    keypad: false,
+                    key: Key::ArrowLeft,
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                });
+                assert_eq!(h.widget.selected_text(), " ");
+                let _ = h.render();
+                h.dispatch(&key_down(Key::Backspace));
+                assert_eq!(h.widget.value().len(), text.len() - 1);
+                wraps += 1;
+            }
+        }
+    }
+    assert!(wraps > 30, "the text must wrap: {wraps}");
 }

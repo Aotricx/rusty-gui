@@ -716,3 +716,24 @@ fn control_alt_shortcuts_reach_the_editor() {
     assert!(h.dispatch(&key(Key::Character('1'), chord)).handled);
     assert_eq!(md(&h).trim_end(), "# keep");
 }
+
+#[test]
+fn wrapped_lines_start_at_a_word() {
+    let text = "Answer waiting questions while you are away,  then say what was decided.";
+    for width in (150..400).step_by(5) {
+        let editor = RichTextEditor::new().with_markdown(text);
+        let mut h = HeadlessHost::new(editor, Theme::default_dark(), width, 700, 2., true);
+        h.layout();
+        let scene = h.record_scene();
+        let lines: Vec<&str> = (scene.commands.iter())
+            .filter_map(|c| match &c.primitive {
+                scene::Primitive::TextRun(run) => Some(run.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        for line in &lines {
+            assert!(!line.starts_with(' '), "{width}: {lines:?}");
+        }
+        assert_eq!(h.widget.doc().plain_text(), text);
+    }
+}
