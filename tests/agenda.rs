@@ -136,3 +136,38 @@ fn range_indicator_clears_the_button_and_keyboard_focus_ring() {
         }
     }
 }
+
+#[test]
+fn every_opening_of_a_free_day_can_be_picked() {
+    let day = SimpleDate::new(2026, 6, 18).unwrap();
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let finder = Availability::new(day, &[]);
+            let count = finder.openings().len();
+            assert_eq!(count, 16);
+            let mut h = HeadlessHost::new(finder, t.clone(), 390, 900, 2., compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let tree = h.layout();
+            let late = tree
+                .children
+                .iter()
+                .find(|n| n.label == "16:30")
+                .unwrap()
+                .bounds
+                .center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            h.dispatch(&Event::PointerDown {
+                pos: late,
+                button,
+                modifiers,
+            });
+            h.dispatch(&Event::PointerUp {
+                pos: late,
+                button,
+                modifiers,
+            });
+            assert_eq!(h.widget.take_selection(), Some(990..1020));
+        }
+    }
+}
