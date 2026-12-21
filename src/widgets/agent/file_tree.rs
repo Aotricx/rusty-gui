@@ -4,8 +4,27 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
     Theme, UiContext, Widget, WidgetId, WidgetRole, font,
+    untrusted::is_path_component,
     widgets::{IconName, draw_icon, label},
 };
+use std::collections::{HashSet, VecDeque};
+
+/// Keeps the entries whose names are single path components, and only the first of each name,
+/// so that a path built from names always leads back to the entry it was built from.
+pub(crate) fn unique_components<T>(items: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
+    let keep: Vec<bool> = {
+        let mut seen = HashSet::new();
+        items
+            .iter()
+            .map(|item| is_path_component(name(item)) && seen.insert(name(item)))
+            .collect()
+    };
+    items
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(item, keep)| keep.then_some(item))
+        .collect()
+}
 
 /// How a file differs from its baseline. Each change has a distinct letter and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +73,7 @@ pub struct FileNode {
     children: Vec<FileNode>,
     expanded: bool,
     loaded: bool,
+    failure: Option<String>,
 }
 impl FileNode {
     /// A leaf file.
@@ -66,18 +86,21 @@ impl FileNode {
             children: Vec::new(),
             expanded: false,
             loaded: true,
+            failure: None,
         }
     }
-    /// A folder with known children.
+    /// A folder with known children. Children whose names are not single path components,
+    /// or repeat an earlier name, are left out.
     #[must_use]
     pub fn folder(name: impl Into<String>, children: Vec<FileNode>) -> Self {
         Self {
             name: name.into(),
             folder: true,
             change: None,
-            children,
+            children: unique_components(children, FileNode::name),
             expanded: false,
             loaded: true,
+            failure: None,
         }
     }
     /// A folder whose children load on first expansion.
@@ -126,20 +149,21 @@ pub struct FileTree {
     list: RowList,
     bounds: Rect,
     activated: Option<String>,
-    load: Option<String>,
+    load: VecDeque<String>,
     opened: Option<String>,
     explorer: bool,
     reveal_on_layout: bool,
     disclosure_pressed: bool,
 }
 impl FileTree {
-    /// Creates a tree from top-level nodes.
+    /// Creates a tree from top-level nodes. Nodes whose names are not single path
+    /// components, or repeat an earlier name, are left out.
     #[must_use]
     pub fn new(roots: Vec<FileNode>) -> Self {
         let mut tree = Self {
             id: WidgetId::next(),
             name: "Files".into(),
-            roots,
+            roots: unique_components(roots, FileNode::name),
             flat: Vec::new(),
             selected: 0,
             hover: None,
@@ -147,7 +171,7 @@ impl FileTree {
             list: RowList::default(),
             bounds: Rect::ZERO,
             activated: None,
-            load: None,
+            load: VecDeque::new(),
             opened: None,
             explorer: false,
             reveal_on_layout: false,
@@ -310,7 +334,25 @@ impl FileTree {
     }
     /// Takes the path of a lazy folder that needs its children via [`Self::set_children`].
     pub fn take_load_requested(&mut self) -> Option<String> {
-        self.load.take()
+        self.load.pop_front()
+    }
+    /// Marks the folder at `path` as failed to load. Its row shows a warning and says why,
+    /// until [`Self::set_children`] fills it or it is requested again.
+    pub fn fail_load(&mut self, path: &str, reason: &str) {
+        self.set_failure(path, Some(reason.to_owned()));
+    }
+    pub(crate) fn set_failure(&mut self, path: &str, failure: Option<String>) {
+        if let Some(indices) = self.find_path(path) {
+            if let Some(node) = self.node_mut(&indices) {
+                node.failure = failure;
+            }
+        }
+    }
+    fn queue_load(&mut self, path: String) {
+        self.set_failure(&path, None);
+        if !self.load.contains(&path) {
+            self.load.push_back(path);
+        }
     }
     /// Supplies children for a lazy folder and shows them.
     pub fn set_children(&mut self, path: &str, children: Vec<FileNode>) {
@@ -322,8 +364,9 @@ impl FileTree {
             .or_else(|| self.find_path(path));
         if let Some(p) = target {
             if let Some(node) = self.node_mut(&p) {
-                node.children = children;
+                node.children = unique_components(children, FileNode::name);
                 node.loaded = true;
+                node.failure = None;
             }
             self.rebuild();
         }
@@ -356,10 +399,10 @@ impl FileTree {
         }
         node.expanded = open;
         let lazy = open && !node.loaded;
-        if lazy {
-            self.load = Some(name);
-        }
         self.rebuild();
+        if lazy {
+            self.queue_load(name);
+        }
         true
     }
     fn expanded_at(&self, row: usize) -> Option<bool> {
@@ -377,7 +420,9 @@ impl FileTree {
                     .and_then(|f| self.node(&f.path))
                     .is_some_and(|n| !n.loaded)
                 {
-                    self.load = self.opened.clone();
+                    if let Some(path) = self.opened.clone() {
+                        self.queue_load(path);
+                    }
                 }
             }
             Some(open) => {
@@ -398,19 +443,37 @@ impl FileTree {
         let Some(f) = self.flat.get(self.selected).cloned() else {
             return;
         };
-        let parent = f.path[..f.path.len() - 1].to_vec();
-        let rows: Vec<usize> = (0..self.flat.len())
-            .filter(|&i| {
-                let g = &self.flat[i];
-                g.path.len() == f.path.len() && g.path[..g.path.len() - 1] == parent[..]
-            })
-            .collect();
-        let keep = f.path.clone();
-        for row in rows.into_iter().rev() {
-            self.set_expanded(row, true);
+        let Some((_, parent)) = f.path.split_last() else {
+            return;
+        };
+        let prefix = self.path_string(parent);
+        let siblings = if parent.is_empty() {
+            &mut self.roots
+        } else {
+            let Some(node) = self.node_mut(parent) else {
+                return;
+            };
+            &mut node.children
+        };
+        let mut loads = Vec::new();
+        let mut changed = false;
+        for node in siblings.iter_mut().filter(|n| n.folder && !n.expanded) {
+            node.expanded = true;
+            changed = true;
+            if !node.loaded {
+                loads.push(if prefix.is_empty() {
+                    node.name.clone()
+                } else {
+                    format!("{prefix}/{}", node.name)
+                });
+            }
         }
-        if let Some(i) = self.flat.iter().position(|g| g.path == keep) {
-            self.selected = i;
+        // One rebuild for the whole batch; it keeps the selected path.
+        if changed {
+            self.rebuild();
+        }
+        for path in loads {
+            self.queue_load(path);
         }
     }
     fn metrics(&self, ctx: &UiContext<'_>) -> (f32, f32) {
@@ -474,9 +537,13 @@ impl FileTree {
         let Some(node) = self.flat.get(i).and_then(|f| self.node(&f.path)) else {
             return String::new();
         };
-        match node.change {
+        let name = match node.change {
             Some(c) => format!("{}, {}", node.name, c.label()),
             None => node.name.clone(),
+        };
+        match &node.failure {
+            Some(reason) => format!("{name}, failed to load: {reason}"),
+            None => name,
         }
     }
     fn row_fill(&self, i: usize, t: &Theme) -> Color {
@@ -573,7 +640,7 @@ impl FileTree {
         let text_x = icon_x + icon_d + s.s2;
         let text_w = (right
             - text_x
-            - if node.change.is_some() {
+            - if node.change.is_some() || node.failure.is_some() {
                 // The shape cue sits one s2 before the badge, with radius s1.
                 badge_w + s.s2 + s.s1 + s.s2
             } else {
@@ -607,7 +674,15 @@ impl FileTree {
                 ink,
             );
         }
-        if let Some(change) = node.change {
+        if node.failure.is_some() {
+            draw_icon(
+                c,
+                Rect::new(right - s.s4, row.center().y - s.s2, s.s4, s.s4),
+                IconName::Warning,
+                t.focus_width * 0.75,
+                p.danger,
+            );
+        } else if let Some(change) = node.change {
             let b = Rect::new(
                 right - badge_w,
                 row.center().y - badge_w * 0.5,
@@ -658,7 +733,7 @@ impl FileTree {
 }
 // Keep a short file extension visible when the base name needs truncation.
 // The ordinary label helper handles dotfiles and exceptionally narrow slots.
-fn short_name(name: &str, width: f32, size: f32) -> Option<String> {
+pub(super) fn short_name(name: &str, width: f32, size: f32) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
     let fits = |s: &str| font::measure_text(s, size, FontWeight::Medium).width <= width;
     if stem.is_empty() || ext.is_empty() || fits(name) {

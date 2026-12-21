@@ -576,6 +576,67 @@ fn test_results_status_glyphs_differ_without_color() {
     assert_ne!(b.data, c.data);
 }
 
+#[test]
+fn test_results_wraps_long_failure_text_instead_of_cutting_it() {
+    let words: Vec<String> = (0..60).map(|i| format!("word{i:02}")).collect();
+    let results = TestResults::new(vec![TestSuite::new(
+        "parser",
+        vec![TestCase::failed(
+            "long",
+            1.,
+            TestFailure::new(words.join(" ")).with_diff("Ok(())", "Err(Trailing)"),
+        )],
+    )]);
+    let mut h = HeadlessHost::new(results, Theme::default_dark(), 360, 2000, 1.0, false);
+    let root = h.layout();
+    assert!(
+        h.widget.row_count() > 2 + 3,
+        "the message takes several rows"
+    );
+    let shown = root
+        .children
+        .iter()
+        .map(|n| n.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for word in &words {
+        assert!(shown.contains(word.as_str()), "{word} is missing");
+    }
+    assert!(h.audit().is_empty());
+}
+
+#[test]
+fn control_nodes_stay_clear_of_row_indices() {
+    let top = |id: WidgetId| id.raw() & u64::from(u32::MAX) > u64::from(u32::MAX - 16);
+    let mut h = host(trace(), true, false);
+    let copy = h.layout();
+    assert!(top(find_node(&copy, "Copy stack trace").expect("copy").id));
+    let mut h = host(results(), true, false);
+    let root = h.layout();
+    assert!(top(find_node(&root, "Show All 5").expect("chip").id));
+}
+
+#[test]
+fn file_tree_star_queues_every_lazy_sibling_and_drops_hostile_names() {
+    let mut h = host(
+        FileTree::new(vec![
+            FileNode::lazy_folder("a"),
+            FileNode::lazy_folder("b"),
+            FileNode::lazy_folder("c"),
+            FileNode::lazy_folder("../up"),
+            FileNode::file("a"),
+        ]),
+        true,
+        false,
+    );
+    assert_eq!(h.widget.visible_paths(), ["a", "b", "c"]);
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h.dispatch(&key(Key::Character('*')));
+    let loads: Vec<_> = std::iter::from_fn(|| h.widget.take_load_requested()).collect();
+    assert_eq!(loads, ["a", "b", "c"]);
+}
+
 // ============================================================ ActivityIndicator
 
 fn each_indicator(mut f: impl FnMut(IndicatorStyle)) {
@@ -1308,4 +1369,22 @@ fn voice_controls_fit_demo_and_phone_panels() {
             }
         }
     }
+}
+
+#[test]
+fn voice_push_to_talk_closes_the_microphone_after_arrows_while_held() {
+    let mut h = host(voice().with_mode(TalkMode::PushToTalk), true, false);
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h.dispatch(&key(Key::Character(' ')));
+    assert!(h.widget.is_talking());
+    for k in [Key::ArrowRight, Key::End, Key::ArrowLeft] {
+        h.dispatch(&key(k));
+    }
+    h.dispatch(&key_up(Key::Character(' ')));
+    assert!(!h.widget.is_talking());
+    assert_eq!(
+        h.widget.take_events(),
+        vec![VoiceEvent::TalkStart, VoiceEvent::TalkEnd]
+    );
 }

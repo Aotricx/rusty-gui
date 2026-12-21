@@ -176,3 +176,92 @@ fn loading_failure_can_be_retried_and_tree_tracks_directory() {
     assert!(h.widget.open("Project/Design"));
     assert_eq!(find(&h.layout(), "FileTree").unwrap().children.len(), 3);
 }
+
+#[test]
+fn hostile_and_repeated_names_never_reach_a_request() {
+    let hostile = [
+        "../..",
+        "a/b",
+        "a\\b",
+        "..",
+        ".",
+        "",
+        "x\u{202E}y",
+        "line\nbreak",
+    ];
+    let mut h = HeadlessHost::new(
+        FileBrowser::lazy("Project"),
+        Theme::default_dark(),
+        1024,
+        680,
+        2.,
+        false,
+    );
+    h.widget.take_request();
+    let mut entries: Vec<_> = hostile
+        .iter()
+        .map(|name| BrowserEntry::lazy_file(*name, "1 B"))
+        .collect();
+    entries.extend(hostile.iter().map(|name| BrowserEntry::lazy_folder(*name)));
+    entries.push(BrowserEntry::lazy_file("ok.txt", "1 B"));
+    entries.push(BrowserEntry::lazy_file("ok.txt", "2 B"));
+    h.widget.supply_folder("Project", entries);
+    assert_eq!(h.widget.visible_count(), 1);
+    for name in hostile {
+        assert!(!h.widget.open(&format!("Project/{name}")), "{name:?}");
+    }
+    assert_eq!(h.widget.take_request(), None);
+}
+#[test]
+fn a_root_name_is_reduced_to_one_component() {
+    let h = FileBrowser::new("../secret/Project", vec![]);
+    assert_eq!(h.current_path(), "Project");
+}
+#[test]
+fn a_failed_load_elsewhere_and_a_failed_preview_say_why() {
+    let mut h = HeadlessHost::new(browser(), Theme::default_dark(), 1050, 640, 2., false);
+    assert!(h.widget.open("Workspace/Inbox"));
+    h.widget.take_request();
+    assert!(h.widget.open("Workspace/Projects"));
+    h.widget.fail_folder("Workspace/Inbox", "Permission denied");
+    assert!(find(&h.layout(), "Workspace/Inbox: Permission denied").is_some());
+    assert!(find(&h.layout(), "Inbox, failed to load: Permission denied").is_some());
+    assert!(h.audit().is_empty());
+
+    assert!(h.widget.open("Workspace/Readme.txt"));
+    h.widget.take_request();
+    let loading = h.render().data;
+    h.widget
+        .fail_preview("Workspace/Readme.txt", "Could not read file");
+    assert!(h.render().data != loading);
+}
+#[test]
+fn word_movement_keys_in_search_keep_the_folder() {
+    let mut h = HeadlessHost::new(browser(), Theme::default_dark(), 1050, 640, 2., false);
+    assert!(h.widget.open("Workspace/Projects"));
+    click(&mut h, "Search");
+    h.dispatch(&Event::TextInput("two words".into()));
+    for (key, modifiers) in [
+        (
+            Key::ArrowLeft,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        ),
+        (
+            Key::ArrowRight,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        ),
+    ] {
+        h.dispatch(&Event::KeyDown {
+            keypad: false,
+            key,
+            modifiers,
+        });
+        assert_eq!(h.widget.current_path(), "Workspace/Projects");
+    }
+}

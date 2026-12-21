@@ -166,6 +166,10 @@ impl Conversation {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+    /// Takes the link the user followed in any response. The host decides whether to open it.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        self.items.iter_mut().find_map(Message::take_activated_link)
+    }
     /// Mutable access to a message. Its cached height is re-measured on the next layout.
     pub fn message_mut(&mut self, index: usize) -> Option<&mut Message> {
         if let Some(m) = self.measured.get_mut(index) {
@@ -323,6 +327,7 @@ impl Widget for Conversation {
             self.fit_width = content_w;
             self.measured.iter_mut().for_each(|m| *m = false);
         }
+        let seen = self.visible_indices();
         self.visible.clear();
         let n = self.items.len();
         for _ in 0..4 {
@@ -350,6 +355,12 @@ impl Widget for Conversation {
                 }
                 if !self.measured[i] || self.items[i].is_streaming() {
                     let h = self.items[i].fit(content_w, ctx);
+                    let grew = h - self.heights[i];
+                    // A message met while scrolling up starts above the view: hold what is
+                    // below it still. One already on screen keeps its top instead.
+                    if !self.stuck && !seen.contains(&i) && top < self.offset {
+                        self.offset = (self.offset + grew).max(0.);
+                    }
                     changed |= self.set_height(i, h, gap);
                 }
                 i += 1;
@@ -416,7 +427,7 @@ impl Widget for Conversation {
         if n == 0 {
             nodes.push(
                 LayoutNode::new(
-                    WidgetId::next(),
+                    self.id.derived(0),
                     &self.empty_title,
                     WidgetRole::Text,
                     r.inset(crate::Insets::all(pad)),
@@ -539,6 +550,31 @@ impl Widget for Conversation {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
+        // An open reaction picker reaches over neighbouring messages, so it sees the pointer
+        // before they do.
+        let down = matches!(e, Event::PointerDown { .. });
+        if down
+            || matches!(
+                e,
+                Event::PointerMove(_) | Event::PointerUp { .. } | Event::MultiClick { .. }
+            )
+        {
+            let open = self.visible.iter().map(|&(i, _)| i);
+            if let Some(i) = open.into_iter().find(|&i| self.items[i].picker_open()) {
+                let mut ic = self.item_ctx(ctx, i);
+                if down {
+                    ic.focused = Some(self.items[i].id());
+                }
+                let mut r = self.items[i].handle_event(e, &ic);
+                if r.handled {
+                    if down {
+                        self.focus = Some(Focus::Message(i));
+                        r.request_focus = true;
+                    }
+                    return r;
+                }
+            }
+        }
         match *e {
             Event::Scroll {
                 pos,

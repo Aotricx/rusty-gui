@@ -260,7 +260,14 @@ impl TaskItem {
 }
 
 fn file_key(task: usize, file: usize) -> u64 {
-    ((task as u64 + 1) << 16) | (file as u64 + 1)
+    ((task as u64 + 1) << 32) | (file as u64 + 1)
+}
+
+/// The task and file a [`file_key`] names; `None` for header and task keys.
+fn file_of(key: u64) -> Option<(usize, usize)> {
+    let task = (key >> 32).checked_sub(1)?;
+    let file = (key & 0xFFFF_FFFF).checked_sub(1)?;
+    Some((task as usize, file as usize))
 }
 
 /// A card of tasks with status, a done/total count and expandable file references.
@@ -480,20 +487,29 @@ impl Model for TaskList {
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
         if key == 0 {
             self.open = !self.open;
-        } else if key < 1 << 16 {
-            if let Some(e) = self.expanded.get_mut((key - 1) as usize) {
-                *e = !*e;
-            }
-        } else {
-            let task = ((key >> 16) - 1) as usize;
-            let file = ((key & 0xFFFF) - 1) as usize;
+        } else if let Some((task, file)) = file_of(key) {
             self.opened = self
                 .tasks
                 .get(task)
                 .and_then(|t| t.files.get(file))
                 .cloned();
+        } else if let Some(e) = self.expanded.get_mut((key - 1) as usize) {
+            *e = !*e;
         }
         EventResponse::HANDLED_REPAINT
     }
 }
 model_widget!(TaskList);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_keys_survive_more_than_sixteen_bits_of_files() {
+        for (task, file) in [(0, 0), (0, 65_535), (3, 70_000), (65_535, 1)] {
+            assert_eq!(file_of(file_key(task, file)), Some((task, file)));
+        }
+        assert_eq!(file_of(7), None);
+    }
+}

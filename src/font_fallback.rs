@@ -540,6 +540,7 @@ thread_local! {
 }
 
 /// Marks this thread as running native windows: it no longer waits for fallback faces.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) fn mark_native_thread() {
     NATIVE_THREAD.set(true);
 }

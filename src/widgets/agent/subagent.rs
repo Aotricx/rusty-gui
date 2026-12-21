@@ -112,6 +112,14 @@ impl Subagent {
     /// Opens or closes the transcript.
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
+        self.drop_hidden_focus();
+    }
+    /// A closed transcript must not keep keys going to a tool call nobody can see.
+    fn drop_hidden_focus(&mut self) {
+        if !self.open && self.focus.is_some_and(|i| i > 0) {
+            self.focus = None;
+            self.capture = None;
+        }
     }
     /// Whether the transcript is visible.
     #[must_use]
@@ -170,7 +178,7 @@ impl Subagent {
         if i == 0 {
             let r = self.card.handle_event(e, &cc);
             if self.card.take_open_requested() {
-                self.open = !self.open;
+                self.set_open(!self.open);
                 return r.merge(EventResponse::HANDLED_REPAINT);
             }
             r
@@ -183,6 +191,9 @@ impl Subagent {
 impl Widget for Subagent {
     fn id(&self) -> WidgetId {
         self.id
+    }
+    fn wants_tick(&self) -> bool {
+        self.card.wants_tick() || (self.open && self.calls.iter().any(Widget::wants_tick))
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let w = if c.max_width.is_finite() {
@@ -399,7 +410,7 @@ impl Widget for Subagent {
             return match action {
                 AccessAction::Focus => focus,
                 AccessAction::Press => {
-                    self.open = !self.open;
+                    self.set_open(!self.open);
                     focus
                 }
                 AccessAction::Expand if !self.open => {
@@ -407,7 +418,7 @@ impl Widget for Subagent {
                     focus
                 }
                 AccessAction::Collapse if self.open => {
-                    self.open = false;
+                    self.set_open(false);
                     focus
                 }
                 _ => EventResponse::IGNORED,

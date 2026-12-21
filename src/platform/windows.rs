@@ -61,9 +61,12 @@ fn is_altgr_text(ctrl: bool, right_alt: bool, produced: i32, first: u16) -> bool
     ctrl && right_alt && (produced < 0 || (produced > 0 && first >= 0x20 && first != 0x7f))
 }
 
+/// A window command queued from another thread.
+type Deferred<T> = Box<dyn FnOnce(&mut T) + Send>;
+
 /// Runs every callback, containing panics, which must not cross into the system's window
 /// procedure. Returns whether one panicked.
-fn run_isolated<T>(callbacks: Vec<Box<dyn FnOnce(&mut T) + Send>>, target: &mut T) -> bool {
+fn run_isolated<T>(callbacks: Vec<Deferred<T>>, target: &mut T) -> bool {
     let mut panicked = false;
     for callback in callbacks {
         let run = std::panic::AssertUnwindSafe(|| callback(target));
@@ -1842,7 +1845,7 @@ mod tests {
 
     #[test]
     fn a_panicking_callback_does_not_stop_the_others() {
-        let callbacks: Vec<Box<dyn FnOnce(&mut u32) + Send>> = vec![
+        let callbacks: Vec<Deferred<u32>> = vec![
             Box::new(|n| *n += 1),
             Box::new(|_| std::panic::resume_unwind(Box::new(()))),
             Box::new(|n| *n += 1),

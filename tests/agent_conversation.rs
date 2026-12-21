@@ -1164,3 +1164,349 @@ fn conversation_short_history_starts_at_the_top_padding() {
         assert_eq!(first.bounds.y, c.theme.spacing.s4);
     });
 }
+
+#[test]
+fn a_link_pressed_while_tokens_arrive_still_activates() {
+    matrix(|c| {
+        let mut s = StreamingText::streaming();
+        s.push("See [the notes](https://example.com/notes).\n\n");
+        let h = s.fit(400., c);
+        let r = Rect::new(24., 24., 400., h);
+        let n = s.layout(r, c);
+        let at = find(&n, "Link").expect("link").bounds.center();
+        s.handle_event(&press(at), c);
+        s.push("More text arrives.");
+        let h = s.fit(400., c);
+        s.layout(Rect::new(24., 24., 400., h), c);
+        s.handle_event(&release(at), c);
+        assert_eq!(
+            s.take_activated_link().as_deref(),
+            Some("https://example.com/notes")
+        );
+    });
+}
+
+/// Clipboard whose contents stay readable after a widget takes it.
+#[derive(Clone, Default)]
+struct Written(Rc<RefCell<String>>);
+impl Clipboard for Written {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(Some(self.0.borrow().clone()))
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        *self.0.borrow_mut() = text.to_owned();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_response_link_reaches_the_host_once_and_only_when_safe() {
+    matrix(|c| {
+        let mut conv = Conversation::new();
+        conv.push(Message::assistant(
+            "[Docs](https://example.com/docs) [Run](javascript:alert(1))",
+        ));
+        let v = Rect::new(0., 0., 560., 400.);
+        let n = conv.layout(v, c);
+        let link = find(&n, "Link").expect("link");
+        assert_eq!(
+            sem(link).description.as_deref(),
+            Some("https://example.com/docs")
+        );
+        click(&mut conv, link.bounds.center(), c);
+        assert_eq!(
+            conv.take_activated_link().as_deref(),
+            Some("https://example.com/docs")
+        );
+        assert_eq!(conv.take_activated_link(), None);
+        conv.handle_accessibility_action(link.id, &AccessAction::Press, c);
+        assert!(conv.take_activated_link().is_some());
+    });
+}
+
+#[test]
+fn response_links_are_reachable_with_tab() {
+    matrix(|c| {
+        let mut m = Message::assistant("[Docs](https://example.com/docs)");
+        let h = m.fit(400., c);
+        m.layout(Rect::new(0., 0., 400., h), c);
+        assert!(m.is_focusable());
+        m.focus_edge(true);
+        let fc = focused(c, m.id());
+        m.handle_event(&key(Key::Enter), &fc);
+        assert!(m.take_activated_link().is_some());
+    });
+}
+
+#[test]
+fn copy_while_streaming_writes_the_text_on_screen() {
+    matrix(|c| {
+        let clip = Written::default();
+        let mut m = Message::assistant_streaming()
+            .with_actions(MessageActions::standard().with_clipboard(clip.clone()));
+        m.push_token("Partial ");
+        m.push_token("answer");
+        let h = m.fit(400., c);
+        let r = Rect::new(0., 100., 400., h);
+        m.layout(r, c);
+        m.handle_event(&Event::PointerMove(r.center()), c);
+        let n = m.layout(r, c);
+        let copy = find(&n, "Copy message").expect("copy").bounds.center();
+        click(&mut m, copy, c);
+        assert_eq!(clip.0.borrow().as_str(), "Partial answer");
+        assert_eq!(m.take_action(), Some(MessageActionEvent::Copy));
+    });
+}
+
+#[test]
+fn a_repeated_regenerate_press_queues_one_command() {
+    matrix(|c| {
+        let mut m = Message::assistant("Done").with_actions(MessageActions::standard());
+        let h = m.fit(400., c);
+        let r = Rect::new(0., 100., 400., h);
+        m.layout(r, c);
+        m.handle_event(&Event::PointerMove(r.center()), c);
+        let n = m.layout(r, c);
+        let at = find(&n, "Regenerate response").expect("button").bounds;
+        click(&mut m, at.center(), c);
+        click(&mut m, at.center(), c);
+        assert_eq!(m.take_action(), Some(MessageActionEvent::Regenerate));
+        assert_eq!(m.take_action(), None);
+    });
+}
+
+#[test]
+fn the_reaction_picker_of_a_message_works_with_a_pointer() {
+    matrix(|c| {
+        let mut m = Message::assistant("Done").with_actions(
+            MessageActions::new([MessageAction::React]).with_reactions(["Agree", "Disagree"]),
+        );
+        let h = m.fit(400., c);
+        let r = Rect::new(0., 200., 400., h);
+        m.layout(r, c);
+        m.handle_event(&Event::PointerMove(r.center()), c);
+        let n = m.layout(r, c);
+        let open = find(&n, "Add reaction").expect("button").bounds.center();
+        click(&mut m, open, c);
+        let n = m.layout(r, c);
+        let choice = find(&n, "Disagree").expect("choice").bounds.center();
+        click(&mut m, choice, c);
+        assert_eq!(m.take_action(), Some(MessageActionEvent::React(1)));
+    });
+}
+
+#[test]
+fn citations_show_the_host_a_link_really_leads_to() {
+    for (url, host) in [
+        ("https://google.com@evil.example/a", "evil.example"),
+        ("https://www.example.com/docs", "example.com"),
+        ("javascript:x://google.com", ""),
+        ("file:///etc/passwd", ""),
+    ] {
+        assert_eq!(Citation::new("t", url, "s").host(), host, "{url}");
+    }
+    matrix(|c| {
+        let mut w = InlineCitation::new(1, Citation::new("t", "javascript:x://google.com", "s"));
+        let fc = focused(c, w.id());
+        w.layout(Rect::new(0., 0., 44., 44.), &fc);
+        w.handle_event(&key(Key::Enter), &fc);
+        assert_eq!(w.take_activated(), None);
+    });
+}
+
+#[test]
+fn citation_card_repaints_on_hover_changes_and_opens_on_long_press() {
+    matrix(|c| {
+        let mut w = InlineCitation::new(1, cites().remove(0));
+        let r = Rect::new(40., 200., 44., 44.);
+        w.layout(r, c);
+        let away = Event::PointerMove(Point::new(400., 10.));
+        assert!(!w.handle_event(&away, c).needs_repaint);
+        w.handle_event(&Event::ContextMenu { pos: r.center() }, c);
+        assert!(w.is_card_open());
+    });
+}
+
+#[test]
+fn layout_keeps_node_ids_from_one_pass_to_the_next() {
+    fn ids(n: &LayoutNode, out: &mut Vec<WidgetId>) {
+        out.push(n.id);
+        n.children.iter().for_each(|c| ids(c, out));
+    }
+    fn stable(w: &mut dyn Widget, r: Rect, c: &UiContext<'_>) {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        ids(&w.layout(r, c), &mut a);
+        ids(&w.layout(r, c), &mut b);
+        assert_eq!(a, b);
+    }
+    matrix(|c| {
+        let r = Rect::new(20., 20., 440., 300.);
+        let mut message = Message::user("Hi")
+            .with_author("Ada Lovelace")
+            .with_attachments(["a.txt", "b.txt"]);
+        stable(&mut message, r, c);
+        stable(&mut ReasoningEffort::standard(), r, c);
+        let mut prompt = PromptInput::new().with_attachments(["a.txt"]);
+        stable(&mut prompt, r, c);
+        let mut card = InlineCitation::new(1, cites().remove(0));
+        card.layout(r, c);
+        card.handle_event(&Event::ContextMenu { pos: r.center() }, c);
+        stable(&mut card, r, c);
+    });
+}
+
+#[test]
+fn the_second_click_of_a_double_click_does_not_stop_the_reply_just_sent() {
+    matrix(|c| {
+        let mut w = PromptInput::new().with_value("Hello");
+        let h = w.fit(520., c);
+        let r = Rect::new(20., 20., 520., h);
+        let n = w.layout(r, c);
+        let send = find(&n, "Send message").expect("send").bounds.center();
+        click(&mut w, send, c);
+        assert!(w.take_submitted().is_some());
+        w.set_generating(true);
+        w.layout(r, c);
+        w.handle_event(&press(send), c);
+        w.handle_event(
+            &Event::MultiClick {
+                pos: send,
+                button: MouseButton::Left,
+                count: 2,
+                modifiers: Modifiers::default(),
+            },
+            c,
+        );
+        w.handle_event(&release(send), c);
+        assert!(!w.take_stop_requested());
+    });
+}
+
+#[test]
+fn only_the_primary_button_presses_artifact_actions() {
+    matrix(|c| {
+        let mut w = ArtifactCard::markdown("notes.md", "# Notes");
+        let r = Rect::new(20., 20., 480., 360.);
+        w.layout(r, c);
+        let at = w.action_bounds(ArtifactAction::Download).center();
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            let modifiers = Modifiers::default();
+            w.handle_event(
+                &Event::PointerDown {
+                    pos: at,
+                    button,
+                    modifiers,
+                },
+                c,
+            );
+            w.handle_event(
+                &Event::PointerUp {
+                    pos: at,
+                    button,
+                    modifiers,
+                },
+                c,
+            );
+        }
+        assert!(w.take_actions().is_empty());
+    });
+}
+
+#[test]
+fn a_clipped_file_name_keeps_its_extension() {
+    let pixels = |name: &str| {
+        let theme = Theme::default_dark();
+        let mut h = rusty_gui::platform::headless::HeadlessHost::new(
+            Message::user("x").with_attachments([name]),
+            theme,
+            240,
+            200,
+            2.,
+            false,
+        );
+        let ctx = h.context();
+        h.widget.fit(240., &ctx);
+        h.layout();
+        h.render().data
+    };
+    let stem = "quarterly-report-final-final".repeat(3);
+    assert!(pixels(&format!("{stem}.exe")) != pixels(&format!("{stem}.pdf")));
+}
+
+#[test]
+fn scrolling_up_past_unmeasured_messages_does_not_jump() {
+    matrix(|c| {
+        let mut conv = Conversation::new();
+        for i in 0..40 {
+            conv.push(Message::assistant(format!(
+                "Message {i}\n\n{}",
+                "A paragraph long enough to wrap over several lines. ".repeat(12)
+            )));
+        }
+        let v = Rect::new(0., 0., 420., 400.);
+        conv.layout(v, c);
+        for _ in 0..60 {
+            let shown = conv.visible_indices();
+            let Some(anchor) = shown.end.checked_sub(1) else {
+                panic!("nothing shown");
+            };
+            let before = conv.message(anchor).expect("message").bounds().y;
+            conv.handle_event(
+                &Event::Scroll {
+                    pos: v.center(),
+                    delta_x: 0.,
+                    delta_y: -60.,
+                    modifiers: Modifiers::default(),
+                },
+                c,
+            );
+            conv.layout(v, c);
+            if conv.scroll_offset() <= 0. {
+                break;
+            }
+            if conv.visible_indices().contains(&anchor) {
+                let after = conv.message(anchor).expect("message").bounds().y;
+                assert!((after - before - 60.).abs() < 1., "{before} -> {after}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_revealed_secret_hides_again_on_submit_blur_and_clear() {
+    matrix(|c| {
+        let mut w = SecureInput::new("API key");
+        w.layout(Rect::new(0., 0., 320., c.control_height()), c);
+        let fc = focused(c, w.id());
+        w.set_value("secret");
+        w.set_revealed(true);
+        w.handle_event(&key(Key::Enter), &fc);
+        assert!(!w.is_revealed());
+        w.set_revealed(true);
+        w.handle_event(&Event::FocusLost, c);
+        assert!(!w.is_revealed());
+        w.set_revealed(true);
+        w.clear();
+        assert!(!w.is_revealed());
+    });
+}
+
+#[test]
+fn resting_the_pointer_over_an_open_model_list_does_not_repaint() {
+    matrix(|c| {
+        let many: Vec<ModelOption> = (0..5_000)
+            .map(|i| ModelOption::new(format!("m{i}"), format!("Model {i}"), "Acme"))
+            .collect();
+        let mut w = ModelSelector::new(many);
+        w.set_viewport(Rect::new(0., 0., 640., 520.));
+        let r = Rect::new(24., 40., 200., c.control_height());
+        w.layout(r, c);
+        click(&mut w, r.center(), c);
+        let n = w.layout(r, c);
+        let row = find(&n, "Model 1").expect("row").bounds.center();
+        w.handle_event(&Event::PointerMove(row), c);
+        assert!(!w.handle_event(&Event::PointerMove(row), c).needs_repaint);
+        click(&mut w, row, c);
+        assert_eq!(w.selected().map(|m| m.name.as_str()), Some("Model 1"));
+    });
+}

@@ -1,12 +1,14 @@
 //! Compact artifact preview card with open, copy and download actions.
+use super::file_tree::short_name;
 use super::kit::{Copier, StopLook, command, focus_ring, panel};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
-    EventResponse, FontWeight, Insets, Key, LayoutNode, Point, Rect, Semantics, Size, Theme,
-    UiContext, Widget, WidgetId, WidgetRole,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    Theme, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::Clipboard,
     font,
     markdown::Language,
+    untrusted::display_text,
     widgets::{CodeBlock, IconName, MarkdownView, Table, TableColumn, TableRow, label},
 };
 
@@ -49,6 +51,29 @@ pub enum ArtifactAction {
     Download,
 }
 
+/// The widget inside a card. Markdown keeps its type so its links can reach the host.
+enum Preview {
+    Markdown(Box<MarkdownView>),
+    Other(Box<dyn Widget>),
+}
+impl std::ops::Deref for Preview {
+    type Target = dyn Widget;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Markdown(view) => view.as_ref(),
+            Self::Other(widget) => widget.as_ref(),
+        }
+    }
+}
+impl std::ops::DerefMut for Preview {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Markdown(view) => view.as_mut(),
+            Self::Other(widget) => widget.as_mut(),
+        }
+    }
+}
+
 /// A card with a title, kind badge, actions and a live preview built from existing widgets.
 ///
 /// Code and plain-text previews use [`CodeBlock`], which already provides its own copy control, so
@@ -58,7 +83,7 @@ pub struct ArtifactCard {
     bounds: Rect,
     title: String,
     kind: ArtifactKind,
-    preview: Box<dyn Widget>,
+    preview: Preview,
     preview_rect: Rect,
     preview_focused: bool,
     preview_height: f32,
@@ -80,12 +105,7 @@ impl std::fmt::Debug for ArtifactCard {
     }
 }
 impl ArtifactCard {
-    fn build(
-        title: String,
-        kind: ArtifactKind,
-        preview: Box<dyn Widget>,
-        copy_text: String,
-    ) -> Self {
+    fn build(title: String, kind: ArtifactKind, preview: Preview, copy_text: String) -> Self {
         let mut actions = vec![ArtifactAction::Open];
         if !matches!(
             kind,
@@ -119,7 +139,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Image,
-            Box::new(image),
+            Preview::Other(Box::new(image)),
             String::new(),
         )
     }
@@ -134,7 +154,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Code,
-            Box::new(CodeBlock::new(language, source.clone())),
+            Preview::Other(Box::new(CodeBlock::new(language, source.clone()))),
             source,
         )
     }
@@ -145,7 +165,9 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Text,
-            Box::new(CodeBlock::new(Language::Plain, text.clone()).line_numbers(false)),
+            Preview::Other(Box::new(
+                CodeBlock::new(Language::Plain, text.clone()).line_numbers(false),
+            )),
             text,
         )
     }
@@ -156,7 +178,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Markdown,
-            Box::new(MarkdownView::new(&source)),
+            Preview::Markdown(Box::new(MarkdownView::new(&source))),
             source,
         )
     }
@@ -175,7 +197,7 @@ impl ArtifactCard {
         Self::build(
             title.into(),
             ArtifactKind::Table,
-            Box::new(Table::new(columns, rows)),
+            Preview::Other(Box::new(Table::new(columns, rows))),
             tsv,
         )
     }
@@ -224,6 +246,14 @@ impl ArtifactCard {
             .position(|a| *a == action)
             .map_or(Rect::ZERO, |i| self.rects[i])
     }
+    /// Takes the link the user followed in a Markdown preview, only ever a safe one. The host
+    /// decides whether to open it.
+    pub fn take_activated_link(&mut self) -> Option<String> {
+        match &mut self.preview {
+            Preview::Markdown(view) => view.take_activated_link(),
+            Preview::Other(_) => None,
+        }
+    }
     /// Rectangle of the embedded preview after layout.
     #[must_use]
     pub fn preview_bounds(&self) -> Rect {
@@ -249,6 +279,7 @@ impl ArtifactCard {
         match a {
             ArtifactAction::Open => "Open",
             ArtifactAction::Copy if self.copier.copied() => "Copied",
+            ArtifactAction::Copy if self.copier.failed() => "Copy failed",
             ArtifactAction::Copy => "Copy",
             ArtifactAction::Download => "Download",
         }
@@ -398,10 +429,13 @@ impl Widget for ArtifactCard {
             .first()
             .filter(|r| r.y < head_y + ch)
             .map_or(inner.right() - s.s3 + s.s2, |r| r.x);
+        let title_w = (first_action - left - s.s2).max(0.);
+        let title = display_text(&self.title);
+        let short = short_name(&title, title_w, t.type_scale.copy_lg);
         label(
             c,
-            Rect::new(left, head_y, (first_action - left - s.s2).max(0.), ch),
-            &self.title,
+            Rect::new(left, head_y, title_w, ch),
+            short.as_deref().unwrap_or(&title),
             t.type_scale.copy_lg,
             p.text,
             false,
@@ -410,6 +444,8 @@ impl Widget for ArtifactCard {
             let icon = Self::action_icon(*a).map(|icon| {
                 if *a == ArtifactAction::Copy && self.copier.copied() {
                     IconName::Check
+                } else if *a == ArtifactAction::Copy && self.copier.failed() {
+                    IconName::Warning
                 } else {
                     icon
                 }
@@ -469,8 +505,12 @@ impl Widget for ArtifactCard {
                     ..EventResponse::IGNORED
                 });
             }
-            Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } => {
+            Event::PointerDown { pos, button, .. } | Event::MultiClick { pos, button, .. } => {
                 if let Some(i) = self.hit(*pos) {
+                    // Only the primary button presses the actions.
+                    if *button != MouseButton::Left {
+                        return EventResponse::IGNORED;
+                    }
                     self.hover = Some(i);
                     self.pressed = Some(i);
                     self.cursor = i;
@@ -498,7 +538,11 @@ impl Widget for ArtifactCard {
                     ..EventResponse::IGNORED
                 };
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
                 if let Some(i) = self.pressed.take() {
                     self.hover = self.hit(*pos);
                     if self.hover == Some(i) {

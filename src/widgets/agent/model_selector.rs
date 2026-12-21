@@ -69,6 +69,9 @@ pub struct ModelSelector {
     search: SearchField,
     query: String,
     rows: Vec<Row>,
+    /// Top of every row and the height of them all, as last placed.
+    tops: Vec<f32>,
+    content: f32,
     active: Option<usize>,
     scroll: f32,
     pop: Pop,
@@ -105,6 +108,8 @@ impl ModelSelector {
             search: SearchField::new().with_placeholder("Search models"),
             query: String::new(),
             rows: Vec::new(),
+            tops: Vec::new(),
+            content: 0.,
             active: None,
             scroll: 0.,
             pop: Pop::new(),
@@ -218,16 +223,20 @@ impl ModelSelector {
             Row::Option(_) => Self::row_h(ctx),
         }
     }
-    fn content_h(&self, ctx: &UiContext<'_>) -> f32 {
+    /// Positions the rows once per placement, so lookups stay constant time.
+    fn measure_rows(&mut self, ctx: &UiContext<'_>) {
         let g = crate::widgets::option_gap(ctx);
-        (0..self.rows.len())
-            .map(|i| self.row_height(i, ctx) + g)
-            .sum::<f32>()
-            - if self.rows.is_empty() { 0. } else { g }
+        let mut y = 0.;
+        let mut tops = Vec::with_capacity(self.rows.len());
+        for i in 0..self.rows.len() {
+            tops.push(y);
+            y += self.row_height(i, ctx) + g;
+        }
+        self.content = if tops.is_empty() { 0. } else { y - g };
+        self.tops = tops;
     }
-    fn row_top(&self, i: usize, ctx: &UiContext<'_>) -> f32 {
-        let g = crate::widgets::option_gap(ctx);
-        (0..i).map(|k| self.row_height(k, ctx) + g).sum()
+    fn row_top(&self, i: usize) -> f32 {
+        self.tops.get(i).copied().unwrap_or(0.)
     }
     fn popup_width(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s8 * 11.
@@ -246,7 +255,7 @@ impl ModelSelector {
         if self.rows.is_empty() {
             Self::row_h(ctx)
         } else {
-            self.content_h(ctx).min(self.max_list(ctx))
+            self.content.min(self.max_list(ctx))
         }
     }
     fn popup_size(&self, ctx: &UiContext<'_>) -> Size {
@@ -257,6 +266,7 @@ impl ModelSelector {
         )
     }
     fn place(&mut self, ctx: &UiContext<'_>) {
+        self.measure_rows(ctx);
         let size = self.popup_size(ctx);
         let r = self.pop.open(
             self.trigger,
@@ -279,7 +289,7 @@ impl ModelSelector {
             r.width - 2. * s.s2,
             self.list_h(ctx),
         );
-        let max = (self.content_h(ctx) - self.list.height).max(0.);
+        let max = (self.content - self.list.height).max(0.);
         self.scroll = self.scroll.clamp(0., max);
     }
     fn open(&mut self, ctx: &UiContext<'_>) {
@@ -296,7 +306,7 @@ impl ModelSelector {
     fn row_rect(&self, i: usize, ctx: &UiContext<'_>) -> Rect {
         Rect::new(
             self.list.x,
-            self.list.y + self.row_top(i, ctx) - self.scroll,
+            self.list.y + self.row_top(i) - self.scroll,
             self.list.width,
             self.row_height(i, ctx),
         )
@@ -305,19 +315,21 @@ impl ModelSelector {
         if !self.list.contains_half_open(p) {
             return None;
         }
-        (0..self.rows.len()).find(|&i| {
-            matches!(self.rows[i], Row::Option(_)) && self.row_rect(i, ctx).contains_half_open(p)
-        })
+        let y = p.y - self.list.y + self.scroll;
+        let i = self.tops.partition_point(|&top| top <= y).checked_sub(1)?;
+        (matches!(self.rows.get(i), Some(Row::Option(_)))
+            && self.row_rect(i, ctx).contains_half_open(p))
+        .then_some(i)
     }
     fn reveal(&mut self, ctx: &UiContext<'_>) {
         let Some(i) = self.active else { return };
-        let top = self.row_top(i, ctx);
+        let top = self.row_top(i);
         let bottom = top + self.row_height(i, ctx);
         if top < self.scroll {
             self.scroll = top;
             // Keep the group header in view when moving to its first option.
             if i > 0 && matches!(self.rows[i - 1], Row::Header(_)) {
-                self.scroll = self.row_top(i - 1, ctx);
+                self.scroll = self.row_top(i - 1);
             }
         } else if bottom > self.scroll + self.list.height {
             self.scroll = bottom - self.list.height;
@@ -404,7 +416,7 @@ impl Widget for ModelSelector {
                 }
                 match &self.rows[i] {
                     Row::Header(h) => rows.push(
-                        LayoutNode::new(WidgetId::next(), h.clone(), WidgetRole::Text, rr)
+                        LayoutNode::new(self.id.derived(i as u32), h.clone(), WidgetRole::Text, rr)
                             .with_semantics(Semantics::new(AccessRole::StaticText).named(h.clone()))
                             .with_contrast(p.muted, p.surface_overlay, false),
                     ),
@@ -443,7 +455,7 @@ impl Widget for ModelSelector {
             if self.rows.is_empty() {
                 rows.push(
                     LayoutNode::new(
-                        WidgetId::next(),
+                        self.id.derived(u32::MAX),
                         "No matching models",
                         WidgetRole::Text,
                         self.list,
@@ -455,7 +467,7 @@ impl Widget for ModelSelector {
                 );
             }
             let list = LayoutNode::new(
-                WidgetId::next(),
+                self.id.derived(u32::MAX - 1),
                 "Model list",
                 WidgetRole::Container,
                 self.list,
@@ -671,13 +683,18 @@ impl Widget for ModelSelector {
                     return repaint;
                 }
                 Event::PointerMove(pos) => {
+                    let before = (self.active, self.hover_trigger);
                     if let Some(i) = self.row_at(*pos, ctx) {
                         self.active = Some(i);
                     }
                     let sc = self.sctx(ctx);
                     let r = self.search.handle_event(e, &sc);
                     self.hover_trigger = self.trigger.contains_half_open(*pos);
-                    return r.merge(repaint);
+                    return r.merge(EventResponse {
+                        handled: true,
+                        needs_repaint: before != (self.active, self.hover_trigger),
+                        ..EventResponse::IGNORED
+                    });
                 }
                 Event::PointerDown {
                     pos,
@@ -720,7 +737,7 @@ impl Widget for ModelSelector {
                     return r;
                 }
                 Event::Scroll { pos, delta_y, .. } if self.list.contains_half_open(*pos) => {
-                    let max = (self.content_h(ctx) - self.list.height).max(0.);
+                    let max = (self.content - self.list.height).max(0.);
                     let old = self.scroll;
                     self.scroll = (self.scroll + delta_y).clamp(0., max);
                     return EventResponse {

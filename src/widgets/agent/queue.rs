@@ -180,6 +180,8 @@ impl Queue {
     }
     /// Moves an item within its section by `delta` rows; focus follows the item.
     pub fn move_item(&mut self, section: usize, from: usize, delta: isize) -> bool {
+        // The rows a drag was measured against are about to change.
+        self.drag = None;
         let Some(sec) = self.sections.get(section) else {
             return false;
         };
@@ -194,7 +196,12 @@ impl Queue {
         if from == to {
             return;
         }
-        let sec = &mut self.sections[section];
+        let Some(sec) = self.sections.get_mut(section) else {
+            return;
+        };
+        if from >= sec.items.len() || to >= sec.items.len() {
+            return;
+        }
         let item = sec.items.remove(from);
         let id = item.id.clone();
         sec.items.insert(to, item);
@@ -207,6 +214,7 @@ impl Queue {
         self.shell.nav.focus_on(key(section, to, ROW));
     }
     fn remove(&mut self, section: usize, item: usize) {
+        self.drag = None;
         let Some(sec) = self.sections.get_mut(section) else {
             return;
         };
@@ -316,7 +324,9 @@ impl Model for Queue {
                     p.muted,
                 );
                 let remove = Rect::new(row.right() - m.row, row.y, m.row, m.row);
-                let edit = Rect::new(remove.x - m.row, row.y, m.row, m.row);
+                // Touch targets keep their distance.
+                let between = if ctx.compact { s.touch_gap } else { 0. };
+                let edit = Rect::new(remove.x - between - m.row, row.y, m.row, m.row);
                 d.stop(
                     Stop::new(key(si, i, EDIT), edit, format!("Edit {}", item.text))
                         .chrome(Chrome::Icon(IconName::Edit)),

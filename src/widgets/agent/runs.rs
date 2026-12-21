@@ -583,7 +583,11 @@ impl Model for AgentRuns {
                     if !run.status.allows(action) {
                         return EventResponse::IGNORED;
                     }
-                    self.actions.push_back((run.id.clone(), action));
+                    // A command the host has not taken yet is not issued twice.
+                    let command = (run.id.clone(), action);
+                    if !self.actions.contains(&command) {
+                        self.actions.push_back(command);
+                    }
                 }
                 _ => return EventResponse::IGNORED,
             }

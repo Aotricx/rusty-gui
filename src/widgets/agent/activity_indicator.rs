@@ -53,6 +53,8 @@ pub struct ActivityIndicator {
     active: bool,
     animated: bool,
     phase: f32,
+    /// Whether the last layout found it moving.
+    armed: bool,
 }
 impl ActivityIndicator {
     /// A busy indicator in the given style.
@@ -67,6 +69,7 @@ impl ActivityIndicator {
             active: true,
             animated: false,
             phase: 0.,
+            armed: false,
         }
     }
     /// Chooses the glyph size.
@@ -196,6 +199,9 @@ impl Widget for ActivityIndicator {
     fn id(&self) -> WidgetId {
         self.id
     }
+    fn wants_tick(&self) -> bool {
+        self.armed && self.active
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
         let side = self.size.side(t);
@@ -206,6 +212,7 @@ impl Widget for ActivityIndicator {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        self.armed = self.moving(ctx.theme);
         let p = &ctx.theme.palette;
         let ink = if self.active { p.accent_ink } else { p.muted };
         LayoutNode::new(self.id, "ActivityIndicator", WidgetRole::Surface, r)

@@ -75,17 +75,18 @@ impl AccessibilityNode {
             .unwrap_or_else(|| Semantics::default_actions(access_role, node.interactive));
         Self {
             id: node.id,
-            label: sem
-                .name
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| node.label.clone()),
+            label: shown(
+                sem.name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(&node.label),
+            ),
             role: node.role,
             access_role,
             bounds: node.bounds,
             interactive: node.interactive,
             focused: Some(node.id) == focused,
-            description: sem.description.clone(),
+            description: sem.description.as_deref().map(shown),
             shortcut: sem.shortcut.clone(),
             value: sem.value.clone(),
             states,
@@ -107,6 +108,12 @@ impl AccessibilityNode {
         }
         self.children.iter().find_map(|c| c.find(id))
     }
+}
+
+/// Names and descriptions often carry text from outside the app, so hidden reordering and
+/// control characters are spelled out.
+fn shown(text: &str) -> String {
+    crate::untrusted::display_text(text).into_owned()
 }
 
 /// Whether `node` is a layout-only wrapper that assistive technology never sees.

@@ -109,6 +109,10 @@ impl Model for Checkpoint {
         if self.restored {
             // Terminal state: no action.
         } else if self.confirming {
+            // Cancel covers where Restore was, so a second click there backs out.
+            let k = btn("Cancel").max(btn("Restore"));
+            let cancel = Rect::new(right - k, o.y, k, m.row);
+            right -= k + s.s2;
             let c = btn("Restore");
             right -= c;
             d.stop(
@@ -116,11 +120,8 @@ impl Model for Checkpoint {
                     .chrome(Chrome::Button(ButtonVariant::Danger))
                     .described("Restore the conversation to this checkpoint"),
             );
-            right -= s.s2;
-            let k = btn("Cancel");
-            right -= k;
             d.stop(
-                Stop::new(CANCEL, Rect::new(right, o.y, k, m.row), "Cancel")
+                Stop::new(CANCEL, cancel, "Cancel")
                     .chrome(Chrome::Button(ButtonVariant::Secondary)),
             );
             right -= s.s2;

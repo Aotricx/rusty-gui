@@ -78,6 +78,8 @@ pub struct Orb {
     shown: f32,
     phase: f32,
     caption: bool,
+    /// Whether the last layout had motion enabled.
+    motion: bool,
 }
 impl Default for Orb {
     fn default() -> Self {
@@ -97,6 +99,7 @@ impl Orb {
             shown: 0.,
             phase: 0.,
             caption: true,
+            motion: false,
         }
     }
     /// Chooses the diameter.
@@ -225,6 +228,9 @@ impl Widget for Orb {
     fn id(&self) -> WidgetId {
         self.id
     }
+    fn wants_tick(&self) -> bool {
+        self.motion && self.state.animated()
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
         let d = self.size.diameter(t);
@@ -238,6 +244,7 @@ impl Widget for Orb {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         let t = ctx.theme;
+        self.motion = !t.motion.reduced;
         let center_color = self.layers(t)[2];
         LayoutNode::new(self.id, "Orb", WidgetRole::Surface, r)
             .with_contrast(ink_on(center_color, t), center_color, true)

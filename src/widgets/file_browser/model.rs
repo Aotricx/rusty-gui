@@ -1,5 +1,6 @@
 //! Folder data and lazy content requests. Paths are logical slash-separated names.
 use super::{FileContent, FileItem, FileNode};
+use crate::widgets::agent::file_tree::unique_components;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -9,7 +10,8 @@ enum Source {
 }
 
 /// A single, uniquely named entry within its parent. Names are path components
-/// (nonempty, no slashes). Only names, thumbnails and metadata enter the grid.
+/// (see [crate::untrusted::is_path_component]); a folder leaves out entries with other
+/// or repeated names. Only names, thumbnails and metadata enter the grid.
 #[derive(Clone, Debug)]
 pub struct BrowserEntry {
     pub(super) item: FileItem,
@@ -42,6 +44,7 @@ impl BrowserEntry {
     }
     /// A folder with known children.
     pub fn folder(name: impl Into<String>, children: Vec<Self>) -> Self {
+        let children = unique_components(children, |e| &e.item.name);
         Self::build(
             name.into(),
             count(children.len()),
@@ -120,6 +123,7 @@ impl BrowserEntry {
         if !matches!(parent.source, Source::Folder(None)) {
             return false;
         }
+        let entries = unique_components(entries, |e| &e.item.name);
         parent.item.detail = count(entries.len());
         parent.source = Source::Folder(Some(entries));
         true

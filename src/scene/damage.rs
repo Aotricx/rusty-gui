@@ -95,15 +95,14 @@ impl DamageTracker {
         let generation = crate::font::generation();
         let fonts_changed = self.font_generation != generation;
         self.font_generation = generation;
-        let damage = if self.force_full || fonts_changed {
+        if self.force_full || fonts_changed {
             self.force_full = false;
             Damage::Full
         } else if let Some(prev) = &self.previous {
             Self::diff(prev, current)
         } else {
             Damage::Full
-        };
-        damage
+        }
     }
 
     /// Purely compares two scenes and computes the conservative [`Damage`] required

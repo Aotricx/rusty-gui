@@ -131,6 +131,8 @@ impl SecureInput {
     }
     /// Erases the secret.
     pub fn clear(&mut self) {
+        // The next secret starts hidden.
+        self.revealed = false;
         if !self.value.is_empty() {
             wipe(&mut self.value);
             self.changed = true;
@@ -219,6 +221,9 @@ impl Widget for SecureInput {
             };
             x -= w;
             rects.push(Rect::new(x, r.y, w, h));
+            if ctx.compact {
+                x -= s.touch_gap;
+            }
         }
         rects.reverse();
         let enabled = vec![!self.disabled; rects.len()];
@@ -455,6 +460,7 @@ impl Widget for SecureInput {
                 return r;
             }
             Event::FocusLost => {
+                self.revealed = false;
                 self.targets.clear_focus();
                 self.cur = Part::Field;
                 return EventResponse {
@@ -519,6 +525,7 @@ impl Widget for SecureInput {
                 }
                 Key::Enter => {
                     self.submitted = true;
+                    self.revealed = false;
                     repaint
                 }
                 Key::Backspace if self.cur == Part::Field => {

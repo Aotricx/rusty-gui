@@ -9,6 +9,10 @@ use crate::{
 };
 
 /// One call site.
+/// Node indices of the controls count down from the top, clear of any row index.
+const MESSAGE_NODE: u32 = u32::MAX;
+const COPY_NODE: u32 = u32::MAX - 1;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackFrame {
     /// Function or method name.
@@ -443,7 +447,7 @@ impl Widget for StackTrace {
         );
         node.children.push(
             LayoutNode::new(
-                self.id.derived(10_000),
+                self.id.derived(MESSAGE_NODE),
                 self.message.clone(),
                 WidgetRole::Text,
                 head,
@@ -452,7 +456,7 @@ impl Widget for StackTrace {
         );
         node.children.push(
             LayoutNode::new(
-                self.id.derived(10_001),
+                self.id.derived(COPY_NODE),
                 "Copy stack trace",
                 WidgetRole::Control,
                 self.copy_rect,
@@ -544,11 +548,15 @@ impl Widget for StackTrace {
             self.copy_rect,
             Some(if self.copier.copied() {
                 IconName::Check
+            } else if self.copier.failed() {
+                IconName::Warning
             } else {
                 IconName::Copy
             }),
             if self.copier.copied() {
                 "Copied"
+            } else if self.copier.failed() {
+                "Copy failed"
             } else {
                 "Copy"
             },
@@ -677,7 +685,7 @@ impl Widget for StackTrace {
         ctx: &UiContext<'_>,
     ) -> EventResponse {
         let n = self.rows().len();
-        let cursor = if target == self.id.derived(10_001) {
+        let cursor = if target == self.id.derived(COPY_NODE) {
             Some(0)
         } else {
             (0..n)

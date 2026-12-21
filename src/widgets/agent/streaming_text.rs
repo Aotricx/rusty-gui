@@ -2,8 +2,10 @@
 
 use super::chat_kit::child_ctx;
 use crate::{
-    AccessRole, Canvas, Constraints, Event, EventResponse, LayoutNode, LivePoliteness,
-    MarkdownView, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessAction, AccessRole, Canvas, Constraints, Event, EventResponse, LayoutNode,
+    LivePoliteness, MarkdownView, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    font,
+    markdown::{Block, Document, parse},
 };
 
 /// Streaming Markdown response (`TextResponse`).
@@ -18,7 +20,52 @@ pub struct StreamingText {
     streaming: bool,
     bounds: Rect,
     height: f32,
-    revision: u64,
+    /// The view is behind the text.
+    stale: bool,
+    source: Parsed,
+}
+
+/// Parsing progress, so each new chunk costs only the block still being written.
+#[derive(Default)]
+struct Parsed {
+    /// Blocks that later text can no longer change, and the bytes they came from.
+    blocks: Vec<Block>,
+    len: usize,
+    /// Bytes of complete lines already looked at, and the code fence open there.
+    scanned: usize,
+    fence: Option<(u8, usize)>,
+}
+
+impl Parsed {
+    /// The document for `text`, which only ever grew since the last call.
+    fn document(&mut self, text: &str) -> Document {
+        let mut boundary = self.len;
+        while let Some(n) = text[self.scanned..].find('\n') {
+            let line = text[self.scanned..self.scanned + n].trim();
+            self.scanned += n + 1;
+            match self.fence {
+                Some((mark, count)) => {
+                    if line.len() >= count && line.bytes().all(|b| b == mark) {
+                        self.fence = None;
+                    }
+                }
+                // A blank line outside a fence ends every block.
+                None if line.is_empty() => boundary = self.scanned,
+                None if line.starts_with("```") || line.starts_with("~~~") => {
+                    let mark = line.as_bytes()[0];
+                    self.fence = Some((mark, line.bytes().take_while(|&b| b == mark).count()));
+                }
+                None => {}
+            }
+        }
+        if boundary > self.len {
+            self.blocks.extend(parse(&text[self.len..boundary]).blocks);
+            self.len = boundary;
+        }
+        let mut blocks = self.blocks.clone();
+        blocks.extend(parse(&text[self.len..]).blocks);
+        Document { blocks }
+    }
 }
 
 impl std::fmt::Debug for StreamingText {
@@ -45,7 +92,8 @@ impl StreamingText {
             streaming: false,
             bounds: Rect::ZERO,
             height: 0.,
-            revision: 0,
+            stale: false,
+            source: Parsed::default(),
         }
     }
     /// Creates an empty response that is already streaming.
@@ -55,24 +103,25 @@ impl StreamingText {
         s.streaming = true;
         s
     }
-    /// Appends a token or chunk and marks the response as streaming.
+    /// Appends a token or chunk and marks the response as streaming. The next layout shows it.
     pub fn push(&mut self, chunk: &str) {
         if chunk.is_empty() {
             return;
         }
         self.text.push_str(chunk);
         self.streaming = true;
-        self.rebuild();
+        self.stale = true;
     }
     /// Replaces the whole text without changing the streaming state.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
-        self.rebuild();
+        self.reparse();
     }
     /// Marks the response complete (triggers the live-region announcement).
     pub fn finish(&mut self) {
         self.streaming = false;
-        self.revision += 1;
+        // The finished text is read as a whole, exactly as `new` would.
+        self.reparse();
     }
     /// Whether tokens are still arriving.
     #[must_use]
@@ -84,13 +133,26 @@ impl StreamingText {
     pub fn text(&self) -> &str {
         &self.text
     }
-    /// Takes the latest activated link target.
+    pub(crate) fn has_links(&self) -> bool {
+        self.view.has_links()
+    }
+    pub(crate) fn focus_edge(&mut self, first: bool) {
+        self.view.focus_edge(first);
+    }
+    /// Takes the latest activated link target, only ever a safe one.
     pub fn take_activated_link(&mut self) -> Option<String> {
         self.view.take_activated_link()
     }
-    fn rebuild(&mut self) {
-        self.view = MarkdownView::new(&self.text);
-        self.revision += 1;
+    fn reparse(&mut self) {
+        self.source = Parsed::default();
+        self.stale = true;
+    }
+    /// Brings the view up to the text.
+    fn sync(&mut self) {
+        if std::mem::take(&mut self.stale) {
+            let document = self.source.document(&self.text);
+            self.view.set_document(document);
+        }
     }
     fn caret_height(&self, ctx: &UiContext<'_>) -> f32 {
         if self.streaming {
@@ -101,6 +163,7 @@ impl StreamingText {
     }
     /// Height needed at `width`, including the streaming caret line.
     pub fn fit(&mut self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        self.sync();
         let body = if self.text.is_empty() {
             0.
         } else {
@@ -123,6 +186,7 @@ impl Widget for StreamingText {
         c.constrain(Size::new(c.max_width.min(f32::MAX), self.height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.sync();
         self.bounds = r;
         let p = &ctx.theme.palette;
         let body = self.body_rect(ctx);
@@ -168,11 +232,57 @@ impl Widget for StreamingText {
             );
         }
     }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if target == self.id {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        let fc = child_ctx(ctx, self.id, Some(self.view.id()));
+        self.view.handle_accessibility_action(target, action, &fc)
+    }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.text.is_empty() {
             return EventResponse::IGNORED;
         }
         let fc = child_ctx(ctx, self.id, Some(self.view.id()));
         self.view.handle_event(e, &fc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "# Title\n\nSome **bold** and a [link](https://example.com).\n\
+        \n- one\n- two\n\n```rust\nlet a = 1;\n\n\nlet b = 2;\n```\n\n\
+        ~~~~\n~~~\n\nstill code\n~~~~\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\ntail";
+
+    #[test]
+    fn every_partial_stream_reads_like_the_whole_text() {
+        let mut s = StreamingText::streaming();
+        for c in SAMPLE.chars() {
+            s.push(&c.to_string());
+            s.sync();
+            assert_eq!(s.view.document(), &parse(&s.text), "{:?}", s.text);
+        }
+        s.finish();
+        s.sync();
+        assert_eq!(s.view.document(), &parse(SAMPLE));
+    }
+
+    #[test]
+    fn tokens_between_layouts_are_parsed_once_and_settled_blocks_never_again() {
+        let mut s = StreamingText::streaming();
+        for _ in 0..10_000 {
+            s.push("word\n\n");
+        }
+        assert!(s.view.document().blocks.is_empty(), "nothing parsed yet");
+        s.sync();
+        assert_eq!(s.view.document().blocks.len(), 10_000);
+        assert_eq!(s.source.len, s.text.len());
     }
 }

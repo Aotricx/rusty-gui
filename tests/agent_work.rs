@@ -1106,3 +1106,250 @@ fn widgets_compose_in_a_column_with_tab_order() {
     assert!(tree.find_by_name("Thought for 3s").is_some());
     assert!(tree.find_by_name("Approve").is_some());
 }
+
+#[test]
+fn confirmation_autofocus_ignores_typed_letters_until_focus_is_moved() {
+    let mut h = host(confirm().with_autofocus(true));
+    h.layout();
+    let r = h.dispatch(&Event::Resize {
+        width: W as f32,
+        height: H as f32,
+    });
+    assert!(r.request_focus);
+    h.layout();
+    for c in ['a', 'y', 'A', 'Y'] {
+        h.dispatch(&key(Key::Character(c)));
+    }
+    assert_eq!(h.widget.take_decision(), None);
+    h.dispatch(&key(Key::Tab));
+    h.dispatch(&key(Key::Character('y')));
+    assert_eq!(h.widget.take_decision(), Some(Decision::Approve));
+}
+
+#[test]
+fn confirmation_wraps_the_whole_command_and_names_the_tool() {
+    let command = "rm -rf /srv/project/build/cache ".repeat(10);
+    let make = |title: &str, tool: &str| {
+        Confirmation::new(title.to_owned(), "Runs a command.").with_tool(tool.to_owned())
+    };
+    let narrow = |c: Confirmation| {
+        let mut h = HeadlessHost::new(c, Theme::default_dark(), 320, H, 2., false);
+        let ctx = h.context();
+        h.widget
+            .measure(Constraints::loose(Size::new(320., 4000.)), &ctx)
+            .height
+    };
+    let short = narrow(make("Run", "sh"));
+    assert!(narrow(make(&command, "sh")) > short + 60.);
+    assert!(narrow(make("Run", &command)) > short + 60.);
+    let mut h = host(make("Run", "shell_exec"));
+    let n = node(&mut h, "Approval required: Run");
+    assert!(
+        n.description
+            .as_deref()
+            .is_some_and(|d| d.contains("shell_exec"))
+    );
+}
+
+#[test]
+fn confirmation_keeps_its_buttons_when_the_text_does_not_fit() {
+    let long = "delete everything under the build directory ".repeat(230);
+    for compact in [false, true] {
+        let c = Confirmation::new("Run a shell command", long.clone());
+        let mut h = HeadlessHost::new(c, Theme::default_dark(), 420, 300, 2., compact);
+        h.layout();
+        for name in ["Deny", "Always allow", "Approve"] {
+            let n = node(&mut h, name);
+            assert!(n.bounds.bottom() <= 300.5, "{name} compact={compact}");
+        }
+        assert!(h.audit().is_empty(), "{:#?}", h.audit());
+        let pos = Point::new(200., 60.);
+        let r = h.dispatch(&Event::Scroll {
+            pos,
+            delta_x: 0.,
+            delta_y: 120.,
+            modifiers: Modifiers::default(),
+        });
+        assert!(r.handled);
+    }
+}
+
+#[test]
+fn checkpoint_double_click_cannot_confirm_a_restore() {
+    for compact in [false, true] {
+        let mut h = host_with(checkpoint(), Theme::default_dark(), compact);
+        let pos = node(&mut h, "Restore").bounds.center();
+        h.dispatch(&down(pos));
+        h.dispatch(&up(pos));
+        h.layout();
+        h.dispatch(&down(pos));
+        h.dispatch(&Event::MultiClick {
+            pos,
+            button: MouseButton::Left,
+            count: 2,
+            modifiers: Modifiers::default(),
+        });
+        h.dispatch(&up(pos));
+        assert!(!h.widget.take_restore_confirmed(), "compact={compact}");
+        assert!(!h.widget.is_restored());
+    }
+}
+
+#[test]
+fn hostile_names_are_spelled_out_on_screen_and_to_assistive_technology() {
+    let pixels = |title: &str, body: &str, tool: &str| {
+        let c = Confirmation::new(title.to_owned(), body.to_owned()).with_tool(tool.to_owned());
+        let mut h = host(c);
+        h.layout();
+        h.render().data
+    };
+    let raw = "invoice\u{202E}fdp.exe";
+    let spelled = "invoice<U+202E>fdp.exe";
+    assert!(pixels(raw, raw, raw) == pixels(spelled, spelled, spelled));
+
+    let tool = |name: &str| {
+        let mut h = host(ToolCall::new(name.to_owned(), ToolState::Running));
+        h.layout();
+        h.render().data
+    };
+    assert!(tool("read\u{2066}file") == tool("read<U+2066>file"));
+
+    let mut h = host(Confirmation::new(raw, raw).with_tool("sh\u{2069}"));
+    h.layout();
+    let hidden = |s: &str| s.chars().any(rusty_gui::untrusted::reorders_text);
+    for n in h.accessibility_tree().iter() {
+        assert!(!hidden(&n.label), "{:?}", n.label);
+        assert!(!n.description.as_deref().is_some_and(hidden));
+    }
+}
+
+#[test]
+fn tool_call_shapes_long_output_once_and_shows_the_rest_on_request() {
+    use rusty_gui::text::with_shared_line_cache;
+    let shaped = || with_shared_line_cache(|c| c.stats().misses);
+    let output = "a line of tool output that goes on and on\n".repeat(50_000);
+    let call = ToolCall::new("cat", ToolState::Completed)
+        .with_output(output)
+        .with_open(true);
+    let mut h = HeadlessHost::new(call, Theme::default_dark(), W, 1_200, 2., false);
+    let full_height = |h: &mut HeadlessHost<ToolCall>| {
+        let ctx = h.context();
+        h.widget
+            .measure(Constraints::loose(Size::new(512., 4_000_000.)), &ctx)
+            .height
+    };
+    let short = full_height(&mut h);
+    assert!(short < 1_200., "{short}");
+    h.layout();
+    h.render();
+    let before = shaped();
+    h.layout();
+    h.render();
+    assert_eq!(shaped(), before, "unchanged text is not shaped again");
+    let more = node(&mut h, "Show more");
+    h.perform_accessibility_action(more.id, &AccessAction::Press);
+    assert!(full_height(&mut h) > 100_000.);
+}
+
+#[test]
+fn tool_call_says_when_copying_failed_and_repaints_only_when_that_ends() {
+    struct Refuses;
+    impl Clipboard for Refuses {
+        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(None)
+        }
+        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Err(ClipboardError::Failed("refused".into()))
+        }
+    }
+    let call = ToolCall::new("cat", ToolState::Completed)
+        .with_output("text")
+        .with_clipboard(Refuses)
+        .with_open(true);
+    let mut h = host(call);
+    click_node(&mut h, "Copy result");
+    assert!(!h.widget.copied());
+    assert!(has(&mut h, "Copy result: copy failed"));
+    let r = h.dispatch(&Event::Tick { dt_ms: 100. });
+    assert!(r.request_tick && !r.needs_repaint);
+    assert!(h.dispatch(&Event::Tick { dt_ms: 2_000. }).needs_repaint);
+}
+
+#[test]
+fn animations_ask_for_frames_as_soon_as_they_are_laid_out() {
+    fn armed<Wd: Widget>(widget: Wd, theme: Theme) -> bool {
+        let mut h = host_with(widget, theme, false);
+        h.layout();
+        h.widget.wants_tick()
+    }
+    let dark = Theme::default_dark;
+    assert!(armed(ThinkingState::new(ThinkingKind::Searching), dark()));
+    assert!(armed(Reasoning::new().with_streaming(true), dark()));
+    assert!(armed(
+        ActivityIndicator::new(IndicatorStyle::Dots).with_animation(true),
+        dark()
+    ));
+    assert!(armed(Orb::new().with_state(OrbState::Speaking), dark()));
+    assert!(!armed(
+        ThinkingState::new(ThinkingKind::Searching).with_active(false),
+        dark()
+    ));
+    let mut reduced = dark();
+    reduced.motion.reduced = true;
+    assert!(!armed(
+        Reasoning::new().with_streaming(true),
+        reduced.clone()
+    ));
+    assert!(!armed(Orb::new().with_state(OrbState::Speaking), reduced));
+}
+
+#[test]
+fn pressing_a_passive_plan_step_does_nothing() {
+    let mut h = host(plan());
+    let step = node(&mut h, "Write the migration, Working");
+    h.perform_accessibility_action(step.id, &AccessAction::Press);
+    assert!(h.widget.is_open());
+}
+
+#[test]
+fn closing_a_subagent_takes_focus_off_its_hidden_calls() {
+    let mut h = host(subagent().with_open(true));
+    focus(&mut h);
+    h.dispatch(&key(Key::Tab));
+    h.widget.set_open(false);
+    h.layout();
+    h.dispatch(&key(Key::Enter));
+    assert!(
+        h.widget.is_open(),
+        "Enter reaches the card, not a hidden call"
+    );
+    assert!(!h.widget.tool_calls()[0].is_open());
+}
+
+#[test]
+fn queue_survives_deleting_the_row_being_dragged() {
+    let mut h = host(Queue::from_items(vec![
+        QueueItem::new("a", "First"),
+        QueueItem::new("b", "Second"),
+    ]));
+    h.layout();
+    let last = h.widget.row_rect(0, 1).unwrap_or(Rect::ZERO);
+    let pos = Point::new(last.x + 40., last.center().y);
+    h.dispatch(&down(pos));
+    h.focused = Some(h.widget.id());
+    h.dispatch(&key(Key::Delete));
+    h.layout();
+    h.dispatch(&Event::PointerMove(Point::new(pos.x, last.y - 30.)));
+    h.dispatch(&up(pos));
+    assert_eq!(h.widget.len(), 1);
+}
+
+#[test]
+fn queue_touch_targets_keep_their_gap() {
+    let mut h = host_with(queue(), Theme::default_dark(), true);
+    h.layout();
+    let edit = h.widget.edit_rect(0, 0).unwrap_or(Rect::ZERO);
+    let remove = h.widget.remove_rect(0, 0).unwrap_or(Rect::ZERO);
+    assert!(remove.x - edit.right() >= 8. - 0.01);
+    assert!(h.audit().is_empty(), "{:#?}", h.audit());
+}

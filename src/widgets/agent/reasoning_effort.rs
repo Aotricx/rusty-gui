@@ -78,9 +78,8 @@ impl ReasoningEffort {
     /// Selects `value` when it exists.
     #[must_use]
     pub fn with_selected(mut self, value: &str) -> Self {
-        let levels = self.levels.clone();
         self.control = SegmentedControl::new(
-            levels
+            self.levels
                 .iter()
                 .map(|l| SegmentOption::new(l.value.clone(), l.label.clone()))
                 .collect(),
@@ -141,9 +140,14 @@ impl Widget for ReasoningEffort {
             .with_overlap_policy(OverlapPolicy::Forbid)
             .with_children(vec![
                 seg_node,
-                LayoutNode::new(WidgetId::next(), desc.clone(), WidgetRole::Text, self.desc)
-                    .with_semantics(Semantics::new(AccessRole::StaticText).named(desc))
-                    .with_contrast(p.muted, p.bg, false),
+                LayoutNode::new(
+                    self.id.derived(0),
+                    desc.clone(),
+                    WidgetRole::Text,
+                    self.desc,
+                )
+                .with_semantics(Semantics::new(AccessRole::StaticText).named(desc))
+                .with_contrast(p.muted, p.bg, false),
             ])
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -161,11 +165,7 @@ impl Widget for ReasoningEffort {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let fc = child_ctx(ctx, self.id, Some(self.control.id()));
-        let mut r = self.control.handle_event(e, &fc);
-        if r.request_focus {
-            r.request_focus = true;
-        }
-        r
+        self.control.handle_event(e, &fc)
     }
     fn handle_accessibility_action(
         &mut self,

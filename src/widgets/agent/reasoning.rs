@@ -1,4 +1,6 @@
 //! Calm "thinking" indicators: [`ThinkingState`] and the collapsible [`Reasoning`] panel.
+use std::time::Instant;
+
 use super::common::{
     Doc, Model, Shell, format_secs, metrics, model_widget, text_width, tick_phase,
 };
@@ -162,6 +164,8 @@ pub struct Reasoning {
     user_open: Option<bool>,
     secs: Option<u32>,
     elapsed_ms: f32,
+    /// When streaming began: ticks stop under reduced motion, time does not.
+    started: Option<Instant>,
     phase: f32,
     kind: ThinkingKind,
     toggled: bool,
@@ -185,6 +189,7 @@ impl Reasoning {
             user_open: None,
             secs: None,
             elapsed_ms: 0.,
+            started: None,
             phase: 0.,
             kind: ThinkingKind::Thinking,
             toggled: false,
@@ -239,11 +244,15 @@ impl Reasoning {
             self.open = true;
             self.user_open = None;
             self.elapsed_ms = 0.;
+            self.started = Some(Instant::now());
             self.secs = None;
         }
         if !streaming && self.streaming {
             if self.secs.is_none() {
-                self.secs = Some((self.elapsed_ms / 1000.).round() as u32);
+                let clock = self
+                    .started
+                    .map_or(0., |start| start.elapsed().as_secs_f32());
+                self.secs = Some(clock.max(self.elapsed_ms / 1000.).round() as u32);
             }
             if self.user_open.is_none() {
                 self.open = false;
@@ -352,3 +361,17 @@ impl Model for Reasoning {
     }
 }
 model_widget!(Reasoning);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn duration_is_real_time_even_without_ticks() {
+        let mut r = Reasoning::new().with_streaming(true);
+        r.started = Instant::now().checked_sub(Duration::from_secs(5));
+        r.set_streaming(false);
+        assert_eq!(r.header_label(), "Thought for 5s");
+    }
+}
