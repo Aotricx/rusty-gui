@@ -586,35 +586,35 @@ fn debug_output_hides_credentials() {
         let _ = read_request(s);
         respond(
             s,
-            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=hunter2\r\nContent-Length: 7\r\n\r\nhunter2",
+            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=s3cr3t7\r\nContent-Length: 7\r\n\r\ns3cr3t7",
         );
     });
     let req = Request::get(&format!(
-        "http://127.0.0.1:{}/a?access_token=hunter2",
+        "http://127.0.0.1:{}/a?access_token=s3cr3t7",
         fake.port
     ))
     .unwrap()
-    .with_bearer("hunter2")
-    .with_header("Cookie", "sid=hunter2")
+    .with_bearer("s3cr3t7")
+    .with_header("Cookie", "sid=s3cr3t7")
     .with_header("Accept", "text/plain")
-    .with_body("hunter2");
+    .with_body("s3cr3t7");
     let res = plain_client().send(&req).unwrap();
     fake.finish();
     let text = format!("{req:?} {res:?} {:?}", res.url);
-    assert!(!text.contains("hunter2"), "{text}");
+    assert!(!text.contains("s3cr3t7"), "{text}");
     assert!(!text.contains("104, 117, 110"), "{text}");
     assert!(
         text.contains("text/plain") && text.contains("body_len: 7"),
         "{text}"
     );
     let ws = rusty_gui::net::WsClientConfig {
-        headers: vec![("Authorization".into(), "Bearer hunter2".into())],
-        protocols: vec!["token.hunter2".into()],
+        headers: vec![("Authorization".into(), "Bearer s3cr3t7".into())],
+        protocols: vec!["token.s3cr3t7".into()],
         ..Default::default()
     };
-    let mut handshake = rusty_gui::ipc::WsHandshake::new("/s?t=hunter2", "h");
+    let mut handshake = rusty_gui::ipc::WsHandshake::new("/s?t=s3cr3t7", "h");
     handshake.headers = ws.headers.clone();
     handshake.protocols = ws.protocols.clone();
     let text = format!("{ws:?} {handshake:?}");
-    assert!(!text.contains("hunter2"), "{text}");
+    assert!(!text.contains("s3cr3t7"), "{text}");
 }

@@ -1032,6 +1032,22 @@ mod tests {
     use crate::platform::headless::HeadlessHost;
 
     #[test]
+    fn a_newer_document_replaces_the_page_on_screen() {
+        let mut h = HeadlessHost::new(
+            MarkdownView::new("short"),
+            Theme::default_dark(),
+            360,
+            240,
+            1.,
+            false,
+        );
+        h.layout();
+        h.widget
+            .set_document(parse("short and a [link](https://example.com)"));
+        assert_eq!(h.layout().children.len(), 1, "the new link is on the page");
+    }
+
+    #[test]
     fn scrolling_moves_the_page_without_setting_it_again() {
         let source = "A [link](https://example.com)\n\n```\nx\n```\n\n".repeat(20);
         let mut h = HeadlessHost::new(

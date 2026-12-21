@@ -301,7 +301,7 @@ fn a_twelve_megapixel_png_round_trips() {
 #[test]
 fn a_qr_payload_stays_out_of_its_name_and_debug_output() {
     use rusty_gui::{Rect, UiContext, Widget};
-    let mut qr = QrCode::new("https://example.com/pair?token=hunter2secret").unwrap();
+    let mut qr = QrCode::new("https://example.com/pair?token=s3cretvalue").unwrap();
     let theme = Theme::default_dark();
     let ctx = UiContext {
         theme: &theme,
@@ -314,7 +314,7 @@ fn a_qr_payload_stays_out_of_its_name_and_debug_output() {
     assert_eq!(node.label, "QR code");
     let debug = format!("{qr:?}");
     assert!(
-        !debug.contains("hunter2secret") && !debug.contains("cells"),
+        !debug.contains("s3cretvalue") && !debug.contains("cells"),
         "{debug}"
     );
 }
