@@ -887,3 +887,21 @@ fn focused_caret_blinks_resets_on_input_and_respects_reduced_motion() {
     rh.dispatch(&Event::Tick { dt_ms: 600. });
     assert!(rh.widget.is_caret_visible(&ctx_of(&rh)));
 }
+
+#[test]
+fn alt_gr_letters_are_not_shortcuts() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let alt_gr = Modifiers {
+        ctrl: true,
+        alt: true,
+        ..Default::default()
+    };
+    let mut h = field("keep");
+    for c in ['a', 'c', 'x', 'v', 'z'] {
+        assert!(!h.dispatch(&modified(Key::Character(c), alt_gr)).handled);
+    }
+    assert_eq!(h.widget.value(), "keep");
+    assert_eq!(h.widget.selected_text(), "");
+}

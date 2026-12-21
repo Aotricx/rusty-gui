@@ -16,6 +16,7 @@ use crate::{
         CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col_from,
         cols_after, line_cols,
     },
+    event::is_shortcut,
     font,
     input::CursorIcon,
     layout_engine::ScrollAxes,
@@ -1127,19 +1128,24 @@ impl CodeEditor {
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Character(ch)
-                        if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'c' | 'ç') =>
+                        if modifiers.alt
+                            && !modifiers.ctrl
+                            && matches!(ch.to_ascii_lowercase(), 'c' | 'ç') =>
                     {
                         self.toggle_option(true);
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Character(ch)
-                        if modifiers.alt && matches!(ch.to_ascii_lowercase(), 'w' | '∑') =>
+                        if modifiers.alt
+                            && !modifiers.ctrl
+                            && matches!(ch.to_ascii_lowercase(), 'w' | '∑') =>
                     {
                         self.toggle_option(false);
                         return Some(EventResponse::HANDLED_REPAINT);
                     }
                     Key::Character(ch)
                         if modifiers.primary()
+                            && is_shortcut(*modifiers)
                             && matches!(ch.to_ascii_lowercase(), 'f' | 'h' | 'g') =>
                     {
                         return None;
@@ -1380,6 +1386,10 @@ impl CodeEditor {
                 self.dragging = false;
                 self.auto = None;
                 self.preedit = None;
+                if self.bar.open {
+                    // A composing find field has to drop its marked text too.
+                    let _ = self.forward(e, ctx, false);
+                }
                 repaint
             }
             Event::KeyDown { key: Key::Tab, .. } if !focused => EventResponse {
@@ -1403,10 +1413,18 @@ impl CodeEditor {
                     ImeEvent::Preedit { text, .. } => {
                         self.preedit = (!text.is_empty()).then(|| text.clone())
                     }
-                    ImeEvent::Commit { text, .. } => {
+                    ImeEvent::Commit { text, replacement } => {
                         self.preedit = None;
                         if !self.read_only {
-                            self.edit(|m| m.insert(text));
+                            self.edit(|m| match replacement {
+                                // macOS press-and-hold swaps the letter just typed.
+                                Some(r) => {
+                                    m.select(r.start..r.end.max(r.start));
+                                    let r = m.primary().range();
+                                    m.replace_ranges(&[r], text)
+                                }
+                                None => m.insert(text),
+                            });
                         }
                     }
                     ImeEvent::Cancel | ImeEvent::End | ImeEvent::Start => self.preedit = None,
@@ -1421,7 +1439,7 @@ impl CodeEditor {
         let page = ((self.pane.viewport.height / self.m.row) as isize).max(1);
         let ext = m.shift;
         if m.primary() {
-            if let Key::Character(ch) = key {
+            if let (Key::Character(ch), true) = (key, is_shortcut(m)) {
                 let c = ch.to_ascii_lowercase();
                 match c {
                     'a' => self.model.select_all(),

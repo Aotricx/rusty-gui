@@ -562,3 +562,64 @@ fn dragging_in_a_collapsed_pane_does_not_panic() {
     e.handle_event(&Event::Tick { dt_ms: 16. }, &c);
     e.handle_event(&up(p), &c);
 }
+
+#[test]
+fn alt_gr_letters_are_not_shortcuts() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (mut e, theme) = setup("keep", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    let alt_gr = Modifiers {
+        alt: true,
+        ..primary()
+    };
+    for ch in ['a', 'x', 'z', '/'] {
+        let event = Event::KeyDown {
+            keypad: false,
+            key: Key::Character(ch),
+            modifiers: alt_gr,
+        };
+        assert!(!e.handle_event(&event, &c).handled, "{ch}");
+    }
+    assert_eq!(e.text(), "keep");
+    assert!(e.model().primary().is_empty());
+}
+
+#[test]
+fn an_ime_commit_replaces_the_range_it_names() {
+    let (mut e, theme) = setup("", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    typed(&mut e, &c, "e");
+    e.handle_event(
+        &Event::Ime(ImeEvent::Commit {
+            text: "é".into(),
+            replacement: Some(0..1),
+        }),
+        &c,
+    );
+    assert_eq!(e.text(), "é");
+    assert_eq!(e.model().primary().head, 2);
+}
+
+#[test]
+fn blur_drops_a_composition_in_the_find_bar() {
+    let (mut e, theme) = setup("abc", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.open_find(false);
+    e.layout(R, &c);
+    let caret = e.ime_cursor_rect(&c);
+    e.handle_event(
+        &Event::Ime(ImeEvent::Preedit {
+            text: "にほ".into(),
+            selection: None,
+            replacement: None,
+        }),
+        &c,
+    );
+    assert_ne!(e.ime_cursor_rect(&c), caret);
+    e.handle_event(&Event::FocusLost, &c);
+    assert_eq!(e.ime_cursor_rect(&c), caret);
+}
