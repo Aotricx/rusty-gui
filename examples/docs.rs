@@ -83,6 +83,8 @@ pub struct Cx<'a> {
     pub site: &'a Site,
     /// The page being rendered.
     pub page: &'a Page,
+    /// Repository path of the text being rendered, which relative links start from.
+    pub source: String,
     /// Prefix that leads back to the site root.
     pub root: String,
     /// Errors that fail the build.
@@ -106,6 +108,7 @@ impl<'a> Cx<'a> {
         Self {
             site,
             page,
+            source: page.source.clone(),
             root,
             problems: Vec::new(),
             absent: Vec::new(),
@@ -160,7 +163,7 @@ impl Hooks for Cx<'_> {
         }
         // Anything else is a path relative to the source file, as on a code host.
         let (path, anchor) = url.split_once('#').unwrap_or((url, ""));
-        let Some(target) = site::join(&self.page.source, path) else {
+        let Some(target) = site::join(&self.source, path) else {
             self.problem(format!("link to `{url}` leaves the repository"));
             return url.to_owned();
         };
@@ -455,7 +458,7 @@ fn build() -> Result<bool, String> {
         package: Package::parse(&read(&repo, "Cargo.toml")?),
         stats: Stats::count(&repo),
         api: Api::index(&options.out.join("api/rusty_gui")),
-        catalog: components::catalog(&read(&repo, "docs/AI-GUIDE.md")?),
+        catalog: components::catalog(&read(&repo, components::GUIDE)?),
         repo,
         out: options.out,
         base: options.base,

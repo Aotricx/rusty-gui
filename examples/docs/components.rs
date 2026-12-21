@@ -78,6 +78,9 @@ pub struct Category {
     pub entries: Vec<Entry>,
 }
 
+/// The guide that holds the widget picker.
+pub const GUIDE: &str = "docs/AI-GUIDE.md";
+
 /// Reads the widget picker tables from the builder's guide.
 pub fn catalog(guide: &str) -> Vec<Category> {
     let mut categories = Vec::new();
@@ -419,6 +422,8 @@ impl Cx<'_> {
             self.problem(format!("no widget picker group is titled `{title}`"));
             return String::new();
         };
+        // The picker's links start from the guide, not from the page that shows it.
+        let page = std::mem::replace(&mut self.source, GUIDE.to_owned());
         let mut html = String::from("<div class=\"widgets\">");
         for entry in &category.entries {
             let id = format!(
@@ -467,6 +472,7 @@ impl Cx<'_> {
                 text: format!("{need}. {}", plain(&entry.usage)),
             });
         }
+        self.source = page;
         html.push_str("</div>\n");
         html
     }
