@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use super::WindowHandle;
 use crate::event::Event;
 pub use crate::event::{DialogOutcome, DialogRequestId, FileDialogEvent};
+use crate::untrusted::safe_file_name;
 
 /// Named set of accepted filename extensions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +47,8 @@ pub struct FileDialog {
     pub directory: Option<PathBuf>,
     /// Allowed file groups. AppKit accepts their union.
     pub filters: Vec<FileFilter>,
-    /// Suggested filename for saving.
+    /// Suggested filename for saving. It is reduced to a plain file name before use, see
+    /// [`safe_file_name`](crate::untrusted::safe_file_name).
     pub default_name: Option<String>,
 }
 /// Which native file panel to show.
@@ -111,28 +113,20 @@ pub fn helper_args(program: &str, kind: DialogKind, dialog: &FileDialog) -> Vec<
             .map(|e| format!("*.{e}"))
             .collect::<Vec<_>>()
     };
+    let default_name = dialog
+        .safe_default_name()
+        .filter(|_| kind == DialogKind::SaveFile);
     let start = dialog.directory.as_ref().map(|d| {
         let mut path = d.to_string_lossy().into_owned();
-        if let Some(name) = dialog
-            .default_name
-            .as_ref()
-            .filter(|_| kind == DialogKind::SaveFile)
-        {
-            if !path.ends_with('/') {
-                path.push('/');
-            }
-            path.push_str(name);
-        } else if !path.ends_with('/') {
+        if !path.ends_with('/') {
             path.push('/');
+        }
+        if let Some(name) = &default_name {
+            path.push_str(name);
         }
         path
     });
-    let start = start.or_else(|| {
-        dialog
-            .default_name
-            .clone()
-            .filter(|_| kind == DialogKind::SaveFile)
-    });
+    let start = start.or_else(|| default_name.clone());
     let mut args = Vec::new();
     if program == "kdialog" {
         args.push(
@@ -143,6 +137,14 @@ pub fn helper_args(program: &str, kind: DialogKind, dialog: &FileDialog) -> Vec<
             }
             .to_string(),
         );
+        // A leading dash would read as an option.
+        let start = start.map(|s| {
+            if s.starts_with('-') {
+                format!("./{s}")
+            } else {
+                s
+            }
+        });
         args.push(start.unwrap_or_else(|| ".".into()));
         if kind != DialogKind::OpenFolder {
             let filter = dialog
@@ -248,10 +250,16 @@ impl FileDialog {
         self.filters.push(filter);
         self
     }
-    /// Sets the proposed save name.
+    /// Sets the proposed save name, reduced to a plain file name: a remote download name
+    /// cannot choose the folder the panel opens in.
     pub fn with_default_name(mut self, name: impl Into<String>) -> Self {
-        self.default_name = Some(name.into());
+        self.default_name = Some(safe_file_name(&name.into()));
         self
+    }
+
+    /// The name to hand to a native panel. Checked again here because the field is public.
+    pub(crate) fn safe_default_name(&self) -> Option<String> {
+        self.default_name.as_deref().map(safe_file_name)
     }
 
     /// Runs the blocking native panel for `kind` on the calling thread.
@@ -632,7 +640,9 @@ impl MenuRole {
             Self::Redo => (Key::Character('z'), true),
             Self::Cut => (Key::Character('x'), false),
             Self::Copy => (Key::Character('c'), false),
-            Self::Paste | Self::PasteAndMatchStyle => (Key::Character('v'), false),
+            Self::Paste => (Key::Character('v'), false),
+            // Shift asks rich editors for plain text; Alt matches the advertised shortcut.
+            Self::PasteAndMatchStyle => (Key::Character('v'), true),
             Self::SelectAll => (Key::Character('a'), false),
             Self::Delete => {
                 return Some(Event::KeyDown {
@@ -647,6 +657,7 @@ impl MenuRole {
             key,
             modifiers: Modifiers {
                 shift,
+                alt: self == Self::PasteAndMatchStyle,
                 meta: true,
                 ..Modifiers::default()
             },
