@@ -2,9 +2,11 @@
 //!
 //! [`crate::font`] first walks its fixed list of well-known faces. A character
 //! that none of them maps is then looked up here: a [`FallbackChain`] holds an
-//! ordered list of system font files, loads them lazily with the in-house
-//! TrueType parser (at most [`MAX_FACES`] faces, each file read once), and
-//! remembers every answer, including misses. Only monochrome `glyf` outlines
+//! ordered list of system font files and reads them lazily with the in-house
+//! TrueType parser. Only a face that draws the character asked for is kept (at
+//! most [`MAX_FACES`]); of the others just their coverage is remembered, and a
+//! file is read again if that says it has a later character. Every answer,
+//! including a miss, is remembered. Only monochrome `glyf` outlines
 //! are used, so color bitmap faces (`CBDT` / `sbix` emoji) that carry no
 //! outlines are skipped and the built-in vector glyph remains the last resort.
 //!
@@ -20,7 +22,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::ttf::TrueTypeFont;
 
@@ -36,13 +38,32 @@ pub(crate) struct FallbackChain {
     paths: Vec<PathBuf>,
     next: usize,
     faces: Vec<&'static TrueTypeFont>,
+    dropped: Vec<Dropped>,
     resolved: HashMap<char, Option<(usize, u16)>>,
     limit: usize,
 }
 
-fn usable(face: &TrueTypeFont, ch: char) -> Option<u16> {
-    let id = face.glyph_index(ch);
-    (id != 0 && (ch.is_whitespace() || face.has_outline(id))).then_some(id)
+/// A face read and not kept.
+struct Dropped {
+    path: PathBuf,
+    index: usize,
+    /// Ranges of the characters it draws.
+    covers: Vec<(u32, u32)>,
+}
+
+impl Dropped {
+    fn draws(&self, ch: char) -> bool {
+        let cp = ch as u32;
+        self.covers.iter().any(|&(a, b)| (a..=b).contains(&cp))
+    }
+}
+
+fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FILE {
+        return None;
+    }
+    fs::read(path).ok().map(Arc::new)
 }
 
 impl FallbackChain {
@@ -52,6 +73,7 @@ impl FallbackChain {
             paths,
             next: 0,
             faces: Vec::new(),
+            dropped: Vec::new(),
             resolved: HashMap::new(),
             limit,
         }
@@ -74,7 +96,7 @@ impl FallbackChain {
         self.faces
             .iter()
             .enumerate()
-            .find_map(|(i, f)| usable(f, ch).map(|id| (i, id)))
+            .find_map(|(i, f)| f.drawable(ch).map(|id| (i, id)))
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -95,14 +117,21 @@ impl FallbackChain {
             .faces
             .iter()
             .enumerate()
-            .find_map(|(i, f)| usable(f, ch).map(|id| (i, id)));
-        while found.is_none() && self.next < self.paths.len() && self.faces.len() < self.limit {
-            let path = self.paths[self.next].clone();
-            self.next += 1;
+            .find_map(|(i, f)| f.drawable(ch).map(|id| (i, id)));
+        while found.is_none() && self.faces.len() < self.limit {
             let before = self.faces.len();
-            self.load(&path);
+            if let Some(at) = self.dropped.iter().position(|d| d.draws(ch)) {
+                let again = self.dropped.swap_remove(at);
+                self.reload(&again);
+            } else if self.next < self.paths.len() {
+                let path = self.paths[self.next].clone();
+                self.next += 1;
+                self.load(&path, ch);
+            } else {
+                break;
+            }
             found = (before..self.faces.len())
-                .find_map(|i| usable(self.faces[i], ch).map(|id| (i, id)));
+                .find_map(|i| self.faces[i].drawable(ch).map(|id| (i, id)));
         }
         // A miss is final only once no file is left to try.
         if found.is_some() || self.next >= self.paths.len() || self.faces.len() >= self.limit {
@@ -111,25 +140,42 @@ impl FallbackChain {
         found
     }
 
-    fn load(&mut self, path: &Path) {
-        let Ok(meta) = fs::metadata(path) else { return };
-        if meta.len() == 0 || meta.len() > MAX_FILE {
-            return;
-        }
-        let Ok(data) = fs::read(path) else { return };
+    /// Reads `path`, keeping the faces that draw `ch`.
+    fn load(&mut self, path: &Path, ch: char) {
+        let Some(data) = read_file(path) else { return };
         let collection = data.starts_with(b"ttcf");
         let count = if collection { MAX_COLLECTION } else { 1 };
         for index in 0..count {
             if self.faces.len() >= self.limit {
                 break;
             }
-            let Some(face) = TrueTypeFont::from_bytes(data.clone(), index) else {
+            let Some(face) = TrueTypeFont::from_shared(Arc::clone(&data), index) else {
                 if collection {
                     continue;
                 }
                 break;
             };
-            // Parsed faces live for the whole process, like the built-in list.
+            if face.drawable(ch).is_some() {
+                // Parsed faces live for the whole process, like the built-in list.
+                self.faces.push(Box::leak(Box::new(face)));
+            } else {
+                let covers = face.coverage();
+                if !covers.is_empty() {
+                    self.dropped.push(Dropped {
+                        path: path.to_path_buf(),
+                        index,
+                        covers,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Reads a dropped face again and keeps it.
+    fn reload(&mut self, again: &Dropped) {
+        let face =
+            read_file(&again.path).and_then(|data| TrueTypeFont::from_shared(data, again.index));
+        if let Some(face) = face {
             self.faces.push(Box::leak(Box::new(face)));
         }
     }
@@ -393,6 +439,34 @@ mod tests {
         assert_eq!(chain.lookup('\u{10ffff}'), None);
         assert_eq!(chain.loaded(), 1);
         assert!(chain.face(0).is_some() && chain.face(1).is_none());
+    }
+
+    #[test]
+    fn a_miss_keeps_no_faces_and_a_later_face_is_still_found() {
+        let root = std::env::temp_dir().join(format!("rusty-gui-chain-{}", std::process::id()));
+        assert!(fs::create_dir_all(&root).is_ok());
+        let paths: Vec<PathBuf> = (0..20u8)
+            .map(|i| {
+                let ch = char::from(b'A' + i);
+                let path = root.join(format!("{ch}.ttf"));
+                let font = crate::ttf::testfont::build(
+                    &[ch],
+                    1000,
+                    &[crate::ttf::testfont::square()],
+                    None,
+                );
+                assert!(fs::write(&path, font).is_ok());
+                path
+            })
+            .collect();
+        let mut chain = FallbackChain::new(paths, MAX_FACES);
+        assert_eq!(chain.lookup('\u{e0b0}'), None);
+        assert_eq!(chain.loaded(), 0, "faces without the character are dropped");
+        // The twentieth and then the first, both read and dropped by the miss.
+        assert_eq!(chain.lookup('T'), Some((0, 1)));
+        assert_eq!(chain.lookup('A'), Some((1, 1)));
+        assert_eq!(chain.loaded(), 2);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
