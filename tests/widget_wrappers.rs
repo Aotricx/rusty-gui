@@ -1,5 +1,6 @@
 //! Containers and wrappers must pass input, ticks and accessibility actions through to the
 //! widgets they host.
+use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::*;
 use std::{cell::RefCell, rc::Rc};
 

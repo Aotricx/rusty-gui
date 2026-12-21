@@ -4,10 +4,16 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
     Theme, UiContext, Widget, WidgetId, WidgetRole, font,
-    untrusted::is_path_component,
     widgets::{IconName, draw_icon, label},
 };
 use std::collections::{HashSet, VecDeque};
+
+/// Whether a path through `name` leads to that entry alone. A name that hides its reading order
+/// is still listed: rows spell the disguise out, and a missing file would be the worse lie.
+fn names_one_entry(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(|c: char| matches!(c, '/' | '\\') || c.is_control())
+}
 
 /// Keeps the entries whose names are single path components, and only the first of each name,
 /// so that a path built from names always leads back to the entry it was built from.
@@ -16,7 +22,7 @@ pub(crate) fn unique_components<T>(items: Vec<T>, name: impl Fn(&T) -> &str) -> 
         let mut seen = HashSet::new();
         items
             .iter()
-            .map(|item| is_path_component(name(item)) && seen.insert(name(item)))
+            .map(|item| names_one_entry(name(item)) && seen.insert(name(item)))
             .collect()
     };
     items

@@ -1424,8 +1424,6 @@ fn a_clipped_file_name_keeps_its_extension() {
             2.,
             false,
         );
-        let ctx = h.context();
-        h.widget.fit(240., &ctx);
         h.layout();
         h.render().data
     };
@@ -1495,7 +1493,7 @@ fn a_revealed_secret_hides_again_on_submit_blur_and_clear() {
 fn resting_the_pointer_over_an_open_model_list_does_not_repaint() {
     matrix(|c| {
         let many: Vec<ModelOption> = (0..5_000)
-            .map(|i| ModelOption::new(format!("m{i}"), format!("Model {i}"), "Acme"))
+            .map(|i| ModelOption::new(&format!("m{i}"), &format!("Model {i}"), "Acme"))
             .collect();
         let mut w = ModelSelector::new(many);
         w.set_viewport(Rect::new(0., 0., 640., 520.));

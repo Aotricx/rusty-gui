@@ -459,7 +459,6 @@ impl Widget for Message {
         let (dx, dy) = (r.x, r.y);
         let t = ctx.theme;
         let p = &t.palette;
-        let s = t.spacing;
         let fc = child_ctx(ctx, self.id, self.child_focus());
         if let Some(a) = &mut self.actions {
             a.set_revealed(self.hovered || self.focus == Focus::Actions);

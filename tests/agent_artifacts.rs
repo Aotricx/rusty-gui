@@ -596,7 +596,7 @@ fn test_results_wraps_long_failure_text_instead_of_cutting_it() {
     let shown = root
         .children
         .iter()
-        .map(|n| n.name.as_str())
+        .map(|n| n.label.as_str())
         .collect::<Vec<_>>()
         .join(" ");
     for word in &words {

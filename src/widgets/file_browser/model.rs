@@ -10,8 +10,9 @@ enum Source {
 }
 
 /// A single, uniquely named entry within its parent. Names are path components
-/// (see [crate::untrusted::is_path_component]); a folder leaves out entries with other
-/// or repeated names. Only names, thumbnails and metadata enter the grid.
+/// without separators or control characters; a folder leaves out entries with other
+/// or repeated names. Names that disguise their reading order are listed with the disguise
+/// spelled out: check [crate::untrusted::is_path_component] before joining one to a path. Only names, thumbnails and metadata enter the grid.
 #[derive(Clone, Debug)]
 pub struct BrowserEntry {
     pub(super) item: FileItem,

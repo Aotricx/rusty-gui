@@ -8,11 +8,11 @@ use crate::{
     widgets::{IconName, draw_icon, label},
 };
 
-/// One call site.
 /// Node indices of the controls count down from the top, clear of any row index.
 const MESSAGE_NODE: u32 = u32::MAX;
 const COPY_NODE: u32 = u32::MAX - 1;
 
+/// One call site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackFrame {
     /// Function or method name.

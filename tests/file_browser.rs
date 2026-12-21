@@ -179,16 +179,7 @@ fn loading_failure_can_be_retried_and_tree_tracks_directory() {
 
 #[test]
 fn hostile_and_repeated_names_never_reach_a_request() {
-    let hostile = [
-        "../..",
-        "a/b",
-        "a\\b",
-        "..",
-        ".",
-        "",
-        "x\u{202E}y",
-        "line\nbreak",
-    ];
+    let hostile = ["../..", "a/b", "a\\b", "..", ".", "", "line\nbreak"];
     let mut h = HeadlessHost::new(
         FileBrowser::lazy("Project"),
         Theme::default_dark(),
@@ -211,6 +202,24 @@ fn hostile_and_repeated_names_never_reach_a_request() {
         assert!(!h.widget.open(&format!("Project/{name}")), "{name:?}");
     }
     assert_eq!(h.widget.take_request(), None);
+}
+#[test]
+fn a_disguised_name_is_listed_with_the_disguise_spelled_out() {
+    let entries = vec![BrowserEntry::lazy_file("invoice\u{202E}fdp.exe", "1 B")];
+    let mut h = HeadlessHost::new(
+        FileBrowser::new("Project", entries),
+        Theme::default_dark(),
+        1024,
+        680,
+        2.,
+        false,
+    );
+    assert_eq!(h.widget.visible_count(), 1);
+    let tree = h.accessibility_tree();
+    assert!(
+        format!("{tree:?}").contains("invoice<U+202E>fdp.exe"),
+        "{tree:#?}"
+    );
 }
 #[test]
 fn a_root_name_is_reduced_to_one_component() {

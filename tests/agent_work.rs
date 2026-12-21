@@ -1111,10 +1111,7 @@ fn widgets_compose_in_a_column_with_tab_order() {
 fn confirmation_autofocus_ignores_typed_letters_until_focus_is_moved() {
     let mut h = host(confirm().with_autofocus(true));
     h.layout();
-    let r = h.dispatch(&Event::Resize {
-        width: W as f32,
-        height: H as f32,
-    });
+    let r = h.dispatch(&Event::Resize(Size::new(W as f32, H as f32)));
     assert!(r.request_focus);
     h.layout();
     for c in ['a', 'y', 'A', 'Y'] {
@@ -1133,7 +1130,7 @@ fn confirmation_wraps_the_whole_command_and_names_the_tool() {
         Confirmation::new(title.to_owned(), "Runs a command.").with_tool(tool.to_owned())
     };
     let narrow = |c: Confirmation| {
-        let mut h = HeadlessHost::new(c, Theme::default_dark(), 320, H, 2., false);
+        let h = HeadlessHost::new(c, Theme::default_dark(), 320, H, 2., false);
         let ctx = h.context();
         h.widget
             .measure(Constraints::loose(Size::new(320., 4000.)), &ctx)
