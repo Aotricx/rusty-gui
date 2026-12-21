@@ -630,7 +630,7 @@ impl<'a> Raster<'a> {
 
         // Opaque sources (backdrops, photos) take an integer bilinear path over the span of
         // each row that the rounded shape fully covers; edges keep the exact analytic path.
-        let opaque = rgba.chunks_exact(4).all(|t| t[3] == 255);
+        let opaque = data.is_opaque();
         let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
         let columns: Vec<(usize, usize, u32)> = if opaque {
             (vis.x0..vis.x1)
