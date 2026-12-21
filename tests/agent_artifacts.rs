@@ -1309,3 +1309,21 @@ fn voice_controls_fit_demo_and_phone_panels() {
         }
     }
 }
+
+#[test]
+fn voice_push_to_talk_closes_the_microphone_after_arrows_while_held() {
+    let mut h = host(voice().with_mode(TalkMode::PushToTalk), true, false);
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h.dispatch(&key(Key::Character(' ')));
+    assert!(h.widget.is_talking());
+    for k in [Key::ArrowRight, Key::End, Key::ArrowLeft] {
+        h.dispatch(&key(k));
+    }
+    h.dispatch(&key_up(Key::Character(' ')));
+    assert!(!h.widget.is_talking());
+    assert_eq!(
+        h.widget.take_events(),
+        vec![VoiceEvent::TalkStart, VoiceEvent::TalkEnd]
+    );
+}

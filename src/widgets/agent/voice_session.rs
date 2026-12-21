@@ -789,6 +789,12 @@ impl VoiceSession {
                 });
             }
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
+                // The cursor stays put while a key holds it down.
+                if self.key_held
+                    && matches!(key, Key::ArrowRight | Key::ArrowLeft | Key::Home | Key::End)
+                {
+                    return response.merge(EventResponse::HANDLED_REPAINT);
+                }
                 match key {
                     Key::ArrowRight => self.cursor = (self.cursor + 1).min(END),
                     Key::ArrowLeft => self.cursor = self.cursor.saturating_sub(1),
@@ -814,7 +820,8 @@ impl VoiceSession {
                 ..
             } if self.key_held => {
                 self.key_held = false;
-                if self.cursor == MIC && self.mode == TalkMode::PushToTalk {
+                // Wherever the cursor is now: releasing the key always closes the microphone.
+                if self.mode == TalkMode::PushToTalk {
                     self.end_talk();
                 }
                 return response.merge(EventResponse::HANDLED_REPAINT);
