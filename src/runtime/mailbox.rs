@@ -3,8 +3,11 @@
 use crate::runtime::Instant;
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 /// Events delivered from background tasks, timers, subscriptions, and UI loops into the runtime.
@@ -20,6 +23,25 @@ pub enum RuntimeEvent<M> {
 
 type WakeHook = Arc<dyn Fn() + Send + Sync>;
 
+/// Events a mailbox holds before `send_when_ready` waits.
+const DEFAULT_CAPACITY: usize = 1024;
+
+/// The waiting side of a mailbox, without its message type.
+pub(crate) trait Room: Send + Sync {
+    /// Ready once the queue holds fewer events than its capacity.
+    fn poll_room(&self, waker: &Waker) -> Poll<()>;
+}
+
+/// Future that completes when a mailbox has room.
+pub(crate) struct WaitForRoom<'a>(pub(crate) &'a dyn Room);
+
+impl Future for WaitForRoom<'_> {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        self.0.poll_room(cx.waker())
+    }
+}
+
 struct MailboxInner<M> {
     queue: Mutex<VecDeque<RuntimeEvent<M>>>,
     available: Condvar,
@@ -28,6 +50,9 @@ struct MailboxInner<M> {
     /// Tracks whether the external host wake hook has already been triggered since the last drain.
     host_wake_pending: AtomicBool,
     wake_hook: Mutex<Option<WakeHook>>,
+    capacity: AtomicUsize,
+    /// Producers waiting for room. Locked after `queue` when both are held.
+    room_waiters: Mutex<Vec<Waker>>,
 }
 
 /// Thread-safe event mailbox owned by the runtime loop.
@@ -66,6 +91,8 @@ impl<M> RuntimeMailbox<M> {
                 wake_queued: AtomicBool::new(false),
                 host_wake_pending: AtomicBool::new(false),
                 wake_hook: Mutex::new(None),
+                capacity: AtomicUsize::new(DEFAULT_CAPACITY),
+                room_waiters: Mutex::new(Vec::new()),
             }),
         }
     }
@@ -77,6 +104,16 @@ impl<M> RuntimeMailbox<M> {
         let mailbox = Self::new();
         mailbox.set_wake_hook(hook);
         mailbox
+    }
+
+    /// Sets how many events may wait before `send_when_ready` pauses its producer (1024 by
+    /// default, at least one). Plain `send` never waits and never drops.
+    pub fn set_capacity(&self, capacity: usize) {
+        self.inner
+            .capacity
+            .store(capacity.max(1), Ordering::Release);
+        let len = self.len();
+        self.inner.release_room(len);
     }
 
     /// Installs a thread-safe event-loop wakeup, including work queued before registration.
@@ -181,6 +218,9 @@ impl<M> RuntimeMailbox<M> {
         if queue.is_empty() {
             self.inner.host_wake_pending.store(false, Ordering::Release);
         }
+        let len = queue.len();
+        drop(queue);
+        self.inner.release_room(len);
         event
     }
 
@@ -210,6 +250,9 @@ impl<M> RuntimeMailbox<M> {
         if queue.is_empty() {
             self.inner.host_wake_pending.store(false, Ordering::Release);
         }
+        let len = queue.len();
+        drop(queue);
+        self.inner.release_room(len);
         drained
     }
 
@@ -247,6 +290,9 @@ impl<M> RuntimeMailbox<M> {
         if queue.is_empty() {
             self.inner.host_wake_pending.store(false, Ordering::Release);
         }
+        let len = queue.len();
+        drop(queue);
+        self.inner.release_room(len);
         drained
     }
 
@@ -276,6 +322,14 @@ impl<M> RuntimeMailbox<M> {
     }
 }
 
+// Senders outlive the mailbox, so nobody may keep waiting for a drain that cannot happen.
+impl<M> Drop for RuntimeMailbox<M> {
+    fn drop(&mut self) {
+        self.inner.capacity.store(usize::MAX, Ordering::Release);
+        self.inner.release_room(0);
+    }
+}
+
 /// Cloneable producer handle for pushing events and coalesced wakes into a [`RuntimeMailbox`].
 pub struct MailboxSender<M> {
     inner: Arc<MailboxInner<M>>,
@@ -299,6 +353,26 @@ impl<M> MailboxSender<M> {
     /// Sends an application message to the runtime mailbox.
     pub fn send(&self, message: M) {
         self.push_event(RuntimeEvent::Message(message));
+    }
+
+    /// Waits until the mailbox is below its capacity, then sends. Use it for data that arrives
+    /// faster than the UI may drain it, such as a network stream, so the producer slows down
+    /// instead of the queue growing without limit. Never call it from the UI thread's own
+    /// work: only that thread makes room. Concurrent producers may each add one message
+    /// beyond the capacity.
+    pub async fn send_when_ready(&self, message: M)
+    where
+        M: Send,
+    {
+        WaitForRoom(&*self.inner).await;
+        self.send(message);
+    }
+
+    pub(crate) fn room(&self) -> Arc<dyn Room>
+    where
+        M: Send + 'static,
+    {
+        self.inner.clone()
     }
 
     /// Requests a coalesced wake notification.
@@ -343,7 +417,40 @@ impl<M> MailboxSender<M> {
     }
 }
 
+impl<M: Send> Room for MailboxInner<M> {
+    fn poll_room(&self, waker: &Waker) -> Poll<()> {
+        let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        if queue.len() < self.capacity.load(Ordering::Acquire) {
+            return Poll::Ready(());
+        }
+        let mut waiters = self
+            .room_waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !waiters.iter().any(|w| w.will_wake(waker)) {
+            waiters.push(waker.clone());
+        }
+        Poll::Pending
+    }
+}
+
 impl<M> MailboxInner<M> {
+    // Called without the queue lock, since a waker may push into this mailbox.
+    fn release_room(&self, len: usize) {
+        if len >= self.capacity.load(Ordering::Acquire) {
+            return;
+        }
+        let waiters = std::mem::take(
+            &mut *self
+                .room_waiters
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for waker in waiters {
+            waker.wake();
+        }
+    }
+
     fn notify_host(&self) {
         let hook = self
             .wake_hook
@@ -353,5 +460,47 @@ impl<M> MailboxInner<M> {
         if let Some(hook) = hook {
             hook();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poll<F: Future + Send>(future: Pin<&mut F>) -> Poll<F::Output> {
+        future.poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[test]
+    fn a_stalled_consumer_holds_a_paced_producer_at_the_capacity() {
+        let mailbox = RuntimeMailbox::new();
+        mailbox.set_capacity(8);
+        let sender = mailbox.sender();
+        let mut accepted = 0u32;
+        for i in 0..1_000_000u32 {
+            let mut send = std::pin::pin!(sender.send_when_ready(i));
+            if poll(send.as_mut()).is_pending() {
+                break;
+            }
+            accepted += 1;
+        }
+        assert_eq!((accepted, mailbox.len()), (8, 8));
+        let mut waiting = std::pin::pin!(sender.send_when_ready(8));
+        for _ in 0..100 {
+            assert!(poll(waiting.as_mut()).is_pending());
+        }
+        assert_eq!(
+            mailbox.inner.room_waiters.lock().map(|w| w.len()).ok(),
+            Some(1)
+        );
+        // Draining makes room, and the waiting message is delivered after the queued ones.
+        assert_eq!(mailbox.try_pop(), Some(RuntimeEvent::Message(0)));
+        assert!(poll(waiting.as_mut()).is_ready());
+        assert_eq!(mailbox.drain_budget(100).len(), 8);
+        // The plain send never waits or drops.
+        for i in 0..100 {
+            sender.send(i);
+        }
+        assert_eq!(mailbox.len(), 100);
     }
 }

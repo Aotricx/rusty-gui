@@ -488,3 +488,29 @@ fn container_all_alignments_narrow_clamp_and_measurement() {
         CornerRadii::all(8.0)
     );
 }
+
+#[test]
+fn flex_resolves_the_larger_limit_violation_first() {
+    let spec = FlexSpec {
+        axis: Axis::Horizontal,
+        spacing: 0.0,
+        padding: Insets::ZERO,
+        align_items: Alignment::Stretch,
+    };
+    let fill = |id: u64| {
+        FlexItem::new(WidgetId::from_raw(id), "Item", WidgetRole::Surface)
+            .with_sizing(Sizing::new(Length::Fill, Length::Fill))
+    };
+    let items = vec![
+        fill(1).with_max_size(Size::new(10.0, f32::INFINITY)),
+        fill(2).with_min_size(Size::new(110.0, 0.0)),
+        fill(3),
+    ];
+    let bounds = Rect::new(0.0, 0.0, 300.0, 100.0);
+    let out = solve_flex(WidgetId::from_raw(100), "Row", &spec, bounds, &items)
+        .expect("valid flex layout");
+    let widths: Vec<f32> = out.item_rects.iter().map(|r| r.width).collect();
+    for (width, expected) in widths.iter().zip([10.0, 145.0, 145.0]) {
+        assert!(approx_eq(*width, expected), "{widths:?}");
+    }
+}

@@ -91,6 +91,23 @@ pub enum ReadyTimer {
     },
 }
 
+impl ReadyTimer {
+    /// Collapses the ticks a repeating timer missed, such as over a stall or a sleep, into the
+    /// one now firing. Real-time loops call this; virtual time replays every tick.
+    fn skip_missed(&mut self, now: Instant) {
+        if let Self::Repeating {
+            next_deadline,
+            interval,
+            ..
+        } = self
+        {
+            if *next_deadline <= now {
+                *next_deadline = recurring_deadline(now, *interval).unwrap_or(*next_deadline);
+            }
+        }
+    }
+}
+
 /// Deadline-ordered timer heap keeping payloads indexed by [`TimerId`] separately from heap order.
 ///
 /// Used directly in deterministic [`crate::runtime::FakeClock`] mode and wrapped by [`TimerThread`]
@@ -539,7 +556,8 @@ fn timer_loop(inner: &TimerThreadInner) {
                 }
 
                 let now = Instant::now();
-                if let Some(timer) = state.queue.pop_next_ready(now) {
+                if let Some(mut timer) = state.queue.pop_next_ready(now) {
+                    timer.skip_missed(now);
                     if let ReadyTimer::Repeating { id, .. } = &timer {
                         state.in_flight_repeating.insert(*id);
                     }
@@ -596,17 +614,9 @@ impl TimerThread {
             let Some(mut ready) = state.queue.pop_next_ready(now) else {
                 return false;
             };
-            if let ReadyTimer::Repeating {
-                id,
-                next_deadline,
-                interval,
-                ..
-            } = &mut ready
-            {
+            ready.skip_missed(now);
+            if let ReadyTimer::Repeating { id, .. } = &ready {
                 state.in_flight_repeating.insert(*id);
-                if *next_deadline <= now {
-                    *next_deadline = recurring_deadline(now, *interval).unwrap_or(*next_deadline);
-                }
             }
             ready
         };
@@ -754,5 +764,38 @@ impl TimerBackend {
             }
         }
         fired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stalled_real_time_interval_fires_once_on_resume() {
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let mut queue = TimerQueue::new();
+        queue.schedule_repeating(start + second, second, |_| true);
+        let later = start + Duration::from_secs(3600);
+        let mut fired = 0;
+        while let Some(mut ready) = queue.pop_next_ready(later) {
+            ready.skip_missed(later);
+            fired += 1;
+            assert!(fired < 3, "missed ticks were replayed");
+            if let ReadyTimer::Repeating {
+                id,
+                generation,
+                interval,
+                next_deadline,
+                callback,
+                ..
+            } = ready
+            {
+                queue.finish_repeating(id, generation, interval, next_deadline, callback);
+            }
+        }
+        assert_eq!(fired, 1);
+        assert_eq!(queue.next_deadline(), Some(later + second));
     }
 }

@@ -3,6 +3,7 @@
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
+use crate::platform::portable::{InputSource, input_source, without_gesture};
 use crate::terminal::grid::clamp_size;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -523,7 +524,10 @@ impl Terminal {
         }
         for event in self.state.take_events() {
             match event {
-                TermEvent::ClipboardWrite(text) => self.copy_out(&text),
+                TermEvent::ClipboardWrite(text) => {
+                    // A program asked, not the person, even if their keypress is in flight.
+                    without_gesture(|| self.copy_out(&text));
+                }
                 TermEvent::ClipboardRead => {
                     let text = self
                         .clipboard
@@ -607,6 +611,10 @@ impl Terminal {
                         self.copy_out(&text);
                         return true;
                     }
+                    // A menu or Cmd copy with nothing to copy must not interrupt the program.
+                    'c' | 'x' if input_source() == InputSource::Command => return false,
+                    // Portable hosts send paste as its own event, so a typed Ctrl+V is ^V.
+                    'v' if !m.meta && input_source() == InputSource::Key => (),
                     'v' => {
                         if let Ok(Some(text)) = self.clipboard.read_text() {
                             self.paste(&text);

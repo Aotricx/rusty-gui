@@ -5,6 +5,13 @@ enum Input: Int32 {
     case keyDown, keyUp, text, imeStart, preedit, commit, cancel
     case blur, focus, activate, setText, context, multiClick, reduceMotion
     case focusNode, magnify, paste, copy, cut, increment, decrement
+    case pastePiece = 29
+}
+
+// Whether a hardware key press belongs to the text system rather than to Rust first. Control
+// and Option chords must reach Rust, which leaves unhandled ones to the text system.
+func defersToTextSystem(editing: Bool, key: String, flags: UIKeyModifierFlags) -> Bool {
+    editing && key.count == 1 && flags.isDisjoint(with: [.command, .control, .alternate])
 }
 
 extension UIKey {
@@ -114,7 +121,9 @@ extension Surface {
             if down { clipboard(action) }
             return true
         }
-        if editing && !command && key.domKey.count == 1 { return false }
+        if defersToTextSystem(editing: editing, key: key.domKey, flags: key.modifierFlags) {
+            return false
+        }
         let handled = send(down ? .keyDown : .keyUp, mods: key.modifiers, text: key.domKey)
         if down && !editing && !command && !handled && key.domKey.count == 1 {
             return send(.text, text: key.characters)
@@ -125,10 +134,25 @@ extension Surface {
     func clipboard(_ action: Input) {
         if action == .paste {
             if let value = UIPasteboard.general.string { send(.paste, text: value) }
-        } else if send(action), rg_clip_size() > 0, let ptr = rg_clip() {
+        } else if send(action) {
+            publishCopy()
+        }
+    }
+
+    func publishCopy() {
+        if rg_clip_size() > 0, let ptr = rg_clip() {
             let bytes = UnsafeBufferPointer(start: ptr, count: Int(rg_clip_size()))
             UIPasteboard.general.string = String(decoding: bytes, as: UTF8.self)
         }
+    }
+}
+
+// Rust sends true, false or "mixed".
+enum Toggle: Decodable {
+    case on, off, mixed
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let flag = try? value.decode(Bool.self) { self = flag ? .on : .off } else { self = .mixed }
     }
 }
 
@@ -138,7 +162,8 @@ struct Node: Decodable {
     let label, role: String
     let value, description: String?
     let interactive, disabled, focused: Bool
-    let checked, selected, expanded: Bool?
+    let checked, pressed: Toggle?
+    let selected, expanded: Bool?
 
     var rect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
     var editor: Bool { ["TextBox", "MultilineTextBox", "SearchBox", "ComboBox"].contains(role) }
@@ -161,7 +186,9 @@ final class Element: UIAccessibilityElement {
         accessibilityLabel = node.label
         var values = [String]()
         if let value = node.value, !value.isEmpty, value != node.label { values.append(value) }
-        if let checked = node.checked { values.append(checked ? "On" : "Off") }
+        if let state = node.checked ?? node.pressed {
+            values.append(state == .on ? "On" : state == .off ? "Off" : "Mixed")
+        }
         if let expanded = node.expanded { values.append(expanded ? "Expanded" : "Collapsed") }
         accessibilityValue = values.isEmpty ? nil : values.joined(separator: ", ")
         switch node.role {

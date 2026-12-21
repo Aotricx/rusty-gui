@@ -7,9 +7,16 @@ let host, binary;
 
 function compiled() {
     const url = new URL('portable.wasm', runtime);
-    binary ??= WebAssembly.compileStreaming(fetch(url, { credentials: 'same-origin' }))
+    const load = async () => {
+        const response = await fetch(url, { credentials: 'same-origin' });
+        if (!response.ok) throw Error('WASM load failed: ' + response.status);
+        return response;
+    };
+    binary ??= WebAssembly.compileStreaming(load())
         // A server that sends another content type still works, just without streaming.
-        .catch(async () => WebAssembly.compile(await (await fetch(url, { credentials: 'same-origin' })).arrayBuffer()));
+        .catch(async () => WebAssembly.compile(await (await load()).arrayBuffer()))
+        // A failure is not kept, so starting a demo again retries.
+        .catch(error => { binary = undefined; throw error; });
     return binary;
 }
 
