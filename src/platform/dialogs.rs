@@ -48,7 +48,7 @@ pub struct FileDialog {
     /// Allowed file groups. AppKit accepts their union.
     pub filters: Vec<FileFilter>,
     /// Suggested filename for saving. It is reduced to a plain file name before use, see
-    /// [`safe_file_name`](crate::untrusted::safe_file_name).
+    /// [`safe_file_name`].
     pub default_name: Option<String>,
 }
 /// Which native file panel to show.

@@ -394,8 +394,8 @@ impl TerminalState {
     /// [`Self::restore`] for a snapshot from somewhere else, reporting one that is too large.
     ///
     /// # Errors
-    /// `InvalidData` when a side exceeds [`MAX_DIMENSION`](super::grid::MAX_DIMENSION), the
-    /// screen exceeds [`MAX_CELLS`](super::grid::MAX_CELLS) or the stream is over 64 MiB.
+    /// `InvalidData` when a side exceeds [`MAX_DIMENSION`], the
+    /// screen exceeds [`MAX_CELLS`] or the stream is over 64 MiB.
     pub fn try_restore(snapshot: &Snapshot, scrollback_limit: usize) -> io::Result<Self> {
         let (cols, rows) = (snapshot.cols, snapshot.rows);
         if cols > MAX_DIMENSION
