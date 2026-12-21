@@ -324,6 +324,7 @@ const IMAGE_CACHE_BYTES: usize = 128 << 20;
 // command buffer retains immutable resources until the GPU finishes with them.
 struct Frame {
     pending: Option<Owned>,
+    trace: bool,
     atlas: GlyphAtlas,
     masks: Vec<Owned>,
 }
@@ -331,6 +332,7 @@ impl Default for Frame {
     fn default() -> Self {
         Self {
             pending: None,
+            trace: std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some(),
             atlas: GlyphAtlas::new(PAGE, PAGE, MAX_PAGES),
             masks: Vec::new(),
         }
@@ -738,6 +740,11 @@ impl MetalRenderer {
         unsafe {
             if let Some(last) = frame.pending.take() {
                 msg_void(last.0, sel("waitUntilCompleted"));
+                if frame.trace {
+                    let start = send!(last.0, "GPUStartTime", f64);
+                    let end = send!(last.0, "GPUEndTime", f64);
+                    eprintln!("metal_completed gpu_us={:.0}", (end - start) * 1e6);
+                }
                 if send!(last.0, "status", usize) == 5 {
                     return None;
                 }

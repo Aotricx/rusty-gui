@@ -628,6 +628,10 @@ extern "C" fn view_accepts_first_responder(_self: Id, _cmd: Sel) -> Bool {
 }
 
 extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let start = TRACE
+        .get_or_init(|| std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some())
+        .then(Instant::now);
     let bounds = unsafe { msg_rect(this, sel("bounds")) };
     let window = unsafe { msg_id(this, sel("window")) };
     let scale = if !window.is_null() {
@@ -701,8 +705,30 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
     // An explicit window scene takes precedence over the widget's recorded scene.
     let scene = window.scene.as_ref().or(recorded.as_ref());
     let mut damage = scene.map_or(Damage::Full, |scene| present.tracker.compute(scene));
+    let record_us = start.map_or(0, |t| t.elapsed().as_micros());
+    // CPU wall time only. Metal rasterization is asynchronous and included
+    // here only to the extent that submitting the frame blocks on the GPU.
+    let report = |backend: &str, raster_us: u64, damage: &Damage| {
+        if let Some(t) = start {
+            let total = t.elapsed().as_micros();
+            let present = total.saturating_sub(record_us + u128::from(raster_us));
+            let size = crate::renderer::PhysicalSize::new(
+                logical_w * scale as u32,
+                logical_h * scale as u32,
+            );
+            let area: u64 = crate::renderer::damage_pixel_rects(damage, scale, size)
+                .iter()
+                .map(crate::renderer::PixelRect::area)
+                .sum();
+            eprintln!(
+                "frame {backend} {}x{} dirty_px={area} record_us={record_us} raster_us={raster_us} present_us={present} total_us={total}",
+                size.width, size.height
+            );
+        }
+    };
     // Identical scene already on screen (layer contents persist): present nothing.
     if scene.is_some() && matches!(damage, Damage::None) && present.shown {
+        report("skip", 0, &damage);
         return;
     }
     present.shown = false;
@@ -710,9 +736,11 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
         if renderer.present(scene, pixmap, bounds) {
             present.shown = true;
             present.pixmap_current = false;
+            report("metal", 0, &damage);
             return;
         }
     }
+    let mut raster_us = 0;
     if let Some(scene) = scene {
         // The pixmap is stale after a Metal frame: repaint it completely once.
         if !present.pixmap_current {
@@ -729,6 +757,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             present.pixmap_current = false;
             return;
         }
+        raster_us = rendered.map_or(0, |stats| stats.raster_us);
         present.pixmap_current = true;
     }
     unsafe {
@@ -775,6 +804,7 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, _dirty: NSRect) {
             CGImageRelease(image);
             present.shown = true;
         }
+        report("quartz", raster_us, &damage);
         CGDataProviderRelease(provider);
         CGColorSpaceRelease(color_space);
     }
