@@ -33,6 +33,10 @@ if [[ "${RUSTY_GUI_LOCAL:-0}" != "1" && -z "${RUSTY_GUI_REMOTE_HOST:-}" ]]; then
   done
 fi
 
+# A shell inside a host app carries SYMBIOTES_* variables that name a person's live data and
+# tokens. Clear them here, so neither a local run nor the remote shell can receive them.
+for name in ${!SYMBIOTES_@}; do unset "$name"; done
+
 REMOTE_HOST="${RUSTY_GUI_REMOTE_HOST:-}"
 if [[ "${RUSTY_GUI_LOCAL:-0}" == "1" ]]; then
   REMOTE_HOST=""
@@ -74,12 +78,62 @@ sync_to_remote() {
   printf '%s' "$remote_rel"
 }
 
+set_jobs() {
+  if [[ ! "$1" =~ ^(-?[1-9][0-9]*|default)$ ]]; then
+    echo "Invalid job count: $1" >&2
+    exit 2
+  fi
+  export CARGO_BUILD_JOBS="$1"
+}
+
+# Moves -j/--jobs before `--` into CARGO_BUILD_JOBS, which every nested Cargo call also obeys.
+# The other arguments are left in ARGS.
+take_jobs() {
+  ARGS=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do
+    case "$1" in
+      -j|--jobs) set_jobs "${2:-}"; shift ;;
+      --jobs=*)  set_jobs "${1#--jobs=}" ;;
+      -j?*)      set_jobs "${1#-j}" ;;
+      *)         ARGS+=("$1") ;;
+    esac
+    shift
+  done
+  ARGS+=("$@")
+}
+
+# Runs a command line in the workspace, away from the caller's home, settings and accounts.
+# RUSTY_GUI_REAL_HOME=1 keeps the caller's HOME and TMPDIR.
+run_local() {
+  (
+    cd "$REPO_ROOT"
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    if [[ "${RUSTY_GUI_REAL_HOME:-0}" != "1" ]]; then
+      export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+      # Short, because tests put Unix sockets below it.
+      sandbox="$(mktemp -d /tmp/rusty-gui-dev.XXXXXXXX)"
+      trap 'rm -rf -- "$sandbox" 2>/dev/null || true' EXIT
+      mkdir "$sandbox/home" "$sandbox/tmp"
+      export HOME="$sandbox/home" TMPDIR="$sandbox/tmp"
+      # These lead back to the real home.
+      for name in ${!CLAUDE_@} ${!XDG_@} CODEX_HOME; do unset "$name"; done
+    fi
+    eval "$1"
+  )
+}
+
 run_remote() {
   local remote_rel="$1"
   shift
   local cmd_str="$1"
+  # ssh does not carry the job limit, and an unlimited build takes every core of a shared host.
+  local jobs=""
+  if [[ -n "${CARGO_BUILD_JOBS:-}" ]]; then
+    set_jobs "$CARGO_BUILD_JOBS"
+    jobs="export CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS; "
+  fi
   ssh -o BatchMode=yes -o ConnectTimeout=8 "$REMOTE_HOST" \
-    "export PATH=\"\$HOME/.cargo/bin:\$PATH\"; cd \"\$HOME/${remote_rel}\" && ${cmd_str}"
+    "export PATH=\"\$HOME/.cargo/bin:\$PATH\"; ${jobs}cd \"\$HOME/${remote_rel}\" && ${cmd_str}"
 }
 
 sync_evidence_from_remote() {
@@ -103,6 +157,10 @@ Commands:
   check-all                 Run fmt, clippy, and test in order (stop at first failure)
   snapshot <example> [...]  Compile & render headless PNGs (syncing `.private/evidence/` locally)
   preview <example> [...]   Compile & launch a live native interactive window locally
+
+Local runs use a temporary HOME and TMPDIR and no SYMBIOTES_* variables.
+Set RUSTY_GUI_REAL_HOME=1 to keep your own HOME and TMPDIR.
+CARGO_BUILD_JOBS or -j N limits the build, locally and on the remote host.
 EOF
 }
 
@@ -129,6 +187,14 @@ case "$CMD" in
     ;;
 
   cargo|check|test|clippy|fmt|build|check-all)
+    ARGS=("$@")
+    case "$CMD" in
+      check|test|clippy|build|check-all) take_jobs "$@" ;;
+    esac
+    set -- ${ARGS[@]+"${ARGS[@]}"}
+    if [[ "$CMD" == check-all && -f "$SCRIPT_DIR/test-dev-env.sh" ]]; then
+      bash "$SCRIPT_DIR/test-dev-env.sh"
+    fi
     case "$CMD" in
       cargo)     CARGO_CMD="cargo $(quote_args "$@")" ;;
       check)     CARGO_CMD="cargo check --all-targets $(quote_args "$@")" ;;
@@ -146,7 +212,7 @@ case "$CMD" in
       run_remote "$REMOTE_REL" "$CARGO_CMD"
     else
       echo "[dev.sh] running locally: $CARGO_CMD"
-      (cd "$REPO_ROOT" && eval "$CARGO_CMD")
+      run_local "$CARGO_CMD"
     fi
     ;;
 
@@ -171,7 +237,7 @@ case "$CMD" in
     else
       mkdir -p "$REPO_ROOT/.private/evidence"
       echo "[dev.sh] rendering snapshot locally: $CARGO_CMD"
-      (cd "$REPO_ROOT" && eval "$CARGO_CMD")
+      run_local "$CARGO_CMD"
     fi
     ;;
 
@@ -186,7 +252,7 @@ case "$CMD" in
       shift
     fi
     echo "[dev.sh] launching local interactive preview (--release) for example '$EXAMPLE'..."
-    (cd "$REPO_ROOT" && cargo run --release --example "$EXAMPLE" -- "$@")
+    run_local "cargo run --release --example $(printf '%q' "$EXAMPLE") -- $(quote_args "$@")"
     ;;
 
   -h|--help|help)

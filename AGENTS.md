@@ -34,7 +34,7 @@ cargo run --example gallery -- --section themes --snapshot .private/evidence/gal
 cargo run --release --example gallery
 ```
 
-> **Optional helper script:** `./scripts/dev.sh` wraps `fmt`, `clippy`, `test`, `check-all`, `snapshot`, and `preview` using local `cargo` by default, and optionally offloads builds to a remote build machine if `.remote-dev.env` is configured locally.
+> **Optional helper script:** `./scripts/dev.sh` wraps `fmt`, `clippy`, `test`, `check-all`, `snapshot`, and `preview` using local `cargo` by default, and optionally offloads builds to a remote build machine if `.remote-dev.env` is configured locally. Local runs get a temporary `HOME` and `TMPDIR` and no `SYMBIOTES_*` variables, so they cannot reach a person's live app data (`RUSTY_GUI_REAL_HOME=1` keeps your own home). `-j N` limits the build here and on the remote machine. After changing the script run `./scripts/test-dev-env.sh`.
 
 ## UI Design & Widget Standards
 
