@@ -374,7 +374,13 @@ fn terminal_and_code_blocks_use_the_monospace_role_only() {
         )
     };
     let (terminal, code, button) = sizes();
-    font::set_family_from(FontRole::Mono, Some(&families[1])).expect("loads");
+    // The default mono family is installed too, so pick one that is not the default.
+    let default = font::default_mono_family();
+    let other = families
+        .iter()
+        .find(|f| Some(&f.name) != default.as_ref())
+        .expect("two distinct families cannot both be the default");
+    font::set_family_from(FontRole::Mono, Some(other)).expect("loads");
     let (terminal2, _, button2) = sizes();
     assert_ne!(
         terminal.width, terminal2.width,
