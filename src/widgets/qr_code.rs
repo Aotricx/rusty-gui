@@ -267,7 +267,9 @@ fn penalty(cells: &[bool], n: usize) -> usize {
 }
 
 /// Byte-mode QR Model 2 symbol (versions 1–10) with a four-module quiet zone.
-#[derive(Debug)]
+///
+/// Payloads are often secrets, such as pairing links, so neither the accessible name nor
+/// `Debug` output includes them.
 pub struct QrCode {
     id: WidgetId,
     bounds: Rect,
@@ -275,10 +277,21 @@ pub struct QrCode {
     cells: Vec<bool>,
     alt: String,
 }
+impl std::fmt::Debug for QrCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The modules decode back to the payload, so they stay out too.
+        f.debug_struct("QrCode")
+            .field("id", &self.id)
+            .field("bounds", &self.bounds)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
 impl QrCode {
-    /// Encodes UTF-8 bytes with medium error correction and labels the symbol with its text.
+    /// Encodes UTF-8 bytes with medium error correction. The accessible name is "QR code";
+    /// describe the symbol with [`Self::with_alt`].
     pub fn new(text: &str) -> Result<Self, DataTooLong> {
-        Ok(Self::encode(text.as_bytes(), ErrorCorrection::M)?.with_alt(text))
+        Self::encode(text.as_bytes(), ErrorCorrection::M)
     }
     /// Encodes binary data, choosing the smallest fitting version and lowest-penalty mask.
     pub fn encode(bytes: &[u8], level: ErrorCorrection) -> Result<Self, DataTooLong> {
