@@ -26,8 +26,77 @@ pub struct FilePatch {
     pub hunks: Vec<PatchHunk>,
 }
 
+/// Decodes a path git wrote as a C string: `s` starts after the opening quote.
+/// Returns the path and what follows the closing quote.
+fn unquote(s: &str) -> Option<(String, &str)> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let path = String::from_utf8_lossy(&out).into_owned();
+                return Some((path, &s[i + 1..]));
+            }
+            b'\\' => {
+                i += 1;
+                let c = *b.get(i)?;
+                out.push(match c {
+                    b'a' => 7,
+                    b'b' => 8,
+                    b't' => b'\t',
+                    b'n' => b'\n',
+                    b'v' => 11,
+                    b'f' => 12,
+                    b'r' => b'\r',
+                    b'0'..=b'3' => {
+                        let digit = |at: usize| {
+                            b.get(at)
+                                .filter(|d| matches!(d, b'0'..=b'7'))
+                                .map(|d| d - b'0')
+                        };
+                        let value = (c - b'0') * 64 + digit(i + 1)? * 8 + digit(i + 2)?;
+                        i += 2;
+                        value
+                    }
+                    other => other,
+                });
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The two paths of a `diff --git` line. Unquoted paths may hold spaces and
+/// ` b/`, so the split is the one where both sides name the same file.
+fn git_paths(rest: &str) -> Option<(Option<String>, Option<String>)> {
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let (a, tail) = unquote(quoted)?;
+        return Some((strip_prefix(&a), strip_path(tail.trim_start())));
+    }
+    if rest.ends_with('"') {
+        if let Some((a, b)) = rest.split_once(" \"") {
+            return Some((strip_path(a), strip_path(&format!("\"{b}"))));
+        }
+    }
+    let same = rest
+        .match_indices(" b/")
+        .find(|&(at, _)| rest[..at].strip_prefix("a/") == Some(&rest[at + 3..]))
+        .map(|(at, _)| at);
+    let at = same.or_else(|| rest.find(" b/"))?;
+    Some((strip_path(&rest[..at]), strip_path(&rest[at + 1..])))
+}
+
 fn strip_path(p: &str) -> Option<String> {
-    let p = p.split('\t').next().unwrap_or(p).trim();
+    if let Some((path, _)) = p.strip_prefix('"').and_then(unquote) {
+        return strip_prefix(&path);
+    }
+    strip_prefix(p.split('\t').next().unwrap_or(p).trim())
+}
+
+fn strip_prefix(p: &str) -> Option<String> {
     if p == "/dev/null" {
         return None;
     }
@@ -40,10 +109,13 @@ fn strip_path(p: &str) -> Option<String> {
 
 fn parse_range(s: &str) -> Option<(usize, usize)> {
     let s = s.trim_start_matches(['-', '+']);
-    match s.split_once(',') {
-        Some((a, b)) => Some((a.parse().ok()?, b.parse().ok()?)),
-        None => Some((s.parse().ok()?, 1)),
-    }
+    let (start, count): (usize, usize) = match s.split_once(',') {
+        Some((a, b)) => (a.parse().ok()?, b.parse().ok()?),
+        None => (s.parse().ok()?, 1),
+    };
+    // Gutter numbers and fold keys are computed from the start.
+    u32::try_from(start).ok()?;
+    Some((start, count))
 }
 
 fn parse_header(line: &str) -> Option<(usize, usize, usize, usize)> {
@@ -66,9 +138,9 @@ pub fn parse_patch(text: &str) -> Vec<FilePatch> {
         let line = lines[i];
         if let Some(rest) = line.strip_prefix("diff --git ") {
             let mut file = FilePatch::default();
-            if let Some((a, b)) = rest.split_once(" b/") {
-                file.old_path = strip_path(a);
-                file.new_path = strip_path(&format!("b/{b}"));
+            if let Some((old, new)) = git_paths(rest) {
+                file.old_path = old;
+                file.new_path = new;
             }
             files.push(file);
         } else if let Some(p) = line.strip_prefix("--- ") {

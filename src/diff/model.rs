@@ -130,6 +130,9 @@ pub struct DiffModel {
     intra: std::cell::RefCell<HashMap<(usize, usize), IntraPair>>,
 }
 
+/// Most line pairs whose intra-line ranges are remembered at once.
+const INTRA_CACHE: usize = 4096;
+
 /// Changed character ranges of an old and a new line.
 type IntraPair = (Vec<Range<usize>>, Vec<Range<usize>>);
 
@@ -220,8 +223,8 @@ impl DiffModel {
                             s.old.end += 1;
                             s.new.end += 1;
                         }
-                        on += 1;
-                        nn += 1;
+                        on = on.saturating_add(1);
+                        nn = nn.saturating_add(1);
                     }
                     _ => {
                         if !last_is(&SegKind::Change) {
@@ -238,13 +241,13 @@ impl DiffModel {
                             if let Some(s) = segs.last_mut() {
                                 s.old.end += 1;
                             }
-                            on += 1;
+                            on = on.saturating_add(1);
                         } else {
                             new.push(text);
                             if let Some(s) = segs.last_mut() {
                                 s.new.end += 1;
                             }
-                            nn += 1;
+                            nn = nn.saturating_add(1);
                         }
                     }
                 }
@@ -288,7 +291,10 @@ impl DiffModel {
     pub fn max_line_number(&self) -> usize {
         self.segs
             .iter()
-            .map(|s| (s.old_no + s.old.len()).max(s.new_no + s.new.len()))
+            .map(|s| {
+                let old = s.old_no.saturating_add(s.old.len());
+                old.max(s.new_no.saturating_add(s.new.len()))
+            })
             .max()
             .unwrap_or(1)
     }
@@ -321,8 +327,11 @@ impl DiffModel {
     /// `(in old, in new)`. Cached.
     #[must_use]
     pub fn intra(&self, old: usize, new: usize) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-        self.intra
-            .borrow_mut()
+        let mut cache = self.intra.borrow_mut();
+        if cache.len() >= INTRA_CACHE && !cache.contains_key(&(old, new)) {
+            cache.clear();
+        }
+        cache
             .entry((old, new))
             .or_insert_with(|| intra_line(self.old.get(old), self.new.get(new)))
             .clone()
@@ -343,7 +352,7 @@ impl DiffModel {
         for (i, s) in self.segs.iter().enumerate() {
             match &s.kind {
                 SegKind::Gap { hidden, header } => blocks.push(Block::Fold {
-                    key: s.old_no + usize::MAX / 2,
+                    key: s.old_no.saturating_add(usize::MAX / 2),
                     hidden: *hidden,
                     expandable: false,
                     header: Some(header.clone()),
@@ -505,11 +514,11 @@ impl DisplayMap {
                 Row::Context {
                     old: LineRef {
                         index: s.old.start + off,
-                        number: s.old_no + off,
+                        number: s.old_no.saturating_add(off),
                     },
                     new: LineRef {
                         index: s.new.start + off,
-                        number: s.new_no + off,
+                        number: s.new_no.saturating_add(off),
                     },
                 }
             }
@@ -518,13 +527,13 @@ impl DisplayMap {
                 let old = |j: usize| {
                     (j < s.old.len()).then(|| LineRef {
                         index: s.old.start + j,
-                        number: s.old_no + j,
+                        number: s.old_no.saturating_add(j),
                     })
                 };
                 let new = |j: usize| {
                     (j < s.new.len()).then(|| LineRef {
                         index: s.new.start + j,
-                        number: s.new_no + j,
+                        number: s.new_no.saturating_add(j),
                     })
                 };
                 match self.layout {
@@ -556,5 +565,19 @@ impl DisplayMap {
     pub fn hunk_at_or_after(&self, i: usize) -> Option<usize> {
         let p = self.hunks.partition_point(|&h| h < i);
         (p < self.hunks.len()).then_some(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_intra_line_cache_is_bounded() {
+        let model = DiffModel::from_texts("a\n", "b\n", DiffOptions::default());
+        for i in 0..INTRA_CACHE * 3 {
+            let _ = model.intra(i, i);
+        }
+        assert!(model.intra.borrow().len() <= INTRA_CACHE);
     }
 }
