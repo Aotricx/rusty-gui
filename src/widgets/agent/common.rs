@@ -10,6 +10,7 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Key, LayoutNode, Modifiers, MouseButton, OverlapPolicy,
     Point, Rect, Semantics, Size, Theme, UiContext, WidgetId, WidgetRole, font, text::TextLayout,
+    untrusted::display_text,
 };
 use std::collections::HashMap;
 
@@ -66,10 +67,15 @@ pub(crate) fn para_height(text: &str, size: f32, width: f32) -> f32 {
     if text.is_empty() {
         return 0.;
     }
-    TextLayout::wrapped(text, size, FontWeight::Regular, width.max(1.))
-        .size
-        .height
-        .max(font::line_height(size))
+    TextLayout::wrapped(
+        &display_text(text),
+        size,
+        FontWeight::Regular,
+        width.max(1.),
+    )
+    .size
+    .height
+    .max(font::line_height(size))
 }
 
 /// Interactive element chrome.
@@ -465,7 +471,8 @@ impl Doc {
 
 /// Draws wrapped, clipped text and returns its height.
 pub(crate) fn paragraph(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color) -> f32 {
-    let layout = TextLayout::wrapped(text, size, FontWeight::Regular, r.width.max(1.));
+    let text = display_text(text);
+    let layout = TextLayout::wrapped(&text, size, FontWeight::Regular, r.width.max(1.));
     c.push_clip(r);
     for (i, line) in layout.lines.iter().enumerate() {
         let s = layout.line_text(i);

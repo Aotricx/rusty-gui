@@ -1194,3 +1194,31 @@ fn checkpoint_double_click_cannot_confirm_a_restore() {
         assert!(!h.widget.is_restored());
     }
 }
+
+#[test]
+fn hostile_names_are_spelled_out_on_screen_and_to_assistive_technology() {
+    let pixels = |title: &str, body: &str, tool: &str| {
+        let c = Confirmation::new(title.to_owned(), body.to_owned()).with_tool(tool.to_owned());
+        let mut h = host(c);
+        h.layout();
+        h.render().data
+    };
+    let raw = "invoice\u{202E}fdp.exe";
+    let spelled = "invoice<U+202E>fdp.exe";
+    assert!(pixels(raw, raw, raw) == pixels(spelled, spelled, spelled));
+
+    let tool = |name: &str| {
+        let mut h = host(ToolCall::new(name.to_owned(), ToolState::Running));
+        h.layout();
+        h.render().data
+    };
+    assert!(tool("read\u{2066}file") == tool("read<U+2066>file"));
+
+    let mut h = host(Confirmation::new(raw, raw).with_tool("sh\u{2069}"));
+    h.layout();
+    let hidden = |s: &str| s.chars().any(rusty_gui::untrusted::reorders_text);
+    for n in h.accessibility_tree().iter() {
+        assert!(!hidden(&n.label), "{:?}", n.label);
+        assert!(!n.description.as_deref().is_some_and(hidden));
+    }
+}
