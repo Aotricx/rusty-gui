@@ -233,7 +233,9 @@ pub fn build(theme: &Theme) -> Scrollable<Row> {
         Row::new()
             .with_gap(gap * 1.5)
             .push_sized(transcript, fill())
-            .push_sized(rhs, fill()),
+            .push_sized(rhs, fill())
+            // Its gap keeps the panels clear of the scrollbar.
+            .push(Column::new()),
     )
 }
 
