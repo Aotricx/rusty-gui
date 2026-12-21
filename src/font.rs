@@ -158,14 +158,14 @@ const MONO_CANDIDATES: &[&[&str]] = &[
         "/usr/share/fonts/truetype/liberation/LiberationMono-BoldItalic.ttf",
     ],
     &[
-        "C:\\Windows\\Fonts\\CascadiaMono.ttf",
-        "C:\\Windows\\Fonts\\CascadiaMonoItalic.ttf",
-    ],
-    &[
         "C:\\Windows\\Fonts\\consola.ttf",
         "C:\\Windows\\Fonts\\consolab.ttf",
         "C:\\Windows\\Fonts\\consolai.ttf",
         "C:\\Windows\\Fonts\\consolaz.ttf",
+    ],
+    &[
+        "C:\\Windows\\Fonts\\CascadiaMono.ttf",
+        "C:\\Windows\\Fonts\\CascadiaMonoItalic.ttf",
     ],
 ];
 
