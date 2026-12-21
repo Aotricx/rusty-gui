@@ -643,6 +643,15 @@ pub(super) unsafe fn add_display_link(link: Id) {
     }
 }
 
+/// Where the widget is laid out: a custom title bar owns the window edge.
+fn content_bounds(window: &WindowState) -> crate::Rect {
+    if window.chrome.is_custom() {
+        window.viewport
+    } else {
+        window.viewport.inset(Insets::all(window.theme.spacing.s6))
+    }
+}
+
 impl LiveState {
     fn layout_widget(&mut self) {
         let LiveState {
@@ -659,13 +668,7 @@ impl LiveState {
                 compact: window.compact,
                 focus_visible: input.focus_visible,
             };
-            // A custom title bar owns the window edge, so the app lays out the full viewport.
-            let content = if window.chrome.is_custom() {
-                window.viewport
-            } else {
-                window.viewport.inset(Insets::all(window.theme.spacing.s6))
-            };
-            window.layout = Some(widget.layout(content, &ctx));
+            window.layout = Some(widget.layout(content_bounds(window), &ctx));
             // Animations discovered during layout arm frames without another event.
             input.poll_wants_tick(widget.as_ref());
         }
@@ -1229,11 +1232,6 @@ pub(super) fn dispatch_live_action(
         let Ok(mut state) = live.try_borrow_mut() else {
             return false;
         };
-        let center = state
-            .ax
-            .center_of(target)
-            .or_else(|| state.window.layout.as_ref().map(|l| l.bounds.center()));
-        let Some(center) = center else { return false };
         let LiveState {
             input,
             window,
@@ -1241,6 +1239,7 @@ pub(super) fn dispatch_live_action(
             ..
         } = &mut *state;
         let Some(widget) = widget else { return false };
+        let bounds = content_bounds(window);
         let ctx = UiContext {
             theme: &window.theme,
             focused: window.focused,
@@ -1248,7 +1247,7 @@ pub(super) fn dispatch_live_action(
             compact: window.compact,
             focus_visible: input.focus_visible,
         };
-        let (resp, focus) = input.perform_action(widget.as_mut(), target, action, center, ctx);
+        let (resp, focus) = input.perform_action(widget.as_mut(), target, action, bounds, ctx);
         let focus_changed = focus != window.focused;
         window.focus(focus);
         state.sync_timer(view);

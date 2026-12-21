@@ -290,10 +290,6 @@ impl AxState {
     }
 
     /// Center of `id`'s bounds in window coordinates.
-    pub(super) fn center_of(&self, id: WidgetId) -> Option<crate::Point> {
-        Some(self.tree.as_ref()?.find(id)?.bounds.center())
-    }
-
     fn element(&mut self, view: Id, id: WidgetId) -> Id {
         if self.token == 0 {
             self.token = TOKENS.with_borrow_mut(|t| t.register(view as usize));

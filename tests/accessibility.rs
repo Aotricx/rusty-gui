@@ -1183,3 +1183,119 @@ fn macos_heading_sort_selection_and_token_guards() {
     assert_eq!(tokens.resolve(a), None);
     assert_eq!(tokens.resolve(b), Some(0x1000));
 }
+
+// ---------- Pressing through a click ----------
+
+/// Counts the clicks on it and has no accessibility handling of its own.
+struct Clicked {
+    id: WidgetId,
+    size: Size,
+    bounds: Rect,
+    name: &'static str,
+    clicks: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl Clicked {
+    fn new(name: &'static str, height: f32) -> (Self, std::rc::Rc<std::cell::Cell<usize>>) {
+        let clicks = std::rc::Rc::default();
+        let widget = Self {
+            id: WidgetId::next(),
+            size: Size::new(200., height),
+            bounds: Rect::ZERO,
+            name,
+            clicks: std::rc::Rc::clone(&clicks),
+        };
+        (widget, clicks)
+    }
+}
+
+impl Widget for Clicked {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, _: Constraints, _: &UiContext<'_>) -> Size {
+        self.size
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        LayoutNode::new(self.id, self.name, WidgetRole::Control, r)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        match e {
+            Event::PointerDown { pos, .. } if self.bounds.contains_half_open(*pos) => {
+                self.clicks.set(self.clicks.get() + 1);
+                EventResponse::HANDLED_REPAINT
+            }
+            _ => EventResponse::IGNORED,
+        }
+    }
+}
+
+#[test]
+fn pressing_a_scrolled_out_control_scrolls_to_it_and_presses_nothing_else() {
+    for compact in [false, true] {
+        let mut clicks = Vec::new();
+        let mut column = Column::new();
+        for name in ["one", "two", "three", "four", "five", "six"] {
+            let (widget, count) = Clicked::new(name, 150.);
+            column = column.push(widget);
+            clicks.push(count);
+        }
+        let mut h = host(Scrollable::new(column), compact);
+        let last = h.accessibility_tree().find_by_name("six").expect("six").id;
+        assert!(
+            h.perform_accessibility_action(last, &AccessAction::Press)
+                .needs_repaint
+        );
+        let counts: Vec<usize> = clicks.iter().map(|c| c.get()).collect();
+        assert_eq!(counts, [0, 0, 0, 0, 0, 1], "compact={compact}");
+        // And back up to the first, which is now above the view.
+        let first = h.accessibility_tree().find_by_name("one").expect("one").id;
+        h.perform_accessibility_action(first, &AccessAction::Press);
+        assert_eq!(clicks[0].get(), 1);
+    }
+}
+
+/// A viewport that ignores the wheel, over a control that shares its point with a hidden row.
+struct Stuck(Clicked, WidgetId);
+
+impl Widget for Stuck {
+    fn id(&self) -> WidgetId {
+        self.1
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        Size::new(c.max_width, c.max_height)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let view = Rect::new(r.x, r.y, r.width, 50.);
+        let below = Rect::new(r.x, r.y + 100., r.width, 40.);
+        let row = LayoutNode::new(WidgetId::from_raw(77), "row", WidgetRole::Control, below);
+        LayoutNode::new(self.1, "stuck", WidgetRole::Container, r).with_children(vec![
+            LayoutNode::new(WidgetId::from_raw(78), "list", WidgetRole::Container, view)
+                .with_clip_policy(ClipPolicy::ScrollViewport)
+                .with_children(vec![row]),
+            self.0.layout(below, ctx),
+        ])
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.handle_event(e, ctx)
+    }
+}
+
+#[test]
+fn a_control_that_cannot_be_reached_is_not_clicked_through_its_cover() {
+    let (approve, clicks) = Clicked::new("Approve", 40.);
+    let mut h = host(Stuck(approve, WidgetId::next()), false);
+    let row = h.accessibility_tree().find_by_name("row").expect("row").id;
+    h.perform_accessibility_action(row, &AccessAction::Press);
+    assert_eq!(clicks.get(), 0);
+    let approve = h
+        .accessibility_tree()
+        .find_by_name("Approve")
+        .expect("approve")
+        .id;
+    h.perform_accessibility_action(approve, &AccessAction::Press);
+    assert_eq!(clicks.get(), 1);
+}

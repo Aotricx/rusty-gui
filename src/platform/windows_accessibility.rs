@@ -30,7 +30,7 @@ use crate::accessibility::uia::{
     self, NavigateDirection, NotificationProcessing, PROVIDER_OPTIONS, PropValue, StructureChange,
     UIA_ROOT_OBJECT_ID, UiaError, UiaEvent, events_for, pattern,
 };
-use crate::{AccessAction, AccessibilityNode, AccessibilityTree, LayoutNode, Point, WidgetId};
+use crate::{AccessAction, AccessibilityNode, AccessibilityTree, LayoutNode, WidgetId};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -305,7 +305,7 @@ unsafe fn read_wide(ptr: *const u16) -> String {
 struct AxState {
     tree: Option<AccessibilityTree>,
     active: bool,
-    queue: Vec<(WidgetId, AccessAction, Point)>,
+    queue: Vec<(WidgetId, AccessAction)>,
 }
 
 thread_local! {
@@ -343,7 +343,7 @@ fn submit(
             let tree = state.tree.as_ref().ok_or(UNAVAILABLE)?;
             let node = tree.find(id).ok_or(UNAVAILABLE)?;
             decide(node)
-                .map(|action| action.map(|a| (id, a, node.bounds.center())))
+                .map(|action| action.map(|a| (id, a)))
                 .map_err(UiaError::hresult)?
         };
         let queued = node.is_some();
@@ -1258,7 +1258,7 @@ pub(in crate::platform) fn get_object(hwnd: Handle, wparam: usize, lparam: isize
 }
 
 /// Takes the actions queued by pattern methods, with each target's center for pointer fallback.
-pub(in crate::platform) fn take_actions(hwnd: Handle) -> Vec<(WidgetId, AccessAction, Point)> {
+pub(in crate::platform) fn take_actions(hwnd: Handle) -> Vec<(WidgetId, AccessAction)> {
     AX.with(|s| {
         s.try_borrow_mut()
             .ok()

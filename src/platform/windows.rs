@@ -880,9 +880,8 @@ mod win32 {
 
         /// Performs actions queued by UIA pattern methods, then refreshes the snapshot.
         fn perform_accessibility_actions(&mut self) {
-            for (target, action, center) in ax::take_actions(self.hwnd) {
-                self.host
-                    .perform_accessibility_action(target, &action, center);
+            for (target, action) in ax::take_actions(self.hwnd) {
+                self.host.perform_accessibility_action(target, &action);
             }
             self.refresh_accessibility(false);
         }

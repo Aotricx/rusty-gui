@@ -963,6 +963,6 @@ fn a_nul_in_remote_text_does_not_end_accessibility() {
     );
     assert_eq!(
         reply.body,
-        vec![Value::variant(Value::string("a\u{fffd}b"))]
+        vec![Value::variant(Value::string("a<U+0000>b"))]
     );
 }

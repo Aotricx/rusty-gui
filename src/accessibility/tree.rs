@@ -131,6 +131,15 @@ pub fn is_layout_only(node: &LayoutNode) -> bool {
         )
 }
 
+/// One node's place in the layout.
+pub(super) struct Located {
+    pub(super) bounds: Rect,
+    /// The scroll viewports that clip it, outermost first.
+    pub(super) path: Vec<Rect>,
+    /// Every scroll viewport in the window.
+    pub(super) viewports: Vec<Rect>,
+}
+
 /// A window's accessible content at one layout pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccessibilityTree {
@@ -147,6 +156,19 @@ impl AccessibilityTree {
     /// [`WidgetId::derived`] ids so every element is unique. Nodes marked hidden are replaced by
     /// their children.
     pub fn from_layout(root: &LayoutNode, focused: Option<WidgetId>) -> Self {
+        Self::build(root, focused, None).0
+    }
+
+    /// Where the node [`Self::from_layout`] calls `target` is, and what clips it.
+    pub(super) fn locate(root: &LayoutNode, target: WidgetId) -> Option<Located> {
+        Self::build(root, None, Some(target)).1
+    }
+
+    fn build(
+        root: &LayoutNode,
+        focused: Option<WidgetId>,
+        target: Option<WidgetId>,
+    ) -> (Self, Option<Located>) {
         let mut owners: HashMap<WidgetId, (bool, usize)> = HashMap::new();
         fn scan(node: &LayoutNode, owners: &mut HashMap<WidgetId, (bool, usize)>) {
             let entry = owners.entry(node.id).or_insert((node.interactive, 0));
@@ -164,6 +186,11 @@ impl AccessibilityTree {
             /// How many duplicates with the same id and content came before.
             repeats: HashMap<(WidgetId, u64), u32>,
             derived: HashSet<WidgetId>,
+            target: Option<WidgetId>,
+            found: Option<Located>,
+            /// Scroll viewports around the current node, and all of them.
+            path: Vec<Rect>,
+            viewports: Vec<Rect>,
         }
         fn visit(
             node: &LayoutNode,
@@ -202,9 +229,30 @@ impl AccessibilityTree {
                     resolved.focused = false;
                 }
             }
+            // An overlay is drawn above everything, so no viewport around it clips it.
+            let around =
+                (node.role == crate::WidgetRole::Overlay).then(|| std::mem::take(&mut walk.path));
+            if !hidden && walk.found.is_none() && walk.target == Some(resolved.id) {
+                walk.found = Some(Located {
+                    bounds: node.bounds,
+                    path: walk.path.clone(),
+                    viewports: Vec::new(),
+                });
+            }
+            let scrolls = node.clip_policy == crate::ClipPolicy::ScrollViewport;
+            if scrolls {
+                walk.path.push(node.bounds);
+                walk.viewports.push(node.bounds);
+            }
             let mut children = Vec::new();
             for c in &node.children {
                 visit(c, root_ptr, focused, owners, walk, &mut children);
+            }
+            if scrolls {
+                walk.path.pop();
+            }
+            if let Some(around) = around {
+                walk.path = around;
             }
             if hidden {
                 out.append(&mut children);
@@ -217,6 +265,10 @@ impl AccessibilityTree {
             claimed: HashSet::new(),
             repeats: HashMap::new(),
             derived: HashSet::new(),
+            target,
+            found: None,
+            path: Vec::new(),
+            viewports: Vec::new(),
         };
         let mut top = Vec::new();
         visit(root, root, focused, &owners, &mut walk, &mut top);
@@ -227,7 +279,11 @@ impl AccessibilityTree {
             node.children = top;
             node
         };
-        Self { root }
+        let found = walk.found.map(|found| Located {
+            viewports: walk.viewports,
+            ..found
+        });
+        (Self { root }, found)
     }
 
     /// Finds a node by identity.

@@ -233,13 +233,15 @@ impl<W: Widget> HeadlessHost<W> {
         if self.last_layout.is_none() {
             self.layout();
         }
-        let Some(center) = self.last_layout.as_ref().and_then(|l| {
+        let known = self.last_layout.as_ref().is_some_and(|l| {
             crate::AccessibilityTree::from_layout(l, self.focused)
                 .find(target)
-                .map(|n| n.bounds.center())
-        }) else {
+                .is_some()
+        });
+        if !known {
             return EventResponse::IGNORED;
-        };
+        }
+        let bounds = self.viewport().inset(self.padding);
         let ctx = UiContext {
             theme: &self.theme,
             focused: self.focused,
@@ -249,7 +251,7 @@ impl<W: Widget> HeadlessHost<W> {
         };
         let (resp, focused) =
             self.input
-                .perform_action(&mut self.widget, target, action, center, ctx);
+                .perform_action(&mut self.widget, target, action, bounds, ctx);
         self.focused = focused;
         self.layout();
         resp

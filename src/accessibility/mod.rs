@@ -61,6 +61,7 @@
 mod diff;
 mod model;
 mod quality;
+pub(crate) mod reach;
 mod tree;
 pub mod uia;
 

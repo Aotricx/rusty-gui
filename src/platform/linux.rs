@@ -100,6 +100,17 @@ pub(in crate::platform) mod desktop {
     }
 
     impl Host {
+        /// Where the widget is laid out: a custom title bar owns the window edge.
+        fn content_bounds(&self) -> Rect {
+            let size = self.size();
+            let bounds = Rect::new(0., 0., size.width, size.height);
+            if self.config.chrome.is_custom() {
+                bounds
+            } else {
+                bounds.inset(Insets::all(self.config.theme.spacing.s6))
+            }
+        }
+
         pub(in crate::platform) fn new(
             config: WindowConfig,
             widget: impl Widget + 'static,
@@ -489,17 +500,9 @@ pub(in crate::platform) mod desktop {
         pub(in crate::platform) fn accessibility_layout(
             &mut self,
         ) -> (crate::LayoutNode, Option<WidgetId>) {
+            let bounds = self.content_bounds();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let size = self.size();
-            let bounds = Rect::new(0., 0., size.width, size.height);
-            let root = self.widget.layout(
-                if self.config.chrome.is_custom() {
-                    bounds
-                } else {
-                    bounds.inset(Insets::all(ctx.theme.spacing.s6))
-                },
-                &ctx,
-            );
+            let root = self.widget.layout(bounds, &ctx);
             (root, self.focus.filter(|_| !self.input.blurred))
         }
 
@@ -509,12 +512,12 @@ pub(in crate::platform) mod desktop {
             &mut self,
             target: WidgetId,
             action: &crate::AccessAction,
-            center: crate::Point,
         ) {
+            let bounds = self.content_bounds();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
             let (response, focus) =
                 self.input
-                    .perform_action(self.widget.as_mut(), target, action, center, ctx);
+                    .perform_action(self.widget.as_mut(), target, action, bounds, ctx);
             self.dirty |= response.needs_repaint || self.focus != focus;
             self.focus = focus;
             if self.input.armed {
@@ -548,18 +551,14 @@ pub(in crate::platform) mod desktop {
             let actions = adapter.pump()?;
             let acted = !actions.is_empty();
             if acted {
-                let layout = self.accessibility_layout();
-                let tree = crate::AccessibilityTree::from_layout(&layout, self.focus);
+                let bounds = self.content_bounds();
                 for (target, action) in actions {
-                    let center = tree
-                        .find(target)
-                        .map_or_else(|| layout.bounds.center(), |n| n.bounds.center());
                     let ctx = context(&self.config, self.focus, self.input.focus_visible);
                     let (resp, focus) = self.input.perform_action(
                         self.widget.as_mut(),
                         target,
                         &action,
-                        center,
+                        bounds,
                         ctx,
                     );
                     self.dirty |= resp.needs_repaint || self.focus != focus;
@@ -579,17 +578,9 @@ pub(in crate::platform) mod desktop {
         }
 
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
-            let size = self.size();
+            let bounds = self.content_bounds();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let bounds = Rect::new(0., 0., size.width, size.height);
-            self.widget.layout(
-                if self.config.chrome.is_custom() {
-                    bounds
-                } else {
-                    bounds.inset(Insets::all(ctx.theme.spacing.s6))
-                },
-                &ctx,
-            )
+            self.widget.layout(bounds, &ctx)
         }
     }
 

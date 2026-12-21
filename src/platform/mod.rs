@@ -224,20 +224,20 @@ impl HostInput {
         std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(FRAME_MS).max(FRAME_MS) / 1000.0)
     }
     /// Routes an assistive-technology action into `widget`, mirroring [`Self::dispatch`] focus
-    /// bookkeeping. `center` is the target's center for the pointer fallback used when no
+    /// bookkeeping. `bounds` is where the host lays `widget` out, for the click used when no
     /// widget on the path implements [`Widget::handle_accessibility_action`] for a `Press`.
     fn perform_action(
         &mut self,
         widget: &mut dyn Widget,
         target: WidgetId,
         action: &crate::AccessAction,
-        center: crate::Point,
+        bounds: crate::Rect,
         ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
         // Assistive technology may act on inactive windows (native AppKit controls allow it),
         // so lift the blur gate for this action only and restore it afterwards.
         let blurred = std::mem::replace(&mut self.blurred, false);
-        let result = self.perform_action_unblurred(widget, target, action, center, ctx);
+        let result = self.perform_action_unblurred(widget, target, action, bounds, ctx);
         self.blurred = blurred;
         result
     }
@@ -247,7 +247,7 @@ impl HostInput {
         widget: &mut dyn Widget,
         target: WidgetId,
         action: &crate::AccessAction,
-        center: crate::Point,
+        bounds: crate::Rect,
         mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
         if matches!(action, crate::AccessAction::Focus) {
@@ -259,20 +259,30 @@ impl HostInput {
             ctx.focused = Some(widget.id());
         }
         if !resp.handled && !resp.needs_repaint && matches!(action, crate::AccessAction::Press) {
+            let at = crate::accessibility::reach::press_point(target, |scroll| {
+                if let Some(event) = scroll {
+                    let (r, focus) = self.dispatch(widget, event, ctx);
+                    ctx.focused = focus;
+                    resp = resp.merge(r);
+                }
+                Some(widget.layout(bounds, &ctx))
+            });
             let modifiers = crate::Modifiers::default();
             let button = crate::MouseButton::Left;
-            for event in [
-                Event::PointerDown {
-                    pos: center,
-                    button,
-                    modifiers,
-                },
-                Event::PointerUp {
-                    pos: center,
-                    button,
-                    modifiers,
-                },
-            ] {
+            for event in at.into_iter().flat_map(|pos| {
+                [
+                    Event::PointerDown {
+                        pos,
+                        button,
+                        modifiers,
+                    },
+                    Event::PointerUp {
+                        pos,
+                        button,
+                        modifiers,
+                    },
+                ]
+            }) {
                 let (r, focus) = self.dispatch(widget, &event, ctx);
                 ctx.focused = focus;
                 resp = resp.merge(r);
