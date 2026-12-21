@@ -138,6 +138,7 @@ pub(super) struct LiveState {
     pub(super) input: HostInput,
     /// The frame timer, when last fired, and its period.
     timer: Option<(Id, Instant, std::time::Duration)>,
+    occluded: bool,
     preference: MotionPreference,
     pub(super) ime: Composition,
     pub(super) anchor: Option<std::ops::Range<usize>>,
@@ -540,20 +541,53 @@ fn display_link(view: Id) -> Id {
             std::mem::transmute(objc_msgSend as *const c_void);
         let link = make(view, selector, view, sel("rustyTick:"));
         if !link.is_null() {
-            let add: unsafe extern "C" fn(Id, Sel, Id, Id) =
-                std::mem::transmute(objc_msgSend as *const c_void);
-            add(
-                link,
-                sel("addToRunLoop:forMode:"),
-                msg_id(cls("NSRunLoop"), sel("mainRunLoop")),
-                NSRunLoopCommonModes,
-            );
+            add_display_link(link);
         }
         link
     }
 }
 
+pub(super) unsafe fn add_display_link(link: Id) {
+    unsafe {
+        let add: unsafe extern "C" fn(Id, Sel, Id, Id) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        add(
+            link,
+            sel("addToRunLoop:forMode:"),
+            msg_id(cls("NSRunLoop"), sel("mainRunLoop")),
+            NSRunLoopCommonModes,
+        );
+    }
+}
+
 impl LiveState {
+    fn layout_widget(&mut self) {
+        let LiveState {
+            input,
+            window,
+            widget,
+            ..
+        } = self;
+        if let Some(widget) = widget {
+            let ctx = UiContext {
+                theme: &window.theme,
+                focused: window.focused,
+                scale_factor: window.scale_factor,
+                compact: window.compact,
+                focus_visible: input.focus_visible,
+            };
+            // A custom title bar owns the window edge, so the app lays out the full viewport.
+            let content = if window.chrome.is_custom() {
+                window.viewport
+            } else {
+                window.viewport.inset(Insets::all(window.theme.spacing.s6))
+            };
+            window.layout = Some(widget.layout(content, &ctx));
+            // Animations discovered during layout arm frames without another event.
+            input.poll_wants_tick(widget.as_ref());
+        }
+    }
+
     // The CPU backing may be stale after a direct Metal frame or hold only
     // the foreground. Repaint into a separate surface for one-off readback.
     fn snapshot(&self) -> Result<Pixmap, WindowError> {
@@ -579,25 +613,50 @@ impl LiveState {
     fn stop_timer(&mut self) {
         if let Some((timer, _, _)) = self.timer.take() {
             unsafe {
-                msg_void(timer, sel("invalidate"));
+                if self.metal.as_ref().and_then(MetalRenderer::display_link) == Some(timer) {
+                    msg_void_bool(timer, sel("setPaused:"), YES);
+                } else {
+                    msg_void(timer, sel("invalidate"));
+                }
             }
         }
     }
     fn sync_timer(&mut self, view: Id) {
-        if !self.input.armed && !self.present.pending {
+        if self.occluded || (!self.input.armed && !self.present.pending) {
             self.stop_timer();
             return;
         }
-        let period = self.input.tick_period();
+        if self.present.pending {
+            if let Some(renderer) = &mut self.metal {
+                renderer.request_drawable();
+            }
+        }
+        let fast = std::time::Duration::from_secs_f32(1. / 60.);
+        let period = if self.present.pending {
+            fast
+        } else {
+            self.input.tick_period()
+        };
         if self.timer.as_ref().is_some_and(|(_, _, p)| *p == period) {
             return;
         }
         // A new cadence (a slow backdrop gives way to a faster animation) replaces the timer.
+        let last = self
+            .timer
+            .as_ref()
+            .map_or_else(Instant::now, |(_, last, _)| *last);
         self.stop_timer();
-        if period <= std::time::Duration::from_secs_f32(1.0 / 60.0) {
+        if period <= fast {
+            if let Some(link) = self.metal.as_ref().and_then(MetalRenderer::display_link) {
+                self.timer = Some((link, last, period));
+                unsafe {
+                    msg_void_bool(link, sel("setPaused:"), NO);
+                }
+                return;
+            }
             let link = display_link(view);
             if !link.is_null() {
-                self.timer = Some((link, Instant::now(), period));
+                self.timer = Some((link, last, period));
                 return;
             }
         }
@@ -623,19 +682,31 @@ impl LiveState {
                     timer,
                     NSRunLoopCommonModes,
                 );
-                self.timer = Some((timer, Instant::now(), period));
+                self.timer = Some((timer, last, period));
             }
         }
     }
 }
 
 extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
+    display_tick(view, timer, ptr::null_mut());
+}
+
+extern "C" fn metal_tick(view: Id, _cmd: Sel, timer: Id, update: Id) {
+    display_tick(view, timer, update);
+}
+
+fn display_tick(view: Id, timer: Id, update: Id) {
     let Some(state) = live(view) else { return };
     let dt_ms = {
         let Ok(mut s) = state.try_borrow_mut() else {
             return;
         };
-        let Some((current, last, _)) = &mut s.timer else {
+        if s.occluded || s.metal.as_ref().is_some_and(|m| !m.ready()) {
+            return;
+        }
+        let wanted = s.input.tick_period();
+        let Some((current, last, period)) = &mut s.timer else {
             return;
         };
         if timer != *current {
@@ -643,17 +714,24 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
         }
         let now = Instant::now();
         let elapsed = now.duration_since(*last);
-        *last = now;
-        s.input.armed.then_some(elapsed.as_secs_f32() * 1000.)
+        if wanted > *period && elapsed < wanted {
+            None
+        } else {
+            *last = now;
+            s.input.armed.then_some(elapsed.as_secs_f32() * 1000.)
+        }
     };
     if let Some(dt_ms) = dt_ms {
         with_stats(FrameStats::tick);
         dispatch_live_event(view, &Event::Tick { dt_ms });
     }
     if state.try_borrow().is_ok_and(|s| s.present.pending) {
-        render_frame(view, None);
+        render_frame(view, None, update);
     }
     if let Ok(mut s) = state.try_borrow_mut() {
+        if let Some(metal) = &mut s.metal {
+            metal.release_drawable();
+        }
         s.sync_timer(view);
     }
 }
@@ -1087,28 +1165,8 @@ fn request_frame(view: Id) {
     let Ok(mut state) = state.try_borrow_mut() else {
         return;
     };
-    if std::mem::replace(&mut state.present.pending, true) {
-        return;
-    }
-    // Pace submissions on the same display link as animations. Otherwise
-    // rapid pointer or redraw requests can exhaust the drawable pool and
-    // block the event loop in nextDrawable. A redraw alone never ticks a widget.
-    if state.present.shown
-        && state.input.tick_period() <= std::time::Duration::from_secs_f32(1. / 60.)
-    {
-        state.sync_timer(view);
-        if state.timer.is_some() {
-            return;
-        }
-    }
-    // Initial layout can precede attachment to a display. A slow animation
-    // timer must not delay unrelated input redraws until its next tick.
-    let id = state.window.id;
-    MacWindowExecutor::defer(move |_| {
-        if let Ok(view) = MacWindowExecutor::view(id) {
-            render_frame(view, None);
-        }
-    });
+    state.present.pending = true;
+    state.sync_timer(view);
 }
 
 fn invalidate_rect(view: Id, rect: NSRect) {
@@ -1121,14 +1179,12 @@ fn invalidate_rect(view: Id, rect: NSRect) {
 
 extern "C" fn view_draw_rect(this: Id, _cmd: Sel, dirty: NSRect) {
     start_drive(this);
-    render_frame(this, Some(dirty));
+    render_frame(this, Some(dirty), ptr::null_mut());
 }
 
-fn render_frame(this: Id, exposure: Option<NSRect>) {
+fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let start = TRACE
-        .get_or_init(|| std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some())
-        .then(Instant::now);
+    let start = TRACE.get_or_init(frame_stats::enabled).then(Instant::now);
     let bounds = unsafe { msg_rect(this, sel("bounds")) };
     let window = unsafe { msg_id(this, sel("window")) };
     let backing = if !window.is_null() {
@@ -1171,6 +1227,16 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         };
         state = updated;
     }
+    if state.occluded {
+        return;
+    }
+    if state.metal.as_ref().is_some_and(MetalRenderer::failed) {
+        if let Some(metal) = state.metal.as_mut() {
+            metal.invalidate();
+        }
+        state.present = PresentState::default();
+        state.painter.invalidate();
+    }
     if state.present.shown {
         if let Some(dirty) = exposure {
             if state.present.quartz {
@@ -1182,34 +1248,19 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
             return;
         }
     }
-    state.present.pending = false;
-    let layout_start = Instant::now();
-    {
-        let LiveState {
-            input,
-            window,
-            widget,
-            ..
-        } = &mut *state;
-        if let Some(widget) = widget {
-            let ctx = UiContext {
-                theme: &window.theme,
-                focused: window.focused,
-                scale_factor: scale,
-                compact: window.compact,
-                focus_visible: input.focus_visible,
-            };
-            // A custom title bar owns the window edge, so the app lays out the full viewport.
-            let content = if window.chrome.is_custom() {
-                window.viewport
-            } else {
-                window.viewport.inset(Insets::all(window.theme.spacing.s6))
-            };
-            window.layout = Some(widget.layout(content, &ctx));
-            // Animations discovered during layout arm frames without another event.
-            input.poll_wants_tick(widget.as_ref());
+    let LiveState { metal, pixmap, .. } = &mut *state;
+    if let Some(renderer) = metal {
+        if renderer.configure(bounds, pixmap) || exposure.is_some() || !renderer.can_draw(update) {
+            // Leave damage tracking untouched until we have both a drawable
+            // and a free slot. Coalesce subsequent input into this request.
+            state.present.pending = true;
+            state.sync_timer(this);
+            return;
         }
     }
+    state.present.pending = false;
+    let layout_start = Instant::now();
+    state.layout_widget();
     if state.input.armed {
         state.sync_timer(this);
     }
@@ -1298,7 +1349,10 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
     let record_us = start.map_or(0, |t| t.elapsed().as_micros());
     // CPU wall time only. Metal rasterization is asynchronous and included
     // here only to the extent that submitting the frame blocks on the GPU.
-    let report = |backend: &str, raster_us: u64, damage: &Damage| {
+    let report = |backend: &str,
+                  raster_us: u64,
+                  damage: &Damage,
+                  times: super::macos_metal::PresentTimes| {
         if let Some(t) = start {
             let total = t.elapsed().as_micros();
             let present = total.saturating_sub(record_us + u128::from(raster_us));
@@ -1307,8 +1361,15 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
                 .map(PixelRect::area)
                 .sum();
             eprintln!(
-                "frame {backend} {}x{} dirty_px={area} record_us={record_us} raster_us={raster_us} present_us={present} total_us={total}",
-                physical.width, physical.height
+                "frame {backend} {}x{} dirty_px={area} record_us={record_us} raster_us={raster_us} present_us={present} total_us={total} acquire_us={} encode_us={} wait_us={} schedule_us={} commit_us={} blit_px={}",
+                physical.width,
+                physical.height,
+                times.acquire,
+                times.encode,
+                times.wait,
+                times.present,
+                times.commit,
+                times.pixels
             );
         }
     };
@@ -1360,17 +1421,17 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
     };
     // Identical scene already on screen (layer contents persist): present nothing.
     if rects.is_empty() && backdrop_changed != Some(true) && present.shown {
-        report("skip", 0, &damage);
+        report("skip", 0, &damage, Default::default());
         return;
     }
     present.shown = false;
     let was_quartz = std::mem::take(&mut present.quartz);
     if let Some(renderer) = metal {
-        if renderer.present(scene, pixmap, bounds, &rects, backdrop_changed) {
+        if renderer.present(scene, pixmap, update, &rects, backdrop_changed) {
             record(Presenter::Metal);
             present.shown = true;
             present.pixmap_current = false;
-            report("metal", 0, &damage);
+            report("metal", 0, &damage, renderer.times);
             return;
         }
         if backdrop_changed.is_some() {
@@ -1404,10 +1465,10 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         present.pixmap_current = true;
         // Unsupported scenes can still use Metal for a dirty RGBA upload.
         if let Some(renderer) = metal {
-            if renderer.present(None, pixmap, bounds, &rects, None) {
+            if renderer.present(None, pixmap, update, &rects, None) {
                 record(Presenter::Metal);
                 present.shown = true;
-                report("upload", raster_us, &damage);
+                report("upload", raster_us, &damage, renderer.times);
                 return;
             }
         }
@@ -1432,7 +1493,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         }
     }
     record(Presenter::Cpu);
-    report("quartz", raster_us, &damage);
+    report("quartz", raster_us, &damage, Default::default());
 }
 
 // The NSView is unflipped, while the backing pixels start at the top left.
@@ -1921,6 +1982,9 @@ pub(super) fn register_objc_classes() {
                 ("windowDidResignKey:", window_resigned),
                 ("windowDidChangeBackingProperties:", backing_changed),
                 ("windowWillClose:", window_will_close),
+                ("windowDidChangeOcclusionState:", visibility_changed),
+                ("windowDidMiniaturize:", visibility_changed),
+                ("windowDidDeminiaturize:", visibility_changed),
                 ("windowDidResize:", window_resized),
                 ("windowDidEndLiveResize:", live_resize_ended),
                 ("windowDidExitFullScreen:", window_resized),
@@ -1928,6 +1992,12 @@ pub(super) fn register_objc_classes() {
             ] {
                 class_addMethod(view, sel(name), method as *const c_void, c"v@:@".as_ptr());
             }
+            class_addMethod(
+                view,
+                sel("metalDisplayLink:needsUpdate:"),
+                metal_tick as *const c_void,
+                c"v@:@@".as_ptr(),
+            );
             class_addMethod(
                 view,
                 sel("windowShouldClose:"),
@@ -2112,6 +2182,33 @@ fn set_chrome(
     request_frame(view);
 }
 
+extern "C" fn visibility_changed(view: Id, _cmd: Sel, _notice: Id) {
+    let hidden = unsafe {
+        let window = msg_id(view, sel("window"));
+        let flag: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        flag(window, sel("isMiniaturized")) != NO
+            || msg_usize(window, sel("occlusionState")) & 2 == 0
+    };
+    let Some(live) = live(view) else { return };
+    let Ok(mut state) = live.try_borrow_mut() else {
+        return;
+    };
+    if state.occluded != hidden {
+        with_stats(|_| eprintln!("frame-stats occluded={hidden}"));
+        state.occluded = hidden;
+        if let Some(renderer) = &mut state.metal {
+            renderer.invalidate();
+        }
+        state.present = PresentState {
+            pending: true,
+            ..Default::default()
+        };
+        state.painter.invalidate();
+        state.sync_timer(view);
+    }
+}
+
 extern "C" fn window_resized(view: Id, _cmd: Sel, _notice: Id) {
     let Some(state) = live(view) else { return };
     let window = unsafe { msg_id(view, sel("window")) };
@@ -2275,6 +2372,7 @@ fn open_window(
             LiveState {
                 input: Default::default(),
                 timer: None,
+                occluded: false,
                 ime: Default::default(),
                 anchor: None,
                 preference,
@@ -2466,14 +2564,18 @@ impl WindowCommandExecutor for MacWindowExecutor {
     }
     fn screenshot(&mut self, id: WindowId) -> Result<Pixmap, WindowError> {
         let view = Self::view(id)?;
-        render_frame(view, None);
+        // A CPU snapshot needs current geometry even while occluded or
+        // waiting for a display update. Never consume the pending frame.
         unsafe {
             msg_void(view, sel("displayIfNeeded"));
         }
         let state = live(view).ok_or(WindowError::UnknownWindow(id.0))?;
-        let s = state
-            .try_borrow()
+        let mut s = state
+            .try_borrow_mut()
             .map_err(|_| WindowError::CreationFailed("Window is dispatching an event".into()))?;
+        if s.present.pending || !s.present.shown {
+            s.layout_widget();
+        }
         s.snapshot()
     }
     fn apply(&mut self, id: WindowId, action: WindowAction) -> Result<(), WindowError> {
@@ -2616,6 +2718,7 @@ mod tests {
                 LiveState {
                     input: Default::default(),
                     timer: None,
+                    occluded: false,
                     ime: Default::default(),
                     anchor: None,
                     preference: MotionPreference::new(&crate::Theme::default_light()),
@@ -2672,6 +2775,7 @@ mod tests {
             LiveState {
                 input: Default::default(),
                 timer: None,
+                occluded: false,
                 ime: Default::default(),
                 anchor: None,
                 preference: MotionPreference::new(&crate::Theme::default_light()),

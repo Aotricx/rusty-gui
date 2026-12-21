@@ -28,6 +28,20 @@ impl PixelRect {
         u64::from(self.width) * u64::from(self.height)
     }
 
+    pub(crate) fn merge_into(self, out: &mut Vec<Self>) {
+        let mut incoming = self;
+        let mut i = 0;
+        while i < out.len() {
+            if incoming.touches(&out[i]) {
+                incoming = incoming.union(&out.swap_remove(i));
+                i = 0;
+            } else {
+                i += 1;
+            }
+        }
+        out.push(incoming);
+    }
+
     fn right(&self) -> u32 {
         self.x + self.width
     }
@@ -75,17 +89,7 @@ pub fn damage_pixel_rects(damage: &Damage, scale: f32, size: PhysicalSize) -> Ve
         let Some(px) = logical_to_pixels(*rect, scale, size) else {
             continue;
         };
-        let mut incoming = px;
-        let mut i = 0;
-        while i < out.len() {
-            if incoming.touches(&out[i]) {
-                incoming = incoming.union(&out.swap_remove(i));
-                i = 0;
-            } else {
-                i += 1;
-            }
-        }
-        out.push(incoming);
+        px.merge_into(&mut out);
     }
     // Blitting most of the surface piecewise costs more than one blit.
     let area: u64 = out.iter().map(PixelRect::area).sum();

@@ -9,7 +9,13 @@ use crate::{
     renderer::{DirtyRect, GlyphAtlas, GlyphKey, PixelRect},
     scene::{Primitive, Scene},
 };
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, ptr, sync::Arc, time::Instant};
+
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {
+    fn IOSurfaceGetID(surface: Id) -> u32;
+    fn IOSurfaceGetSeed(surface: Id) -> u32;
+}
 
 #[link(name = "Metal", kind = "framework")]
 unsafe extern "C" {
@@ -130,6 +136,10 @@ macro_rules! send {
         f($obj,sel($name) $(,$arg)*)
     }};
 }
+
+mod flights;
+mod legacy;
+use flights::{COUNT, Flights};
 
 // Own exactly one +1 reference. Autoreleased descriptors, encoders and drawables
 // stay borrowed inside the AppKit draw callback's autorelease pool.
@@ -452,19 +462,15 @@ struct ImageCache {
 }
 const IMAGE_CACHE_BYTES: usize = 128 << 20;
 
-// Each slot has its own mutable textures. Wait only when reusing a slot. The
+// Each slot has its own mutable textures. Reuse only after completion. The
 // command buffer retains immutable resources until the GPU finishes with them.
 struct Frame {
-    pending: Option<Owned>,
-    trace: bool,
     atlas: GlyphAtlas,
     masks: Vec<Owned>,
 }
 impl Default for Frame {
     fn default() -> Self {
         Self {
-            pending: None,
-            trace: std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some(),
             atlas: GlyphAtlas::new(PAGE, PAGE, MAX_PAGES),
             masks: Vec::new(),
         }
@@ -853,13 +859,88 @@ struct Pass<'a> {
     clear: Color,
 }
 
+// The layer may return a texture in any order. Accumulate missed changes
+// per resource, never retaining a drawable. Unknown or evicted keys start
+// with a full copy. A full update also invalidates all other keys.
+#[derive(Default)]
+struct DamageHistory(Vec<(u32, Option<u32>, Vec<PixelRect>)>);
+
+impl DamageHistory {
+    fn repair(
+        &mut self,
+        key: u32,
+        seed: Option<u32>,
+        full: PixelRect,
+        changed: &[PixelRect],
+    ) -> Vec<PixelRect> {
+        if changed == [full] {
+            self.0.clear();
+        }
+        let mut repair = self
+            .0
+            .iter()
+            .position(|(id, _, _)| *id == key)
+            .map(|i| self.0.remove(i))
+            .filter(|(_, expected, _)| *expected == seed)
+            .map_or_else(|| vec![full], |(_, _, missed)| missed);
+        for (_, _, missed) in &mut self.0 {
+            for &r in changed {
+                r.merge_into(missed);
+            }
+            // Bound history even for a drawable absent for a long time.
+            if missed.len() > 64 {
+                *missed = vec![full];
+            }
+        }
+        // The compositor can hold an additional surface beyond the
+        // in-flight limit. Keep a bounded LRU independent of slot count.
+        if self.0.len() == COUNT + 1 {
+            self.0.remove(0);
+        }
+        self.0
+            .push((key, seed.map(|n| n.wrapping_add(1)), Vec::new()));
+        for &r in changed {
+            r.merge_into(&mut repair);
+        }
+        repair
+    }
+}
+
+fn blit_regions(command: Id, source: Id, dest: Id, rects: &[PixelRect]) -> Option<()> {
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    struct Triple(usize, usize, usize);
+    unsafe {
+        let blit = msg_id(command, sel("blitCommandEncoder"));
+        if blit.is_null() {
+            return None;
+        }
+        for r in rects {
+            let origin = Triple(r.x as usize, r.y as usize, 0);
+            let size = Triple(r.width as usize, r.height as usize, 1);
+            send!(blit,"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",(),
+                Id => source, usize => 0, usize => 0, Triple => origin, Triple => size,
+                Id => dest, usize => 0, usize => 0, Triple => origin);
+        }
+        msg_void(blit, sel("endEncoding"));
+    }
+    Some(())
+}
+
+#[derive(Default)]
+struct Uploads {
+    slots: [Option<Owned>; COUNT],
+    history: DamageHistory,
+}
+
 // Drawables rotate and have undefined initial contents. Keep a GPU-owned
 // target on the same command queue, then blit it to the next drawable.
 struct Backing {
     target: Owned,
     size: [u32; 2],
     // Present only when CPU-rendered pixels are the source.
-    rgba: Option<Owned>,
+    rgba: Option<Uploads>,
+    drawables: DamageHistory,
 }
 
 impl Backing {
@@ -871,27 +952,40 @@ impl Backing {
             send!(desc, "setStorageMode:", (), usize => 2); // Private
             send!(desc, "setUsage:", (), usize => 4); // RenderTarget
             let target = Owned::new(send!(device,"newTextureWithDescriptor:", Id, Id => desc))?;
-            let rgba = if software {
-                Some(texture(device, RGBA8, width, height)?)
-            } else {
-                None
-            };
             Some(Self {
+                drawables: DamageHistory::default(),
+                rgba: software.then(Uploads::default),
                 target,
                 size: [width, height],
-                rgba,
             })
         }
     }
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) struct PresentTimes {
+    pub acquire: u128,
+    pub encode: u128,
+    /// Explicit GPU wait time (zero for asynchronous presentation).
+    pub wait: u128,
+    pub present: u128,
+    pub commit: u128,
+    pub pixels: u64,
+}
+
 pub(super) struct MetalRenderer {
+    pub(super) times: PresentTimes,
     backing: Option<Backing>,
     device: Owned,
     queue: Owned,
     pipelines: Pipelines,
     layer: Owned,
-    frames: [Frame; 3],
+    frames: [Frame; COUNT],
+    flights: Arc<Flights>,
+    link: Option<Owned>,
+    legacy: Option<std::sync::mpsc::Receiver<legacy::Drawable>>,
+    acquired: Option<legacy::Drawable>,
+    geometry: Option<([u32; 2], f32)>,
     images: ImageCache,
     /// The backdrop of the layered frame being prepared, drawn under the foreground texture.
     backdrop: Vec<Backdrop>,
@@ -1001,6 +1095,9 @@ impl MetalRenderer {
             msg_void_id(layer.0, sel("setDevice:"), device.0);
             send!(layer.0, "setPixelFormat:", (), usize => BGRA8);
             msg_void_bool(layer.0, sel("setFramebufferOnly:"), NO);
+            msg_void_bool(layer.0, sel("setPresentsWithTransaction:"), NO);
+            msg_void_bool(layer.0, sel("setDisplaySyncEnabled:"), YES);
+            send!(layer.0,"setMaximumDrawableCount:",(),usize => COUNT);
             msg_void_bool(layer.0, sel("setOpaque:"), NO);
             msg_void_bool(layer.0, sel("setHidden:"), YES);
             // Keep AppKit's own backing layer intact for CoreGraphics fallback.
@@ -1010,12 +1107,32 @@ impl MetalRenderer {
                 return None;
             }
             msg_void_id(parent, sel("addSublayer:"), layer.0);
+            // Available from macOS 14. Let Core Animation own drawable
+            // availability and the display deadline together.
+            let link = Owned::new(send!(msg_id(cls("CAMetalDisplayLink"),sel("alloc")),
+                "initWithMetalLayer:",Id, Id => layer.0));
+            if let Some(link) = &link {
+                msg_void_bool(link.0, sel("setPaused:"), YES);
+                // Permit ProMotion while allowing the system to choose a
+                // lower cadence on slower or power-limited displays.
+                #[repr(C)]
+                struct RateRange(f32, f32, f32);
+                send!(link.0,"setPreferredFrameRateRange:",(),RateRange => RateRange(30.,120.,120.));
+                msg_void_id(link.0, sel("setDelegate:"), view);
+                super::macos::add_display_link(link.0);
+            }
             Some(Self {
+                flights: Arc::default(),
+                link,
+                legacy: None,
+                acquired: None,
+                geometry: None,
                 device,
                 queue,
                 pipelines,
                 layer,
                 backing: None,
+                times: PresentTimes::default(),
                 frames: Default::default(),
                 images: ImageCache::default(),
                 backdrop: Vec::new(),
@@ -1026,13 +1143,88 @@ impl MetalRenderer {
         }
     }
 
+    pub(super) fn display_link(&self) -> Option<Id> {
+        self.link.as_ref().map(|l| l.0)
+    }
+
+    pub(super) fn request_drawable(&mut self) {
+        if self.link.is_none() && self.legacy.is_none() && self.geometry.is_some() && self.ready() {
+            self.legacy = legacy::acquire(self.layer.0);
+        }
+    }
+
+    // Old systems have no update object. Return immediately on a miss.
+    pub(super) fn can_draw(&mut self, update: Id) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        if self.link.is_some() {
+            return !update.is_null();
+        }
+        if let Some(rx) = &self.legacy {
+            match rx.try_recv() {
+                Ok(drawable) => {
+                    self.legacy = None;
+                    self.acquired = Some(drawable);
+                    return true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(_) => self.legacy = None,
+            }
+        }
+        self.request_drawable();
+        false
+    }
+
+    pub(super) fn release_drawable(&mut self) {
+        self.acquired = None;
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.legacy = None;
+        self.acquired = None;
+        self.backing = None;
+        self.scene_frame = None;
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.flights.take_error()
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.flights.available().is_some()
+    }
+
+    // Changes precede requesting a display update. On a resize an update
+    // already in progress can still have the old dimensions.
+    pub(super) fn configure(&mut self, rect: NSRect, pixmap: &Pixmap) -> bool {
+        let (w, h, scale) = (pixmap.width, pixmap.height, pixmap.scale_factor);
+        let geometry = ([w, h], scale);
+        if self.geometry == Some(geometry) {
+            return false;
+        }
+        self.geometry = Some(geometry);
+        self.invalidate();
+        unsafe {
+            let transaction = cls("CATransaction");
+            msg_void(transaction, sel("begin"));
+            msg_void_bool(transaction, sel("setDisableActions:"), YES);
+            let layer = self.layer.0;
+            send!(layer, "setFrame:", (), NSRect => rect);
+            send!(layer, "setContentsScale:", (), f64 => f64::from(scale));
+            send!(layer, "setDrawableSize:", (), NSSize => NSSize{width:f64::from(w), height:f64::from(h)});
+            msg_void(transaction, sel("commit"));
+        }
+        true
+    }
+
     /// Upload only changed foreground pixels. A changed backdrop needs a full
     /// composite, even when no foreground pixels changed.
     pub(super) fn present(
         &mut self,
         scene: Option<&Scene>,
         pixmap: &Pixmap,
-        rect: NSRect,
+        update: Id,
         rects: &[PixelRect],
         backdrop_changed: Option<bool>,
     ) -> bool {
@@ -1053,7 +1245,7 @@ impl MetalRenderer {
             msg_void(transaction, sel("begin"));
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
             let ok = self
-                .submit(scene, pixmap, rect, rects, backdrop_changed)
+                .submit(scene, pixmap, update, rects, backdrop_changed)
                 .is_some();
             if !ok {
                 self.backing = None;
@@ -1069,10 +1261,12 @@ impl MetalRenderer {
         &mut self,
         scene: Option<&Scene>,
         pixmap: &Pixmap,
-        rect: NSRect,
+        update: Id,
         rects: &[PixelRect],
         backdrop_changed: Option<bool>,
     ) -> Option<()> {
+        self.times = PresentTimes::default();
+        let start = (super::frame_stats::level() > 0).then(Instant::now);
         let (w, h) = (pixmap.width, pixmap.height);
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
             return None;
@@ -1086,7 +1280,7 @@ impl MetalRenderer {
         if reset {
             self.backing = Some(Backing::new(self.device.0, w, h, scene.is_none())?);
         }
-        let backing = self.backing.as_ref()?;
+        let backing = self.backing.as_mut()?;
         let full = PixelRect {
             x: 0,
             y: 0,
@@ -1103,28 +1297,9 @@ impl MetalRenderer {
         } else {
             rects
         };
-        if !reset && backing.rgba.is_some() && !rects.is_empty() {
-            // replaceRegion writes immediately. Finish the most recent read
-            // of this shared upload texture before modifying it on the CPU.
-            if let Some(last) = &self.frames[2].pending {
-                unsafe {
-                    msg_void(last.0, sel("waitUntilCompleted"));
-                }
-            }
-        }
-        let frame = &mut self.frames[0];
+        let slot = self.flights.available()?;
+        let frame = &mut self.frames[slot];
         unsafe {
-            if let Some(last) = frame.pending.take() {
-                msg_void(last.0, sel("waitUntilCompleted"));
-                if frame.trace {
-                    let start = send!(last.0, "GPUStartTime", f64);
-                    let end = send!(last.0, "GPUEndTime", f64);
-                    eprintln!("metal_completed gpu_us={:.0}", (end - start) * 1e6);
-                }
-                if send!(last.0, "status", usize) == 5 {
-                    return None;
-                }
-            }
             // A shader scene to render into its texture before the frame composites it.
             let mut scene_job: Option<(Id, Id, [f32; 2], f32)> = None;
             let (list, clear) = if let Some(scene) = scene {
@@ -1134,13 +1309,13 @@ impl MetalRenderer {
                 )
             } else {
                 let mut list = DrawList::default();
-                let full = [0., 0., size[0], size[1]];
+                let screen = [0., 0., size[0], size[1]];
                 if backdrop_changed.is_some() {
                     // The backdrop first, then the foreground texture over it.
                     let mut used_scene = false;
                     for op in &self.backdrop {
                         let mut i = Instance {
-                            clip: full,
+                            clip: screen,
                             ..Default::default()
                         };
                         match op {
@@ -1219,8 +1394,12 @@ impl MetalRenderer {
                         }
                     }
                 }
-                let tex = backing.rgba.as_ref()?.0;
-                for r in rects {
+                let uploads = backing.rgba.as_mut()?;
+                if uploads.slots[slot].is_none() {
+                    uploads.slots[slot] = Some(texture(self.device.0, RGBA8, w, h)?);
+                }
+                let tex = uploads.slots[slot].as_ref()?.0;
+                for r in uploads.history.repair(slot as u32, None, full, rects) {
                     upload(
                         tex,
                         DirtyRect {
@@ -1237,8 +1416,8 @@ impl MetalRenderer {
                 list.image(
                     tex,
                     Instance {
-                        bounds: full,
-                        clip: full,
+                        bounds: screen,
+                        clip: screen,
                         fill: [1.; 4],
                         uv: [0., 0., 1., 1.],
                         ..Default::default()
@@ -1247,17 +1426,8 @@ impl MetalRenderer {
                 (list, Color::TRANSPARENT)
             };
 
-            let layer = self.layer.0;
-            send!(layer, "setFrame:", (), NSRect => rect);
-            send!(layer, "setContentsScale:", (), f64 => f64::from(scale));
-            send!(layer, "setDrawableSize:", (), NSSize => NSSize{width:f64::from(w), height:f64::from(h)});
-            let drawable = msg_id(layer, sel("nextDrawable"));
-            if drawable.is_null() {
-                return None;
-            }
-            let texture = msg_id(drawable, sel("texture"));
             let command = msg_id(self.queue.0, sel("commandBuffer"));
-            if texture.is_null() || command.is_null() {
+            if command.is_null() {
                 return None;
             }
             if let Some((program, target, target_size, time)) = scene_job {
@@ -1274,24 +1444,152 @@ impl MetalRenderer {
                 frame,
                 &list,
             )?;
-            let blit = msg_id(command, sel("blitCommandEncoder"));
-            if blit.is_null() {
+            let acquire = start.map(|_| Instant::now());
+            let drawable = match &self.acquired {
+                Some(drawable) => drawable.0.0,
+                None => msg_id(update, sel("drawable")),
+            };
+            let dest = msg_id(drawable, sel("texture"));
+            self.times.acquire = acquire.map_or(0, |t| t.elapsed().as_micros());
+            if dest.is_null()
+                || send!(dest, "width", usize) != w as usize
+                || send!(dest, "height", usize) != h as usize
+            {
                 return None;
             }
-            send!(blit,"copyFromTexture:toTexture:",(),Id => backing.target.0, Id => texture);
-            msg_void(blit, sel("endEncoding"));
+            // drawableID counts presentations, not storage. A surface
+            // normally advances its seed once per write. Rebuild on a
+            // missing surface, recycled ID or unexpected seed change.
+            let surface = msg_id(dest, sel("iosurface"));
+            let repairs = if surface.is_null() {
+                backing.drawables = DamageHistory::default();
+                vec![full]
+            } else {
+                let changed = if dirty.is_empty() {
+                    std::slice::from_ref(&full)
+                } else {
+                    dirty
+                };
+                backing.drawables.repair(
+                    IOSurfaceGetID(surface),
+                    Some(IOSurfaceGetSeed(surface)),
+                    full,
+                    changed,
+                )
+            };
+            blit_regions(command, backing.target.0, dest, &repairs)?;
+
+            self.flights.track(command, slot);
+            if let Some(start) = start {
+                self.times.pixels = repairs.iter().map(PixelRect::area).sum();
+                self.times.encode = start.elapsed().as_micros() - self.times.acquire;
+            }
+            let present = start.map(|_| Instant::now());
             msg_void_id(command, sel("presentDrawable:"), drawable);
+            self.times.present = present.map_or(0, |t| t.elapsed().as_micros());
+            let commit = start.map(|_| Instant::now());
             msg_void(command, sel("commit"));
-            frame.pending = Owned::new(msg_id(command, sel("retain")));
+            self.times.commit = commit.map_or(0, |t| t.elapsed().as_micros());
         }
-        self.frames.rotate_left(1);
+
         Some(())
     }
 }
+impl Drop for MetalRenderer {
+    fn drop(&mut self) {
+        if let Some(link) = self.display_link() {
+            unsafe {
+                msg_void(link, sel("invalidate"));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn rotated_damage_catches_up_after_skips_resize_and_eviction() {
+        let mut history = DamageHistory::default();
+        for width in [96, 48, 96] {
+            let full = PixelRect {
+                x: 0,
+                y: 0,
+                width,
+                height: 4,
+            };
+            let mut current = vec![0u8; width as usize * 4];
+            let mut slots = vec![current.clone(); 5];
+            for (n, index) in [0, 1, 2, 0, 2, 1, 3, 4, 2, 1, 0].into_iter().enumerate() {
+                let r = PixelRect {
+                    x: n as u32 * 2,
+                    y: 1,
+                    width: 2,
+                    height: 1,
+                };
+                current[width as usize + n * 2..width as usize + n * 2 + 2].fill(n as u8 + 1);
+                let changed = if n == 0 { full } else { r };
+                let repairs = history.repair(index as u32, None, full, &[changed]);
+                if n < 3 {
+                    assert_eq!(repairs, [full]);
+                }
+                if (3..6).contains(&n) {
+                    assert!(repairs.iter().map(PixelRect::area).sum::<u64>() < full.area());
+                }
+                for r in repairs {
+                    for y in r.y..r.y + r.height {
+                        let start = (y * width + r.x) as usize;
+                        let range = start..start + r.width as usize;
+                        slots[index][range.clone()].copy_from_slice(&current[range]);
+                    }
+                }
+                assert_eq!(slots[index], current);
+            }
+        }
+    }
+
+    #[test]
+    fn recycled_or_purged_surface_needs_a_full_copy() {
+        let mut history = DamageHistory::default();
+        let full = PixelRect {
+            x: 0,
+            y: 0,
+            width: 50,
+            height: 50,
+        };
+        let edit = PixelRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 3,
+        };
+        for (seed, expected) in [(0, full), (1, edit), (3, full), (0, full), (1, edit)] {
+            assert_eq!(history.repair(5, Some(seed), full, &[edit]), [expected]);
+        }
+    }
+
+    #[test]
+    fn busy_slots_skip_until_completion_even_out_of_order() {
+        let flights = Flights::default();
+        let a = flights.available().unwrap_or_else(|| panic!("no slot"));
+        flights.submit(a);
+        let b = flights
+            .available()
+            .unwrap_or_else(|| panic!("no second slot"));
+        flights.submit(b);
+        let c = flights
+            .available()
+            .unwrap_or_else(|| panic!("no third slot"));
+        flights.submit(c);
+        assert_eq!(flights.available(), None);
+        flights.complete(b, false);
+        assert_eq!(flights.available(), Some(b));
+        flights.complete(a, true);
+        assert!(flights.take_error());
+        assert!(!flights.take_error());
+    }
 
     #[test]
     fn shared_instance_matches_msl_float4_layout() {
@@ -1514,10 +1812,19 @@ mod tests {
             };
             let partial = target()?;
             let reference = target()?;
+            let rotated = [target()?, target()?, target()?, target()?];
+            let mut history = DamageHistory::default();
+            let flights = Arc::new(Flights::default());
+            let full = PixelRect {
+                x: 0,
+                y: 0,
+                width: 192,
+                height: 128,
+            };
             let mut frame = Frame::default();
             let mut cache = ImageCache::default();
             let mut tracker = DamageTracker::new();
-            for i in 0..6 {
+            for (i, index) in [0, 1, 2, 3, 1, 0, 2, 3, 1, 0].into_iter().enumerate() {
                 let mut b = SceneBuilder::with_background(Color::rgba(20, 30, 120, 90));
                 b.quad(Quad::filled(
                     Rect::new(20., 20., 60., 20.),
@@ -1559,6 +1866,18 @@ mod tests {
                                 &list,
                             )
                             .ok_or("encode")?;
+                        let texture = if texture == partial.0 {
+                            let repair = history.repair(index as u32, None, full, &rects);
+                            if i >= rotated.len() {
+                                assert_ne!(repair, [full]);
+                            }
+                            let dest = rotated[index].0;
+                            blit_regions(command, texture, dest, &repair).ok_or("rotation")?;
+                            dest
+                        } else {
+                            texture
+                        };
+                        flights.track(command, 0);
                         if send!(texture, "storageMode", usize) == 1 {
                             let blit = msg_id(command, sel("blitCommandEncoder"));
                             msg_void_id(blit, sel("synchronizeResource:"), texture);
@@ -1566,6 +1885,8 @@ mod tests {
                         }
                         msg_void(command, sel("commit"));
                         msg_void(command, sel("waitUntilCompleted"));
+                        assert_eq!(flights.available(), Some(0));
+                        assert!(!flights.take_error());
                         assert_eq!(send!(command, "status", usize), 4);
                         let mut pixels = vec![0u8; 192 * 128 * 4];
                         send!(texture,"getBytes:bytesPerRow:fromRegion:mipmapLevel:",(),
