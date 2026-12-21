@@ -874,11 +874,25 @@ pub(crate) struct RasterPlacement {
     pub raster: Arc<RasterGlyph>,
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn shape_truetype_line(
     text: &str,
     font_size: f32,
     scale_factor: f32,
     weight: FontWeight,
+) -> Option<Vec<RasterPlacement>> {
+    shape_truetype_span(text, font_size, scale_factor, weight, f32::MIN..f32::MAX)
+}
+
+/// Rasterizes only the glyphs that start before `visible.end` and end after `visible.start`,
+/// in physical pixels from the line's left edge: a long line of large text would otherwise
+/// hold a bitmap for every character it has.
+pub(crate) fn shape_truetype_span(
+    text: &str,
+    font_size: f32,
+    scale_factor: f32,
+    weight: FontWeight,
+    visible: Range<f32>,
 ) -> Option<Vec<RasterPlacement>> {
     let chain = Chain::current(weight);
     let f = face(chain.head.or_else(primary)?)?;
@@ -889,6 +903,11 @@ pub(crate) fn shape_truetype_line(
     let mut out = Vec::with_capacity(run.glyphs.len());
     let mut pen = 0.;
     for g in run.glyphs {
+        let x = pen * scale_factor;
+        if x > visible.end || x + g.advance * scale_factor < visible.start {
+            pen += g.advance;
+            continue;
+        }
         let key = MaskKey {
             face: g.face_index,
             glyph_id: g.glyph_id,

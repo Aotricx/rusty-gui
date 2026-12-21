@@ -9,7 +9,7 @@ pub use crate::scene::TextRun as CanvasText;
 
 /// Largest font size a frame records, in local units.
 const MAX_FONT_SIZE: f32 = 2000.;
-/// Glyph size in pixels past which magnified text is scaled up rather than rasterized larger.
+/// Largest glyph size in pixels rasterized for transformed text; past it the bitmap is scaled.
 const MAX_GLYPH_PIXELS: f32 = 2048.;
 
 /// A shared image mapped into a local rectangle.
@@ -118,9 +118,11 @@ impl Command {
         };
         let device = target.scale_factor * self.transform.stretch();
         let scale = device.clamp(1., 4.);
-        // A pixmap stops at four pixels per unit; past that the text itself grows.
-        let most = (MAX_GLYPH_PIXELS / (t.font_size * scale)).max(1.);
-        let magnify = (device / scale).clamp(1., most);
+        // A pixmap stops at four pixels per unit; past that the text itself grows, until
+        // its glyphs would be too large and the bitmap is scaled up instead.
+        let magnify = (device / scale)
+            .max(1.)
+            .min(MAX_GLYPH_PIXELS / (t.font_size * scale));
         let range = |from: f32, length: f32, at: f32, span: f32| {
             let full = ((length * magnify).ceil() * scale).round().max(1.) as u32;
             let first = (((at - from) * magnify * scale).floor().max(0.) as u32).min(full);

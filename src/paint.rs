@@ -1223,8 +1223,12 @@ impl<'a> Raster<'a> {
         let origin = self.rel_pt(origin);
         let clip = self.local_clip();
 
-        // Primary path: cached analytical TrueType glyph bitmaps.
-        if let Some(glyphs) = font::shape_truetype_line(text, font_size, scale, weight) {
+        // Primary path: cached analytical TrueType glyph bitmaps. No glyph reaches two ems
+        // beyond its advance, so others are not rasterized.
+        let margin = font_size * scale * 2.0;
+        let visible =
+            (clip.x - origin.x) * scale - margin..(clip.right() - origin.x) * scale + margin;
+        if let Some(glyphs) = font::shape_truetype_span(text, font_size, scale, weight, visible) {
             let clip_x0 = (clip.x * scale).floor().max(0.0) as i32;
             let clip_y0 = (clip.y * scale).floor().max(0.0) as i32;
             let clip_x1 = (clip.right() * scale).ceil().min(self.pixmap.width as f32) as i32;
