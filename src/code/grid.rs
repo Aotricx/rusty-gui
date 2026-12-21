@@ -2,26 +2,13 @@
 
 use super::document::{Document, Edited};
 use super::model::RowMap;
+use crate::terminal::width::char_width;
 
 /// Terminal-style cell width of a character: 0 for combining marks and
-/// joiners, 2 for East Asian wide and emoji, else 1.
+/// joiners, 2 for East Asian wide and emoji, else 1. The same table as the terminal's.
 #[must_use]
 pub fn char_cols(c: char) -> usize {
-    let u = c as u32;
-    match u {
-        0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F | 0x20D0..=0x20FF => 0,
-        0x1100..=0x115F
-        | 0x2E80..=0xA4CF
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE6F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
-        | 0x1F300..=0x1F64F
-        | 0x1F900..=0x1F9FF
-        | 0x20000..=0x3FFFD => 2,
-        _ => 1,
-    }
+    char_width(c)
 }
 
 fn advance(col: usize, c: char, tab: usize) -> usize {
