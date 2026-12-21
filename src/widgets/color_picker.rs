@@ -698,8 +698,33 @@ impl Widget for ColorPicker {
             (Part::Shade, Key::ArrowRight, Key::ArrowLeft)
         } else if target == self.hue_id {
             (Part::Hue, Key::ArrowUp, Key::ArrowDown)
+        } else if let Some(i) = self.preset_ids.iter().position(|&id| id == target) {
+            if !matches!(action, AccessAction::Focus) {
+                // Press reaches the swatch through the host's click.
+                return EventResponse::IGNORED;
+            }
+            self.sync();
+            self.part = Part::Preset(i);
+            return FOCUS;
+        } else if target == self.field.id() {
+            self.part = Part::Hex;
+            if let AccessAction::SetValueText(text) = action {
+                if self.set_hex(text) {
+                    return FOCUS;
+                }
+                return EventResponse::IGNORED;
+            }
+            return match action {
+                AccessAction::Press | AccessAction::Focus => FOCUS,
+                _ => EventResponse::IGNORED,
+            };
         } else {
-            return keyboard_action(self, target, action, ctx);
+            let response = keyboard_action(self, target, action, ctx);
+            // Unhandled, the host would click the middle of the picker and change the color.
+            if target == self.id && matches!(action, AccessAction::Press) && !response.handled {
+                return FOCUS;
+            }
+            return response;
         };
         self.sync();
         self.part = part;
