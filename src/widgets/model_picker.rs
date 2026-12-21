@@ -457,9 +457,10 @@ impl ModelPicker {
                 Rect::ZERO
             };
             let row_h = row_height(col);
-            let visible = (((inner.bottom() - top + gap) / (row_h + gap))
-                .floor()
-                .max(0.)) as usize;
+            // Subtract local heights, not absolute coordinates. Fractional trigger
+            // origins can otherwise round an exact row count down by one.
+            let available = inner.height - h - if col < 2 { h + gap } else { 0. };
+            let visible = ((available / (row_h + gap)).floor().max(0.)) as usize;
             let matches = self.matches(col);
             let count = matches.len();
             self.first[col] = self.first[col].min(count.saturating_sub(visible));

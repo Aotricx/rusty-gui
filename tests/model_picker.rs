@@ -148,3 +148,18 @@ fn keyboard_reveals_last_option_and_scopes_effort() {
     assert_eq!(selection.model, "39");
     assert_eq!(selection.effort, "high");
 }
+
+#[test]
+fn fractional_trigger_origin_keeps_the_final_row_visible() {
+    for top in (1..380).map(|i| i as f32 * 0.7) {
+        let mut h = sample(false, false, 860).with_padding(Insets {
+            top,
+            ..Insets::ZERO
+        });
+        click(&mut h, "Model picker");
+        assert!(
+            find(&h.layout(), "Aurora").is_some(),
+            "missing last provider at y={top}"
+        );
+    }
+}
