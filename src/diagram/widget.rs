@@ -1,6 +1,8 @@
 //! [`DiagramEditor`]: the canvas plus toolbar, property panel and view controls.
 
-use super::editor::{DiagramMessage, DiagramProgram, DiagramState, StyleProp, Tool, ZOrder};
+use super::editor::{
+    DiagramMessage, DiagramProgram, DiagramState, Layers, StyleProp, Tool, ZOrder,
+};
 use super::render::{parse_color, themed};
 use super::scene::{Element, ElementKind, Scene};
 use crate::event::{DialogOutcome, DialogRequestId};
@@ -14,6 +16,7 @@ use crate::{
     Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
     MouseButton, OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
+use std::cell::RefCell;
 
 /// A line from one unit-square point to another.
 type Segment = ((f32, f32), (f32, f32));
@@ -552,6 +555,7 @@ pub struct DiagramEditor {
     id: WidgetId,
     canvas: VectorCanvas<DiagramProgram, DiagramMessage>,
     bounds: Rect,
+    layers: RefCell<Layers>,
     hover: Option<Action>,
     pressed: Option<Action>,
     focus: Option<Action>,
@@ -580,6 +584,7 @@ impl DiagramEditor {
             id: WidgetId::next(),
             canvas,
             bounds: Rect::ZERO,
+            layers: RefCell::default(),
             hover: None,
             pressed: None,
             focus: None,
@@ -780,8 +785,26 @@ impl Widget for DiagramEditor {
         root
     }
     fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        self.canvas.paint(canvas, &self.canvas_ctx(ctx));
         let t = ctx.theme;
+        // The canvas widget handles input; its drawing is layered here instead.
+        if !self.bounds.is_empty() {
+            self.canvas.state().paint_layers(
+                &mut self.layers.borrow_mut(),
+                canvas,
+                t,
+                self.bounds,
+                ctx.scale_factor,
+            );
+            if self.canvas_ctx(ctx).is_focus_visible(self.canvas.id()) {
+                canvas.draw_focus_ring(
+                    self.bounds,
+                    CornerRadii::all(t.radii.xl),
+                    t.focus_width,
+                    t.focus_offset,
+                    t.palette.focus,
+                );
+            }
+        }
         // Painted over the cached drawing, so a blink leaves the scene raster alone.
         if !self.caret_off {
             if let Some((a, b, color)) = self.canvas.state().caret_line(t) {
@@ -1579,6 +1602,33 @@ mod tests {
             modifiers: Modifiers::default(),
             keypad: false,
         }
+    }
+
+    #[test]
+    fn hovering_and_selecting_do_not_redraw_the_scene() {
+        let scene = Scene::parse(
+            r##"{"type":"excalidraw","elements":[
+                {"id":"a","x":400,"y":200,"width":120,"height":80,"backgroundColor":"#ffc9c9"},
+                {"id":"b","x":640,"y":340,"width":100,"height":60}]}"##,
+        )
+        .unwrap_or_default();
+        let editor = DiagramEditor::with_scene(scene);
+        let mut host = HeadlessHost::new(editor, Theme::default_dark(), 1000, 640, 1., false);
+        host.layout();
+        let plain = host.render();
+        let builds = host.widget.layers.borrow().scene_builds;
+        assert!(builds > 0);
+        host.dispatch(&Event::PointerMove(Point::new(460., 240.)));
+        host.render();
+        host.widget.state_mut().set_selection(vec!["a".into()]);
+        let selected = host.render();
+        assert_ne!(plain.data, selected.data, "the overlay shows the selection");
+        host.widget.state_mut().set_selection(vec!["b".into()]);
+        host.render();
+        assert_eq!(host.widget.layers.borrow().scene_builds, builds);
+        host.widget.state_mut().pan_by(10., 0.);
+        host.render();
+        assert_eq!(host.widget.layers.borrow().scene_builds, builds + 1);
     }
 
     #[test]

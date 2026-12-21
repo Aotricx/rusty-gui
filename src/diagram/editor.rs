@@ -14,17 +14,18 @@ use super::scene::{
 };
 use crate::clipboard::{Clipboard, MemoryClipboard};
 use crate::graphics::{
-    CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, LineCap, LineJoin,
-    PathBuilder, Stroke, Transform2D,
+    CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, Geometry, LineCap,
+    LineJoin, PathBuilder, Stroke, Transform2D,
 };
 use crate::theme::ThemeMode;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers, MouseButton, Point,
-    Rect, Size, Theme, font,
+    Canvas, Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers,
+    MouseButton, Point, Rect, Size, Theme, font,
 };
 
 /// The active tool.
@@ -363,6 +364,8 @@ pub struct DiagramState {
     last_snapshot: Vec<Arc<Element>>,
     guides: Vec<Guide>,
     images: ImageCache,
+    /// Bumps whenever `images` changes.
+    images_revision: u64,
     inbox: images::Inbox,
     /// Sketch geometry reused between redraws.
     shapes: RefCell<ShapeCache>,
@@ -399,6 +402,7 @@ impl Default for DiagramState {
             last_snapshot: Vec::new(),
             guides: Vec::new(),
             images: ImageCache::new(),
+            images_revision: 0,
             inbox: images::Inbox::default(),
             shapes: RefCell::default(),
             host_caret: false,
@@ -449,6 +453,7 @@ impl DiagramState {
         self.before = None;
         // A new inbox drops whatever was still loading for the previous scene.
         self.images.clear();
+        self.images_revision += 1;
         self.inbox = images::Inbox::default();
         self.shapes = RefCell::default();
         let files = images::referenced(&self.scene.files, self.scene.elements.iter());
@@ -539,6 +544,7 @@ impl DiagramState {
                 Loaded::Scene(id, data) => {
                     if data.rgba().len() <= self.image_room() {
                         self.images.insert(id, data);
+                        self.images_revision += 1;
                     }
                 }
                 Loaded::Picked { bytes, data, at } => {
@@ -965,6 +971,7 @@ impl DiagramState {
         e.fill_style = "solid".into();
         let id = e.id.clone();
         self.images.insert(file_id.clone(), data);
+        self.images_revision += 1;
         self.edit(|s| {
             if !s.scene.files.iter().any(|f| f.id == file_id) {
                 s.scene
@@ -2942,56 +2949,150 @@ impl DiagramState {
     }
 
     fn draw(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
-        let dark = theme.mode == ThemeMode::Dark;
-        let canvas = self.canvas_color(theme);
-        frame.fill(&rect_path(bounds), Fill::new(canvas));
-        self.draw_grid(frame, theme, bounds);
-        let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
-            .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
-        let editing = self.text.as_ref();
-        // The part of the scene on screen; elements outside it are not drawn.
+        let elements = self.shown_elements(bounds);
+        self.draw_scene_layer(frame, theme, bounds, &elements);
+        frame.with_clip(bounds, |frame| self.draw_overlay(frame, theme));
+    }
+
+    /// The elements on screen as they are to be drawn (erasing and input method text
+    /// applied).
+    fn shown_elements(&self, bounds: Rect) -> Vec<Cow<'_, Element>> {
+        // The part of the scene on screen.
         let seen = (
             f64::from(bounds.x) / self.zoom - self.scroll.0,
             f64::from(bounds.y) / self.zoom - self.scroll.1,
             f64::from(bounds.right()) / self.zoom - self.scroll.0,
             f64::from(bounds.bottom()) / self.zoom - self.scroll.1,
         );
+        let mut out = Vec::new();
+        for e in self.scene.visible() {
+            let mut e = Cow::Borrowed(e);
+            if self.erasing.contains(&e.id) {
+                e.to_mut().opacity *= 0.25;
+            }
+            if let Some(t) = self.text.as_ref().filter(|t| t.id == e.id) {
+                if let Some(pre) = &t.preedit {
+                    let shown = e.to_mut();
+                    let at = shown
+                        .text
+                        .char_indices()
+                        .nth(t.caret)
+                        .map_or(shown.text.len(), |(i, _)| i);
+                    shown.text.insert_str(at, pre);
+                    let (w, h) =
+                        measure_text_block(&shown.text, shown.font_size, shown.line_height);
+                    shown.width = w;
+                    shown.height = h;
+                }
+            }
+            if in_view(&e, seen) {
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    /// Canvas background, grid and elements: everything below the selection overlay.
+    fn draw_scene_layer(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        bounds: Rect,
+        elements: &[Cow<'_, Element>],
+    ) {
+        let dark = theme.mode == ThemeMode::Dark;
+        let canvas = self.canvas_color(theme);
+        frame.fill(&rect_path(bounds), Fill::new(canvas));
+        self.draw_grid(frame, theme, bounds);
+        let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
+            .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
         let mut shapes = self.shapes.borrow_mut();
         shapes.prune(&self.scene);
         frame.with_clip(bounds, |frame| {
             frame.with_transform(view, |f| {
-                for e in self.scene.visible() {
-                    let mut shown;
-                    let mut e = e;
-                    if self.erasing.contains(&e.id) {
-                        shown = e.clone();
-                        shown.opacity *= 0.25;
-                        e = &shown;
-                    }
-                    if let Some(t) = editing.filter(|t| t.id == e.id) {
-                        shown = e.clone();
-                        if let Some(pre) = &t.preedit {
-                            let at = shown
-                                .text
-                                .char_indices()
-                                .nth(t.caret)
-                                .map_or(shown.text.len(), |(i, _)| i);
-                            shown.text.insert_str(at, pre);
-                            let (w, h) =
-                                measure_text_block(&shown.text, shown.font_size, shown.line_height);
-                            shown.width = w;
-                            shown.height = h;
-                        }
-                        e = &shown;
-                    }
-                    if in_view(e, seen) {
-                        let cache = Some(&mut *shapes);
-                        draw_element_cached(f, e, &self.images, dark, canvas, cache);
-                    }
+                for e in elements {
+                    let cache = Some(&mut *shapes);
+                    draw_element_cached(f, e, &self.images, dark, canvas, cache);
                 }
             });
-            self.draw_overlay(frame, theme);
         });
+    }
+
+    fn marquee(&self) -> Option<(P, P)> {
+        match &self.interaction {
+            Interaction::Marquee { from, to, .. } => Some((*from, *to)),
+            _ => None,
+        }
+    }
+
+    /// Paints the editor's two cached layers at `bounds`. The scene is rasterized again
+    /// only when what it shows changes, so hovering and selecting leave it alone.
+    pub(super) fn paint_layers(
+        &self,
+        layers: &mut Layers,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        bounds: Rect,
+        scale: f32,
+    ) {
+        let local = Rect::from_origin_size(Point::ZERO, bounds.size());
+        let origin = Point::new(bounds.x, bounds.y);
+        let view = View {
+            scroll: self.scroll,
+            zoom: self.zoom,
+            size: bounds.size(),
+            scale,
+        };
+
+        let elements = self.shown_elements(local);
+        let key = SceneKey {
+            view,
+            dark: theme.mode == ThemeMode::Dark,
+            canvas: self.canvas_color(theme),
+            grid: self.grid(),
+            grid_color: theme.palette.border_subtle,
+            images: self.images_revision,
+        };
+        let fresh = layers.scene.as_ref().is_some_and(|(k, drawn, _)| {
+            *k == key
+                && drawn.len() == elements.len()
+                && drawn.iter().zip(&elements).all(|(a, b)| *a == **b)
+        });
+        if !fresh {
+            let mut frame = Frame::new(local.size(), scale);
+            self.draw_scene_layer(&mut frame, theme, local, &elements);
+            let drawn = elements.iter().map(|e| (**e).clone()).collect();
+            layers.scene = Some((key, drawn, frame.into_geometry()));
+            layers.scene_builds += 1;
+        }
+        if let Some((_, _, geometry)) = &layers.scene {
+            geometry.paint(canvas, origin);
+        }
+
+        let selected = self.selected_elements();
+        let marquee = self.marquee();
+        if selected.is_empty() && self.guides.is_empty() && marquee.is_none() {
+            layers.overlay = None;
+            return;
+        }
+        let key = OverlayKey {
+            view,
+            selected: selected.into_iter().cloned().collect(),
+            guides: self.guides.clone(),
+            marquee,
+            touch: self.touch,
+            accent: theme.palette.accent,
+            surface: theme.palette.surface,
+            radius: theme.radii.xs,
+        };
+        if layers.overlay.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut frame = Frame::new(local.size(), scale);
+            frame.with_clip(local, |frame| self.draw_overlay(frame, theme));
+            layers.overlay = Some((key, frame.into_geometry()));
+        }
+        if let Some((_, geometry)) = &layers.overlay {
+            geometry.paint(canvas, origin);
+        }
     }
 
     fn draw_grid(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
@@ -3173,6 +3274,45 @@ impl DiagramState {
             themed(parse_color(&e.stroke_color), theme.mode == ThemeMode::Dark),
         ))
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    scroll: P,
+    zoom: f64,
+    size: Size,
+    scale: f32,
+}
+
+#[derive(PartialEq)]
+struct SceneKey {
+    view: View,
+    dark: bool,
+    canvas: Color,
+    grid: Option<f64>,
+    grid_color: Color,
+    images: u64,
+}
+
+#[derive(PartialEq)]
+struct OverlayKey {
+    view: View,
+    selected: Vec<Element>,
+    guides: Vec<Guide>,
+    marquee: Option<(P, P)>,
+    touch: bool,
+    accent: Color,
+    surface: Color,
+    radius: f32,
+}
+
+/// The rasterized layers of [`DiagramState::paint_layers`], with what each shows.
+#[derive(Default)]
+pub(super) struct Layers {
+    scene: Option<(SceneKey, Vec<Element>, Geometry)>,
+    overlay: Option<(OverlayKey, Geometry)>,
+    /// How often the scene layer has been rasterized.
+    pub(super) scene_builds: u64,
 }
 
 /// The [`CanvasProgram`] of the diagram editor.
