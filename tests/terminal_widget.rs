@@ -690,3 +690,34 @@ fn public_boxdraw_fills_quadrants_and_full_blocks_edge_to_edge() {
     assert_eq!(at(39, 19), [0, 0, 0], "▛ open quadrant");
     assert_eq!(at(5, 30), [0, 0, 0], "non-box glyph untouched");
 }
+
+#[test]
+fn block_glyph_splits_never_blend_on_cells_with_odd_pixel_sizes() {
+    use rusty_gui::widgets::terminal::boxdraw;
+    use rusty_gui::{Canvas, Color, Pixmap, Rect};
+    let (ink, paper) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+    for scale in [1., 1.5, 2.] {
+        let px = 1. / scale;
+        for (w, h) in [(17., 41.), (9., 21.), (7., 15.)] {
+            // Shades are a deliberate mix, every other block is pure ink or paper.
+            for c in ('\u{2580}'..='\u{259f}').filter(|c| !('\u{2591}'..='\u{2593}').contains(c)) {
+                let mut pixmap = Pixmap::new(40, 40, scale);
+                {
+                    let mut canvas = Canvas::new(&mut pixmap);
+                    canvas.fill_rect(Rect::new(0., 0., 40., 40.), paper);
+                    let cell = Rect::new(3. * px, 2. * px, w * px, h * px);
+                    assert!(boxdraw::draw(&mut canvas, c, cell, ink, paper, px, px));
+                }
+                let mut inked = 0;
+                for p in pixmap.data.chunks_exact(4) {
+                    assert!(
+                        p[..3] == [255, 0, 0] || p[..3] == [0, 0, 255],
+                        "{c} blends to {p:?} on {w}x{h} at {scale}"
+                    );
+                    inked += usize::from(p[0] == 255);
+                }
+                assert!(inked > 0, "{c} vanished on {w}x{h} at {scale}");
+            }
+        }
+    }
+}

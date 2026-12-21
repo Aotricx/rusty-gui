@@ -118,11 +118,13 @@ const CANDIDATES: &[&str] = &[
 /// Fixed-pitch system families for [`FontRole::Mono`] when no family is selected, in order
 /// of preference. Each group lists the files of one family; the first readable group wins.
 const MONO_CANDIDATES: &[&[&str]] = &[
+    // Menlo has real regular, bold and italic faces. The variable SF Mono file only
+    // renders its Light default instance here, so it is the fallback.
+    &["/System/Library/Fonts/Menlo.ttc"],
     &[
         "/System/Library/Fonts/SFNSMono.ttf",
         "/System/Library/Fonts/SFNSMonoItalic.ttf",
     ],
-    &["/System/Library/Fonts/Menlo.ttc"],
     &[
         "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
         "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",

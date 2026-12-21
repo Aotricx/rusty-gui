@@ -87,7 +87,7 @@ pub fn draw(
         return false;
     }
     if u >= 0x2580 {
-        block(cv, u, r, ink, paper);
+        block(cv, u, r, ink, paper, px);
         return true;
     }
     if matches!(u, 0x2571..=0x2573) {
@@ -169,14 +169,22 @@ pub fn draw(
     true
 }
 
-fn block(cv: &mut Canvas<'_>, u: u32, r: Rect, ink: Color, paper: Color) {
+fn block(cv: &mut Canvas<'_>, u: u32, r: Rect, ink: Color, paper: Color, px: f32) {
+    // Splits inside a cell sit on device pixels, or two halves would each blend with the
+    // paper and leave a seam. A sliver thinner than a pixel still covers one.
+    let span = |lo: f32, hi: f32| {
+        let (a, b) = ((lo / px).round(), (hi / px).round());
+        if b > a {
+            (a * px, b * px)
+        } else {
+            let a = (lo / px).floor();
+            (a * px, (a + 1.) * px)
+        }
+    };
     let frac = |x: f32, y: f32, w: f32, h: f32| {
-        Rect::new(
-            r.x + r.width * x,
-            r.y + r.height * y,
-            r.width * w,
-            r.height * h,
-        )
+        let (x0, x1) = span(r.x + r.width * x, r.x + r.width * (x + w));
+        let (y0, y1) = span(r.y + r.height * y, r.y + r.height * (y + h));
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
     };
     let quad = |cv: &mut Canvas<'_>, ul: bool, ur: bool, ll: bool, lr: bool| {
         for (on, x, y) in [(ul, 0., 0.), (ur, 0.5, 0.), (ll, 0., 0.5), (lr, 0.5, 0.5)] {
