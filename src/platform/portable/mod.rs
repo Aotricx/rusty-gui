@@ -440,7 +440,8 @@ impl<W: Widget> PortableHost<W> {
                             }),
                             modifiers: Modifiers {
                                 ctrl: true,
-                                meta: cfg!(target_os = "macos"),
+                                // A typed chord is Control alone, on every build target.
+                                meta: cfg!(target_os = "macos") && source == InputSource::Command,
                                 ..Default::default()
                             },
                         }
