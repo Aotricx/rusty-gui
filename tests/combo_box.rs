@@ -147,3 +147,24 @@ fn only_the_rows_on_screen_are_measured() {
     assert_eq!(w.matches().len(), 10_001);
     assert_eq!(w.overlay_bounds().unwrap().width, r.width);
 }
+
+#[test]
+fn escape_clears_a_closed_box_without_reopening_it() {
+    matrix(|c| {
+        let mut w = ComboBox::new(["Orchid", "Rose"]);
+        let c = &UiContext {
+            focused: Some(w.id()),
+            ..*c
+        };
+        let r = Rect::new(24., 24., 240., c.control_height());
+        w.set_viewport(Rect::new(0., 0., 340., 400.));
+        w.layout(r, c);
+        w.handle_event(&Event::TextInput("Ros".into()), c);
+        w.handle_event(&key(Key::Escape), c);
+        assert!(!w.is_open());
+        assert!(w.handle_event(&key(Key::Escape), c).handled);
+        assert_eq!(w.query(), "");
+        assert!(!w.is_open());
+        assert!(!w.handle_event(&key(Key::Escape), c).handled);
+    });
+}

@@ -295,7 +295,16 @@ impl Widget for ComboBox {
         if self.field.take_changed() || before.is_some_and(|text| text != self.query()) {
             self.selected = None;
             self.filter();
-            self.show(c);
+            // Escape empties the field; reopening would swallow the next one too.
+            if !matches!(
+                e,
+                Event::KeyDown {
+                    key: Key::Escape,
+                    ..
+                }
+            ) {
+                self.show(c);
+            }
         }
         response
     }
