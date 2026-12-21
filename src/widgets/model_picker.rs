@@ -395,8 +395,34 @@ impl ModelPicker {
         let above = (anchor.y - margin - view.y).max(0.);
         let below = (view.bottom() - anchor.bottom() - margin).max(0.);
         let high = above.max(below);
-        let target: f32 = if self.compact { 420. } else { 326. };
-        let height = view.height.min(if high >= h * 3. + s.s8 {
+        // Size against the unfiltered catalog so that typing doesn't move the search field.
+        let row_height = |col| {
+            if col == 2 {
+                h.max(t.type_scale.copy + t.type_scale.label + s.s5)
+            } else {
+                h
+            }
+        };
+        let required = |col, max_rows: usize| {
+            let n = match col {
+                0 => self.brands.len(),
+                1 => self
+                    .options
+                    .iter()
+                    .filter(|o| o.provider == self.options[self.provider].provider)
+                    .count(),
+                _ => self.model.map_or(0, |m| self.options[m].efforts.len()),
+            }
+            .min(max_rows);
+            s.s2 * 2. + h + if col < 2 { h + gap } else { 0. } + n as f32 * (row_height(col) + gap)
+        };
+        let fit = |rows| {
+            (0..count)
+                .map(|k| required(if self.compact { self.step } else { k }, rows))
+                .fold(0., f32::max)
+        };
+        let target = fit(if self.compact { 6 } else { 7 });
+        let height = view.height.min(if high >= fit(2) {
             target.min(high)
         } else {
             target
@@ -430,11 +456,7 @@ impl ModelPicker {
             } else {
                 Rect::ZERO
             };
-            let row_h = if col == 2 {
-                h.max(t.type_scale.copy + t.type_scale.label + s.s5)
-            } else {
-                h
-            };
+            let row_h = row_height(col);
             let visible = (((inner.bottom() - top + gap) / (row_h + gap))
                 .floor()
                 .max(0.)) as usize;
@@ -551,10 +573,10 @@ impl ModelPicker {
             _ => false,
         };
         let radius = CornerRadii::all(t.radii.lg);
-        if self.press == Some(hit) || self.hover == Some(hit) || current || staged || selected {
+        if self.press == Some(hit) || self.hover == Some(hit) || current || staged {
             let fill = if self.press == Some(hit) {
                 p.press
-            } else if staged || selected {
+            } else if staged {
                 p.selected
             } else {
                 p.hover
@@ -652,13 +674,16 @@ impl ModelPicker {
     fn field_event(&mut self, col: usize, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let child = self.field_ctx(col, ctx);
         let response = self.fields[col].handle_event(event, &child);
+        self.sync_query(col);
+        response
+    }
+    fn sync_query(&mut self, col: usize) {
         if self.fields[col].take_changed() {
             self.first[col] = 0;
             self.active[col] = self.matches(col).first().copied().unwrap_or(usize::MAX);
             self.hover = None;
             self.press = None;
         }
-        response
     }
 }
 impl Widget for ModelPicker {
@@ -840,6 +865,61 @@ impl Widget for ModelPicker {
             return None;
         }
         self.fields[self.step].ime_cursor_rect(&self.field_ctx(self.step, ctx))
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        use crate::AccessAction;
+        if self.control.disabled || self.options.is_empty() {
+            return EventResponse::IGNORED;
+        }
+        if target == self.id()
+            && !self.is_open()
+            && matches!(action, AccessAction::Expand | AccessAction::Press)
+        {
+            self.open(ctx);
+            return EventResponse {
+                request_focus: true,
+                ..EventResponse::HANDLED_REPAINT
+            };
+        }
+        if !self.is_open() || self.layers.borrow().top_interactive() != Some(self.id()) {
+            return EventResponse::IGNORED;
+        }
+        if target == self.id() && matches!(action, AccessAction::Collapse | AccessAction::Press) {
+            self.close();
+            return EventResponse::HANDLED_REPAINT;
+        }
+        for col in 0..3 {
+            if self.cards[col].rect.is_empty() {
+                continue;
+            }
+            if col < 2 && target == self.fields[col].id() {
+                self.step = col;
+                let cx = self.field_ctx(col, ctx);
+                let response = self.fields[col].handle_accessibility_action(target, action, &cx);
+                self.sync_query(col);
+                return response;
+            }
+            if matches!(action, AccessAction::Press) {
+                if self.compact && col > 0 && target == self.back_id {
+                    self.back();
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                if let Some(&(i, _)) = self.cards[col]
+                    .rows
+                    .iter()
+                    .find(|(i, _)| self.row_id(col, *i) == target)
+                {
+                    self.choose(col, i);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+        }
+        EventResponse::IGNORED
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let handled = EventResponse::HANDLED_REPAINT;

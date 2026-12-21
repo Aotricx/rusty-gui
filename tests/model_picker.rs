@@ -102,3 +102,49 @@ fn keyboard_back_and_dismiss_do_not_commit() {
     key(&mut h, Key::Enter);
     assert_eq!(h.widget.take_changed().unwrap().model, "a");
 }
+
+#[test]
+fn short_lists_shrink_search_and_outside_cancel() {
+    let mut h = sample(true, true, 390);
+    click(&mut h, "Model picker");
+    h.dispatch(&Event::TextInput("Aur".into()));
+    let tree = h.layout();
+    assert!(find(&tree, "Atlas").is_none());
+    click(&mut h, "Aurora");
+    click(&mut h, "Aurora Pro");
+    h.layout();
+    assert!(h.widget.overlay_bounds().unwrap().height < 240.);
+    h.dispatch(&Event::PointerDown {
+        pos: Point::new(0., 0.),
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    assert!(!h.widget.is_open());
+    assert_eq!(h.widget.selection().model, "a");
+    h.widget.set_disabled(true);
+    click(&mut h, "Model picker");
+    assert!(!h.widget.is_open());
+}
+
+#[test]
+fn keyboard_reveals_last_option_and_scopes_effort() {
+    let mut h = sample(false, true, 860);
+    h.widget.set_options(
+        (0..40)
+            .map(|i| {
+                ModelRoute::new("one", "Atlas", &format!("{i}"), &format!("Variant {i}"))
+                    .effort("low", "Low", "")
+                    .effort("high", "High", "")
+                    .default_effort("high")
+            })
+            .collect(),
+    );
+    click(&mut h, "Model picker");
+    key(&mut h, Key::End);
+    assert!(find(&h.layout(), "Variant 39").is_some());
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Enter);
+    let selection = h.widget.take_changed().unwrap();
+    assert_eq!(selection.model, "39");
+    assert_eq!(selection.effort, "high");
+}
