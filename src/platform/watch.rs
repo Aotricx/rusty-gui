@@ -14,9 +14,9 @@
 //! the operating system names them: on macOS that is the resolved path (`/private/var/..`
 //! rather than `/var/..`), so canonicalize the root when comparing.
 //!
-//! When the kernel dropped changes (queue overflow) the event has
-//! [`rescan`](WatchEvent::rescan) set: the caller must re-read the tree instead of
-//! trusting `paths`.
+//! When changes may have been lost (a queue overflow, a directory the system had no room to
+//! watch, or a watcher that had to stop) the event has [`rescan`](WatchEvent::rescan) set:
+//! the caller must re-read the tree instead of trusting `paths`.
 //!
 //! Deliver to a window with [`window_sink`](super::events::window_sink) (decode with
 //! [`ServiceEvent::from_event`]) or to a channel with
@@ -226,6 +226,17 @@ mod linux {
     const IN_CREATE_OR_MOVED_TO: u32 = 0x100 | 0x80;
     const HEADER: usize = 16;
 
+    const ENOMEM: i32 = 12;
+    const ENOSPC: i32 = 28;
+
+    /// A watch refused for lack of room leaves changes unseen, so ask for a rescan. Other
+    /// failures mean the directory vanished or cannot be read.
+    fn watch_failed(pending: &mut Pending, error: &io::Error) {
+        if matches!(error.raw_os_error(), Some(ENOSPC | ENOMEM)) {
+            pending.overflow();
+        }
+    }
+
     pub struct Inner {
         stop: File,
         thread: Option<JoinHandle<()>>,
@@ -247,7 +258,8 @@ mod linux {
             // SAFETY: valid descriptor and NUL-terminated path.
             let wd = unsafe { inotify_add_watch(self.inotify.as_raw_fd(), c.as_ptr(), WATCH_MASK) };
             if wd < 0 {
-                return; // vanished meanwhile, or the watch limit: nothing to add
+                watch_failed(&mut self.pending, &io::Error::last_os_error());
+                return;
             }
             self.dirs.insert(wd, dir.to_path_buf());
             let Ok(entries) = std::fs::read_dir(dir) else {
@@ -399,6 +411,21 @@ mod linux {
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reaching_the_watch_limit_asks_for_a_rescan() {
+            let mut pending = Pending::new();
+            watch_failed(&mut pending, &io::Error::from_raw_os_error(2));
+            assert!(!pending.rescan);
+            watch_failed(&mut pending, &io::Error::from_raw_os_error(ENOSPC));
+            assert!(pending.rescan);
+            assert!(pending.timeout(Duration::from_millis(1)).is_some());
         }
     }
 }
@@ -776,6 +803,8 @@ mod windows_impl {
                 if ok == 0 {
                     if let Some(tx) = ready.take() {
                         let _ = tx.send(Err(io::Error::last_os_error()));
+                    } else {
+                        stopped(&mut pending, &root, &sink);
                     }
                     return;
                 }
@@ -799,6 +828,7 @@ mod windows_impl {
                 // SAFETY: the request completed (its event is signalled).
                 let ok = unsafe { GetOverlappedResult(dir.0, &mut ov, &mut n, 0) };
                 if ok == 0 {
+                    stopped(&mut pending, &root, &sink);
                     return;
                 }
                 if n == 0 {
@@ -820,6 +850,12 @@ mod windows_impl {
                 }
             }
         }
+    }
+
+    /// The thread is giving up: tell the caller at once that changes will be missed.
+    fn stopped(pending: &mut Pending, root: &std::path::Path, sink: &EventSink<WatchEvent>) {
+        pending.overflow();
+        pending.take_if_due(Duration::ZERO, root, sink);
     }
 
     /// Reads the `FILE_NOTIFY_INFORMATION` chain.
