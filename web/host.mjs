@@ -3,22 +3,31 @@ import { renderer, font } from './scene.mjs';
 import { accessibility } from './access.mjs';
 
 let nextHelpId=0;
-export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,trustedInput=false,touchDrag=false}={}) {
+// Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
+const CHUNK=1<<20, PASTE_LIMIT=16<<20;
+export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
     surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
     canvas.tabIndex=0; canvas.setAttribute('role','application');
     canvas.setAttribute('aria-label',root.getAttribute('aria-label')||'Application');
     editor.tabIndex=-1; editor.autocomplete='off';editor.spellcheck=false;
+    // The editor is emptied after every character, so a soft keyboard would otherwise see a
+    // new sentence each time and capitalise or rewrite commands and keys.
+    editor.autocapitalize='off';
+    editor.setAttribute('autocorrect','off');
+    editor.setAttribute('writingsuggestions','false');
     editor.setAttribute('aria-label','Text input');
     const help=document.createElement('span'), unit=document.createElement('span');
     help.hidden=true;
     help.id='rg-help-'+(++nextHelpId);
-    help.textContent='Use Tab and Shift+Tab to move between controls. Press Escape, then Tab to leave the application.';
+    help.textContent='Use Tab and Shift+Tab to move between controls. To leave the application, press Escape twice and then Tab or Shift+Tab.';
     canvas.setAttribute('aria-describedby',help.id);
     editor.setAttribute('aria-describedby',help.id);
     unit.className='rg-unit';
     surface.append(canvas,tree,editor,help,unit);
+    const mac=/Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform||'');
+    const trusted=e=>!(trustedInput&&e?.isTrusted===false);
     const ctx=canvas.getContext('2d',{alpha:false});
     if (!ctx) throw Error('Canvas 2D unavailable');
     const measure=document.createElement('canvas').getContext('2d');
@@ -54,7 +63,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         api=result.instance.exports;
     }
     function write(text,allocate=api.rg_buffer) {
-        const bytes=encoder.encode(text), ptr=allocate(bytes.length);
+        return put(encoder.encode(text),allocate);
+    }
+    function put(bytes,allocate=api.rg_buffer) {
+        const ptr=allocate(bytes.length);
         if (!ptr && bytes.length) return false;
         new Uint8Array(api.memory.buffer,ptr,bytes.length).set(bytes);
         return true;
@@ -68,17 +80,18 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const events=new AbortController();
     function fail(error){
         if(disposed)throw error;
-        destroy();
+        // A trapped module usually traps again on teardown. Report the first failure.
+        try{destroy();}catch{}
         if(onError)onError(error);
         else throw error;
     }
     const on=(target,name,f,opts={})=>target.addEventListener(name,e=>{
-        if(disposed || (trustedInput && e?.isTrusted===false &&
+        if(disposed || (!trusted(e) &&
             (target===canvas || target===editor || target===surface)))return;
         try{f(e);}catch(error){fail(error);}
     },{...opts,signal:events.signal});
     let scheduled=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
-    let click, escapeTab=false;
+    let click, escapeTab=false, escapes=0, chord=0;
     let composition=false, editing=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
@@ -89,15 +102,37 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         try {return dispatch(kind,x,y,a,b,mods,text);}
         catch(error){fail(error);return 0;}
     }
+    function refuse(kind,bytes){
+        if(onInputRejected)onInputRejected(kind,bytes);
+        else console.warn('Input too large for the application: '+bytes+' bytes');
+        return 0;
+    }
     function dispatch(kind,x,y,a,b,mods,text){
-        if(disposed || (text && !write(text)))return 0;
+        if(disposed)return 0;
+        if(text){
+            let bytes=encoder.encode(text);
+            if(kind===23&&bytes.length>CHUNK){
+                if(bytes.length>PASTE_LIMIT)return refuse(kind,bytes.length);
+                for(;bytes.length>CHUNK;bytes=bytes.subarray(CHUNK)){
+                    if(!put(bytes.subarray(0,CHUNK)))return 0;
+                    api.rg_event(29,0,0,0,0,0);
+                }
+            }
+            if(!put(bytes))return refuse(kind,bytes.length);
+        }
         flags=api.rg_event(kind,x,y,a,b,mods);
+        // A press or key made the widget copy. The browser only allows the write right now.
+        if(flags&16){
+            const copied=string(api.rg_clip(),api.rg_clip_size());
+            globalThis.navigator?.clipboard?.writeText(copied)
+                ?.catch(error=>console.warn('Clipboard write refused',error));
+        }
         if(kind===1)canvas.style.cursor=cursors[api.rg_cursor()]||'default';
         request();
         onActivity?.(api,send);
         return flags;
     }
-    const sync=accessibility(tree,send);
+    const sync=accessibility(tree,send,trusted);
     function draw(){
         flags=api.rg_frame();
         if(flags&2) {
@@ -248,15 +283,30 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     },{passive:false});
     on(surface,'keydown',e=>{
         if(e.isComposing||composition)return;
-        if((e.metaKey||e.ctrlKey)&&/^[cvx]$/i.test(e.key))return;
-        // Escape followed by Tab exits even applications with cyclic navigation.
-        if(e.key==='Tab'&&escapeTab){escapeTab=false;return;}
+        // Leave the browser's own clipboard shortcuts to raise clipboard events. On a Mac
+        // those use Command, so Control+C, V and X are ordinary keys.
+        if(/^[cvx]$/i.test(e.key)&&(e.metaKey||(!mac&&e.ctrlKey))){
+            // Remember a typed Ctrl+C or Ctrl+X: a terminal needs it as a control byte.
+            chord=!mac&&e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&/^[cx]$/i.test(e.key)?2:0;
+            return;
+        }
+        // Escape followed by Tab exits, and Escape twice does so even when a widget, such
+        // as a terminal, takes Escape for itself. Decided here, before Rust sees Tab.
+        if(e.key==='Tab'&&escapeTab){
+            escapeTab=false;escapes=0;
+            // Step behind the canvas first, so Shift+Tab does not land on it again.
+            if(e.shiftKey&&e.target===editor)canvas.focus({preventScroll:true});
+            return;
+        }
         const r=key(7,e.key,e);
-        escapeTab=e.key==='Escape'&&!(r&1);
+        if(!/^(Shift|Control|Alt|Meta)$/.test(e.key)){
+            escapes=e.key==='Escape'?escapes+1:0;
+            escapeTab=e.key==='Escape'&&(!(r&1)||escapes>1);
+        }
         if(r&1)e.preventDefault();
         if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
     });
-    on(surface,'keyup',e=>{if(!e.isComposing)key(8,e.key,e);});
+    on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,e.key,e);});
     on(editor,'compositionstart',()=>{composition=true;send(10);});
     on(editor,'compositionupdate',e=>send(11,0,0,0,0,0,e.data));
     on(editor,'compositionend',e=>{if(!composition)return;composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
@@ -269,9 +319,16 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(editor,'input',e=>{if(!composition&&!e.isComposing){if(editor.value)text(editor.value);editor.value='';}});
     for(const op of ['copy','cut','paste'])on(surface,op,e=>{
         if(!e.clipboardData)return;
-        const result=send(op==='paste'?23:op==='copy'?24:25,0,0,0,0,0,op==='paste'?e.clipboardData.getData('text/plain'):'');
+        const typed=op==='paste'?0:chord;
+        chord=0;
+        const result=send(op==='paste'?23:op==='copy'?24:25,0,0,0,0,typed,op==='paste'?e.clipboardData.getData('text/plain'):'');
         if(result&1){
-            if(op!=='paste')e.clipboardData.setData('text/plain',string(api.rg_clip(),api.rg_clip_size()));
+            if(op!=='paste'){
+                // Handled with nothing copied, such as ^C: keep what the clipboard holds.
+                const copied=string(api.rg_clip(),api.rg_clip_size());
+                if(!copied)return;
+                e.clipboardData.setData('text/plain',copied);
+            }
             e.preventDefault();
         }
     });
@@ -302,6 +359,6 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         finally{if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
     try {resize();observer.observe(surface);observer.observe(unit);}
-    catch(error){destroy();throw error;}
+    catch(error){try{destroy();}catch{}throw error;}
     return {destroy};
 }
