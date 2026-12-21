@@ -283,3 +283,46 @@ fn a_program_cannot_borrow_the_gesture_to_write_the_clipboard() {
     assert_eq!(app.event(2, 40., 40., 0., 0., 0) & 16, 0);
     assert!(app.copied().is_empty());
 }
+
+#[test]
+fn a_large_paste_arrives_whole_and_an_oversized_one_is_refused() {
+    let mut app = focused_terminal();
+    let piece = vec![b'a'; 1 << 20];
+    app.buffer(piece.len()).copy_from_slice(&piece);
+    app.event(29, 0., 0., 0., 0., 0);
+    assert!(app.host.widget.take_input().is_empty());
+    app.buffer(1).copy_from_slice(b"b");
+    app.event(23, 0., 0., 0., 0., 0);
+    let pasted = app.host.widget.take_input();
+    assert_eq!(pasted.len(), (1 << 20) + 1);
+    assert_eq!(pasted.last(), Some(&b'b'));
+    for _ in 0..17 {
+        app.buffer(piece.len()).copy_from_slice(&piece);
+        app.event(29, 0., 0., 0., 0., 0);
+    }
+    app.buffer(1).copy_from_slice(b"b");
+    app.event(23, 0., 0., 0., 0., 0);
+    assert!(app.host.widget.take_input().is_empty());
+}
+
+#[test]
+fn accessibility_reports_mixed_checks_and_slider_ranges() {
+    fn node<W: Widget>(widget: W, role: &str) -> ipc::JsonValue {
+        let mut app = PortableHost::new(widget, Theme::default_light());
+        app.resize(320., 48., 1., false);
+        app.frame();
+        let json = ipc::parse_json(std::str::from_utf8(app.access()).unwrap()).unwrap();
+        json.as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n.get("role").and_then(|s| s.as_str()) == Some(role))
+            .cloned()
+            .unwrap()
+    }
+    let check = node(Checkbox::new("All").with_indeterminate(true), "Checkbox");
+    assert_eq!(check.get("checked").and_then(|v| v.as_str()), Some("mixed"));
+    let slider = node(Slider::new(0., 80., 20.).with_label("Volume"), "Slider");
+    for (key, value) in [("min", 0.), ("max", 80.), ("now", 20.)] {
+        assert_eq!(slider.get(key).and_then(|v| v.as_f64()), Some(value));
+    }
+}

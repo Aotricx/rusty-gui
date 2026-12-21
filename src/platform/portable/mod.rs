@@ -23,6 +23,8 @@ pub(crate) fn utc_days() -> u64 {
     unsafe { rg_epoch_days() as u64 }
 }
 
+/// Most bytes a paste sent in pieces may total.
+const PASTE_LIMIT: usize = 16 << 20;
 type Textures = HashMap<u32, std::sync::Arc<crate::scene::ImageData>>;
 type Measure = fn(&str, f32, i32) -> f32;
 type Metrics = HashMap<(u32, i32), HashMap<String, f32>>;
@@ -167,6 +169,8 @@ pub struct PortableHost<W: Widget> {
     revision: u32,
     access_dirty: bool,
     text: Vec<u8>,
+    paste: Vec<u8>,
+    paste_refused: bool,
     semantics: String,
     ids: HashMap<WidgetId, u32>,
     next: u32,
@@ -191,6 +195,8 @@ impl<W: Widget> PortableHost<W> {
             revision: 0,
             access_dirty: true,
             text: vec![],
+            paste: vec![],
+            paste_refused: false,
             semantics: String::new(),
             ids: HashMap::new(),
             next: 1,
@@ -280,6 +286,26 @@ impl<W: Widget> PortableHost<W> {
     /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8, and 16 when
     /// the widget copied something the host must write to the system clipboard now.
     pub fn event(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
+        // Kind 29 holds one piece of a large paste, which the following kind 23 completes.
+        if kind == 29 {
+            self.paste_refused |= self.paste.len() + self.text.len() > PASTE_LIMIT;
+            if self.paste_refused {
+                self.paste = Vec::new();
+            } else {
+                self.paste.append(&mut self.text);
+            }
+            self.text.clear();
+            return self.flags();
+        }
+        let mut pieces = std::mem::take(&mut self.paste);
+        if std::mem::take(&mut self.paste_refused) && kind == 23 {
+            self.text.clear();
+            return self.flags();
+        }
+        if kind == 23 && !pieces.is_empty() {
+            pieces.append(&mut self.text);
+            self.text = pieces;
+        }
         let take = || String::from_utf8_lossy(&self.text).into_owned();
         let text = if self.text.is_empty() {
             String::new()
@@ -543,8 +569,22 @@ impl<W: Widget> PortableHost<W> {
             if let Some(description) = &n.description {
                 let _ = write!(s, ",\"description\":{}", quote(description.clone()));
             }
+            for (key, value) in [("checked", n.states.checked), ("pressed", n.states.pressed)] {
+                if let Some(v) = value {
+                    let v = match v {
+                        Toggled::True => "true",
+                        Toggled::False => "false",
+                        Toggled::Mixed => "\"mixed\"",
+                    };
+                    let _ = write!(s, ",\"{key}\":{v}");
+                }
+            }
+            if let Some(AccessValue::Number { now, min, max, .. }) = &n.value {
+                if now.is_finite() && min.is_finite() && max.is_finite() {
+                    let _ = write!(s, ",\"now\":{now},\"min\":{min},\"max\":{max}");
+                }
+            }
             for (key, value) in [
-                ("checked", n.states.checked.map(|t| t == Toggled::True)),
                 ("selected", n.states.selected),
                 ("expanded", n.states.expanded),
             ] {
