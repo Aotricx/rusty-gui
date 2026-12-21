@@ -89,6 +89,24 @@ pub(super) fn permission() -> Confirmation {
     .with_tool("Field notes")
 }
 
+pub(super) fn models() -> ModelPicker {
+    let mut picker = ModelPicker::new(vec![
+        ModelRoute::new("atlas", "Atlas", "pro", "Atlas Pro")
+            .effort("low", "Low", "Quick answers")
+            .effort("medium", "Medium", "Everyday tasks")
+            .effort("high", "High", "Detailed analysis")
+            .default_effort("medium"),
+        ModelRoute::new("atlas", "Atlas", "mini", "Atlas Mini"),
+        ModelRoute::new("lumen", "Lumen", "pro", "Lumen Pro")
+            .effort("standard", "Standard", "Routine work")
+            .effort("deep", "Deep", "Complex problems"),
+        ModelRoute::new("lumen", "Lumen", "flash", "Lumen Flash"),
+        ModelRoute::new("local", "On device", "swift", "Swift"),
+    ]);
+    picker.set_selection("atlas", "pro", "medium");
+    picker
+}
+
 pub(super) fn composers() -> Page {
     [
         vec![
@@ -97,6 +115,13 @@ pub(super) fn composers() -> Page {
                 vec![
                     single(SectionTitle::new("Workspace")),
                     full(linked!(drafts[0])),
+                ],
+            ),
+            panel(
+                "",
+                vec![
+                    single(SectionTitle::new("Model and effort")),
+                    flow(vec![linked!(model)]),
                 ],
             ),
             panel(

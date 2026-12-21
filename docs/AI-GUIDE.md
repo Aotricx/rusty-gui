@@ -46,6 +46,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
+| Provider, model and reasoning effort | `ModelPicker` | Build a catalog with `ModelRoute::new(provider_id, provider_name, model_id, model_name)`. Add `.effort(id, name, detail)` for each supported level and choose `.default_effort(id)` when applicable. See [Model and effort in the Composers gallery](../examples/gallery/workspace.rs). |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
@@ -55,6 +56,8 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0..=100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+
+For a staged model choice, use `ModelPicker::new(routes).with_layers(stack)`. Restore the current IDs with `set_selection(provider, model, effort)` and call `set_viewport(pane)` during layout. Route input to the open picker first and paint it last. Only apply a change when `take_changed()` returns a complete selection. A model without effort levels commits immediately with an empty effort ID. Escape dismisses tentative choices. Run `./scripts/dev.sh snapshot model_picker --snapshot .private/evidence/model-picker.png` to inspect the open cards. Add `--compact` to see one step at a time.
 
 ### Navigation, Layout & Containers
 | Need | Widget | Key Constructors & Methods |
@@ -353,6 +356,7 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
    | --- | --- |
    | Semantic contrast, field edges and dense spacing | `--test ui_foundations --test theme_contrast --test widget_borders` |
    | Selection, clipping, wrapping and readable labels | `--test theme_presets --test component_spacing --test gallery` |
+   | Staged model selection and gallery dismissal | `--test model_picker --test gallery --example model_picker` |
    | Reversal, idle behavior and system preference changes | `--test transition --example animations` |
    | Static HTML and generated CSS | `--test site` plus the [browser checks](PORTABLE.md#site-delivery-and-validation) |
 
