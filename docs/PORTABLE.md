@@ -24,6 +24,8 @@ HTML pages and index.html for the interactive gallery. Query parameters include
 The gallery's standard theme follows the browser preference at mount. A
 screen reader can inspect the accompanying DOM. When a widget cycles keyboard
 focus internally, dismiss popovers and use Escape then Tab to leave the surface.
+A widget that takes Escape itself, such as a terminal, cannot hold the keyboard:
+press Escape twice, then Tab or Shift+Tab.
 
 ### Shared components
 
@@ -106,7 +108,12 @@ embeds the gallery this way.
 
 The optional `compact(width, height, coarse)` callback
 selects touch layout in logical pixels. Set `trustedInput` to ignore synthetic
-surface input. Use `onActivity(exports, send)` to drain work after input and frames.
+surface input, including synthetic events on the accessibility mirror. A paste
+over 16 MiB is refused and reported to `onInputRejected(kind, bytes)`. Copy buttons
+write the system clipboard during the press, which browsers allow only in a
+secure context (HTTPS or localhost). On a Mac, Control+C, V and X reach the
+application as keys and Command keeps its clipboard meaning. Elsewhere Ctrl+C
+and Ctrl+X reach a focused terminal as control bytes and Ctrl+V pastes. Use `onActivity(exports, send)` to drain work after input and frames.
 Call `send(28)` later when a reply arrives. Never reenter the event loop from
 the callback. Runtime failures release the mount and call `onError(error)`.
 Initialization failures reject the mount promise. Run `node --test tests/browser_mount.mjs`
@@ -157,6 +164,26 @@ owns its own bundle identity, launcher assets and release credentials.
   because some composition events cannot be canceled. The DOM mirror exposes
   widget semantics. It is separate from static pages, where links and forms
   have built-in browser behavior.
+
+## Serve it with a policy
+
+A page that shows account terminals and chats needs these response headers. The
+same values ship in [web/_headers](../web/_headers), which the build copies next
+to the gallery.
+
+```
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+```
+
+`frame-ancestors` is what stops another site framing the page to steal clicks,
+and browsers ignore it in a `<meta>` element, so it must be a header.
+`wasm-unsafe-eval` allows WebAssembly compilation only. Add your API origin to
+`connect-src` (for example `connect-src 'self' wss://api.example.com`) and keep
+everything else closed. The host writes text with `textContent` and never needs
+`unsafe-inline` or `unsafe-eval`.
 
 ## Site delivery and validation
 

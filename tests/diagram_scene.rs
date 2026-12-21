@@ -276,15 +276,22 @@ fn hostile_numbers_are_bounded_when_the_scene_is_read() {
     assert_eq!(s.elements[1].scale.0, 1e3);
     assert_eq!(s.app_state.grid_size, None);
     assert_eq!(s.app_state.scroll_x, Some(1e6));
-    let long: Vec<String> = (0..30_000).map(|i| format!("[{i},0]")).collect();
-    let s = parsed(
-        &format!(
-            r#"{{"id":"c","type":"freedraw","points":[{}]}}"#,
-            long.join(",")
-        ),
-        "",
+}
+
+#[test]
+fn an_overlong_stroke_is_refused_rather_than_truncated() {
+    let stroke = |n: usize| {
+        let points = vec!["[0,0]"; n].join(",");
+        format!(
+            r#"{{"type":"excalidraw","elements":[{{"id":"c","type":"freedraw","points":[{points}]}}]}}"#
+        )
+    };
+    let kept = Scene::parse(&stroke(20_000)).map(|s| s.elements[0].points.len());
+    assert_eq!(kept, Ok(20_000));
+    assert_eq!(
+        Scene::parse(&stroke(20_001)).err(),
+        Some(SceneError::TooManyPoints)
     );
-    assert_eq!(s.elements[0].points.len(), 20_000);
 }
 
 #[test]

@@ -318,8 +318,10 @@ fn clicks_and_menu_events_reach_the_sink_and_only_for_live_items() {
     tray.set_menu(vec![NativeMenuItem::action("fresh", "Fresh")]);
     event(5, "clicked");
     event(4, "clicked");
+    event(1, "clicked"); // ids are never reused: the old "open" must not fire "fresh"
     assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
-    event(1, "clicked");
+    // The old menu used 1..=6.
+    event(7, "clicked");
     assert_eq!(
         rx.recv_timeout(T).expect("fresh"),
         TrayEvent::MenuItem("fresh".into())

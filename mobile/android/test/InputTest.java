@@ -52,6 +52,18 @@ public final class InputTest extends Instrumentation {
                 catch (Throwable error) { failure.append(error); }
             });
             require(failure.length()==0, failure.toString());
+            // A relaunch may initialize before the finished activity is destroyed.
+            activity.finish();
+            Activity again = startActivitySync(new Intent().setClassName(app, app + ".GalleryActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitForIdleSync();
+            editor = null;
+            for (int i=0; i<35 && editor==null; i++) {
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_TAB);
+                waitForIdleSync();
+                runOnMainSync(() -> editor = locate(again.getWindow().getDecorView()));
+            }
+            require(editor != null, "relaunched activity ignored input");
             report.putString("status", "ime-passed");
             finish(Activity.RESULT_OK, report);
         } catch (Throwable error) {
@@ -86,6 +98,11 @@ public final class InputTest extends Instrumentation {
         require("確".contentEquals(next.getInitialTextBeforeCursor(1,0)), "wrong initial document");
         require(input.getSelectedText(0)==null && input.getTextBeforeCursor(10,0)==null,
             "closed input returned document data");
+        // Android counts UTF-16 units: an emoji is two, and one deletion.
+        require(fresh.performContextMenuAction(android.R.id.selectAll), "select-all failed");
+        require(fresh.commitText("a😀",1), "emoji commit failed");
+        require(fresh.deleteSurroundingText(2,0), "delete failed");
+        require("a".contentEquals(fresh.getTextBeforeCursor(10,0)), "deleted past the emoji");
         // A document over the Rust host's limit follows the same no-context path
         // as protected fields. A previously eligible connection must not read it.
         require(fresh.commitText("好".repeat(22000), 1), "large commit failed");

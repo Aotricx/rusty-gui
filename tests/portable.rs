@@ -186,3 +186,143 @@ fn agent_status_reaches_portable_accessibility_clients() {
         "{description:?}"
     );
 }
+
+fn press_key(app: &mut PortableHost<Terminal>, kind: i32, name: &[u8], mods: i32) -> i32 {
+    app.buffer(name.len()).copy_from_slice(name);
+    app.event(kind, 0., 0., 0., 0., mods)
+}
+
+fn focused_terminal() -> PortableHost<Terminal> {
+    let terminal = Terminal::new().with_clipboard(clipboard::MemoryClipboard::new());
+    let mut app = PortableHost::new(terminal, Theme::default_dark());
+    app.resize(640., 400., 1., false);
+    app.frame();
+    for kind in [2, 3] {
+        app.event(kind, 40., 40., 0., 0., 0);
+    }
+    app.host.widget.take_input();
+    app
+}
+
+#[test]
+fn a_copy_command_never_interrupts_the_terminal_program() {
+    let mut app = focused_terminal();
+    // A menu, Cmd or Meta copy or cut with nothing selected.
+    for kind in [24, 25] {
+        app.event(kind, 0., 0., 0., 0., 0);
+        assert!(app.host.widget.take_input().is_empty());
+        assert!(app.copied().is_empty());
+    }
+    // Ctrl+C and Ctrl+X typed on a host that reports them as clipboard events.
+    app.event(24, 0., 0., 0., 0., 2);
+    assert_eq!(app.host.widget.take_input(), [3]);
+    app.event(25, 0., 0., 0., 0., 2);
+    assert_eq!(app.host.widget.take_input(), [24]);
+    // Ctrl+C and Ctrl+V typed where the browser leaves them alone.
+    press_key(&mut app, 7, b"c", 2);
+    assert_eq!(app.host.widget.take_input(), [3]);
+    press_key(&mut app, 7, b"v", 2);
+    assert_eq!(app.host.widget.take_input(), [22]);
+    // Paste still pastes.
+    app.buffer(2).copy_from_slice(b"ls");
+    app.event(23, 0., 0., 0., 0., 0);
+    assert_eq!(app.host.widget.take_input(), b"ls");
+}
+
+#[test]
+fn a_copy_button_press_hands_the_text_to_the_host() {
+    let block = CodeBlock::new(markdown::Language::Rust, "let a = 1;");
+    let mut app = PortableHost::new(block, Theme::default_light());
+    app.resize(480., 200., 1., false);
+    app.frame();
+    let p = app.host.widget.copy_bounds().center();
+    let down = app.event(2, p.x, p.y, 0., 0., 0);
+    let up = app.event(3, p.x, p.y, 0., 0., 0);
+    assert!((down | up) & 16 != 0);
+    assert_eq!(app.copied(), b"let a = 1;");
+    assert!(app.host.widget.copied());
+    // Moving the pointer afterwards asks for no further write.
+    assert_eq!(app.event(1, 1., 1., 0., 0., 0) & 16, 0);
+}
+
+/// A program that sets the clipboard with OSC 52 while the person is pressing.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+struct Chatty(Terminal);
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+impl Widget for Chatty {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.measure(constraints, ctx)
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(bounds, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if matches!(event, Event::PointerDown { .. }) {
+            self.0.feed_bytes(b"\x1b]52;c;aGk=\x07");
+        }
+        self.0.handle_event(event, ctx)
+    }
+}
+
+// Skipped where `SystemClipboard` would reach the machine's real clipboard.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn a_program_cannot_borrow_the_gesture_to_write_the_clipboard() {
+    let terminal =
+        Terminal::new().with_clipboard_access(rusty_gui::terminal::ClipboardAccess::WriteOnly);
+    let mut app = PortableHost::new(Chatty(terminal), Theme::default_dark());
+    app.resize(640., 400., 1., false);
+    app.frame();
+    assert_eq!(app.event(2, 40., 40., 0., 0., 0) & 16, 0);
+    assert!(app.copied().is_empty());
+}
+
+#[test]
+fn a_large_paste_arrives_whole_and_an_oversized_one_is_refused() {
+    let mut app = focused_terminal();
+    let piece = vec![b'a'; 1 << 20];
+    app.buffer(piece.len()).copy_from_slice(&piece);
+    app.event(29, 0., 0., 0., 0., 0);
+    assert!(app.host.widget.take_input().is_empty());
+    app.buffer(1).copy_from_slice(b"b");
+    app.event(23, 0., 0., 0., 0., 0);
+    let pasted = app.host.widget.take_input();
+    assert_eq!(pasted.len(), (1 << 20) + 1);
+    assert_eq!(pasted.last(), Some(&b'b'));
+    for _ in 0..17 {
+        app.buffer(piece.len()).copy_from_slice(&piece);
+        app.event(29, 0., 0., 0., 0., 0);
+    }
+    app.buffer(1).copy_from_slice(b"b");
+    app.event(23, 0., 0., 0., 0., 0);
+    assert!(app.host.widget.take_input().is_empty());
+}
+
+#[test]
+fn accessibility_reports_mixed_checks_and_slider_ranges() {
+    fn node<W: Widget>(widget: W, role: &str) -> ipc::JsonValue {
+        let mut app = PortableHost::new(widget, Theme::default_light());
+        app.resize(320., 48., 1., false);
+        app.frame();
+        let json = ipc::parse_json(std::str::from_utf8(app.access()).unwrap()).unwrap();
+        json.as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n.get("role").and_then(|s| s.as_str()) == Some(role))
+            .cloned()
+            .unwrap()
+    }
+    let check = node(Checkbox::new("All").with_indeterminate(true), "Checkbox");
+    assert_eq!(check.get("checked").and_then(|v| v.as_str()), Some("mixed"));
+    let slider = node(Slider::new(0., 80., 20.).with_label("Volume"), "Slider");
+    for (key, value) in [("min", 0.), ("max", 80.), ("now", 20.)] {
+        assert_eq!(slider.get(key).and_then(|v| v.as_f64()), Some(value));
+    }
+}

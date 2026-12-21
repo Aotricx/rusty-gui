@@ -9,7 +9,7 @@ use super::{
 };
 use crate::platform::dbus::{Connection, DbusError, Message, Value};
 use crate::platform::events::EventSink;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,33 @@ struct Live {
     _slot: Slot,
 }
 
-type LiveMap = Arc<Mutex<HashMap<u32, Live>>>;
+/// Events remembered for ids that are not tracked yet: a server can report on a
+/// notification before the `Notify` reply that names it has been handled.
+const MAX_EARLY: usize = 32;
+
+#[derive(Default)]
+struct State {
+    live: HashMap<u32, Live>,
+    early: VecDeque<(u32, Outcome)>,
+    /// Tracked `Notify` calls still waiting for their id.
+    pending: usize,
+}
+
+enum Outcome {
+    Activated(String),
+    Closed(CloseReason),
+}
+
+impl Outcome {
+    fn event(self, token: String) -> NotificationEvent {
+        match self {
+            Self::Activated(action) => NotificationEvent::Activated { token, action },
+            Self::Closed(reason) => NotificationEvent::Closed { token, reason },
+        }
+    }
+}
+
+type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -33,7 +59,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Fdo {
     app: String,
     conn: Connection,
-    live: LiveMap,
+    state: Arc<Mutex<State>>,
+    sink: EventSink<NotificationEvent>,
+    clock: Clock,
 }
 
 pub(super) fn create(
@@ -41,40 +69,53 @@ pub(super) fn create(
     sink: EventSink<NotificationEvent>,
     conn: Connection,
 ) -> Result<Box<dyn Backend>, NotifyError> {
-    let live: LiveMap = Arc::new(Mutex::new(HashMap::new()));
-    let handler_live = live.clone();
+    create_with_clock(app_name, sink, conn, Arc::new(Instant::now))
+}
+
+fn create_with_clock(
+    app_name: &str,
+    sink: EventSink<NotificationEvent>,
+    conn: Connection,
+    clock: Clock,
+) -> Result<Box<dyn Backend>, NotifyError> {
+    let state = Arc::new(Mutex::new(State::default()));
+    let handler_state = state.clone();
+    let handler_sink = sink.clone();
     conn.on_signal(Arc::new(move |m: &Message| {
         if m.interface.as_deref() != Some(DEST) {
             return;
         }
         let id = m.body.first().and_then(Value::as_u32);
         let Some(id) = id else { return };
-        match m.member.as_deref() {
-            Some("ActionInvoked") => {
-                let action = m
-                    .body
+        let outcome = match m.member.as_deref() {
+            Some("ActionInvoked") => Outcome::Activated(
+                m.body
                     .get(1)
                     .and_then(Value::as_str)
-                    .unwrap_or(DEFAULT_ACTION);
-                if let Some(l) = lock(&handler_live).remove(&id) {
-                    sink(NotificationEvent::Activated {
-                        token: l.token.clone(),
-                        action: action.to_string(),
-                    });
+                    .unwrap_or(DEFAULT_ACTION)
+                    .to_string(),
+            ),
+            Some("NotificationClosed") => Outcome::Closed(CloseReason::from_fdo(
+                m.body.get(1).and_then(Value::as_u32).unwrap_or(4),
+            )),
+            _ => return,
+        };
+        let token = {
+            let mut state = lock(&handler_state);
+            match state.live.remove(&id) {
+                Some(live) => live.token,
+                None => {
+                    if state.pending > 0 {
+                        if state.early.len() == MAX_EARLY {
+                            state.early.pop_front();
+                        }
+                        state.early.push_back((id, outcome));
+                    }
+                    return;
                 }
             }
-            Some("NotificationClosed") => {
-                let reason =
-                    CloseReason::from_fdo(m.body.get(1).and_then(Value::as_u32).unwrap_or(4));
-                if let Some(l) = lock(&handler_live).remove(&id) {
-                    sink(NotificationEvent::Closed {
-                        token: l.token.clone(),
-                        reason,
-                    });
-                }
-            }
-            _ => {}
-        }
+        };
+        handler_sink(outcome.event(token));
     }));
     for member in ["ActionInvoked", "NotificationClosed"] {
         conn.add_match(&format!(
@@ -85,11 +126,20 @@ pub(super) fn create(
     Ok(Box::new(Fdo {
         app: app_name.to_string(),
         conn,
-        live,
+        state,
+        sink,
+        clock,
     }))
 }
 
 impl Backend for Fdo {
+    fn expire(&self) {
+        let now = (self.clock)();
+        lock(&self.state)
+            .live
+            .retain(|_, l| now.saturating_duration_since(l.since) < EXPIRY);
+    }
+
     fn show(&self, n: &Notification, slot: Option<Slot>) -> Result<(), NotifyError> {
         let mut actions = vec![Value::str(DEFAULT_ACTION), Value::str("Open")];
         for a in &n.actions {
@@ -126,9 +176,11 @@ impl Backend for Fdo {
             Value::props(hints),
             Value::I32(timeout),
         ]);
-        let reply = self
-            .conn
-            .call(call, Duration::from_secs(5))
+        if slot.is_some() {
+            lock(&self.state).pending += 1;
+        }
+        let reply = self.conn.call(call, Duration::from_secs(5));
+        let id = reply
             .map_err(|e| match e {
                 DbusError::Remote { ref name, .. }
                     if name.ends_with("ServiceUnknown") || name.ends_with("NameHasNoOwner") =>
@@ -136,27 +188,83 @@ impl Backend for Fdo {
                     NotifyError::Unavailable("no notification server is running".into())
                 }
                 other => NotifyError::Failed(format!("the notification server: {other}")),
-            })?;
-        let id =
-            reply.body.first().and_then(Value::as_u32).ok_or_else(|| {
-                NotifyError::Failed("the notification server returned no id".into())
-            })?;
-        if let Some(slot) = slot {
-            let mut live = lock(&self.live);
-            live.retain(|_, l| l.since.elapsed() < EXPIRY);
-            live.insert(
-                id,
-                Live {
-                    token: n.token.clone(),
-                    since: Instant::now(),
-                    _slot: slot,
-                },
-            );
+            })
+            .and_then(|reply| {
+                reply.body.first().and_then(Value::as_u32).ok_or_else(|| {
+                    NotifyError::Failed("the notification server returned no id".into())
+                })
+            });
+        let Some(slot) = slot else {
+            return id.map(drop);
+        };
+        let early = {
+            let mut state = lock(&self.state);
+            state.pending -= 1;
+            let early = id.as_ref().ok().and_then(|&id| {
+                let at = state.early.iter().position(|(seen, _)| *seen == id)?;
+                state.early.remove(at)
+            });
+            if state.pending == 0 {
+                state.early.clear();
+            }
+            if let (Ok(id), None) = (&id, &early) {
+                state.live.insert(
+                    *id,
+                    Live {
+                        token: n.token.clone(),
+                        since: (self.clock)(),
+                        _slot: slot,
+                    },
+                );
+            }
+            early
+        };
+        id?;
+        if let Some((_, outcome)) = early {
+            (self.sink)(outcome.event(n.token.clone()));
         }
         Ok(())
     }
 
     fn name(&self) -> &'static str {
         "freedesktop"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::dbus::fake::{FakeBus, FakeReply};
+    use crate::platform::notify::{Delivery, Limiter, Notifier};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    #[test]
+    fn expired_notifications_free_their_slots_before_the_next_one() {
+        let bus = FakeBus::start().unwrap();
+        let next = AtomicU32::new(1);
+        bus.set_handler(move |m| {
+            if m.member.as_deref() == Some("Notify") {
+                FakeReply::Return(vec![Value::U32(next.fetch_add(1, Ordering::SeqCst))])
+            } else {
+                FakeReply::Ignore
+            }
+        });
+        let offset = Arc::new(AtomicU64::new(0));
+        let (start, seconds) = (Instant::now(), offset.clone());
+        let clock: Clock =
+            Arc::new(move || start + Duration::from_secs(seconds.load(Ordering::SeqCst)));
+        let conn = Connection::connect_address(&bus.address()).unwrap();
+        let backend = create_with_clock("App", Arc::new(|_| {}), conn, clock).unwrap();
+        let notifier = Notifier {
+            backend,
+            limiter: Limiter::new(8),
+        };
+        let n = Notification::new("a", "b");
+        for _ in 0..8 {
+            assert_eq!(notifier.notify(&n).unwrap(), Delivery::Tracked);
+        }
+        assert_eq!(notifier.notify(&n).unwrap(), Delivery::Untracked);
+        offset.store(EXPIRY.as_secs() + 1, Ordering::SeqCst);
+        assert_eq!(notifier.notify(&n).unwrap(), Delivery::Tracked);
     }
 }

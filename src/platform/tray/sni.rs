@@ -53,7 +53,8 @@ fn build_nodes(items: &[NativeMenuItem], next: &mut i32) -> Vec<Node> {
         .iter()
         .map(|item| {
             let id = *next;
-            *next += 1;
+            // 0 is the root; wrapping would take two billion menu entries.
+            *next = next.checked_add(1).unwrap_or(1);
             match item {
                 NativeMenuItem::Action {
                     id: action,
@@ -161,6 +162,9 @@ fn layout(node: Option<&Node>, root: &[Node], depth: i32, names: &[String]) -> V
 struct Shared {
     snapshot: TraySnapshot,
     nodes: Vec<Node>,
+    /// The next menu id. Ids are never reused, so a click the host sends for a menu it has
+    /// not redrawn yet finds nothing instead of another action.
+    next_id: i32,
     revision: u32,
     id: String,
 }
@@ -471,6 +475,7 @@ pub(super) fn spawn(
     let mut next = 1;
     let shared = Arc::new(Mutex::new(Shared {
         nodes: build_nodes(&state.menu, &mut next),
+        next_id: next,
         snapshot: state.clone(),
         revision: 1,
         id: config.id.clone(),
@@ -526,8 +531,9 @@ impl Backend for SniBackend {
             let menu = s.snapshot.menu != state.menu;
             s.snapshot = state.clone();
             if menu {
-                let mut next = 1;
+                let mut next = s.next_id;
                 s.nodes = build_nodes(&state.menu, &mut next);
+                s.next_id = next;
                 s.revision += 1;
             }
             (icon, tip, menu, s.revision)

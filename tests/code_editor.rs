@@ -564,23 +564,21 @@ fn dragging_in_a_collapsed_pane_does_not_panic() {
 }
 
 #[test]
-fn an_alt_gr_keystroke_types_without_running_a_shortcut() {
-    // The Windows layer delivers AltGr typing as an unknown key followed by its text.
+fn control_alt_chords_stay_shortcuts() {
+    // AltGr typing reaches widgets as text only, so Control+Alt is a real chord.
     let (mut e, theme) = setup("keep", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);
     e.layout(R, &c);
-    let alt_gr = Modifiers {
-        alt: true,
-        ..primary()
-    };
     let event = Event::KeyDown {
         keypad: false,
-        key: Key::Unknown,
-        modifiers: alt_gr,
+        key: Key::Character('a'),
+        modifiers: Modifiers {
+            alt: true,
+            ..primary()
+        },
     };
-    assert!(!e.handle_event(&event, &c).handled);
-    assert_eq!(e.text(), "keep");
-    assert!(e.model().primary().is_empty());
+    assert!(e.handle_event(&event, &c).handled);
+    assert_eq!(e.model().primary().range(), 0..4);
 }
 
 #[test]

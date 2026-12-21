@@ -97,6 +97,12 @@ final class Surface: UIView {
         editor.accessibilityElementsHidden = true
         editor.autocorrectionType = .no
         editor.spellCheckingType = .no
+        // The editor is emptied after every character, so the keyboard would otherwise see a
+        // new sentence each time. Nothing may rewrite a command or a key.
+        editor.autocapitalizationType = .none
+        editor.smartQuotesType = .no
+        editor.smartDashesType = .no
+        editor.smartInsertDeleteType = .no
         let toolbar = UIToolbar()
         toolbar.items = [UIBarButtonItem(systemItem: .flexibleSpace),
                          UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
@@ -213,20 +219,45 @@ final class Surface: UIView {
         } else if input == .blur {
             editorRequested = false
         }
-        if var text {
-            let n = text.utf8.count
-            guard n <= 1024 * 1024 else { return false }
-            let buffer = rg_buffer(Int32(n))
-            if n > 0 {
-                guard let out = buffer else { return false }
-                text.withUTF8 { bytes in
-                    if let data = bytes.baseAddress { out.update(from: data, count: n) }
+        if let text {
+            var bytes = ArraySlice(Array(text.utf8))
+            // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
+            let piece = 1024 * 1024
+            if input == .paste && bytes.count > piece {
+                guard bytes.count <= 16 * piece else {
+                    refusePaste()
+                    return false
+                }
+                while bytes.count > piece {
+                    guard fill(bytes.prefix(piece)) else { return false }
+                    _ = rg_event(Input.pastePiece.rawValue, 0, 0, 0, 0, 0)
+                    bytes = bytes.dropFirst(piece)
                 }
             }
+            guard bytes.count <= piece, fill(bytes) else { return false }
         }
         let result = rg_event(input.rawValue, Float(point.x), Float(point.y), Float(a), Float(b), mods)
+        // A press or key made a widget copy.
+        if result & 16 != 0 { publishCopy() }
         receive(result)
         return result & 1 != 0
+    }
+
+    private func fill(_ bytes: ArraySlice<UInt8>) -> Bool {
+        let buffer = rg_buffer(Int32(bytes.count))
+        if bytes.isEmpty { return true }
+        guard let out = buffer else { return false }
+        bytes.withUnsafeBufferPointer { source in
+            if let data = source.baseAddress { out.update(from: data, count: source.count) }
+        }
+        return true
+    }
+
+    private func refusePaste() {
+        let alert = UIAlertController(title: "The paste is too large.", message: nil,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        window?.rootViewController?.present(alert, animated: true)
     }
 
     private func receive(_ result: Int32) {
@@ -290,6 +321,12 @@ final class Surface: UIView {
         let needsAccess = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         if needsAccess { refreshElements() }
         if editing {
+            // Fields without a shareable document, such as secrets, get secure entry.
+            let secure = rg_editor_id() == 0
+            if editor.isSecureTextEntry != secure {
+                editor.isSecureTextEntry = secure
+                editor.reloadInputViews()
+            }
             editor.frame = CGRect(x: CGFloat(rg_caret(0)), y: CGFloat(rg_caret(1)),
                                   width: 1, height: editor.fontLineHeight)
             if (!armedEditor || editorRequested) && active && !editor.isFirstResponder {

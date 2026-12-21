@@ -302,6 +302,7 @@ impl<W: Widget> HeadlessHost<W> {
 
     /// Lays out and renders the widget onto a fresh `Pixmap`.
     pub fn render(&mut self) -> Pixmap {
+        let _glyphs = crate::font_fallback::wait_scope();
         self.layout();
         let mut pixmap = Pixmap::new(self.width, self.height, self.scale_factor);
         {
@@ -318,6 +319,7 @@ impl<W: Widget> HeadlessHost<W> {
     /// Lays out the widget and records its paint pass as a primitive [`Scene`]
     /// (no CPU rasterization), exactly as the native GPU path consumes it.
     pub fn record_scene(&mut self) -> Scene {
+        let _glyphs = crate::font_fallback::wait_scope();
         self.record_with_changes().0
     }
 

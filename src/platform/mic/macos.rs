@@ -7,6 +7,7 @@ use super::{MicConfig, MicError, MicPermission, MicSource, PcmSink};
 use std::ffi::{CString, c_char, c_void};
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -59,6 +60,11 @@ struct PropertyAddress {
 type InputCallback =
     extern "C" fn(*mut c_void, *mut c_void, *mut QueueBuffer, *const c_void, u32, *const c_void);
 
+type PropertyListener = extern "C" fn(*mut c_void, *mut c_void, u32);
+
+/// `kAudioQueueProperty_IsRunning`.
+const IS_RUNNING: u32 = u32::from_be_bytes(*b"aqrn");
+
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
     fn AudioQueueNewInput(
@@ -76,6 +82,20 @@ unsafe extern "C" {
         buffer: *mut QueueBuffer,
         packets: u32,
         descriptions: *const c_void,
+    ) -> i32;
+    fn AudioQueueGetProperty(queue: *mut c_void, id: u32, data: *mut c_void, size: *mut u32)
+    -> i32;
+    fn AudioQueueAddPropertyListener(
+        queue: *mut c_void,
+        id: u32,
+        listener: PropertyListener,
+        user: *mut c_void,
+    ) -> i32;
+    fn AudioQueueRemovePropertyListener(
+        queue: *mut c_void,
+        id: u32,
+        listener: PropertyListener,
+        user: *mut c_void,
     ) -> i32;
     fn AudioQueueStart(queue: *mut c_void, start: *const c_void) -> i32;
     fn AudioQueueStop(queue: *mut c_void, immediate: bool) -> i32;
@@ -254,7 +274,7 @@ const BUFFERS: usize = 3;
 
 struct Running {
     queue: *mut c_void,
-    context: *mut Arc<dyn PcmSink>,
+    context: *mut Context,
 }
 // The queue is only touched from `start` and `stop`, which take `&mut self`.
 unsafe impl Send for Running {}
@@ -281,6 +301,50 @@ impl QueueSource {
     }
 }
 
+/// What the queue's callbacks share with `stop`.
+struct Context {
+    sink: Arc<dyn PcmSink>,
+    stopping: AtomicBool,
+    reported: AtomicBool,
+}
+
+impl Context {
+    fn new(sink: Arc<dyn PcmSink>) -> Self {
+        Self {
+            sink,
+            stopping: AtomicBool::new(false),
+            reported: AtomicBool::new(false),
+        }
+    }
+
+    /// Tells the sink once that capture died. Errors caused by stopping are not reported.
+    fn lost(&self, error: MicError) {
+        if !self.stopping.load(Ordering::Acquire) && !self.reported.swap(true, Ordering::AcqRel) {
+            self.sink.failed(error);
+        }
+    }
+
+    /// The result of handing a buffer back to the queue: after a failure no audio follows.
+    fn enqueued(&self, status: i32) {
+        if status != 0 {
+            self.lost(failed("AudioQueueEnqueueBuffer", status));
+        }
+    }
+}
+
+/// The queue stopping on its own means the input device went away.
+extern "C" fn running_changed(user: *mut c_void, queue: *mut c_void, id: u32) {
+    // SAFETY: `user` is the context owned by `Running`, alive until the listener is removed.
+    let context = unsafe { &*user.cast::<Context>() };
+    let mut running = 1u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: a `UInt32` property read into a buffer of that size.
+    let status = unsafe { AudioQueueGetProperty(queue, id, (&raw mut running).cast(), &mut size) };
+    if status == 0 && running == 0 {
+        context.lost(MicError::Failed("the audio queue stopped".into()));
+    }
+}
+
 extern "C" fn input_ready(
     user: *mut c_void,
     queue: *mut c_void,
@@ -289,16 +353,15 @@ extern "C" fn input_ready(
     _packets: u32,
     _descriptions: *const c_void,
 ) {
-    // `user` is the boxed sink owned by `Running`, alive until the queue is disposed.
-    let sink = unsafe { &*user.cast::<Arc<dyn PcmSink>>() };
+    // `user` is the context owned by `Running`, alive until the queue is disposed.
+    let context = unsafe { &*user.cast::<Context>() };
     let (data, bytes) = unsafe { ((*buffer).data, (*buffer).byte_size as usize) };
     if !data.is_null() {
         let samples = unsafe { slice::from_raw_parts(data.cast::<i16>(), bytes / 2) };
-        sink.pcm(samples);
+        context.sink.pcm(samples);
     }
-    unsafe {
-        AudioQueueEnqueueBuffer(queue, buffer, 0, ptr::null());
-    }
+    let status = unsafe { AudioQueueEnqueueBuffer(queue, buffer, 0, ptr::null()) };
+    context.enqueued(status);
 }
 
 fn failed(what: &str, status: i32) -> MicError {
@@ -321,7 +384,7 @@ impl MicSource for QueueSource {
             bits_per_channel: 16,
             reserved: 0,
         };
-        let context = Box::into_raw(Box::new(sink));
+        let context = Box::into_raw(Box::new(Context::new(sink)));
         let mut queue: *mut c_void = ptr::null_mut();
         let status = unsafe {
             AudioQueueNewInput(
@@ -362,6 +425,11 @@ impl MicSource for QueueSource {
         if status != 0 {
             return release(queue, failed("AudioQueueStart", status));
         }
+        // Added after the start so that only a later stop is seen. Without it a lost device
+        // is still reported when a buffer cannot be enqueued.
+        unsafe {
+            AudioQueueAddPropertyListener(queue, IS_RUNNING, running_changed, context.cast());
+        }
         self.running = Some(Running { queue, context });
         Ok(())
     }
@@ -369,6 +437,13 @@ impl MicSource for QueueSource {
     fn stop(&mut self) {
         if let Some(running) = self.running.take() {
             unsafe {
+                (*running.context).stopping.store(true, Ordering::Release);
+                AudioQueueRemovePropertyListener(
+                    running.queue,
+                    IS_RUNNING,
+                    running_changed,
+                    running.context.cast(),
+                );
                 // Immediate stop returns only after the last callback has finished.
                 AudioQueueStop(running.queue, true);
                 AudioQueueDispose(running.queue, true);
@@ -381,5 +456,35 @@ impl MicSource for QueueSource {
 impl Drop for QueueSource {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Failures(Mutex<Vec<MicError>>);
+    impl PcmSink for Failures {
+        fn pcm(&self, _: &[i16]) {}
+        fn failed(&self, error: MicError) {
+            if let Ok(mut seen) = self.0.lock() {
+                seen.push(error);
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_enqueue_is_reported_once_and_not_while_stopping() {
+        let sink = Arc::new(Failures::default());
+        let context = Context::new(sink.clone());
+        context.enqueued(0);
+        context.enqueued(-66632);
+        context.enqueued(-66632);
+        assert_eq!(sink.0.lock().map(|s| s.len()).unwrap_or(0), 1);
+        let stopping = Context::new(sink.clone());
+        stopping.stopping.store(true, Ordering::Release);
+        stopping.enqueued(-66632);
+        assert_eq!(sink.0.lock().map(|s| s.len()).unwrap_or(0), 1);
     }
 }

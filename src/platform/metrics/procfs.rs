@@ -4,6 +4,13 @@
 
 use super::{CpuTicks, Memory};
 
+/// A `/proc` file that holds names chosen by processes. The kernel cuts them by byte, so
+/// they need not be UTF-8; such bytes read as replacement characters.
+pub(super) fn read_lossy(path: impl AsRef<std::path::Path>) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// `/proc/stat`: the aggregate and per-core counters and the boot time.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct StatSnapshot {
@@ -450,5 +457,18 @@ mod tests {
         );
         assert_eq!(parse_pid_stat("garbage"), None);
         assert_eq!(parse_cmdline(b"/bin/sh\0-c\0echo\0"), "/bin/sh -c echo");
+    }
+
+    #[test]
+    fn a_name_cut_inside_a_character_still_parses() {
+        let path = std::env::temp_dir().join(format!("rusty-gui-pid-stat-{}", std::process::id()));
+        let mut line = b"7 (ab\xe7\x95) S 1".to_vec();
+        line.extend(b" 0".repeat(40));
+        std::fs::write(&path, &line).unwrap();
+        let text = read_lossy(&path);
+        let _ = std::fs::remove_file(&path);
+        let stat = parse_pid_stat(&text.unwrap()).unwrap();
+        assert!(stat.comm.starts_with("ab"), "{}", stat.comm);
+        assert_eq!(stat.ppid, 1);
     }
 }

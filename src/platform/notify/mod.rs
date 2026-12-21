@@ -9,8 +9,7 @@
 //! | Platform | Backend | Click events |
 //! |---|---|---|
 //! | Linux, BSD | `org.freedesktop.Notifications` `Notify` + `ActionInvoked` / `NotificationClosed` over one shared D-Bus connection | yes, including action buttons |
-//! | macOS, app bundle | `UNUserNotificationCenter` | body click (no custom action buttons yet) |
-//! | macOS, bare binary | `osascript` `display notification` (the OS refuses `UNUserNotificationCenter` without a bundle identifier) | no |
+//! | macOS | `osascript` `display notification` (no sound, icon or action buttons) | no |
 //! | Windows | `Shell_NotifyIcon` balloon (shown as a toast on Windows 10/11) | body click |
 //!
 //! # Bounded tracking, no thread per notification
@@ -351,6 +350,8 @@ impl Limiter {
 pub(crate) trait Backend: Send + Sync {
     /// Shows `n`; keeps `slot` (when given) until the notification is activated or closed.
     fn show(&self, n: &Notification, slot: Option<Slot>) -> Result<(), NotifyError>;
+    /// Forgets tracked notifications that are too old to be reported on.
+    fn expire(&self) {}
     /// Short name for diagnostics.
     fn name(&self) -> &'static str;
     /// Whether this backend can ever deliver events.
@@ -438,7 +439,7 @@ impl Notifier {
         self.limiter.used.load(Ordering::SeqCst)
     }
 
-    /// Which backend is in use (`"freedesktop"`, `"user-notifications"`, `"osascript"`,
+    /// Which backend is in use (`"freedesktop"`, `"osascript"`,
     /// `"windows-balloon"`, `"fake"`).
     pub fn backend_name(&self) -> &'static str {
         self.backend.name()
@@ -454,6 +455,7 @@ impl Notifier {
             return Err(NotifyError::Empty);
         }
         let slot = if self.backend.can_track() {
+            self.backend.expire();
             self.limiter.try_acquire()
         } else {
             None

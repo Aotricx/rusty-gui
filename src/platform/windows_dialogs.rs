@@ -103,7 +103,7 @@ fn filter_string(dialog: &FileDialog) -> Option<Vec<u16>> {
 
 fn file_dialog(dialog: &FileDialog, kind: DialogKind) -> DialogResult {
     let mut buffer = vec![0u16; MAX_PATH_BUFFER];
-    if let Some(name) = &dialog.default_name {
+    if let Some(name) = dialog.safe_default_name() {
         for (slot, unit) in buffer.iter_mut().zip(name.encode_utf16().take(260)) {
             *slot = unit;
         }

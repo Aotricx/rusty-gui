@@ -460,3 +460,17 @@ fn reused_lazy_subtrees_keep_groups_tab_indices_and_traps() {
         "a cached leaf inside a trap stays trapped"
     );
 }
+
+#[test]
+fn a_roving_group_keeps_its_member_across_a_rebuild() {
+    let mut h = host();
+    for _ in 0..3 {
+        press(&mut h, Key::Tab, false);
+    }
+    press(&mut h, Key::ArrowRight, false);
+    press(&mut h, Key::Tab, false);
+    assert_eq!(focused_label(&h).as_deref(), Some("z"));
+    rebuild(&mut h, false);
+    press(&mut h, Key::Tab, true);
+    assert_eq!(focused_label(&h).as_deref(), Some("t2"));
+}

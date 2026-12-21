@@ -128,6 +128,8 @@ pub mod property {
     pub const IS_CONTROL_ELEMENT: i32 = 30016;
     /// `UIA_IsContentElementPropertyId`.
     pub const IS_CONTENT_ELEMENT: i32 = 30017;
+    /// `UIA_IsPasswordPropertyId`.
+    pub const IS_PASSWORD: i32 = 30019;
     /// `UIA_IsOffscreenPropertyId`.
     pub const IS_OFFSCREEN: i32 = 30022;
     /// `UIA_FrameworkIdPropertyId`.
@@ -478,6 +480,7 @@ pub fn value_info(node: &AccessibilityNode) -> (String, bool) {
     let text = node
         .value
         .as_ref()
+        .filter(|_| !node.states.protected)
         .map(AccessValue::display)
         .unwrap_or_default();
     let read_only = node.states.read_only || !node.supports(AccessActionKind::SetValue);
@@ -567,6 +570,7 @@ pub fn property_value(node: &AccessibilityNode, property_id: i32) -> Option<Prop
             .map(|s| V::Str(s.clone())),
         property::AUTOMATION_ID => Some(V::Str(automation_id(node.id))),
         property::IS_ENABLED => Some(V::Bool(!node.states.disabled)),
+        property::IS_PASSWORD => Some(V::Bool(node.states.protected)),
         property::HAS_KEYBOARD_FOCUS => Some(V::Bool(node.focused)),
         property::IS_KEYBOARD_FOCUSABLE => Some(V::Bool(is_keyboard_focusable(node))),
         property::IS_CONTROL_ELEMENT => Some(V::Bool(is_control_element(node))),
@@ -965,11 +969,13 @@ fn state_events(old: &AccessibilityNode, new: &AccessibilityNode, out: &mut Vec<
 #[must_use]
 pub fn events_for(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<UiaEvent> {
     let mut out = Vec::new();
+    let (by_id_before, by_id_after) = (old.by_id(), new.by_id());
     for change in diff_trees(old, new) {
         match change {
             AccessibilityChange::Created { .. } | AccessibilityChange::Removed { .. } => {}
             AccessibilityChange::Changed { id, changes } => {
-                let (Some(before), Some(after)) = (old.find(id), new.find(id)) else {
+                let (Some(&before), Some(&after)) = (by_id_before.get(&id), by_id_after.get(&id))
+                else {
                     continue;
                 };
                 if changes.contains(&NodeChange::Children) {

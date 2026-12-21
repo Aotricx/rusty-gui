@@ -23,6 +23,9 @@ for (const [contentType, files] of [
 const fixture = readFileSync('tests/browser.html', 'utf8')
     .replace('SITE_BASE64', assets.get(base + 'site.html').body.toString('base64'));
 
+// Serve the application page with the shipped policy, so a violation fails the run.
+const policy = readFileSync('web/_headers', 'utf8').match(/Content-Security-Policy: (.+)/)[1].trim();
+
 function respond(route) {
     const url = new URL(route.request().url());
     const adaptive = url.searchParams.has('adaptive');
@@ -34,7 +37,9 @@ function respond(route) {
         });
     }
     const asset = assets.get(url.href);
-    return asset ? route.fulfill(asset) : route.abort();
+    if (!asset) return route.abort();
+    const headers = url.href === base + 'index.html' ? {'content-security-policy': policy} : {};
+    return route.fulfill({...asset, headers});
 }
 
 async function checkLinks(page) {
@@ -83,6 +88,9 @@ async function run(name) {
         page.on('console', message => {
             if (message.type() === 'error') console.error(name, message.text().slice(0, 256));
         });
+        await page.exposeFunction('rgViolation', text => errors.push(text));
+        await page.addInitScript(() => addEventListener('securitypolicyviolation',
+            event => globalThis.rgViolation(event.violatedDirective + ' ' + event.blockedURI)));
         await page.route('**/*', respond);
         for (const adaptive of [false, true]) {
             await page.emulateMedia({

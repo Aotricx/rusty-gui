@@ -14,11 +14,16 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use super::chrome::{WindowChrome, WindowControl, WindowUpdates};
 use crate::event::{Event, UserEvent};
 use crate::{Color, Pixmap, Point};
+
+/// Most events a window keeps queued while its UI thread is busy.
+const MAX_QUEUED_EVENTS: usize = 65_536;
+/// Most [`Event::User`] payload bytes a window keeps queued.
+const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 
 /// A thread-safe callback that wakes a window's event loop.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -26,6 +31,8 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 struct State {
     queue: VecDeque<Event>,
+    /// [`Event::User`] payload bytes in `queue`.
+    queued_bytes: usize,
     redraw: bool,
     wake_event: bool,
     notified: bool,
@@ -44,6 +51,42 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     requests: AtomicU64,
+}
+
+/// The windows of native backends.
+static NATIVE: Registry = Registry(Mutex::new(Vec::new()));
+
+struct Registry(Mutex<Vec<Weak<Shared>>>);
+
+impl Registry {
+    fn add(&self, handle: &WindowHandle) {
+        let mut list = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|w| w.strong_count() > 0);
+        list.push(Arc::downgrade(&handle.shared));
+    }
+
+    fn request_redraw(&self) {
+        // Collected first: a notifier must not run under the list lock.
+        let handles: Vec<WindowHandle> = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|w| {
+                Some(WindowHandle {
+                    shared: w.upgrade()?,
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.request_redraw();
+        }
+    }
+}
+
+/// Repaints every open native window.
+pub(crate) fn redraw_native_windows() {
+    NATIVE.request_redraw();
 }
 
 /// Cloneable, `Send + Sync` handle used to wake a window from any thread.
@@ -116,13 +159,34 @@ impl WindowHandle {
         self.request(|s| s.redraw = true)
     }
 
-    /// Queues `event` for in-order delivery on the UI thread and wakes the loop.
-    /// Returns `false` when the window has closed.
+    /// Queues `event` for in-order delivery on the UI thread and wakes the loop. The window
+    /// repaints only if the widget that handles the event asks for it.
+    ///
+    /// Returns `false`, dropping the event, when the window has closed or the UI thread is so
+    /// far behind that the queue is full.
     pub fn post_event(&self, event: Event) -> bool {
-        self.request(|s| {
-            s.redraw = true;
-            s.queue.push_back(event);
-        })
+        let bytes = match &event {
+            Event::User(user) => user.data.len(),
+            _ => 0,
+        };
+        let mut queued = false;
+        let open = self.request(|s| {
+            if s.queue.len() < MAX_QUEUED_EVENTS
+                && (bytes == 0 || s.queued_bytes.saturating_add(bytes) <= MAX_QUEUED_BYTES)
+            {
+                s.queued_bytes = s.queued_bytes.saturating_add(bytes);
+                s.queue.push_back(event);
+                queued = true;
+            }
+        });
+        open && queued
+    }
+
+    /// Records that the last notification never reached the native loop (a full message
+    /// queue), so that the next request notifies again.
+    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
+    pub(crate) fn notify_failed(&self) {
+        self.lock().notified = false;
     }
 
     /// Delivers [`Event::User`] with `tag` and `data` on the UI thread.
@@ -274,12 +338,21 @@ impl WindowHandle {
         }
     }
 
+    /// [`Self::bind`] for a native window, called on its UI thread. The window is
+    /// repainted when work that thread did not wait for (a fallback font) is ready.
+    pub(crate) fn bind_native(&self, notify: Waker) {
+        crate::font_fallback::mark_native_thread();
+        NATIVE.add(self);
+        self.bind(notify);
+    }
+
     /// Stops accepting requests and drops queued work. Called by backends on window close.
     pub fn close(&self) {
         let mut state = self.lock();
         state.closed = true;
         state.notify = None;
         state.queue.clear();
+        state.queued_bytes = 0;
         state.redraw = false;
         state.wake_event = false;
     }
@@ -292,6 +365,7 @@ impl WindowHandle {
             let mut state = self.lock();
             state.notified = false;
             let events: Vec<Event> = state.queue.drain(..).collect();
+            state.queued_bytes = 0;
             let redraw = std::mem::take(&mut state.redraw);
             let wake = std::mem::take(&mut state.wake_event);
             (events, redraw, wake)
@@ -306,5 +380,65 @@ impl WindowHandle {
             dispatch(&Event::Wake);
         }
         Some(redraw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn registered_windows_are_redrawn_until_closed() {
+        let registry = Registry(Mutex::new(Vec::new()));
+        let handle = WindowHandle::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&wakes);
+        handle.bind(Arc::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+        registry.add(&handle);
+        registry.request_redraw();
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(handle.drain(|_| {}), Some(true));
+        handle.close();
+        registry.request_redraw();
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_notification_is_retried_by_the_next_request() {
+        let handle = WindowHandle::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        handle.bind(Arc::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+        handle.wake();
+        handle.notify_failed();
+        handle.wake();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn posted_events_do_not_force_a_repaint() {
+        let handle = WindowHandle::new();
+        assert!(handle.post_user_event(1, "x"));
+        assert_eq!(handle.drain(|_| {}), Some(false));
+    }
+
+    #[test]
+    fn the_event_queue_is_bounded_and_drains_back_to_empty() {
+        let handle = WindowHandle::new();
+        for _ in 0..MAX_QUEUED_EVENTS {
+            assert!(handle.post_event(Event::Wake));
+        }
+        assert!(!handle.post_event(Event::Wake), "full queue");
+        let big = "x".repeat(MAX_QUEUED_BYTES / 2 + 1);
+        handle.drain(|_| {});
+        assert!(handle.post_user_event(1, big.clone()));
+        assert!(!handle.post_user_event(1, big.clone()), "too many bytes");
+        handle.drain(|_| {});
+        assert!(handle.post_user_event(1, big));
     }
 }

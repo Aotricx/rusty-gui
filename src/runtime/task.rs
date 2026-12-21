@@ -1,6 +1,7 @@
 //! Owned task descriptions ([`Task`]) and cooperative/preemptive cancellation handles
 //! ([`AbortHandle`]).
 
+use super::mailbox::{Room, WaitForRoom};
 use super::{BlockingPool, Clock, Executor, MailboxSender, timer::TimerBackend};
 use std::fmt;
 use std::future::Future;
@@ -169,8 +170,23 @@ impl<M> TaskSender<M> {
         stream.done.finish();
         sent
     }
+
+    /// Waits until the runtime's queue has room, then behaves like [`Self::send`]. Use it in a
+    /// stream that can produce faster than the UI drains, such as one reading from a peer.
+    pub async fn send_when_ready(&self, message: M) -> bool
+    where
+        M: Send,
+    {
+        let Some(room) = self.stream.upgrade().map(|s| s.output.room.clone()) else {
+            return false;
+        };
+        WaitForRoom(&*room).await;
+        self.send(message)
+    }
 }
 struct Output<M> {
+    /// The mailbox the messages end in, however many maps they pass through.
+    room: Arc<dyn Room>,
     emit: Emit<M>,
     aborts: Vec<AbortHandle>,
 }
@@ -216,6 +232,7 @@ impl<M: Send + 'static> Task<M> {
         self.start(
             scheduler,
             Output {
+                room: sender.room(),
                 emit: Arc::new(move |m, _| sender.send(m)),
                 aborts: vec![],
             },
@@ -231,6 +248,7 @@ impl<M: Send + 'static> Task<M> {
             job(
                 scheduler,
                 Output {
+                    room: out.room.clone(),
                     emit: out.emit.clone(),
                     aborts: out.aborts.clone(),
                 },
@@ -336,10 +354,13 @@ impl<M: Send + 'static> Task<M> {
             Task::job(move |s, out: Output<N>, done| {
                 let weak = Arc::downgrade(s);
                 let tickets = done.clone();
+                let room = out.room.clone();
+                let outer_room = out.room.clone();
                 let emit = Arc::new(move |msg: M, aborts: &[AbortHandle]| {
                     if let Some(s) = weak.upgrade() {
                         tickets.remaining.fetch_add(1, Ordering::Relaxed);
                         let output = Output {
+                            room: room.clone(),
                             emit: out.emit.clone(),
                             aborts: aborts.to_vec(),
                         };
@@ -349,6 +370,7 @@ impl<M: Send + 'static> Task<M> {
                 job(
                     s,
                     Output {
+                        room: outer_room,
                         emit,
                         aborts: out.aborts,
                     },
@@ -369,6 +391,7 @@ impl<M: Send + 'static> Task<M> {
         Self::job(move |s, out, done| {
             let weak = Arc::downgrade(s);
             let first = Output {
+                room: out.room.clone(),
                 emit: out.emit.clone(),
                 aborts: out.aborts.clone(),
             };
@@ -392,6 +415,7 @@ impl<M: Send + 'static> Task<M> {
                 job(
                     s,
                     Output {
+                        room: out.room,
                         emit,
                         aborts: out.aborts,
                     },

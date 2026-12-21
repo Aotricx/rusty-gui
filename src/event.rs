@@ -35,18 +35,10 @@ impl Modifiers {
 }
 
 /// Whether `m` asks for a shortcut: Control or Command is held. A keystroke that `AltGr`
-/// used to type a character never gets here as one, see `is_alt_gr`.
+/// used to type a character never gets here: only Windows reports `AltGr` as Control+Alt,
+/// and its backend commits such a keystroke as text alone.
 pub(crate) const fn is_shortcut(m: Modifiers) -> bool {
     m.ctrl || m.meta
-}
-
-/// Whether Control+Alt was `AltGr` typing a character, so the keystroke is text and not a
-/// chord. Only Windows reports `AltGr` that way, and only the layout knows: `types_text`
-/// says whether it has a character (or dead key) there. Elsewhere `AltGr` is its own
-/// level shift and Control+Alt is an ordinary chord.
-#[cfg(any(windows, test))]
-pub(crate) const fn is_alt_gr(windows: bool, m: Modifiers, types_text: bool) -> bool {
-    windows && m.ctrl && m.alt && types_text
 }
 
 /// Mouse or pointer button.
@@ -466,20 +458,5 @@ mod shortcut_tests {
         assert!(is_shortcut(ctrl));
         assert!(is_shortcut(Modifiers { meta: true, ..none }));
         assert!(is_shortcut(Modifiers { alt: true, ..ctrl }));
-    }
-
-    #[test]
-    fn control_alt_is_alt_gr_only_on_windows_when_it_types() {
-        let ctrl = Modifiers {
-            ctrl: true,
-            ..Modifiers::default()
-        };
-        let both = Modifiers { alt: true, ..ctrl };
-        assert!(is_alt_gr(true, both, true));
-        // No character on the layout: Control+Alt+1 stays a heading shortcut.
-        assert!(!is_alt_gr(true, both, false));
-        // Linux and macOS never report AltGr as Control+Alt.
-        assert!(!is_alt_gr(false, both, true));
-        assert!(!is_alt_gr(true, ctrl, true));
     }
 }

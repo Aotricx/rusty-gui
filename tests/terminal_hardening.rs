@@ -30,7 +30,10 @@ fn assert_widths(t: &TerminalState) {
     }
 }
 
-fn text_of(t: &TerminalState) -> (Vec<(Vec<Cell>, bool)>, (usize, usize)) {
+/// Every row with its wrap flag, and the cursor.
+type Shown = (Vec<(Vec<Cell>, bool)>, (usize, usize));
+
+fn text_of(t: &TerminalState) -> Shown {
     let rows = (0..t.scrollback_len() + t.rows())
         .map(|y| (t.view_row(y).to_vec(), t.row_wraps(y)))
         .collect();

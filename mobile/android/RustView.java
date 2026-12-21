@@ -9,11 +9,14 @@ import android.view.accessibility.*;
 import android.view.inputmethod.*;
 import android.widget.OverScroller;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import static org.rustygui.gallery.Native.*;
 
 /** A single UI-thread Rust instance. Never polls when the scene is idle. */
 final class RustView extends View implements Choreographer.FrameCallback {
+    // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
+    private static final int PIECE = 1 << 20, PASTE_LIMIT = 16 << 20;
     private final GalleryActivity activity;
     private final Scene scene = new Scene();
     private final SemanticTree tree;
@@ -129,6 +132,8 @@ final class RustView extends View implements Choreographer.FrameCallback {
     }
     private boolean accept(int flags) {
         schedule(flags);
+        // A press or key made a widget copy.
+        if ((flags & COPIED) != 0) publishCopy();
         if (running && (flags & DIRTY) != 0) {
             pendingInput = true;
             invalidate();
@@ -137,8 +142,19 @@ final class RustView extends View implements Choreographer.FrameCallback {
     }
     boolean send(int kind, float x, float y, float a, float b, int mods, String text) {
         if (closed) return false;
-        return accept(Native.event(kind, x, y, a, b, mods,
-            text == null ? null : text.getBytes(StandardCharsets.UTF_8)));
+        byte[] bytes = text == null ? null : text.getBytes(StandardCharsets.UTF_8);
+        if (kind == PASTE && bytes != null && bytes.length > PIECE) {
+            if (bytes.length > PASTE_LIMIT) {
+                android.widget.Toast.makeText(activity, "The paste is too large.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+                return false;
+            }
+            int at = 0;
+            for (; bytes.length - at > PIECE; at += PIECE)
+                Native.event(PASTE_PIECE, 0, 0, 0, 0, 0, Arrays.copyOfRange(bytes, at, at + PIECE));
+            bytes = Arrays.copyOfRange(bytes, at, bytes.length);
+        }
+        return accept(Native.event(kind, x, y, a, b, mods, bytes));
     }
     boolean simple(int kind) { return send(kind, 0, 0, 0, 0, 0, null); }
     boolean key(int kind, String name, int mods) { return send(kind, 0, 0, 0, 0, mods, name); }
@@ -273,7 +289,14 @@ final class RustView extends View implements Choreographer.FrameCallback {
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         return EditorConnection.handle(this, e) || super.dispatchKeyEvent(e);
     }
-    boolean clipboard(int op) {
+    private void publishCopy() {
+        String copied = new String(Native.clipboard(), StandardCharsets.UTF_8);
+        if (!copied.isEmpty()) getContext().getSystemService(ClipboardManager.class)
+            .setPrimaryClip(ClipData.newPlainText(null, copied));
+    }
+    boolean clipboard(int op) { return clipboard(op, 0); }
+    // Modifiers mark a typed Ctrl+C or Ctrl+X, which a terminal needs as a control byte.
+    boolean clipboard(int op, int mods) {
         ClipboardManager cm = getContext().getSystemService(ClipboardManager.class);
         if (op == PASTE) {
             ClipData clip = cm.getPrimaryClip();
@@ -281,9 +304,8 @@ final class RustView extends View implements Choreographer.FrameCallback {
             CharSequence s = clip.getItemAt(0).coerceToText(activity);
             return s != null && text(PASTE, s);
         }
-        if (!simple(op)) return false;
-        String copied = new String(Native.clipboard(), StandardCharsets.UTF_8);
-        if (!copied.isEmpty()) cm.setPrimaryClip(ClipData.newPlainText(null, copied));
+        if (!send(op, 0, 0, 0, 0, mods, null)) return false;
+        publishCopy();
         return true;
     }
 }

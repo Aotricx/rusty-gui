@@ -1,12 +1,14 @@
 //! System font fallback chain for characters the primary faces cannot draw.
 //!
 //! [`crate::font`] first walks its fixed list of well-known faces. A character
-//! that none of them maps is then looked up here: a [`FallbackChain`] holds an
-//! ordered list of system font files and reads them lazily with the in-house
-//! TrueType parser. Only a face that draws the character asked for is kept (at
-//! most [`MAX_FACES`]); of the others just their coverage is remembered, and a
-//! file is read again if that says it has a later character. Every answer,
-//! including a miss, is remembered. Only monochrome `glyf` outlines
+//! that none of them maps is then looked up here. At the first such character a
+//! background thread indexes the system font files, reading only the table
+//! directory and `cmap` of each, and then reads in full only a face whose index
+//! says it has a character asked for. At most [`MAX_FACES`] faces are kept and
+//! every answer, including a miss, is remembered. A thread running a native
+//! window never waits: it draws the built-in glyph and its windows are repainted
+//! once the face is ready. Every other thread waits, so headless rendering is
+//! deterministic. Only monochrome `glyf` outlines
 //! are used, so color bitmap faces (`CBDT` / `sbix` emoji) that carry no
 //! outlines are skipped and the built-in vector glyph remains the last resort.
 //!
@@ -19,10 +21,12 @@
 //! * Windows: Segoe UI Symbol / Emoji and the common CJK faces from
 //!   `%WINDIR%\Fonts`.
 
-use std::collections::HashMap;
-use std::fs;
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use crate::ttf::TrueTypeFont;
 
@@ -32,151 +36,329 @@ pub(crate) const MAX_FACES: usize = 16;
 const MAX_FILE: u64 = 48 * 1024 * 1024;
 /// Faces tried per `.ttc` collection.
 const MAX_COLLECTION: usize = 4;
+/// Largest `cmap` table and table directory read.
+const MAX_CMAP: usize = 4 * 1024 * 1024;
+const MAX_TABLES: usize = 512;
+/// Most ranges the whole index keeps.
+const MAX_RANGES: usize = 1 << 20;
+/// Most characters queued for the worker by callers that do not wait.
+const MAX_PENDING: usize = 4096;
 
-/// Lazily loaded, ordered chain of fallback faces.
-pub(crate) struct FallbackChain {
-    paths: Vec<PathBuf>,
-    next: usize,
+/// One indexed face: where it is and which characters its `cmap` names.
+struct Entry {
+    path: PathBuf,
+    index: usize,
+    /// Sorted, disjoint ranges.
+    covers: Vec<(u32, u32)>,
+}
+
+impl Entry {
+    /// Reads the whole file and parses the face.
+    fn load(&self) -> Option<TrueTypeFont> {
+        let meta = fs::metadata(&self.path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_FILE {
+            return None;
+        }
+        TrueTypeFont::from_bytes(fs::read(&self.path).ok()?, self.index)
+    }
+}
+
+/// Whether sorted, disjoint `ranges` include `ch`.
+pub(crate) fn covers(ranges: &[(u32, u32)], ch: char) -> bool {
+    let cp = ch as u32;
+    let at = ranges.partition_point(|&(_, end)| end < cp);
+    ranges.get(at).is_some_and(|&(start, _)| start <= cp)
+}
+
+fn read_at(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut bytes = vec![0; len];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn be32(bytes: &[u8], at: usize) -> Option<u32> {
+    let b = bytes.get(at..at + 4)?;
+    Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The `(face index, covered ranges)` of each TrueType outline face in the file at
+/// `path`, reading only its headers, table directories and `cmap` tables. Files
+/// larger than `max_len` are skipped.
+pub(crate) fn file_coverage(path: &Path, max_len: u64) -> Vec<(usize, Vec<(u32, u32)>)> {
+    // Checked before opening: opening a FIFO would block.
+    let usable = fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= max_len);
+    let Some(mut file) = usable.then(|| File::open(path).ok()).flatten() else {
+        return Vec::new();
+    };
+    let Some(header) = read_at(&mut file, 0, 12) else {
+        return Vec::new();
+    };
+    let offsets: Vec<u64> = if header.starts_with(b"ttcf") {
+        let count = be32(&header, 8).map_or(0, |n| (n as usize).min(MAX_COLLECTION));
+        let Some(table) = read_at(&mut file, 12, count * 4) else {
+            return Vec::new();
+        };
+        (0..count)
+            .filter_map(|i| be32(&table, i * 4).map(u64::from))
+            .collect()
+    } else {
+        vec![0]
+    };
+    offsets
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, offset)| {
+            let ranges = crate::ttf::cmap_coverage(&read_cmap(&mut file, offset)?);
+            (!ranges.is_empty()).then_some((index, ranges))
+        })
+        .collect()
+}
+
+/// The `cmap` table of the face whose table directory starts at `offset`, when the
+/// face has the tables the parser needs.
+fn read_cmap(file: &mut File, offset: u64) -> Option<Vec<u8>> {
+    let header = read_at(file, offset, 12)?;
+    let count = usize::from(u16::from_be_bytes([header[4], header[5]]));
+    if count > MAX_TABLES {
+        return None;
+    }
+    let directory = read_at(file, offset + 12, count * 16)?;
+    let table = |tag: &[u8; 4]| directory.chunks_exact(16).find(|r| r.starts_with(tag));
+    for tag in [b"glyf", b"loca", b"head", b"hhea", b"hmtx", b"maxp"] {
+        table(tag)?;
+    }
+    let record = table(b"cmap")?;
+    let len = be32(record, 12)? as usize;
+    if !(4..=MAX_CMAP).contains(&len) {
+        return None;
+    }
+    read_at(file, u64::from(be32(record, 8)?), len)
+}
+
+/// Indexes `paths`, keeping their order.
+fn build_index(paths: &[PathBuf]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut ranges = 0;
+    for path in paths {
+        for (index, covers) in file_coverage(path, MAX_FILE) {
+            ranges += covers.len();
+            if ranges > MAX_RANGES {
+                return out;
+            }
+            out.push(Entry {
+                path: path.clone(),
+                index,
+                covers,
+            });
+        }
+    }
+    out
+}
+
+/// The first face that draws `ch`: those of the `hint` file, then the index in order.
+/// Reads only files whose `cmap` names `ch`.
+fn find(index: &[Entry], hint: Option<&Path>, ch: char) -> Option<TrueTypeFont> {
+    let draws = |entry: &Entry| {
+        if !covers(&entry.covers, ch) {
+            return None;
+        }
+        entry.load().filter(|f| f.drawable(ch).is_some())
+    };
+    if let Some(path) = hint {
+        // The hinted file need not be one of the scanned ones.
+        if !index.iter().any(|e| e.path == path) {
+            let found = build_index(&[path.to_path_buf()]).iter().find_map(draws);
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    let (first, rest): (Vec<&Entry>, Vec<&Entry>) =
+        index.iter().partition(|e| Some(e.path.as_path()) == hint);
+    first.into_iter().chain(rest).find_map(draws)
+}
+
+/// The loaded faces and every answer given so far.
+struct FallbackChain {
     faces: Vec<&'static TrueTypeFont>,
-    dropped: Vec<Dropped>,
     resolved: HashMap<char, Option<(usize, u16)>>,
     limit: usize,
 }
 
-/// A face read and not kept.
-struct Dropped {
-    path: PathBuf,
-    index: usize,
-    /// Ranges of the characters it draws.
-    covers: Vec<(u32, u32)>,
-}
-
-impl Dropped {
-    fn draws(&self, ch: char) -> bool {
-        let cp = ch as u32;
-        self.covers.iter().any(|&(a, b)| (a..=b).contains(&cp))
-    }
-}
-
-fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FILE {
-        return None;
-    }
-    fs::read(path).ok().map(Arc::new)
-}
-
 impl FallbackChain {
-    /// A chain over `paths` (priority order) keeping at most `limit` faces.
-    pub(crate) fn new(paths: Vec<PathBuf>, limit: usize) -> Self {
+    fn new(limit: usize) -> Self {
         Self {
-            paths,
-            next: 0,
             faces: Vec::new(),
-            dropped: Vec::new(),
             resolved: HashMap::new(),
             limit,
         }
     }
 
-    /// The face stored at chain-local `index`.
-    pub(crate) fn face(&self, index: usize) -> Option<&'static TrueTypeFont> {
-        self.faces.get(index).copied()
-    }
-
-    /// Number of faces loaded so far.
-    #[cfg(test)]
-    pub(crate) fn loaded(&self) -> usize {
-        self.faces.len()
-    }
-
-    /// Like [`Self::lookup`] but never loads a new file.
-    #[cfg(target_os = "macos")]
-    fn lookup_loaded(&self, ch: char) -> Option<(usize, u16)> {
-        self.faces
-            .iter()
-            .enumerate()
-            .find_map(|(i, f)| f.drawable(ch).map(|id| (i, id)))
-    }
-
-    #[cfg(any(target_os = "macos", test))]
-    /// Adds `path` as the next file to try (ahead of the unread ones).
-    pub(crate) fn prefer(&mut self, path: PathBuf) {
-        if !self.paths[..self.next].contains(&path) {
-            self.paths.retain(|p| *p != path);
-            self.paths.insert(self.next, path);
-        }
-    }
-
-    /// Chain-local `(face, glyph)` for `ch`, loading further files on demand.
-    pub(crate) fn lookup(&mut self, ch: char) -> Option<(usize, u16)> {
+    /// The answer for `ch` when it needs no file: remembered, or drawn by a loaded face.
+    /// `Some(None)` is a final miss.
+    fn known(&mut self, ch: char) -> Option<Option<(usize, u16)>> {
         if let Some(known) = self.resolved.get(&ch) {
-            return *known;
+            return Some(*known);
         }
-        let mut found = self
+        let found = self
             .faces
             .iter()
             .enumerate()
             .find_map(|(i, f)| f.drawable(ch).map(|id| (i, id)));
-        while found.is_none() && self.faces.len() < self.limit {
-            let before = self.faces.len();
-            if let Some(at) = self.dropped.iter().position(|d| d.draws(ch)) {
-                let again = self.dropped.swap_remove(at);
-                self.reload(&again);
-            } else if self.next < self.paths.len() {
-                let path = self.paths[self.next].clone();
-                self.next += 1;
-                self.load(&path, ch);
-            } else {
-                break;
-            }
-            found = (before..self.faces.len())
-                .find_map(|i| self.faces[i].drawable(ch).map(|id| (i, id)));
+        if found.is_none() && self.faces.len() < self.limit {
+            return None;
         }
-        // A miss is final only once no file is left to try.
-        if found.is_some() || self.next >= self.paths.len() || self.faces.len() >= self.limit {
-            self.resolved.insert(ch, found);
+        self.resolved.insert(ch, found);
+        Some(found)
+    }
+
+    /// Records the outcome of a search for `ch`, keeping the face it found.
+    fn settle(&mut self, ch: char, face: Option<TrueTypeFont>) -> Option<(usize, u16)> {
+        if let Some(known) = self.known(ch) {
+            return known;
         }
+        let found = face.and_then(|f| {
+            let id = f.drawable(ch)?;
+            self.faces.push(Box::leak(Box::new(f)));
+            Some((self.faces.len() - 1, id))
+        });
+        self.resolved.insert(ch, found);
         found
     }
+}
 
-    /// Reads `path`, keeping the faces that draw `ch`.
-    fn load(&mut self, path: &Path, ch: char) {
-        let Some(data) = read_file(path) else { return };
-        let collection = data.starts_with(b"ttcf");
-        let count = if collection { MAX_COLLECTION } else { 1 };
-        for index in 0..count {
-            if self.faces.len() >= self.limit {
-                break;
+struct State {
+    chain: FallbackChain,
+    queue: VecDeque<char>,
+    /// Queued characters; `true` when a caller was answered without one and must repaint.
+    pending: HashMap<char, bool>,
+    running: bool,
+    index: Option<Arc<Vec<Entry>>>,
+}
+
+/// A fallback chain filled by a background thread.
+struct Fallback {
+    state: Mutex<State>,
+    done: Condvar,
+    /// Font files, best first. Called once, on the worker.
+    files: Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
+    /// The file the platform suggests for a character.
+    hint: fn(char) -> Option<PathBuf>,
+    /// Called when a character answered as missing has since been found.
+    ready: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Fallback {
+    fn new(
+        files: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static,
+        hint: fn(char) -> Option<PathBuf>,
+        ready: impl Fn() + Send + Sync + 'static,
+        limit: usize,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(State {
+                chain: FallbackChain::new(limit),
+                queue: VecDeque::new(),
+                pending: HashMap::new(),
+                running: false,
+                index: None,
+            }),
+            done: Condvar::new(),
+            files: Box::new(files),
+            hint,
+            ready: Box::new(ready),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pause<'a>(&self, guard: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        self.done.wait(guard).unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Chain-local `(face, glyph)` for `ch`. With `wait` false, a character not yet
+    /// searched for is queued and reported missing for now.
+    fn resolve(self: &Arc<Self>, ch: char, wait: bool) -> Option<(usize, u16)> {
+        let mut state = self.lock();
+        if let Some(known) = state.chain.known(ch) {
+            return known;
+        }
+        if !state.pending.contains_key(&ch) {
+            if !wait && state.queue.len() >= MAX_PENDING {
+                return None;
             }
-            let Some(face) = TrueTypeFont::from_shared(Arc::clone(&data), index) else {
-                if collection {
-                    continue;
-                }
-                break;
-            };
-            if face.drawable(ch).is_some() {
-                // Parsed faces live for the whole process, like the built-in list.
-                self.faces.push(Box::leak(Box::new(face)));
-            } else {
-                let covers = face.coverage();
-                if !covers.is_empty() {
-                    self.dropped.push(Dropped {
-                        path: path.to_path_buf(),
-                        index,
-                        covers,
-                    });
-                }
+            state.queue.push_back(ch);
+        }
+        *state.pending.entry(ch).or_default() |= !wait;
+        if !state.running {
+            state.running = true;
+            let worker = Arc::clone(self);
+            let spawned = std::thread::Builder::new()
+                .name("font-fallback".into())
+                .spawn(move || worker.work());
+            if spawned.is_err() {
+                drop(state);
+                self.work();
+                state = self.lock();
             }
+        }
+        if !wait {
+            return None;
+        }
+        while state.running && !state.chain.resolved.contains_key(&ch) {
+            state = self.pause(state);
+        }
+        state.chain.resolved.get(&ch).copied().flatten()
+    }
+
+    /// Waits until nothing is queued.
+    fn drain(&self) {
+        let mut state = self.lock();
+        while state.running {
+            state = self.pause(state);
         }
     }
 
-    /// Reads a dropped face again and keeps it.
-    fn reload(&mut self, again: &Dropped) {
-        let face =
-            read_file(&again.path).and_then(|data| TrueTypeFont::from_shared(data, again.index));
-        if let Some(face) = face {
-            self.faces.push(Box::leak(Box::new(face)));
+    fn work(&self) {
+        /// Releases waiters if the worker unwinds.
+        struct Stop<'a>(&'a Fallback);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    self.0.lock().running = false;
+                    self.0.done.notify_all();
+                }
+            }
+        }
+        let _stop = Stop(self);
+        let mut repaint = false;
+        loop {
+            let mut state = self.lock();
+            let Some(ch) = state.queue.pop_front() else {
+                if std::mem::take(&mut repaint) {
+                    drop(state);
+                    (self.ready)();
+                    continue;
+                }
+                state.running = false;
+                self.done.notify_all();
+                return;
+            };
+            if state.chain.known(ch).is_none() {
+                let index = state.index.clone();
+                drop(state);
+                let index = index.unwrap_or_else(|| Arc::new(build_index(&(self.files)())));
+                let face = find(&index, (self.hint)(ch).as_deref(), ch);
+                state = self.lock();
+                state.index = Some(index);
+                state.chain.settle(ch, face);
+            }
+            let found = state.chain.resolved.get(&ch).is_some_and(Option::is_some);
+            repaint |= state.pending.remove(&ch) == Some(true) && found;
+            self.done.notify_all();
         }
     }
 }
@@ -324,10 +506,61 @@ pub(crate) fn system_font_files() -> Vec<PathBuf> {
     scan_font_dirs(&dirs)
 }
 
-static CHAIN: Mutex<Option<FallbackChain>> = Mutex::new(None);
+static SYSTEM: OnceLock<Arc<Fallback>> = OnceLock::new();
 
-fn chain() -> MutexGuard<'static, Option<FallbackChain>> {
-    CHAIN.lock().unwrap_or_else(|e| e.into_inner())
+fn system_hint(ch: char) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::platform::macos_native::font_path_for_char(ch).map(PathBuf::from)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ch;
+        None
+    }
+}
+
+fn system() -> &'static Arc<Fallback> {
+    SYSTEM.get_or_init(|| {
+        Fallback::new(
+            system_font_files,
+            system_hint,
+            || {
+                crate::font::invalidate_shaping();
+                crate::platform::wake::redraw_native_windows();
+            },
+            MAX_FACES,
+        )
+    })
+}
+
+thread_local! {
+    static NATIVE_THREAD: Cell<bool> = const { Cell::new(false) };
+    static WAITING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Marks this thread as running native windows: it no longer waits for fallback faces.
+pub(crate) fn mark_native_thread() {
+    NATIVE_THREAD.set(true);
+}
+
+/// While held, this thread waits for fallback faces even if it runs native windows.
+pub(crate) struct WaitScope;
+
+impl Drop for WaitScope {
+    fn drop(&mut self) {
+        WAITING.set(WAITING.get().saturating_sub(1));
+    }
+}
+
+/// For output that is produced once, such as a snapshot or an exported picture. Also
+/// waits for searches already queued, so no line shaped without them is reused.
+pub(crate) fn wait_scope() -> WaitScope {
+    WAITING.set(WAITING.get() + 1);
+    if let Some(fallback) = SYSTEM.get() {
+        fallback.drain();
+    }
+    WaitScope
 }
 
 /// Chain-local `(face, glyph)` for `ch` from the process-wide system chain.
@@ -335,22 +568,12 @@ pub(crate) fn resolve(ch: char) -> Option<(usize, u16)> {
     if ch.is_control() {
         return None;
     }
-    let mut guard = chain();
-    let chain = guard.get_or_insert_with(|| FallbackChain::new(system_font_files(), MAX_FACES));
-    #[cfg(target_os = "macos")]
-    if !chain.resolved.contains_key(&ch) && chain.lookup_loaded(ch).is_none() {
-        // Ask CoreText which font it would cascade to and try that file first.
-        // Outside the chain lock would be nicer, but the call is cheap and cached by `resolved`.
-        if let Some(path) = crate::platform::macos_native::font_path_for_char(ch) {
-            chain.prefer(PathBuf::from(path));
-        }
-    }
-    chain.lookup(ch)
+    system().resolve(ch, !NATIVE_THREAD.get() || WAITING.get() > 0)
 }
 
 /// The loaded fallback face at chain-local `index`.
 pub(crate) fn face(index: usize) -> Option<&'static TrueTypeFont> {
-    chain().as_ref()?.face(index)
+    SYSTEM.get()?.lock().chain.faces.get(index).copied()
 }
 
 #[cfg(test)]
@@ -420,32 +643,15 @@ mod tests {
         assert!(files.contains(&Path::new("fonts").join("seguiemj.ttf")));
     }
 
-    #[test]
-    fn chain_loads_lazily_caches_answers_and_bounds_faces() {
-        let Some(font) = installed_font() else { return };
-        let mut chain = FallbackChain::new(
-            vec![PathBuf::from("/nonexistent/font.ttf"), font.clone(), font],
-            1,
-        );
-        assert_eq!(chain.loaded(), 0);
-        let Some((slot, id)) = chain.lookup('A') else {
-            panic!("installed font should map A");
-        };
-        assert_eq!((slot, chain.loaded()), (0, 1));
-        assert_ne!(id, 0);
-        // Cached: same answer without touching the files again.
-        assert_eq!(chain.lookup('A'), Some((slot, id)));
-        // Unmapped scalar: no result, and the face limit holds.
-        assert_eq!(chain.lookup('\u{10ffff}'), None);
-        assert_eq!(chain.loaded(), 1);
-        assert!(chain.face(0).is_some() && chain.face(1).is_none());
+    fn no_hint(_: char) -> Option<PathBuf> {
+        None
     }
 
-    #[test]
-    fn a_miss_keeps_no_faces_and_a_later_face_is_still_found() {
-        let root = std::env::temp_dir().join(format!("rusty-gui-chain-{}", std::process::id()));
+    /// Writes one single-character font per letter `A..` and returns their paths.
+    fn letter_fonts(tag: &str, count: u8) -> (PathBuf, Vec<PathBuf>) {
+        let root = std::env::temp_dir().join(format!("rusty-gui-{tag}-{}", std::process::id()));
         assert!(fs::create_dir_all(&root).is_ok());
-        let paths: Vec<PathBuf> = (0..20u8)
+        let paths = (0..count)
             .map(|i| {
                 let ch = char::from(b'A' + i);
                 let path = root.join(format!("{ch}.ttf"));
@@ -459,32 +665,93 @@ mod tests {
                 path
             })
             .collect();
-        let mut chain = FallbackChain::new(paths, MAX_FACES);
-        assert_eq!(chain.lookup('\u{e0b0}'), None);
-        assert_eq!(chain.loaded(), 0, "faces without the character are dropped");
-        // The twentieth and then the first, both read and dropped by the miss.
-        assert_eq!(chain.lookup('T'), Some((0, 1)));
-        assert_eq!(chain.lookup('A'), Some((1, 1)));
-        assert_eq!(chain.loaded(), 2);
+        (root, paths)
+    }
+
+    fn over(paths: Vec<PathBuf>, limit: usize) -> Arc<Fallback> {
+        Fallback::new(move || paths.clone(), no_hint, || {}, limit)
+    }
+
+    fn faces(fallback: &Fallback) -> usize {
+        fallback.lock().chain.faces.len()
+    }
+
+    #[test]
+    fn the_index_names_each_files_characters_without_loading_faces() {
+        let (root, paths) = letter_fonts("index", 3);
+        let index = build_index(&paths);
+        assert_eq!(index.len(), 3);
+        assert!(covers(&index[1].covers, 'B'));
+        assert!(!covers(&index[1].covers, 'A') && !covers(&index[1].covers, 'C'));
+        assert!(file_coverage(&paths[0], 4).is_empty(), "size limit");
+        assert!(file_coverage(&root, MAX_FILE).is_empty(), "not a file");
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn preferred_path_is_tried_before_unread_files() {
-        let Some(font) = installed_font() else { return };
-        let mut chain = FallbackChain::new(vec![PathBuf::from("/nonexistent/a.ttf")], 4);
-        chain.prefer(font);
-        assert!(chain.lookup('A').is_some());
-        assert_eq!(chain.loaded(), 1);
+    fn a_miss_loads_no_face_and_a_hit_loads_only_its_own() {
+        let (root, paths) = letter_fonts("chain", 20);
+        let fallback = over(paths, MAX_FACES);
+        assert_eq!(fallback.resolve('\u{e0b0}', true), None);
+        assert_eq!(faces(&fallback), 0);
+        // The miss is remembered.
+        assert_eq!(fallback.lock().chain.known('\u{e0b0}'), Some(None));
+        assert_eq!(fallback.resolve('T', true), Some((0, 1)));
+        assert_eq!(fallback.resolve('A', true), Some((1, 1)));
+        assert_eq!(fallback.resolve('A', true), Some((1, 1)));
+        assert_eq!(faces(&fallback), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn loaded_faces_are_bounded() {
+        let (root, paths) = letter_fonts("limit", 3);
+        let fallback = over(paths, 1);
+        assert_eq!(fallback.resolve('B', true), Some((0, 1)));
+        assert_eq!(fallback.resolve('C', true), None);
+        assert_eq!(faces(&fallback), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_caller_that_cannot_wait_is_told_when_the_face_is_ready() {
+        let (root, paths) = letter_fonts("async", 2);
+        let ready = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&ready);
+        let fallback = Fallback::new(
+            move || paths.clone(),
+            no_hint,
+            move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            },
+            MAX_FACES,
+        );
+        assert_eq!(fallback.resolve('B', false), None);
+        fallback.drain();
+        assert_eq!(ready.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(fallback.resolve('B', false), Some((0, 1)));
+        // A miss and a waited-for hit need no repaint.
+        assert_eq!(fallback.resolve('z', false), None);
+        assert_eq!(fallback.resolve('A', true), Some((1, 1)));
+        fallback.drain();
+        assert_eq!(ready.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_hinted_file_is_tried_first_even_when_unscanned() {
+        let (root, paths) = letter_fonts("hint", 1);
+        assert!(find(&[], Some(&paths[0]), 'A').is_some());
+        assert!(find(&[], None, 'A').is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn whitespace_without_outlines_still_resolves() {
         let Some(font) = installed_font() else { return };
-        let mut chain = FallbackChain::new(vec![font], 2);
-        if let Some((i, id)) = chain.lookup(' ') {
+        let fallback = over(vec![font], 2);
+        if let Some((_, id)) = fallback.resolve(' ', true) {
             assert_ne!(id, 0);
-            assert!(chain.face(i).is_some());
         }
     }
 

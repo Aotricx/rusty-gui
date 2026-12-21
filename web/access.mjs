@@ -1,7 +1,8 @@
 // Keep live DOM identities across paints so assistive focus survives updates.
 const roles = {StaticText:'', TextBox:'textbox',MultilineTextBox:'textbox',SearchBox:'searchbox',
     ListBoxOption:'option',ScrollArea:'group',Terminal:'log',Image:'img',Document:'document'};
-export function accessibility(tree,send) {
+// `trusted` rejects synthetic events when the mount asks for trusted input only.
+export function accessibility(tree,send,trusted=()=>true) {
     const live = new Map();
     function attr(el,name,value) {
         if(value==null) { if(el.hasAttribute(name))el.removeAttribute(name); }
@@ -9,20 +10,22 @@ export function accessibility(tree,send) {
     }
     return function sync(nodes) {
         const keep = new Set();
+        const ordered = [];
         for (const n of nodes) {
             keep.add(n.id);
             let el=live.get(n.id);
             if(!el){
                 el=document.createElement('div');
-                live.set(n.id,el);tree.append(el);
-                el.addEventListener('click',()=>send(16,0,0,n.id));
-                el.addEventListener('focus',()=>send(21,0,0,n.id));
+                live.set(n.id,el);
+                el.addEventListener('click',event=>{if(trusted(event))send(16,0,0,n.id);});
+                el.addEventListener('focus',event=>{if(trusted(event))send(21,0,0,n.id);});
                 el.addEventListener('keydown',event=>{
-                    if(event.key==='Enter'||event.key===' ') {
+                    if(trusted(event)&&(event.key==='Enter'||event.key===' ')) {
                         event.preventDefault();event.stopPropagation();send(16,0,0,n.id);
                     }
                 });
             }
+            ordered.push(el);
             const heading=n.role.startsWith('Heading');
             const role=heading?'heading':roles[n.role]??n.role.toLowerCase();
             attr(el,'role',role||null);
@@ -30,7 +33,13 @@ export function accessibility(tree,send) {
             attr(el,'aria-label',n.label);
             attr(el,'aria-description',n.description);
             attr(el,'aria-disabled',n.disabled||null);
-            attr(el,'aria-valuenow',role==='slider'||role==='progressbar'?parseFloat(n.value)||0:null);
+            const ranged=role==='slider'||role==='progressbar';
+            attr(el,'aria-valuenow',ranged?n.now??(parseFloat(n.value)||0):null);
+            attr(el,'aria-valuemin',ranged?n.min:null);
+            attr(el,'aria-valuemax',ranged?n.max:null);
+            attr(el,'aria-valuetext',ranged&&n.value&&n.value!==String(n.now)?n.value:null);
+            // Terminal text is replaced whole, so a live log would read the screen again.
+            attr(el,'aria-live',n.role==='Terminal'?'off':null);
             attr(el,'aria-multiline',n.role==='MultilineTextBox'||null);
             attr(el,'tabindex',n.interactive&&!n.disabled?-1:null);
             for (const prop of ['checked','selected','expanded','pressed']) attr(el,'aria-'+prop,n[prop]);
@@ -43,5 +52,14 @@ export function accessibility(tree,send) {
             }
         }
         for (const [id,el] of live) if(!keep.has(id)) { el.remove();live.delete(id); }
+        // Reading order follows the snapshot, also after an insertion in the middle.
+        const focused=document.activeElement;
+        let at=tree.firstChild;
+        for (const el of ordered) {
+            if(el===at)at=el.nextSibling;
+            else tree.insertBefore(el,at);
+        }
+        // Moving a focused node blurs it.
+        if(ordered.includes(focused)&&document.activeElement!==focused)focused.focus({preventScroll:true});
     };
 }

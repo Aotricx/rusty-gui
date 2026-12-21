@@ -9,20 +9,23 @@ use super::render::{
     ImageCache, ShapeCache, draw_element_cached, in_view, measure_text_block, parse_color, themed,
 };
 use super::rough::P;
-use super::scene::{Binding, Element, ElementKind, FileEntry, Roundness, Scene};
+use super::scene::{
+    Binding, Element, ElementKind, FileEntry, MAX_POINTS, Roundness, Scene, SceneError,
+};
 use crate::clipboard::{Clipboard, MemoryClipboard};
 use crate::graphics::{
-    CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, LineCap, LineJoin,
-    PathBuilder, Stroke, Transform2D,
+    CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, Geometry, LineCap,
+    LineJoin, PathBuilder, Stroke, Transform2D,
 };
 use crate::theme::ThemeMode;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers, MouseButton, Point,
-    Rect, Size, Theme, font,
+    Canvas, Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers,
+    MouseButton, Point, Rect, Size, Theme, font,
 };
 
 /// The active tool.
@@ -132,6 +135,8 @@ pub enum DiagramMessage {
     ImageRequested(Point),
     /// A picked or dropped picture was not inserted; the text says why.
     ImageFailed(String),
+    /// Pasted or dropped scene content was not added.
+    SceneRejected(SceneError),
 }
 
 /// Style applied to new elements and to the selection.
@@ -355,8 +360,12 @@ pub struct DiagramState {
     interaction: Interaction,
     before: Option<Snapshot>,
     history: History,
+    /// The elements of the latest snapshot, which the next one shares.
+    last_snapshot: Vec<Arc<Element>>,
     guides: Vec<Guide>,
     images: ImageCache,
+    /// Bumps whenever `images` changes.
+    images_revision: u64,
     inbox: images::Inbox,
     /// Sketch geometry reused between redraws.
     shapes: RefCell<ShapeCache>,
@@ -390,8 +399,10 @@ impl Default for DiagramState {
             interaction: Interaction::None,
             before: None,
             history: History::default(),
+            last_snapshot: Vec::new(),
             guides: Vec::new(),
             images: ImageCache::new(),
+            images_revision: 0,
             inbox: images::Inbox::default(),
             shapes: RefCell::default(),
             host_caret: false,
@@ -435,12 +446,14 @@ impl DiagramState {
     pub fn load(&mut self, scene: Scene) {
         self.scene = scene;
         self.history.clear();
+        self.last_snapshot.clear();
         self.selection.clear();
         self.interaction = Interaction::None;
         self.text = None;
         self.before = None;
         // A new inbox drops whatever was still loading for the previous scene.
         self.images.clear();
+        self.images_revision += 1;
         self.inbox = images::Inbox::default();
         self.shapes = RefCell::default();
         let files = images::referenced(&self.scene.files, self.scene.elements.iter());
@@ -531,6 +544,7 @@ impl DiagramState {
                 Loaded::Scene(id, data) => {
                     if data.rgba().len() <= self.image_room() {
                         self.images.insert(id, data);
+                        self.images_revision += 1;
                     }
                 }
                 Loaded::Picked { bytes, data, at } => {
@@ -957,6 +971,7 @@ impl DiagramState {
         e.fill_style = "solid".into();
         let id = e.id.clone();
         self.images.insert(file_id.clone(), data);
+        self.images_revision += 1;
         self.edit(|s| {
             if !s.scene.files.iter().any(|f| f.id == file_id) {
                 s.scene
@@ -973,8 +988,13 @@ impl DiagramState {
     /// Replaces the content with the elements of a copied scene (Excalidraw clipboard
     /// JSON or a scene document), as "New from clipboard" does.
     pub fn paste_scene(&mut self, text: &str, at: Option<P>) -> bool {
-        let Ok(scene) = Scene::parse(text) else {
-            return false;
+        let scene = match Scene::parse(text) {
+            Ok(scene) => scene,
+            Err(why @ (SceneError::TooLarge | SceneError::TooManyPoints)) => {
+                self.outbox.push(DiagramMessage::SceneRejected(why));
+                return false;
+            }
+            Err(_) => return false,
         };
         let ids: Vec<String> = scene
             .elements
@@ -1068,14 +1088,18 @@ impl DiagramState {
         ((self.next_rand() >> 16) as u32 & 0x7fff_ffff).max(1)
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            elements: self.scene.elements.clone(),
-            selection: self.selection.clone(),
-        }
+    fn snapshot(&mut self) -> Snapshot {
+        let s = Snapshot::sharing(
+            &self.scene.elements,
+            self.selection.clone(),
+            &self.last_snapshot,
+        );
+        self.last_snapshot.clone_from(&s.elements);
+        s
     }
     fn restore(&mut self, s: Snapshot) {
-        self.scene.elements = s.elements;
+        self.scene.elements = s.elements.iter().map(|e| (**e).clone()).collect();
+        self.last_snapshot = s.elements;
         self.selection = s
             .selection
             .into_iter()
@@ -1094,7 +1118,12 @@ impl DiagramState {
     }
     fn finish(&mut self) {
         if let Some(b) = self.before.take() {
-            if b.elements != self.scene.elements {
+            let same = b.elements.len() == self.scene.elements.len()
+                && b.elements
+                    .iter()
+                    .zip(&self.scene.elements)
+                    .all(|(old, new)| **old == *new);
+            if !same {
                 self.history.record(b);
                 self.revision += 1;
                 self.outbox.push(DiagramMessage::Changed);
@@ -2171,6 +2200,10 @@ impl DiagramState {
                     let last = e.points.last().copied().unwrap_or((0., 0.));
                     let np = (p.0 - ex, p.1 - ey);
                     if (np.0 - last.0).hypot(np.1 - last.1) * self.zoom >= 1.5 {
+                        // A full stroke only moves its end, so it can still be reloaded.
+                        if e.points.len() >= MAX_POINTS {
+                            e.points.pop();
+                        }
                         e.points.push(np);
                         e.fit_to_points();
                     }
@@ -2250,7 +2283,9 @@ impl DiagramState {
             if let Some(last) = e.points.last_mut() {
                 *last = (q.0 - ex, q.1 - ey);
             }
-            e.points.push((q.0 - ex, q.1 - ey));
+            if e.points.len() < MAX_POINTS {
+                e.points.push((q.0 - ex, q.1 - ey));
+            }
             e.fit_to_points();
         }
     }
@@ -2652,7 +2687,9 @@ impl DiagramState {
         let at = self.to_scene(self.pointer);
         let center = self.to_scene(Point::new(self.view.width / 2., self.view.height / 2.));
         if let Ok(Some(text)) = self.clipboard.read_text() {
-            if self.paste_scene(&text, Some(center)) {
+            let told = self.outbox.len();
+            // A refused scene is reported, not pasted as a wall of JSON text.
+            if self.paste_scene(&text, Some(center)) || self.outbox.len() > told {
                 return;
             }
             if !text.trim().is_empty() {
@@ -2912,56 +2949,150 @@ impl DiagramState {
     }
 
     fn draw(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
-        let dark = theme.mode == ThemeMode::Dark;
-        let canvas = self.canvas_color(theme);
-        frame.fill(&rect_path(bounds), Fill::new(canvas));
-        self.draw_grid(frame, theme, bounds);
-        let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
-            .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
-        let editing = self.text.as_ref();
-        // The part of the scene on screen; elements outside it are not drawn.
+        let elements = self.shown_elements(bounds);
+        self.draw_scene_layer(frame, theme, bounds, &elements);
+        frame.with_clip(bounds, |frame| self.draw_overlay(frame, theme));
+    }
+
+    /// The elements on screen as they are to be drawn (erasing and input method text
+    /// applied).
+    fn shown_elements(&self, bounds: Rect) -> Vec<Cow<'_, Element>> {
+        // The part of the scene on screen.
         let seen = (
             f64::from(bounds.x) / self.zoom - self.scroll.0,
             f64::from(bounds.y) / self.zoom - self.scroll.1,
             f64::from(bounds.right()) / self.zoom - self.scroll.0,
             f64::from(bounds.bottom()) / self.zoom - self.scroll.1,
         );
+        let mut out = Vec::new();
+        for e in self.scene.visible() {
+            let mut e = Cow::Borrowed(e);
+            if self.erasing.contains(&e.id) {
+                e.to_mut().opacity *= 0.25;
+            }
+            if let Some(t) = self.text.as_ref().filter(|t| t.id == e.id) {
+                if let Some(pre) = &t.preedit {
+                    let shown = e.to_mut();
+                    let at = shown
+                        .text
+                        .char_indices()
+                        .nth(t.caret)
+                        .map_or(shown.text.len(), |(i, _)| i);
+                    shown.text.insert_str(at, pre);
+                    let (w, h) =
+                        measure_text_block(&shown.text, shown.font_size, shown.line_height);
+                    shown.width = w;
+                    shown.height = h;
+                }
+            }
+            if in_view(&e, seen) {
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    /// Canvas background, grid and elements: everything below the selection overlay.
+    fn draw_scene_layer(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        bounds: Rect,
+        elements: &[Cow<'_, Element>],
+    ) {
+        let dark = theme.mode == ThemeMode::Dark;
+        let canvas = self.canvas_color(theme);
+        frame.fill(&rect_path(bounds), Fill::new(canvas));
+        self.draw_grid(frame, theme, bounds);
+        let view = Transform2D::translate(self.scroll.0 as f32, self.scroll.1 as f32)
+            .then(Transform2D::scale(self.zoom as f32, self.zoom as f32));
         let mut shapes = self.shapes.borrow_mut();
         shapes.prune(&self.scene);
         frame.with_clip(bounds, |frame| {
             frame.with_transform(view, |f| {
-                for e in self.scene.visible() {
-                    let mut shown;
-                    let mut e = e;
-                    if self.erasing.contains(&e.id) {
-                        shown = e.clone();
-                        shown.opacity *= 0.25;
-                        e = &shown;
-                    }
-                    if let Some(t) = editing.filter(|t| t.id == e.id) {
-                        shown = e.clone();
-                        if let Some(pre) = &t.preedit {
-                            let at = shown
-                                .text
-                                .char_indices()
-                                .nth(t.caret)
-                                .map_or(shown.text.len(), |(i, _)| i);
-                            shown.text.insert_str(at, pre);
-                            let (w, h) =
-                                measure_text_block(&shown.text, shown.font_size, shown.line_height);
-                            shown.width = w;
-                            shown.height = h;
-                        }
-                        e = &shown;
-                    }
-                    if in_view(e, seen) {
-                        let cache = Some(&mut *shapes);
-                        draw_element_cached(f, e, &self.images, dark, canvas, cache);
-                    }
+                for e in elements {
+                    let cache = Some(&mut *shapes);
+                    draw_element_cached(f, e, &self.images, dark, canvas, cache);
                 }
             });
-            self.draw_overlay(frame, theme);
         });
+    }
+
+    fn marquee(&self) -> Option<(P, P)> {
+        match &self.interaction {
+            Interaction::Marquee { from, to, .. } => Some((*from, *to)),
+            _ => None,
+        }
+    }
+
+    /// Paints the editor's two cached layers at `bounds`. The scene is rasterized again
+    /// only when what it shows changes, so hovering and selecting leave it alone.
+    pub(super) fn paint_layers(
+        &self,
+        layers: &mut Layers,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        bounds: Rect,
+        scale: f32,
+    ) {
+        let local = Rect::from_origin_size(Point::ZERO, bounds.size());
+        let origin = Point::new(bounds.x, bounds.y);
+        let view = View {
+            scroll: self.scroll,
+            zoom: self.zoom,
+            size: bounds.size(),
+            scale,
+        };
+
+        let elements = self.shown_elements(local);
+        let key = SceneKey {
+            view,
+            dark: theme.mode == ThemeMode::Dark,
+            canvas: self.canvas_color(theme),
+            grid: self.grid(),
+            grid_color: theme.palette.border_subtle,
+            images: self.images_revision,
+        };
+        let fresh = layers.scene.as_ref().is_some_and(|(k, drawn, _)| {
+            *k == key
+                && drawn.len() == elements.len()
+                && drawn.iter().zip(&elements).all(|(a, b)| *a == **b)
+        });
+        if !fresh {
+            let mut frame = Frame::new(local.size(), scale);
+            self.draw_scene_layer(&mut frame, theme, local, &elements);
+            let drawn = elements.iter().map(|e| (**e).clone()).collect();
+            layers.scene = Some((key, drawn, frame.into_geometry()));
+            layers.scene_builds += 1;
+        }
+        if let Some((_, _, geometry)) = &layers.scene {
+            geometry.paint(canvas, origin);
+        }
+
+        let selected = self.selected_elements();
+        let marquee = self.marquee();
+        if selected.is_empty() && self.guides.is_empty() && marquee.is_none() {
+            layers.overlay = None;
+            return;
+        }
+        let key = OverlayKey {
+            view,
+            selected: selected.into_iter().cloned().collect(),
+            guides: self.guides.clone(),
+            marquee,
+            touch: self.touch,
+            accent: theme.palette.accent,
+            surface: theme.palette.surface,
+            radius: theme.radii.xs,
+        };
+        if layers.overlay.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut frame = Frame::new(local.size(), scale);
+            frame.with_clip(local, |frame| self.draw_overlay(frame, theme));
+            layers.overlay = Some((key, frame.into_geometry()));
+        }
+        if let Some((_, geometry)) = &layers.overlay {
+            geometry.paint(canvas, origin);
+        }
     }
 
     fn draw_grid(&self, frame: &mut Frame, theme: &Theme, bounds: Rect) {
@@ -3145,6 +3276,45 @@ impl DiagramState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    scroll: P,
+    zoom: f64,
+    size: Size,
+    scale: f32,
+}
+
+#[derive(PartialEq)]
+struct SceneKey {
+    view: View,
+    dark: bool,
+    canvas: Color,
+    grid: Option<f64>,
+    grid_color: Color,
+    images: u64,
+}
+
+#[derive(PartialEq)]
+struct OverlayKey {
+    view: View,
+    selected: Vec<Element>,
+    guides: Vec<Guide>,
+    marquee: Option<(P, P)>,
+    touch: bool,
+    accent: Color,
+    surface: Color,
+    radius: f32,
+}
+
+/// The rasterized layers of [`DiagramState::paint_layers`], with what each shows.
+#[derive(Default)]
+pub(super) struct Layers {
+    scene: Option<(SceneKey, Vec<Element>, Geometry)>,
+    overlay: Option<(OverlayKey, Geometry)>,
+    /// How often the scene layer has been rasterized.
+    pub(super) scene_builds: u64,
+}
+
 /// The [`CanvasProgram`] of the diagram editor.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DiagramProgram;
@@ -3202,6 +3372,42 @@ mod tests {
         let mut st = DiagramState::default();
         st.load(Scene::parse(&text).unwrap_or_default());
         st
+    }
+
+    #[test]
+    fn a_pasted_scene_with_an_overlong_stroke_is_reported_not_truncated() {
+        let points = vec!["[0,0]"; MAX_POINTS + 1].join(",");
+        let text = format!(
+            r#"{{"type":"excalidraw","elements":[{{"id":"a","type":"freedraw","points":[{points}]}}]}}"#
+        );
+        let mut st = DiagramState::default();
+        assert!(!st.paste_scene(&text, None));
+        assert!(st.scene().elements.is_empty());
+        let told = DiagramMessage::SceneRejected(SceneError::TooManyPoints);
+        assert!(st.drain_messages().contains(&told));
+    }
+
+    #[test]
+    fn nudging_one_element_of_a_large_scene_does_not_copy_the_rest() {
+        let points = vec!["[1,1]"; 2_000].join(",");
+        let items: Vec<String> = (0..160)
+            .map(|i| format!(r#"{{"id":"e{i}","type":"line","points":[{points}]}}"#))
+            .collect();
+        // About 5 MB of points.
+        let mut st = boxes(&items.join(","));
+        st.set_selection(vec!["e0".into()]);
+        for _ in 0..200 {
+            st.nudge(1., 0.);
+        }
+        let held = st.history.bytes();
+        assert!(held < 20 * 1024 * 1024, "{held}");
+        let mut undone = 0;
+        while st.can_undo() {
+            st.undo();
+            undone += 1;
+        }
+        assert_eq!(undone, 200);
+        assert_eq!(st.scene().elements[0].x, 0.);
     }
 
     #[test]

@@ -21,6 +21,30 @@ const RECT_NULL: CgRect = CgRect {
     },
 };
 
+unsafe extern "C" {
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+type DisplayImage = unsafe extern "C" fn(u32) -> CfRef;
+type WindowImage = unsafe extern "C" fn(CgRect, u32, u32, u32) -> CfRef;
+
+/// A function looked up when first needed. Both capture calls are deprecated: a strong
+/// link to one that a later macOS removes would stop the whole app from launching.
+fn lookup(name: &std::ffi::CStr) -> Result<*mut c_void, CaptureError> {
+    // `RTLD_DEFAULT`: CoreGraphics is linked, so its symbols are searchable.
+    let default = -2isize as *mut c_void;
+    // SAFETY: a NUL-terminated name.
+    let symbol = unsafe { dlsym(default, name.as_ptr()) };
+    if symbol.is_null() {
+        Err(CaptureError::Failed(format!(
+            "this macOS has no {}",
+            name.to_string_lossy()
+        )))
+    } else {
+        Ok(symbol)
+    }
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: CfRef);
@@ -42,9 +66,7 @@ unsafe extern "C" {
     fn CGDisplayCopyDisplayMode(id: u32) -> CfRef;
     fn CGDisplayModeGetPixelWidth(mode: CfRef) -> usize;
     fn CGDisplayModeRelease(mode: CfRef);
-    fn CGDisplayCreateImage(id: u32) -> CfRef;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CfRef;
-    fn CGWindowListCreateImage(rect: CgRect, option: u32, window: u32, image_option: u32) -> CfRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CfRef, rect: *mut CgRect) -> bool;
     fn CGImageGetWidth(image: CfRef) -> usize;
     fn CGImageGetHeight(image: CfRef) -> usize;
@@ -274,11 +296,9 @@ fn pixmap_of(image: CfRef, scale: f32) -> Result<Pixmap, CaptureError> {
 
 fn image_result(image: CfRef, scale: f32) -> Result<Pixmap, CaptureError> {
     if image.is_null() {
-        return Err(if permitted() {
-            CaptureError::Failed("the window server returned no image".into())
-        } else {
-            CaptureError::PermissionDenied
-        });
+        return Err(CaptureError::Failed(
+            "the window server returned no image".into(),
+        ));
     }
     let owned = Owned(image);
     let result = pixmap_of(image, scale);
@@ -287,13 +307,22 @@ fn image_result(image: CfRef, scale: f32) -> Result<Pixmap, CaptureError> {
 }
 
 pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
+    // Without permission the window server can return an image that silently lacks other
+    // applications' windows, so ask before capturing.
+    if !permitted() {
+        return Err(CaptureError::PermissionDenied);
+    }
     match target {
         CaptureTarget::Display(id) => {
             let info = displays()?
                 .into_iter()
                 .find(|d| d.id == *id)
                 .ok_or(CaptureError::NotFound)?;
-            image_result(unsafe { CGDisplayCreateImage(info.id) }, info.scale)
+            let symbol = lookup(c"CGDisplayCreateImage")?;
+            // SAFETY: the symbol is CoreGraphics' function of this signature.
+            let create = unsafe { std::mem::transmute::<*mut c_void, DisplayImage>(symbol) };
+            // SAFETY: a display id from the active list.
+            image_result(unsafe { create(info.id) }, info.scale)
         }
         CaptureTarget::Window(id) => {
             let info = windows()?
@@ -301,7 +330,11 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
                 .find(|w| w.id == *id)
                 .ok_or(CaptureError::NotFound)?;
             // IncludingWindow (8), BoundsIgnoreFraming (1): the window alone, without shadow.
-            let image = unsafe { CGWindowListCreateImage(RECT_NULL, 1 << 3, *id as u32, 1) };
+            let symbol = lookup(c"CGWindowListCreateImage")?;
+            // SAFETY: the symbol is CoreGraphics' function of this signature.
+            let create = unsafe { std::mem::transmute::<*mut c_void, WindowImage>(symbol) };
+            // SAFETY: plain values.
+            let image = unsafe { create(RECT_NULL, 1 << 3, *id as u32, 1) };
             let width = if image.is_null() {
                 0
             } else {
@@ -317,5 +350,17 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
         _ => Err(CaptureError::Failed(
             "compose screens through capture_with".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_capture_functions_are_found_at_run_time() {
+        assert!(lookup(c"CGDisplayCreateImage").is_ok());
+        assert!(lookup(c"CGWindowListCreateImage").is_ok());
+        assert!(lookup(c"CGNoSuchFunction").is_err());
     }
 }

@@ -3,49 +3,15 @@
 use super::MicConfig;
 use super::MicError;
 use super::blocking::Reader;
-use std::ffi::{c_char, c_int, c_void};
+use crate::platform::synth::dl::Library;
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-}
-
-/// A shared library opened with `dlopen`, closed on drop.
-pub(super) struct Library(*mut c_void);
-
-impl Library {
-    /// Opens the first of `names` that loads.
-    pub(super) fn open(names: &[&std::ffi::CStr]) -> Option<Self> {
-        names
-            .iter()
-            .map(|name| unsafe { dlopen(name.as_ptr(), 2) }) // RTLD_NOW
-            .find(|handle| !handle.is_null())
-            .map(Self)
-    }
-
-    /// Looks up a function; `symbol` must be NUL-terminated.
-    pub(super) fn symbol(&self, symbol: &'static str) -> Result<*mut c_void, MicError> {
-        let found = unsafe { dlsym(self.0, symbol.as_ptr().cast()) };
-        if found.is_null() {
-            Err(MicError::Unsupported(format!(
-                "audio library lacks {}",
-                symbol.trim_end_matches('\0')
-            )))
-        } else {
-            Ok(found)
-        }
-    }
-}
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        unsafe {
-            dlclose(self.0);
-        }
-    }
+/// Looks up `name`, whose C signature is `T`.
+pub(super) fn symbol<T: Copy>(library: &Library, name: &CStr) -> Result<T, MicError> {
+    library.symbol(name).ok_or_else(|| {
+        MicError::Unsupported(format!("audio library lacks {}", name.to_string_lossy()))
+    })
 }
 
 #[repr(C)]
@@ -92,9 +58,9 @@ impl PulseReader {
         let library = Library::open(&[c"libpulse-simple.so.0", c"libpulse-simple.so"])
             .ok_or_else(|| MicError::Unsupported("libpulse-simple is not installed".into()))?;
         // The signatures are those of pulse/simple.h.
-        let new: New = unsafe { std::mem::transmute(library.symbol("pa_simple_new\0")?) };
-        let read: Read = unsafe { std::mem::transmute(library.symbol("pa_simple_read\0")?) };
-        let free: Free = unsafe { std::mem::transmute(library.symbol("pa_simple_free\0")?) };
+        let new: New = symbol(&library, c"pa_simple_new")?;
+        let read: Read = symbol(&library, c"pa_simple_read")?;
+        let free: Free = symbol(&library, c"pa_simple_free")?;
         let spec = SampleSpec {
             format: 3, // PA_SAMPLE_S16LE
             rate: config.sample_rate,

@@ -876,3 +876,93 @@ fn garbage_from_the_bus_is_survivable() {
         "protocol error surfaces instead of panicking"
     );
 }
+
+#[test]
+fn a_secret_field_never_exports_text_or_takes_partial_edits() {
+    let mut h = Harness::new();
+    let mut layout = sample_layout(false);
+    layout.children.push(leaf(
+        20,
+        "API key",
+        Semantics::new(AccessRole::TextBox).protected(true),
+        190.,
+    ));
+    h.adapter.update(&layout, None).expect("update");
+    h.inbox();
+    let text = "org.a11y.atspi.Text";
+    let ed = "org.a11y.atspi.EditableText";
+    let body = vec![Value::Int32(0), Value::Int32(-1)];
+    assert_eq!(
+        h.call(Harness::n(20), text, "GetText", body).body,
+        vec![Value::string("")]
+    );
+    let insert = vec![Value::Int32(0), Value::string("x"), Value::Int32(1)];
+    assert_eq!(
+        h.call(Harness::n(20), ed, "InsertText", insert).body,
+        vec![Value::Bool(false)]
+    );
+    let delete = vec![Value::Int32(0), Value::Int32(1)];
+    assert_eq!(
+        h.call(Harness::n(20), ed, "DeleteText", delete).body,
+        vec![Value::Bool(false)]
+    );
+    assert!(h.actions.is_empty());
+}
+
+#[test]
+fn disabled_fields_and_non_numbers_are_refused() {
+    let mut h = Harness::new();
+    let mut layout = sample_layout(false);
+    layout.children[2].semantics = Some(
+        Semantics::new(AccessRole::TextBox)
+            .with_text_value("locked")
+            .disabled(true),
+    );
+    h.adapter.update(&layout, None).expect("update");
+    h.inbox();
+    let ed = "org.a11y.atspi.EditableText";
+    let body = vec![Value::string("new")];
+    assert_eq!(
+        h.call(Harness::n(4), ed, "SetTextContents", body).body,
+        vec![Value::Bool(false)]
+    );
+    let set = |h: &mut Harness, v: f64| {
+        h.call(
+            Harness::n(3),
+            "org.freedesktop.DBus.Properties",
+            "Set",
+            vec![
+                Value::string("org.a11y.atspi.Value"),
+                Value::string("CurrentValue"),
+                Value::variant(Value::Double(v)),
+            ],
+        )
+    };
+    assert_eq!(set(&mut h, f64::NAN).kind, MessageType::Error);
+    assert!(h.actions.is_empty());
+    set(&mut h, 99.);
+    assert_eq!(
+        h.actions,
+        vec![(WidgetId::from_raw(3), AccessAction::SetValueNumber(10.))]
+    );
+}
+
+#[test]
+fn a_nul_in_remote_text_does_not_end_accessibility() {
+    let mut h = Harness::new();
+    let mut layout = sample_layout(false);
+    layout.children[0].label = "a\0b".into();
+    h.adapter.set_title("t\0t");
+    h.adapter.update(&layout, None).expect("update");
+    h.inbox();
+    let reply = h.call(
+        Harness::n(2),
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![Value::string(A), Value::string("Name")],
+    );
+    assert_eq!(
+        reply.body,
+        vec![Value::variant(Value::string("a\u{fffd}b"))]
+    );
+}

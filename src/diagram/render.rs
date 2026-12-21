@@ -179,17 +179,16 @@ pub fn dash(polylines: &[Polyline], on: f32, off: f32) -> Vec<Polyline> {
     out
 }
 
-fn stroke_ops(
+fn stroke_path(
     frame: &mut Frame,
-    ops: &[Op],
+    path: &Path,
     color: Color,
     width: f64,
     dash_to: Option<(f64, f64)>,
 ) {
-    if color.a == 0 || ops.is_empty() {
+    if color.a == 0 {
         return;
     }
-    let path = ops_to_path(ops);
     let stroke = Stroke {
         width: width as f32,
         color,
@@ -197,7 +196,7 @@ fn stroke_ops(
         cap: LineCap::Round,
     };
     match dash_to {
-        None => frame.stroke(&path, stroke),
+        None => frame.stroke(path, stroke),
         Some((on, off)) => {
             for poly in dash(&path.flatten(0.25), on as f32, off as f32) {
                 let mut b = PathBuilder::new();
@@ -215,19 +214,17 @@ fn stroke_ops(
 }
 
 /// Paints the sets of an element's shape: hatch and outline strokes, flat fills.
-fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, dark: bool) {
+fn paint_sets(frame: &mut Frame, e: &Element, shapes: &Shapes, canvas: Color, dark: bool) {
     let alpha = (e.opacity / 100.) as f32;
     let color_of = |ink: Ink| match ink {
         Ink::Stroke => themed(parse_color(&e.stroke_color), dark).with_alpha(alpha),
         Ink::Background => themed(parse_color(&e.background_color), dark).with_alpha(alpha),
         Ink::Canvas => canvas.with_alpha(alpha),
     };
-    for s in sets {
+    for (s, path) in shapes.sets.iter().zip(&shapes.paths) {
         let color = color_of(s.ink);
         match s.kind {
-            SetKind::Path | SetKind::FillSketch => {
-                stroke_ops(frame, &s.ops, color, s.width, s.dash)
-            }
+            SetKind::Path | SetKind::FillSketch => stroke_path(frame, path, color, s.width, s.dash),
             SetKind::FillPath => {
                 if color.a > 0 && !s.ops.is_empty() {
                     let rule = if s.even_odd {
@@ -235,7 +232,7 @@ fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, 
                     } else {
                         FillRule::NonZero
                     };
-                    frame.fill(&ops_to_path(&s.ops), Fill { color, rule });
+                    frame.fill(path, Fill { color, rule });
                 }
             }
         }
@@ -245,19 +242,24 @@ fn paint_sets(frame: &mut Frame, e: &Element, sets: &[ShapeSet], canvas: Color, 
 /// The generated geometry of one element, in its own space.
 pub(super) struct Shapes {
     sets: Vec<ShapeSet>,
+    /// The path of each set.
+    paths: Vec<Path>,
     /// The freehand body of a freedraw element.
-    body: Vec<Op>,
+    body: Path,
 }
 
 impl Shapes {
     fn of(e: &Element) -> Self {
+        let sets = shape_sets(e);
+        let body = if e.kind == ElementKind::Freedraw {
+            freedraw_ops(e)
+        } else {
+            Vec::new()
+        };
         Self {
-            sets: shape_sets(e),
-            body: if e.kind == ElementKind::Freedraw {
-                freedraw_ops(e)
-            } else {
-                Vec::new()
-            },
+            paths: sets.iter().map(|s| ops_to_path(&s.ops)).collect(),
+            body: ops_to_path(&body),
+            sets,
         }
     }
 }
@@ -332,11 +334,11 @@ pub(super) fn in_view(e: &Element, view: (f64, f64, f64, f64)) -> bool {
 fn draw_local(frame: &mut Frame, e: &Element, shapes: &Shapes, canvas: Color, dark: bool) {
     let at = Transform2D::translate(e.x as f32, e.y as f32);
     frame.with_transform(at, |f| {
-        paint_sets(f, e, &shapes.sets, canvas, dark);
+        paint_sets(f, e, shapes, canvas, dark);
         if e.kind == ElementKind::Freedraw {
             let color = tint(&e.stroke_color, e.opacity, dark);
-            if color.a > 0 && !shapes.body.is_empty() {
-                f.fill(&ops_to_path(&shapes.body), Fill::new(color));
+            if color.a > 0 && e.kind == ElementKind::Freedraw {
+                f.fill(&shapes.body, Fill::new(color));
             }
         }
     });

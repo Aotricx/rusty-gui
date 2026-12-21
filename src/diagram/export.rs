@@ -65,6 +65,7 @@ fn area(items: &[&Element], pad: f64) -> Option<(f64, f64, f64, f64)> {
 
 /// Renders the scene to PNG bytes, or `None` when there is nothing to draw.
 pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
+    let _glyphs = crate::font_fallback::wait_scope();
     let items = chosen(scene, o);
     let (x0, y0, x1, y1) = area(&items, f64::from(o.padding))?;
     let (w, h) = (x1 - x0, y1 - y0);

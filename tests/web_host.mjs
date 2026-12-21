@@ -1,0 +1,263 @@
+// No network or browser. A small fake DOM drives the browser host modules.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {setMaxListeners} from 'node:events';
+import {mount} from '../web/host.mjs';
+import {accessibility} from '../web/access.mjs';
+import {renderer} from '../web/scene.mjs';
+
+function dom(t, platform='Linux x86_64') {
+    const global=(name,value)=>{
+        const old=Object.getOwnPropertyDescriptor(globalThis,name);
+        Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+        t.after(()=>old ? Object.defineProperty(globalThis,name,old) : delete globalThis[name]);
+    };
+    class Node {
+        style={}; dataset={}; attributes={}; childNodes=[]; handlers={};
+        clientWidth=740; clientHeight=500; textContent='';
+        append(...nodes){for(const n of nodes)this.insertBefore(n,null);}
+        insertBefore(n,at){
+            n.remove();n.parentNode=this;
+            this.childNodes.splice(at?this.childNodes.indexOf(at):this.childNodes.length,0,n);
+        }
+        remove(){
+            const all=this.parentNode?.childNodes;
+            if(all)all.splice(all.indexOf(this),1);
+            this.parentNode=null;
+        }
+        get firstChild(){return this.childNodes[0]??null;}
+        get nextSibling(){const all=this.parentNode.childNodes;return all[all.indexOf(this)+1]??null;}
+        replaceChildren(...nodes){for(const n of [...this.childNodes])n.remove();this.append(...nodes);}
+        getBoundingClientRect(){return {left:0,top:0,width:16};}
+        getContext(){
+            return new Proxy({canvas:this},{get:(target,name)=>name in target?target[name]:()=>{},set:()=>true});
+        }
+        setAttribute(name,value){this.attributes[name]=String(value);}
+        getAttribute(name){return this.attributes[name]??null;}
+        hasAttribute(name){return name in this.attributes;}
+        removeAttribute(name){delete this.attributes[name];}
+        contains(){return false;}
+        focus(){document.activeElement=this;}
+        addEventListener(name,fn,options={}){
+            if(options.signal)setMaxListeners(64,options.signal);
+            this.handlers[name]=fn;
+        }
+    }
+    const written=[];
+    global('document',Object.assign(new Node(),{createElement:()=>new Node()}));
+    global('window',new Node());
+    global('devicePixelRatio',1);
+    global('matchMedia',()=>new Node());
+    global('ResizeObserver',class {observe(){} disconnect(){}});
+    global('cancelAnimationFrame',()=>{});
+    global('requestAnimationFrame',()=>1);
+    global('navigator',{platform,clipboard:{writeText:async s=>{written.push(s);}}});
+    return {Node,written};
+}
+
+// `reply(kind)` is what the fake module answers to each event.
+async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot) {
+    const {Node,written}=dom(t,platform);
+    const events=[], memory={buffer:new ArrayBuffer(4<<20)};
+    let clip=0, length=0;
+    const api={
+        memory,rg_route:()=>0,rg_init(){},rg_destroy(){},rg_frame:()=>0,rg_resize:()=>0,
+        rg_cursor:()=>0,
+        rg_buffer(n){length=n;return 8;},
+        rg_clip:()=>1<<21,rg_clip_size:()=>clip,
+        rg_event(kind,x,y,a,b,mods){events.push({kind,mods,length});length=0;return reply(kind);},
+        ...extra
+    };
+    const setClip=text=>{
+        const bytes=new TextEncoder().encode(text);
+        new Uint8Array(memory.buffer,1<<21,bytes.length).set(bytes);clip=bytes.length;
+    };
+    if(snapshot)new Uint8Array(memory.buffer,1<<20,snapshot.length).set(snapshot);
+    t.mock.method(WebAssembly,'instantiate',async()=>({exports:api}));
+    const mod=new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0));
+    const root=new Node();
+    const app=await mount(root,mod,options);
+    const surface=root.childNodes[0];
+    const [canvas,tree,editor,help]=surface.childNodes;
+    const press=(key,more={})=>{
+        let prevented=false;
+        surface.handlers.keydown({isTrusted:true,key,target:canvas,preventDefault(){prevented=true;},...more});
+        return prevented;
+    };
+    return {app,root,surface,canvas,tree,editor,help,events,press,setClip,written};
+}
+const kinds=events=>events.splice(0).map(e=>e.kind);
+
+test('on a Mac only Command keeps C, V and X for the browser', async t => {
+    const f=await fixture(t,()=>1,{},'MacIntel');
+    for(const key of ['c','v','x']) {
+        f.press(key,{ctrlKey:true});
+        assert.deepEqual(kinds(f.events),[7]);
+        f.press(key,{metaKey:true});
+        assert.deepEqual(kinds(f.events),[]);
+    }
+});
+
+test('a typed Ctrl+C is marked on the copy event and empty copies keep the clipboard', async t => {
+    const f=await fixture(t,()=>1);
+    const copy=()=>{
+        const seen={set:[],prevented:false};
+        f.surface.handlers.copy({isTrusted:true,preventDefault(){seen.prevented=true;},
+            clipboardData:{setData:(type,value)=>seen.set.push(value)}});
+        return seen;
+    };
+    f.press('c',{ctrlKey:true});
+    assert.deepEqual(copy(),{set:[],prevented:false});
+    assert.deepEqual(f.events.splice(0).map(e=>[e.kind,e.mods]),[[24,2]]);
+    // A copy from a menu carries no chord.
+    f.setClip('chosen');
+    assert.deepEqual(copy(),{set:['chosen'],prevented:true});
+    assert.deepEqual(f.events.splice(0).map(e=>[e.kind,e.mods]),[[24,0]]);
+});
+
+test('a widget copy during a press reaches the system clipboard', async t => {
+    const f=await fixture(t,kind=>kind===7?17:0);
+    f.setClip('from a button');
+    f.press('Enter');
+    assert.deepEqual(f.written,['from a button']);
+});
+
+test('the hidden editor never capitalises or corrects', async t => {
+    const f=await fixture(t);
+    assert.equal(f.editor.autocapitalize,'off');
+    assert.equal(f.editor.getAttribute('autocorrect'),'off');
+    assert.equal(f.editor.spellcheck,false);
+});
+
+test('Escape twice then Tab leaves a widget that takes both keys', async t => {
+    const f=await fixture(t,()=>1);
+    assert.match(f.help.textContent,/Escape twice/);
+    f.press('Escape');
+    assert.equal(f.press('Tab'),true,'one handled Escape still belongs to the widget');
+    f.press('Escape');f.press('Escape');
+    f.press('Shift',{shiftKey:true});
+    f.events.length=0;
+    assert.equal(f.press('Tab',{shiftKey:true,target:f.editor}),false);
+    assert.deepEqual(f.events,[]);
+    assert.equal(document.activeElement,f.canvas);
+});
+
+test('a module that traps again on teardown still reports the first failure', async t => {
+    let reported;
+    const f=await fixture(t,kind=>{if(kind===7)throw Error('first');return 0;},
+        {onError:error=>{reported=error.message;}},undefined,
+        {rg_destroy(){throw Error('second');}});
+    f.press('a');
+    assert.equal(reported,'first');
+    assert.deepEqual(f.root.childNodes,[]);
+});
+
+test('large pastes are sent in pieces and oversized ones are reported', async t => {
+    const refused=[];
+    const f=await fixture(t,()=>0,{onInputRejected:(kind,bytes)=>refused.push([kind,bytes])});
+    const paste=text=>f.surface.handlers.paste({isTrusted:true,preventDefault(){},
+        clipboardData:{getData:()=>text}});
+    paste('a'.repeat((1<<20)+1));
+    assert.deepEqual(f.events.splice(0).map(e=>[e.kind,e.length]),[[29,1<<20],[23,1]]);
+    paste('a'.repeat((16<<20)+1));
+    assert.deepEqual(f.events,[]);
+    assert.deepEqual(refused,[[23,(16<<20)+1]]);
+});
+
+const item=(id,more={})=>({id,role:'Button',label:'b'+id,value:'',x:0,y:0,w:1,h:1,interactive:true,...more});
+
+test('mirrored nodes follow the snapshot order and keep focus', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    const labels=()=>tree.childNodes.map(n=>n.getAttribute('aria-label'));
+    sync([item(1),item(3)]);
+    tree.childNodes[1].focus();
+    const focused=document.activeElement;
+    sync([item(1),item(2),item(3)]);
+    assert.deepEqual(labels(),['b1','b2','b3']);
+    assert.equal(document.activeElement,focused);
+    sync([item(3),item(1)]);
+    assert.deepEqual(labels(),['b3','b1']);
+});
+
+test('mirrored ranges, pressed state and terminals are described', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    sync([
+        item(1,{role:'Slider',value:'20%',now:20,min:0,max:80}),
+        item(2,{pressed:'mixed',checked:'mixed'}),
+        item(3,{role:'Terminal',value:'$ ls'})
+    ]);
+    const [slider,toggle,terminal]=tree.childNodes;
+    assert.deepEqual(['now','min','max','text'].map(n=>slider.getAttribute('aria-value'+n)),['20','0','80','20%']);
+    assert.equal(toggle.getAttribute('aria-pressed'),'mixed');
+    assert.equal(toggle.getAttribute('aria-checked'),'mixed');
+    assert.equal(terminal.getAttribute('aria-live'),'off');
+});
+
+test('trustedInput also covers synthetic events on mirrored nodes', async t => {
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
+    const f=await fixture(t,()=>0,{trustedInput:true},undefined,{
+        rg_frame:()=>2,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length
+    },snapshot);
+    const el=f.tree.childNodes[0];
+    f.events.length=0;
+    el.handlers.click({isTrusted:false});
+    el.handlers.focus({isTrusted:false});
+    el.handlers.keydown({isTrusted:false,key:'Enter'});
+    assert.deepEqual(f.events,[]);
+    el.handlers.click({isTrusted:true});
+    assert.deepEqual(kinds(f.events),[16]);
+});
+
+test('an image over the cache budget is uploaded once', t => {
+    let uploads=0;
+    const {Node}=dom(t);
+    const element=globalThis.document.createElement;
+    document.createElement=()=>Object.assign(element(),{getContext:()=>({putImageData(){uploads++;}})});
+    const previous=globalThis.ImageData;
+    globalThis.ImageData=class {};
+    t.after(()=>{globalThis.ImageData=previous;});
+    const w=2049,h=2048;
+    const buffer=new ArrayBuffer(4+96);
+    const view=new DataView(buffer);
+    for(const [word,value] of [[0,6],[1,96],[22,w],[23,h]])view.setUint32(4+word*4,value,true);
+    view.setFloat32(4+21*4,7,true);
+    const nothing=()=>{};
+    const ctx=new Proxy({canvas:new Node()},{get:(target,name)=>name in target?target[name]:nothing,set:()=>true});
+    const memory=new ArrayBuffer(w*h*4+104);
+    new Uint8Array(memory).set(new Uint8Array(buffer));
+    const paint=renderer(ctx,()=>'');
+    const api={rg_texture:()=>104,rg_texture_size:()=>w*h*4};
+    paint(memory,0,100,1,api);
+    paint(memory,0,100,1,api);
+    assert.equal(uploads,1);
+});
+
+test('a failed module load is not cached, so the docs gallery can retry', async t => {
+    dom(t);
+    let retry, fetched=0, ok=false;
+    const status={}, stage={dataset:{gallery:'controls'},querySelector:()=>status};
+    Object.assign(document,{documentElement:{dataset:{}},querySelectorAll:()=>[],
+        querySelector:()=>stage});
+    document.addEventListener=(name,fn)=>{retry=fn;};
+    const replaced=(name,value)=>{
+        const old=Object.getOwnPropertyDescriptor(globalThis,name);
+        Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+        t.after(()=>old ? Object.defineProperty(globalThis,name,old) : delete globalThis[name]);
+    };
+    replaced('location',{search:''});
+    replaced('fetch',async()=>{fetched++;return {ok,status:503,arrayBuffer:async()=>new ArrayBuffer(0)};});
+    t.mock.method(WebAssembly,'compileStreaming',async source=>{await source;return {};});
+    t.mock.method(console,'error',()=>{});
+    const settle=()=>new Promise(done=>setTimeout(done,20));
+    await import('../web/docs/demo.js');
+    await settle();
+    const first=fetched;
+    assert.ok(first>0);
+    ok=true;
+    retry();
+    await settle();
+    assert.equal(fetched,first+1);
+});

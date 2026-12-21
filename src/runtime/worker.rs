@@ -5,8 +5,13 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use crate::runtime::Instant;
 use crate::runtime::task::AbortHandle;
+
+/// How long shutdown waits for blocking jobs before detaching their threads.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(250);
 
 type BlockingJob = Box<dyn FnOnce() + Send + 'static>;
 
@@ -168,7 +173,9 @@ impl BlockingPool {
         });
     }
 
-    /// Stops accepting new jobs, drops unstarted queued jobs, and joins all worker threads cleanly.
+    /// Stops accepting new jobs and drops unstarted queued jobs. Waits briefly for the workers
+    /// to finish, then detaches any still inside a job, such as blocked network or file I/O,
+    /// so closing the app never hangs on it.
     pub fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
         {
@@ -185,8 +192,19 @@ impl BlockingPool {
             let mut guard = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut *guard)
         };
+        let caller = thread::current().id();
+        let busy = |h: &JoinHandle<()>| !h.is_finished() && h.thread().id() != caller;
+        if handles.iter().any(busy) {
+            let deadline = Instant::now().checked_add(SHUTDOWN_WAIT);
+            while handles.iter().any(busy) && deadline.is_some_and(|at| Instant::now() < at) {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
         for handle in handles {
-            let _ = handle.join();
+            // Dropping an unfinished handle detaches its thread.
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -218,5 +236,27 @@ fn worker_loop(inner: &PoolInner) {
         inner.active.fetch_add(1, Ordering::AcqRel);
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
         inner.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn shutdown_detaches_a_job_that_will_not_finish() {
+        let pool = BlockingPool::new(1);
+        let (started, running) = mpsc::channel();
+        let (release, blocked) = mpsc::channel::<()>();
+        pool.spawn(move || {
+            let _ = started.send(());
+            let _ = blocked.recv_timeout(Duration::from_secs(60));
+        });
+        assert!(running.recv_timeout(Duration::from_secs(5)).is_ok());
+        let began = Instant::now();
+        drop(pool);
+        assert!(Instant::now().saturating_duration_since(began) < Duration::from_secs(5));
+        let _ = release.send(());
     }
 }

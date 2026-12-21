@@ -51,6 +51,10 @@ pub struct ApplicationHost<A: Application> {
     inherited_reduction: bool,
     keys: Option<KeyDispatcher>,
     swallow_text: Option<char>,
+    /// Text swallowed for keys of an unfinished sequence, typed if the sequence is abandoned.
+    held_text: Vec<(char, String)>,
+    /// Focus to give back when the window is focused again.
+    blurred_focus: Option<WidgetId>,
     gestures: GestureRecognizer,
     trap_return: Option<WidgetId>,
     reuse_enabled: bool,
@@ -93,6 +97,8 @@ impl<A: Application> ApplicationHost<A> {
             inherited_reduction: false,
             keys: None,
             swallow_text: None,
+            held_text: Vec::new(),
+            blurred_focus: None,
             gestures: GestureRecognizer::default(),
             trap_return: None,
             reuse_enabled: true,
@@ -457,12 +463,16 @@ impl<A: Application> ApplicationHost<A> {
     /// Processes one bounded turn.
     pub fn step(&mut self) -> usize {
         let n = self.driver.step();
-        self.updated(n)
+        let n = self.updated(n);
+        self.flush_expired_keys();
+        n
     }
     /// Blocks until a mailbox wake or timeout and runs one bounded turn.
     pub fn wait_and_step(&mut self, timeout: Duration) -> usize {
         let n = self.driver.wait_and_step(timeout);
-        self.updated(n)
+        let n = self.updated(n);
+        self.flush_expired_keys();
+        n
     }
     /// Advances virtual timers and delivers one elapsed-time frame to active animations.
     pub fn advance_time(&mut self, delta: Duration) -> usize {
@@ -532,6 +542,7 @@ impl<A: Application> ApplicationHost<A> {
         for trap in &traps {
             focus.enter_scope_quiet(*trap);
         }
+        focus.inherit_group_stops(&self.focus);
         if let Some(id) = ctx.focused {
             focus.focus(id);
         }
@@ -636,7 +647,11 @@ impl<A: Application> ApplicationHost<A> {
         let Some(keys) = self.keys.as_mut() else {
             return;
         };
-        for k in keys.poll() {
+        let expired = keys.poll();
+        if expired.is_empty() {
+            return;
+        }
+        for k in expired {
             // Subscriptions already saw this press when it was first consumed as pending.
             self.dispatch_inner(
                 &Event::KeyDown {
@@ -646,7 +661,38 @@ impl<A: Application> ApplicationHost<A> {
                 },
                 false,
             );
+            self.replay_text(&k);
         }
+        self.held_text.clear();
+    }
+    fn keys_pending(&self) -> bool {
+        self.keys
+            .as_ref()
+            .and_then(KeyDispatcher::deadline)
+            .is_some()
+    }
+    /// Types what an abandoned printable key would have typed. A host that sends no text for a
+    /// consumed key press gets the key's own character.
+    fn replay_text(&mut self, k: &Keystroke) -> EventResponse {
+        let Key::Character(c) = k.key else {
+            return EventResponse::IGNORED;
+        };
+        if k.modifiers.ctrl || k.modifiers.alt || k.modifiers.meta {
+            return EventResponse::IGNORED;
+        }
+        let held = self
+            .held_text
+            .iter()
+            .position(|(h, _)| h.to_lowercase().eq(c.to_lowercase()))
+            .map(|i| self.held_text.remove(i).1);
+        let text = held.unwrap_or_else(|| {
+            if k.modifiers.shift {
+                c.to_uppercase().collect()
+            } else {
+                c.to_string()
+            }
+        });
+        self.dispatch_inner(&Event::TextInput(text), true)
     }
     /// Resolves a key press through the keymap. `None` means keys are not installed or the
     /// event is not a key press.
@@ -661,6 +707,7 @@ impl<A: Application> ApplicationHost<A> {
                 if let Some(keys) = self.keys.as_mut() {
                     keys.cancel();
                 }
+                self.held_text.clear();
             }
             return None;
         };
@@ -681,6 +728,13 @@ impl<A: Application> ApplicationHost<A> {
                 modifiers: k.modifiers,
             };
             response = response.merge(self.dispatch_inner(&replayed, current));
+            // The platform still sends the current key's text itself.
+            if !current {
+                response = response.merge(self.replay_text(k));
+            }
+        }
+        if result.outcome != DispatchOutcome::Pending {
+            self.held_text.clear();
         }
         match result.outcome {
             DispatchOutcome::Unhandled => Some(response),
@@ -691,6 +745,8 @@ impl<A: Application> ApplicationHost<A> {
                 self.suppress_text(*key);
                 Some(EventResponse {
                     handled: true,
+                    // Ticks run the sequence timeout.
+                    request_tick: true,
                     ..response
                 })
             }
@@ -748,6 +804,7 @@ impl<A: Application> ApplicationHost<A> {
         match event {
             Event::Touch { id, phase, pos } => return self.touch(*id, *phase, *pos),
             Event::Tick { .. } => {
+                self.flush_expired_keys();
                 let gestures = self.gesture_tick();
                 let mut response = self.dispatch_inner(event, true).merge(gestures);
                 response.request_tick |= self.gestures.needs_tick();
@@ -763,6 +820,9 @@ impl<A: Application> ApplicationHost<A> {
                     let same = matches!((chars.next(), chars.next()),
                         (Some(t), None) if t.to_lowercase().eq(c.to_lowercase()));
                     if same {
+                        if self.keys_pending() {
+                            self.held_text.push((c, text.clone()));
+                        }
                         return EventResponse {
                             handled: true,
                             ..EventResponse::IGNORED
@@ -893,9 +953,18 @@ impl<A: Application> ApplicationHost<A> {
                 }
                 .is_some();
             }
-            Event::FocusLost => self.focus.blur(),
+            Event::FocusLost => {
+                self.blurred_focus = self.focus.focused().or(self.blurred_focus);
+                self.focus.blur();
+            }
+            Event::FocusGained => {
+                if let Some(id) = self.blurred_focus.take() {
+                    self.focus.focus(id);
+                }
+            }
             Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } => {
                 self.focus_visible = false;
+                self.blurred_focus = None;
                 if let Some(id) = self.layout.as_ref().and_then(|l| hit(l, *pos)) {
                     self.focus.focus(id);
                 } else {
@@ -945,8 +1014,13 @@ impl<A: Application> ApplicationHost<A> {
             handled: captured,
             needs_repaint: self.tree.invalidation().any() || self.paint_pending.get(),
             request_focus: focused.is_some() && before != focused,
-            release_focus: before.is_some() && focused.is_none(),
-            request_tick: self.tree.needs_tick() || self.driver.has_pending_work(),
+            // A blurred window keeps its focus owner, so the outer host must not drop it.
+            release_focus: before.is_some()
+                && focused.is_none()
+                && !matches!(event, Event::FocusLost),
+            request_tick: self.tree.needs_tick()
+                || self.driver.has_pending_work()
+                || self.keys_pending(),
             ..EventResponse::IGNORED
         }
     }
@@ -1290,7 +1364,7 @@ impl<A: Application> Widget for ApplicationHost<A> {
     }
 
     fn wants_tick(&self) -> bool {
-        self.tree.needs_tick() || self.driver.has_pending_work()
+        self.tree.needs_tick() || self.driver.has_pending_work() || self.keys_pending()
     }
     fn measure(&self, c: Constraints, _: &UiContext) -> Size {
         c.constrain(self.app().view(self.window).size())

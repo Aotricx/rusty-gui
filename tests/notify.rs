@@ -10,6 +10,14 @@ use std::time::Duration;
 
 const T: Duration = Duration::from_secs(5);
 
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_backend_is_the_one_the_docs_name() {
+    let (sink, _rx) = channel_sink::<NotificationEvent>();
+    let notifier = Notifier::new("App", sink).expect("notifier");
+    assert_eq!(notifier.backend_name(), "osascript");
+}
+
 #[test]
 fn markup_in_bodies_is_escaped_as_text() {
     assert_eq!(

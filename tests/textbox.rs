@@ -889,15 +889,14 @@ fn focused_caret_blinks_resets_on_input_and_respects_reduced_motion() {
 }
 
 #[test]
-fn an_alt_gr_keystroke_types_without_running_a_shortcut() {
-    // The Windows layer delivers AltGr typing as an unknown key followed by its text.
-    let alt_gr = Modifiers {
+fn control_alt_chords_stay_shortcuts() {
+    // AltGr typing reaches widgets as text only, so Control+Alt is a real chord.
+    let chord = Modifiers {
         ctrl: true,
         alt: true,
         ..Default::default()
     };
     let mut h = field("keep");
-    assert!(!h.dispatch(&modified(Key::Unknown, alt_gr)).handled);
-    assert_eq!(h.widget.value(), "keep");
-    assert_eq!(h.widget.selected_text(), "");
+    assert!(h.dispatch(&modified(Key::Character('a'), chord)).handled);
+    assert_eq!(h.widget.selected_text(), "keep");
 }

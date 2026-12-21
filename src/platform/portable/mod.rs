@@ -34,6 +34,8 @@ pub(crate) fn utc_days() -> u64 {
     unsafe { rg_epoch_days() as u64 }
 }
 
+/// Most bytes a paste sent in pieces may total.
+const PASTE_LIMIT: usize = 16 << 20;
 type Textures = HashMap<u32, std::sync::Arc<crate::scene::ImageData>>;
 type Measure = fn(&str, f32, i32) -> f32;
 type Metrics = HashMap<(u32, i32), HashMap<String, f32>>;
@@ -41,6 +43,48 @@ thread_local! {
     static MEASURE:Cell<Option<Measure>>=const{Cell::new(None)};
     static CACHE:RefCell<(usize,Metrics)>=RefCell::new((0,HashMap::new()));
     static CLIP:RefCell<Option<Option<String>>>=const{RefCell::new(None)};
+    static SOURCE:Cell<InputSource>=const{Cell::new(InputSource::Other)};
+    static GESTURE:Cell<bool>=const{Cell::new(false)};
+    static QUEUED:RefCell<Option<String>>=const{RefCell::new(None)};
+}
+
+/// What the portable host is dispatching right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputSource {
+    /// Not a key or clipboard event from a portable host.
+    Other,
+    /// A key the person typed, so Ctrl chords are control bytes to a terminal.
+    Key,
+    /// A clipboard request from a menu or a Cmd shortcut, never a control byte.
+    Command,
+}
+pub(crate) fn input_source() -> InputSource {
+    SOURCE.get()
+}
+/// Runs `f` where the person's gesture does not count, for writes a program asked for.
+pub(crate) fn without_gesture<R>(f: impl FnOnce() -> R) -> R {
+    let gesture = GESTURE.replace(false);
+    let slot = CLIP.take();
+    let result = f();
+    GESTURE.set(gesture);
+    CLIP.set(slot);
+    result
+}
+/// Marks one dispatch, restoring the idle state on every way out.
+struct Dispatch;
+impl Dispatch {
+    fn new(source: InputSource, gesture: bool) -> Self {
+        SOURCE.set(source);
+        GESTURE.set(gesture);
+        QUEUED.set(None);
+        Self
+    }
+}
+impl Drop for Dispatch {
+    fn drop(&mut self) {
+        SOURCE.set(InputSource::Other);
+        GESTURE.set(false);
+    }
 }
 
 /// Registers a synchronous text measurement callback for the current UI thread.
@@ -83,15 +127,22 @@ pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
 pub(crate) fn read_clipboard() -> Option<Option<String>> {
     CLIP.with_borrow(Clone::clone)
 }
+/// Takes a clipboard write for the host: inside copy and cut events, and during a press or key
+/// the person made, which the host then writes before its gesture ends.
 pub(crate) fn write_clipboard(text: &str) -> bool {
-    CLIP.with_borrow_mut(|slot| {
+    let taken = CLIP.with_borrow_mut(|slot| {
         if let Some(s) = slot {
             *s = Some(text.to_owned());
             true
         } else {
             false
         }
-    })
+    });
+    if !taken && GESTURE.get() {
+        QUEUED.set(Some(text.to_owned()));
+        return true;
+    }
+    taken
 }
 fn key(s: &str) -> Key {
     match s {
@@ -129,6 +180,8 @@ pub struct PortableHost<W: Widget> {
     revision: u32,
     access_dirty: bool,
     text: Vec<u8>,
+    paste: Vec<u8>,
+    paste_refused: bool,
     semantics: String,
     ids: HashMap<WidgetId, u32>,
     next: u32,
@@ -153,6 +206,8 @@ impl<W: Widget> PortableHost<W> {
             revision: 0,
             access_dirty: true,
             text: vec![],
+            paste: vec![],
+            paste_refused: false,
             semantics: String::new(),
             ids: HashMap::new(),
             next: 1,
@@ -239,8 +294,29 @@ impl<W: Widget> PortableHost<W> {
         self.dirty = true;
         self.flags()
     }
-    /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8.
+    /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8, and 16 when
+    /// the widget copied something the host must write to the system clipboard now.
     pub fn event(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
+        // Kind 29 holds one piece of a large paste, which the following kind 23 completes.
+        if kind == 29 {
+            self.paste_refused |= self.paste.len() + self.text.len() > PASTE_LIMIT;
+            if self.paste_refused {
+                self.paste = Vec::new();
+            } else {
+                self.paste.append(&mut self.text);
+            }
+            self.text.clear();
+            return self.flags();
+        }
+        let mut pieces = std::mem::take(&mut self.paste);
+        if std::mem::take(&mut self.paste_refused) && kind == 23 {
+            self.text.clear();
+            return self.flags();
+        }
+        if kind == 23 && !pieces.is_empty() {
+            pieces.append(&mut self.text);
+            self.text = pieces;
+        }
         let take = || String::from_utf8_lossy(&self.text).into_owned();
         let text = if self.text.is_empty() {
             String::new()
@@ -263,6 +339,15 @@ impl<W: Widget> PortableHost<W> {
             _ => MouseButton::Left,
         };
         let pos = Point::new(x, y);
+        // A copy or cut with Ctrl alone is a typed chord on hosts that turn it into a command.
+        let typed = mods & 2 != 0 && mods & 9 == 0;
+        let source = match kind {
+            7 => InputSource::Key,
+            24 | 25 if typed => InputSource::Key,
+            23..=25 => InputSource::Command,
+            _ => InputSource::Other,
+        };
+        let dispatch = Dispatch::new(source, matches!(kind, 2 | 3 | 7 | 16 | 19));
         let r = match kind {
             28 => self.host.dispatch(&Event::Tick { dt_ms: 0. }),
             0 => self
@@ -366,7 +451,8 @@ impl<W: Widget> PortableHost<W> {
                             }),
                             modifiers: Modifiers {
                                 ctrl: true,
-                                meta: cfg!(target_os = "macos"),
+                                // A typed chord is Control alone, on every build target.
+                                meta: cfg!(target_os = "macos") && source == InputSource::Command,
                                 ..Default::default()
                             },
                         }
@@ -383,9 +469,15 @@ impl<W: Widget> PortableHost<W> {
                 response
             }
         };
+        drop(dispatch);
+        let copied = QUEUED.take();
+        let wrote = copied.is_some();
+        if let Some(text) = copied {
+            self.clip = text;
+        }
         self.dirty |=
             r.needs_repaint || r.request_focus || r.release_focus || kind == 14 || kind == 15;
-        self.flags() | i32::from(r.handled)
+        self.flags() | i32::from(r.handled) | (i32::from(wrote) * 16)
     }
     /// Produces at most one frame per call and skips idle work entirely.
     pub fn frame(&mut self) -> i32 {
@@ -489,8 +581,22 @@ impl<W: Widget> PortableHost<W> {
             if let Some(description) = &n.description {
                 let _ = write!(s, ",\"description\":{}", quote(description.clone()));
             }
+            for (key, value) in [("checked", n.states.checked), ("pressed", n.states.pressed)] {
+                if let Some(v) = value {
+                    let v = match v {
+                        Toggled::True => "true",
+                        Toggled::False => "false",
+                        Toggled::Mixed => "\"mixed\"",
+                    };
+                    let _ = write!(s, ",\"{key}\":{v}");
+                }
+            }
+            if let Some(AccessValue::Number { now, min, max, .. }) = &n.value {
+                if now.is_finite() && min.is_finite() && max.is_finite() {
+                    let _ = write!(s, ",\"now\":{now},\"min\":{min},\"max\":{max}");
+                }
+            }
             for (key, value) in [
-                ("checked", n.states.checked.map(|t| t == Toggled::True)),
                 ("selected", n.states.selected),
                 ("expanded", n.states.expanded),
             ] {

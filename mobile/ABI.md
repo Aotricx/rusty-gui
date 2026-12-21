@@ -4,10 +4,10 @@ One native UI thread owns an instance. A browser mount owns its own WebAssembly 
 
 ## Lifecycle and ownership
 
-1. The platform supplies `float rg_measure(const uint8_t *utf8, int len, float size, int weight)` for logical width using its drawing font and weights 400, 500 or 600. The callback may read the bytes synchronously. Never retain them or reenter Rust. WebAssembly also imports `env.rg_epoch_days()` for UTC days since the Unix epoch, and the [runtime clock and wake callbacks](../docs/PORTABLE-RUNTIME.md).
+1. The platform supplies `float rg_measure(const uint8_t *utf8, int len, float size, int weight)` for logical width using its drawing font and weights 400, 500, 600 or 700. The callback may read the bytes synchronously. Never retain them or reenter Rust. WebAssembly also imports `env.rg_epoch_days()` for UTC days since the Unix epoch, and the [runtime clock and wake callbacks](../docs/PORTABLE-RUNTIME.md).
 2. Optionally fill the UTF-8 buffer returned by `rg_route(length)` before `rg_init(dark,reduced)`. The limit is 1024 bytes. The sample defaults to Controls. Then call `rg_resize(width,height,scale,compact)` with logical points, dp or CSS pixels.
 3. For text events, copy UTF-8 bytes into `rg_buffer(length)` immediately before `rg_event(kind,x,y,a,b,mods)`. A null pointer rejects a nonempty request. The input limit is 1 MiB. No trailing NUL is needed. Get the WebAssembly memory view **after** asking for storage, since allocating can detach the previous view.
-4. Resize and event calls return a bitmask. Bit 0 means handled, bit 1 requests painting, bit 2 requests the next display tick and bit 3 indicates an editor with a caret in the last layout. Call `rg_frame()` to present pending work. Its bit 1 indicates a new scene. Read `rg_data()` for `rg_size()` bytes. The scene, texture and semantics data are borrowed through the current frame. Never mutate or free returned bytes. In JavaScript reacquire memory views after any allocating call.
+4. Resize and event calls return a bitmask. Bit 0 means handled, bit 1 requests painting, bit 2 requests the next display tick, bit 3 indicates an editor with a caret in the last layout and bit 4 (only from `rg_event`) means a press or key made a widget copy: read `rg_clip` and write the system clipboard before returning from the gesture. Call `rg_frame()` to present pending work. Its bit 1 indicates a new scene. Read `rg_data()` for `rg_size()` bytes. The scene, texture and semantics data are borrowed through the current frame. Never mutate or free returned bytes. In JavaScript reacquire memory views after any allocating call.
 5. Call `rg_destroy()` when the mount closes. Discard all pointers, cached texture handles, editor tokens and revisions.
 
 ## Events
@@ -31,10 +31,13 @@ The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 
 | 23–25 | Paste, copy, cut | Paste in buffer, output through rg_clip and rg_clip_size |
 | 26, 27 | Accessible increment, decrement | a = node ID |
 | 28 | Runtime wake | Dispatch even if display ticks are idle |
+| 29 | Piece of a large paste | UTF-8 bytes in buffer, split anywhere. The next kind 23 appends its own buffer and pastes the whole. Over 16 MiB in pieces, the paste is dropped, so refuse it first |
+
+For kinds 24 and 25, pass the Control bit in `mods` when the person typed Ctrl+C or Ctrl+X, so a terminal receives the control byte when it has nothing to copy. Pass 0 for menu and Command copies, which never type into a program.
 
 ## Semantics and input
 
-`rg_access_revision()` changes on a new JSON snapshot. Read `rg_access()` and `rg_access_size()` for a UTF-8 array with id, role, label, x, y, w, h, disabled, focused, value, interactive and optional checked, selected, expanded. Use the published IDs only with the corresponding snapshot.
+`rg_access_revision()` changes on a new JSON snapshot. Read `rg_access()` and `rg_access_size()` for a UTF-8 array with id, role, label, x, y, w, h, disabled, focused, value, interactive and optional checked and pressed (true, false or `"mixed"`), selected, expanded, description, and now, min and max for ranged values. Array order is reading order. Use the published IDs only with the corresponding snapshot.
 
 `rg_caret(0)` and `rg_caret(1)` return logical position or -1. `rg_editor_id()` is a session token. Reject old connections when it changes. Zero indicates no eligible text context. `rg_document_revision()` changes when the document or selection changes. `rg_document()` and `rg_document_size()` supply committed UTF-8 text from participating plain editors up to 64 KiB. `rg_selection(0)` and `rg_selection(1)` give UTF-16 code unit offsets, or -1 without context. Keep provisional composition separate.
 
