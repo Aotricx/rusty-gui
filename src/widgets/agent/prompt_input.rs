@@ -1,11 +1,13 @@
 //! Multiline chat composer with attachments, tool slots, a counter and Send/Stop.
 
 use super::chat_kit::{Targets, gap, icon_in, state_fill, text_in, text_w};
+use super::file_tree::short_name;
 use crate::clipboard::Clipboard;
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     IconName, Insets, Key, LayoutNode, OverlapPolicy, Rect, Semantics, Size, TextEditor, UiContext,
-    Widget, WidgetId, WidgetRole, font, input::CursorIcon, widget::pointer_action,
+    Widget, WidgetId, WidgetRole, font, input::CursorIcon, untrusted::display_text,
+    widget::pointer_action,
 };
 
 /// Content handed over when the user submits.
@@ -561,7 +563,11 @@ impl Widget for PromptInput {
                 (rect.right() - side - icon.right() - s.s1 - s.s1).max(0.),
                 rect.height,
             );
-            text_in(c, text, name, size, FontWeight::Medium, p.text, false);
+            // A clipped name keeps its extension: it says what the file is.
+            let shown = display_text(name);
+            let short = short_name(&shown, text.width, size);
+            let short = short.as_deref().unwrap_or(&shown);
+            text_in(c, text, short, size, FontWeight::Medium, p.text, false);
             let remove = self.targets.rects[i];
             let inner = radii.inner(0.);
             let fill = state_fill(
@@ -666,6 +672,14 @@ impl Widget for PromptInput {
                     resp.cursor = resp.cursor.or(Some(CursorIcon::Text));
                 }
                 return resp;
+            }
+            // The second click of a double-click lands where Send has since become Stop.
+            Event::MultiClick { pos, .. }
+                if self.targets.hit(*pos) == Some(self.attachments.len()) =>
+            {
+                self.targets.pressed = None;
+                self.captured = None;
+                return EventResponse::HANDLED_REPAINT;
             }
             Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } => {
                 if let Some(t) = self.targets.hit(*pos) {

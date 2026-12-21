@@ -1,12 +1,14 @@
 //! Compact artifact preview card with open, copy and download actions.
+use super::file_tree::short_name;
 use super::kit::{Copier, StopLook, command, focus_ring, panel};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
-    EventResponse, FontWeight, Insets, Key, LayoutNode, Point, Rect, Semantics, Size, Theme,
-    UiContext, Widget, WidgetId, WidgetRole,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    Theme, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::Clipboard,
     font,
     markdown::Language,
+    untrusted::display_text,
     widgets::{CodeBlock, IconName, MarkdownView, Table, TableColumn, TableRow, label},
 };
 
@@ -427,10 +429,13 @@ impl Widget for ArtifactCard {
             .first()
             .filter(|r| r.y < head_y + ch)
             .map_or(inner.right() - s.s3 + s.s2, |r| r.x);
+        let title_w = (first_action - left - s.s2).max(0.);
+        let title = display_text(&self.title);
+        let short = short_name(&title, title_w, t.type_scale.copy_lg);
         label(
             c,
-            Rect::new(left, head_y, (first_action - left - s.s2).max(0.), ch),
-            &self.title,
+            Rect::new(left, head_y, title_w, ch),
+            short.as_deref().unwrap_or(&title),
             t.type_scale.copy_lg,
             p.text,
             false,
@@ -500,8 +505,12 @@ impl Widget for ArtifactCard {
                     ..EventResponse::IGNORED
                 });
             }
-            Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } => {
+            Event::PointerDown { pos, button, .. } | Event::MultiClick { pos, button, .. } => {
                 if let Some(i) = self.hit(*pos) {
+                    // Only the primary button presses the actions.
+                    if *button != MouseButton::Left {
+                        return EventResponse::IGNORED;
+                    }
                     self.hover = Some(i);
                     self.pressed = Some(i);
                     self.cursor = i;
@@ -529,7 +538,11 @@ impl Widget for ArtifactCard {
                     ..EventResponse::IGNORED
                 };
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
                 if let Some(i) = self.pressed.take() {
                     self.hover = self.hit(*pos);
                     if self.hover == Some(i) {

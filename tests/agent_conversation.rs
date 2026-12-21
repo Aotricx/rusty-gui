@@ -1354,3 +1354,81 @@ fn layout_keeps_node_ids_from_one_pass_to_the_next() {
         stable(&mut card, r, c);
     });
 }
+
+#[test]
+fn the_second_click_of_a_double_click_does_not_stop_the_reply_just_sent() {
+    matrix(|c| {
+        let mut w = PromptInput::new().with_value("Hello");
+        let h = w.fit(520., c);
+        let r = Rect::new(20., 20., 520., h);
+        let n = w.layout(r, c);
+        let send = find(&n, "Send message").expect("send").bounds.center();
+        click(&mut w, send, c);
+        assert!(w.take_submitted().is_some());
+        w.set_generating(true);
+        w.layout(r, c);
+        w.handle_event(&press(send), c);
+        w.handle_event(
+            &Event::MultiClick {
+                pos: send,
+                button: MouseButton::Left,
+                count: 2,
+                modifiers: Modifiers::default(),
+            },
+            c,
+        );
+        w.handle_event(&release(send), c);
+        assert!(!w.take_stop_requested());
+    });
+}
+
+#[test]
+fn only_the_primary_button_presses_artifact_actions() {
+    matrix(|c| {
+        let mut w = ArtifactCard::markdown("notes.md", "# Notes");
+        let r = Rect::new(20., 20., 480., 360.);
+        w.layout(r, c);
+        let at = w.action_bounds(ArtifactAction::Download).center();
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            let modifiers = Modifiers::default();
+            w.handle_event(
+                &Event::PointerDown {
+                    pos: at,
+                    button,
+                    modifiers,
+                },
+                c,
+            );
+            w.handle_event(
+                &Event::PointerUp {
+                    pos: at,
+                    button,
+                    modifiers,
+                },
+                c,
+            );
+        }
+        assert!(w.take_actions().is_empty());
+    });
+}
+
+#[test]
+fn a_clipped_file_name_keeps_its_extension() {
+    let pixels = |name: &str| {
+        let theme = Theme::default_dark();
+        let mut h = rusty_gui::platform::headless::HeadlessHost::new(
+            Message::user("x").with_attachments([name]),
+            theme,
+            240,
+            200,
+            2.,
+            false,
+        );
+        let ctx = h.context();
+        h.widget.fit(240., &ctx);
+        h.layout();
+        h.render().data
+    };
+    let stem = "quarterly-report-final-final".repeat(3);
+    assert!(pixels(&format!("{stem}.exe")) != pixels(&format!("{stem}.pdf")));
+}
