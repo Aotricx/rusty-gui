@@ -165,6 +165,7 @@ fn escape_clears_a_closed_box_without_reopening_it() {
         assert!(w.handle_event(&key(Key::Escape), c).handled);
         assert_eq!(w.query(), "");
         assert!(!w.is_open());
-        assert!(!w.handle_event(&key(Key::Escape), c).handled);
+        assert!(w.handle_event(&key(Key::Escape), c).release_focus);
+        assert!(!w.is_open());
     });
 }
