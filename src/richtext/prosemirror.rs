@@ -5,6 +5,7 @@
 //! unknown containers (their text is kept) are accepted, and tables become one line per row.
 
 use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Marks, Run};
+use super::safe_url;
 use crate::ipc::json::{JsonValue, parse_json, to_json_string};
 
 /// Deepest node nesting read; anything below is ignored.
@@ -281,12 +282,7 @@ fn apply_mark(marks: &mut Marks, m: &JsonValue) {
         "strike" | "strikethrough" | "s" => marks.strike = true,
         "code" => marks.code = true,
         "link" => {
-            let url = attr_text(m, "href").filter(|u| {
-                !u.trim_start()
-                    .to_ascii_lowercase()
-                    .starts_with("javascript:")
-            });
-            marks.link = url.map(str::to_owned);
+            marks.link = attr_text(m, "href").and_then(safe_url);
         }
         "mention" => marks.mention = attr_text(m, "id").map(str::to_owned),
         _ => {}
@@ -311,19 +307,28 @@ impl Reader {
                         }
                     }
                     if let Some(t) = n.get("text").and_then(JsonValue::as_str) {
-                        push_run(runs, t, marks);
+                        push_after(runs, images, t, marks);
                     }
                 }
-                "hard_break" | "hardBreak" | "br" => push_run(runs, "\n", Marks::default()),
+                "hard_break" | "hardBreak" | "br" => {
+                    push_after(runs, images, "\n", Marks::default());
+                }
                 "mention" => {
                     let label = attr_text(n, "label").or(attr_text(n, "id")).unwrap_or("");
                     let marks = Marks {
                         mention: attr_text(n, "id").map(str::to_owned),
                         ..Marks::default()
                     };
-                    push_run(runs, &format!("@{}", label.trim_start_matches('@')), marks);
+                    let name = format!("@{}", label.trim_start_matches('@'));
+                    push_after(runs, images, &name, marks);
                 }
-                "image" => images.push((runs.len(), image_block(n))),
+                "image" => match image_block(n) {
+                    Some(image) => images.push((runs.len(), image)),
+                    None => {
+                        let alt = attr_text(n, "alt").unwrap_or("");
+                        push_after(runs, images, alt, Marks::default());
+                    }
+                },
                 _ => self.runs(n, runs, images),
             }
         }
@@ -363,6 +368,55 @@ impl Reader {
         }
     }
 
+    /// Adds a later paragraph of a list item to the block at `at`, keeping its pictures in place.
+    fn continue_item(&mut self, at: &mut usize, part: &JsonValue, kind: &BlockKind, indent: u8) {
+        let mut runs = Vec::new();
+        let mut images = Vec::new();
+        self.runs(part, &mut runs, &mut images);
+        let mut taken = 0;
+        let mut separate = true;
+        for (split, image) in images {
+            let tail = runs.split_off(split - taken);
+            taken = split;
+            self.continue_text(at, runs, kind, indent, separate);
+            *at = self.blocks.len();
+            self.blocks.push(image);
+            separate = false;
+            runs = tail;
+        }
+        self.continue_text(at, runs, kind, indent, separate);
+    }
+
+    /// Appends `runs` to the text block at `at`, after a line break when `separate`, or starts a
+    /// new item block when `at` is a picture.
+    fn continue_text(
+        &mut self,
+        at: &mut usize,
+        runs: Vec<Run>,
+        kind: &BlockKind,
+        indent: u8,
+        separate: bool,
+    ) {
+        match self.blocks.get_mut(*at) {
+            Some(block) if block.kind.has_text() => {
+                if separate {
+                    push_run(&mut block.runs, "\n", Marks::default());
+                }
+                for run in runs {
+                    push_run(&mut block.runs, &run.text, run.marks);
+                }
+            }
+            _ if !runs.is_empty() => {
+                let mut block = Block::new(kind.clone());
+                block.indent = indent;
+                block.runs = runs;
+                *at = self.blocks.len();
+                self.blocks.push(block);
+            }
+            _ => {}
+        }
+    }
+
     fn list(&mut self, n: &JsonValue, kind: &BlockKind, indent: u8, depth: usize) {
         let indent = indent.min(MAX_INDENT);
         for item in children(n) {
@@ -380,27 +434,21 @@ impl Reader {
                 match type_of(part) {
                     "bullet_list" | "bulletList" | "ordered_list" | "orderedList" | "task_list"
                     | "taskList" => self.block(part, indent + 1, depth + 1),
-                    _ => match head {
+                    _ => match head.as_mut() {
                         None => {
-                            head = Some(self.blocks.len());
                             let before = self.blocks.len();
-                            self.paragraph_like(part, item_kind.clone(), indent);
-                            if self.blocks.len() == before {
-                                head = None;
+                            if type_of(part) == "image" {
+                                self.block(part, indent, depth + 1);
+                            } else {
+                                self.paragraph_like(part, item_kind.clone(), indent);
+                            }
+                            // Later paragraphs continue the last block the first one made.
+                            if self.blocks.len() > before {
+                                head = Some(self.blocks.len() - 1);
                             }
                         }
-                        Some(i) => {
-                            // More paragraphs in one item continue it after a line break.
-                            let mut runs = Vec::new();
-                            let mut images = Vec::new();
-                            self.runs(part, &mut runs, &mut images);
-                            if let Some(block) = self.blocks.get_mut(i) {
-                                push_run(&mut block.runs, "\n", Marks::default());
-                                for run in runs {
-                                    push_run(&mut block.runs, &run.text, run.marks);
-                                }
-                            }
-                        }
+                        // More paragraphs in one item continue it after a line break.
+                        Some(at) => self.continue_item(at, part, &item_kind, indent),
                     },
                 }
             }
@@ -450,7 +498,15 @@ impl Reader {
                 self.blocks
                     .push(Block::plain(BlockKind::Code { lang }, &body));
             }
-            "image" => self.blocks.push(image_block(n)),
+            "image" => match image_block(n) {
+                Some(image) => self.blocks.push(image),
+                None => {
+                    let alt = attr_text(n, "alt").unwrap_or("");
+                    if !alt.is_empty() {
+                        self.blocks.push(Block::plain(BlockKind::Paragraph, alt));
+                    }
+                }
+            },
             "horizontal_rule" | "horizontalRule" | "rule" => {
                 self.blocks.push(Block::new(BlockKind::Rule));
             }
@@ -485,11 +541,30 @@ impl Reader {
     }
 }
 
-fn image_block(n: &JsonValue) -> Block {
-    Block::new(BlockKind::Image {
-        src: attr_text(n, "src").unwrap_or("").to_owned(),
+/// The picture node `n`, unless its address may not be kept.
+fn image_block(n: &JsonValue) -> Option<Block> {
+    let src = attr_text(n, "src").unwrap_or("");
+    let src = if src.is_empty() {
+        String::new()
+    } else {
+        safe_url(src)?
+    };
+    Some(Block::new(BlockKind::Image {
+        src,
         alt: attr_text(n, "alt").unwrap_or("").to_owned(),
-    })
+    }))
+}
+
+/// [`push_run`], but never joining text across a picture that sits at the end of `runs`.
+fn push_after(runs: &mut Vec<Run>, images: &[(usize, Block)], text: &str, marks: Marks) {
+    if !text.is_empty() && images.last().is_some_and(|(at, _)| *at == runs.len()) {
+        runs.push(Run {
+            text: text.to_owned(),
+            marks,
+        });
+    } else {
+        push_run(runs, text, marks);
+    }
 }
 
 fn push_run(runs: &mut Vec<Run>, text: &str, marks: Marks) {
