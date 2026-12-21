@@ -12,7 +12,20 @@ use crate::{
     Theme, UiContext, Widget, WidgetId, WidgetRole, font,
     text::{TextLayout, WrapMode},
 };
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, ops::Range, sync::Arc};
+
+/// Line nodes exposed one per line, past this count neighbouring lines share a node.
+const LINE_NODES: usize = 500;
+/// Measured widths kept at once: a scrolling host may measure with and without its bar.
+const PLANS: usize = 2;
+
+/// Everything the wrapped geometry depends on, as float bits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PlanKey {
+    revision: u64,
+    fonts: u64,
+    metrics: [u32; 15],
+}
 
 /// Source text without a diff marker or trailing newline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,7 +174,10 @@ pub struct ChangeReview {
     id: WidgetId,
     files: Vec<ReviewFile>,
     bounds: Rect,
-    plan: Plan,
+    /// Geometry of the last layout, relative to the top left of `bounds`.
+    plan: Arc<Plan>,
+    plans: RefCell<Vec<(PlanKey, Arc<Plan>)>>,
+    revision: u64,
     active: usize,
     hover: Option<Target>,
     pressed: Option<Target>,
@@ -178,7 +194,9 @@ impl ChangeReview {
             id: WidgetId::next(),
             files,
             bounds: Rect::ZERO,
-            plan: Plan::default(),
+            plan: Arc::default(),
+            plans: RefCell::default(),
+            revision: 0,
             active: 0,
             hover: None,
             pressed: None,
@@ -215,7 +233,8 @@ impl ChangeReview {
             }
         }
         self.files = files;
-        self.plan = Plan::default();
+        self.plan = Arc::default();
+        self.revision += 1;
         self.hover = None;
         self.pressed = None;
         self.event = None;
@@ -243,12 +262,50 @@ impl ChangeReview {
     fn summary(&self) -> String {
         format!("{} / {} reviewed", self.reviewed_count(), self.files.len())
     }
-    fn plan(&self, r: Rect, ctx: &UiContext<'_>) -> Plan {
+    /// Wrapped geometry for `width`, wrapping again only when something it depends on changed.
+    fn plan(&self, width: f32, ctx: &UiContext<'_>) -> Arc<Plan> {
         let t = ctx.theme;
         let s = t.spacing;
-        let w = (r.width - s.s2 * 2.).max(0.);
-        let x = r.x + s.s2;
-        let header = Rect::new(x, r.y + s.s2, w, t.control_heights.md);
+        let probe = |text, size, weight| font::measure_text(text, size, weight).width;
+        let key = PlanKey {
+            revision: self.revision,
+            fonts: font::generation(),
+            metrics: [
+                width,
+                s.s1,
+                s.s2,
+                s.s3,
+                s.s4,
+                s.s5,
+                s.s8,
+                s.touch_gap,
+                t.control_heights.md,
+                ctx.control_height(),
+                t.type_scale.label,
+                t.type_scale.meta,
+                t.type_scale.copy,
+                probe("Reviewed", t.type_scale.label, FontWeight::Medium),
+                probe("Mi 8", t.type_scale.copy, FontWeight::Regular),
+            ]
+            .map(f32::to_bits),
+        };
+        let mut plans = self.plans.borrow_mut();
+        if let Some((_, plan)) = plans.iter().find(|(k, _)| *k == key) {
+            return plan.clone();
+        }
+        let plan = Arc::new(self.wrap(width, ctx));
+        if plans.len() == PLANS {
+            plans.remove(0);
+        }
+        plans.push((key, plan.clone()));
+        plan
+    }
+    fn wrap(&self, width: f32, ctx: &UiContext<'_>) -> Plan {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let w = (width - s.s2 * 2.).max(0.);
+        let x = s.s2;
+        let header = Rect::new(x, s.s2, w, t.control_heights.md);
         let mut y = header.bottom() + s.s2;
         let mut rows = Vec::with_capacity(self.files.len());
         let h = ctx.control_height();
@@ -322,16 +379,21 @@ impl ChangeReview {
         Plan {
             header,
             rows,
-            height: y - r.y,
+            height: y,
         }
+    }
+    /// Moves a planned rectangle to where the widget was laid out.
+    fn at(&self, r: Rect) -> Rect {
+        Rect::new(r.x + self.bounds.x, r.y + self.bounds.y, r.width, r.height)
     }
     fn hit(&self, pos: Point) -> Option<Target> {
         if !self.bounds.contains_half_open(pos) {
             return None;
         }
         self.plan.rows.iter().enumerate().find_map(|(index, row)| {
-            let check = row.check.contains_half_open(pos);
-            (check || row.disclosure.contains_half_open(pos)).then_some(Target { index, check })
+            let check = self.at(row.check).contains_half_open(pos);
+            (check || self.at(row.disclosure).contains_half_open(pos))
+                .then_some(Target { index, check })
         })
     }
     fn activate(&mut self, target: Target) {
@@ -339,6 +401,7 @@ impl ChangeReview {
             return;
         };
         self.active = target.index;
+        self.revision += 1;
         self.event = Some(if target.check {
             f.reviewed = !f.reviewed;
             f.expanded = !f.reviewed;
@@ -368,8 +431,8 @@ impl ChangeReview {
         let t = ctx.theme;
         let p = &t.palette;
         let s = t.spacing;
-        let r = row.disclosure;
-        let check = row.check;
+        let r = self.at(row.disclosure);
+        let check = self.at(row.check);
         let corners = CornerRadii::all(t.radii.sm);
         let bg = self.fill(
             Target {
@@ -480,9 +543,12 @@ impl ChangeReview {
                 false,
             );
         }
-        for (source, line) in f.lines.iter().zip(&row.lines) {
+        let clip = c.current_clip();
+        let (top, bottom) = (clip.y - self.bounds.y, clip.bottom() - self.bounds.y);
+        let shown = visible_lines(&row.lines, |line| line.rect, top, bottom);
+        for (source, line) in f.lines[shown.clone()].iter().zip(&row.lines[shown]) {
             let (sign, _, color) = source.parts(t);
-            let rect = line.rect;
+            let rect = self.at(line.rect);
             let bg = line_bg(t, sign, color);
             c.fill_rect(rect, bg);
             let line_h = font::line_height(t.type_scale.copy);
@@ -503,7 +569,11 @@ impl ChangeReview {
                 ink(color, bg, t),
                 true,
             );
-            for j in 0..line.text.lines.len() {
+            // A single huge line wraps into many rows, draw only the ones in view.
+            let rows = line.text.lines.len();
+            let first = ((clip.y - y) / line_h).floor().max(0.) as usize;
+            let last = ((clip.bottom() - y) / line_h).ceil().max(0.) as usize;
+            for j in first.min(rows)..last.min(rows) {
                 c.draw_text(
                     line.text.line_text(j),
                     Point::new(rect.x + line.gutter + s.s5, y + line_h * j as f32),
@@ -514,6 +584,13 @@ impl ChangeReview {
             }
         }
     }
+}
+
+/// Indices of the top-to-bottom `lines` that cross the band from `top` to `bottom`.
+fn visible_lines<T>(lines: &[T], rect: impl Fn(&T) -> Rect, top: f32, bottom: f32) -> Range<usize> {
+    let first = lines.partition_point(|line| rect(line).bottom() <= top);
+    let end = first + lines[first..].partition_point(|line| rect(line).y < bottom);
+    first..end
 }
 
 fn line_bg(t: &Theme, sign: &str, color: Color) -> Color {
@@ -543,12 +620,12 @@ impl Widget for ChangeReview {
         } else {
             ctx.theme.spacing.s8 * 20.
         };
-        let height = self.plan(Rect::new(0., 0., width, 0.), ctx).height;
+        let height = self.plan(width, ctx).height;
         c.constrain(Size::new(width, height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
-        self.plan = self.plan(r, ctx);
+        self.plan = self.plan(r.width, ctx);
         let t = ctx.theme;
         let p = &t.palette;
         let enabled = !self.disabled && !self.files.is_empty();
@@ -562,6 +639,8 @@ impl Widget for ChangeReview {
             )
             .with_contrast(p.text, p.surface, false);
         let mut line_id = 2 * self.files.len() as u32;
+        let total: usize = self.plan.rows.iter().map(|row| row.lines.len()).sum();
+        let group = total.div_ceil(LINE_NODES).max(1);
         for (i, (f, row)) in self.files.iter().zip(&self.plan.rows).enumerate() {
             let title = format!(
                 "{} · {} additions, {} deletions",
@@ -579,7 +658,11 @@ impl Widget for ChangeReview {
             let mark = Semantics::new(AccessRole::Checkbox)
                 .named(format!("Reviewed {}", f.path))
                 .checked(f.reviewed);
-            for (check, rect, sem) in [(false, row.disclosure, toggle), (true, row.check, mark)] {
+            let controls = [
+                (false, self.at(row.disclosure), toggle),
+                (true, self.at(row.check), mark),
+            ];
+            for (check, rect, sem) in controls {
                 let id = self.id.derived(2 * i as u32 + u32::from(check));
                 let name = if check {
                     format!("Reviewed {}", f.path)
@@ -593,13 +676,37 @@ impl Widget for ChangeReview {
                         .with_contrast(p.text, self.fill(Target { index: i, check }, t), false),
                 );
             }
-            for (source, line) in f.lines.iter().zip(&row.lines) {
-                let (sign, text, color) = source.parts(t);
-                let name = format!("{} {sign} {text}", line.number);
+            for (sources, lines) in f.lines.chunks(group).zip(row.lines.chunks(group)) {
+                let (Some(source), Some(first), Some(last)) =
+                    (sources.first(), lines.first(), lines.last())
+                else {
+                    continue;
+                };
+                let (sign, _, color) = source.parts(t);
+                let name = sources
+                    .iter()
+                    .zip(lines)
+                    .map(|(source, line)| {
+                        let (sign, text, _) = source.parts(t);
+                        format!("{} {sign} {text}", line.number)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let rect = Rect::new(
+                    first.rect.x,
+                    first.rect.y,
+                    first.rect.width,
+                    last.rect.bottom() - first.rect.y,
+                );
                 root.children.push(
-                    LayoutNode::new(self.id.derived(line_id), &name, WidgetRole::Text, line.rect)
-                        .with_semantics(Semantics::new(AccessRole::StaticText).named(name))
-                        .with_contrast(p.text, line_bg(t, sign, color), false),
+                    LayoutNode::new(
+                        self.id.derived(line_id),
+                        &name,
+                        WidgetRole::Text,
+                        self.at(rect),
+                    )
+                    .with_semantics(Semantics::new(AccessRole::StaticText).named(name))
+                    .with_contrast(p.text, line_bg(t, sign, color), false),
                 );
                 line_id += 1;
             }
@@ -612,7 +719,7 @@ impl Widget for ChangeReview {
         let p = &t.palette;
         panel(c, self.bounds, t);
         c.push_clip(self.bounds);
-        let h = self.plan.header;
+        let h = self.at(self.plan.header);
         let summary = self.summary();
         let width = font::measure_text(&summary, t.type_scale.label, FontWeight::Medium).width;
         let empty = self.files.is_empty();
@@ -645,7 +752,16 @@ impl Widget for ChangeReview {
                 p.border_subtle,
             );
         }
+        let clip = c.current_clip();
+        let (top, bottom) = (clip.y - self.bounds.y, clip.bottom() - self.bounds.y);
         for (i, row) in self.plan.rows.iter().enumerate() {
+            // Focus rings reach just outside their row.
+            let start = row.disclosure.y - s.s2;
+            let end = row.lines.last().map_or(0., |line| line.rect.bottom());
+            let end = end.max(row.disclosure.bottom()) + s.s2;
+            if end <= top || start >= bottom {
+                continue;
+            }
             self.paint_row(c, i, row, ctx);
         }
         c.pop_clip();
@@ -767,5 +883,23 @@ impl Widget for ChangeReview {
         }
         self.activate(Target { index, check });
         EventResponse::HANDLED_REPAINT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_lines_in_view_are_visited() {
+        let lines: Vec<Rect> = (0..5000)
+            .map(|i| Rect::new(0., i as f32 * 20., 100., 20.))
+            .collect();
+        assert_eq!(visible_lines(&lines, |r| *r, 1000., 1200.), 50..60);
+        assert_eq!(visible_lines(&lines, |r| *r, -50., 0.), 0..0);
+        assert_eq!(
+            visible_lines(&lines, |r| *r, 200_000., 200_100.),
+            5000..5000
+        );
     }
 }
