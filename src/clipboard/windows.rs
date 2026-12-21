@@ -14,6 +14,7 @@ unsafe extern "system" {
     fn EmptyClipboard() -> i32;
     fn GetClipboardData(format: u32) -> Handle;
     fn SetClipboardData(format: u32, data: Handle) -> Handle;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
 }
 
 #[link(name = "kernel32")]
@@ -28,9 +29,98 @@ unsafe extern "system" {
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 2;
 
+/// The formats that keep a secret out of clipboard managers, the clipboard history and the
+/// clipboard shared between a person's machines. Each holds a `DWORD` of zero.
+const SECRET_FORMATS: [&str; 3] = [
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "CanIncludeInClipboardHistory",
+    "CanUploadToCloudClipboard",
+];
+
 /// The Windows system clipboard (plain text).
 #[derive(Debug, Default)]
 pub struct WindowsClipboard;
+
+impl WindowsClipboard {
+    /// Creates a clipboard; each call opens and closes the system one.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+/// A movable global block this process still owns.
+struct Block(Handle);
+
+impl Block {
+    fn new(bytes: &[u8]) -> Result<Self, ClipboardError> {
+        unsafe {
+            let block = Self(GlobalAlloc(GMEM_MOVEABLE, bytes.len()));
+            if block.0.is_null() {
+                return Err(ClipboardError::Failed("out of memory".into()));
+            }
+            let dst = GlobalLock(block.0).cast::<u8>();
+            if dst.is_null() {
+                return Err(ClipboardError::Failed(
+                    "cannot lock clipboard memory".into(),
+                ));
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            GlobalUnlock(block.0);
+            Ok(block)
+        }
+    }
+
+    /// Puts the block on the open clipboard. On success the system owns it.
+    fn place(self, format: u32) -> Result<(), ClipboardError> {
+        if unsafe { SetClipboardData(format, self.0) }.is_null() {
+            return Err(ClipboardError::Failed("SetClipboardData failed".into()));
+        }
+        std::mem::forget(self);
+        Ok(())
+    }
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { GlobalFree(self.0) };
+        }
+    }
+}
+
+/// The marks of a secret, ready to place.
+fn secret_marks() -> Result<Vec<(u32, Block)>, ClipboardError> {
+    SECRET_FORMATS
+        .iter()
+        .map(|name| {
+            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            match unsafe { RegisterClipboardFormatW(wide.as_ptr()) } {
+                0 => Err(ClipboardError::Failed(
+                    "could not mark the clipboard content as secret".into(),
+                )),
+                format => Ok((format, Block::new(&0_u32.to_ne_bytes())?)),
+            }
+        })
+        .collect()
+}
+
+/// Replaces the clipboard with `text`. The marks go first and the clipboard stays open
+/// throughout, so no program sees a secret without them.
+fn replace_text(text: &str, marks: Vec<(u32, Block)>) -> Result<(), ClipboardError> {
+    let bytes: Vec<u8> = text
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_ne_bytes)
+        .collect();
+    let value = Block::new(&bytes)?;
+    let _open = Open::acquire()?;
+    unsafe { EmptyClipboard() };
+    for (format, mark) in marks {
+        mark.place(format)?;
+    }
+    value.place(CF_UNICODETEXT)
+}
 
 /// Holds the clipboard open; another process may have it, so opening retries briefly.
 struct Open;
@@ -78,31 +168,30 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        let mut units: Vec<u16> = text.encode_utf16().collect();
-        units.push(0);
-        let bytes = units.len() * 2;
-        let _open = Open::acquire()?;
-        unsafe {
-            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-            if mem.is_null() {
-                return Err(ClipboardError::Failed("out of memory".into()));
-            }
-            let dst = GlobalLock(mem).cast::<u16>();
-            if dst.is_null() {
-                GlobalFree(mem);
-                return Err(ClipboardError::Failed(
-                    "cannot lock clipboard memory".into(),
-                ));
-            }
-            std::ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
-            GlobalUnlock(mem);
-            EmptyClipboard();
-            // On success the system owns the block; on failure it is still ours.
-            if SetClipboardData(CF_UNICODETEXT, mem).is_null() {
-                GlobalFree(mem);
-                return Err(ClipboardError::Failed("SetClipboardData failed".into()));
-            }
+        replace_text(text, Vec::new())
+    }
+
+    fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
+        replace_text(text, secret_marks()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Registering formats does not touch the clipboard of the person running the tests.
+    #[test]
+    fn a_secret_carries_every_mark_with_a_zero_value() {
+        let Ok(marks) = secret_marks() else {
+            panic!("the formats must register");
+        };
+        assert_eq!(marks.len(), SECRET_FORMATS.len());
+        for (format, mark) in &marks {
+            assert!(*format >= 0xC000, "{format:#x} is not a registered format");
+            let value = unsafe { GlobalLock(mark.0).cast::<u32>().read() };
+            unsafe { GlobalUnlock(mark.0) };
+            assert_eq!(value, 0);
         }
-        Ok(())
     }
 }

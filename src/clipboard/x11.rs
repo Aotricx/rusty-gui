@@ -234,6 +234,29 @@ impl X11Clipboard {
         self.xlib = Some(Arc::clone(&x));
         Ok(x)
     }
+
+    /// Takes the selection and serves `text` from a thread.
+    fn own(&mut self, text: &str, secret: bool) -> Result<(), ClipboardError> {
+        let x = self.xlib()?;
+        let conn = Connection::open(&x)?;
+        let clipboard = conn.atom("CLIPBOARD");
+        let owned = unsafe {
+            (x.XSetSelectionOwner)(conn.display, clipboard, conn.window, 0);
+            (x.XFlush)(conn.display);
+            (x.XGetSelectionOwner)(conn.display, clipboard) == conn.window
+        };
+        if !owned {
+            return Err(ClipboardError::Failed(
+                "the X server refused the selection".into(),
+            ));
+        }
+        let text = text.to_string();
+        std::thread::Builder::new()
+            .name("clipboard-owner".into())
+            .spawn(move || serve(conn, text, clipboard, secret))
+            .map_err(|e| ClipboardError::Failed(e.to_string()))?;
+        Ok(())
+    }
 }
 
 /// One large value being handed to a requestor a chunk at a time.
@@ -293,13 +316,22 @@ impl Transfers {
     }
 }
 
+/// The target clipboard managers ask for before keeping a copy, and the answer that stops them.
+const SECRET_HINT: (&str, &[u8]) = ("x-kde-passwordManagerHint", b"secret");
+
+/// The targets a selection offers. Only a secret offers `hint`.
+fn offered(plain: [Atom; 4], hint: Option<Atom>) -> Vec<Atom> {
+    plain.into_iter().chain(hint).collect()
+}
+
 /// Answers requests for `text` until the selection is taken away.
-fn serve(conn: Connection, text: String, clipboard: Atom) {
+fn serve(conn: Connection, text: String, clipboard: Atom, secret: bool) {
     let x = Arc::clone(&conn.x);
     let utf8 = conn.atom("UTF8_STRING");
     let targets = conn.atom("TARGETS");
     let text_atom = conn.atom("TEXT");
     let incr = conn.atom("INCR");
+    let hint = secret.then(|| conn.atom(SECRET_HINT.0));
     let latin1: Vec<u8> = text
         .chars()
         .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
@@ -351,6 +383,8 @@ fn serve(conn: Connection, text: String, clipboard: Atom) {
                     Some((utf8, text.as_bytes(), false))
                 } else if req.target == XA_STRING {
                     Some((XA_STRING, latin1.as_slice(), true))
+                } else if Some(req.target) == hint {
+                    Some((req.target, SECRET_HINT.1, false))
                 } else {
                     None
                 };
@@ -359,7 +393,7 @@ fn serve(conn: Connection, text: String, clipboard: Atom) {
                     if req.selection != clipboard || replaced {
                         answered = false;
                     } else if req.target == targets {
-                        let list = [targets, utf8, XA_STRING, text_atom];
+                        let list = offered([targets, utf8, XA_STRING, text_atom], hint);
                         (x.XChangeProperty)(
                             conn.display,
                             req.requestor,
@@ -541,25 +575,11 @@ impl Clipboard for X11Clipboard {
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        let x = self.xlib()?;
-        let conn = Connection::open(&x)?;
-        let clipboard = conn.atom("CLIPBOARD");
-        let owned = unsafe {
-            (x.XSetSelectionOwner)(conn.display, clipboard, conn.window, 0);
-            (x.XFlush)(conn.display);
-            (x.XGetSelectionOwner)(conn.display, clipboard) == conn.window
-        };
-        if !owned {
-            return Err(ClipboardError::Failed(
-                "the X server refused the selection".into(),
-            ));
-        }
-        let text = text.to_string();
-        std::thread::Builder::new()
-            .name("clipboard-owner".into())
-            .spawn(move || serve(conn, text, clipboard))
-            .map_err(|e| ClipboardError::Failed(e.to_string()))?;
-        Ok(())
+        self.own(text, false)
+    }
+
+    fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
+        self.own(text, true)
     }
 }
 
@@ -588,6 +608,12 @@ mod tests {
         let started = Instant::now();
         assert!(clipboard.read_text().is_err());
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn only_a_secret_offers_the_password_hint() {
+        assert_eq!(offered([1, 2, 3, 4], None), [1, 2, 3, 4]);
+        assert_eq!(offered([1, 2, 3, 4], Some(9)), [1, 2, 3, 4, 9]);
     }
 
     #[test]

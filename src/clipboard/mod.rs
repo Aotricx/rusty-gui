@@ -23,8 +23,12 @@ pub trait Clipboard {
     /// Replaces the clipboard contents with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError>;
 
-    /// Replaces the clipboard contents with a password, key or code. Where the platform has a
-    /// convention for it, the content is marked so clipboard managers do not keep a copy.
+    /// Replaces the clipboard contents with a password, key or code, marked so clipboard
+    /// managers do not keep a copy. macOS, Windows and X11 have such a mark. The browser and
+    /// phone hosts carry plain text only, so there this is [`Clipboard::write_text`].
+    ///
+    /// The mark is a request that well-behaved programs honour, not a protection: any program
+    /// can still read the text until something replaces it.
     fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
         self.write_text(text)
     }
@@ -67,68 +71,45 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0
 /// headless tests). Other targets fall back to [`MemoryClipboard`].
 #[derive(Debug, Default)]
 pub struct SystemClipboard {
-    #[cfg(target_os = "macos")]
-    inner: macos::MacOsClipboard,
-    #[cfg(target_os = "windows")]
-    inner: windows::WindowsClipboard,
-    #[cfg(all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    ))]
-    inner: x11::X11Clipboard,
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
-    inner: MemoryClipboard,
+    inner: Native,
 }
 
 impl SystemClipboard {
     /// Creates a new `SystemClipboard` instance.
     #[must_use]
     pub const fn new() -> Self {
-        #[cfg(target_os = "macos")]
-        {
-            Self {
-                inner: macos::MacOsClipboard::new(),
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            Self {
-                inner: windows::WindowsClipboard,
-            }
-        }
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        {
-            Self {
-                inner: x11::X11Clipboard::new(),
-            }
-        }
-        #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
-        {
-            Self {
-                inner: MemoryClipboard::new(),
-            }
+        Self {
+            inner: Native::new(),
         }
     }
 }
 
-impl Clipboard for SystemClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
-        if let Some(value) = crate::platform::portable::read_clipboard() {
-            return Ok(value);
-        }
-        self.inner.read_text()
-    }
+#[cfg(target_os = "macos")]
+type Native = macos::MacOsClipboard;
+#[cfg(target_os = "windows")]
+type Native = windows::WindowsClipboard;
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+type Native = x11::X11Clipboard;
+#[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
+type Native = MemoryClipboard;
 
-    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+impl SystemClipboard {
+    /// Every write goes through here: `text` to a portable host that takes it, otherwise
+    /// `write` to the native clipboard.
+    fn write_with(
+        &mut self,
+        text: &str,
+        write: impl FnOnce(&mut Native) -> Result<(), ClipboardError>,
+    ) -> Result<(), ClipboardError> {
         let taken = crate::platform::portable::write_clipboard(text);
         // Here the inner clipboard is private memory, so a copy the host did not take never
         // reached the system and must not report success.
         #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
         {
-            self.inner.write_text(text)?;
+            write(&mut self.inner)?;
             if taken {
                 Ok(())
             } else {
@@ -142,15 +123,25 @@ impl Clipboard for SystemClipboard {
             if taken {
                 return Ok(());
             }
-            self.inner.write_text(text)
+            write(&mut self.inner)
         }
+    }
+}
+
+impl Clipboard for SystemClipboard {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        if let Some(value) = crate::platform::portable::read_clipboard() {
+            return Ok(value);
+        }
+        self.inner.read_text()
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        self.write_with(text, |inner| inner.write_text(text))
     }
 
     fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
-        if crate::platform::portable::write_clipboard(text) {
-            return Ok(());
-        }
-        self.inner.write_secret(text)
+        self.write_with(text, |inner| inner.write_secret(text))
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
@@ -158,11 +149,7 @@ impl Clipboard for SystemClipboard {
     }
 
     fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
-        // A portable host carries plain text only.
-        if crate::platform::portable::write_clipboard(text) {
-            return Ok(());
-        }
-        self.inner.write_rich(text, html)
+        self.write_with(text, |inner| inner.write_rich(text, html))
     }
 
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {

@@ -284,6 +284,51 @@ fn a_program_cannot_borrow_the_gesture_to_write_the_clipboard() {
     assert!(app.copied().is_empty());
 }
 
+/// Copies a secret on press and rich text on release.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+struct Copier(Button);
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+impl Widget for Copier {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.measure(constraints, ctx)
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(bounds, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        use rusty_gui::clipboard::{Clipboard, SystemClipboard};
+        let mut clipboard = SystemClipboard::new();
+        match event {
+            Event::PointerDown { .. } => {
+                assert!(clipboard.write_secret("fixture-secret").is_ok());
+            }
+            Event::PointerUp { .. } => assert!(clipboard.write_rich("rich", "<b>rich</b>").is_ok()),
+            _ => {}
+        }
+        self.0.handle_event(event, ctx)
+    }
+}
+
+// Skipped where `SystemClipboard` would reach the machine's real clipboard.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn a_secret_and_rich_text_copied_in_a_gesture_reach_the_host() {
+    let mut app = PortableHost::new(Copier(Button::new("Copy")), Theme::default_dark());
+    app.resize(200., 80., 1., false);
+    app.frame();
+    assert_ne!(app.event(2, 20., 20., 0., 0., 0) & 16, 0);
+    assert_eq!(app.copied(), b"fixture-secret");
+    assert_ne!(app.event(3, 20., 20., 0., 0., 0) & 16, 0);
+    assert_eq!(app.copied(), b"rich");
+}
+
 #[test]
 fn a_large_paste_arrives_whole_and_an_oversized_one_is_refused() {
     let mut app = focused_terminal();
