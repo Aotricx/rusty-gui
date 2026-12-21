@@ -107,6 +107,8 @@ pub struct CodeEditor {
     auto: Option<f32>,
     last_pointer: Point,
     preedit: Option<String>,
+    /// Selections from before a composition selected the range it replaces.
+    preedit_prior: Option<Vec<Selection>>,
     clipboard: Rc<RefCell<dyn Clipboard>>,
     painted: Cell<usize>,
     reveal: bool,
@@ -178,6 +180,7 @@ impl CodeEditor {
             auto: None,
             last_pointer: Point::ZERO,
             preedit: None,
+            preedit_prior: None,
             clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
             painted: Cell::new(0),
             reveal: false,
@@ -387,8 +390,36 @@ impl CodeEditor {
         self.finder
             .update(self.model.doc(), self.model.primary().range().start);
         self.preedit = None;
+        self.preedit_prior = None;
         self.reveal = true;
         self.blink_ms = 0.;
+    }
+
+    /// Shows `text` as the composition. A replacement range is selected rather than removed,
+    /// so committing overwrites it and cancelling leaves the document as it was.
+    fn compose(&mut self, text: &str, replacement: Option<&Range<usize>>) {
+        if text.is_empty() {
+            self.end_composition();
+            return;
+        }
+        if let (Some(r), false) = (replacement, self.read_only) {
+            if self.preedit_prior.is_none() {
+                let mut prior = self.model.selections().to_vec();
+                prior.push(self.model.primary()); // the last one given is primary
+                self.preedit_prior = Some(prior);
+            }
+            self.model.select(r.start..r.end.max(r.start));
+            self.reveal = true;
+        }
+        self.preedit = Some(text.to_owned());
+    }
+
+    /// Drops an uncommitted composition.
+    fn end_composition(&mut self) {
+        self.preedit = None;
+        if let Some(prior) = self.preedit_prior.take() {
+            self.model.set_selections(prior);
+        }
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut CodeModel) -> bool) -> bool {
@@ -947,10 +978,13 @@ impl Widget for CodeEditor {
                 }
             }
             if let Some(pre) = &self.preedit {
-                if primary.head >= shown.start && primary.head <= shown.end {
-                    let x = x_of(primary.head - line_start);
+                let at = primary.range().start;
+                if at >= shown.start && at <= shown.end {
+                    let x = x_of(at - line_start);
                     let w = pre.chars().count() as f32 * self.m.cw;
-                    c.fill_rect(Rect::new(x, y, w, self.m.row), base);
+                    // Cover the whole of a longer range that the composition replaces.
+                    let covered = x_of(primary.range().end.min(shown.end) - line_start) - x;
+                    c.fill_rect(Rect::new(x, y, w.max(covered), self.m.row), base);
                     mono(|| {
                         c.draw_text(
                             pre,
@@ -1338,6 +1372,8 @@ impl CodeEditor {
                 button: MouseButton::Left,
                 modifiers,
             } if v.contains_half_open(*pos) => {
+                // The click chooses a new caret, so a later cancel must not move it back.
+                self.preedit_prior = None;
                 self.bar.focus = FindFocus::None;
                 self.blink_ms = 0.;
                 let o = self.hit(*pos);
@@ -1414,7 +1450,7 @@ impl CodeEditor {
             Event::FocusLost => {
                 self.dragging = false;
                 self.auto = None;
-                self.preedit = None;
+                self.end_composition();
                 if self.bar.open {
                     // A composing find field has to drop its marked text too.
                     let _ = self.forward(e, ctx, false);
@@ -1439,11 +1475,12 @@ impl CodeEditor {
             }
             Event::Ime(ime) if focused => {
                 match ime {
-                    ImeEvent::Preedit { text, .. } => {
-                        self.preedit = (!text.is_empty()).then(|| text.clone())
-                    }
+                    ImeEvent::Preedit {
+                        text, replacement, ..
+                    } => self.compose(text, replacement.as_ref()),
                     ImeEvent::Commit { text, replacement } => {
                         self.preedit = None;
+                        self.preedit_prior = None;
                         if !self.read_only {
                             self.edit(|m| match replacement {
                                 // macOS press-and-hold swaps the letter just typed.
@@ -1456,7 +1493,9 @@ impl CodeEditor {
                             });
                         }
                     }
-                    ImeEvent::Cancel | ImeEvent::End | ImeEvent::Start => self.preedit = None,
+                    ImeEvent::Cancel | ImeEvent::End | ImeEvent::Start => {
+                        self.end_composition();
+                    }
                 }
                 repaint
             }

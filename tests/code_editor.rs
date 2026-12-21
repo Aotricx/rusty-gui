@@ -632,3 +632,39 @@ fn the_text_on_screen_is_exposed_and_bounded() {
         assert!(!value.is_empty() && value.len() <= 4096 && text.starts_with(&value));
     }
 }
+
+#[test]
+fn an_ime_composition_replaces_the_range_it_names() {
+    let (mut e, theme) = setup("", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    typed(&mut e, &c, "one two");
+    let compose = |e: &mut CodeEditor, text: &str, replacement| {
+        e.handle_event(
+            &Event::Ime(ImeEvent::Preedit {
+                text: text.into(),
+                selection: None,
+                replacement,
+            }),
+            &c,
+        );
+    };
+    // Cancelling leaves the text and the caret where they were.
+    compose(&mut e, "ni", Some(0..3));
+    assert_eq!(e.text(), "one two");
+    assert_eq!(e.model().primary().range(), 0..3);
+    e.handle_event(&Event::Ime(ImeEvent::Cancel), &c);
+    assert_eq!(e.model().primary().head, 7);
+    assert!(e.model().primary().is_empty());
+    // A later update without a range keeps replacing the same text.
+    compose(&mut e, "ni", Some(0..3));
+    compose(&mut e, "に", None);
+    e.handle_event(
+        &Event::Ime(ImeEvent::Commit {
+            text: "二".into(),
+            replacement: None,
+        }),
+        &c,
+    );
+    assert_eq!(e.text(), "二 two");
+}
