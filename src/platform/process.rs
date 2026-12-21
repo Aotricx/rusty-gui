@@ -40,6 +40,8 @@ pub enum WatchStrategy {
 }
 
 #[cfg(unix)]
+pub(crate) use unix::process_exists;
+#[cfg(unix)]
 pub use unix::{
     ExitInterrupt, ExitWatch, group_alive, kill_process_group, release_process_group,
     signal_process, signal_process_group,
@@ -192,7 +194,11 @@ mod unix {
 
     unsafe extern "C" {
         fn kill(pid: i32, sig: c_int) -> c_int;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         fn pipe(fds: *mut c_int) -> c_int;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
         fn poll(fds: *mut std::ffi::c_void, n: NfdsT, timeout: c_int) -> c_int;
         fn waitid(idtype: c_int, id: u32, info: *mut u8, options: c_int) -> c_int;
@@ -212,13 +218,18 @@ mod unix {
 
     const SIGKILL: c_int = 9;
     pub(crate) const POLLIN: i16 = 1;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const F_SETFD: c_int = 2;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const F_SETFL: c_int = 4;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const FD_CLOEXEC: c_int = 1;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     const O_NONBLOCK: c_int = 0o4000;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const O_NONBLOCK: c_int = 4;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const O_CLOEXEC: c_int = 0o2_000_000;
     const P_PID: c_int = 1;
     const WEXITED: c_int = 4;
     const WNOHANG: c_int = 1;
@@ -282,6 +293,15 @@ mod unix {
         unsafe { kill(-pgid, 0) == 0 || io::Error::last_os_error().raw_os_error() == Some(EPERM) }
     }
 
+    /// Whether a process (a zombie included) currently has the id `pid`.
+    pub(crate) fn process_exists(pid: u32) -> bool {
+        let Ok(pid) = check_pid(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only probes for existence of a validated process id.
+        unsafe { kill(pid, 0) == 0 || io::Error::last_os_error().raw_os_error() == Some(EPERM) }
+    }
+
     fn send(target: i32, signal: GroupSignal, missing: &'static str) -> io::Result<()> {
         let number = match signal {
             GroupSignal::Hup => 1,
@@ -306,12 +326,19 @@ mod unix {
 
     pub(crate) fn make_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0 as c_int; 2];
+        // Atomic, so a spawn on another thread cannot inherit either end.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         // SAFETY: `fds` has room for two descriptors.
-        if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+        let made = unsafe { pipe2(fds.as_mut_ptr(), O_CLOEXEC | O_NONBLOCK) };
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        // SAFETY: `fds` has room for two descriptors.
+        let made = unsafe { pipe(fds.as_mut_ptr()) };
+        if made != 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: `pipe` returned two fresh descriptors that we now own.
+        // SAFETY: the call returned two fresh descriptors that we now own.
         let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         for fd in [&r, &w] {
             // SAFETY: valid descriptors; both flag changes are plain fcntl calls.
             unsafe {
@@ -440,7 +467,8 @@ mod unix {
         /// # Errors
         /// The OS error from the underlying wait.
         pub fn wait_timeout(&self, timeout: Duration) -> io::Result<WaitOutcome> {
-            self.wait_until(Some(Instant::now() + timeout))
+            // A timeout too long to add to the clock never expires.
+            self.wait_until(Instant::now().checked_add(timeout))
         }
 
         fn wait_until(&self, deadline: Option<Instant>) -> io::Result<WaitOutcome> {
@@ -1074,6 +1102,22 @@ mod windows_impl {
                 WAIT_TIMEOUT => Ok(WaitOutcome::TimedOut),
                 _ => Err(io::Error::last_os_error()),
             }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod timeout_tests {
+    use super::*;
+
+    #[test]
+    fn a_timeout_beyond_the_clock_waits_for_the_interrupt() {
+        let watched = ExitWatch::new(std::process::id());
+        assert!(watched.is_ok());
+        if let Ok((watch, interrupt)) = watched {
+            interrupt.interrupt();
+            let outcome = watch.wait_timeout(std::time::Duration::MAX);
+            assert!(matches!(outcome, Ok(WaitOutcome::Interrupted)));
         }
     }
 }

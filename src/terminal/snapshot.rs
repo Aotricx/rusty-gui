@@ -3,12 +3,19 @@
 //! The stream is ordinary terminal output: replaying it into a blank terminal of the same size
 //! (ours, or any xterm-compatible one such as a web view) reproduces scrollback, both screens,
 //! cursor, rendition and modes.
-use super::grid::{Cell, CursorStyle, Row, Screen, TermColor, TerminalState};
+use super::grid::{
+    Cell, CursorStyle, MAX_CELLS, MAX_DIMENSION, Row, Saved, Screen, TermColor, TerminalState,
+    clamp_size,
+};
 use super::modes::{Modes, MouseEncoding, MouseMode};
 use std::fmt::Write as _;
+use std::io;
+
+/// Largest replay stream [`TerminalState::try_restore`] accepts.
+const MAX_SNAPSHOT_BYTES: usize = 64 << 20;
 
 /// A serialized terminal and the size it must be restored at.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Snapshot {
     /// Columns at capture time.
     pub cols: usize,
@@ -16,6 +23,17 @@ pub struct Snapshot {
     pub rows: usize,
     /// Escape-sequence replay stream.
     pub data: Vec<u8>,
+}
+
+/// Sizes only: the stream holds whatever was on screen.
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Snapshot")
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
+            .field("data_len", &self.data.len())
+            .finish()
+    }
 }
 
 fn color(out: &mut String, c: TermColor, base: u8) {
@@ -67,6 +85,18 @@ fn same_look(a: &Cell, b: &Cell) -> bool {
     a.fg == b.fg && a.bg == b.bg && a.flags == b.flags
 }
 
+fn emit_charsets(out: &mut String, sets: [bool; 2], shift: usize) {
+    if sets[0] {
+        out.push_str("\x1b(0");
+    }
+    if sets[1] {
+        out.push_str("\x1b)0");
+    }
+    if shift == 1 {
+        out.push('\x0e');
+    }
+}
+
 fn percent(path: &str) -> String {
     let mut out = String::new();
     for b in path.bytes() {
@@ -80,15 +110,30 @@ fn percent(path: &str) -> String {
 }
 
 impl TerminalState {
-    fn emit_row(&self, out: &mut String, row: &Row, pen: &mut Cell, link: &mut u32) {
+    fn emit_row(
+        &self,
+        out: &mut String,
+        row: &Row,
+        (wrapped_before, next): (bool, Option<&Row>),
+        pen: &mut Cell,
+        link: &mut u32,
+    ) {
         let mut end = row.cells.len();
-        if row.pad && row.wrapped {
-            end -= 1;
+        // The padding cell is only skipped when a wide character will wrap over it again.
+        if row.pad
+            && row.wrapped
+            && next.is_none_or(|n| n.cells.first().is_some_and(|c| c.width == 2))
+        {
+            end = end.saturating_sub(1);
         }
         if !row.wrapped {
             while end > 0 && row.cells[end - 1] == Cell::default() {
                 end -= 1;
             }
+        }
+        // The soft wrap only happens once something is printed on this row.
+        if wrapped_before && end == 0 {
+            end = row.cells.len().min(1);
         }
         for c in &row.cells[..end] {
             if c.width == 0 {
@@ -123,16 +168,11 @@ impl TerminalState {
     fn emit_screen(&self, out: &mut String, screen: &Screen, history: &[&Row]) {
         let mut pen = Cell::default();
         let mut link = 0;
-        for row in history {
-            self.emit_row(out, row, &mut pen, &mut link);
-            if !row.wrapped {
-                out.push_str("\r\n");
-            }
-        }
-        let n = screen.rows.len();
-        for (i, row) in screen.rows.iter().enumerate() {
-            self.emit_row(out, row, &mut pen, &mut link);
-            if i + 1 < n && !row.wrapped {
+        let rows: Vec<&Row> = history.iter().copied().chain(&screen.rows).collect();
+        for (i, row) in rows.iter().enumerate() {
+            let around = (i > 0 && rows[i - 1].wrapped, rows.get(i + 1).copied());
+            self.emit_row(out, row, around, &mut pen, &mut link);
+            if i + 1 < rows.len() && !row.wrapped {
                 out.push_str("\r\n");
             }
         }
@@ -156,38 +196,65 @@ impl TerminalState {
                 }
             }
         }
+        let saved = screen.saved;
+        let custom = saved != Saved::default();
+        if custom {
+            out.push_str(if saved.origin { "\x1b[?6h" } else { "\x1b[?6l" });
+            let at = (saved.x, saved.y);
+            self.emit_cursor(out, screen, at, saved.pen, saved.pending, saved.origin);
+            emit_charsets(out, saved.sets, saved.shift);
+            // Save it, then clear the charsets before placing the current cursor.
+            out.push_str("\x1b7\x1b(B\x1b)B\x0f");
+        }
         if modes.origin {
             out.push_str("\x1b[?6h");
+        } else if custom && saved.origin {
+            out.push_str("\x1b[?6l");
         }
-        let origin_top = if modes.origin { screen.top } else { 0 };
-        let pending = screen.pending;
-        let x = if pending { cols - 1 } else { screen.x };
-        let head = if pending && screen.rows[screen.y].cells[x].width == 0 {
+        let at = (screen.x, screen.y);
+        self.emit_cursor(out, screen, at, screen.pen, screen.pending, modes.origin);
+        emit_charsets(out, screen.sets, screen.shift);
+    }
+
+    /// Place the cursor at `at` with `pen`, leaving a pending wrap if there was one.
+    fn emit_cursor(
+        &self,
+        out: &mut String,
+        screen: &Screen,
+        at: (usize, usize),
+        pen: Cell,
+        pending: bool,
+        origin: bool,
+    ) {
+        let (cols, rows) = (screen.cols, screen.rows.len());
+        let y = at.1.min(rows - 1);
+        let x = if pending {
+            cols - 1
+        } else {
+            at.0.min(cols - 1)
+        };
+        let head = if pending && x > 0 && screen.rows[y].cells[x].width == 0 {
             x - 1
         } else {
             x
         };
-        let _ = write!(out, "\x1b[{};{}H", screen.y - origin_top + 1, head + 1);
-        out.push_str(&sgr(&screen.pen));
-        let _ = out; // pen restored after the cursor-pending reprint below
+        let top = if origin { screen.top } else { 0 };
+        let _ = write!(out, "\x1b[{};{}H", y.saturating_sub(top) + 1, head + 1);
+        out.push_str(&sgr(&pen));
         if pending {
             // Reprint the last cell so the cursor lands in the pending-wrap state.
-            let cell = screen.rows[screen.y].cells[head];
+            let cell = screen.rows[y].cells[head];
             out.push_str(&sgr(&cell));
+            if let Some(uri) = self.hyperlink(&cell) {
+                let _ = write!(out, "\x1b]8;;{uri}\x1b\\");
+            }
             out.push(cell.ch);
             out.push_str(self.cluster(&cell));
-            out.push_str(&sgr(&screen.pen));
+            if cell.link != 0 {
+                out.push_str("\x1b]8;;\x1b\\");
+            }
+            out.push_str(&sgr(&pen));
         }
-        if screen.sets[0] {
-            out.push_str("\x1b(0");
-        }
-        if screen.sets[1] {
-            out.push_str("\x1b)0");
-        }
-        if screen.shift == 1 {
-            out.push('\x0e');
-        }
-        out.push_str("\x1b7");
     }
 
     /// Capture scrollback, both screens, cursor, rendition, charsets, tab stops, title, working
@@ -217,7 +284,9 @@ impl TerminalState {
         self.emit_screen(&mut out, primary, &history);
         self.emit_state(&mut out, primary, modes);
         if behind.is_some() {
-            out.push_str("\x1b[?1049h");
+            // 1047 leaves the primary screen's saved cursor alone; the new screen starts
+            // with the pen reset so its first cells are styled correctly.
+            out.push_str("\x1b[?1047h\x1b[0m");
             self.emit_screen(&mut out, screen, &[]);
             self.emit_state(&mut out, screen, modes);
         }
@@ -225,7 +294,8 @@ impl TerminalState {
             let _ = write!(out, "\x1b]2;{title}\x1b\\");
         }
         if let Some(cwd) = self.cwd() {
-            let _ = write!(out, "\x1b]7;file://localhost{}\x1b\\", percent(cwd));
+            let host = self.cwd_host().unwrap_or("localhost");
+            let _ = write!(out, "\x1b]7;file://{host}{}\x1b\\", percent(cwd));
         }
         for (i, c) in self.palette.iter().enumerate() {
             if let Some((r, g, b)) = c {
@@ -290,10 +360,17 @@ impl TerminalState {
         for &flags in &self.kitty {
             let _ = write!(out, "\x1b[>{flags}u");
         }
+        // A hyperlink still open covers whatever the program prints next.
+        let link = held.map_or(self.link, |f| f.link);
+        if let Some(uri) = self.links.get(link) {
+            let _ = write!(out, "\x1b]8;;{uri}\x1b\\");
+        }
         let mut data = out.into_bytes();
         if held.is_some() {
             data.extend_from_slice(b"\x1b[?2026h");
             data.extend_from_slice(&self.sync_log);
+        } else {
+            data.extend_from_slice(&self.partial_input());
         }
         Snapshot {
             cols: self.cols(),
@@ -303,14 +380,40 @@ impl TerminalState {
     }
 
     /// Rebuild a terminal from a [`Snapshot`], keeping up to `scrollback_limit` history lines.
+    /// A snapshot [`Self::try_restore`] refuses yields a blank terminal.
     #[must_use]
     pub fn restore(snapshot: &Snapshot, scrollback_limit: usize) -> Self {
-        let mut t = Self::new(snapshot.cols, snapshot.rows);
+        Self::try_restore(snapshot, scrollback_limit).unwrap_or_else(|_| {
+            let (cols, rows) = clamp_size(snapshot.cols, snapshot.rows);
+            let mut t = Self::new(cols, rows);
+            t.set_scrollback_limit(scrollback_limit);
+            t
+        })
+    }
+
+    /// [`Self::restore`] for a snapshot from somewhere else, reporting one that is too large.
+    ///
+    /// # Errors
+    /// `InvalidData` when a side exceeds [`MAX_DIMENSION`](super::grid::MAX_DIMENSION), the
+    /// screen exceeds [`MAX_CELLS`](super::grid::MAX_CELLS) or the stream is over 64 MiB.
+    pub fn try_restore(snapshot: &Snapshot, scrollback_limit: usize) -> io::Result<Self> {
+        let (cols, rows) = (snapshot.cols, snapshot.rows);
+        if cols > MAX_DIMENSION
+            || rows > MAX_DIMENSION
+            || cols.saturating_mul(rows) > MAX_CELLS
+            || snapshot.data.len() > MAX_SNAPSHOT_BYTES
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "terminal snapshot is too large",
+            ));
+        }
+        let mut t = Self::new(cols, rows);
         t.set_scrollback_limit(scrollback_limit);
         t.feed_bytes(&snapshot.data);
         t.take_events();
         t.take_responses();
         t.mark_all();
-        t
+        Ok(t)
     }
 }

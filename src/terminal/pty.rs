@@ -36,7 +36,7 @@ pub const OUTPUT_QUEUE_BYTES: usize = READ_CHUNK * QUEUE_CHUNKS;
 /// `TERM=xterm-256color` and `COLORTERM=truecolor` are set first, so entries in `env`
 /// override them; they are set even when `env_clear` is true. Pass an absolute `program`
 /// when `env_clear` is set, since `PATH` is then not inherited.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PtyCommand {
     /// Program to run.
     pub program: String,
@@ -52,6 +52,23 @@ pub struct PtyCommand {
     pub cols: usize,
     /// Terminal height in character cells.
     pub rows: usize,
+}
+
+/// Arguments and environment values often carry tokens, so only their number and the variable
+/// names are printed.
+impl std::fmt::Debug for PtyCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env: Vec<&str> = self.env.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("PtyCommand")
+            .field("program", &self.program)
+            .field("args_len", &self.args.len())
+            .field("cwd", &self.cwd)
+            .field("env_names", &env)
+            .field("env_clear", &self.env_clear)
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
+            .finish()
+    }
 }
 
 impl PtyCommand {
@@ -136,6 +153,74 @@ impl PtyExit {
     }
 }
 
+/// Quotes one argument for a `CreateProcessW` command line (MSVCRT rules).
+#[cfg(any(windows, test))]
+fn quote(arg: &str, out: &mut String) {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
+        out.push_str(arg);
+        return;
+    }
+    out.push('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+}
+
+/// The `CreateProcessW` command line for `cmd`.
+///
+/// Windows runs `.bat` and `.cmd` files through `cmd.exe`, which reads the line by other rules
+/// than the MSVCRT ones, so for those anything it could take as syntax is refused.
+#[cfg(any(windows, test))]
+fn command_line(cmd: &PtyCommand) -> io::Result<String> {
+    let refuse = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    let nul = |s: &str| s.contains('\0');
+    if nul(&cmd.program)
+        || cmd.args.iter().any(|a| nul(a))
+        || cmd.env.iter().any(|(k, v)| nul(k) || nul(v))
+        || cmd.cwd.as_ref().is_some_and(|d| nul(&d.to_string_lossy()))
+    {
+        return refuse("NUL in the command, environment or directory");
+    }
+    let mut line = String::new();
+    quote(&cmd.program, &mut line);
+    // Windows ignores trailing dots and spaces in a file name.
+    let name = cmd
+        .program
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase();
+    if name.ends_with(".bat") || name.ends_with(".cmd") {
+        let syntax = |s: &str| s.contains(|c: char| c.is_control() || "\"%!&|<>^()".contains(c));
+        if syntax(&cmd.program) || cmd.args.iter().any(|a| syntax(a)) {
+            return refuse("a batch file cannot be given cmd.exe syntax characters");
+        }
+        // With a second quoted part, cmd.exe strips the outer quotes and runs another path.
+        let quoted = |s: &str| s.is_empty() || s.contains(' ');
+        if quoted(&cmd.program) && cmd.args.iter().any(|a| quoted(a)) {
+            return refuse("a batch file path and its arguments cannot both need quotes");
+        }
+    }
+    for a in &cmd.args {
+        line.push(' ');
+        quote(a, &mut line);
+    }
+    Ok(line)
+}
+
 /// Byte-oriented connection between a terminal and its child.
 pub trait Pty {
     /// Drain currently available output without blocking.
@@ -146,7 +231,8 @@ pub trait Pty {
     fn resize(&mut self, cols: usize, rows: usize) -> io::Result<()>;
     /// Check for child exit and reap finished children.
     fn is_alive(&mut self) -> bool;
-    /// Whether another frame should poll for asynchronous output.
+    /// Whether another frame should poll for asynchronous output. A transport that wakes the
+    /// host itself answers `false`.
     fn needs_poll(&mut self) -> bool {
         self.is_alive()
     }
@@ -200,8 +286,10 @@ pub type NativePty = ConPty;
 mod unix {
     use super::*;
     use crate::platform::process::{
-        ExitInterrupt, ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, signal_process_group,
+        ExitInterrupt, ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, group_alive,
+        process_exists, signal_process_group,
     };
+    use std::collections::VecDeque;
     use std::ffi::{CStr, c_int, c_ulong, c_void};
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
@@ -221,6 +309,8 @@ mod unix {
         use super::*;
         pub const NOCTTY: c_int = 0x100;
         pub const NONBLOCK: c_int = 0x800;
+        /// `O_CLOEXEC`, so no spawn on another thread can inherit the master.
+        pub const CLOEXEC: c_int = 0o2_000_000;
         pub const SET_CTTY: c_ulong = 0x540e;
         pub const SET_SIZE: c_ulong = 0x5414;
         pub type Count = c_ulong;
@@ -230,6 +320,8 @@ mod unix {
         use super::*;
         pub const NOCTTY: c_int = 0x20000;
         pub const NONBLOCK: c_int = 4;
+        /// `posix_openpt` here takes no such flag; `fcntl` sets it just after.
+        pub const CLOEXEC: c_int = 0;
         pub const SET_CTTY: c_ulong = 0x20007461;
         pub const SET_SIZE: c_ulong = 0x80087467;
         pub type Count = u32;
@@ -299,7 +391,7 @@ mod unix {
     fn pair() -> io::Result<(File, File)> {
         // SAFETY: take ownership only on success. File closes the descriptor
         // on every subsequent failure path.
-        let fd = unsafe { posix_openpt(2 | abi::NOCTTY) };
+        let fd = unsafe { posix_openpt(2 | abi::NOCTTY | abi::CLOEXEC) };
         check(fd)?;
         let master = unsafe { File::from_raw_fd(fd) };
         // SAFETY: all operations use the live master descriptor. Set
@@ -337,6 +429,64 @@ mod unix {
         }
     }
 
+    /// Input accepted but not yet written may grow to this many bytes.
+    const MAX_PENDING_INPUT: usize = 8 << 20;
+
+    /// Input the child has not taken yet, written out by the writer thread.
+    #[derive(Default)]
+    struct Input {
+        pending: Mutex<Pending>,
+        queued: Condvar,
+    }
+    #[derive(Default)]
+    struct Pending {
+        bytes: VecDeque<u8>,
+        /// Writing failed; nothing more is accepted.
+        closed: bool,
+    }
+    impl Input {
+        fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
+            self.pending.lock().unwrap_or_else(|p| p.into_inner())
+        }
+
+        /// Writes queued input whenever the terminal can take it, until `stop`.
+        fn drain(&self, mut master: File, stop: &AtomicBool) {
+            loop {
+                let mut pending = self.lock();
+                while pending.bytes.is_empty() && !stop.load(Ordering::Acquire) {
+                    pending = self.queued.wait(pending).unwrap_or_else(|p| p.into_inner());
+                }
+                drop(pending);
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                match ready(master.as_raw_fd(), 4, 50) {
+                    Ok(false) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                    Ok(true) => (),
+                }
+                let mut pending = self.lock();
+                let written = master.write(pending.bytes.as_slices().0);
+                match written {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        pending.bytes.drain(..n);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        drop(pending);
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+            let mut pending = self.lock();
+            pending.closed = true;
+            pending.bytes = VecDeque::new();
+        }
+    }
+
     /// Unix PTY with a bounded, back-pressured output queue and an owned child session.
     ///
     /// The child is a session leader (`setsid`) with the slave as controlling terminal, so
@@ -349,6 +499,8 @@ mod unix {
         pid: u32,
         output: Option<Receiver<Vec<u8>>>,
         reader: Option<JoinHandle<()>>,
+        writer: Option<JoinHandle<()>>,
+        input: Arc<Input>,
         watcher: Option<(JoinHandle<()>, ExitInterrupt)>,
         stop: Arc<AtomicBool>,
         shared: Arc<Shared>,
@@ -431,6 +583,8 @@ mod unix {
                 child: Some(child),
                 pid,
                 reader: None,
+                writer: None,
+                input: Arc::default(),
                 watcher: None,
                 output: Some(recv),
                 stop: stop.clone(),
@@ -475,6 +629,17 @@ mod unix {
                     reader_shared.wake();
                 },
             )?);
+            let writer_master = pty
+                .master
+                .as_ref()
+                .ok_or(io::ErrorKind::BrokenPipe)?
+                .try_clone()?;
+            let (queue, writer_stop) = (pty.input.clone(), pty.stop.clone());
+            pty.writer = Some(
+                thread::Builder::new()
+                    .name("pty-writer".into())
+                    .spawn(move || queue.drain(writer_master, &writer_stop))?,
+            );
             let (watch, interrupt) = match ExitWatch::new(pid) {
                 Ok(pair) => pair,
                 Err(_) => ExitWatch::with_strategy(pid, WatchStrategy::Polling)?,
@@ -531,19 +696,22 @@ mod unix {
 
         /// Waits up to `timeout` for the child to exit, without polling.
         pub fn wait_exit(&mut self, timeout: Duration) -> Option<PtyExit> {
-            let deadline = Instant::now() + timeout;
+            // A timeout too long to add to the clock never expires.
+            let deadline = Instant::now().checked_add(timeout);
             loop {
                 if let Some(status) = self.exit_status() {
                     return Some(status);
                 }
                 let (lock, cv) = &self.shared.exited;
                 let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-                let now = Instant::now();
-                if now >= deadline {
+                let left = deadline.map_or(Duration::from_secs(3600), |d| {
+                    d.saturating_duration_since(Instant::now())
+                });
+                if left.is_zero() {
                     return None;
                 }
                 if !*guard {
-                    let _ = cv.wait_timeout(guard, deadline - now);
+                    let _ = cv.wait_timeout(guard, left);
                 } else {
                     // Exited per the watcher; the zombie is reapable immediately.
                     drop(guard);
@@ -605,20 +773,33 @@ mod unix {
             self.drain_into(&mut out);
             out
         }
+        /// Never blocks: what the terminal cannot take now is queued and written in order by
+        /// a background thread. A write that would overfill the queue is refused whole.
         fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
-            let master = self.master.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
-            while !bytes.is_empty() {
+            let mut master: &File = self.master.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
+            let mut pending = self.input.lock();
+            if pending.closed {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if pending.bytes.len().saturating_add(bytes.len()) > MAX_PENDING_INPUT {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "terminal input queue is full",
+                ));
+            }
+            // Only write directly when nothing is waiting ahead of these bytes.
+            while pending.bytes.is_empty() && !bytes.is_empty() {
                 match master.write(bytes) {
                     Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                     Ok(n) => bytes = &bytes[n..],
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        if !ready(master.as_raw_fd(), 4, 50)? {
-                            return Err(e);
-                        }
-                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) => return Err(e),
                 }
+            }
+            if !bytes.is_empty() {
+                pending.bytes.extend(bytes);
+                self.input.queued.notify_one();
             }
             Ok(())
         }
@@ -630,8 +811,9 @@ mod unix {
             self.exit_status().is_none()
         }
         fn needs_poll(&mut self) -> bool {
-            self.is_alive()
-                || !self.drained && self.reader.as_ref().is_some_and(|t| !t.is_finished())
+            self.shared.waker.is_none()
+                && (self.is_alive()
+                    || !self.drained && self.reader.as_ref().is_some_and(|t| !t.is_finished()))
         }
     }
 
@@ -649,24 +831,39 @@ mod unix {
     impl Drop for PosixPty {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
+            {
+                // Taken so the writer cannot miss the wake between its check and its wait.
+                let _pending = self.input.lock();
+                self.input.queued.notify_all();
+            }
+            // Signal first, so the grace period covers the joins below. An exited leader can
+            // leave members behind: its id stays theirs while no new process has it.
+            let running = self.exit_status().is_none();
+            if running || group_alive(self.pid) && !process_exists(self.pid) {
+                let _ = signal_process_group(self.pid, GroupSignal::Hup);
+            }
+            let hung_up = Instant::now();
             if let Some((handle, interrupt)) = self.watcher.take() {
                 interrupt.interrupt();
                 let _ = handle.join();
             }
             self.output.take(); // unblock a full queue before joining
-            if let Some(reader) = self.reader.take() {
-                // The reader has a 50 ms poll timeout and nonblocking reads.
-                let _ = reader.join();
+            for thread in [self.reader.take(), self.writer.take()]
+                .into_iter()
+                .flatten()
+            {
+                // Both poll with a 50 ms timeout and use nonblocking descriptors.
+                let _ = thread.join();
             }
             // Close the master before waiting. A child blocked on terminal output may
             // otherwise never finish tearing down its tty.
             self.master.take();
-            if self.exit_status().is_some() {
+            if !running {
                 return;
             }
-            // The leader is unreaped, so its pid (and group id) cannot be recycled.
-            let _ = signal_process_group(self.pid, GroupSignal::Hup);
-            if reap_within(self, Duration::from_millis(100)) {
+            // The leader was unreaped at the signal, so its pid could not be recycled.
+            let grace = Duration::from_millis(100).saturating_sub(hung_up.elapsed());
+            if reap_within(self, grace) {
                 let _ = signal_process_group(self.pid, GroupSignal::Kill);
                 return;
             }
@@ -761,6 +958,7 @@ mod windows_pty {
         ) -> i32;
         fn ResizePseudoConsole(console: Handle, size: Coord) -> i32;
         fn ClosePseudoConsole(console: Handle);
+        fn TerminateProcess(process: Handle, code: u32) -> i32;
         fn InitializeProcThreadAttributeList(
             list: *mut c_void,
             count: u32,
@@ -815,7 +1013,6 @@ mod windows_pty {
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
     const WAIT_OBJECT_0: u32 = 0;
     const INFINITE: u32 = 0xFFFF_FFFF;
-    const STILL_ACTIVE: u32 = 259;
 
     /// An owned kernel handle that is closed on drop.
     struct Owned(Handle);
@@ -832,35 +1029,29 @@ mod windows_pty {
         }
     }
 
-    fn wide(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    /// Quotes one argument for a `CreateProcessW` command line (MSVCRT rules).
-    fn quote(arg: &str, out: &mut String) {
-        if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
-            out.push_str(arg);
-            return;
+    /// The pseudo console, closed once: when the child exits, on drop, or on a failed spawn.
+    struct Console(Mutex<usize>);
+    impl Console {
+        fn handle(&self) -> std::sync::MutexGuard<'_, usize> {
+            self.0.lock().unwrap_or_else(|p| p.into_inner())
         }
-        out.push('"');
-        let mut backslashes = 0;
-        for c in arg.chars() {
-            match c {
-                '\\' => backslashes += 1,
-                '"' => {
-                    out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
-                    out.push('"');
-                    backslashes = 0;
-                }
-                _ => {
-                    out.extend(std::iter::repeat_n('\\', backslashes));
-                    out.push(c);
-                    backslashes = 0;
-                }
+        /// Ends the output pipe. It may wait for output to be read, so the lock is not held.
+        fn close(&self) {
+            let handle = std::mem::take(&mut *self.handle());
+            if handle != 0 {
+                // SAFETY: taken out of the lock, so it is closed exactly once.
+                unsafe { ClosePseudoConsole(handle as Handle) };
             }
         }
-        out.extend(std::iter::repeat_n('\\', backslashes * 2));
-        out.push('"');
+    }
+    impl Drop for Console {
+        fn drop(&mut self) {
+            self.close();
+        }
+    }
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
     fn environment(cmd: &PtyCommand) -> Vec<u16> {
@@ -914,14 +1105,13 @@ mod windows_pty {
     /// The child runs in a kill-on-close job object, so [`signal_group`](Self::signal_group)
     /// with `Term` or `Kill` ends every descendant. `Int` writes Ctrl+C to the console input.
     pub struct ConPty {
-        console: Handle,
+        console: Arc<Console>,
         input: Owned,
-        process: Owned,
+        process: Arc<Owned>,
         job: Job,
         pid: u32,
         output: Option<Receiver<Vec<u8>>>,
         reader: Option<JoinHandle<()>>,
-        watcher: Option<JoinHandle<()>>,
         shared: Arc<Shared>,
         exit: Option<PtyExit>,
         drained: bool,
@@ -984,14 +1174,10 @@ mod windows_pty {
             drop(out_write);
 
             let spawned = Self::start_process(cmd, console);
-            let (process, pid, job) = match spawned {
-                Ok(v) => v,
-                Err(e) => {
-                    // SAFETY: valid console handle, closed once.
-                    unsafe { ClosePseudoConsole(console) };
-                    return Err(e);
-                }
-            };
+            // Closes the console again if anything below fails.
+            let console = Arc::new(Console(Mutex::new(console as usize)));
+            let (process, pid, job) = spawned?;
+            let process = Arc::new(process);
 
             let (send, recv) = sync_channel::<Vec<u8>>(QUEUE_CHUNKS);
             let shared = Arc::new(Shared {
@@ -1034,17 +1220,19 @@ mod windows_pty {
                 })?;
 
             let watch_shared = shared.clone();
-            let watch_process = Owned(process.0);
-            let watcher = thread::Builder::new()
+            let watch_process = process.clone();
+            let watch_console = console.clone();
+            thread::Builder::new()
                 .name("conpty-exit".into())
                 .spawn(move || {
-                    // SAFETY: the duplicate-free handle stays open until `Owned` drops below.
+                    // SAFETY: the shared handle stays open while this thread holds it.
                     unsafe { WaitForSingleObject(watch_process.0, INFINITE) };
                     let (lock, cv) = &watch_shared.exited;
                     *lock.lock().unwrap_or_else(|p| p.into_inner()) = true;
                     cv.notify_all();
                     watch_shared.wake();
-                    std::mem::forget(watch_process); // the ConPty owns and closes it
+                    // The output pipe stays open until the console is closed.
+                    watch_console.close();
                 })?;
             Ok(Self {
                 console,
@@ -1054,7 +1242,6 @@ mod windows_pty {
                 pid,
                 output: Some(recv),
                 reader: Some(reader),
-                watcher: Some(watcher),
                 shared,
                 exit: None,
                 drained: false,
@@ -1062,6 +1249,8 @@ mod windows_pty {
         }
 
         fn start_process(cmd: &PtyCommand, console: Handle) -> io::Result<(Owned, u32, Job)> {
+            // Refused before anything is allocated.
+            let line = command_line(cmd)?;
             let mut size = 0usize;
             // SAFETY: the first call only reports the required size.
             unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
@@ -1088,12 +1277,6 @@ mod windows_pty {
                 // SAFETY: initialised above.
                 unsafe { DeleteProcThreadAttributeList(list_ptr) };
                 return Err(e);
-            }
-            let mut line = String::new();
-            quote(&cmd.program, &mut line);
-            for a in &cmd.args {
-                line.push(' ');
-                quote(a, &mut line);
             }
             let mut line = wide(OsStr::new(&line));
             let env = environment(cmd);
@@ -1130,7 +1313,9 @@ mod windows_pty {
             let thread = Owned(info.thread);
             // Assign before resuming so no descendant can start outside the job.
             if let Err(e) = job.assign(process.0) {
-                let _ = job.terminate();
+                // It is not in the job, so end it directly rather than leave it suspended.
+                // SAFETY: valid process handle.
+                unsafe { TerminateProcess(process.0, 1) };
                 return Err(e);
             }
             // SAFETY: valid suspended thread handle.
@@ -1185,8 +1370,9 @@ mod windows_pty {
             if self.exit.is_none() {
                 let mut code = 0u32;
                 // SAFETY: valid process handle and out-pointer.
-                if unsafe { GetExitCodeProcess(self.process.0, &mut code) } == 0
-                    || code == STILL_ACTIVE
+                // 259 is both a legal exit code and "still running", so wait first.
+                if unsafe { WaitForSingleObject(self.process.0, 0) } != WAIT_OBJECT_0
+                    || unsafe { GetExitCodeProcess(self.process.0, &mut code) } == 0
                 {
                     return None;
                 }
@@ -1264,8 +1450,12 @@ mod windows_pty {
             self.write_input(bytes)
         }
         fn resize(&mut self, cols: usize, rows: usize) -> io::Result<()> {
-            // SAFETY: valid console handle.
-            let hr = unsafe { ResizePseudoConsole(self.console, coord(cols, rows)) };
+            let console = self.console.handle();
+            if *console == 0 {
+                return Ok(()); // The child has exited.
+            }
+            // SAFETY: the console stays open while the lock is held.
+            let hr = unsafe { ResizePseudoConsole(*console as Handle, coord(cols, rows)) };
             if hr < 0 {
                 Err(io::Error::from_raw_os_error(hr))
             } else {
@@ -1276,8 +1466,9 @@ mod windows_pty {
             self.exit_status().is_none()
         }
         fn needs_poll(&mut self) -> bool {
-            self.is_alive()
-                || !self.drained && self.reader.as_ref().is_some_and(|t| !t.is_finished())
+            self.shared.waker.is_none()
+                && (self.is_alive()
+                    || !self.drained && self.reader.as_ref().is_some_and(|t| !t.is_finished()))
         }
     }
 
@@ -1285,24 +1476,60 @@ mod windows_pty {
         fn drop(&mut self) {
             self.output.take(); // unblocks a reader stalled on a full queue
             let _ = self.job.terminate();
-            let console = self.console as usize;
             // ClosePseudoConsole can wait for pending output on older Windows builds, so
             // never do it on the caller's thread. Closing ends the reader's pipe.
+            let console = self.console.clone();
             let reader = self.reader.take();
-            // The job kill makes the process exit promptly; the watcher must be done with
-            // the process handle before the fields close it.
-            if let Some(w) = self.watcher.take() {
-                let _ = w.join();
-            }
             let _ = thread::Builder::new()
                 .name("conpty-close".into())
                 .spawn(move || {
-                    // SAFETY: the console handle is closed exactly once, here.
-                    unsafe { ClosePseudoConsole(console as Handle) };
+                    console.close();
                     if let Some(r) = reader {
                         let _ = r.join();
                     }
                 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_lines_quote_and_refuse_batch_syntax() {
+        let line = |program: &str, args: &[&str]| {
+            command_line(&PtyCommand::new(program).args(args.iter().copied())).ok()
+        };
+        for (program, args, expected) in [
+            ("a.exe", vec!["b", ""], Some("a.exe b \"\"")),
+            ("a.exe", vec!["\"&calc"], Some("a.exe \"\\\"&calc\"")),
+            ("a.cmd", vec!["--out=x"], Some("a.cmd --out=x")),
+            ("a.cmd", vec!["\"&calc"], None),
+            ("A.BAT. ", vec!["x|y"], None),
+            ("a.bat", vec!["%PATH%"], None),
+            (r"C:\p q\a.cmd", vec!["b c"], None),
+            (r"C:\a&b\x.cmd", vec![], None),
+            ("a.exe", vec!["x\0y"], None),
+            ("a\0.exe", vec![], None),
+        ] {
+            assert_eq!(
+                line(program, &args).as_deref(),
+                expected,
+                "{program} {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn debug_output_names_but_does_not_print_secrets() {
+        let cmd = PtyCommand::new("tool")
+            .args(["--token=s3cret"])
+            .env("API_KEY", "s3cret");
+        let text = format!("{cmd:?}");
+        assert!(
+            text.contains("API_KEY") && !text.contains("s3cret"),
+            "{text}"
+        );
     }
 }
