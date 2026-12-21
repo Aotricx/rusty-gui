@@ -94,14 +94,6 @@ pub(in crate::platform) mod desktop {
             Size::new(size.width as f32, size.height as f32)
         }
 
-        /// Forces the next [`Host::render`] to repaint and report the whole surface
-        /// (window exposure, lost contents).
-        #[cfg_attr(target_os = "windows", allow(dead_code))]
-        pub(in crate::platform) fn invalidate_all(&mut self) {
-            self.presenter.invalidate();
-            self.dirty = true;
-        }
-
         /// Physical rectangles changed by the most recent [`Host::render`]. Empty means the
         /// frame is identical to the previous one and nothing needs presenting.
         pub(in crate::platform) fn damage_rects(&self) -> &[PixelRect] {
@@ -413,6 +405,7 @@ mod x11 {
     use crate::{
         Event, Key, MouseButton, Point, Widget, WindowConfig,
         input::{CursorIcon, committed_text},
+        renderer::PixelRect,
     };
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
@@ -486,6 +479,17 @@ mod x11 {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
+    struct Expose {
+        header: Header,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        count: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Configure {
         header: Header,
         window: Xid,
@@ -516,6 +520,7 @@ mod x11 {
         kind: i32,
         header: Header,
         input: Input,
+        expose: Expose,
         configure: Configure,
         client: Client,
         property: Property,
@@ -743,14 +748,37 @@ mod x11 {
             }
         }
 
-        fn present(&self, host: &mut Host) -> Result<(), String> {
-            host.render()?;
-            // Identical frame: nothing to send to the server.
-            let rects = host.damage_rects().to_vec();
+        fn present(&self, host: &mut Host, exposed: &[Expose]) -> Result<(), String> {
+            let mut rects = Vec::new();
+            if host.dirty {
+                host.render()?;
+                rects.extend_from_slice(host.damage_rects());
+            }
+            // Exposure loses server pixels, never our backing store. Clamp
+            // after processing the batch, which may also contain a resize.
+            let (w, h, pixels) = host.pixels();
+            for e in exposed {
+                let x = e.x.max(0) as u32;
+                let y = e.y.max(0) as u32;
+                let right = (e.x.saturating_add(e.width).max(0) as u32).min(w);
+                let bottom = (e.y.saturating_add(e.height).max(0) as u32).min(h);
+                if x < right
+                    && y < bottom
+                    && !rects.iter().any(|r| {
+                        r.x <= x && r.y <= y && r.x + r.width >= right && r.y + r.height >= bottom
+                    })
+                {
+                    rects.push(PixelRect {
+                        x,
+                        y,
+                        width: right - x,
+                        height: bottom - y,
+                    });
+                }
+            }
             if rects.is_empty() {
                 return Ok(());
             }
-            let (w, h, pixels) = host.pixels();
             unsafe {
                 // ZPixmap, 32-bit scanline padding. Ask Xlib for the native
                 // layout before attaching Rust storage to the image.
@@ -873,6 +901,7 @@ mod x11 {
             ];
             let mut a11y = crate::platform::atspi::AtspiAdapter::connect(&host.a11y_title());
             'running: loop {
+                let mut exposed = Vec::new();
                 // Bound batches so sustained pointer traffic cannot starve frames.
                 for _ in 0..64 {
                     let mut event = XEvent { pad: [0; 24] };
@@ -883,7 +912,7 @@ mod x11 {
                         }
                         (self.x.XNextEvent)(self.display, &mut event);
                         match event.kind {
-                            EXPOSE => host.invalidate_all(),
+                            EXPOSE if event.header.window == self.id => exposed.push(event.expose),
                             CONFIGURE if event.header.window == self.id => {
                                 let e = event.configure;
                                 if e.width > 0 && e.height > 0 {
@@ -948,8 +977,8 @@ mod x11 {
                         a11y = None;
                     }
                 }
-                if host.dirty {
-                    self.present(&mut host)?;
+                if host.dirty || !exposed.is_empty() {
+                    self.present(&mut host, &exposed)?;
                 }
                 // Drawing can enqueue events in Xlib's userspace queue.
                 if unsafe { (self.x.XPending)(self.display) } > 0 {

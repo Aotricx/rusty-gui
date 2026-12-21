@@ -90,6 +90,18 @@ mod win32 {
     }
 
     #[repr(C)]
+    // RGNDATAHEADER followed by a bounded buffer of RECT records.
+    // Fall back to rcPaint when an unusually complex region does not fit.
+    struct RegionData {
+        size: u32,
+        kind: u32,
+        count: u32,
+        bytes: u32,
+        bounds: Rect,
+        rects: [Rect; 64],
+    }
+
+    #[repr(C)]
     struct Class {
         style: u32,
         procedure: unsafe extern "system" fn(Handle, u32, usize, isize) -> isize,
@@ -195,6 +207,7 @@ mod win32 {
         fn DispatchMessageW(msg: *const Message) -> isize;
         fn DefWindowProcW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
         fn PostQuitMessage(code: i32);
+        fn GetUpdateRgn(hwnd: Handle, region: Handle, erase: i32) -> i32;
         fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
         fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;
         fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
@@ -212,6 +225,9 @@ mod win32 {
 
     #[link(name = "gdi32")]
     unsafe extern "system" {
+        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> Handle;
+        fn DeleteObject(object: Handle) -> i32;
+        fn GetRegionData(region: Handle, length: u32, data: *mut RegionData) -> u32;
         fn StretchDIBits(
             dc: Handle,
             x: i32,
@@ -354,6 +370,21 @@ mod win32 {
     impl Window {
         fn paint(&mut self) {
             unsafe {
+                // BeginPaint validates the update region and returns only its
+                // bounding box. Preserve disjoint dirty rectangles first so
+                // distant edits do not force a window-sized staging copy.
+                let mut update: RegionData = std::mem::zeroed();
+                let region = CreateRectRgn(0, 0, 0, 0);
+                let mut parts = None;
+                if !region.is_null() {
+                    const COMPLEX_REGION: i32 = 3;
+                    if GetUpdateRgn(self.hwnd, region, 0) == COMPLEX_REGION
+                        && GetRegionData(region, size_of::<RegionData>() as u32, &mut update) != 0
+                    {
+                        parts = update.rects.get(..update.count as usize);
+                    }
+                    DeleteObject(region);
+                }
                 let mut paint: Paint = std::mem::zeroed();
                 let dc = BeginPaint(self.hwnd, &mut paint);
                 if !dc.is_null() {
@@ -364,50 +395,51 @@ mod win32 {
                         }
                     }
                     let (w, h, data) = self.host.pixels();
-                    // GDI reports the invalid region's bounding box: present only that part.
-                    let x0 = paint.rect.left.clamp(0, w as i32) as u32;
-                    let y0 = paint.rect.top.clamp(0, h as i32) as u32;
-                    let x1 = paint.rect.right.clamp(0, w as i32) as u32;
-                    let y1 = paint.rect.bottom.clamp(0, h as i32) as u32;
-                    if x0 < x1 && y0 < y1 {
-                        let area = PixelRect {
-                            x: x0,
-                            y: y0,
-                            width: x1 - x0,
-                            height: y1 - y0,
-                        };
-                        let full = area.width == w && area.height == h;
-                        let pixels: *const c_void = if full {
-                            data.as_ptr().cast()
-                        } else {
-                            // Tightly packed copy: no ambiguity about DIB source origin.
-                            crop_rect(data, w, &area, &mut self.scratch);
-                            self.scratch.as_ptr().cast()
-                        };
-                        let info = BitmapInfoHeader {
-                            size: size_of::<BitmapInfoHeader>() as u32,
-                            width: area.width as i32,
-                            height: -(area.height as i32),
-                            planes: 1,
-                            bits: 32,
-                            ..Default::default()
-                        };
-                        // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
-                        StretchDIBits(
-                            dc,
-                            area.x as i32,
-                            area.y as i32,
-                            area.width as i32,
-                            area.height as i32,
-                            0,
-                            0,
-                            area.width as i32,
-                            area.height as i32,
-                            pixels,
-                            &info,
-                            0,
-                            0x00cc0020,
-                        );
+                    for rect in parts.unwrap_or_else(|| std::slice::from_ref(&paint.rect)) {
+                        let x0 = rect.left.clamp(0, w as i32) as u32;
+                        let y0 = rect.top.clamp(0, h as i32) as u32;
+                        let x1 = rect.right.clamp(0, w as i32) as u32;
+                        let y1 = rect.bottom.clamp(0, h as i32) as u32;
+                        if x0 < x1 && y0 < y1 {
+                            let area = PixelRect {
+                                x: x0,
+                                y: y0,
+                                width: x1 - x0,
+                                height: y1 - y0,
+                            };
+                            let full = area.width == w && area.height == h;
+                            let pixels: *const c_void = if full {
+                                data.as_ptr().cast()
+                            } else {
+                                // Tightly packed copy: no ambiguity about DIB source origin.
+                                crop_rect(data, w, &area, &mut self.scratch);
+                                self.scratch.as_ptr().cast()
+                            };
+                            let info = BitmapInfoHeader {
+                                size: size_of::<BitmapInfoHeader>() as u32,
+                                width: area.width as i32,
+                                height: -(area.height as i32),
+                                planes: 1,
+                                bits: 32,
+                                ..Default::default()
+                            };
+                            // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
+                            StretchDIBits(
+                                dc,
+                                area.x as i32,
+                                area.y as i32,
+                                area.width as i32,
+                                area.height as i32,
+                                0,
+                                0,
+                                area.width as i32,
+                                area.height as i32,
+                                pixels,
+                                &info,
+                                0,
+                                0x00cc0020,
+                            );
+                        }
                     }
                 }
                 EndPaint(self.hwnd, &paint);

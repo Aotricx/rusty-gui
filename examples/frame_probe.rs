@@ -1,6 +1,7 @@
 //! Script the real gallery through a native window. On macOS run
 //! `RUSTY_GUI_FRAME_STATS=1 ./scripts/dev.sh preview frame_probe`.
 //! Add `RUSTY_GUI_RENDERER=cpu` for the CoreGraphics fallback.
+//! The final four unchanged scenes should log `skip` and zero damage.
 //! Tick deltas are synthetic so each caret sample changes visible pixels.
 pub mod gallery;
 use gallery::GalleryApp;
@@ -44,7 +45,7 @@ impl Widget for Drive {
         self.app.paint(canvas, ctx);
         #[cfg(target_os = "macos")]
         {
-            let done = self.frame >= 120;
+            let done = self.frame >= 124;
             platform::macos::MacWindowExecutor::defer(move |host| {
                 for id in host.ids() {
                     let action = if done {
@@ -63,7 +64,7 @@ impl Widget for Drive {
             self.advance(_ctx);
         }
         EventResponse {
-            request_tick: !cfg!(target_os = "macos") && self.frame < 120,
+            request_tick: !cfg!(target_os = "macos") && self.frame < 124,
             needs_repaint: !cfg!(target_os = "macos"),
             ..EventResponse::IGNORED
         }
@@ -116,6 +117,7 @@ impl Drive {
                     modifiers: Modifiers::default(),
                 });
             }
+            120 => eprintln!("phase unchanged"),
             _ => {}
         }
     }
