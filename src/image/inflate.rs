@@ -9,21 +9,40 @@ struct Bits<'a> {
     pos: usize,
 }
 impl Bits<'_> {
-    fn take(&mut self, count: usize) -> Result<usize> {
-        let mut n = 0;
-        for i in 0..count {
-            let b = *self.bytes.get(self.pos / 8).ok_or(Invalid)?;
-            n |= usize::from((b >> (self.pos % 8)) & 1) << i;
-            self.pos += 1;
+    /// The next bits without consuming them, at least 25; zeros past the end.
+    fn peek(&self) -> u32 {
+        let at = self.pos / 8;
+        let mut word = [0; 4];
+        if let Some(tail) = self.bytes.get(at..) {
+            let n = tail.len().min(4);
+            word[..n].copy_from_slice(&tail[..n]);
         }
-        Ok(n)
+        u32::from_le_bytes(word) >> (self.pos % 8)
+    }
+    fn skip(&mut self, count: usize) -> Result<()> {
+        if count > (self.bytes.len() * 8).saturating_sub(self.pos) {
+            return Err(Invalid);
+        }
+        self.pos += count;
+        Ok(())
+    }
+    /// Reads at most 16 bits.
+    fn take(&mut self, count: usize) -> Result<usize> {
+        let n = self.peek() & ((1u32 << count) - 1);
+        self.skip(count)?;
+        Ok(n as usize)
     }
 }
+
+/// Codes this short are decoded by one table lookup.
+const TABLE_BITS: usize = 9;
 
 // Canonical codes of each length form a consecutive range, ordered by symbol.
 struct Tree {
     counts: [usize; 16],
     symbols: Vec<usize>,
+    /// Indexed by the next `TABLE_BITS` input bits: `symbol << 4 | length`, or zero.
+    table: [u16; 1 << TABLE_BITS],
 }
 impl Tree {
     fn new(lengths: &[usize], allow_single: bool) -> Result<Self> {
@@ -50,9 +69,33 @@ impl Tree {
                 offset[len] += 1;
             }
         }
-        Ok(Self { counts, symbols })
+        let mut table = [0; 1 << TABLE_BITS];
+        let (mut code, mut index) = (0usize, 0usize);
+        for len in 1..=TABLE_BITS {
+            for &symbol in symbols.iter().skip(index).take(counts[len]) {
+                // Codes arrive most significant bit first, the input least significant first.
+                let mut at = code.reverse_bits() >> (usize::BITS as usize - len);
+                while at < table.len() {
+                    table[at] = (symbol << 4 | len) as u16;
+                    at += 1 << len;
+                }
+                code += 1;
+            }
+            index += counts[len];
+            code <<= 1;
+        }
+        Ok(Self {
+            counts,
+            symbols,
+            table,
+        })
     }
     fn read(&self, bits: &mut Bits<'_>) -> Result<usize> {
+        let entry = usize::from(self.table[bits.peek() as usize & ((1 << TABLE_BITS) - 1)]);
+        if entry != 0 {
+            bits.skip(entry & 15)?;
+            return Ok(entry >> 4);
+        }
         let (mut index, mut code) = (0, 0);
         for &count in &self.counts[1..] {
             code = code * 2 + bits.take(1)?;
@@ -158,9 +201,14 @@ fn compressed(
                 if distance > window || distance > out.len() {
                     return Err(Invalid);
                 }
-                // Short distances intentionally overlap the newly appended bytes.
-                for _ in 0..len {
-                    out.push(out[out.len() - distance]);
+                let start = out.len() - distance;
+                if distance >= len {
+                    out.extend_from_within(start..start + len);
+                } else {
+                    // Short distances intentionally overlap the newly appended bytes.
+                    for at in start..start + len {
+                        out.push(out[at]);
+                    }
                 }
             }
             _ => return Err(Invalid),

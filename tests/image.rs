@@ -289,3 +289,11 @@ fn qr_version_boundaries() {
         assert!(QrCode::encode(&vec![0; capacities[9] + 1], level).is_err());
     }
 }
+
+#[test]
+fn a_twelve_megapixel_png_round_trips() {
+    let (w, h) = (4_000, 3_000);
+    let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i % 251) as u8).collect();
+    let bytes = png::encode_rgba(w, h, &rgba);
+    assert_eq!(decode_png(&bytes).unwrap().rgba(), rgba);
+}

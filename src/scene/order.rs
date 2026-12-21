@@ -252,7 +252,6 @@ impl RenderPlan {
     /// among them yields identical pixels.
     #[must_use]
     pub fn build(commands: &[DrawCommand]) -> Self {
-        let levels = assign_levels(commands);
         let n = commands.len();
         let keys: Vec<DrawKey> = commands
             .iter()
@@ -262,11 +261,12 @@ impl RenderPlan {
             })
             .collect();
 
-        // Dependency edges via the bounds index.
+        // Levels and dependency edges from one pass over one bounds index.
         let mut extent: Option<Rect> = None;
         for cmd in commands.iter().filter(|c| draws(c)) {
             extent = Some(union_rect(extent, cmd.bounds));
         }
+        let mut levels = vec![0u32; n];
         let mut succ: Vec<Vec<u32>> = vec![Vec::new(); n];
         let mut preds = vec![0u32; n];
         if let Some(extent) = extent {
@@ -277,14 +277,17 @@ impl RenderPlan {
                     continue;
                 }
                 let rect = cmd.bounds.inflate(OVERLAP_MARGIN);
+                let mut level = 0;
                 index.for_each_overlapping(rect, |j| {
                     if stamp[j as usize] != i as u32 {
                         stamp[j as usize] = i as u32;
                         succ[j as usize].push(i as u32);
                         preds[i] += 1;
+                        level = level.max(levels[j as usize] + 1);
                     }
                 });
-                index.insert(rect, levels[i], i as u32);
+                levels[i] = level;
+                index.insert(rect, level, i as u32);
             }
         }
 

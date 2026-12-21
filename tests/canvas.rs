@@ -224,3 +224,83 @@ fn empty_images_and_oversized_frames_are_no_ops() {
             .is_empty()
     );
 }
+
+#[test]
+fn huge_text_rasterizes_only_what_shows() {
+    let run = |text: String, size: f32| {
+        CanvasText::new(
+            text,
+            Point::new(10., 10.),
+            size,
+            rusty_gui::FontWeight::Regular,
+            Color::WHITE,
+        )
+    };
+    let mut frame = Frame::new(Size::new(800., 600.), 2.);
+    frame.with_clip(Rect::new(0., 0., 800., 600.), |f| {
+        f.text(run("H".into(), 1e6));
+        f.text(run("m".repeat(1 << 16), 16.));
+        f.text(run("never".into(), f32::NAN));
+    });
+    frame.rotate(0.3);
+    frame.text(run("m".repeat(1 << 16), 1e6));
+    let image = frame.into_geometry().image();
+    assert!(image.rgba().chunks_exact(4).any(|p| p[3] != 0));
+}
+
+#[test]
+fn text_magnified_eight_times_is_rasterized_at_its_final_size() {
+    if !rusty_gui::font::has_system_truetype() {
+        return;
+    }
+    let size = Size::new(200., 100.);
+    let draw = |zoom: f32| {
+        let mut frame = Frame::new(size, 2.);
+        frame.with_transform(Transform2D::scale(zoom, zoom), |f| {
+            f.text(CanvasText::new(
+                "Ho",
+                Point::new(80. / zoom, 16. / zoom),
+                32. / zoom,
+                rusty_gui::FontWeight::Regular,
+                Color::WHITE,
+            ));
+        });
+        frame.into_geometry().image()
+    };
+    let (direct, zoomed) = (draw(1.), draw(8.));
+    let inked = direct.rgba().chunks_exact(4).filter(|p| p[3] > 0).count();
+    let differing = direct
+        .rgba()
+        .chunks_exact(4)
+        .zip(zoomed.rgba().chunks_exact(4))
+        .filter(|(a, b)| a[3].abs_diff(b[3]) > 64)
+        .count();
+    assert!(
+        inked > 0 && differing * 25 < inked,
+        "{differing} of {inked}"
+    );
+}
+
+#[test]
+fn the_far_edges_belong_to_the_neighbour() {
+    let mut h = HeadlessHost::new(
+        VectorCanvas::new(Pen),
+        Theme::default_dark(),
+        180,
+        120,
+        2.,
+        false,
+    );
+    let bounds = h.layout().bounds;
+    for pos in [
+        Point::new(bounds.right(), bounds.y + 1.),
+        Point::new(bounds.x + 1., bounds.bottom()),
+    ] {
+        let press = Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+        };
+        assert!(!h.dispatch(&press).handled, "{pos:?}");
+    }
+}

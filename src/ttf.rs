@@ -7,6 +7,15 @@
 //! coverage for crisp, FreeType-grade anti-aliasing at any logical size and HiDPI scale.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Components one compound glyph may expand to, over all nesting levels.
+const MAX_COMPONENTS: usize = 256;
+/// Largest glyph bitmap side and area rasterized; anything bigger is left blank.
+const MAX_RASTER_SIDE: f32 = 8192.;
+const MAX_RASTER_AREA: f32 = (1 << 24) as f32;
+/// Kerning pairs read from one font.
+const MAX_KERN_PAIRS: usize = 1 << 18;
 
 /// A single rasterized anti-aliased glyph bitmap in physical pixels.
 #[derive(Debug, Clone)]
@@ -27,7 +36,8 @@ pub struct RasterGlyph {
 
 /// Parsed TrueType face referencing owned font file bytes.
 pub struct TrueTypeFont {
-    data: Vec<u8>,
+    /// Shared by the faces of one collection file.
+    data: Arc<Vec<u8>>,
     units_per_em: u16,
     ascent: i16,
     descent: i16,
@@ -46,6 +56,11 @@ impl TrueTypeFont {
     /// Parses a `.ttf` file or the specified face index (`face_index`) inside a `.ttc` collection.
     #[must_use]
     pub fn from_bytes(data: Vec<u8>, face_index: usize) -> Option<Self> {
+        Self::from_shared(Arc::new(data), face_index)
+    }
+
+    /// [`Self::from_bytes`] without copying a file several faces come from.
+    pub(crate) fn from_shared(data: Arc<Vec<u8>>, face_index: usize) -> Option<Self> {
         let sfnt_off = if data.len() >= 12 && &data[0..4] == b"ttcf" {
             let num_fonts = read_u32(&data, 8)? as usize;
             if face_index >= num_fonts {
@@ -80,7 +95,7 @@ impl TrueTypeFont {
         let (cmap_off, _) = *tables.get(b"cmap")?;
 
         let units_per_em = read_u16(&data, head_off + 18)?;
-        if units_per_em == 0 {
+        if !(16..=16384).contains(&units_per_em) {
             return None;
         }
         let index_to_loc_format = read_i16(&data, head_off + 50)?;
@@ -186,6 +201,65 @@ impl TrueTypeFont {
         best_subtable
     }
 
+    /// The glyph drawing `ch`, when this face has one with an outline (whitespace needs none).
+    pub(crate) fn drawable(&self, ch: char) -> Option<u16> {
+        let id = self.glyph_index(ch);
+        (id != 0 && (ch.is_whitespace() || self.has_outline(id))).then_some(id)
+    }
+
+    /// Merged ranges of the characters [`Self::drawable`] accepts, so a face that is dropped
+    /// can be found again.
+    pub(crate) fn coverage(&self) -> Vec<(u32, u32)> {
+        let Some((fmt, sub_off)) = self.cmap else {
+            return Vec::new();
+        };
+        let mut segments = Vec::new();
+        if fmt == 12 {
+            let count = read_u32(&self.data, sub_off + 12).unwrap_or(0) as usize;
+            for i in 0..count.min(1 << 16) {
+                let rec = sub_off + 16 + i * 12;
+                let (Some(start), Some(end)) =
+                    (read_u32(&self.data, rec), read_u32(&self.data, rec + 4))
+                else {
+                    break;
+                };
+                segments.push((start, end));
+            }
+        } else {
+            let count = usize::from(read_u16(&self.data, sub_off + 6).unwrap_or(0)) / 2;
+            let ends = sub_off + 14;
+            let starts = ends + count * 2 + 2;
+            for i in 0..count {
+                let (Some(start), Some(end)) = (
+                    read_u16(&self.data, starts + i * 2),
+                    read_u16(&self.data, ends + i * 2),
+                ) else {
+                    break;
+                };
+                segments.push((u32::from(start), u32::from(end)));
+            }
+        }
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        // Bounds the walk when a malformed table repeats or widens its segments.
+        let mut budget = 1usize << 18;
+        for (start, end) in segments {
+            for cp in start..=end.min(0x10_FFFF) {
+                if budget == 0 {
+                    return out;
+                }
+                budget -= 1;
+                if char::from_u32(cp).and_then(|c| self.drawable(c)).is_none() {
+                    continue;
+                }
+                match out.last_mut() {
+                    Some(last) if last.1 + 1 == cp => last.1 = cp,
+                    _ => out.push((cp, cp)),
+                }
+            }
+        }
+        out
+    }
+
     /// Returns horizontal advance width in pixels for `glyph_id` at `px_size`.
     #[must_use]
     pub fn advance_px(&self, glyph_id: u16, px_size: f32) -> f32 {
@@ -216,7 +290,14 @@ impl TrueTypeFont {
     pub fn rasterize(&self, glyph_id: u16, px_size: f32, extra_weight_px: f32) -> RasterGlyph {
         let advance = self.advance_px(glyph_id, px_size);
         let mut contours = Vec::new();
-        self.collect_contours(glyph_id, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut contours);
+        let mut components = MAX_COMPONENTS;
+        self.collect_contours(
+            glyph_id,
+            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            0,
+            &mut components,
+            &mut contours,
+        );
 
         if contours.is_empty() {
             return RasterGlyph {
@@ -253,7 +334,14 @@ impl TrueTypeFont {
             }
         }
 
-        if edges.is_empty() || !min_x.is_finite() {
+        let (w, h) = (max_x - min_x, max_y - min_y);
+        // False for NaN and infinities too.
+        let fits = w <= MAX_RASTER_SIDE
+            && h <= MAX_RASTER_SIDE
+            && w * h <= MAX_RASTER_AREA
+            && min_x.abs() <= 1e6
+            && min_y.abs() <= 1e6;
+        if edges.is_empty() || !fits {
             return RasterGlyph {
                 width: 0,
                 height: 0,
@@ -326,6 +414,7 @@ impl TrueTypeFont {
         glyph_id: u16,
         transform: [f32; 6],
         depth: u8,
+        components: &mut usize,
         out: &mut Vec<Vec<OutlinePoint>>,
     ) {
         if depth > 6 {
@@ -345,7 +434,7 @@ impl TrueTypeFont {
                 out,
             );
         } else if num_contours < 0 {
-            self.parse_compound_glyph(&self.data[start..end], transform, depth, out);
+            self.parse_compound_glyph(&self.data[start..end], transform, depth, components, out);
         }
     }
 
@@ -354,6 +443,7 @@ impl TrueTypeFont {
         slice: &[u8],
         parent: [f32; 6],
         depth: u8,
+        components: &mut usize,
         out: &mut Vec<Vec<OutlinePoint>>,
     ) {
         const ARG_1_AND_2_ARE_WORDS: u16 = 0x0001;
@@ -438,7 +528,11 @@ impl TrueTypeFont {
 
             let local = [a, b, c, d, dx, dy];
             let combined = mul_affine(parent, local);
-            self.collect_contours(sub_glyph, combined, depth + 1, out);
+            if *components == 0 {
+                break;
+            }
+            *components -= 1;
+            self.collect_contours(sub_glyph, combined, depth + 1, components, out);
 
             if (flags & MORE_COMPONENTS) == 0 {
                 break;
@@ -873,6 +967,7 @@ fn parse_kern_table(data: &[u8], kern_off: usize, out: &mut HashMap<(u16, u16), 
         return;
     };
     let mut pos = kern_off + 4;
+    let mut budget = MAX_KERN_PAIRS;
     for _ in 0..num_tables {
         let Some(length) = read_u16(data, pos + 2) else {
             break;
@@ -880,12 +975,18 @@ fn parse_kern_table(data: &[u8], kern_off: usize, out: &mut HashMap<(u16, u16), 
         let Some(coverage) = read_u16(data, pos + 4) else {
             break;
         };
+        // Shorter than its own header, the next subtable would be this one again.
+        if length < 6 {
+            break;
+        }
         let format = coverage >> 8;
         let is_horizontal = (coverage & 0x0001) != 0;
         let is_minimum = (coverage & 0x0002) != 0;
         if format == 0 && is_horizontal && !is_minimum {
             if let Some(n_pairs) = read_u16(data, pos + 6) {
                 let mut pair_pos = pos + 14;
+                let n_pairs = usize::from(n_pairs).min(budget);
+                budget -= n_pairs;
                 for _ in 0..n_pairs {
                     if let (Some(l), Some(r), Some(v)) = (
                         read_u16(data, pair_pos),
@@ -914,4 +1015,148 @@ fn read_i16(data: &[u8], offset: usize) -> Option<i16> {
 fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
     let bytes = data.get(offset..offset + 4)?;
     Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+/// Minimal fonts built in memory for tests.
+#[cfg(test)]
+pub(crate) mod testfont {
+    fn words(out: &mut Vec<u8>, values: &[u16]) {
+        for v in values {
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+
+    /// A 500-unit square.
+    pub(crate) fn square() -> Vec<u8> {
+        let mut g = Vec::new();
+        words(&mut g, &[1, 0, 0, 500, 500, 3, 0]);
+        g.extend_from_slice(&[1; 4]);
+        words(&mut g, &[0, 500, 0, 0u16.wrapping_sub(500)]);
+        words(&mut g, &[0, 0, 500, 0]);
+        g
+    }
+
+    /// Glyph 0 is empty and `glyphs` follow it; every one of `chars` (sorted, below U+FFFF)
+    /// maps to glyph 1.
+    pub(crate) fn build(
+        chars: &[char],
+        units_per_em: u16,
+        glyphs: &[Vec<u8>],
+        kern: Option<Vec<u8>>,
+    ) -> Vec<u8> {
+        let count = glyphs.len() as u16 + 1;
+        let mut head = vec![0; 54];
+        head[18..20].copy_from_slice(&units_per_em.to_be_bytes());
+        let mut hhea = vec![0; 36];
+        hhea[34..36].copy_from_slice(&count.to_be_bytes());
+        let mut hmtx = Vec::new();
+        for _ in 0..count {
+            words(&mut hmtx, &[600, 0]);
+        }
+        let mut maxp = vec![0; 6];
+        maxp[4..6].copy_from_slice(&count.to_be_bytes());
+        let mut loca = Vec::new();
+        let mut glyf = Vec::new();
+        words(&mut loca, &[0, 0]);
+        for glyph in glyphs {
+            glyf.extend_from_slice(glyph);
+            words(&mut loca, &[(glyf.len() / 2) as u16]);
+        }
+        let mut codes: Vec<u16> = chars.iter().map(|&c| c as u16).collect();
+        codes.push(0xffff);
+        let segments = codes.len() as u16;
+        let mut cmap = Vec::new();
+        words(&mut cmap, &[0, 1, 3, 1, 0, 12]);
+        words(&mut cmap, &[4, 16 + segments * 8, 0, segments * 2, 0, 0, 0]);
+        words(&mut cmap, &codes);
+        words(&mut cmap, &[0]);
+        words(&mut cmap, &codes);
+        for &c in &codes {
+            // The closing segment maps to glyph 0.
+            let delta = if c == 0xffff { 1 } else { 1u16.wrapping_sub(c) };
+            words(&mut cmap, &[delta]);
+        }
+        cmap.resize(cmap.len() + codes.len() * 2, 0);
+
+        let mut tables = vec![
+            (*b"head", head),
+            (*b"hhea", hhea),
+            (*b"hmtx", hmtx),
+            (*b"maxp", maxp),
+            (*b"loca", loca),
+            (*b"glyf", glyf),
+            (*b"cmap", cmap),
+        ];
+        tables.extend(kern.map(|k| (*b"kern", k)));
+        let mut font = Vec::new();
+        words(&mut font, &[1, 0, tables.len() as u16, 0, 0, 0]);
+        let mut offset = 12 + tables.len() * 16;
+        for (tag, data) in &tables {
+            font.extend_from_slice(tag);
+            for v in [0, offset as u32, data.len() as u32] {
+                font.extend_from_slice(&v.to_be_bytes());
+            }
+            offset += data.len();
+        }
+        for (_, data) in tables {
+            font.extend(data);
+        }
+        font
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(upem: u16, glyphs: &[Vec<u8>], kern: Option<Vec<u8>>) -> Option<TrueTypeFont> {
+        TrueTypeFont::from_bytes(testfont::build(&['A', 'C'], upem, glyphs, kern), 0)
+    }
+
+    #[test]
+    fn a_built_font_maps_and_covers_its_characters() {
+        let font = parse(1000, &[testfont::square()], None);
+        let Some(font) = font else {
+            panic!("the test font parses");
+        };
+        assert_eq!((font.glyph_index('A'), font.glyph_index('B')), (1, 0));
+        assert_eq!(font.coverage(), vec![(65, 65), (67, 67)]);
+        assert!(!font.rasterize(1, 100., 0.).coverage.is_empty());
+    }
+
+    #[test]
+    fn absurd_units_and_raster_sizes_are_refused() {
+        for upem in [0, 1, 15, 16385] {
+            assert!(parse(upem, &[testfont::square()], None).is_none(), "{upem}");
+        }
+        let font = parse(16, &[testfont::square()], None);
+        let glyph = font.map(|f| f.rasterize(1, 4096., 0.));
+        assert!(glyph.is_some_and(|g| g.width == 0 && g.coverage.is_empty()));
+    }
+
+    #[test]
+    fn a_glyph_made_of_itself_stops_at_a_component_budget() {
+        // Compound glyph 2: a hundred copies of glyph 2.
+        let mut compound = vec![0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
+        for i in 0..100 {
+            let flags: u16 = if i == 99 { 0x0002 } else { 0x0022 };
+            compound.extend_from_slice(&flags.to_be_bytes());
+            compound.extend_from_slice(&[0, 2, 0, 0]);
+        }
+        let font = parse(1000, &[testfont::square(), compound], None);
+        let started = std::time::Instant::now();
+        assert!(font.is_some_and(|f| f.rasterize(2, 16., 0.).width == 0));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_kern_subtable_of_no_length_is_not_reread() {
+        let mut kern = Vec::new();
+        for v in [0u16, u16::MAX, 0, 0, 1, u16::MAX, 0, 0, 0] {
+            kern.extend_from_slice(&v.to_be_bytes());
+        }
+        let started = std::time::Instant::now();
+        assert!(parse(1000, &[testfont::square()], Some(kern)).is_some());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
 }
