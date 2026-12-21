@@ -375,6 +375,7 @@ unsafe extern "C" {
     fn object_getIvar(obj: Id, ivar: *mut c_void) -> Id;
     fn object_setIvar(obj: Id, ivar: *mut c_void, value: Id);
     fn object_getClass(obj: Id) -> Id;
+    fn class_getMethodImplementation(cls: Id, sel: Sel) -> *const c_void;
 }
 
 #[link(name = "AppKit", kind = "framework")]
@@ -446,6 +447,11 @@ const BOOL_SETTER: &CStr = if cfg!(target_arch = "aarch64") {
     c"v@:c"
 };
 
+const SETTABLE: &CStr = if cfg!(target_arch = "aarch64") {
+    c"B@:@"
+} else {
+    c"c@:@"
+};
 const SELECTOR_ALLOWED: &CStr = if cfg!(target_arch = "aarch64") {
     c"B@::"
 } else {
@@ -822,6 +828,32 @@ extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
     to_bool(with_node(this, |_, n, _| selector_allowed(name, &n.actions)).unwrap_or(false))
 }
 
+/// The setter behind an attribute that not every element lets a client change.
+fn attribute_setter(attribute: &str) -> Option<&'static str> {
+    match attribute {
+        "AXValue" => Some("setAccessibilityValue:"),
+        "AXSelectedText" => Some("setAccessibilitySelectedText:"),
+        "AXSelectedTextRange" => Some("setAccessibilitySelectedTextRange:"),
+        _ => None,
+    }
+}
+
+/// AppKit calls every attribute with a setter settable. Answering for the text attributes tells
+/// a client which writes are refused. The write itself still reports success, as AppKit only
+/// learns of a failure from an exception, which must not unwind through Rust.
+extern "C" fn el_settable(this: Id, cmd: Sel, attribute: Id) -> Bool {
+    if let Some(setter) = attribute_setter(&string(attribute)) {
+        return to_bool(
+            with_node(this, |_, n, _| selector_allowed(setter, &n.actions)).unwrap_or(false),
+        );
+    }
+    unsafe {
+        let base = class_getMethodImplementation(cls("NSAccessibilityElement"), cmd);
+        let base: unsafe extern "C" fn(Id, Sel, Id) -> Bool = std::mem::transmute(base);
+        base(this, cmd, attribute)
+    }
+}
+
 fn register_element_class() {
     ELEMENT_CLASS.call_once(|| unsafe {
         let class = objc_allocateClassPair(
@@ -961,6 +993,11 @@ fn register_element_class() {
                 "accessibilityStringForRange:",
                 el_string_for_range as *const c_void,
                 c"@@:{_NSRange=QQ}",
+            ),
+            (
+                "accessibilityIsAttributeSettable:",
+                el_settable as *const c_void,
+                SETTABLE,
             ),
             (
                 "isAccessibilitySelectorAllowed:",
