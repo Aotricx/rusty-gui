@@ -290,3 +290,62 @@ fn hidden_children_do_not_ask_for_ticks() {
         assert!(!widget.wants_tick());
     }
 }
+
+#[test]
+fn the_child_focus_moves_away_from_is_told() {
+    let theme = Theme::default_dark();
+    type Build = fn(Probe, Probe) -> Box<dyn Widget>;
+    let cases: [Build; 3] = [
+        |a, b| Box::new(Column::new().push(a).push(b)),
+        |a, b| {
+            let mut grid = PaneGrid::new(a);
+            let first = grid.first_pane();
+            grid.split(first, rusty_gui::layout_engine::Axis::Horizontal, b);
+            Box::new(grid)
+        },
+        |a, b| {
+            Box::new(
+                BalancedGrid::new()
+                    .with_cell("a", Box::new(a))
+                    .with_cell("b", Box::new(b)),
+            )
+        },
+    ];
+    for build in cases {
+        let (first, first_log) = Probe::new();
+        let (second, second_log) = Probe::new();
+        let (a, b) = (first.id, second.id);
+        let mut tree = build(first, second);
+        let view = Rect::new(0., 0., 900., 640.);
+        let c = UiContext {
+            focused: Some(tree.id()),
+            ..context(&theme)
+        };
+        let node = tree.layout(view, &c);
+        let (a, b) = (find(&node, a).unwrap(), find(&node, b).unwrap());
+        tree.handle_event(&press(a.center()), &c);
+        tree.handle_event(&press(b.center()), &c);
+        assert_eq!(first_log.borrow().events.last(), Some(&Event::FocusLost));
+        assert!(!second_log.borrow().events.contains(&Event::FocusLost));
+    }
+}
+
+#[test]
+fn a_pane_the_pointer_leaves_gets_the_move() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    let (first, first_log) = Probe::new();
+    let (second, _) = Probe::new();
+    let (a, b) = (first.id, second.id);
+    let mut grid = PaneGrid::new(first);
+    let pane = grid.first_pane();
+    grid.split(pane, rusty_gui::layout_engine::Axis::Horizontal, second);
+    let node = grid.layout(view(), &c);
+    let (a, b) = (find(&node, a).unwrap(), find(&node, b).unwrap());
+    grid.handle_event(&Event::PointerMove(a.center()), &c);
+    grid.handle_event(&Event::PointerMove(b.center()), &c);
+    assert_eq!(
+        first_log.borrow().events.last(),
+        Some(&Event::PointerMove(b.center()))
+    );
+}

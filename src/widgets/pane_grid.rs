@@ -108,6 +108,8 @@ pub struct PaneGrid {
     maximized: Option<WidgetId>,
     focused: Option<WidgetId>,
     hover: Option<WidgetId>,
+    /// Pane the pointer was last over, which is owed a move when the pointer leaves it.
+    pointed: Option<WidgetId>,
     captured: Option<WidgetId>,
     drag: Option<(Handle, Point)>,
 }
@@ -126,6 +128,7 @@ impl PaneGrid {
             maximized: None,
             focused: None,
             hover: None,
+            pointed: None,
             captured: None,
             drag: None,
         }
@@ -177,6 +180,7 @@ impl PaneGrid {
         self.maximized = None;
         self.focused = None;
         self.hover = None;
+        self.pointed = None;
         self.captured = None;
         self.drag = None;
         self.panes.clear();
@@ -237,18 +241,24 @@ impl Widget for PaneGrid {
             return crate::widget::keyboard_action(self, target, action, c);
         }
         let ctx = self.context(c);
+        let mut claim = None;
         for (id, _) in &self.panes {
             if let Some(w) = self.widgets.get_mut(id) {
                 let response = w.handle_accessibility_action(target, action, &ctx);
                 if super::claimed(&response) {
-                    if response.request_focus {
-                        self.focused = Some(*id);
-                    }
-                    return response;
+                    claim = Some((*id, response));
+                    break;
                 }
             }
         }
-        EventResponse::IGNORED
+        let Some((id, mut response)) = claim else {
+            return EventResponse::IGNORED;
+        };
+        if response.request_focus {
+            let previous = self.focused.replace(id);
+            self.blur(previous, c, &mut response);
+        }
+        response
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -326,12 +336,36 @@ impl Widget for PaneGrid {
             .ime_cursor_rect(&self.context(c))
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let previous = self.focused;
+        let mut response = self.route(e, c);
+        self.blur(previous, c, &mut response);
+        response
+    }
+}
+impl PaneGrid {
+    /// Tells the pane focus moved away from.
+    fn blur(&mut self, previous: Option<WidgetId>, c: &UiContext<'_>, result: &mut EventResponse) {
+        let Some(old) = previous.filter(|&old| self.focused != Some(old)) else {
+            return;
+        };
+        let ctx = UiContext {
+            focused: self.focused,
+            ..*c
+        };
+        if let Some(w) = self.widgets.get_mut(&old) {
+            let response = w.handle_event(&Event::FocusLost, &ctx);
+            result.needs_repaint |= response.needs_repaint;
+            result.request_tick |= response.request_tick;
+        }
+    }
+    fn route(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let ctx = self.context(c);
         if matches!(e, Event::FocusLost | Event::Resize(_) | Event::Tick { .. }) {
             if matches!(e, Event::FocusLost) {
                 self.drag = None;
                 self.captured = None;
                 self.hover = None;
+                self.pointed = None;
             }
             let mut response = EventResponse::IGNORED;
             for (id, _) in &self.panes {
@@ -418,6 +452,18 @@ impl Widget for PaneGrid {
             let hover = handle.map(|h| h.id);
             result.needs_repaint = self.hover != hover;
             self.hover = hover;
+            let over = self.captured.or_else(|| {
+                let p = pos.filter(|_| handle.is_none())?;
+                self.panes
+                    .iter()
+                    .find_map(|&(id, r)| r.contains_half_open(p).then_some(id))
+            });
+            if self.pointed != over {
+                if let Some(w) = self.pointed.and_then(|id| self.widgets.get_mut(&id)) {
+                    result = result.merge(w.handle_event(e, &ctx));
+                }
+                self.pointed = over;
+            }
         }
         if let Some(h) = handle.filter(|_| self.captured.is_none()) {
             if let Event::PointerDown {

@@ -270,14 +270,16 @@ impl Widget for Cells {
     ) -> EventResponse {
         let ctx = self.child_context(c);
         for i in 0..self.cells.len() {
-            let response = self.cells[i]
+            let mut response = self.cells[i]
                 .child
                 .handle_accessibility_action(target, action, &ctx);
             if super::claimed(&response) {
                 if response.request_focus {
+                    let previous = self.focus.clone();
                     let key = self.cells[i].key.clone();
                     self.set_focus(Some(key));
                     self.active = true;
+                    self.blur(previous.as_deref(), c, &mut response);
                 }
                 return response;
             }
@@ -339,6 +341,39 @@ impl Widget for Cells {
     }
 
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        let previous = self.focus.clone();
+        let mut response = self.route(e, c);
+        self.blur(previous.as_deref(), c, &mut response);
+        response
+    }
+
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        if !self.active {
+            return None;
+        }
+        self.cells
+            .get(self.focus_index()?)?
+            .child
+            .ime_cursor_rect(&self.child_context(c))
+    }
+}
+
+impl Cells {
+    /// Tells the cell focus moved away from.
+    fn blur(&mut self, previous: Option<&str>, c: &UiContext<'_>, result: &mut EventResponse) {
+        let Some(old) = previous.filter(|&old| self.focus.as_deref() != Some(old)) else {
+            return;
+        };
+        let Some(i) = self.index_of(old) else {
+            return;
+        };
+        let ctx = self.child_context(c);
+        let response = self.cells[i].child.handle_event(&Event::FocusLost, &ctx);
+        result.needs_repaint |= response.needs_repaint;
+        result.request_tick |= response.request_tick;
+    }
+
+    fn route(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         if matches!(
             e,
             Event::FocusLost | Event::FocusGained | Event::Tick { .. } | Event::Resize(_)
@@ -379,16 +414,6 @@ impl Widget for Cells {
             }
         }
         result
-    }
-
-    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
-        if !self.active {
-            return None;
-        }
-        self.cells
-            .get(self.focus_index()?)?
-            .child
-            .ime_cursor_rect(&self.child_context(c))
     }
 }
 

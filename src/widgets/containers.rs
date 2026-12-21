@@ -92,6 +92,19 @@ impl Group {
             .collect();
         (spec, items)
     }
+    /// Tells the child focus moved away from, so it drops composition, press and hover.
+    fn blur(&mut self, previous: Option<usize>, c: &UiContext<'_>, result: &mut EventResponse) {
+        let Some(old) = previous.filter(|&old| self.focus != Some(old)) else {
+            return;
+        };
+        let ctx = UiContext {
+            focused: self.focus.map(|i| self.items[i].child.id()),
+            ..*c
+        };
+        let response = self.items[old].child.handle_event(&Event::FocusLost, &ctx);
+        result.needs_repaint |= response.needs_repaint;
+        result.request_tick |= response.request_tick;
+    }
     fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
         if c.is_focused(self.id) {
             UiContext {
@@ -190,12 +203,13 @@ impl Widget for Group {
     ) -> EventResponse {
         let ctx = self.context(c);
         for i in (0..self.items.len()).rev() {
-            let response = self.items[i]
+            let mut response = self.items[i]
                 .child
                 .handle_accessibility_action(target, action, &ctx);
             if super::claimed(&response) {
                 if response.request_focus {
-                    self.focus = Some(i);
+                    let previous = self.focus.replace(i);
+                    self.blur(previous, c, &mut response);
                 }
                 return response;
             }
@@ -240,6 +254,7 @@ impl Widget for Group {
         if matches!(e, Event::PointerUp { .. }) {
             self.capture = None;
         }
+        let previous = self.focus;
         while let Some(i) = target {
             let response = self.items[i].child.handle_event(e, &ctx);
             if matches!(e, Event::PointerDown { .. }) && response.handled {
@@ -281,6 +296,7 @@ impl Widget for Group {
                 result.request_focus = result.handled;
             }
         }
+        self.blur(previous, c, &mut result);
         result
     }
 }
