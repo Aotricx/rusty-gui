@@ -199,6 +199,8 @@ fn line_label(
     if r.is_empty() || text.is_empty() {
         return;
     }
+    // Labels name files, tools and hosts: nothing in them may reorder or hide what is read.
+    let text = &*crate::untrusted::display_text(text);
     let mut measured = font::measure_text(text, size, weight);
     let mut short = String::new();
     let display = if measured.width > r.width + f32::EPSILON * r.right().abs() {
