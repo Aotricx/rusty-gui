@@ -14,7 +14,7 @@ pub struct ComboBox {
     field: SearchField,
     popup: PickList,
     bounds: Rect,
-    options: Vec<(WidgetId, String, String)>,
+    options: Vec<(WidgetId, Rc<str>, String)>,
     matches: Vec<usize>,
     selected: Option<usize>,
     disabled: bool,
@@ -26,8 +26,9 @@ impl ComboBox {
         let options: Vec<_> = options
             .into_iter()
             .map(|s| {
-                let label = s.into();
-                (WidgetId::next(), label.clone(), label.to_lowercase())
+                let label: String = s.into();
+                let folded = label.to_lowercase();
+                (WidgetId::next(), Rc::from(label), folded)
             })
             .collect();
         Self {
@@ -242,7 +243,7 @@ impl Widget for ComboBox {
                         .copied()
                     {
                         self.selected = Some(i);
-                        self.field.set_value(self.options[i].1.clone());
+                        self.field.set_value(self.options[i].1.to_string());
                         self.filter();
                     }
                 }
