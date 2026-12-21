@@ -359,6 +359,8 @@ pub struct DiagramState {
     interaction: Interaction,
     before: Option<Snapshot>,
     history: History,
+    /// The elements of the latest snapshot, which the next one shares.
+    last_snapshot: Vec<Arc<Element>>,
     guides: Vec<Guide>,
     images: ImageCache,
     inbox: images::Inbox,
@@ -394,6 +396,7 @@ impl Default for DiagramState {
             interaction: Interaction::None,
             before: None,
             history: History::default(),
+            last_snapshot: Vec::new(),
             guides: Vec::new(),
             images: ImageCache::new(),
             inbox: images::Inbox::default(),
@@ -439,6 +442,7 @@ impl DiagramState {
     pub fn load(&mut self, scene: Scene) {
         self.scene = scene;
         self.history.clear();
+        self.last_snapshot.clear();
         self.selection.clear();
         self.interaction = Interaction::None;
         self.text = None;
@@ -1077,14 +1081,18 @@ impl DiagramState {
         ((self.next_rand() >> 16) as u32 & 0x7fff_ffff).max(1)
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            elements: self.scene.elements.clone(),
-            selection: self.selection.clone(),
-        }
+    fn snapshot(&mut self) -> Snapshot {
+        let s = Snapshot::sharing(
+            &self.scene.elements,
+            self.selection.clone(),
+            &self.last_snapshot,
+        );
+        self.last_snapshot.clone_from(&s.elements);
+        s
     }
     fn restore(&mut self, s: Snapshot) {
-        self.scene.elements = s.elements;
+        self.scene.elements = s.elements.iter().map(|e| (**e).clone()).collect();
+        self.last_snapshot = s.elements;
         self.selection = s
             .selection
             .into_iter()
@@ -1103,7 +1111,12 @@ impl DiagramState {
     }
     fn finish(&mut self) {
         if let Some(b) = self.before.take() {
-            if b.elements != self.scene.elements {
+            let same = b.elements.len() == self.scene.elements.len()
+                && b.elements
+                    .iter()
+                    .zip(&self.scene.elements)
+                    .all(|(old, new)| **old == *new);
+            if !same {
                 self.history.record(b);
                 self.revision += 1;
                 self.outbox.push(DiagramMessage::Changed);
@@ -3232,6 +3245,29 @@ mod tests {
         assert!(st.scene().elements.is_empty());
         let told = DiagramMessage::SceneRejected(SceneError::TooManyPoints);
         assert!(st.drain_messages().contains(&told));
+    }
+
+    #[test]
+    fn nudging_one_element_of_a_large_scene_does_not_copy_the_rest() {
+        let points = vec!["[1,1]"; 2_000].join(",");
+        let items: Vec<String> = (0..160)
+            .map(|i| format!(r#"{{"id":"e{i}","type":"line","points":[{points}]}}"#))
+            .collect();
+        // About 5 MB of points.
+        let mut st = boxes(&items.join(","));
+        st.set_selection(vec!["e0".into()]);
+        for _ in 0..200 {
+            st.nudge(1., 0.);
+        }
+        let held = st.history.bytes();
+        assert!(held < 20 * 1024 * 1024, "{held}");
+        let mut undone = 0;
+        while st.can_undo() {
+            st.undo();
+            undone += 1;
+        }
+        assert_eq!(undone, 200);
+        assert_eq!(st.scene().elements[0].x, 0.);
     }
 
     #[test]
