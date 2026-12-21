@@ -101,17 +101,21 @@ fn press(pos: Point) -> Event {
 fn closed_and_passive_layers_leave_their_siblings_live() {
     let theme = Theme::default_dark();
     let c = context(&theme);
-    let siblings: [Box<dyn Fn(Column) -> Column>; 3] = [
-        Box::new(|col| col.push(Dialog::new("Closed"))),
-        Box::new(|col| col.push(Tooltip::new("Hidden"))),
-        Box::new(|col| col.push(DesktopView::new("Desktop", AgentPointer::new("Agent")))),
+    type Build = fn(Probe) -> Box<dyn Widget>;
+    let cases: [Build; 3] = [
+        |probe| Box::new(Stack::new().push(probe).push(Dialog::new("Closed"))),
+        |probe| Box::new(Column::new().push(probe).push(Tooltip::new("Hidden"))),
+        |probe| {
+            let desktop = DesktopView::new("Desktop", AgentPointer::new("Agent"));
+            Box::new(Column::new().push(probe).push(desktop))
+        },
     ];
-    for add in siblings {
+    for build in cases {
         let (probe, log) = Probe::new();
         let id = probe.id;
-        let mut column = add(Column::new().push(probe));
-        let target = find(&column.layout(VIEW, &c), id).unwrap().center();
-        assert!(column.handle_event(&press(target), &c).handled);
+        let mut tree = build(probe);
+        let target = find(&tree.layout(VIEW, &c), id).unwrap().center();
+        assert!(tree.handle_event(&press(target), &c).handled);
         assert_eq!(log.borrow().events.len(), 1);
     }
 }
