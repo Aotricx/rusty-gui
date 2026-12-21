@@ -334,3 +334,146 @@ fn word_and_grapheme_movement_cross_blocks() {
     e.step(false, false);
     assert_eq!(e.selection().head, Pos::new(0, 0).max(Pos::new(0, 0)));
 }
+
+fn links(doc: &Doc) -> Vec<String> {
+    doc.blocks
+        .iter()
+        .flat_map(|b| b.runs.iter())
+        .filter_map(|r| r.marks.link.clone())
+        .collect()
+}
+
+#[test]
+fn deeply_nested_markdown_stays_within_a_small_stack() {
+    let worker = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let stars = markdown::parse(&format!("x{}", "*".repeat(200_000)));
+            assert!(stars.plain_text().starts_with('x'));
+            assert!(stars.plain_text().len() > 199_000);
+            let nested = format!("{}x{}", "[".repeat(50_000), "](u)".repeat(50_000));
+            assert!(markdown::parse(&nested).plain_text().contains('x'));
+        })
+        .expect("thread");
+    worker.join().expect("parses without overflowing");
+}
+
+#[test]
+fn unmatched_markdown_openers_stay_linear() {
+    let start = std::time::Instant::now();
+    for opener in [
+        "[", "![", "`", "``a", "*a ", "<u>", "[IMAGE:", "[a](", "_a ", "~~a ",
+    ] {
+        // The leading word keeps a run of backticks from opening a fenced block.
+        let source = format!("x {}", opener.repeat(100_000 / opener.len()));
+        assert!(
+            !markdown::parse(&source).plain_text().is_empty(),
+            "{opener}"
+        );
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[test]
+fn hostile_html_is_read_in_bounded_time_and_memory() {
+    let start = std::time::Instant::now();
+    html::parse(&"&".repeat(1_000_000));
+    html::parse(&"<".repeat(1_000_000));
+    html::parse(&"<b>".repeat(300_000));
+    html::parse(&"<b>x</b>x".repeat(100_000));
+    html::parse(&format!("<pre>{}</pre>", "<i>x</i>y".repeat(100_000)));
+    let long = format!(
+        "<a href=\"{}\">{}",
+        "a".repeat(500_000),
+        "<b>x".repeat(160_000)
+    );
+    assert!(links(&html::parse(&long)).is_empty());
+    let repeated = format!(
+        "<a href=\"{}\">{}",
+        "a".repeat(8_000),
+        "<b>x</b>x".repeat(100_000)
+    );
+    let copied: usize = links(&html::parse(&repeated)).iter().map(String::len).sum();
+    assert!(copied <= 4 * 1024 * 1024, "{copied}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[test]
+fn unsafe_addresses_are_dropped_by_every_reader_and_the_html_writer() {
+    let payloads = [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "\u{1}javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "data:text/html,x",
+        "vbscript:x",
+        "file:///etc/passwd",
+        "//evil.example/x",
+    ];
+    for url in payloads {
+        let entity = url.replace('\t', "&#9;");
+        let mut docs = vec![html::parse(&format!(
+            "<a href=\"{entity}\">x</a><img src=\"{entity}\">"
+        ))];
+        // Markdown ends an address at whitespace, leaving a harmless relative one.
+        if !url.contains('\t') {
+            docs.push(markdown::parse(&format!(
+                "[x]({url}) ![y]({url})\n\n[IMAGE:{url}]"
+            )));
+        }
+        for doc in docs {
+            let out = html::render(&doc);
+            assert!(
+                !out.contains("href") && !out.contains("src="),
+                "{url:?}: {out}"
+            );
+        }
+        // A document built by the host is filtered when it is written.
+        let mut doc = Doc::from_plain("x");
+        doc.blocks[0].runs[0].marks.link = Some(url.into());
+        doc.blocks
+            .push(rusty_gui::richtext::Block::new(BlockKind::Image {
+                src: url.into(),
+                alt: "y".into(),
+            }));
+        let out = html::render(&doc);
+        assert!(
+            !out.contains("href") && !out.contains("src="),
+            "{url:?}: {out}"
+        );
+    }
+}
+
+#[test]
+fn markdown_round_trips_awkward_text() {
+    let mut doc = Doc::from_plain("label]\nq\nsee!\ncode");
+    doc.blocks[0].runs[0].marks.link = Some("https://example.com/a)b".into());
+    doc.blocks[1].runs[0].marks.code = true;
+    doc.blocks[1].runs[0].text = "a`b``c".into();
+    doc.blocks[2].runs[0].marks.code = true;
+    doc.blocks[2].runs[0].text = "`tick`".into();
+    doc.blocks[3] = rusty_gui::richtext::Block::plain(
+        BlockKind::Code { lang: "md".into() },
+        "```\ninner\n````",
+    );
+    doc.blocks
+        .push(rusty_gui::richtext::Block::new(BlockKind::Image {
+            src: "https://example.com/i(.png".into(),
+            alt: "a]b".into(),
+        }));
+    assert_eq!(markdown::parse(&md(&doc)), doc, "{}", md(&doc));
+}
+
+#[test]
+fn html_keeps_bare_angle_brackets_and_bounds_list_depth() {
+    assert_eq!(html::parse("<p>a < b > c</p>").plain_text(), "a < b > c");
+    let deep = html::parse(&format!("{}<li>x</li>", "<ul>".repeat(257)));
+    assert!(deep.blocks.iter().any(|b| b.indent == 4 && b.text() == "x"));
+}
+
+#[test]
+fn replacing_inside_a_character_does_not_panic() {
+    let mut e = typed("a\u{1F600}b");
+    e.replace_flat(2..3, "x");
+    assert_eq!(e.doc().plain_text(), "ax\u{1F600}b");
+}

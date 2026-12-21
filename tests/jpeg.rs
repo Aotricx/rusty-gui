@@ -194,3 +194,43 @@ fn arithmetic_lossless_and_garbage_input_are_rejected() {
     assert!(decode_jpeg(b"\xff\xd8\xff\xd9").is_err());
     assert!(decode_jpeg(&[0xff, 0xd8, 0xff]).is_err());
 }
+
+#[test]
+fn a_scan_that_runs_out_of_data_is_not_padded_forever() {
+    // Sixty-four blocks declared, eight coded, ending on a byte boundary.
+    assert_eq!(
+        decode_jpeg(&flat_gray(64, 64, &[0; 8], 0)).unwrap_err(),
+        ImageError::Invalid
+    );
+}
+
+#[test]
+fn a_thousand_scans_are_refused() {
+    let one = flat_gray(8, 8, &[5], 0);
+    let sos = one.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
+    let mut many = one[..sos].to_vec();
+    for _ in 0..1_000 {
+        many.extend_from_slice(&one[sos..one.len() - 2]);
+    }
+    many.extend([0xff, 0xd9]);
+    assert_eq!(decode_jpeg(&many).unwrap_err(), ImageError::TooLarge);
+}
+
+#[test]
+fn oversized_frames_are_refused_before_decoding() {
+    assert_eq!(
+        decode_jpeg(&flat_gray(8_000, 7_000, &[0], 0)).unwrap_err(),
+        ImageError::TooLarge
+    );
+}
+
+#[test]
+fn an_impossible_dc_size_is_refused() {
+    let mut bad = flat_gray(8, 8, &[0], 0);
+    let dht = bad.windows(2).position(|w| w == [0xff, 0xc4]).unwrap();
+    // The first DC symbol, which the only block uses: fifteen extra bits.
+    bad[dht + 21] = 15;
+    let end = bad.len() - 2;
+    bad.splice(end..end, [0, 0, 0]);
+    assert_eq!(decode_jpeg(&bad).unwrap_err(), ImageError::Invalid);
+}

@@ -115,6 +115,7 @@ pub fn parse_number_list(text: &str) -> Vec<f32> {
 }
 
 /// Parses a length, converting absolute units to pixels. Percentages resolve against `reference`.
+/// `None` when the text is not a length or its pixel value is not finite.
 #[must_use]
 pub fn parse_length(text: &str, reference: f32) -> Option<f32> {
     let text = text.trim();
@@ -130,10 +131,10 @@ pub fn parse_length(text: &str, reference: f32) -> Option<f32> {
         "in" => 96.,
         "em" => 16.,
         "ex" => 8.,
-        "%" => return Some(v / 100. * reference),
+        "%" => return Some(v / 100. * reference).filter(|v| v.is_finite()),
         _ => return None,
     };
-    Some(v * factor)
+    Some(v * factor).filter(|v| v.is_finite())
 }
 
 fn ellipse_arc(

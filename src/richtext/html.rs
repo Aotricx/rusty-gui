@@ -1,5 +1,13 @@
 //! HTML reading and writing for [`Doc`]: the clipboard flavor browsers and word processors exchange.
-use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Marks};
+use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Marks, Run};
+use super::safe_url;
+
+/// Deepest nesting of formatting elements that is tracked.
+const MAX_MARKS: usize = 64;
+/// Longest mention identifier read.
+const MAX_MENTION: usize = 512;
+/// Bytes of link and mention addresses that may be copied into runs while reading one fragment.
+const ADDRESS_BUDGET: usize = 4 * 1024 * 1024;
 
 fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
@@ -24,9 +32,9 @@ fn inline(block: &Block, out: &mut String) {
             out.push_str("\">");
             close.push("</span>");
         }
-        if let Some(url) = &m.link {
+        if let Some(url) = m.link.as_deref().and_then(safe_url) {
             out.push_str("<a href=\"");
-            escape(url, out);
+            escape(&url, out);
             out.push_str("\">");
             close.push("</a>");
         }
@@ -109,11 +117,17 @@ pub fn render(doc: &Doc) -> String {
                 out.push_str("</code></pre>");
             }
             BlockKind::Image { src, alt } => {
-                out.push_str("<p><img src=\"");
-                escape(src, &mut out);
-                out.push_str("\" alt=\"");
-                escape(alt, &mut out);
-                out.push_str("\"></p>");
+                out.push_str("<p>");
+                if let Some(src) = safe_url(src) {
+                    out.push_str("<img src=\"");
+                    escape(&src, &mut out);
+                    out.push_str("\" alt=\"");
+                    escape(alt, &mut out);
+                    out.push_str("\">");
+                } else {
+                    escape(alt, &mut out);
+                }
+                out.push_str("</p>");
             }
             BlockKind::Rule => out.push_str("<hr>"),
             _ => {
@@ -164,9 +178,11 @@ fn decode(text: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
+        // Entities are short: never search the whole remainder for the semicolon.
         match rest
-            .find(';')
-            .filter(|&e| e <= 10)
+            .bytes()
+            .take(11)
+            .position(|b| b == b';')
             .and_then(|e| entity(&rest[1..e]).map(|c| (c, e)))
         {
             Some((c, e)) => {
@@ -187,7 +203,12 @@ fn tokenize(html: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut rest = html;
     while !rest.is_empty() {
-        let Some(lt) = rest.find('<') else {
+        // A `<` that cannot start a tag, as in `a < b`, is text.
+        let tag_at = rest.match_indices('<').map(|(i, _)| i).find(|&i| {
+            rest[i + 1..]
+                .starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+        });
+        let Some(lt) = tag_at else {
             tokens.push(Token::Text(decode(rest)));
             break;
         };
@@ -283,6 +304,8 @@ struct Builder {
     quote: usize,
     pre: bool,
     skip: usize,
+    /// What is left of [`ADDRESS_BUDGET`].
+    addresses: usize,
 }
 
 impl Builder {
@@ -294,7 +317,7 @@ impl Builder {
         }
     }
     fn indent(&self) -> u8 {
-        (self.lists.len().saturating_sub(1) as u8).min(MAX_INDENT)
+        self.lists.len().saturating_sub(1).min(MAX_INDENT as usize) as u8
     }
     fn close(&mut self) {
         if let Some(mut b) = self.cur.take() {
@@ -307,10 +330,7 @@ impl Builder {
             let keep =
                 !b.is_empty() || b.kind.is_list() || matches!(b.kind, BlockKind::Code { .. });
             if keep {
-                let runs = std::mem::take(&mut b.runs);
-                for r in runs {
-                    b.insert(b.len(), &r.text, &r.marks);
-                }
+                b.normalize();
                 self.blocks.push(b);
             }
         }
@@ -332,16 +352,38 @@ impl Builder {
         self.cur
             .get_or_insert_with(|| Block::new(BlockKind::Paragraph))
     }
+    /// Appends to the current block, joining equal neighbours so marks are not copied per token.
+    fn append(&mut self, text: &str, styled: bool) {
+        self.current();
+        let unstyled = Marks::default();
+        let marks = match self.marks.last() {
+            Some(m) if styled => &m.1,
+            _ => &unstyled,
+        };
+        let Some(block) = self.cur.as_mut() else {
+            return;
+        };
+        if let Some(last) = block.runs.last_mut().filter(|r| r.marks == *marks) {
+            last.text.push_str(text);
+            return;
+        }
+        let mut marks = marks.clone();
+        let cost = marks.link.as_ref().map_or(0, String::len)
+            + marks.mention.as_ref().map_or(0, String::len);
+        if cost > self.addresses {
+            marks.link = None;
+            marks.mention = None;
+        } else {
+            self.addresses -= cost;
+        }
+        block.runs.push(Run {
+            text: text.to_owned(),
+            marks,
+        });
+    }
     fn text(&mut self, text: &str) {
-        let marks = self.marks.last().map(|m| m.1.clone()).unwrap_or_default();
         if self.pre {
-            let b = self.current();
-            let at = b.len();
-            b.runs.push(super::doc::Run {
-                text: text.to_owned(),
-                marks: Marks::default(),
-            });
-            let _ = at;
+            self.append(text, false);
             return;
         }
         let mut collapsed = String::new();
@@ -371,14 +413,15 @@ impl Builder {
             collapsed = collapsed.trim_start_matches(' ').to_owned();
         }
         if !collapsed.is_empty() {
-            self.current().runs.push(super::doc::Run {
-                text: collapsed,
-                marks,
-            });
+            self.append(&collapsed, true);
         }
     }
     fn push_marks(&mut self, name: &str, attrs: &[(String, String)]) {
-        let mut m = self.marks.last().map(|m| m.1.clone()).unwrap_or_default();
+        if self.marks.len() >= MAX_MARKS {
+            return;
+        }
+        let before = self.marks.last().map(|m| m.1.clone()).unwrap_or_default();
+        let mut m = before.clone();
         match name {
             "b" | "strong" => m.bold = true,
             "i" | "em" | "cite" => m.italic = true,
@@ -386,16 +429,14 @@ impl Builder {
             "s" | "del" | "strike" => m.strike = true,
             "code" | "tt" | "kbd" if !self.pre => m.code = true,
             "a" => {
-                if let Some(url) = attr(attrs, "href").filter(|u| {
-                    !u.trim_start()
-                        .to_ascii_lowercase()
-                        .starts_with("javascript:")
-                }) {
-                    m.link = Some(url.to_owned());
+                if let Some(url) = attr(attrs, "href").and_then(safe_url) {
+                    m.link = Some(url);
                 }
             }
             "span" => {
-                if let Some(id) = attr(attrs, "data-mention").filter(|i| !i.is_empty()) {
+                if let Some(id) =
+                    attr(attrs, "data-mention").filter(|i| !i.is_empty() && i.len() <= MAX_MENTION)
+                {
                     m.mention = Some(id.to_owned());
                 }
             }
@@ -420,7 +461,15 @@ impl Builder {
                 }
             }
         }
-        self.marks.push((name.to_owned(), m));
+        // Only elements that can change the marks, or that close an enclosing one, are tracked,
+        // so unclosed `<p>`, `<li>` or `<meta>` do not use up the depth.
+        const INLINE: [&str; 16] = [
+            "a", "span", "font", "b", "strong", "i", "em", "cite", "u", "ins", "s", "del",
+            "strike", "code", "tt", "kbd",
+        ];
+        if INLINE.contains(&name) || m != before || self.marks.iter().any(|x| x.0 == name) {
+            self.marks.push((name.to_owned(), m));
+        }
     }
 }
 
@@ -435,6 +484,7 @@ pub fn parse(html: &str) -> Doc {
         quote: 0,
         pre: false,
         skip: 0,
+        addresses: ADDRESS_BUDGET,
     };
     for token in tokenize(html) {
         match token {
@@ -510,20 +560,19 @@ pub fn parse(html: &str) -> Doc {
                         b.close();
                         b.blocks.push(Block::new(BlockKind::Rule));
                     }
-                    "br" => {
-                        let blk = b.current();
-                        blk.runs.push(super::doc::Run {
-                            text: "\n".into(),
-                            marks: Marks::default(),
-                        });
-                    }
+                    "br" => b.append("\n", false),
                     "img" => {
-                        if let Some(src) = attr(&attrs, "src").filter(|s| !s.is_empty()) {
-                            b.close();
-                            b.blocks.push(Block::new(BlockKind::Image {
-                                src: src.to_owned(),
-                                alt: attr(&attrs, "alt").unwrap_or("").to_owned(),
-                            }));
+                        let alt = attr(&attrs, "alt").unwrap_or("");
+                        match attr(&attrs, "src").and_then(safe_url) {
+                            Some(src) if !src.is_empty() => {
+                                b.close();
+                                b.blocks.push(Block::new(BlockKind::Image {
+                                    src,
+                                    alt: alt.to_owned(),
+                                }));
+                            }
+                            _ if !alt.is_empty() => b.text(alt),
+                            _ => {}
                         }
                     }
                     "td" | "th" if b.cur.as_ref().is_some_and(|c| !c.is_empty()) => {

@@ -42,32 +42,47 @@ pub struct Pixmap {
 
 impl Pixmap {
     /// Allocates a new transparent pixmap sized for logical dimensions at `scale_factor`.
+    ///
+    /// A size over 32768 a side or [`MAX_IMAGE_BYTES`](crate::scene::MAX_IMAGE_BYTES) in all,
+    /// or one the system cannot allocate, yields a 1×1 pixmap.
     #[must_use]
     pub fn new(logical_width: u32, logical_height: u32, scale_factor: f32) -> Self {
         let scale = scale_factor.clamp(1.0, 4.0);
         let width = ((logical_width as f32) * scale).round().max(1.0) as u32;
         let height = ((logical_height as f32) * scale).round().max(1.0) as u32;
-        Self {
-            width,
-            height,
-            scale_factor: scale,
-            data: vec![0; (width as usize) * (height as usize) * 4],
-        }
+        Self::allocate(width, height, scale)
     }
 
     /// Allocates a transparent pixmap with an exact physical size at `scale_factor`.
     ///
     /// Unlike [`Pixmap::new`], the dimensions are physical pixels, so offscreen layers
-    /// can be sized to whole device pixels. Empty sizes are clamped to one pixel.
+    /// can be sized to whole device pixels. Empty sizes are clamped to one pixel, and
+    /// sizes over the limits of [`Pixmap::new`] yield a 1×1 pixmap.
     #[must_use]
     pub fn with_physical_size(width: u32, height: u32, scale_factor: f32) -> Self {
-        let width = width.max(1);
-        let height = height.max(1);
-        Self {
-            width,
-            height,
-            scale_factor: scale_factor.clamp(1.0, 4.0),
-            data: vec![0; (width as usize) * (height as usize) * 4],
+        Self::allocate(width.max(1), height.max(1), scale_factor.clamp(1.0, 4.0))
+    }
+
+    fn allocate(width: u32, height: u32, scale_factor: f32) -> Self {
+        let data = ImageData::byte_len(width, height).and_then(|len| {
+            let mut data = Vec::new();
+            data.try_reserve_exact(len).ok()?;
+            data.resize(len, 0);
+            Some(data)
+        });
+        match data {
+            Some(data) => Self {
+                width,
+                height,
+                scale_factor,
+                data,
+            },
+            None => Self {
+                width: 1,
+                height: 1,
+                scale_factor,
+                data: vec![0; 4],
+            },
         }
     }
 
@@ -630,7 +645,7 @@ impl<'a> Raster<'a> {
 
         // Opaque sources (backdrops, photos) take an integer bilinear path over the span of
         // each row that the rounded shape fully covers; edges keep the exact analytic path.
-        let opaque = rgba.chunks_exact(4).all(|t| t[3] == 255);
+        let opaque = data.is_opaque();
         let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
         let columns: Vec<(usize, usize, u32)> = if opaque {
             (vis.x0..vis.x1)
@@ -1164,6 +1179,20 @@ impl<'a> Raster<'a> {
         if color.a == 0 || text.is_empty() || font_size <= 0.0 {
             return;
         }
+        // Reject a line that cannot reach the clip before shaping it. No glyph strays two
+        // ems from its line box, and none starts two ems left of the origin.
+        {
+            let at = self.rel_pt(origin);
+            let clip = self.local_clip();
+            let reach = font_size * 2.0 + 4.0;
+            if clip.is_empty()
+                || at.x - reach >= clip.right()
+                || at.y - reach >= clip.bottom()
+                || at.y + font::line_height(font_size) + reach <= clip.y
+            {
+                return;
+            }
+        }
         if self.hooked() {
             let at = self.rel_pt(origin);
             let size = font::measure_text(text, font_size, weight);
@@ -1194,8 +1223,12 @@ impl<'a> Raster<'a> {
         let origin = self.rel_pt(origin);
         let clip = self.local_clip();
 
-        // Primary path: cached analytical TrueType glyph bitmaps.
-        if let Some(glyphs) = font::shape_truetype_line(text, font_size, scale, weight) {
+        // Primary path: cached analytical TrueType glyph bitmaps. No glyph reaches two ems
+        // beyond its advance, so others are not rasterized.
+        let margin = font_size * scale * 2.0;
+        let visible =
+            (clip.x - origin.x) * scale - margin..(clip.right() - origin.x) * scale + margin;
+        if let Some(glyphs) = font::shape_truetype_span(text, font_size, scale, weight, visible) {
             let clip_x0 = (clip.x * scale).floor().max(0.0) as i32;
             let clip_y0 = (clip.y * scale).floor().max(0.0) as i32;
             let clip_x1 = (clip.right() * scale).ceil().min(self.pixmap.width as f32) as i32;
@@ -1587,6 +1620,40 @@ struct Recorder<'a> {
     clip_stack: Vec<Rect>,
 }
 
+/// Frames a window that needed pixels paints directly before it is recorded again.
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
+const REPROBE_FRAMES: u8 = 60;
+
+/// Which root widgets could not be recorded, and the frames left before trying them again.
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
+#[derive(Default)]
+struct PixelMemory(std::collections::HashMap<(crate::WidgetId, usize), u8>);
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
+impl PixelMemory {
+    /// Whether this frame should skip recording.
+    fn skip(&mut self, key: (crate::WidgetId, usize)) -> bool {
+        match self.0.get_mut(&key) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn note(&mut self, key: (crate::WidgetId, usize), needed_pixels: bool) {
+        if !needed_pixels {
+            self.0.remove(&key);
+            return;
+        }
+        if self.0.len() >= 64 {
+            self.0.clear();
+        }
+        self.0.insert(key, REPROBE_FRAMES);
+    }
+}
+
 /// Record ordinary native frames once. Backdrops, pixel effects and styled
 /// runs use the immediate painter, which preserves those operations at device scale.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -1600,6 +1667,16 @@ pub(crate) fn record_native(
     if *DISABLED.get_or_init(|| std::env::var("RUSTY_GUI_DAMAGE").is_ok_and(|v| v == "0")) {
         return None;
     }
+    thread_local! {
+        static MEMORY: std::cell::RefCell<PixelMemory> = Default::default();
+    }
+    let key = (
+        widget.id(),
+        std::ptr::from_ref(widget).cast::<u8>() as usize,
+    );
+    if MEMORY.with_borrow_mut(|memory| memory.skip(key)) {
+        return None;
+    }
     let mut builder = SceneBuilder::with_background(background);
     let needs_pixels = std::cell::Cell::new(false);
     {
@@ -1609,6 +1686,7 @@ pub(crate) fn record_native(
         }
         widget.paint(&mut canvas, ctx);
     }
+    MEMORY.with_borrow_mut(|memory| memory.note(key, needs_pixels.get()));
     (!needs_pixels.get()).then(|| builder.finish())
 }
 
@@ -2203,5 +2281,44 @@ fn read_texel(rgba: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
         [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
     } else {
         [0, 0, 0, 0]
+    }
+}
+
+#[cfg(test)]
+mod shaping_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_outside_the_clip_is_never_shaped() {
+        let mut pixmap = Pixmap::new(100, 100, 1.);
+        let mut canvas = pixmap.canvas();
+        canvas.push_clip(Rect::new(0., 0., 100., 50.));
+        let before = font::shaped_lines();
+        for origin in [
+            Point::new(0., 300.),
+            Point::new(0., -300.),
+            Point::new(400., 10.),
+        ] {
+            canvas.draw_text(
+                "never shaped here",
+                origin,
+                14.,
+                FontWeight::Regular,
+                Color::WHITE,
+            );
+        }
+        assert_eq!(font::shaped_lines(), before);
+    }
+
+    #[test]
+    fn a_window_that_needed_pixels_is_recorded_again_only_rarely() {
+        let key = (crate::WidgetId::from_raw(1), 1);
+        let mut memory = PixelMemory::default();
+        assert!(!memory.skip(key));
+        memory.note(key, true);
+        assert!((0..REPROBE_FRAMES).all(|_| memory.skip(key)));
+        assert!(!memory.skip(key));
+        memory.note(key, false);
+        assert!(!memory.skip(key));
     }
 }

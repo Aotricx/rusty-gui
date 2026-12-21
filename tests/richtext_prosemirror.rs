@@ -170,3 +170,38 @@ fn the_widget_loads_and_saves_every_format() {
         *w.doc()
     );
 }
+
+#[test]
+fn pictures_keep_their_place_inside_text_and_list_items() {
+    let src = r#"{"type":"doc","content":[
+      {"type":"paragraph","content":[{"type":"text","text":"a"},{"type":"image","attrs":{"src":"p.png"}},{"type":"text","text":"b"}]},
+      {"type":"bullet_list","content":[{"type":"list_item","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"c"}]},
+        {"type":"paragraph","content":[{"type":"text","text":"d"},{"type":"image","attrs":{"src":"q.png"}},{"type":"text","text":"e"}]}]}]}
+    ]}"#;
+    let doc = prosemirror::parse_str(src).expect("parses");
+    let order: Vec<String> = doc
+        .blocks
+        .iter()
+        .map(|b| match &b.kind {
+            BlockKind::Image { src, .. } => src.clone(),
+            _ => b.text(),
+        })
+        .collect();
+    assert_eq!(order, ["a", "p.png", "b", "c\nd", "q.png", "e"]);
+}
+
+#[test]
+fn unsafe_link_marks_and_picture_sources_are_dropped() {
+    for url in ["javascript:x", "\\u0001javascript:x", "data:text/html,x"] {
+        let src = format!(
+            r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"a","marks":[{{"type":"link","attrs":{{"href":"{url}"}}}}]}}]}},{{"type":"image","attrs":{{"src":"{url}"}}}}]}}"#
+        );
+        let doc = prosemirror::parse_str(&src).expect("parses");
+        let out = html::render(&doc);
+        assert!(
+            !out.contains("href") && !out.contains("src="),
+            "{url}: {out}"
+        );
+    }
+}

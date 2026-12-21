@@ -219,3 +219,20 @@ fn keyboard_and_adaptive_site_styles_follow_theme() {
     assert!(css.contains("forced-colors:active") && css.contains("ButtonText"));
     assert!(css.contains("white-space:pre-wrap"));
 }
+
+#[test]
+fn the_content_security_policy_allows_exactly_the_inline_stylesheet() {
+    let page = Page::new("T", "D", [Block::paragraph("x")]);
+    let html = page.render();
+    let style = html
+        .split_once("<style>")
+        .and_then(|(_, rest)| rest.split_once("</style>"))
+        .map(|(style, _)| style)
+        .unwrap();
+    let hash = rusty_gui::ipc::base64_encode(&rusty_gui::crypto::sha256(style.as_bytes()));
+    let policy = page.content_security_policy();
+    assert!(policy.contains(&format!("'sha256-{hash}'")), "{policy}");
+    assert!(policy.starts_with("default-src 'none'"));
+    assert!(!policy.contains("unsafe-inline"));
+    assert!(!html.contains("style=\""));
+}

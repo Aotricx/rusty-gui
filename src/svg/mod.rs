@@ -31,6 +31,13 @@ pub use xml::parse as parse_xml;
 const MAX_RENDER_DEPTH: usize = 32;
 /// Maximum shapes retained from one document.
 const MAX_SHAPES: usize = 20_000;
+/// Elements walked for one document, counting every `use` expansion again. Long attributes that
+/// are re-parsed on each visit cost one more per 256 bytes.
+const MAX_VISITS: usize = 200_000;
+/// Path commands retained across all shapes of one document.
+const MAX_COMMANDS: usize = 1_000_000;
+/// Largest natural width or height taken from a document.
+const MAX_SIDE: f32 = 100_000.;
 const KAPPA: f32 = 0.552_284_7;
 
 /// How a paint resolves at draw time.
@@ -169,6 +176,18 @@ struct Builder<'a> {
     shapes: Vec<SvgShape>,
     warnings: Vec<String>,
     reference: (f32, f32),
+    /// Elements currently being drawn, so a `use` cannot re-enter one of them.
+    ancestors: Vec<&'a XmlNode>,
+    visits: usize,
+    commands: usize,
+    /// Geometry parsed once per element, however often `use` repeats it.
+    paths: HashMap<*const XmlNode, Option<Path>>,
+}
+
+/// An attribute value cut short enough to quote in a warning.
+fn quoted(value: &str) -> String {
+    let cut: String = value.chars().take(64).collect();
+    crate::untrusted::display_text(&cut).into_owned()
 }
 
 fn collect_ids<'a>(node: &'a XmlNode, ids: &mut HashMap<&'a str, &'a XmlNode>) {
@@ -202,13 +221,14 @@ impl<'a> Builder<'a> {
             "fill" | "stroke" => {
                 let paint = match parse_paint(value) {
                     Some(PaintValue::Unsupported) => {
+                        let value = quoted(value);
                         self.warn(format!("unsupported paint server in `{name}: {value}`"));
                         PaintValue::None
                     }
                     Some(p) => p,
                     None if value == "inherit" => return,
                     None => {
-                        self.warn(format!("unparsable {name} `{value}`"));
+                        self.warn(format!("unparsable {name} `{}`", quoted(value)));
                         return;
                     }
                 };
@@ -371,6 +391,23 @@ impl<'a> Builder<'a> {
     }
 
     fn walk(&mut self, node: &'a XmlNode, parent: &Style, transform: Transform2D, depth: usize) {
+        if self.visits >= MAX_VISITS {
+            self.warn("document too complex; content skipped".into());
+            return;
+        }
+        let reparsed: usize = node
+            .attrs
+            .iter()
+            .filter(|(k, _)| k != "d" && k != "points")
+            .map(|(_, v)| v.len())
+            .sum();
+        self.visits += 1 + reparsed / 256;
+        self.ancestors.push(node);
+        self.visit(node, parent, transform, depth);
+        self.ancestors.pop();
+    }
+
+    fn visit(&mut self, node: &'a XmlNode, parent: &Style, transform: Transform2D, depth: usize) {
         if depth > MAX_RENDER_DEPTH || self.shapes.len() >= MAX_SHAPES {
             if depth > MAX_RENDER_DEPTH {
                 self.warn("nesting or `use` recursion too deep; content skipped".into());
@@ -384,7 +421,7 @@ impl<'a> Builder<'a> {
             Some(t) => match parse_transform(t) {
                 Some(m) => m,
                 None => {
-                    self.warn(format!("invalid transform `{t}`"));
+                    self.warn(format!("invalid transform `{}`", quoted(t)));
                     Transform2D::IDENTITY
                 }
             },
@@ -409,24 +446,45 @@ impl<'a> Builder<'a> {
                     self.warn("`use` without a resolvable local href skipped".into());
                     return;
                 };
+                if self.ancestors.iter().any(|a| std::ptr::eq(*a, target)) {
+                    self.warn("recursive `use` skipped".into());
+                    return;
+                }
                 let (rw, rh) = self.reference;
                 let shift =
                     Transform2D::translate(self.len(node, "x", rw), self.len(node, "y", rh));
                 let style = self.style_for(node, parent);
                 // `symbol` content is drawn like a group when referenced.
                 if target.name == "symbol" {
+                    self.ancestors.push(target);
                     for child in &target.children {
                         self.walk(child, &style, shift.then(transform), depth + 1);
                     }
+                    self.ancestors.pop();
                 } else {
                     self.walk(target, &style, shift.then(transform), depth + 1);
                 }
             }
             "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {
                 let style = self.style_for(node, parent);
-                let Some(path) = self.shape_path(node) else {
+                let key = std::ptr::from_ref(node);
+                let path = match self.paths.get(&key) {
+                    Some(path) => path.clone(),
+                    None => {
+                        let path = self.shape_path(node);
+                        self.paths.insert(key, path.clone());
+                        path
+                    }
+                };
+                let Some(path) = path else {
                     return;
                 };
+                let total = self.commands.saturating_add(path.commands().len());
+                if total > MAX_COMMANDS {
+                    self.warn("too much path data; shapes skipped".into());
+                    return;
+                }
+                self.commands = total;
                 let resolve = |p: PaintValue| match p {
                     PaintValue::Color(c) => SvgPaint::Color(c),
                     PaintValue::Current => SvgPaint::Current,
@@ -445,7 +503,7 @@ impl<'a> Builder<'a> {
                     join: style.join,
                 });
             }
-            other => self.warn(format!("unsupported element <{other}> skipped")),
+            other => self.warn(format!("unsupported element <{}> skipped", quoted(other))),
         }
     }
 }
@@ -547,6 +605,7 @@ impl SvgDocument {
             (None, Some(h)) if h > 0. => Size::new(h * view_box.width / view_box.height, h),
             _ => Size::new(view_box.width, view_box.height),
         };
+        let size = Size::new(size.width.min(MAX_SIDE), size.height.min(MAX_SIDE));
         let mut ids = HashMap::new();
         collect_ids(&root, &mut ids);
         let mut builder = Builder {
@@ -554,6 +613,10 @@ impl SvgDocument {
             shapes: Vec::new(),
             warnings: Vec::new(),
             reference: (view_box.width, view_box.height),
+            ancestors: Vec::new(),
+            visits: 0,
+            commands: 0,
+            paths: HashMap::new(),
         };
         if vb.is_none() && (width.is_none() || height.is_none()) {
             builder.warn("missing viewBox and size; assuming 24x24".into());

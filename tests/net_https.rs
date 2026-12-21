@@ -8,7 +8,6 @@ use rusty_gui::ipc::{HttpMethod, IpcError};
 use rusty_gui::net::tls::TlsConfig;
 use rusty_gui::net::{HttpsClient, RedirectPolicy, Request};
 use std::io::Read;
-#[cfg(unix)]
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -212,8 +211,10 @@ fn bearer_tokens_and_cookies_never_cross_origins() {
         .with_bearer("secret-token")
         .with_header("Cookie", "session=1")
         .with_header("Proxy-Authorization", "Basic abc")
+        .with_header("X-Api-Key", "key-1")
+        .with_header("X-Tenant", "tenant-1")
         .with_header("X-Custom", "kept");
-    let res = client.send(&req).unwrap();
+    let res = client.with_sensitive_header("x-tenant").send(&req).unwrap();
     assert_eq!(res.status, 200);
     origin.finish();
     target.finish();
@@ -222,6 +223,8 @@ fn bearer_tokens_and_cookies_never_cross_origins() {
     assert!(head_header(&got, "authorization").is_none(), "{got}");
     assert!(head_header(&got, "cookie").is_none(), "{got}");
     assert!(head_header(&got, "proxy-authorization").is_none(), "{got}");
+    assert!(head_header(&got, "x-api-key").is_none(), "{got}");
+    assert!(head_header(&got, "x-tenant").is_none(), "{got}");
     assert_eq!(head_header(&got, "x-custom"), Some("kept"));
     assert_eq!(
         head_header(&got, "host"),
@@ -500,4 +503,84 @@ fn https_redirect_to_another_tls_host_drops_the_token() {
     assert!(head_header(&head, "authorization").is_none(), "{head}");
     origin.finish();
     target.finish();
+}
+
+/// Sends `head`, then one byte at a time, each well inside the per-read timeout.
+fn drip(head: &'static str) -> PlainFake {
+    PlainFake::start(1, move |_, s| {
+        let _ = read_request(s);
+        respond(s, head);
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if s.write_all(b"a").is_err() {
+                break;
+            }
+        }
+    })
+}
+
+#[test]
+fn a_dripping_server_cannot_outlast_the_total_timeout() {
+    let client = plain_client().with_total_timeout(std::time::Duration::from_millis(500));
+    for (head, streaming) in [
+        ("HTTP/1.1 200 OK\r\nX-Slow: ", false),
+        ("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n", false),
+        // A body that ends at close must not pass off the cut as its end.
+        ("HTTP/1.1 200 OK\r\n\r\n", false),
+        ("HTTP/1.1 200 OK\r\nX-Slow: ", true),
+    ] {
+        let fake = drip(head);
+        let req = Request::get(&format!("http://127.0.0.1:{}/", fake.port)).unwrap();
+        let started = std::time::Instant::now();
+        let err = if streaming {
+            client.open(&req).err()
+        } else {
+            client.send(&req).err()
+        };
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(
+            matches!(&err, Some(IpcError::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut),
+            "{head:?}: {err:?}"
+        );
+        fake.finish();
+    }
+}
+
+#[test]
+fn debug_output_hides_credentials() {
+    let fake = PlainFake::start(1, |_, s| {
+        let _ = read_request(s);
+        respond(
+            s,
+            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=hunter2\r\nContent-Length: 7\r\n\r\nhunter2",
+        );
+    });
+    let req = Request::get(&format!(
+        "http://127.0.0.1:{}/a?access_token=hunter2",
+        fake.port
+    ))
+    .unwrap()
+    .with_bearer("hunter2")
+    .with_header("Cookie", "sid=hunter2")
+    .with_header("Accept", "text/plain")
+    .with_body("hunter2");
+    let res = plain_client().send(&req).unwrap();
+    fake.finish();
+    let text = format!("{req:?} {res:?} {:?}", res.url);
+    assert!(!text.contains("hunter2"), "{text}");
+    assert!(!text.contains("104, 117, 110"), "{text}");
+    assert!(
+        text.contains("text/plain") && text.contains("body_len: 7"),
+        "{text}"
+    );
+    let ws = rusty_gui::net::WsClientConfig {
+        headers: vec![("Authorization".into(), "Bearer hunter2".into())],
+        protocols: vec!["token.hunter2".into()],
+        ..Default::default()
+    };
+    let mut handshake = rusty_gui::ipc::WsHandshake::new("/s?t=hunter2", "h");
+    handshake.headers = ws.headers.clone();
+    handshake.protocols = ws.protocols.clone();
+    let text = format!("{ws:?} {handshake:?}");
+    assert!(!text.contains("hunter2"), "{text}");
 }

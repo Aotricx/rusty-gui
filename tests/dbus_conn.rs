@@ -270,3 +270,58 @@ fn request_name_and_match_rules_reach_the_bus() {
         vec![Value::str("type='signal',interface='org.example.S'")]
     );
 }
+
+#[test]
+fn messages_the_client_cannot_use_are_skipped() {
+    let bus = FakeBus::start().expect("bus");
+    bus.set_handler(|m| FakeReply::Return(m.body.clone()));
+    let c = connect(&bus);
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    c.on_signal(Arc::new(move |m: &Message| {
+        let _ = tx.lock().expect("lock").send(m.body.clone());
+    }));
+    let signal = |body: Vec<Value>| {
+        let mut m = Message::signal("/x", "org.example.I", "S").with_body(body);
+        m.serial = 7;
+        m.encode().expect("encode")
+    };
+
+    // A file descriptor index (`h`): the body signature is patched from `u`.
+    let mut handle = signal(vec![Value::U32(5)]);
+    let at = handle
+        .windows(4)
+        .position(|w| w == [b'g', 0, 1, b'u'])
+        .expect("signature field");
+    handle[at + 3] = b'h';
+    bus.emit_raw(&handle);
+    assert_eq!(rx.recv_timeout(T).expect("signal"), vec![Value::U32(5)]);
+
+    // A message type nobody has defined yet.
+    let mut unknown = signal(vec![]);
+    unknown[1] = 9;
+    bus.emit_raw(&unknown);
+
+    // A body over this client's limit but within the specification's.
+    let len = 17 * 1024 * 1024u32;
+    let mut oversized = vec![b'l', 4, 0, 1];
+    oversized.extend_from_slice(&len.to_le_bytes());
+    oversized.extend_from_slice(&8u32.to_le_bytes());
+    oversized.extend_from_slice(&0u32.to_le_bytes());
+    oversized.resize(16 + len as usize, 0);
+    bus.emit_raw(&oversized);
+
+    // More values than a message may decode into.
+    bus.emit_raw(&signal(vec![Value::byte_array(&vec![0; 1 << 20])]));
+
+    let ok = c
+        .call(
+            Message::method_call("org.example", "/x", "org.example.I", "Echo")
+                .with_body(vec![Value::U32(1)]),
+            T,
+        )
+        .expect("still connected");
+    assert_eq!(ok.body, vec![Value::U32(1)]);
+    assert!(c.is_connected());
+    assert!(rx.try_recv().is_err(), "nothing unusable is delivered");
+}

@@ -6,8 +6,9 @@ use super::{
     copy_size, draw_icon,
 };
 use crate::{
-    Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets,
-    Key, LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse,
+    FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme,
+    UiContext, Widget, WidgetId, WidgetRole,
     clipboard::Clipboard,
     font,
     input::CursorIcon,
@@ -38,6 +39,19 @@ enum Action {
     Link(String),
     Task(usize),
     Copy(usize),
+}
+
+/// What a page was set for, so that scrolling only moves it.
+struct Setting {
+    theme: Theme,
+    width: f32,
+    compact: bool,
+    scale: f32,
+    fonts: u64,
+    /// Where the first block was placed.
+    origin: Point,
+    /// Height of the whole document.
+    height: f32,
 }
 
 #[derive(Default)]
@@ -270,6 +284,11 @@ pub struct MarkdownView {
     document: Document,
     bounds: Rect,
     page: Page,
+    setting: Option<Setting>,
+    /// Where each code block sits on the page.
+    code_rects: Vec<Rect>,
+    #[cfg(test)]
+    typeset_count: usize,
     code: Vec<CodeBlock>,
     tasks: Vec<bool>,
     offset: f32,
@@ -306,6 +325,10 @@ impl MarkdownView {
             document,
             bounds: Rect::ZERO,
             page: Page::default(),
+            setting: None,
+            code_rects: Vec::new(),
+            #[cfg(test)]
+            typeset_count: 0,
             code,
             tasks,
             offset: 0.,
@@ -350,16 +373,100 @@ impl MarkdownView {
         self.limit + ctx.theme.spacing.s2 * 2.
     }
 
+    /// Brings the page to the current bounds and offset and returns its layout nodes. The
+    /// document is only set again when something that shapes it changed.
     fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
+        let t = ctx.theme;
+        let inner = self.bounds.inset(Insets::all(t.spacing.s2));
+        let to = Point::new(inner.x, inner.y - self.offset);
+        let fonts = font::generation();
+        let kept = self.setting.as_mut().filter(|s| {
+            s.width == inner.width
+                && s.compact == ctx.compact
+                && s.scale == ctx.scale_factor
+                && s.fonts == fonts
+                && s.theme == *t
+        });
+        let height = if let Some(setting) = kept {
+            let (dx, dy) = (to.x - setting.origin.x, to.y - setting.origin.y);
+            setting.origin = to;
+            let height = setting.height;
+            self.shift(dx, dy);
+            height
+        } else {
+            let height = self.typeset(to, inner.width, ctx);
+            self.setting = Some(Setting {
+                theme: t.clone(),
+                width: inner.width,
+                compact: ctx.compact,
+                scale: ctx.scale_factor,
+                fonts,
+                origin: to,
+                height,
+            });
+            height
+        };
+        let mut children: Vec<LayoutNode> = self
+            .code
+            .iter_mut()
+            .zip(&self.code_rects)
+            .map(|(child, &rect)| child.layout(rect, ctx))
+            .collect();
+        let p = &t.palette;
+        for &(r, a) in &self.page.hits {
+            let (name, to) = match &self.page.actions[a] {
+                Action::Link(url) => ("Link", Some(url)),
+                Action::Task(_) => ("Task", None),
+                Action::Copy(_) => continue,
+            };
+            // The id follows the action, so a screen reader keeps its place across layouts.
+            let mut node = LayoutNode::new(self.id.derived(a as u32), name, WidgetRole::Control, r)
+                .with_contrast(p.text, p.bg, false);
+            if let Some(url) = to {
+                node = node.with_semantics(
+                    Semantics::new(AccessRole::Link)
+                        .named(name)
+                        .described(url.as_str()),
+                );
+            }
+            children.push(node);
+        }
+        self.limit = (height - inner.height).max(0.);
+        children
+    }
+
+    fn shift(&mut self, dx: f32, dy: f32) {
+        if dx == 0. && dy == 0. {
+            return;
+        }
+        let rects = self
+            .page
+            .fills
+            .iter_mut()
+            .map(|(r, _)| r)
+            .chain(self.page.fragments.iter_mut().map(|f| &mut f.rect))
+            .chain(self.page.hits.iter_mut().map(|(r, _)| r))
+            .chain(&mut self.code_rects);
+        for r in rects {
+            r.x += dx;
+            r.y += dy;
+        }
+    }
+
+    /// Sets the document with its first block at `origin` and returns its height.
+    fn typeset(&mut self, origin: Point, width: f32, ctx: &UiContext<'_>) -> f32 {
+        #[cfg(test)]
+        {
+            self.typeset_count += 1;
+        }
         let t = ctx.theme;
         let s = t.spacing;
         let p = &t.palette;
         let scale = t.type_scale;
-        let inner = self.bounds.inset(Insets::all(s.s2));
-        let (x, w) = (inner.x, inner.width);
-        let mut y = inner.y - self.offset;
+        let (x, w) = (origin.x, width);
+        let mut y = origin.y;
         let mut page = Page::default();
-        let mut children = Vec::new();
+        let mut code_rects = Vec::new();
         let mut code = 0;
         let mut task = 0;
         let min = target(ctx);
@@ -439,7 +546,10 @@ impl MarkdownView {
                 Block::Code { .. } => {
                     let child = &mut self.code[code];
                     let h = child.height(ctx);
-                    children.push(child.layout(Rect::new(x, y, w, h), ctx));
+                    let rect = Rect::new(x, y, w, h);
+                    // Laying it out places the Copy button.
+                    child.layout(rect, ctx);
+                    code_rects.push(rect);
                     let action = page.action(Action::Copy(code));
                     page.hits.push((child.copy_bounds(), action));
                     code += 1;
@@ -448,20 +558,9 @@ impl MarkdownView {
             }
             y += s.s3;
         }
-        for &(r, a) in &page.hits {
-            let name = match page.actions[a] {
-                Action::Link(_) => "Link",
-                Action::Task(_) => "Task",
-                Action::Copy(_) => continue,
-            };
-            children.push(
-                LayoutNode::new(WidgetId::next(), name, WidgetRole::Control, r)
-                    .with_contrast(p.text, p.bg, false),
-            );
-        }
-        self.limit = (y - s.s3 + self.offset - inner.bottom()).max(0.);
         self.page = page;
-        children
+        self.code_rects = code_rects;
+        y - s.s3 - origin.y
     }
 
     pub(super) fn scroll(&mut self, to: f32, ctx: &UiContext<'_>) -> bool {
@@ -823,5 +922,39 @@ impl Widget for MarkdownView {
             resp.request_tick |= child.feedback();
         }
         resp
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::headless::HeadlessHost;
+
+    #[test]
+    fn scrolling_moves_the_page_without_setting_it_again() {
+        let source = "A [link](https://example.com)\n\n```\nx\n```\n\n".repeat(20);
+        let mut h = HeadlessHost::new(
+            MarkdownView::new(source),
+            Theme::default_dark(),
+            360,
+            240,
+            1.,
+            false,
+        );
+        let before = h.layout();
+        let count = h.widget.typeset_count;
+        h.dispatch(&Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 0.,
+            delta_y: 50.,
+            modifiers: Default::default(),
+        });
+        let after = h.layout();
+        assert_eq!(h.widget.typeset_count, count);
+        assert_eq!(before.children.len(), after.children.len());
+        for (a, b) in before.children.iter().zip(&after.children) {
+            assert_eq!(a.id, b.id);
+            assert!((a.bounds.y - b.bounds.y - 50.).abs() < 0.01);
+        }
     }
 }

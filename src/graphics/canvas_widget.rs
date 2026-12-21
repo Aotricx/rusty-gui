@@ -176,7 +176,7 @@ impl<P: CanvasProgram<M>, M> Widget for VectorCanvas<P, M> {
             | Event::Scroll { pos: p, .. } => {
                 let drag = self.captured.is_some()
                     && matches!(event, Event::PointerMove(_) | Event::PointerUp { .. });
-                if !drag && !self.bounds.contains(*p) {
+                if !drag && !self.bounds.contains_half_open(*p) {
                     return EventResponse::IGNORED;
                 }
                 p.x -= self.bounds.x;

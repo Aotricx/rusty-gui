@@ -616,3 +616,68 @@ fn malformed_input_never_panics() {
         let _ = frame.into_geometry();
     }
 }
+
+// ---- hostile input ----
+
+#[test]
+fn use_bombs_are_cut_off() {
+    let cycle = format!(
+        "<svg viewBox='0 0 4 4'><g id='a'>{}</g></svg>",
+        "<use href='#a'/>".repeat(10)
+    );
+    let d = SvgDocument::parse(&cycle).unwrap();
+    assert!(!d.warnings().is_empty());
+    // No cycle at all: sixteen levels of groups holding only `use`, ten each.
+    let mut fan = String::from("<svg viewBox='0 0 4 4'><defs><g id='g16'/>");
+    for level in (0..16).rev() {
+        let uses = format!("<use href='#g{}'/>", level + 1).repeat(10);
+        fan.push_str(&format!("<g id='g{level}'>{uses}</g>"));
+    }
+    fan.push_str("</defs><use href='#g0'/></svg>");
+    let d = SvgDocument::parse(&fan).unwrap();
+    assert!(d.warnings().iter().any(|w| w.contains("too complex")));
+}
+
+#[test]
+fn repeated_large_paths_share_one_command_budget() {
+    let path = format!("M0 0{}", " L1 1".repeat(2_000));
+    let uses = "<use href='#p'/>".repeat(2_000);
+    let src = format!("<svg viewBox='0 0 4 4'><defs><path id='p' d='{path}'/></defs>{uses}</svg>");
+    let d = SvgDocument::parse(&src).unwrap();
+    let total: usize = d.shapes().iter().map(|s| s.path.commands().len()).sum();
+    assert!(total <= 1_000_000, "{total}");
+    assert!(d.warnings().iter().any(|w| w.contains("path data")));
+}
+
+#[test]
+fn non_finite_lengths_are_refused_instead_of_panicking() {
+    assert_eq!(parse_length("3e38in", 10.), None);
+    assert_eq!(parse_length("500%", 3e38), None);
+    let d = SvgDocument::parse(
+        "<svg width='3e38in' height='10'><rect width='0%' height='1' rx='1'/></svg>",
+    )
+    .unwrap();
+    assert!(d.size().width.is_finite());
+    let d = SvgDocument::parse("<svg width='3e38' height='10' viewBox='0 0 1e-3 10'/>").unwrap();
+    assert!(d.size().width <= 100_000.);
+}
+
+#[test]
+fn a_run_of_ampersands_decodes_in_linear_time() {
+    let text = "&".repeat(1 << 20);
+    let started = std::time::Instant::now();
+    let node = parse_xml(&format!("<svg a='{text}'/>")).unwrap();
+    assert_eq!(node.attr("a"), Some(text.as_str()));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn warnings_quote_only_the_start_of_a_value() {
+    let long = "z".repeat(10_000);
+    let d = SvgDocument::parse(&format!(
+        "<svg viewBox='0 0 4 4'><rect fill='{long}' transform='{long}' width='1' height='1'/></svg>"
+    ))
+    .unwrap();
+    assert!(!d.warnings().is_empty());
+    assert!(d.warnings().iter().all(|w| w.len() < 160));
+}

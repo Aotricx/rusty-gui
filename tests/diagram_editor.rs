@@ -1008,3 +1008,104 @@ fn the_text_caret_blinks_on_demand_and_stays_solid_with_reduced_motion() {
     let b = r.h.render();
     assert_eq!(a.data, b.data, "caret stays solid");
 }
+
+fn labels_on_screen(r: &Rig, wanted: &[&'static str]) -> Vec<&'static str> {
+    let theme = Theme::default_light();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: false,
+    };
+    wanted
+        .iter()
+        .copied()
+        .filter(|l| r.h.widget.button_rect(&ctx, l).is_some())
+        .collect()
+}
+
+#[test]
+fn a_short_window_scrolls_the_property_panel_to_every_action() {
+    let wanted = [
+        "Stroke red",
+        "Background light red",
+        "Send to back",
+        "Bring to front",
+        "Duplicate",
+        "Delete",
+        "Group",
+    ];
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut editor = DiagramEditor::with_scene(two_boxes());
+            editor.state_mut().select_all();
+            let mut h = HeadlessHost::new(editor, theme.clone(), 1000, 400, 1., compact);
+            h.layout();
+            let ctx = UiContext {
+                theme: &theme,
+                focused: None,
+                scale_factor: 1.,
+                compact,
+                focus_visible: false,
+            };
+            if compact {
+                let at = h.widget.button_rect(&ctx, "Properties").expect("toggle");
+                let pos = Point::new(at.x + 2., at.y + 2.);
+                h.dispatch(&Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                });
+                h.dispatch(&Event::PointerUp {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                });
+            }
+            let mut found: Vec<&str> = Vec::new();
+            let over = h.widget.button_rect(&ctx, "Stroke red").expect("first row");
+            for _ in 0..80 {
+                found.extend(
+                    wanted
+                        .iter()
+                        .filter(|l| h.widget.button_rect(&ctx, l).is_some()),
+                );
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+                h.dispatch(&Event::Scroll {
+                    pos: Point::new(over.x + 2., over.y + 2.),
+                    delta_x: 0.,
+                    delta_y: 20.,
+                    modifiers: Modifiers::default(),
+                });
+            }
+            for label in wanted {
+                assert!(found.contains(&label), "compact={compact}: {label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn swatches_are_named_by_colour() {
+    let mut r = Rig::new(two_boxes());
+    r.select(&["a"]);
+    let shown = labels_on_screen(&r, &["Stroke black", "Background light blue"]);
+    assert_eq!(shown.len(), 2);
+    assert!(labels_on_screen(&r, &["Stroke #e03131"]).is_empty());
+}
+
+#[test]
+fn editing_text_only_repaints_when_the_caret_toggles() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    // Hosts read the cadence when they lay out the frame the click asked for.
+    r.h.layout();
+    assert_eq!(r.h.tick_interval_ms(), Some(530.));
+    for _ in 0..10 {
+        let response = r.h.step_tick(8.).expect("armed while editing");
+        assert!(!response.needs_repaint);
+    }
+    assert!(r.h.step_tick(530.).expect("armed").needs_repaint);
+}

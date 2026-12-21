@@ -167,14 +167,28 @@ impl fmt::Debug for Connection {
     }
 }
 
-fn read_message(stream: &mut UnixStream) -> Result<Message, DbusError> {
+/// The next message, or `None` for a well-framed one this client cannot use (an unknown
+/// type, one over its limits, or one that does not decode). Any peer on the bus can send
+/// those, so they are skipped. An error means the stream itself is unusable.
+fn read_message(stream: &mut UnixStream) -> Result<Option<Message>, DbusError> {
     let mut prefix = [0u8; 16];
     stream.read_exact(&mut prefix)?;
-    let total = Message::frame_len(&prefix)?;
+    let total = match Message::frame_len(&prefix) {
+        Ok(total) => total,
+        Err(WireError::TooLarge) => {
+            let rest = Message::skippable_len(&prefix).ok_or(WireError::TooLarge)? - 16;
+            let drained = io::copy(&mut Read::take(&mut *stream, rest), &mut io::sink())?;
+            if drained != rest {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+            }
+            return Ok(None);
+        }
+        Err(e) => return Err(e.into()),
+    };
     let mut buf = vec![0u8; total];
     buf[..16].copy_from_slice(&prefix);
     stream.read_exact(&mut buf[16..])?;
-    Ok(Message::decode(&buf)?.0)
+    Ok(Message::decode(&buf).ok().map(|(message, _)| message))
 }
 
 fn error_text(m: &Message) -> String {
@@ -262,7 +276,9 @@ impl Connection {
         hello.serial = 1;
         stream.write_all(&hello.encode()?)?;
         let unique_name = loop {
-            let m = read_message(&mut stream)?;
+            let Some(m) = read_message(&mut stream)? else {
+                continue;
+            };
             match (m.kind, m.reply_serial) {
                 (MessageType::MethodReturn, Some(1)) => {
                     break m
@@ -468,7 +484,9 @@ fn connect_abstract(_name: &str) -> Result<UnixStream, DbusError> {
 
 fn reader_loop(shared: &Arc<Shared>, mut stream: UnixStream) {
     while let Ok(message) = read_message(&mut stream) {
-        dispatch(shared, message);
+        if let Some(message) = message {
+            dispatch(shared, message);
+        }
     }
     shared.close();
 }

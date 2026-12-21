@@ -310,10 +310,15 @@ impl HostInput {
     ) -> (EventResponse, Option<WidgetId>) {
         // Inactive windows ignore input but keep animating: running transitions (including
         // ones an assistive-technology action started) finish, as in native background windows.
+        // Wakes and posted events carry background work, which must not stall unfocused.
         if self.blurred
             && !matches!(
                 event,
-                Event::FocusGained | Event::Resize(_) | Event::Tick { .. }
+                Event::FocusGained
+                    | Event::Resize(_)
+                    | Event::Tick { .. }
+                    | Event::Wake
+                    | Event::User(_)
             )
         {
             return (EventResponse::IGNORED, None);

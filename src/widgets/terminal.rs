@@ -3,6 +3,7 @@
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
+use crate::terminal::grid::clamp_size;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -23,6 +24,10 @@ pub mod boxdraw;
 const BLINK_MS: f32 = 530.;
 /// Output bytes consumed per event, bounding the time one frame spends parsing.
 const READ_BUDGET: usize = 1 << 20;
+/// Encoded input held for a host without a transport until it calls [`Terminal::take_input`].
+const MAX_UNREAD_INPUT: usize = 8 << 20;
+/// Link activations held until the host takes them.
+const MAX_ACTIVATIONS: usize = 64;
 type Pos = (usize, usize);
 
 fn base_color(c: TermColor, default: Color, t: &Theme) -> Color {
@@ -144,6 +149,11 @@ pub struct Terminal {
     search: Option<Search>,
     preedit: Option<String>,
     hover_link: Option<Link>,
+    /// The viewport cell and absolute row `hover_link` was looked up at.
+    hover_at: Option<(Pos, usize)>,
+    /// How many times the whole scrollback was searched.
+    #[cfg(test)]
+    searches: usize,
     activations: Vec<Link>,
     events: Vec<TermEvent>,
     button: Option<u8>,
@@ -165,6 +175,21 @@ struct Search {
     case_sensitive: bool,
     matches: Vec<Match>,
     current: Option<usize>,
+    /// Rows evicted from the scrollback since `matches` was found.
+    lost: usize,
+}
+
+/// The matches touching absolute row `row`. `matches` are in reading order and apart.
+fn row_matches(matches: &[Match], row: usize) -> &[Match] {
+    let from = matches.partition_point(|m| m.end.1 < row);
+    let to = from + matches[from..].partition_point(|m| m.start.1 <= row);
+    &matches[from..to]
+}
+
+/// Whether one of the ordered `matches` covers the cell, by binary search.
+fn in_matches(matches: &[Match], col: usize, row: usize) -> bool {
+    let i = matches.partition_point(|m| (m.end.1, m.end.0) < (row, col));
+    matches.get(i).is_some_and(|m| m.contains(col, row))
 }
 
 impl Default for Terminal {
@@ -197,6 +222,9 @@ impl Terminal {
             search: None,
             preedit: None,
             hover_link: None,
+            hover_at: None,
+            #[cfg(test)]
+            searches: 0,
             activations: Vec::new(),
             events: Vec::new(),
             button: None,
@@ -246,12 +274,14 @@ impl Terminal {
     pub fn take_error(&mut self) -> Option<std::io::Error> {
         self.error.take()
     }
-    /// Title, working-directory and bell notifications since the last call. Clipboard
-    /// requests are handled by the widget itself.
+    /// Title, working-directory and bell notifications since the last call, keeping only the
+    /// latest of each kind. Clipboard requests are handled by the widget itself.
     pub fn take_events(&mut self) -> Vec<TermEvent> {
         std::mem::take(&mut self.events)
     }
-    /// Links the user activated (Ctrl or Cmd click). The host decides how to open them.
+    /// Links the user activated (Ctrl or Cmd click). The host decides how to open them: the
+    /// targets come from program output, so check [`Link::is_safe_web_link`] before handing
+    /// one to a browser.
     pub fn take_link_activations(&mut self) -> Vec<Link> {
         std::mem::take(&mut self.activations)
     }
@@ -266,8 +296,12 @@ impl Terminal {
             self.drag = None;
             self.selection = None;
             self.hovered = false;
-            self.hover_link = None;
+            self.forget_hover();
         }
+    }
+    fn forget_hover(&mut self) {
+        self.hover_link = None;
+        self.hover_at = None;
     }
     /// Distance from the live screen, in rows.
     pub fn scroll_offset(&self) -> usize {
@@ -327,6 +361,7 @@ impl Terminal {
         self.selection = None;
         self.drag = None;
         self.search = None;
+        self.forget_hover();
         self.sync_size();
     }
 
@@ -337,6 +372,10 @@ impl Terminal {
             self.search = None;
             return 0;
         }
+        #[cfg(test)]
+        {
+            self.searches += 1;
+        }
         let matches = self.state.search(query, case_sensitive);
         let n = matches.len();
         self.search = Some(Search {
@@ -344,6 +383,7 @@ impl Terminal {
             case_sensitive,
             matches,
             current: None,
+            lost: 0,
         });
         if n > 0 {
             self.step_search(true);
@@ -393,9 +433,29 @@ impl Terminal {
     }
     fn refresh_search(&mut self) {
         if let Some(s) = &mut self.search {
-            let current = s.current.and_then(|i| s.matches.get(i)).copied();
+            let lost = std::mem::take(&mut s.lost);
+            // Eviction moved the current match up by the rows that were lost.
+            let current = s
+                .current
+                .and_then(|i| s.matches.get(i))
+                .copied()
+                .and_then(|m| {
+                    Some(Match {
+                        start: (m.start.0, m.start.1.checked_sub(lost)?),
+                        end: (m.end.0, m.end.1.checked_sub(lost)?),
+                    })
+                });
+            #[cfg(test)]
+            {
+                self.searches += 1;
+            }
             s.matches = self.state.search(&s.query, s.case_sensitive);
-            s.current = current.and_then(|m| s.matches.iter().position(|x| *x == m));
+            s.current = current.and_then(|m| {
+                s.matches
+                    .binary_search_by_key(&(m.start.1, m.start.0), |x| (x.start.1, x.start.0))
+                    .ok()
+                    .filter(|&i| s.matches[i] == m)
+            });
         }
     }
 
@@ -407,6 +467,21 @@ impl Terminal {
 
     /// Feed output while keeping a scrolled viewport anchored to its content.
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
+        self.ingest(bytes);
+        self.settle();
+    }
+
+    /// Bring what is derived from the contents up to date, once per batch of output.
+    fn settle(&mut self) {
+        self.refresh_search();
+        if let Some(((col, row), _)) = self.hover_at {
+            let at = self.state.scrollback_len().saturating_sub(self.offset) + row;
+            self.hover_link = self.state.link_at(col, at);
+            self.hover_at = Some(((col, row), at));
+        }
+    }
+
+    fn ingest(&mut self, bytes: &[u8]) {
         let old = self.state.scrolled;
         let alt = self.state.is_alternate();
         let history = self.state.scrollback_len();
@@ -432,10 +507,12 @@ impl Terminal {
                 };
                 self.selection = self.selection.and_then(adjust);
                 self.drag = self.drag.and_then(adjust);
+                if let Some(search) = &mut self.search {
+                    search.lost = search.lost.saturating_add(lost);
+                }
             }
         }
         self.serve_state();
-        self.refresh_search();
     }
 
     /// Deliver the terminal's replies and handle its clipboard and notification events.
@@ -458,7 +535,12 @@ impl Terminal {
                     let replies = self.state.take_responses();
                     self.write(&replies);
                 }
-                other => self.events.push(other),
+                other => {
+                    // Only the latest of each kind matters, however long the host waits.
+                    let kind = std::mem::discriminant(&other);
+                    self.events.retain(|e| std::mem::discriminant(e) != kind);
+                    self.events.push(other);
+                }
             }
         }
     }
@@ -473,8 +555,13 @@ impl Terminal {
             if let Err(e) = pty.write_all(bytes) {
                 self.error = Some(e);
             }
-        } else {
+        } else if self.input.len().saturating_add(bytes.len()) <= MAX_UNREAD_INPUT {
             self.input.extend_from_slice(bytes);
+        } else {
+            self.error = Some(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "terminal input is not being read",
+            ));
         }
     }
 
@@ -583,7 +670,7 @@ impl Terminal {
                 button,
                 modifiers,
             } => {
-                if !self.bounds.contains(*pos) {
+                if !self.bounds.contains_half_open(*pos) {
                     self.drag = None;
                     return EventResponse {
                         release_focus: focused,
@@ -620,7 +707,9 @@ impl Terminal {
                 let at = self.hit(*pos);
                 if modifiers.ctrl || modifiers.meta {
                     if let Some(link) = self.state.link_at(at.0, at.1) {
-                        self.activations.push(link);
+                        if self.activations.len() < MAX_ACTIVATIONS {
+                            self.activations.push(link);
+                        }
                         return r;
                     }
                 }
@@ -637,7 +726,7 @@ impl Terminal {
                 button: MouseButton::Left,
                 count,
                 modifiers,
-            } if self.bounds.contains(*pos) && !self.reporting(*modifiers) => {
+            } if self.bounds.contains_half_open(*pos) && !self.reporting(*modifiers) => {
                 let kind = if *count == 2 {
                     SelectionKind::Word
                 } else {
@@ -651,7 +740,7 @@ impl Terminal {
             }
             Event::PointerMove(pos) => {
                 let was = self.hovered;
-                self.hovered = self.bounds.contains(*pos);
+                self.hovered = self.bounds.contains_half_open(*pos);
                 let mode = self.state.modes().mouse;
                 let cell = self.viewport_cell(*pos);
                 if mode != MouseMode::None
@@ -685,12 +774,15 @@ impl Terminal {
                 } else {
                     0
                 };
-                let link = if self.hovered && self.drag.is_none() && self.button.is_none() {
-                    let at = self.hit(*pos);
-                    self.state.link_at(at.0, at.1)
+                let at = (self.hovered && self.drag.is_none() && self.button.is_none())
+                    .then(|| (self.viewport_cell(*pos), self.hit(*pos).1));
+                // Looking up a link reads the whole line: only do it for a new cell.
+                let link = if at == self.hover_at {
+                    self.hover_link.clone()
                 } else {
-                    None
+                    at.and_then(|((col, _), row)| self.state.link_at(col, row))
                 };
+                self.hover_at = at;
                 let link_changed = link != self.hover_link;
                 self.hover_link = link;
                 r.handled = self.is_pressed();
@@ -722,7 +814,7 @@ impl Terminal {
                 self.extend(*pos);
                 self.drag = None;
                 self.drag_scroll = 0;
-                self.hovered = self.bounds.contains(*pos);
+                self.hovered = self.bounds.contains_half_open(*pos);
                 r.cursor = self.hovered.then_some(CursorIcon::Text);
             }
             Event::Scroll {
@@ -730,7 +822,7 @@ impl Terminal {
                 delta_y,
                 modifiers,
                 ..
-            } if self.bounds.contains(*pos) => {
+            } if self.bounds.contains_half_open(*pos) => {
                 self.wheel -= delta_y / self.cell.height;
                 let lines = self.wheel.trunc() as isize;
                 self.wheel -= lines as f32;
@@ -793,7 +885,7 @@ impl Terminal {
                 self.button = None;
                 self.blink = 0.;
                 self.preedit = None;
-                self.hover_link = None;
+                self.forget_hover();
                 if let Some(b) = self.state.encode_focus(false) {
                     self.write(&b);
                 }
@@ -849,6 +941,9 @@ impl Terminal {
         let light = boxdraw::light_stroke(self.font_size, scale);
         let current = self.search_current();
         let link = self.hover_link.as_ref();
+        // Resolved once: a word or line selection reads its whole line.
+        let selection = self.selection.map(|s| (s, s.range(&self.state)));
+        let matches = self.search.as_ref().map_or(&[][..], |s| &s.matches);
         c.push_clip(self.content);
         let mut run = String::new();
         for y in 0..self.state.rows() {
@@ -858,16 +953,12 @@ impl Terminal {
             let row_bottom = snap(self.content.y + (y + 1) as f32 * self.cell.height);
             let edge = |x: usize| snap(self.content.x + x as f32 * self.cell.width);
             let cols = self.state.cols().min(cells.len());
+            let found_here = row_matches(matches, row);
             // Resolve colors per cell once.
             let look = |x: usize, cell: &Cell| {
                 let cursor = show_cursor && (cx, cy) == (x, y);
-                let selected = self
-                    .selection
-                    .is_some_and(|s| s.contains(&self.state, x, row));
-                let found = self
-                    .search
-                    .as_ref()
-                    .is_some_and(|s| s.matches.iter().any(|m| m.contains(x, row)));
+                let selected = selection.is_some_and(|(s, range)| s.covers(range, x, row));
+                let found = in_matches(found_here, x, row);
                 let is_current = current.is_some_and(|m| m.contains(x, row));
                 let (mut ink, mut paper) = colors(cell, t, Some(&self.state), reverse);
                 if found {
@@ -1108,7 +1199,9 @@ impl Widget for Terminal {
             let ansi = ansi_palette(t).map(srgb);
             self.state
                 .set_theme_colors(ansi, srgb(t.palette.text), srgb(t.palette.surface_sunken));
+            let (cols, rows) = clamp_size(cols, rows);
             if (cols, rows) != (self.state.cols(), self.state.rows()) {
+                self.forget_hover();
                 self.selection = None;
                 self.drag = None;
                 self.offset = self.offset.min(self.state.scrollback_len());
@@ -1202,6 +1295,7 @@ impl Widget for Terminal {
             }
         }
         if self.pty.is_some() {
+            let generation = self.state.view_generation();
             let mut fed = 0;
             while fed < READ_BUDGET {
                 let bytes = self.pty.as_mut().map(|p| p.try_read()).unwrap_or_default();
@@ -1209,11 +1303,16 @@ impl Widget for Terminal {
                     break;
                 }
                 fed += bytes.len();
-                self.feed_bytes(&bytes);
+                self.ingest(&bytes);
+            }
+            if fed > 0 {
+                self.settle();
             }
             let polling = self.pty.as_mut().is_some_and(|p| p.needs_poll());
             r.request_tick |= polling || fed >= READ_BUDGET;
-            if fed > 0 && !self.state.is_synchronized() {
+            // A frame finished within the batch is shown even if the next one has begun.
+            let shown = self.state.view_generation() != generation;
+            if fed > 0 && (shown || !self.state.is_synchronized()) {
                 self.state.take_damage();
                 r.needs_repaint = true;
             }
@@ -1241,6 +1340,66 @@ impl Widget for Terminal {
         r
     }
     fn wants_tick(&self) -> bool {
-        self.state.is_synchronized() || self.drag_scroll != 0
+        self.state.is_synchronized() || self.drag_scroll != 0 && self.drag.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::MemoryPty;
+
+    fn hit(start: (usize, usize), end: (usize, usize)) -> Match {
+        Match { start, end }
+    }
+
+    #[test]
+    fn match_lookup_is_a_binary_search_over_ordered_matches() {
+        let matches = [
+            hit((0, 0), (1, 0)),
+            hit((78, 0), (1, 1)),
+            hit((4, 3), (5, 3)),
+        ];
+        assert_eq!(row_matches(&matches, 0), &matches[..2]);
+        assert_eq!(row_matches(&matches, 1), &matches[1..2]);
+        assert!(row_matches(&matches, 2).is_empty());
+        for row in 0..5 {
+            for col in 0..80 {
+                assert_eq!(
+                    in_matches(row_matches(&matches, row), col, row),
+                    matches.iter().any(|m| m.contains(col, row))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_batch_of_output_searches_the_scrollback_once() {
+        let mut pty = MemoryPty::default();
+        let _ = pty.write_all(b"needle\r\n");
+        let mut term = Terminal::new().with_pty(pty);
+        term.set_search("needle", true);
+        let before = term.searches;
+        term.ingest(b"needle\r\n");
+        term.ingest(b"needle\r\n");
+        assert_eq!(term.searches, before, "ingesting does not search");
+        term.settle();
+        assert_eq!(term.searches, before + 1);
+    }
+
+    #[test]
+    fn the_current_match_follows_eviction() {
+        let mut term = Terminal::new().with_scrollback(2);
+        term.feed_bytes(b"one\r\nneedle\r\n");
+        term.feed_bytes("\r\n".repeat(22).as_bytes());
+        assert_eq!(term.set_search("needle", true), 1);
+        let before = term.search_current();
+        term.feed_bytes(b"\r\n\r\n");
+        let after = term.search_current();
+        assert_eq!(
+            after.map(|m| m.start.1 + 1),
+            before.map(|m| m.start.1),
+            "same text, one row higher"
+        );
     }
 }

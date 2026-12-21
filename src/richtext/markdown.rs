@@ -1,5 +1,9 @@
 //! Markdown reading and writing for [`Doc`], including the `[IMAGE:url]` attachment tag.
 use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Marks, Run};
+use super::safe_url;
+
+/// Deepest nesting of inline syntax; anything below stays literal text.
+const MAX_DEPTH: u8 = 32;
 
 /// How pictures are written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,12 +38,15 @@ pub fn parse(source: &str) -> Doc {
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("```") {
+        let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+        // A line with a later backtick opens inline code, not a fenced block.
+        if ticks >= 3 && !trimmed[ticks..].contains('`') {
+            let (fence, rest) = trimmed.split_at(ticks);
             flush(&mut para, &mut blocks, BlockKind::Paragraph, 0);
             let lang = rest.split_whitespace().next().unwrap_or("").to_owned();
             let mut body = Vec::new();
             i += 1;
-            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
+            while i < lines.len() && !lines[i].trim_start().starts_with(fence) {
                 body.push(lines[i]);
                 i += 1;
             }
@@ -158,7 +165,10 @@ fn list_item(line: &str) -> Option<(u8, BlockKind, &str)> {
 /// Parses inline content and adds blocks, splitting around pictures.
 fn push_inline(blocks: &mut Vec<Block>, kind: BlockKind, indent: u8, text: &str) {
     let mut pieces = Vec::new();
-    inline(text, &Marks::default(), &mut pieces);
+    // Lookaheads that fail are charged, so a run of unmatched openers stays linear.
+    let mut budget = text.len().saturating_mul(8).saturating_add(4096);
+    inline(text, &Marks::default(), 0, &mut budget, &mut pieces);
+    let start = blocks.len();
     let mut current = Block {
         kind: kind.clone(),
         indent,
@@ -188,28 +198,47 @@ fn push_inline(blocks: &mut Vec<Block>, kind: BlockKind, indent: u8, text: &str)
         blocks.push(current);
     }
     // Normalize the blocks that were assembled by hand.
-    for b in blocks.iter_mut().rev().take(3) {
-        let runs = std::mem::take(&mut b.runs);
-        for r in runs {
-            b.insert(b.len(), &r.text, &r.marks);
-        }
+    for b in &mut blocks[start..] {
+        b.normalize();
     }
 }
 
-fn find_close(text: &str, from: usize, delim: &str) -> Option<usize> {
+/// Offset of the next run of exactly `ticks` backticks in `s`.
+fn code_end(s: &str, ticks: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = s[at..].find('`') {
+        let start = at + found;
+        let run = s[start..].bytes().take_while(|&b| b == b'`').count();
+        if run == ticks {
+            return Some(start);
+        }
+        at = start + run;
+    }
+    None
+}
+
+fn find_close(text: &str, from: usize, delim: &str, budget: &mut usize) -> Option<usize> {
+    if *budget == 0 {
+        return None;
+    }
     let mut i = from;
+    let mut extra = 0;
     while i < text.len() {
         let rest = &text[i..];
         if let Some(escaped) = rest.strip_prefix('\\') {
             i += 1 + escaped.chars().next().map_or(0, char::len_utf8);
             continue;
         }
-        if delim != "`" && rest.starts_with('`') {
+        if rest.starts_with('`') {
             // Skip code spans.
-            if let Some(end) = rest[1..].find('`') {
-                i += end + 2;
-                continue;
+            let ticks = rest.bytes().take_while(|&b| b == b'`').count();
+            if let Some(end) = code_end(&rest[ticks..], ticks) {
+                i += ticks * 2 + end;
+            } else {
+                extra += rest.len();
+                i += ticks;
             }
+            continue;
         }
         if rest.starts_with(delim) && i > from && !text[..i].ends_with(char::is_whitespace) {
             // Prefer the end of a run of delimiter characters.
@@ -219,6 +248,7 @@ fn find_close(text: &str, from: usize, delim: &str) -> Option<usize> {
         }
         i += rest.chars().next().map_or(1, char::len_utf8);
     }
+    *budget = budget.saturating_sub((i - from).saturating_add(extra));
     None
 }
 
@@ -238,7 +268,11 @@ fn push_text(out: &mut Vec<Piece>, text: &str, marks: &Marks) {
     }));
 }
 
-fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
+fn inline(text: &str, marks: &Marks, depth: u8, budget: &mut usize, out: &mut Vec<Piece>) {
+    if depth >= MAX_DEPTH {
+        push_text(out, text, marks);
+        return;
+    }
     let mut i = 0;
     let mut plain = String::new();
     macro_rules! flush {
@@ -272,11 +306,19 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
             }
         }
         if ch == '`' {
-            let ticks = rest.chars().take_while(|&c| c == '`').count();
-            let fence = "`".repeat(ticks);
-            if let Some(end) = rest[ticks..].find(&fence) {
+            let ticks = rest.bytes().take_while(|&b| b == b'`').count();
+            let end = if *budget > 0 {
+                code_end(&rest[ticks..], ticks)
+            } else {
+                None
+            };
+            if let Some(end) = end {
                 flush!();
-                let code = rest[ticks..ticks + end].trim_matches(' ');
+                let mut code = &rest[ticks..ticks + end];
+                // One space of padding on each side separates backticks from the fence.
+                if code.starts_with(' ') && code.ends_with(' ') && code.bytes().any(|b| b != b' ') {
+                    code = &code[1..code.len() - 1];
+                }
                 push_text(
                     out,
                     code,
@@ -286,37 +328,54 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
                     },
                 );
                 i += ticks * 2 + end;
-                continue;
+            } else {
+                // An unmatched run is literal as a whole.
+                *budget = budget.saturating_sub(rest.len());
+                plain.push_str(&rest[..ticks]);
+                i += ticks;
             }
+            continue;
         }
         if rest.starts_with("![") {
-            if let Some((alt, src, used)) = link_parts(&rest[1..]) {
+            if let Some((alt, src, used)) = link_parts(&rest[1..], budget) {
                 flush!();
-                out.push(Piece::Image { src, alt });
+                let alt = unescape(&alt);
+                match safe_url(&src) {
+                    Some(src) => out.push(Piece::Image { src, alt }),
+                    None => push_text(out, &alt, marks),
+                }
                 i += 1 + used;
                 continue;
             }
         }
         if let Some(tag) = rest.strip_prefix("[IMAGE:") {
-            if let Some(end) = tag.find(']') {
-                flush!();
-                out.push(Piece::Image {
-                    src: tag[..end].to_owned(),
-                    alt: String::new(),
-                });
-                i += 7 + end + 1;
-                continue;
+            let end = if *budget > 0 { tag.find(']') } else { None };
+            if let Some(end) = end {
+                if let Some(src) = safe_url(&tag[..end]) {
+                    flush!();
+                    out.push(Piece::Image {
+                        src,
+                        alt: String::new(),
+                    });
+                    i += 7 + end + 1;
+                    continue;
+                }
+            } else {
+                *budget = budget.saturating_sub(tag.len());
             }
         }
         if ch == '[' && !rest.starts_with("[FILE:") {
-            if let Some((label, url, used)) = link_parts(rest) {
+            if let Some((label, url, used)) = link_parts(rest, budget) {
                 flush!();
+                let link = safe_url(&url);
                 inline(
                     &label,
                     &Marks {
-                        link: Some(url),
+                        link,
                         ..marks.clone()
                     },
+                    depth + 1,
+                    budget,
                     out,
                 );
                 i += used;
@@ -324,7 +383,12 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
             }
         }
         if let Some(inner) = rest.strip_prefix("<u>") {
-            if let Some(end) = inner.find("</u>") {
+            let end = if *budget > 0 {
+                inner.find("</u>")
+            } else {
+                None
+            };
+            if let Some(end) = end {
                 flush!();
                 inline(
                     &inner[..end],
@@ -332,11 +396,14 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
                         underline: true,
                         ..marks.clone()
                     },
+                    depth + 1,
+                    budget,
                     out,
                 );
                 i += 3 + end + 4;
                 continue;
             }
+            *budget = budget.saturating_sub(inner.len());
         }
         let boundary = i == 0 || !text[..i].ends_with(|c: char| c.is_alphanumeric());
         let mut consumed = false;
@@ -350,10 +417,11 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
             if (delim == "_" && !boundary) || (delim == "*" && rest.starts_with("**")) {
                 continue;
             }
-            let Some(close) = find_close(rest, delim.len(), delim) else {
+            let Some(close) = find_close(rest, delim.len(), delim, budget) else {
                 continue;
             };
             if delim == "_" && text[i + close + 1..].starts_with(|c: char| c.is_alphanumeric()) {
+                *budget = budget.saturating_sub(close);
                 continue;
             }
             flush!();
@@ -363,7 +431,7 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
                 1 => m.strike = true,
                 _ => m.italic = true,
             }
-            inline(&rest[delim.len()..close], &m, out);
+            inline(&rest[delim.len()..close], &m, depth + 1, budget, out);
             i += close + delim.len();
             consumed = true;
             break;
@@ -377,15 +445,37 @@ fn inline(text: &str, marks: &Marks, out: &mut Vec<Piece>) {
 }
 
 /// `[label](url)` at the start of `s`: label, url, bytes used.
-fn link_parts(s: &str) -> Option<(String, String, usize)> {
-    let mut depth = 0;
+fn link_parts(s: &str, budget: &mut usize) -> Option<(String, String, usize)> {
+    if *budget == 0 {
+        return None;
+    }
+    scan_link(s)
+        .inspect_err(|&scanned| *budget = budget.saturating_sub(scanned))
+        .ok()
+}
+
+/// [`link_parts`], reporting how much was read when there is no link.
+fn scan_link(s: &str) -> Result<(String, String, usize), usize> {
+    let bytes = s.as_bytes();
+    let (mut depth, mut i, mut extra) = (0usize, 0, 0usize);
     let mut close = None;
-    for (i, c) in s.char_indices() {
-        match c {
-            '\\' => {}
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            // The escaped byte is skipped; the rest of a longer character matches nothing.
+            b'\\' => i += 1,
+            b'`' => {
+                let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                if let Some(end) = code_end(&s[i + ticks..], ticks) {
+                    i += ticks * 2 + end;
+                } else {
+                    extra = extra.saturating_add(s.len() - i);
+                    i += ticks;
+                }
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth = depth.saturating_sub(1);
                 if depth == 0 {
                     close = Some(i);
                     break;
@@ -393,37 +483,61 @@ fn link_parts(s: &str) -> Option<(String, String, usize)> {
             }
             _ => {}
         }
+        i += 1;
     }
-    let close = close?;
-    let after = s[close + 1..].strip_prefix('(')?;
-    let mut depth = 0;
-    for (i, c) in after.char_indices() {
+    let Some(close) = close else {
+        return Err(s.len().saturating_add(extra));
+    };
+    let Some(after) = s[close + 1..].strip_prefix('(') else {
+        return Err(extra.saturating_add(close + 1));
+    };
+    let mut url = String::new();
+    let mut depth = 0usize;
+    let mut chars = after.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
         match c {
+            '\\' => {
+                if let Some((_, next)) = chars.next_if(|(_, n)| n.is_ascii_punctuation()) {
+                    url.push(next);
+                    continue;
+                }
+            }
             '(' => depth += 1,
             ')' if depth == 0 => {
-                let url = after[..i].split_whitespace().next().unwrap_or("");
-                return Some((s[1..close].to_owned(), url.to_owned(), close + 2 + i + 1));
+                let url = url.split_whitespace().next().unwrap_or("").to_owned();
+                return Ok((s[1..close].to_owned(), url, close + 2 + i + 1));
             }
             ')' => depth -= 1,
             _ => {}
         }
+        url.push(c);
     }
-    None
+    Err(s.len().saturating_add(extra))
+}
+
+/// Removes the backslashes that escape punctuation.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next_if(char::is_ascii_punctuation) {
+                out.push(next);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
 }
 
 // ---- writing ----
 
-const ORDER: usize = 6;
+/// Delimited marks, outermost first. Inline code is written as a span of its own.
+const ORDER: usize = 5;
 
 fn active(m: &Marks) -> [bool; ORDER] {
-    [
-        m.link.is_some(),
-        m.bold,
-        m.italic,
-        m.strike,
-        m.underline,
-        m.code,
-    ]
+    [m.link.is_some(), m.bold, m.italic, m.strike, m.underline]
 }
 
 fn escape(text: &str, out: &mut String) {
@@ -435,7 +549,74 @@ fn escape(text: &str, out: &mut String) {
     }
 }
 
+/// Writes a link target so that reading it gives the same address back.
+fn encode_url(url: &str) -> String {
+    let mut depth = 0i64;
+    let balanced = url.chars().all(|c| {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        depth >= 0
+    }) && depth == 0;
+    let mut out = String::with_capacity(url.len());
+    for c in url.chars() {
+        match c {
+            '(' | ')' if !balanced => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\\' => out.push_str("%5C"),
+            c if c.is_ascii_whitespace() || c.is_ascii_control() => {
+                out.push_str(&format!("%{:02X}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A code span whose fence cannot be closed by any backtick run inside it.
+fn code_span(text: &str, out: &mut String) {
+    let text = text.replace('\n', " ");
+    let mut runs: Vec<usize> = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .filter(|&n| n > 0)
+        .collect();
+    runs.sort_unstable();
+    runs.dedup();
+    let mut ticks = 1;
+    for n in runs {
+        if n == ticks {
+            ticks += 1;
+        }
+    }
+    let pad = text.starts_with('`')
+        || text.ends_with('`')
+        || (text.starts_with(' ') && text.ends_with(' ') && text.bytes().any(|b| b != b' '));
+    let pad = if pad { " " } else { "" };
+    let fence = "`".repeat(ticks);
+    out.push_str(&format!("{fence}{pad}{text}{pad}{fence}"));
+}
+
 fn render_runs(runs: &[Run], first_block_line: bool) -> String {
+    // Neighbouring code must be one span, or their fences would run together.
+    let mut joined: Vec<Run> = Vec::with_capacity(runs.len());
+    for run in runs {
+        match joined.last_mut() {
+            Some(last)
+                if last.marks.code
+                    && run.marks.code
+                    && active(&last.marks) == active(&run.marks)
+                    && last.marks.link == run.marks.link =>
+            {
+                last.text.push_str(&run.text);
+            }
+            _ => joined.push(run.clone()),
+        }
+    }
     let mut out = String::new();
     let mut open: [bool; ORDER] = [false; ORDER];
     let mut link: Option<String> = None;
@@ -450,20 +631,20 @@ fn render_runs(runs: &[Run], first_block_line: bool) -> String {
                 if open[j] {
                     match j {
                         0 => {
-                            out.push_str(&format!("]({})", link.take().unwrap_or_default()));
+                            let url = link.take().unwrap_or_default();
+                            out.push_str(&format!("]({})", encode_url(&url)));
                         }
                         1 => out.push_str("**"),
                         2 => out.push('*'),
                         3 => out.push_str("~~"),
-                        4 => out.push_str("</u>"),
-                        _ => out.push('`'),
+                        _ => out.push_str("</u>"),
                     }
                     open[j] = false;
                 }
             }
             out.push_str(&held);
         };
-    for run in runs {
+    for run in &joined {
         let want = active(&run.marks);
         // First level where the open stack differs from the wanted one.
         let mut k = 0;
@@ -484,21 +665,27 @@ fn render_runs(runs: &[Run], first_block_line: bool) -> String {
             if want[j] {
                 match j {
                     0 => {
+                        // A `!` before the link would turn it into a picture.
+                        if out.ends_with('!') {
+                            out.pop();
+                            out.push_str("\\!");
+                        }
                         out.push('[');
                         link = run.marks.link.clone();
                     }
                     1 => out.push_str("**"),
                     2 => out.push('*'),
                     3 => out.push_str("~~"),
-                    4 => out.push_str("<u>"),
-                    _ => out.push('`'),
+                    _ => out.push_str("<u>"),
                 }
                 open[j] = true;
             }
         }
         let text = if opening { body } else { run.text.as_str() };
         if run.marks.code {
-            out.push_str(&text.replace('\n', " "));
+            if !text.is_empty() {
+                code_span(text, &mut out);
+            }
         } else {
             let mut piece = String::new();
             escape(text, &mut piece);
@@ -585,7 +772,7 @@ pub fn render(doc: &Doc, images: ImageSyntax) -> String {
                 ));
             }
             BlockKind::Numbered => {
-                let c = &mut counters[block.indent as usize];
+                let c = &mut counters[usize::from(block.indent.min(MAX_INDENT))];
                 *c += 1;
                 out.push_str(&format!(
                     "{indent}{c}. {}",
@@ -604,11 +791,21 @@ pub fn render(doc: &Doc, images: ImageSyntax) -> String {
             }
             BlockKind::Code { lang } => {
                 let body = block.text();
-                out.push_str(&format!("```{lang}\n{body}\n```"));
+                let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                let fence = "`".repeat(longest.saturating_add(1).max(3));
+                let lang: String = lang
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '`')
+                    .collect();
+                out.push_str(&format!("{fence}{lang}\n{body}\n{fence}"));
             }
             BlockKind::Image { src, alt } => out.push_str(&match images {
-                ImageSyntax::Markdown => format!("![{alt}]({src})"),
-                ImageSyntax::Tag => format!("[IMAGE:{src}]"),
+                ImageSyntax::Markdown => {
+                    let mut text = String::new();
+                    escape(&alt.replace('\n', " "), &mut text);
+                    format!("![{text}]({})", encode_url(src))
+                }
+                ImageSyntax::Tag => format!("[IMAGE:{}]", encode_url(src).replace(']', "%5D")),
             }),
             BlockKind::Rule => out.push_str("---"),
         }

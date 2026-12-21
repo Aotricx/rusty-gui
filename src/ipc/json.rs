@@ -3,6 +3,9 @@ use super::IpcError;
 
 /// Maximum simultaneous open objects and arrays accepted by the parser.
 pub const MAX_JSON_DEPTH: usize = 128;
+/// Maximum values in one parsed text, so that a few bytes of input cannot each cost many
+/// times their size in memory.
+pub const MAX_JSON_VALUES: usize = 1 << 21;
 
 /// A JSON value. Object order and repeated keys are retained.
 /// Use strings for integer identifiers beyond binary64's safe integer range.
@@ -68,9 +71,14 @@ impl JsonValue {
 }
 
 /// Parses one complete JSON text, rejecting unpaired surrogates, binary64
-/// overflow, trailing input and nesting deeper than [`MAX_JSON_DEPTH`].
+/// overflow, trailing input, nesting deeper than [`MAX_JSON_DEPTH`] and more than
+/// [`MAX_JSON_VALUES`] values.
 pub fn parse_json(input: &str) -> Result<JsonValue, IpcError> {
-    let mut p = Parser { input, pos: 0 };
+    let mut p = Parser {
+        input,
+        pos: 0,
+        values: 0,
+    };
     let value = p.value(0)?;
     p.space();
     if p.pos != input.len() {
@@ -82,6 +90,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, IpcError> {
 struct Parser<'a> {
     input: &'a str,
     pos: usize,
+    values: usize,
 }
 impl Parser<'_> {
     fn peek(&self) -> Option<u8> {
@@ -111,6 +120,10 @@ impl Parser<'_> {
     }
     fn value(&mut self, depth: usize) -> Result<JsonValue, IpcError> {
         self.space();
+        self.values += 1;
+        if self.values > MAX_JSON_VALUES {
+            return Err(IpcError::Limit("JSON values"));
+        }
         match self.peek() {
             Some(b'[' | b'{') if depth >= MAX_JSON_DEPTH => Err(IpcError::Limit("JSON depth")),
             Some(b'[') => {

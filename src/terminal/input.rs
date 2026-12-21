@@ -280,18 +280,19 @@ impl TerminalState {
         })
     }
 
-    /// Bytes to send for pasted `text`: bracketed when the program asked for it (with ESC and
-    /// C1 CSI removed so the paste cannot end itself early), otherwise with newlines as CR.
+    /// Bytes to send for pasted `text`: bracketed when the program asked for it, otherwise
+    /// with newlines as CR. Control characters other than tab and line breaks are removed in
+    /// both cases, so a paste cannot end the bracket early or interrupt the line editor.
     #[must_use]
     pub fn encode_paste(&self, text: &str) -> Vec<u8> {
+        let clean: String = text
+            .chars()
+            .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+            .collect();
         if self.modes.bracketed_paste {
-            let clean: String = text
-                .chars()
-                .filter(|c| !matches!(c, '\x1b' | '\u{9b}'))
-                .collect();
             format!("\x1b[200~{clean}\x1b[201~").into_bytes()
         } else {
-            text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+            clean.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
         }
     }
 

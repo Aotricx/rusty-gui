@@ -1,5 +1,6 @@
 //! Editing commands, selection and undo history over a [`Doc`].
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Mark, Marks, Pos, Run};
 use crate::text::{next_grapheme, next_word, prev_grapheme, prev_word, word_range_at};
@@ -35,10 +36,47 @@ impl Selection {
     }
 }
 
+/// A point in history. Blocks that did not change are shared with its neighbour, so history
+/// costs the edits made rather than a copy of the document per step.
 #[derive(Clone)]
 struct Snapshot {
-    doc: Doc,
+    blocks: Vec<Arc<Block>>,
     sel: Selection,
+}
+
+impl Snapshot {
+    fn of(doc: &Doc, sel: Selection, like: Option<&Snapshot>) -> Self {
+        let like = like.map_or(&[][..], |s| &s.blocks);
+        let blocks = &doc.blocks;
+        let head = blocks
+            .iter()
+            .zip(like)
+            .take_while(|&(a, b)| *a == **b)
+            .count();
+        let tail = blocks[head..]
+            .iter()
+            .rev()
+            .zip(like[head..].iter().rev())
+            .take_while(|&(a, b)| *a == **b)
+            .count();
+        let changed = blocks[head..blocks.len() - tail]
+            .iter()
+            .map(|b| Arc::new(b.clone()));
+        Self {
+            blocks: like[..head]
+                .iter()
+                .cloned()
+                .chain(changed)
+                .chain(like[like.len() - tail..].iter().cloned())
+                .collect(),
+            sel,
+        }
+    }
+    fn doc(&self) -> Doc {
+        Doc {
+            blocks: self.blocks.iter().map(|b| Block::clone(b)).collect(),
+        }
+    }
 }
 
 const HISTORY: usize = 200;
@@ -125,10 +163,8 @@ impl Editor {
             && self.sel.is_collapsed()
             && !self.undo.is_empty();
         if !coalesce {
-            self.undo.push(Snapshot {
-                doc: self.doc.clone(),
-                sel: self.sel,
-            });
+            let snap = Snapshot::of(&self.doc, self.sel, self.undo.last());
+            self.undo.push(snap);
             if self.undo.len() > HISTORY {
                 self.undo.remove(0);
             }
@@ -144,10 +180,9 @@ impl Editor {
         let Some(snap) = self.undo.pop() else {
             return false;
         };
-        self.redo.push(Snapshot {
-            doc: std::mem::replace(&mut self.doc, snap.doc),
-            sel: self.sel,
-        });
+        self.redo
+            .push(Snapshot::of(&self.doc, self.sel, Some(&snap)));
+        self.doc = snap.doc();
         self.sel = snap.sel;
         self.pending = None;
         self.typing_at = None;
@@ -159,10 +194,9 @@ impl Editor {
         let Some(snap) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(Snapshot {
-            doc: std::mem::replace(&mut self.doc, snap.doc),
-            sel: self.sel,
-        });
+        self.undo
+            .push(Snapshot::of(&self.doc, self.sel, Some(&snap)));
+        self.doc = snap.doc();
         self.sel = snap.sel;
         self.pending = None;
         self.typing_at = None;
@@ -669,7 +703,9 @@ impl Editor {
     }
     /// Replaces a range of [`Doc::plain_text`] (the input method's coordinates) with `text`.
     pub fn replace_flat(&mut self, range: Range<usize>, text: &str) {
-        let (a, b) = (self.doc.pos_at(range.start), self.doc.pos_at(range.end));
+        // An offset inside a character moves back to its start.
+        let a = self.clamp(self.doc.pos_at(range.start));
+        let b = self.clamp(self.doc.pos_at(range.end));
         self.sel = Selection { anchor: a, head: b };
         self.insert_text(text);
     }
@@ -862,10 +898,10 @@ impl Editor {
             at += 1;
             self.doc.blocks.insert(at, first);
         }
-        for b in frag {
-            at += 1;
-            self.doc.blocks.insert(at, b);
-        }
+        // Splicing moves the blocks after the caret once, however much is pasted.
+        let added = frag.len();
+        self.doc.blocks.splice(at + 1..at + 1, frag);
+        at += added;
         if self.doc.blocks[at].kind.has_text() {
             let blk = &mut self.doc.blocks[at];
             let end = blk.len();
@@ -914,5 +950,25 @@ fn same_family(a: &BlockKind, b: &BlockKind) -> bool {
         (BlockKind::Task { .. }, BlockKind::Task { .. })
         | (BlockKind::Code { .. }, BlockKind::Code { .. }) => true,
         _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_shares_the_blocks_that_did_not_change() {
+        let mut e = Editor::new(Doc::from_plain("one\ntwo\nthree"));
+        e.insert_text("a");
+        e.backspace();
+        let (first, second) = (&e.undo[0].blocks, &e.undo[1].blocks);
+        assert!(!Arc::ptr_eq(&first[0], &second[0]));
+        assert!(Arc::ptr_eq(&first[1], &second[1]));
+        assert!(Arc::ptr_eq(&first[2], &second[2]));
+        assert!(e.undo() && e.undo());
+        assert_eq!(e.doc().plain_text(), "one\ntwo\nthree");
+        assert!(e.redo() && e.redo());
+        assert_eq!(e.doc().plain_text(), "one\ntwo\nthree");
     }
 }

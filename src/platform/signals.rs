@@ -190,7 +190,8 @@ mod sys {
         }
 
         pub fn wait(&self, timeout: Option<Duration>) -> io::Result<Option<Signal>> {
-            let deadline = timeout.map(|t| Instant::now() + t);
+            // A timeout too long to add to the clock never expires.
+            let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
             loop {
                 let mut byte = 0u8;
                 // SAFETY: one writable byte; the descriptor is non-blocking.
@@ -292,7 +293,8 @@ mod sys {
         }
 
         pub fn wait(&self, timeout: Option<Duration>) -> io::Result<Option<Signal>> {
-            let deadline = timeout.map(|t| Instant::now() + t);
+            // A timeout too long to add to the clock never expires.
+            let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
             let mut pending = PENDING.lock().unwrap_or_else(|p| p.into_inner());
             loop {
                 if let Some(signal) = pending.pop_front() {

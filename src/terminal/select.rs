@@ -61,18 +61,15 @@ impl Selection {
     /// Whether the cell at (`col`, absolute `row`) is selected.
     #[must_use]
     pub fn contains(&self, t: &TerminalState, col: usize, row: usize) -> bool {
+        self.covers(self.range(t), col, row)
+    }
+    /// [`Self::contains`] with [`Self::range`] already computed, for testing many cells.
+    pub(crate) fn covers(&self, range: (Position, Position), col: usize, row: usize) -> bool {
+        let (a, b) = range;
         if self.kind == SelectionKind::Block {
-            let (c0, c1) = (
-                self.anchor.0.min(self.head.0),
-                self.anchor.0.max(self.head.0),
-            );
-            let (r0, r1) = (
-                self.anchor.1.min(self.head.1),
-                self.anchor.1.max(self.head.1),
-            );
-            return (c0..=c1).contains(&col) && (r0..=r1).contains(&row);
+            // The range is ordered by reading position, so its columns may be swapped.
+            return (a.0.min(b.0)..=a.0.max(b.0)).contains(&col) && (a.1..=b.1).contains(&row);
         }
-        let (a, b) = self.range(t);
         ((a.1, a.0)..=(b.1, b.0)).contains(&(row, col))
     }
     /// The selected text.
@@ -139,6 +136,33 @@ pub struct Link {
     pub end: Position,
 }
 
+impl Link {
+    /// Whether the target is an absolute `http`, `https` or `mailto` link a browser may be
+    /// given as it is. Targets come from program output: anything else, `file:` URLs and
+    /// file references included, is for the host to judge.
+    #[must_use]
+    pub fn is_safe_web_link(&self) -> bool {
+        self.kind == LinkKind::Url && crate::untrusted::is_safe_web_link(&self.target)
+    }
+}
+
+/// Longest word, URL or path looked for around a cell, in characters.
+const TOKEN_CAP: usize = 4096;
+
+/// The inclusive bounds of the run around `at` without a `stop` character, or `None` when it
+/// is longer than [`TOKEN_CAP`].
+fn token_bounds(chars: &[char], at: usize, stop: impl Fn(char) -> bool) -> Option<(usize, usize)> {
+    let mut a = at;
+    while a > 0 && at - a < TOKEN_CAP && !stop(chars[a - 1]) {
+        a -= 1;
+    }
+    let mut b = at;
+    while b + 1 < chars.len() && b - a < TOKEN_CAP && !stop(chars[b + 1]) {
+        b += 1;
+    }
+    (b - a < TOKEN_CAP).then_some((a, b))
+}
+
 fn word_char(c: char) -> bool {
     c.is_alphanumeric() || "_-.~/:@%+=#?&".contains(c)
 }
@@ -186,6 +210,13 @@ impl TerminalState {
         f
     }
 
+    /// The rows of the logical line `first..=last` near row `y`: enough on each side to hold
+    /// [`TOKEN_CAP`] characters even when all of them are wide.
+    fn window(&self, y: usize, (first, last): (usize, usize)) -> (usize, usize) {
+        let reach = 2 * TOKEN_CAP / self.cols() + 2;
+        (first.max(y.saturating_sub(reach)), last.min(y + reach))
+    }
+
     /// First and last absolute rows of the logical line containing `row`.
     pub fn line_span(&self, row: usize) -> (usize, usize) {
         let total = self.scrollback_len() + self.rows();
@@ -209,7 +240,7 @@ impl TerminalState {
     pub fn word_bounds(&self, at: Position) -> (Position, Position) {
         let total = self.scrollback_len() + self.rows();
         let y = at.1.min(total - 1);
-        let (first, last) = self.line_span(y);
+        let (first, last) = self.window(y, self.line_span(y));
         let flat = self.flatten(first, last);
         let class = |c: char| {
             if c == ' ' {
@@ -328,6 +359,7 @@ impl TerminalState {
                 end,
             });
         }
+        let (first, last) = self.window(row, (first, last));
         let flat = self.flatten(first, last);
         let at = flat
             .start
@@ -341,48 +373,18 @@ impl TerminalState {
 const TRAILING: &str = ".,;:!?'\"";
 
 fn detect_link(f: &Flat, at: usize) -> Option<Link> {
-    let blank = |c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '<' | '>' | '"' | '`' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
-            )
-    };
-    if blank(f.chars[at]) && !matches!(f.chars[at], ')' | ']' | '}') {
-        // Quoted paths may contain spaces; handled below.
-    }
     // URL token: extends over everything but whitespace and angle brackets/quotes.
     let url_stop = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`' | '\'' | '|');
-    if !url_stop(f.chars[at]) {
-        let mut a = at;
-        while a > 0 && !url_stop(f.chars[a - 1]) {
-            a -= 1;
-        }
-        let mut b = at;
-        while b + 1 < f.chars.len() && !url_stop(f.chars[b + 1]) {
-            b += 1;
-        }
+    let bounds = (!url_stop(f.chars[at]))
+        .then(|| token_bounds(&f.chars, at, url_stop))
+        .flatten();
+    if let Some((a, b)) = bounds {
         let token: String = f.chars[a..=b].iter().collect();
         for scheme in ["https://", "http://", "ftp://", "file://", "mailto:"] {
             if let Some(off) = token.find(scheme) {
                 let off = token[..off].chars().count();
                 let mut text: Vec<char> = token.chars().skip(off).collect();
-                while let Some(&c) = text.last() {
-                    let unbalanced = |open: char, close: char, t: &[char]| {
-                        c == close
-                            && t.iter().filter(|&&x| x == open).count()
-                                < t.iter().filter(|&&x| x == close).count()
-                    };
-                    if TRAILING.contains(c)
-                        || unbalanced('(', ')', &text)
-                        || unbalanced('[', ']', &text)
-                        || unbalanced('{', '}', &text)
-                    {
-                        text.pop();
-                    } else {
-                        break;
-                    }
-                }
+                trim_url(&mut text);
                 let (s, e) = (a + off, a + off + text.len());
                 if at >= s && at < e && text.len() > scheme.len() {
                     return Some(Link {
@@ -416,6 +418,30 @@ fn detect_link(f: &Flat, at: usize) -> Option<Link> {
     detect_file(f, at)
 }
 
+/// Drop trailing punctuation and closing brackets that have no opener in the URL.
+fn trim_url(text: &mut Vec<char>) {
+    const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+    // How many more closers than openers there are of each pair, counted once.
+    let mut excess = [0isize; 3];
+    for &c in text.iter() {
+        for (n, (open, close)) in excess.iter_mut().zip(PAIRS) {
+            if c == close {
+                *n += 1;
+            } else if c == open {
+                *n -= 1;
+            }
+        }
+    }
+    while let Some(&c) = text.last() {
+        match PAIRS.iter().position(|&(_, close)| close == c) {
+            Some(i) if excess[i] > 0 => excess[i] -= 1,
+            _ if TRAILING.contains(c) => (),
+            _ => break,
+        }
+        text.pop();
+    }
+}
+
 fn parse_suffix(text: &str) -> (String, Option<u32>, Option<u32>) {
     let mut parts: Vec<&str> = text.rsplitn(3, ':').collect();
     parts.reverse();
@@ -444,18 +470,12 @@ fn detect_file(f: &Flat, at: usize) -> Option<Link> {
     if stop(f.chars[at]) {
         return None;
     }
-    let mut a = at;
-    while a > 0 && !stop(f.chars[a - 1]) {
-        a -= 1;
-    }
-    let mut b = at;
-    while b + 1 < f.chars.len() && !stop(f.chars[b + 1]) {
-        b += 1;
-    }
+    let (a, mut b) = token_bounds(&f.chars, at, stop)?;
     let mut token: Vec<char> = f.chars[a..=b].to_vec();
     while token.last().is_some_and(|c| ".,;!?".contains(*c)) {
         token.pop();
-        b -= 1;
+        // Unused once the token is empty, which at the first cell would underflow.
+        b = b.saturating_sub(1);
     }
     if token.is_empty() {
         return None;

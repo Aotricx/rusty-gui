@@ -15,7 +15,8 @@ impl Page {
             tokens(&mut css, &Theme::default_dark());
             css.push('}');
         }
-        css.push_str(include_str!("site.css"));
+        // HTML parsing turns CRLF into LF, which would break the policy's style hash.
+        css.push_str(&include_str!("site.css").replace("\r\n", "\n"));
         css
     }
 }

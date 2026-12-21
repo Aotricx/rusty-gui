@@ -42,7 +42,9 @@ pub fn decode_entities(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let decoded = rest.find(';').filter(|&end| end <= 10).and_then(|end| {
+        // The longest entity handled ends within 11 bytes; searching further is quadratic.
+        let end = rest.bytes().take(11).position(|b| b == b';');
+        let decoded = end.and_then(|end| {
             let body = &rest[1..end];
             let ch = match body {
                 "lt" => Some('<'),

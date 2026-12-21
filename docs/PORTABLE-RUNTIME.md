@@ -19,6 +19,8 @@ The browser supplies two `env` imports for runtime scheduling.
 | `rg_now_ms() -> f64` | Monotonic milliseconds since the document's time origin |
 | `rg_wake_after(delay_ms: f64)` | Schedule a future event-loop turn after this delay. Keep the earliest outstanding wake and never call back into the module synchronously. |
 
+Code that asks for the date or time of day also imports `rg_epoch_days() -> f64` (whole days since the Unix epoch) or `rg_epoch_ms() -> f64` (milliseconds since it).
+
 The supplied host sends event 28 for a runtime wake, including when animation is idle. The driver rechecks deadlines so an early wake cannot fire a timer early. When a turn finishes with nothing ready, it requests only the next deadline. With no remaining deadlines it stops requesting work. Presentation uses the browser's frame clock and only runs for invalidated surfaces.
 
 ## Verification

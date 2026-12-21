@@ -259,14 +259,15 @@ impl Constraints {
         }
     }
 
-    /// Loose constraints from zero up to `max`.
+    /// Loose constraints from zero up to `max`. A negative maximum, as left by padding wider
+    /// than its box, counts as zero so that [`Self::constrain`] cannot panic.
     #[must_use]
     pub fn loose(max: Size) -> Self {
         Self {
             min_width: 0.0,
-            max_width: max.width,
+            max_width: max.width.max(0.0),
             min_height: 0.0,
-            max_height: max.height,
+            max_height: max.height.max(0.0),
         }
     }
 

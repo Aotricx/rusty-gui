@@ -201,3 +201,113 @@ fn event_stream_over_tls_until_close() {
     assert_eq!(stream.next_event().unwrap(), None);
     fake.finish();
 }
+
+/// Yields the chunks in turn; `None` is a read that times out.
+struct Script(std::collections::VecDeque<Option<&'static [u8]>>);
+
+impl std::io::Read for Script {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.pop_front() {
+            Some(Some(bytes)) => {
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            Some(None) => Err(std::io::ErrorKind::TimedOut.into()),
+            None => Ok(0),
+        }
+    }
+}
+
+#[test]
+fn a_timeout_mid_event_loses_nothing() {
+    let mut reader = SseReader::new(Script(
+        [
+            Some(&b"event: up\ndata: one\nda"[..]),
+            None,
+            Some(&b"ta: tw"[..]),
+            None,
+            Some(&b"o\n\n"[..]),
+        ]
+        .into(),
+    ));
+    for _ in 0..2 {
+        assert_eq!(
+            reader.next_event().unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+    assert_eq!(
+        reader.next_event().unwrap(),
+        Some(ev("up", "one\ntwo", None))
+    );
+    assert_eq!(reader.next_event().unwrap(), None);
+}
+
+#[test]
+fn unusable_ids_and_retry_hints_are_contained() {
+    let long = "x".repeat(2000);
+    let text = format!("id: good\nid: a\u{1}b\nid: {long}\nretry: 0\ndata: d\n\n");
+    let mut reader = SseReader::new(Cursor::new(text.into_bytes()));
+    reader.next_event().unwrap();
+    assert_eq!(reader.last_event_id(), Some("good"));
+    assert_eq!(reader.retry(), Some(Duration::from_millis(100)));
+    let mut reader = SseReader::new(Cursor::new(
+        b"retry: 99999999999999999999999\ndata: d\n\n".to_vec(),
+    ));
+    reader.next_event().unwrap();
+    assert_eq!(reader.retry(), Some(Duration::from_secs(300)));
+}
+
+#[test]
+fn a_broken_stream_ends_instead_of_erroring_for_ever() {
+    let mut text = b"data: ".to_vec();
+    text.resize(rusty_gui::net::sse::MAX_SSE_EVENT_BYTES + 16, b'a');
+    let mut reader = SseReader::new(Cursor::new(text));
+    assert!(reader.next().is_some_and(|item| item.is_err()));
+    assert!(reader.next().is_none());
+}
+
+#[test]
+fn chunk_framing_survives_timeouts() {
+    use rusty_gui::ipc::{HttpMethod, HttpRequest, http_request_stream};
+    use std::io::Read;
+    struct Wire(Script);
+    impl Read for Wire {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+    impl Write for Wire {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let stream = Wire(Script(
+        [
+            Some(&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1"[..]),
+            None,
+            Some(&b"0\r\n0123456789abcdef\r"[..]),
+            None,
+            Some(&b"\n0\r\nX-T"[..]),
+            None,
+            Some(&b": v\r\n\r\n"[..]),
+        ]
+        .into(),
+    ));
+    let request = HttpRequest::new(HttpMethod::Get, "/");
+    let (_, mut body) = http_request_stream(stream, &request, "localhost").unwrap();
+    let (mut out, mut timeouts, mut buf) = (Vec::new(), 0, [0u8; 64]);
+    loop {
+        match body.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => timeouts += 1,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!((out.as_slice(), timeouts), (&b"0123456789abcdef"[..], 3));
+    assert!(body.is_finished());
+}

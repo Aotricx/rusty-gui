@@ -34,6 +34,22 @@ fn programs_scripts_and_shortcuts_run_code() {
         "disk.dmg",
         "x.desktop",
         "macro.xlam",
+        ".bat",
+        ".exe",
+        ".lnk",
+        ".hta",
+        "a.docm",
+        "a.xlsm",
+        "a.wsb",
+        "a.msh1xml",
+        "a.pyz",
+        "a.accde",
+        "a.themepack",
+        "a.mobileconfig",
+        "a.prefpane",
+        "a.shortcut",
+        "a.flatpakref",
+        "a.snap",
     ] {
         assert!(runs_code(name), "{name} should run code");
     }
@@ -70,6 +86,11 @@ fn safe_files_open_and_risky_files_are_revealed() {
     }
     assert_eq!(decide(&pdf), OpenDecision::Open);
     assert_eq!(decide(&exe), OpenDecision::Reveal(RevealReason::RunsCode));
+    assert_eq!(
+        decide(&dir.join("gone.pdf")),
+        OpenDecision::Reveal(RevealReason::RunsCode),
+        "what cannot be resolved is not opened"
+    );
     assert_eq!(
         decide(&bidi),
         OpenDecision::Reveal(RevealReason::ReorderedName)
@@ -165,8 +186,45 @@ fn zone_identifier_marks_internet_downloads() {
     assert_eq!(evil.split("\r\n").filter(|l| l.starts_with('[')).count(), 1);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
-fn mark_downloaded_is_a_noop_off_windows() {
+fn mark_downloaded_quarantines_for_gatekeeper() {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn getxattr(
+            path: *const c_char,
+            name: *const c_char,
+            value: *mut c_void,
+            size: usize,
+            position: u32,
+            options: c_int,
+        ) -> isize;
+    }
+    let dir = scratch("quarantine");
+    let f = dir.join("a.command");
+    std::fs::write(&f, b"x").expect("write");
+    mark_downloaded(&f).expect("mark");
+    let path = CString::new(f.as_os_str().as_bytes()).expect("path");
+    let mut value = [0u8; 512];
+    // SAFETY: the strings are NUL terminated and `value` has the stated length.
+    let n = unsafe {
+        getxattr(
+            path.as_ptr(),
+            c"com.apple.quarantine".as_ptr(),
+            value.as_mut_ptr().cast(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    let text = String::from_utf8_lossy(&value[..usize::try_from(n).expect("attribute")]);
+    assert!(text.starts_with("0081;"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn mark_downloaded_leaves_no_windows_stream_elsewhere() {
     let dir = scratch("motw");
     let f = dir.join("a.pdf");
     std::fs::write(&f, b"x").expect("write");

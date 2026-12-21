@@ -5,12 +5,16 @@
 //! to the caller: [`SseStream::last_event_id`] and [`SseStream::retry`] carry the
 //! state needed to resume.
 use super::https::{HttpsClient, Request, StreamingResponse};
-use crate::ipc::IpcError;
+use crate::ipc::{IpcError, is_retryable};
 use std::io::{self, BufRead, BufReader, Read};
 use std::time::Duration;
 
 /// Maximum bytes of one line and of one event's data.
 pub const MAX_SSE_EVENT_BYTES: usize = 4 * 1024 * 1024;
+/// A longer `id:` is ignored: it could not be sent back in a header.
+const MAX_ID_BYTES: usize = 1024;
+/// Bounds for the server's `retry:` hint, so it can neither spin nor park the caller.
+const RETRY_RANGE_MS: (u64, u64) = (100, 300_000);
 
 /// One dispatched event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +27,8 @@ pub struct SseEvent {
     pub id: Option<String>,
 }
 
-/// Incremental `text/event-stream` parser.
+/// Incremental `text/event-stream` parser. After a read timeout, call it again: the partly
+/// received event is kept. After any other error the stream is over and it yields `None`.
 pub struct SseReader<R: Read> {
     reader: BufReader<R>,
     last_id: Option<String>,
@@ -31,6 +36,12 @@ pub struct SseReader<R: Read> {
     first: bool,
     // A bare CR ends a line and a following LF belongs to it.
     skip_lf: bool,
+    // The line and event received so far.
+    line: Vec<u8>,
+    event: String,
+    data: String,
+    has_data: bool,
+    failed: bool,
 }
 
 impl<R: Read> SseReader<R> {
@@ -42,6 +53,11 @@ impl<R: Read> SseReader<R> {
             retry: None,
             first: true,
             skip_lf: false,
+            line: vec![],
+            event: String::new(),
+            data: String::new(),
+            has_data: false,
+            failed: false,
         }
     }
 
@@ -56,10 +72,10 @@ impl<R: Read> SseReader<R> {
     }
 
     fn read_line(&mut self) -> io::Result<Option<String>> {
-        let mut line = Vec::new();
         loop {
             let buf = self.reader.fill_buf()?;
             if buf.is_empty() {
+                let line = std::mem::take(&mut self.line);
                 return Ok(if line.is_empty() {
                     None
                 } else {
@@ -86,9 +102,9 @@ impl<R: Read> SseReader<R> {
                         done = true;
                         break;
                     }
-                    _ => line.push(b),
+                    _ => self.line.push(b),
                 }
-                if line.len() > MAX_SSE_EVENT_BYTES {
+                if self.line.len() > MAX_SSE_EVENT_BYTES {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "SSE line too long",
@@ -97,6 +113,7 @@ impl<R: Read> SseReader<R> {
             }
             self.reader.consume(used);
             if done {
+                let line = std::mem::take(&mut self.line);
                 return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
             }
         }
@@ -105,9 +122,17 @@ impl<R: Read> SseReader<R> {
     /// Reads the next event, or `None` at the end of the stream. A trailing event
     /// that was not terminated by a blank line is discarded, as the specification requires.
     pub fn next_event(&mut self) -> io::Result<Option<SseEvent>> {
-        let mut event = String::new();
-        let mut data = String::new();
-        let mut has_data = false;
+        if self.failed {
+            return Ok(None);
+        }
+        let result = self.parse_event();
+        if result.as_ref().is_err_and(|e| !is_retryable(e.kind())) {
+            self.failed = true;
+        }
+        result
+    }
+
+    fn parse_event(&mut self) -> io::Result<Option<SseEvent>> {
         loop {
             let Some(mut line) = self.read_line()? else {
                 return Ok(None);
@@ -119,7 +144,9 @@ impl<R: Read> SseReader<R> {
                 }
             }
             if line.is_empty() {
-                if has_data {
+                let event = std::mem::take(&mut self.event);
+                let mut data = std::mem::take(&mut self.data);
+                if std::mem::take(&mut self.has_data) {
                     if data.ends_with('\n') {
                         data.pop();
                     }
@@ -133,8 +160,6 @@ impl<R: Read> SseReader<R> {
                         id: self.last_id.clone(),
                     }));
                 }
-                event.clear();
-                data.clear();
                 continue;
             }
             if line.starts_with(':') {
@@ -145,23 +170,27 @@ impl<R: Read> SseReader<R> {
                 None => (line.as_str(), ""),
             };
             match field {
-                "event" => event = value.to_owned(),
+                "event" => self.event = value.to_owned(),
                 "data" => {
-                    if data.len() + value.len() + 1 > MAX_SSE_EVENT_BYTES {
+                    if self.data.len() + value.len() + 1 > MAX_SSE_EVENT_BYTES {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "SSE event too large",
                         ));
                     }
-                    data.push_str(value);
-                    data.push('\n');
-                    has_data = true;
+                    self.data.push_str(value);
+                    self.data.push('\n');
+                    self.has_data = true;
                 }
-                "id" if !value.contains('\0') => self.last_id = Some(value.to_owned()),
+                "id" if value.len() <= MAX_ID_BYTES
+                    && !value.chars().any(|c| c.is_ascii_control() && c != '\t') =>
+                {
+                    self.last_id = Some(value.to_owned());
+                }
                 "retry" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
-                    if let Ok(ms) = value.parse::<u64>() {
-                        self.retry = Some(Duration::from_millis(ms));
-                    }
+                    let (min, max) = RETRY_RANGE_MS;
+                    let ms = value.parse::<u64>().unwrap_or(max);
+                    self.retry = Some(Duration::from_millis(ms.clamp(min, max)));
                 }
                 _ => {}
             }

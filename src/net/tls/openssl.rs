@@ -9,13 +9,14 @@
 //! `SSL_set1_host` (DNS names) or `X509_VERIFY_PARAM_set1_ip_asc` (IP literals)
 //! so the certificate must match the requested host.
 use super::{TlsConfig, TlsError, TlsVersion, validate_host};
+use crate::net::Watchdog;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::io;
 use std::net::{IpAddr, TcpStream};
 use std::os::fd::AsRawFd;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RTLD_NOW: c_int = 2;
 const SSL_VERIFY_PEER: c_int = 1;
@@ -181,12 +182,13 @@ impl Drop for Guard<'_> {
 
 pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Stream, TlsError> {
     validate_host(host)?;
+    let deadline = Instant::now().checked_add(config.connect_timeout());
     let tcp =
         crate::ipc::dial_tcp((host, port), config.connect_timeout()).map_err(|e| match e {
             crate::ipc::IpcError::Io(e) => TlsError::Io(e),
             _ => TlsError::InvalidInput("cannot resolve host"),
         })?;
-    handshake(tcp, host, config)
+    handshake_until(tcp, host, config, deadline)
 }
 
 /// Runs the handshake over an already connected socket (`SSL_set_fd` on its descriptor).
@@ -195,9 +197,20 @@ pub(super) fn handshake(
     host: &str,
     config: &TlsConfig,
 ) -> Result<Stream, TlsError> {
+    let deadline = Instant::now().checked_add(config.connect_timeout());
+    handshake_until(tcp, host, config, deadline)
+}
+
+/// The connect timeout bounds the whole handshake, however slowly the peer drips.
+fn handshake_until(
+    tcp: TcpStream,
+    host: &str,
+    config: &TlsConfig,
+    deadline: Option<Instant>,
+) -> Result<Stream, TlsError> {
     let api = api()?;
-    tcp.set_read_timeout(Some(config.io_timeout()))?;
-    tcp.set_write_timeout(Some(config.io_timeout()))?;
+    tcp.set_read_timeout(Some(config.connect_timeout()))?;
+    tcp.set_write_timeout(Some(config.connect_timeout()))?;
     let _ = tcp.set_nodelay(true);
     let c_host = CString::new(host).map_err(|_| TlsError::InvalidInput("invalid host name"))?;
     let mut guard = Guard {
@@ -277,11 +290,30 @@ pub(super) fn handshake(
                 return Err(TlsError::Handshake(last_error(api)));
             }
         }
-        let rc = (api.SSL_connect)(guard.ssl);
-        if rc != 1 {
-            return Err(handshake_error(api, guard.ssl, rc));
+        let watchdog = match deadline {
+            Some(at) => Some(Watchdog::arm(&tcp, at)?),
+            None => None,
+        };
+        let failed = loop {
+            let rc = (api.SSL_connect)(guard.ssl);
+            if rc == 1 {
+                break None;
+            }
+            // A signal is not a failure: carry on while there is time.
+            if interrupted(api, guard.ssl, rc) && deadline.is_none_or(|at| Instant::now() < at) {
+                continue;
+            }
+            break Some(handshake_error(api, guard.ssl, rc));
+        };
+        if watchdog.is_some_and(Watchdog::disarm) {
+            return Err(TlsError::Timeout);
+        }
+        if let Some(error) = failed {
+            return Err(error);
         }
     }
+    tcp.set_read_timeout(Some(config.io_timeout()))?;
+    tcp.set_write_timeout(Some(config.io_timeout()))?;
     let (ctx, ssl) = (guard.ctx, guard.ssl);
     std::mem::forget(guard);
     Ok(Stream {
@@ -291,6 +323,30 @@ pub(super) fn handshake(
         tcp,
         closed: false,
     })
+}
+
+/// Whether the failed call was cut short by a signal (`EINTR`). Call it before anything
+/// else can change `errno`.
+fn interrupted(api: &Api, ssl: *mut c_void, rc: c_int) -> bool {
+    let os = io::Error::last_os_error();
+    let kind = unsafe { (api.SSL_get_error)(ssl, rc) };
+    is_eintr(kind, os.kind())
+}
+
+fn is_eintr(ssl_error: c_int, os: io::ErrorKind) -> bool {
+    matches!(
+        ssl_error,
+        SSL_ERROR_WANT_READ | SSL_ERROR_WANT_WRITE | SSL_ERROR_SYSCALL
+    ) && os == io::ErrorKind::Interrupted
+}
+
+/// The kind a would-block style `errno` is reported as; `None` for other failures.
+fn retry_kind(os: io::ErrorKind) -> Option<io::ErrorKind> {
+    match os {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Some(io::ErrorKind::TimedOut),
+        io::ErrorKind::Interrupted => Some(io::ErrorKind::Interrupted),
+        _ => None,
+    }
 }
 
 unsafe fn handshake_error(api: &Api, ssl: *mut c_void, rc: c_int) -> TlsError {
@@ -322,6 +378,10 @@ unsafe fn handshake_error(api: &Api, ssl: *mut c_void, rc: c_int) -> TlsError {
 }
 
 impl Stream {
+    pub(super) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
+        deadline.and_then(|at| Watchdog::arm(&self.tcp, at).ok())
+    }
+
     pub(super) fn alpn_protocol(&self) -> Option<&str> {
         let mut data: *const c_uchar = null();
         let mut len: c_uint = 0;
@@ -377,15 +437,10 @@ impl Stream {
         let kind = unsafe { (self.api.SSL_get_error)(self.ssl, rc) };
         match kind {
             SSL_ERROR_WANT_READ | SSL_ERROR_WANT_WRITE | SSL_ERROR_SYSCALL
-                if matches!(
-                    os.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                ) =>
+                if retry_kind(os.kind()).is_some() =>
             {
                 unsafe { (self.api.ERR_clear_error)() };
-                io::Error::from(io::ErrorKind::TimedOut)
+                io::Error::from(retry_kind(os.kind()).unwrap_or(io::ErrorKind::TimedOut))
             }
             SSL_ERROR_SYSCALL if os.raw_os_error().unwrap_or(0) != 0 => {
                 unsafe { (self.api.ERR_clear_error)() };
@@ -412,16 +467,25 @@ impl Stream {
             return Err(io::ErrorKind::NotConnected.into());
         }
         let len = buf.len().min(c_int::MAX as usize) as c_int;
-        unsafe { (self.api.ERR_clear_error)() };
-        let rc = unsafe { (self.api.SSL_read)(self.ssl, buf.as_mut_ptr().cast(), len) };
-        if rc > 0 {
-            return Ok(rc as usize);
+        let timeout = self.tcp.read_timeout().ok().flatten();
+        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+        loop {
+            unsafe { (self.api.ERR_clear_error)() };
+            let rc = unsafe { (self.api.SSL_read)(self.ssl, buf.as_mut_ptr().cast(), len) };
+            if rc > 0 {
+                return Ok(rc as usize);
+            }
+            if unsafe { (self.api.SSL_get_error)(self.ssl, rc) } == SSL_ERROR_ZERO_RETURN {
+                return Ok(0);
+            }
+            let error = self.fail(rc);
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+            if deadline.is_some_and(|at| Instant::now() >= at) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
         }
-        let kind = unsafe { (self.api.SSL_get_error)(self.ssl, rc) };
-        if kind == SSL_ERROR_ZERO_RETURN {
-            return Ok(0);
-        }
-        Err(self.fail(rc))
     }
 
     pub(super) fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -432,12 +496,23 @@ impl Stream {
             return Err(io::ErrorKind::NotConnected.into());
         }
         let len = buf.len().min(c_int::MAX as usize) as c_int;
-        unsafe { (self.api.ERR_clear_error)() };
-        let rc = unsafe { (self.api.SSL_write)(self.ssl, buf.as_ptr().cast(), len) };
-        if rc > 0 {
-            return Ok(rc as usize);
+        let timeout = self.tcp.write_timeout().ok().flatten();
+        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+        loop {
+            unsafe { (self.api.ERR_clear_error)() };
+            let rc = unsafe { (self.api.SSL_write)(self.ssl, buf.as_ptr().cast(), len) };
+            if rc > 0 {
+                return Ok(rc as usize);
+            }
+            let error = self.fail(rc);
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+            // The retry passes the same buffer, as OpenSSL requires.
+            if deadline.is_some_and(|at| Instant::now() >= at) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
         }
-        Err(self.fail(rc))
     }
 
     pub(super) fn flush(&mut self) -> io::Result<()> {
@@ -452,5 +527,23 @@ impl Drop for Stream {
             (self.api.SSL_free)(self.ssl);
             (self.api.SSL_CTX_free)(self.ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signal_is_retried_and_only_real_timeouts_time_out() {
+        use io::ErrorKind::{ConnectionReset, Interrupted, TimedOut, WouldBlock};
+        assert_eq!(retry_kind(Interrupted), Some(Interrupted));
+        assert_eq!(retry_kind(WouldBlock), Some(TimedOut));
+        assert_eq!(retry_kind(TimedOut), Some(TimedOut));
+        assert_eq!(retry_kind(ConnectionReset), None);
+        assert!(is_eintr(SSL_ERROR_SYSCALL, Interrupted));
+        assert!(is_eintr(SSL_ERROR_WANT_READ, Interrupted));
+        assert!(!is_eintr(SSL_ERROR_SSL, Interrupted));
+        assert!(!is_eintr(SSL_ERROR_SYSCALL, WouldBlock));
     }
 }
