@@ -43,16 +43,20 @@ use crate::crypto::sha256;
 use crate::crypto::{OsRandom, SecureRandom, hex_encode};
 use crate::ipc::json::JsonValue;
 use std::fs::File;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const MAX_LINE: u64 = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
+/// Total time one client may take to send its request. Under [`IO_TIMEOUT`], so a launch
+/// queued behind a slow client is still waiting when its turn comes.
+const REQUEST_DEADLINE: Duration = Duration::from_millis(1500);
 const FORWARD_DEADLINE: Duration = Duration::from_secs(6);
 const PROTOCOL: f64 = 1.0;
 
@@ -99,7 +103,8 @@ impl InstanceConfig {
     }
 
     /// Uses `dir` for the lock, socket and port files instead of the per-user runtime
-    /// directory (tests, portable installs). It is created if missing.
+    /// directory (tests, portable installs). It is created if missing, private to you. On
+    /// Unix an existing one must be yours and not writable by group or others.
     #[must_use]
     pub fn with_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.dir = Some(dir.into());
@@ -202,6 +207,9 @@ impl Drop for EndpointGuard {
 pub struct InstanceServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Disconnects when the server thread ends.
+    /// In a mutex only so the server stays `Sync`.
+    done: Mutex<Receiver<()>>,
     wake: Wake,
     _guard: EndpointGuard,
     _lock: File,
@@ -269,6 +277,37 @@ fn lock_exclusive(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+/// Whether only this user can create files in `dir`: otherwise another could plant the
+/// socket or the token file and be told our arguments.
+#[cfg(unix)]
+fn owned_and_unshared(dir: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(dir)?;
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { getuid() };
+    Ok(meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
+}
+
+/// Creates `dir` if needed and checks that it is safe to rendezvous in.
+fn prepare_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    #[cfg(unix)]
+    if !owned_and_unshared(dir)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a private directory of yours", dir.display()),
+        ));
+    }
+    Ok(())
+}
+
 /// A private directory under the temp root, for when no runtime directory exists.
 #[cfg(unix)]
 fn private_fallback_dir() -> io::Result<PathBuf> {
@@ -299,15 +338,16 @@ fn default_dir() -> io::Result<PathBuf> {
     {
         if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
             let dir = PathBuf::from(dir);
-            if dir.is_absolute() && dir.is_dir() {
+            if dir.is_absolute() && owned_and_unshared(&dir).unwrap_or(false) {
                 return Ok(dir);
             }
         }
         #[cfg(target_os = "macos")]
         {
-            // On macOS the per-user temp directory is private to the user.
+            // On macOS the per-user temp directory is private to the user, unless
+            // `TMPDIR` points somewhere shared.
             let tmp = std::env::temp_dir();
-            if tmp.is_absolute() && tmp.is_dir() {
+            if tmp.is_absolute() && owned_and_unshared(&tmp).unwrap_or(false) {
                 return Ok(tmp);
             }
         }
@@ -338,7 +378,7 @@ struct Paths {
 fn paths(cfg: &InstanceConfig) -> io::Result<Paths> {
     let dir = match &cfg.dir {
         Some(dir) => {
-            std::fs::create_dir_all(dir)?;
+            prepare_dir(dir)?;
             dir.clone()
         }
         None => default_dir()?,
@@ -367,8 +407,9 @@ fn paths(cfg: &InstanceConfig) -> io::Result<Paths> {
 /// serving, so call it before creating any window.
 ///
 /// # Errors
-/// I/O errors preparing the endpoint, or `TimedOut` when an instance holds the lock but
-/// never answers.
+/// I/O errors preparing the endpoint, `PermissionDenied` for a directory others can write
+/// to, `InvalidInput` when the running instance refuses the request (or `argv` is over
+/// 64 KiB), or `TimedOut` when it holds the lock but never answers.
 pub fn acquire(cfg: &InstanceConfig, argv: &[String]) -> io::Result<Launch> {
     let paths = paths(cfg)?;
     let deadline = Instant::now() + FORWARD_DEADLINE;
@@ -378,7 +419,15 @@ pub fn acquire(cfg: &InstanceConfig, argv: &[String]) -> io::Result<Launch> {
         }
         // Someone else holds the lock: they are, or are about to be, serving.
         match forward(&paths, argv) {
-            Ok(()) => return Ok(Launch::Forwarded),
+            Ok(true) => return Ok(Launch::Forwarded),
+            // A refusal is an answer: asking again would get the same one.
+            Ok(false) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the running instance refused the request",
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Err(e),
             Err(e) if Instant::now() >= deadline => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -433,7 +482,8 @@ fn bind(paths: Paths, lock: File) -> io::Result<PrimaryInstance> {
 
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    // `bind` removed any stale file, so one that exists now was planted.
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -459,7 +509,8 @@ impl Stream for std::os::unix::net::UnixStream {
     }
 }
 
-fn forward(paths: &Paths, argv: &[String]) -> io::Result<()> {
+/// Sends the request; `false` when the instance answered that it will not take it.
+fn forward(paths: &Paths, argv: &[String]) -> io::Result<bool> {
     let (mut stream, token): (Box<dyn Stream>, Option<String>) = if paths.loopback {
         let text = std::fs::read_to_string(&paths.endpoint)?;
         let mut lines = text.lines();
@@ -505,16 +556,22 @@ fn forward(paths: &Paths, argv: &[String]) -> io::Result<()> {
     }
     let mut line = json_string(&JsonValue::Object(members));
     line.push('\n');
+    if line.len() as u64 > MAX_LINE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the arguments are too long to forward",
+        ));
+    }
     stream.write_all(line.as_bytes())?;
     let mut reply = [0u8; 3];
     stream.read_exact(&mut reply)?;
-    if &reply == b"ok\n" {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "request refused",
-        ))
+    match &reply {
+        b"ok\n" => Ok(true),
+        b"err" => Ok(false),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "malformed reply",
+        )),
     }
 }
 
@@ -537,12 +594,17 @@ impl PrimaryInstance {
             token,
         } = self;
         let flag = stop.clone();
+        let (finished, done) = channel::<()>();
         let thread = std::thread::Builder::new()
             .name("rusty-gui-single-instance".into())
-            .spawn(move || run(listener, token, &flag, &sink))?;
+            .spawn(move || {
+                run(listener, token, &flag, &sink);
+                drop(finished);
+            })?;
         Ok(InstanceServer {
             stop,
             thread: Some(thread),
+            done: Mutex::new(done),
             wake,
             _guard: guard,
             _lock,
@@ -554,17 +616,20 @@ impl Drop for InstanceServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         // Unblock `accept` with a throw-away connection.
-        match &self.wake {
+        let woken = match &self.wake {
             #[cfg(unix)]
-            Wake::Unix(path) => {
-                let _ = std::os::unix::net::UnixStream::connect(path);
-            }
-            Wake::Tcp(addr) => {
-                let _ = TcpStream::connect_timeout(addr, Duration::from_millis(500));
-            }
-        }
+            Wake::Unix(path) => std::os::unix::net::UnixStream::connect(path).is_ok(),
+            Wake::Tcp(addr) => TcpStream::connect_timeout(addr, Duration::from_millis(500)).is_ok(),
+        };
+        // Someone may have removed or replaced the socket, and then `accept` never
+        // returns: join only a thread that is seen to finish.
+        let done = self.done.get_mut().unwrap_or_else(|p| p.into_inner());
+        let finished =
+            woken && done.recv_timeout(IO_TIMEOUT) == Err(RecvTimeoutError::Disconnected);
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            if finished {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -602,13 +667,38 @@ fn run(
     }
 }
 
-fn read_request(stream: &mut dyn Stream, token: Option<&str>) -> Option<LaunchRequest> {
+/// The request line, if all of it arrives within [`REQUEST_DEADLINE`].
+fn read_line(stream: &mut dyn Stream) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + REQUEST_DEADLINE;
     let mut line = Vec::new();
-    let mut reader = io::BufReader::new((&mut *stream).take(MAX_LINE + 1));
-    reader.read_until(b'\n', &mut line).ok()?;
-    if line.len() as u64 > MAX_LINE || line.last() != Some(&b'\n') {
-        return None;
+    let mut buf = [0u8; 4096];
+    loop {
+        // A per-read timeout restarts with every byte, so give each read what is left.
+        let left = deadline.checked_duration_since(Instant::now())?;
+        if left.is_zero() {
+            return None;
+        }
+        // macOS rejects this once the peer has closed; reading then cannot block anyway.
+        let _ = stream.set_timeouts(left);
+        let n = match stream.read(&mut buf) {
+            Ok(0) => return None,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        let end = buf[..n].iter().position(|&b| b == b'\n');
+        line.extend_from_slice(&buf[..end.map_or(n, |at| at + 1)]);
+        if line.len() as u64 > MAX_LINE {
+            return None;
+        }
+        if end.is_some() {
+            return Some(line);
+        }
     }
+}
+
+fn read_request(stream: &mut dyn Stream, token: Option<&str>) -> Option<LaunchRequest> {
+    let line = read_line(stream)?;
     let v = json_parse(std::str::from_utf8(&line).ok()?)?;
     if v.get("v")?.as_f64()? != PROTOCOL {
         return None;
@@ -629,4 +719,26 @@ fn read_request(stream: &mut dyn Stream, token: Option<&str>) -> Option<LaunchRe
         argv: strings(v.get("argv")?)?,
         cwd: v.get("cwd").and_then(JsonValue::as_str).map(str::to_string),
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_directory_others_can_write_to_is_refused() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("rg-si-{}-shared", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777))?;
+        let result = acquire(&InstanceConfig::new("app").with_dir(&dir), &[]);
+        let planted = std::fs::read_dir(&dir)?.count();
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(
+            result.err().map(|e| e.kind()),
+            Some(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(planted, 0);
+        Ok(())
+    }
 }

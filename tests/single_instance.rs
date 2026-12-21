@@ -340,6 +340,72 @@ fn raw_connect(dir: &std::path::Path, app: &str, transport: Transport) -> Option
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn quitting_does_not_hang_when_the_socket_file_is_gone() {
+    let dir = scratch("gone");
+    let cfg = config(&dir, "app", Transport::Native);
+    let (server, _rx) = serve(primary(&cfg));
+    std::fs::remove_file(dir.join("app.sock")).expect("remove socket");
+    let (done, dropped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(server);
+        let _ = done.send(());
+    });
+    dropped.recv_timeout(T).expect("drop returns");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_dripping_client_does_not_block_later_launches() {
+    for transport in transports() {
+        let dir = scratch("drip");
+        let cfg = config(&dir, "app", transport);
+        let (server, rx) = serve(primary(&cfg));
+        let mut slow = raw_connect(&dir, "app", transport).expect("connect");
+        slow.write_all(b"{").expect("first byte");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let drip = std::thread::spawn(move || {
+            // Each byte arrives well inside any per-read timeout.
+            while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(100));
+                if slow.write_all(b" ").is_err() {
+                    break;
+                }
+            }
+        });
+        assert!(matches!(
+            acquire(&cfg, &["ok".into()]).expect("second"),
+            Launch::Forwarded
+        ));
+        assert_eq!(
+            rx.recv_timeout(T).expect("request").argv,
+            vec!["ok".to_string()]
+        );
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        drip.join().expect("drip");
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn arguments_too_long_to_forward_fail_at_once() {
+    for transport in transports() {
+        let dir = scratch("long");
+        let cfg = config(&dir, "app", transport);
+        let (server, _rx) = serve(primary(&cfg));
+        let argv = vec!["a".repeat(70_000)];
+        assert_eq!(
+            acquire(&cfg, &argv).err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 #[test]
 fn launch_requests_round_trip_through_user_events() {
     let req = LaunchRequest {
