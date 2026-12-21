@@ -14,6 +14,13 @@ use crate::{
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+/// Measured span widths, kept until the font size or family selection changes.
+struct Widths {
+    key: (u64, u32),
+    spans: Vec<Vec<f32>>,
+    longest: f32,
+}
+
 /// Scrollable, highlighted code with optional line numbers. Enter or Space
 /// copies the exact source, including its original line endings and tabs.
 pub struct CodeBlock {
@@ -21,6 +28,7 @@ pub struct CodeBlock {
     name: String,
     source: String,
     lines: Vec<Vec<HighlightSpan>>,
+    widths: RefCell<Option<Rc<Widths>>>,
     numbers: bool,
     bounds: Rect,
     body: Rect,
@@ -52,6 +60,7 @@ impl CodeBlock {
             },
             source,
             lines,
+            widths: RefCell::default(),
             numbers: true,
             bounds: Rect::ZERO,
             body: Rect::ZERO,
@@ -104,6 +113,30 @@ impl CodeBlock {
             + ctx.theme.spacing.s2
             + ctx.theme.spacing.s6
             + self.lines.len().max(1) as f32 * Self::row(ctx)
+    }
+    /// Span widths at `size`. Call inside the monospace text style.
+    fn widths(&self, size: f32) -> Rc<Widths> {
+        let key = (font::generation(), size.to_bits());
+        if let Some(widths) = self.widths.borrow().as_ref().filter(|w| w.key == key) {
+            return widths.clone();
+        }
+        let spans: Vec<Vec<f32>> = self
+            .lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|span| font::measure_text(&span.text, size, FontWeight::Regular).width)
+                    .collect()
+            })
+            .collect();
+        let longest = spans.iter().map(|w| w.iter().sum()).fold(0., f32::max);
+        let widths = Rc::new(Widths {
+            key,
+            spans,
+            longest,
+        });
+        *self.widths.borrow_mut() = Some(widths.clone());
+        widths
     }
     fn scroll(&mut self, x: f32, y: f32) -> bool {
         let old = self.offset;
@@ -241,18 +274,7 @@ impl Widget for CodeBlock {
                 r.width - s.s8 - gutter,
                 r.height - top - s.s3,
             );
-            let max_width = self
-                .lines
-                .iter()
-                .map(|l| {
-                    l.iter()
-                        .map(|span| {
-                            font::measure_text(&span.text, copy_size(ctx), FontWeight::Regular)
-                                .width
-                        })
-                        .sum::<f32>()
-                })
-                .fold(0., f32::max);
+            let max_width = self.widths(copy_size(ctx)).longest;
             self.limit = Point::new(
                 (max_width - self.body.width).max(0.),
                 (self.height(ctx) - r.height).max(0.),
@@ -327,6 +349,8 @@ impl Widget for CodeBlock {
             let row = Self::row(ctx);
             let size = copy_size(ctx);
             let mut colors = HashMap::new();
+            let widths = self.widths(size);
+            let text_height = font::measure_text("M", size, FontWeight::Regular).height;
             let first = (self.offset.y / row) as usize;
             let end = ((self.offset.y + body.height) / row).ceil() as usize;
             c.push_clip(Rect::new(r.x, body.y, r.width, body.height));
@@ -346,24 +370,23 @@ impl Widget for CodeBlock {
                 }
                 c.push_clip(body);
                 let mut x = body.x - self.offset.x;
-                for span in &self.lines[i] {
+                for (span, &advance) in self.lines[i].iter().zip(&widths.spans[i]) {
                     if x >= body.right() {
                         break;
                     }
-                    let m = font::measure_text(&span.text, size, FontWeight::Regular);
-                    if x + m.width > body.x {
+                    if x + advance > body.x {
                         let color = *colors
                             .entry(span.kind)
                             .or_insert_with(|| token_color(span.kind, t, p.surface_sunken));
                         c.draw_text(
                             &span.text,
-                            Point::new(x, y + (row - m.height) * 0.5),
+                            Point::new(x, y + (row - text_height) * 0.5),
                             size,
                             FontWeight::Regular,
                             color,
                         );
                     }
-                    x += m.width;
+                    x += advance;
                 }
                 c.pop_clip();
             }
@@ -379,5 +402,20 @@ impl Widget for CodeBlock {
         let mut response = self.input(e, ctx);
         response.request_tick = self.feedback();
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spans_are_measured_once_per_size() {
+        let code = CodeBlock::new(Language::Plain, "one\ntwo longer line");
+        let first = code.widths(13.);
+        assert!(Rc::ptr_eq(&first, &code.widths(13.)));
+        let larger = code.widths(26.);
+        assert!(!Rc::ptr_eq(&first, &larger));
+        assert!(larger.longest > first.longest);
     }
 }
