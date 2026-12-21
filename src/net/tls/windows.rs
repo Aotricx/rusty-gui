@@ -11,11 +11,12 @@
 //! This backend is compile-checked in CI but has not been exercised on a Windows host:
 //! treat it as untested. [`super::TlsConfig::with_root_pem`] is not supported here.
 use super::{TlsConfig, TlsError, TlsVersion, validate_host};
+use crate::net::Watchdog;
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::ptr::{null, null_mut};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Status = i32;
 
@@ -64,6 +65,8 @@ const SCHANNEL_SHUTDOWN: u32 = 1;
 const SEC_E_OK: Status = 0;
 const SEC_I_CONTINUE_NEEDED: Status = 0x0009_0312;
 const SEC_I_CONTEXT_EXPIRED: Status = 0x0009_0317;
+/// The server asked for an optional client certificate.
+const SEC_I_INCOMPLETE_CREDENTIALS: Status = 0x0009_0320;
 const SEC_I_RENEGOTIATE: Status = 0x0009_0321;
 const SEC_E_INCOMPLETE_MESSAGE: Status = 0x8009_0318_u32 as i32;
 
@@ -283,6 +286,7 @@ fn read_some(tcp: &mut TcpStream, into: &mut Vec<u8>) -> Result<usize, TlsError>
 
 pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Stream, TlsError> {
     validate_host(host)?;
+    let deadline = Instant::now().checked_add(config.connect_timeout());
     if !config.root_ders().is_empty() {
         return Err(TlsError::InvalidInput(
             "custom root certificates are not supported by the SChannel backend",
@@ -293,7 +297,7 @@ pub(super) fn connect(host: &str, port: u16, config: &TlsConfig) -> Result<Strea
             crate::ipc::IpcError::Io(e) => TlsError::Io(e),
             _ => TlsError::InvalidInput("cannot resolve host"),
         })?;
-    handshake(tcp, host, config)
+    handshake_until(tcp, host, config, deadline)
 }
 
 /// Runs the SChannel handshake over an already connected socket.
@@ -302,13 +306,24 @@ pub(super) fn handshake(
     host: &str,
     config: &TlsConfig,
 ) -> Result<Stream, TlsError> {
+    let deadline = Instant::now().checked_add(config.connect_timeout());
+    handshake_until(tcp, host, config, deadline)
+}
+
+/// The connect timeout bounds the whole handshake, however slowly the peer drips.
+fn handshake_until(
+    tcp: TcpStream,
+    host: &str,
+    config: &TlsConfig,
+    deadline: Option<Instant>,
+) -> Result<Stream, TlsError> {
     if !config.root_ders().is_empty() {
         return Err(TlsError::InvalidInput(
             "custom root certificates are not supported by the SChannel backend",
         ));
     }
-    tcp.set_read_timeout(Some(config.io_timeout()))?;
-    tcp.set_write_timeout(Some(config.io_timeout()))?;
+    tcp.set_read_timeout(Some(config.connect_timeout()))?;
+    tcp.set_write_timeout(Some(config.connect_timeout()))?;
     let _ = tcp.set_nodelay(true);
 
     // Credentials: TLS 1.2 and 1.3 only, strong crypto, automatic chain and name validation.
@@ -376,7 +391,17 @@ pub(super) fn handshake(
         target: wide(host),
     };
     // On failure the Drop impl releases whatever was acquired so far.
-    stream.handshake(config)?;
+    let watchdog = match deadline {
+        Some(at) => Some(Watchdog::arm(&stream.tcp, at)?),
+        None => None,
+    };
+    let result = stream.handshake(config);
+    if watchdog.is_some_and(Watchdog::disarm) {
+        return Err(TlsError::Timeout);
+    }
+    result?;
+    stream.tcp.set_read_timeout(Some(config.io_timeout()))?;
+    stream.tcp.set_write_timeout(Some(config.io_timeout()))?;
     stream.query_attributes();
     Ok(stream)
 }
@@ -412,6 +437,7 @@ impl Stream {
     /// `SEC_I_RENEGOTIATE`, for example TLS 1.3 session tickets and key updates).
     fn handshake_loop(&mut self, mut first: bool, alpn: &[u8]) -> Result<(), TlsError> {
         let target = self.target.clone();
+        let mut asked_for_certificate = false;
         loop {
             let mut input = [
                 SecBuffer::new(
@@ -516,6 +542,11 @@ impl Stream {
                 SEC_E_INCOMPLETE_MESSAGE => {
                     read_some(&mut self.tcp, &mut self.encrypted)?;
                 }
+                // Call again with the same input: SChannel then answers without a
+                // certificate. Once only, so a server cannot keep the loop spinning.
+                SEC_I_INCOMPLETE_CREDENTIALS if !asked_for_certificate => {
+                    asked_for_certificate = true;
+                }
                 other => return Err(status_error(other, "handshake")),
             }
         }
@@ -561,6 +592,10 @@ impl Stream {
         }
     }
 
+    pub(super) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
+        deadline.and_then(|at| Watchdog::arm(&self.tcp, at).ok())
+    }
+
     pub(super) fn alpn_protocol(&self) -> Option<&str> {
         self.alpn.as_deref()
     }
@@ -600,7 +635,8 @@ impl Stream {
             let mut buf = [0u8; 16 * 1024];
             let n = self.tcp.read(&mut buf)?;
             if n == 0 {
-                self.eof = true;
+                // Poisoned, not `eof`: a retried read must not report a clean end.
+                self.poisoned = true;
                 // A close without close_notify is a possible truncation attack.
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
@@ -788,5 +824,39 @@ impl Drop for Stream {
             }
             FreeCredentialsHandle(&mut self.credential);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_abrupt_close_never_turns_into_a_clean_end() -> io::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let tcp = TcpStream::connect(listener.local_addr()?)?;
+        drop(listener.accept()?);
+        let mut stream = Stream {
+            tcp,
+            credential: SecHandle::default(),
+            context: SecHandle::default(),
+            sizes: StreamSizes::default(),
+            encrypted: vec![],
+            plain: vec![],
+            plain_pos: 0,
+            eof: false,
+            closed: false,
+            poisoned: false,
+            alpn: None,
+            version: None,
+            target: wide("localhost"),
+        };
+        let mut buf = [0u8; 4];
+        assert_eq!(
+            stream.read(&mut buf).map_err(|e| e.kind()),
+            Err(io::ErrorKind::UnexpectedEof)
+        );
+        assert!(stream.read(&mut buf).is_err());
+        Ok(())
     }
 }

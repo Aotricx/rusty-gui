@@ -21,6 +21,7 @@
 //! block re-evaluates the trust object with those extra anchors and an explicit SSL
 //! policy for the requested host, so the name must still match.
 use super::{TlsConfig, TlsError, TlsVersion};
+use crate::net::Watchdog;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_ulong, c_void};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -46,6 +47,7 @@ unsafe extern "C" {
     static _nw_content_context_default_message: Obj;
     static _nw_content_context_final_send: Obj;
     fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> Obj;
+    fn nw_tcp_options_set_no_delay(options: Obj, no_delay: bool);
     fn nw_parameters_create_secure_tcp(tls: *const Block, tcp: *const Block) -> Obj;
     fn nw_tls_copy_sec_protocol_options(options: Obj) -> Obj;
     fn nw_connection_create(endpoint: Obj, params: Obj) -> Obj;
@@ -257,7 +259,10 @@ unsafe extern "C" fn configure_tls(b: *const Block, options: Obj) {
     unsafe { os_release(sec) };
 }
 
-unsafe extern "C" fn configure_tcp(_: *const Block, _: Obj) {}
+unsafe extern "C" fn configure_tcp(_: *const Block, options: Obj) {
+    // Keystrokes are tiny writes: Nagle would hold each one for the peer's delayed ACK.
+    unsafe { nw_tcp_options_set_no_delay(options, true) };
+}
 
 unsafe extern "C" fn verify(b: *const Block, _meta: Obj, trust: Obj, complete: Obj) {
     let shared = unsafe { captured(b) };
@@ -338,6 +343,8 @@ pub(super) struct Stream {
     closed: bool,
     read_timeout: Option<Duration>,
     write_timeout: Option<Duration>,
+    /// Total bound on top of the per-operation timeouts.
+    deadline: Option<Instant>,
     alpn: Option<String>,
     version: Option<TlsVersion>,
 }
@@ -482,8 +489,11 @@ fn start(
         pending: vec![],
         pos: 0,
         eof: false,
-        poisoned: false,
+        // Until READY nothing may be sent: a failed connect is dropped without the
+        // `close_notify` wait.
+        poisoned: true,
         closed: false,
+        deadline: None,
         read_timeout: Some(config.io_timeout()),
         write_timeout: Some(config.io_timeout()),
         alpn: None,
@@ -539,6 +549,7 @@ fn start(
     if let Err((domain, code)) = outcome {
         return Err(classify(&stream.shared, domain, code));
     }
+    stream.poisoned = false;
     stream.read_negotiated();
     Ok(stream)
 }
@@ -591,6 +602,21 @@ impl Stream {
         Ok(())
     }
 
+    pub(super) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
+        // There is no socket to watch: every wait is cut at the deadline instead.
+        self.deadline = deadline;
+        None
+    }
+
+    /// When a wait starting now with `timeout` must give up.
+    fn wait_until(&self, timeout: Option<Duration>) -> Option<Instant> {
+        let per_operation = timeout.map(|t| Instant::now() + t);
+        match (per_operation, self.deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     fn io_error(&self, domain: i32, code: i32) -> io::Error {
         io::Error::from(classify(&self.shared, domain, code))
     }
@@ -602,6 +628,9 @@ impl Stream {
         if self.closed || self.poisoned {
             return Err(io::ErrorKind::NotConnected.into());
         }
+        if self.deadline.is_some_and(|at| Instant::now() >= at) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         loop {
             if self.pos < self.pending.len() {
                 let n = out.len().min(self.pending.len() - self.pos);
@@ -612,7 +641,7 @@ impl Stream {
             if self.eof {
                 return Ok(0);
             }
-            let deadline = self.read_timeout.map(|t| Instant::now() + t);
+            let deadline = self.wait_until(self.read_timeout);
             let mut inner = self.shared.lock();
             if inner.incoming.is_none() && !inner.recv_pending {
                 inner.recv_pending = true;
@@ -681,7 +710,7 @@ impl Stream {
     }
 
     fn send(&mut self, data: &[u8], last: bool) -> io::Result<()> {
-        let deadline = self.write_timeout.map(|t| Instant::now() + t);
+        let deadline = self.wait_until(self.write_timeout);
         let content = if data.is_empty() {
             null_mut()
         } else {
@@ -752,6 +781,10 @@ impl Stream {
             return Ok(());
         }
         self.closed = true;
+        if self.conn.is_null() {
+            return Ok(());
+        }
+        self.deadline = None;
         let result = if self.poisoned {
             Ok(())
         } else {

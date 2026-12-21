@@ -482,3 +482,133 @@ fn http_eof_and_head() -> Result {
     );
     server.join().unwrap_or_else(|_| panic!("server failed"))
 }
+
+/// A stream that plays `input` (`None` is a read that times out) and records each write.
+#[derive(Default)]
+struct Scripted {
+    input: std::collections::VecDeque<Option<Vec<u8>>>,
+    writes: Vec<Vec<u8>>,
+}
+
+impl Read for Scripted {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let Some(next) = self.input.pop_front() else {
+            return Ok(0);
+        };
+        let Some(mut bytes) = next else {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        };
+        let n = out.len().min(bytes.len());
+        out[..n].copy_from_slice(&bytes[..n]);
+        if n < bytes.len() {
+            self.input.push_front(Some(bytes.split_off(n)));
+        }
+        Ok(n)
+    }
+}
+
+impl Write for Scripted {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.writes.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn upgrade_request(extra: &str) -> Vec<u8> {
+    format!(
+        "GET /s HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{extra}\r\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn ws_read_timeouts_keep_the_connection_and_frames_go_out_whole() -> Result {
+    let mut stream = Scripted::default();
+    stream.input.push_back(Some(upgrade_request("Host: h\r\n")));
+    // A masked "hi" with a timeout inside the header, the mask and the payload.
+    let frame = [0x81, 0x82, 1, 2, 3, 4, b'h' ^ 1, b'i' ^ 2];
+    for part in [&frame[..1], &frame[1..4], &frame[4..7], &frame[7..]] {
+        stream.input.push_back(None);
+        stream.input.push_back(Some(part.to_vec()));
+    }
+    let mut ws = WsConnection::accept(stream)?;
+    let mut timeouts = 0;
+    let message = loop {
+        match ws.recv() {
+            Ok(message) => break message,
+            Err(IpcError::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut => timeouts += 1,
+            Err(e) => return Err(e),
+        }
+        assert!(timeouts < 10);
+        ws.send(&WsMessage::Text("still here".into()))?;
+    };
+    assert_eq!(message, WsMessage::Text("hi".into()));
+    assert!(timeouts >= 4);
+    let before = ws.get_mut().writes.len();
+    ws.send(&WsMessage::Binary(vec![7; 70_000]))?;
+    assert_eq!(ws.get_mut().writes.len(), before + 1, "one write per frame");
+    assert_eq!(ws.get_mut().writes[before].len(), 70_010);
+    Ok(())
+}
+
+#[test]
+fn ws_origin_policy_answers_403_to_strangers() {
+    let policy = OriginPolicy::new()
+        .allow_origin("https://app.example.com/")
+        .allow_host("relay.example.com");
+    let accept = |headers: &str, policy: &OriginPolicy| {
+        let mut stream = Scripted::default();
+        stream.input.push_back(Some(upgrade_request(headers)));
+        let result = WsConnection::accept_from(&mut stream, policy).map(drop);
+        let reply = String::from_utf8_lossy(&stream.writes.concat()).into_owned();
+        (result, reply)
+    };
+    let good = "Host: Relay.example.com\r\nOrigin: https://app.example.com\r\n";
+    let (result, reply) = accept(good, &policy);
+    assert!(
+        result.is_ok() && reply.starts_with("HTTP/1.1 101"),
+        "{reply}"
+    );
+    for headers in [
+        "Host: relay.example.com\r\nOrigin: https://evil.example\r\n",
+        "Host: relay.example.com\r\nOrigin: null\r\n",
+        "Host: relay.example.com\r\n",
+        "Host: rebound.example\r\nOrigin: https://app.example.com\r\n",
+        "Host: relay.example.com\r\nOrigin: https://app.example.com\r\nOrigin: https://evil.example\r\n",
+    ] {
+        let (result, reply) = accept(headers, &policy);
+        assert!(result.is_err(), "{headers:?}");
+        assert!(reply.starts_with("HTTP/1.1 403"), "{headers:?}: {reply}");
+    }
+    assert!(accept(good, &OriginPolicy::new()).0.is_err());
+    let programs = policy.allow_missing_origin();
+    assert!(accept("Host: relay.example.com\r\n", &programs).0.is_ok());
+}
+
+#[test]
+fn ws_client_reports_the_refusing_status() {
+    for status in [401, 403, 429] {
+        let mut stream = Scripted::default();
+        stream.input.push_back(Some(
+            format!("HTTP/1.1 {status} No\r\nContent-Length: 2\r\n\r\nno").into_bytes(),
+        ));
+        let err = WsConnection::connect_with_random(stream, "/", "h", std::io::repeat(1))
+            .map(drop)
+            .expect_err("refused");
+        assert_eq!(err.upgrade_status(), Some(status), "{err}");
+    }
+    assert_eq!(IpcError::Protocol("other").upgrade_status(), None);
+}
+
+#[test]
+fn json_caps_the_number_of_values() {
+    let text = |n: usize| format!("[{}0]", "0,".repeat(n));
+    assert!(parse_json(&text(1000)).is_ok());
+    assert!(matches!(
+        parse_json(&text(MAX_JSON_VALUES)),
+        Err(IpcError::Limit(_))
+    ));
+}

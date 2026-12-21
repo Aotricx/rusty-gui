@@ -22,6 +22,12 @@ pub(super) fn connect(_: &str, _: u16, _: &TlsConfig) -> Result<Stream, TlsError
 }
 
 impl Stream {
+    pub(super) fn arm_deadline(
+        &mut self,
+        _: Option<std::time::Instant>,
+    ) -> Option<crate::net::Watchdog> {
+        None
+    }
     pub(super) fn alpn_protocol(&self) -> Option<&str> {
         None
     }

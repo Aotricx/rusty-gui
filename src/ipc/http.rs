@@ -1,6 +1,6 @@
 //! One-shot HTTP/1.1 over plaintext TCP and Unix sockets. Header values
 //! must be UTF-8. No redirects, proxies or content decompression.
-use super::{IpcError, JsonValue, parse_json};
+use super::{IpcError, JsonValue, is_retryable, parse_json};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
@@ -43,8 +43,57 @@ const METHODS: [(HttpMethod, &str); 7] = [
     (HttpMethod::Options, "OPTIONS"),
 ];
 
+/// Header names whose values are safe to print. Everything else may carry a credential.
+const PRINTABLE_HEADERS: [&str; 12] = [
+    "accept",
+    "accept-encoding",
+    "cache-control",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "date",
+    "host",
+    "server",
+    "transfer-encoding",
+    "user-agent",
+];
+
+/// `headers` for `Debug` output, with every value that could be a secret hidden.
+pub(crate) fn redact_headers(headers: &[(String, String)]) -> impl std::fmt::Debug + '_ {
+    struct Redacted<'a>(&'a [(String, String)]);
+    impl std::fmt::Debug for Redacted<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_list()
+                .entries(self.0.iter().map(|(name, value)| {
+                    let printable = PRINTABLE_HEADERS
+                        .iter()
+                        .any(|p| name.eq_ignore_ascii_case(p));
+                    let value = if printable {
+                        value.as_str()
+                    } else {
+                        "<redacted>"
+                    };
+                    (name.as_str(), value)
+                }))
+                .finish()
+        }
+    }
+    Redacted(headers)
+}
+
+/// A request target for `Debug` output, without its query.
+pub(crate) fn redact_target(target: &str) -> std::borrow::Cow<'_, str> {
+    match target.split_once('?') {
+        Some((path, _)) => format!("{path}?<redacted>").into(),
+        None => target.into(),
+    }
+}
+
 /// HTTP request with an origin-form target and ordered headers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` output hides header values that may be secrets, the query and the body.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// Operation.
     pub method: HttpMethod,
@@ -57,7 +106,9 @@ pub struct HttpRequest {
 }
 
 /// HTTP response after transfer decoding.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` output hides header values that may be secrets, and the body.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     /// Three-digit status code.
     pub status: u16,
@@ -67,6 +118,28 @@ pub struct HttpResponse {
     pub headers: Vec<(String, String)>,
     /// Decoded payload.
     pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("path", &redact_target(&self.path))
+            .field("headers", &redact_headers(&self.headers))
+            .field("body_len", &self.body.len())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("reason", &self.reason)
+            .field("headers", &redact_headers(&self.headers))
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 pub(super) fn values<'a>(
@@ -494,6 +567,8 @@ pub fn http_request_stream<S: Read + Write>(
         HttpBody {
             reader,
             state: mode,
+            partial: vec![],
+            trailer_bytes: 0,
         },
     ))
 }
@@ -503,17 +578,53 @@ enum BodyState {
     Fixed(usize),
     /// Bytes left in the current chunk; zero means a size line comes next.
     Chunk(usize),
+    /// The CRLF after a chunk's data comes next.
+    ChunkEnd,
+    Trailers,
     UntilClose,
     Done,
+    /// The framing broke: every further read is an error.
+    Failed,
 }
 
 /// Incremental reader of a response body: decodes `Content-Length`, chunked or
 /// read-until-close framing as the bytes arrive. Unlike the buffered helpers it
 /// has no total size cap, so apply your own limit to unbounded feeds. A body
-/// cut short by the peer reports [`io::ErrorKind::UnexpectedEof`].
+/// cut short by the peer reports [`io::ErrorKind::UnexpectedEof`]. After a read timeout,
+/// read again: nothing already received is lost.
 pub struct HttpBody<R: Read> {
     reader: R,
     state: BodyState,
+    /// A line of chunk framing that has only partly arrived.
+    partial: Vec<u8>,
+    trailer_bytes: usize,
+}
+
+impl<S: Read> HttpBody<BufReader<S>> {
+    /// The stream underneath. Reading from it directly desynchronizes the framing.
+    pub(crate) fn transport_mut(&mut self) -> &mut S {
+        self.reader.get_mut()
+    }
+}
+
+/// Reads on until `partial` holds a whole CRLF line of under `max` bytes. What has
+/// arrived stays in `partial` when a read fails, so a retry carries on.
+fn resume_line(reader: &mut impl Read, partial: &mut Vec<u8>, max: usize) -> Result<String> {
+    loop {
+        if partial.len() >= max {
+            return Err(Limit("HTTP metadata"));
+        }
+        let mut b = [0];
+        reader.read_exact(&mut b)?;
+        if b[0] == b'\n' {
+            if partial.pop() != Some(b'\r') {
+                return Err(Protocol("expected CRLF"));
+            }
+            return String::from_utf8(std::mem::take(partial))
+                .map_err(|_| Protocol("non-UTF-8 HTTP header"));
+        }
+        partial.push(b[0]);
+    }
 }
 
 fn into_io(e: IpcError) -> io::Error {
@@ -551,9 +662,22 @@ impl<R: Read> Read for HttpBody<R> {
         if out.is_empty() {
             return Ok(0);
         }
+        let result = self.decode(out);
+        if result.as_ref().is_err_and(|e| !is_retryable(e.kind())) {
+            self.state = BodyState::Failed;
+        }
+        result
+    }
+}
+
+impl<R: Read> HttpBody<R> {
+    fn decode(&mut self, out: &mut [u8]) -> io::Result<usize> {
         loop {
             match self.state {
                 BodyState::Done => return Ok(0),
+                BodyState::Failed => {
+                    return Err(into_io(Protocol("HTTP body failed earlier")));
+                }
                 BodyState::UntilClose => {
                     let n = self.reader.read(out)?;
                     if n == 0 {
@@ -575,8 +699,9 @@ impl<R: Read> Read for HttpBody<R> {
                     return Ok(n);
                 }
                 BodyState::Chunk(0) => {
-                    let mut budget = MAX_HTTP_HEADER_BYTES;
-                    let size = line(&mut self.reader, &mut budget).map_err(into_io)?;
+                    let size =
+                        resume_line(&mut self.reader, &mut self.partial, MAX_HTTP_HEADER_BYTES)
+                            .map_err(into_io)?;
                     check_value(&size).map_err(into_io)?;
                     let hex = size
                         .split(';')
@@ -588,15 +713,11 @@ impl<R: Read> Read for HttpBody<R> {
                     }
                     let n =
                         usize::from_str_radix(hex, 16).map_err(|_| into_io(Limit("chunk size")))?;
-                    if n == 0 {
-                        let trailers = headers(&mut self.reader, &mut budget).map_err(into_io)?;
-                        if !matches!(framing(&trailers), Ok(Framing::Unspecified)) {
-                            return Err(into_io(Protocol("framing field in trailers")));
-                        }
-                        self.state = BodyState::Done;
-                        return Ok(0);
-                    }
-                    self.state = BodyState::Chunk(n);
+                    self.state = if n == 0 {
+                        BodyState::Trailers
+                    } else {
+                        BodyState::Chunk(n)
+                    };
                 }
                 BodyState::Chunk(left) => {
                     let want = out.len().min(left);
@@ -604,15 +725,36 @@ impl<R: Read> Read for HttpBody<R> {
                     if n == 0 {
                         return Err(io::ErrorKind::UnexpectedEof.into());
                     }
-                    if n == left {
-                        let mut end = [0; 2];
-                        self.reader.read_exact(&mut end)?;
-                        if &end != b"\r\n" {
-                            return Err(into_io(Protocol("invalid chunk terminator")));
-                        }
-                    }
-                    self.state = BodyState::Chunk(left - n);
+                    self.state = if n == left {
+                        BodyState::ChunkEnd
+                    } else {
+                        BodyState::Chunk(left - n)
+                    };
                     return Ok(n);
+                }
+                BodyState::ChunkEnd => match resume_line(&mut self.reader, &mut self.partial, 2) {
+                    Ok(end) if end.is_empty() => self.state = BodyState::Chunk(0),
+                    Err(IpcError::Io(e)) => return Err(e),
+                    _ => return Err(into_io(Protocol("invalid chunk terminator"))),
+                },
+                BodyState::Trailers => {
+                    let max = MAX_HTTP_HEADER_BYTES.saturating_sub(self.trailer_bytes);
+                    let field =
+                        resume_line(&mut self.reader, &mut self.partial, max).map_err(into_io)?;
+                    if field.is_empty() {
+                        self.state = BodyState::Done;
+                        return Ok(0);
+                    }
+                    self.trailer_bytes += field.len() + 2;
+                    let (name, value) = field
+                        .split_once(':')
+                        .ok_or_else(|| into_io(Protocol("malformed HTTP field")))?;
+                    check_header(name, value).map_err(into_io)?;
+                    if name.eq_ignore_ascii_case("content-length")
+                        || name.eq_ignore_ascii_case("transfer-encoding")
+                    {
+                        return Err(into_io(Protocol("framing field in trailers")));
+                    }
                 }
             }
         }
@@ -624,6 +766,8 @@ pub(crate) fn dial(addr: impl ToSocketAddrs, timeout: Duration) -> Result<TcpStr
     for address in addr.to_socket_addrs()? {
         match TcpStream::connect_timeout(&address, timeout) {
             Ok(s) => {
+                // Small messages must leave at once, not wait for the peer's delayed ACK.
+                let _ = s.set_nodelay(true);
                 s.set_read_timeout(Some(timeout))?;
                 s.set_write_timeout(Some(timeout))?;
                 return Ok(s);
