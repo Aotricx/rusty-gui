@@ -234,7 +234,7 @@ fn every_wrapper_forwards_ticks_and_accessibility_actions() {
         ("Container", |p| Box::new(Container::new(p))),
         ("Responsive", |p| {
             let (other, _) = Probe::new();
-            Box::new(Responsive::new(other, p))
+            Box::new(Responsive::new(p, other))
         }),
         ("Scrollable", |p| Box::new(Scrollable::new(p))),
         ("MouseArea", |p| Box::new(MouseArea::new(p))),
@@ -282,7 +282,8 @@ fn hidden_children_do_not_ask_for_ticks() {
     let still = || Probe::new().0;
     let mut fade = Fade::new(animating()).with_visible(false);
     let mut blend = Crossfade::new(still(), animating());
-    let mut responsive = Responsive::new(animating(), still());
+    // The 640px view is compact, so the wide child is the hidden one.
+    let mut responsive = Responsive::new(still(), animating());
     let widgets: [&mut dyn Widget; 3] = [&mut fade, &mut blend, &mut responsive];
     for widget in widgets {
         widget.layout(view(), &c);
