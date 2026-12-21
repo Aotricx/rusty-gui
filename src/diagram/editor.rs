@@ -9,7 +9,9 @@ use super::render::{
     ImageCache, ShapeCache, draw_element_cached, in_view, measure_text_block, parse_color, themed,
 };
 use super::rough::P;
-use super::scene::{Binding, Element, ElementKind, FileEntry, Roundness, Scene};
+use super::scene::{
+    Binding, Element, ElementKind, FileEntry, MAX_POINTS, Roundness, Scene, SceneError,
+};
 use crate::clipboard::{Clipboard, MemoryClipboard};
 use crate::graphics::{
     CanvasEventContext, CanvasProgram, CursorIcon, EventStatus, Fill, Frame, LineCap, LineJoin,
@@ -132,6 +134,8 @@ pub enum DiagramMessage {
     ImageRequested(Point),
     /// A picked or dropped picture was not inserted; the text says why.
     ImageFailed(String),
+    /// Pasted or dropped scene content was not added.
+    SceneRejected(SceneError),
 }
 
 /// Style applied to new elements and to the selection.
@@ -973,8 +977,13 @@ impl DiagramState {
     /// Replaces the content with the elements of a copied scene (Excalidraw clipboard
     /// JSON or a scene document), as "New from clipboard" does.
     pub fn paste_scene(&mut self, text: &str, at: Option<P>) -> bool {
-        let Ok(scene) = Scene::parse(text) else {
-            return false;
+        let scene = match Scene::parse(text) {
+            Ok(scene) => scene,
+            Err(why @ (SceneError::TooLarge | SceneError::TooManyPoints)) => {
+                self.outbox.push(DiagramMessage::SceneRejected(why));
+                return false;
+            }
+            Err(_) => return false,
         };
         let ids: Vec<String> = scene
             .elements
@@ -2171,6 +2180,10 @@ impl DiagramState {
                     let last = e.points.last().copied().unwrap_or((0., 0.));
                     let np = (p.0 - ex, p.1 - ey);
                     if (np.0 - last.0).hypot(np.1 - last.1) * self.zoom >= 1.5 {
+                        // A full stroke only moves its end, so it can still be reloaded.
+                        if e.points.len() >= MAX_POINTS {
+                            e.points.pop();
+                        }
                         e.points.push(np);
                         e.fit_to_points();
                     }
@@ -2250,7 +2263,9 @@ impl DiagramState {
             if let Some(last) = e.points.last_mut() {
                 *last = (q.0 - ex, q.1 - ey);
             }
-            e.points.push((q.0 - ex, q.1 - ey));
+            if e.points.len() < MAX_POINTS {
+                e.points.push((q.0 - ex, q.1 - ey));
+            }
             e.fit_to_points();
         }
     }
@@ -2652,7 +2667,9 @@ impl DiagramState {
         let at = self.to_scene(self.pointer);
         let center = self.to_scene(Point::new(self.view.width / 2., self.view.height / 2.));
         if let Ok(Some(text)) = self.clipboard.read_text() {
-            if self.paste_scene(&text, Some(center)) {
+            let told = self.outbox.len();
+            // A refused scene is reported, not pasted as a wall of JSON text.
+            if self.paste_scene(&text, Some(center)) || self.outbox.len() > told {
                 return;
             }
             if !text.trim().is_empty() {
@@ -3202,6 +3219,19 @@ mod tests {
         let mut st = DiagramState::default();
         st.load(Scene::parse(&text).unwrap_or_default());
         st
+    }
+
+    #[test]
+    fn a_pasted_scene_with_an_overlong_stroke_is_reported_not_truncated() {
+        let points = vec!["[0,0]"; MAX_POINTS + 1].join(",");
+        let text = format!(
+            r#"{{"type":"excalidraw","elements":[{{"id":"a","type":"freedraw","points":[{points}]}}]}}"#
+        );
+        let mut st = DiagramState::default();
+        assert!(!st.paste_scene(&text, None));
+        assert!(st.scene().elements.is_empty());
+        let told = DiagramMessage::SceneRejected(SceneError::TooManyPoints);
+        assert!(st.drain_messages().contains(&told));
     }
 
     #[test]

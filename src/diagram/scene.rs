@@ -19,6 +19,9 @@ pub enum SceneError {
     NotAScene,
     /// The text is larger than [`MAX_SCENE_BYTES`].
     TooLarge,
+    /// An element has more points than the editor keeps. The scene is refused rather
+    /// than shortened, so saving it cannot lose strokes.
+    TooManyPoints,
 }
 impl fmt::Display for SceneError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -26,6 +29,7 @@ impl fmt::Display for SceneError {
             Self::Json => f.write_str("the text is not valid JSON"),
             Self::NotAScene => f.write_str("the JSON is not an Excalidraw scene"),
             Self::TooLarge => f.write_str("the scene is too large"),
+            Self::TooManyPoints => write!(f, "a stroke has more than {MAX_POINTS} points"),
         }
     }
 }
@@ -39,7 +43,7 @@ pub const MAX_SCENE_BYTES: usize = 128 * 1024 * 1024;
 /// Largest magnitude of a coordinate, size or point, in scene units.
 const MAX_COORD: f64 = 1e6;
 /// Most points (and pressures) one element keeps.
-const MAX_POINTS: usize = 20_000;
+pub(super) const MAX_POINTS: usize = 20_000;
 
 fn coord(v: f64) -> f64 {
     v.clamp(-MAX_COORD, MAX_COORD)
@@ -721,6 +725,14 @@ impl Scene {
         let Some(JsonValue::Array(items)) = f.take("elements") else {
             return Err(SceneError::NotAScene);
         };
+        let too_long = |item: &JsonValue| {
+            ["points", "pressures"].iter().any(
+                |key| matches!(item.get(key), Some(JsonValue::Array(a)) if a.len() > MAX_POINTS),
+            )
+        };
+        if items.iter().any(too_long) {
+            return Err(SceneError::TooManyPoints);
+        }
         let elements = items.iter().filter_map(Element::from_json).collect();
         let mut app = AppState::default();
         if let Some(mut a) = f.take("appState").as_ref().and_then(fields) {
