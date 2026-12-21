@@ -94,8 +94,9 @@ pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPol
 pub use offscreen::{render_to_pixmap, render_widget};
 pub use paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use platform::dialogs::{
-    DialogKind, FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
-    install_menu_bar, install_tray, remove_tray, show_context_menu,
+    CLOSE_REQUESTED, DialogKind, FileDialog, FileFilter, MenuRole, NativeMenu, NativeMenuBar,
+    NativeMenuItem, QUIT_REQUESTED, TrayMenuConfig, install_dock_menu, install_menu_bar,
+    install_tray, remove_tray, show_context_menu,
 };
 pub use platform::{
     ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,

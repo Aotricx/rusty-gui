@@ -491,6 +491,192 @@ impl TrayMenuConfig {
     }
 }
 
+/// [`crate::Event::MenuAction`] id delivered instead of closing a window whose close is guarded
+/// (`MacWindowExecutor::set_close_guard`). The application decides whether to close or quit.
+pub const CLOSE_REQUESTED: &str = "rusty.window.close-requested";
+/// [`crate::Event::MenuAction`] id delivered instead of terminating while a close guard is set:
+/// the Dock's Quit, a logout or `terminate:` from elsewhere. The application decides whether to quit.
+pub const QUIT_REQUESTED: &str = "rusty.app.quit-requested";
+
+/// Standard application, editing and window commands. macOS sends them to AppKit (the
+/// application, the key window or the focused editor) instead of [`crate::Event::MenuAction`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MenuRole {
+    /// The standard About panel.
+    About,
+    /// Hide this application.
+    Hide,
+    /// Hide every other application.
+    HideOthers,
+    /// Show every hidden application.
+    ShowAll,
+    /// Undo in the focused editor.
+    Undo,
+    /// Redo in the focused editor.
+    Redo,
+    /// Cut the selection.
+    Cut,
+    /// Copy the selection.
+    Copy,
+    /// Paste the clipboard.
+    Paste,
+    /// Paste the clipboard as plain text.
+    PasteAndMatchStyle,
+    /// Delete the selection.
+    Delete,
+    /// Select everything in the focused editor.
+    SelectAll,
+    /// Minimize the key window.
+    Minimize,
+    /// Zoom the key window.
+    Zoom,
+    /// Bring every window of the application to the front.
+    BringAllToFront,
+}
+
+impl MenuRole {
+    /// Every role, in menu order.
+    pub const ALL: [MenuRole; 15] = [
+        Self::About,
+        Self::Hide,
+        Self::HideOthers,
+        Self::ShowAll,
+        Self::Undo,
+        Self::Redo,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::PasteAndMatchStyle,
+        Self::Delete,
+        Self::SelectAll,
+        Self::Minimize,
+        Self::Zoom,
+        Self::BringAllToFront,
+    ];
+
+    /// The reserved action id of this role.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::About => "rusty.role.about",
+            Self::Hide => "rusty.role.hide",
+            Self::HideOthers => "rusty.role.hide-others",
+            Self::ShowAll => "rusty.role.show-all",
+            Self::Undo => "rusty.role.undo",
+            Self::Redo => "rusty.role.redo",
+            Self::Cut => "rusty.role.cut",
+            Self::Copy => "rusty.role.copy",
+            Self::Paste => "rusty.role.paste",
+            Self::PasteAndMatchStyle => "rusty.role.paste-and-match-style",
+            Self::Delete => "rusty.role.delete",
+            Self::SelectAll => "rusty.role.select-all",
+            Self::Minimize => "rusty.role.minimize",
+            Self::Zoom => "rusty.role.zoom",
+            Self::BringAllToFront => "rusty.role.front",
+        }
+    }
+
+    /// The role whose reserved id is `id`.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.id() == id)
+    }
+
+    /// The macOS label, naming `app` where AppKit does.
+    #[must_use]
+    pub fn label(self, app: &str) -> String {
+        match self {
+            Self::About => format!("About {app}"),
+            Self::Hide => format!("Hide {app}"),
+            Self::HideOthers => "Hide Others".into(),
+            Self::ShowAll => "Show All".into(),
+            Self::Undo => "Undo".into(),
+            Self::Redo => "Redo".into(),
+            Self::Cut => "Cut".into(),
+            Self::Copy => "Copy".into(),
+            Self::Paste => "Paste".into(),
+            Self::PasteAndMatchStyle => "Paste and Match Style".into(),
+            Self::Delete => "Delete".into(),
+            Self::SelectAll => "Select All".into(),
+            Self::Minimize => "Minimize".into(),
+            Self::Zoom => "Zoom".into(),
+            Self::BringAllToFront => "Bring All to Front".into(),
+        }
+    }
+
+    /// The standard key equivalent, if any.
+    #[must_use]
+    pub const fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::Hide => Some("Cmd+H"),
+            Self::HideOthers => Some("Alt+Cmd+H"),
+            Self::Undo => Some("Cmd+Z"),
+            Self::Redo => Some("Shift+Cmd+Z"),
+            Self::Cut => Some("Cmd+X"),
+            Self::Copy => Some("Cmd+C"),
+            Self::Paste => Some("Cmd+V"),
+            Self::PasteAndMatchStyle => Some("Alt+Shift+Cmd+V"),
+            Self::SelectAll => Some("Cmd+A"),
+            Self::Minimize => Some("Cmd+M"),
+            Self::About | Self::ShowAll | Self::Delete | Self::Zoom | Self::BringAllToFront => None,
+        }
+    }
+
+    /// The key event an editing role delivers to the focused widget, so a menu click edits
+    /// exactly like its shortcut. Other roles act on the application or window.
+    #[must_use]
+    pub fn key_event(self) -> Option<Event> {
+        use crate::event::{Key, Modifiers};
+        let (key, shift) = match self {
+            Self::Undo => (Key::Character('z'), false),
+            Self::Redo => (Key::Character('z'), true),
+            Self::Cut => (Key::Character('x'), false),
+            Self::Copy => (Key::Character('c'), false),
+            Self::Paste | Self::PasteAndMatchStyle => (Key::Character('v'), false),
+            Self::SelectAll => (Key::Character('a'), false),
+            Self::Delete => {
+                return Some(Event::KeyDown {
+                    key: Key::Delete,
+                    modifiers: Modifiers::default(),
+                    keypad: false,
+                });
+            }
+            _ => return None,
+        };
+        Some(Event::KeyDown {
+            key,
+            modifiers: Modifiers {
+                shift,
+                meta: true,
+                ..Modifiers::default()
+            },
+            keypad: false,
+        })
+    }
+}
+
+impl NativeMenuItem {
+    /// The standard command `role`, labelled for `app`.
+    #[must_use]
+    pub fn role(role: MenuRole, app: &str) -> Self {
+        Self::Action {
+            id: role.id().into(),
+            label: role.label(app),
+            shortcut: role.shortcut().map(Into::into),
+            enabled: true,
+            checked: false,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use super::macos_native::install_dock_menu;
+#[cfg(not(target_os = "macos"))]
+/// Returns an unsupported-platform error.
+pub fn install_dock_menu(_: &NativeMenu) -> Result<(), String> {
+    Err("Dock menus require macOS".into())
+}
+
 #[cfg(target_os = "macos")]
 pub use super::macos_native::{install_menu_bar, install_tray, remove_tray};
 #[cfg(not(target_os = "macos"))]
