@@ -3,7 +3,7 @@ use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::widgets::{avatar::*, badge::*, card::*, list::*, navigation::*, table::*};
 use rusty_gui::{
     Constraints, Event, Key, Modifiers, MouseButton, Pixmap, Point, Rect, Size, Theme, UiContext,
-    Widget, audit_tree, png,
+    Widget, audit_tree, font, png, scene::Primitive,
 };
 
 fn host<W: Widget>(widget: W, compact: bool) -> HeadlessHost<W> {
@@ -421,6 +421,14 @@ fn widgets() -> Vec<Box<dyn Widget>> {
         Box::new(Chip::new("Open").with_count(4).with_selected(true)),
         Box::new(Notice::new("Storage", "Review your saved files.").with_tone(Tone::Warning)),
         Box::new(
+            Notice::new(
+                "Sign out everywhere",
+                "Every device signs in again after this change. Open drafts stay on the device that \
+                 wrote them, so save anything you need elsewhere before you continue.",
+            )
+            .with_tone(Tone::Info),
+        ),
+        Box::new(
             Avatar::new("Ada Lovelace")
                 .with_status(AvatarStatus::Busy)
                 .with_size(AvatarSize::Lg),
@@ -559,7 +567,7 @@ fn render_surfaces() -> std::io::Result<()> {
         ("dark", Theme::default_dark()),
         ("light", Theme::default_light()),
     ] {
-        let mut pix = Pixmap::new(916, 2000, 2.);
+        let mut pix = Pixmap::new(916, 2200, 2.);
         let mut c = pix.canvas();
         c.clear(theme.palette.bg);
         for (x, w, compact) in [(20., 520., false), (568., 328., true)] {
@@ -579,12 +587,61 @@ fn render_surfaces() -> std::io::Result<()> {
                 widget.paint(&mut c, &ctx);
                 y += size.height + 20.;
             }
-            assert!(y <= 2000., "{y}");
+            assert!(y <= 2200., "{y}");
         }
         png::write_png(format!(".private/evidence/surfaces-{mode}.png"), &pix)?;
     }
     Ok(())
 }
+/// Body lines as painted, below the title: text, left edge and width.
+fn painted_body<W: Widget>(widget: W, width: u32) -> (Vec<(String, f32, f32)>, f32) {
+    let mut h = HeadlessHost::new(widget, Theme::default_dark(), width, 900, 1., false);
+    let left = h.layout().children[1].bounds.x;
+    let lines = h
+        .record_scene()
+        .commands
+        .iter()
+        .filter_map(|c| match &c.primitive {
+            Primitive::TextRun(run) => Some(run),
+            _ => None,
+        })
+        .skip(1)
+        .map(|run| {
+            let w = font::measure_text(&run.text, run.font_size, run.weight).width;
+            (run.text.clone(), run.origin.x, w)
+        })
+        .collect();
+    (lines, left)
+}
+
+#[test]
+fn wrapped_messages_start_each_line_at_a_word_and_never_shorten_it() {
+    let body = "Every device signs in again after this change, so save open drafts first.";
+    let mut wrapped = 0;
+    for width in 180..420 {
+        let (lines, left) = painted_body(Notice::new("Sign out everywhere", body), width);
+        let shown: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+        assert_eq!(shown.join(" "), body, "{width}");
+        for (text, x, _) in &lines {
+            assert_eq!(*x, left, "{width}: {text:?}");
+        }
+        wrapped += usize::from(lines.len() > 1);
+
+        // Centred lines balance on their words, not on the space that ended them.
+        let (lines, _) = painted_body(EmptyState::new("No drafts", body), width);
+        let shown: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+        assert_eq!(shown.join(" "), body, "{width}");
+        for (text, x, w) in &lines {
+            let middle = x + w * 0.5;
+            assert!(
+                (middle - width as f32 * 0.5).abs() < 0.6,
+                "{width}: {text:?}"
+            );
+        }
+    }
+    assert!(wrapped > 200, "the message must wrap");
+}
+
 #[test]
 fn sidebar_preserves_short_descriptions_beside_badges() {
     let mut h = host(SplitView::new(entries()), false);

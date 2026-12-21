@@ -405,11 +405,20 @@ impl TextLayout {
     }
 
     /// Returns the visible text slice for visual line `line_index`, or `""` if out of bounds.
+    ///
+    /// Word wrapping lets the spaces that end a line hang past its width. They are left out here,
+    /// so the slice fits the wrap width and can be measured, centred or drawn as it is. The
+    /// line's `range` still covers them.
     #[must_use]
     pub fn line_text(&self, line_index: usize) -> &str {
-        match self.lines.get(line_index) {
-            Some(line) => &self.text[line.range.clone()],
-            None => "",
+        let Some(line) = self.lines.get(line_index) else {
+            return "";
+        };
+        let text = &self.text[line.range.clone()];
+        if self.wrap == WrapMode::Word && self.limit.is_some() {
+            text.trim_end_matches(breaks_after)
+        } else {
+            text
         }
     }
 

@@ -312,8 +312,10 @@ fn paragraph_reflow_is_local_and_matches_fresh_layout() {
         assert_eq!(layout.lines, fresh.lines);
         assert_eq!(layout.size, fresh.size);
         assert_eq!(layout.text(), buffer.text());
-        for (i, line) in layout.lines.iter().enumerate().step_by(11) {
-            let width = font::measure_text(layout.line_text(i), 13., FontWeight::Regular).width;
+        for line in layout.lines.iter().step_by(11) {
+            let width =
+                font::measure_text(&layout.text()[line.range.clone()], 13., FontWeight::Regular)
+                    .width;
             // A space that hangs past the margin adds no width.
             assert!((width.min(130.) - line.bounds.width).abs() < 0.001);
             assert_eq!(
@@ -391,6 +393,10 @@ fn a_space_that_does_not_fit_hangs_instead_of_indenting_the_next_line() {
         for line in &layout.lines {
             let shown = &text[line.range.clone()];
             assert!(!shown.starts_with(' '), "{limit}: {shown:?}");
+        }
+        for i in 0..layout.lines.len() {
+            // The visible text leaves the hanging space out, so it fits where it is drawn.
+            assert!(!layout.line_text(i).ends_with(' '), "{limit}");
         }
         assert_eq!(layout.lines.last().map(|l| l.range.end), Some(text.len()));
     }
