@@ -54,6 +54,7 @@ pub mod theme;
 pub mod theme_presets;
 pub mod tree;
 pub mod ttf;
+pub mod untrusted;
 pub mod widget;
 pub mod widgets;
 pub mod window;

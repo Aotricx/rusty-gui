@@ -1,5 +1,7 @@
 //! Line-oriented Markdown parser. HTML is treated as literal text.
 
+use crate::untrusted::is_safe_link;
+
 /// Blocks in source order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
@@ -90,27 +92,6 @@ pub enum Inline {
     },
 }
 
-pub(crate) fn safe_url(url: &str) -> bool {
-    if url.is_empty()
-        || url.starts_with("//")
-        || url.contains('\\')
-        || url.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return false;
-    }
-    match url
-        .split(['/', '?', '#'])
-        .next()
-        .and_then(|part| part.split_once(':'))
-    {
-        None => true,
-        Some((scheme, _)) => matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "mailto"
-        ),
-    }
-}
-
 // Scan balanced destination parentheses. Charge failed lookaheads to a finite
 // budget so a run of malformed openers cannot repeatedly scan the whole input.
 fn destination<'a>(s: &'a str, budget: &mut usize) -> Option<(&'a str, &'a str)> {
@@ -191,7 +172,7 @@ fn spans(mut s: &str) -> Vec<Inline> {
                     let (_, at) = stack[idx];
                     stack.truncate(idx);
                     if let Some((url, tail)) = destination(&rest[1..], &mut budget) {
-                        if safe_url(url)
+                        if is_safe_link(url)
                             && out.len() > at + 1
                             && !out[at + 1..]
                                 .iter()

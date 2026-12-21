@@ -1,6 +1,6 @@
 //! Convert a deliberately small, inert HTML vocabulary directly into styled runs.
 use super::{Block, Document, Inline};
-use crate::markdown::parser::safe_url;
+use crate::untrusted::is_safe_link;
 
 fn decoded(mut text: &str) -> String {
     let mut out = String::new();
@@ -177,7 +177,7 @@ pub(super) fn parse(mut input: &str) -> Document {
                     None
                 } else {
                     attr(attrs, "href").filter(|url| {
-                        safe_url(url)
+                        is_safe_link(url)
                             && ["https://", "http://", "mailto:"]
                                 .iter()
                                 .any(|s| url.starts_with(s))

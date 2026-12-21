@@ -1603,7 +1603,7 @@ impl RichTextEditor {
         for run in &b.runs {
             let end = at + run.text.len();
             if pos.offset >= at && pos.offset < end {
-                return run.marks.link.clone().filter(|u| safe_link(u));
+                return run.marks.link.clone().filter(|u| crate::untrusted::is_safe_web_link(u));
             }
             at = end;
         }
@@ -1648,10 +1648,4 @@ impl RichTextEditor {
             dismiss_on_outside: true,
         });
     }
-}
-
-/// Only web and mail addresses open.
-fn safe_link(url: &str) -> bool {
-    let u = url.trim().to_ascii_lowercase();
-    u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")
 }

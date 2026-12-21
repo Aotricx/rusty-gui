@@ -11,8 +11,9 @@ use crate::{
     clipboard::Clipboard,
     font,
     input::CursorIcon,
-    markdown::{Alignment, Block, Document, Inline, Language, parse, parser::safe_url},
+    markdown::{Alignment, Block, Document, Inline, Language, parse},
     text::{WrapMode, layout::StyleRun},
+    untrusted::is_safe_link,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -84,7 +85,7 @@ impl Page {
                     nodes
                 }
                 Inline::Link { url, label } => {
-                    if safe_url(url) && !label.is_empty() {
+                    if is_safe_link(url) && !label.is_empty() {
                         next.link = Some(self.action(Action::Link(url.clone())));
                     }
                     label

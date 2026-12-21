@@ -127,12 +127,7 @@ pub fn runs_code(name: &str) -> bool {
         .is_some_and(|(stem, ext)| !stem.is_empty() && RUNS_CODE.contains(&ext))
 }
 
-/// Characters that reorder how a name reads (`invoice\u{202E}fdp.exe` shows as
-/// "invoiceexe.pdf"): never part of a real file name.
-#[must_use]
-pub fn name_reorders_text(c: char) -> bool {
-    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
-}
+pub use crate::untrusted::reorders_text as name_reorders_text;
 
 /// Why a file is revealed instead of opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
