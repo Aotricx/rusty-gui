@@ -247,6 +247,8 @@ mod secret_service {
         items: Mutex<HashMap<String, StoredItem>>,
         locked: Mutex<bool>,
         prompt_dismissed: bool,
+        /// Searches that still answer `IsLocked`, as after the keyring locks again.
+        locked_searches: Mutex<u32>,
     }
 
     fn attrs_of(v: &Value) -> HashMap<String, String> {
@@ -317,6 +319,14 @@ mod secret_service {
                     }
                 }
                 ("org.freedesktop.Secret.Collection", "SearchItems") => {
+                    let mut locked = svc.locked_searches.lock().expect("lock");
+                    if *locked > 0 {
+                        *locked -= 1;
+                        return FakeReply::Error(
+                            "org.freedesktop.Secret.Error.IsLocked".into(),
+                            "locked".into(),
+                        );
+                    }
                     let want = attrs_of(&m.body[0]);
                     let items = svc.items.lock().expect("lock");
                     let hits: Vec<Value> = items
@@ -432,6 +442,17 @@ mod secret_service {
     }
 
     #[test]
+    fn a_session_that_locked_again_is_reopened() {
+        let bus = Arc::new(FakeBus::start().expect("bus"));
+        let svc = Arc::new(Service::default());
+        install(&bus, svc.clone());
+        let store = store_for(&bus);
+        store.set("k", "v").expect("set");
+        *svc.locked_searches.lock().expect("lock") = 1;
+        assert_eq!(store.get("k").expect("get").as_deref(), Some("v"));
+    }
+
+    #[test]
     fn no_secret_service_is_unavailable() {
         let bus = Arc::new(FakeBus::start().expect("bus")); // answers ServiceUnknown
         let store = store_for(&bus);
@@ -442,6 +463,23 @@ mod secret_service {
         );
         assert!(matches!(dead.get("k"), Err(KeyStoreError::Unavailable(_))));
     }
+}
+
+#[test]
+fn an_empty_key_file_with_no_data_is_replaced() {
+    let dir = scratch("empty-key");
+    let key = dir.join("k.key");
+    std::fs::write(&key, "").expect("write");
+    let store = EncryptedFileStore::with_key_file(dir.join("k.store"), &key);
+    assert_eq!(store.get("a").expect("get"), None);
+    store.set("a", "one").expect("set");
+    assert_eq!(store.get("a").expect("get").as_deref(), Some("one"));
+    assert_eq!(
+        std::fs::read_dir(&dir).expect("dir").count(),
+        2,
+        "no temp file"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ------------------------------------------------------------------ live OS stores
