@@ -457,6 +457,9 @@ impl VoiceSession {
     }
 }
 impl Widget for VoiceSession {
+    fn wants_tick(&self) -> bool {
+        self.orb.wants_tick()
+    }
     fn id(&self) -> WidgetId {
         self.id
     }

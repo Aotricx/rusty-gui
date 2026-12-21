@@ -1274,3 +1274,54 @@ fn tool_call_says_when_copying_failed_and_repaints_only_when_that_ends() {
     assert!(r.request_tick && !r.needs_repaint);
     assert!(h.dispatch(&Event::Tick { dt_ms: 2_000. }).needs_repaint);
 }
+
+#[test]
+fn animations_ask_for_frames_as_soon_as_they_are_laid_out() {
+    fn armed<Wd: Widget>(widget: Wd, theme: Theme) -> bool {
+        let mut h = host_with(widget, theme, false);
+        h.layout();
+        h.widget.wants_tick()
+    }
+    let dark = Theme::default_dark;
+    assert!(armed(ThinkingState::new(ThinkingKind::Searching), dark()));
+    assert!(armed(Reasoning::new().with_streaming(true), dark()));
+    assert!(armed(
+        ActivityIndicator::new(IndicatorStyle::Dots).with_animation(true),
+        dark()
+    ));
+    assert!(armed(Orb::new().with_state(OrbState::Speaking), dark()));
+    assert!(!armed(
+        ThinkingState::new(ThinkingKind::Searching).with_active(false),
+        dark()
+    ));
+    let mut reduced = dark();
+    reduced.motion.reduced = true;
+    assert!(!armed(
+        Reasoning::new().with_streaming(true),
+        reduced.clone()
+    ));
+    assert!(!armed(Orb::new().with_state(OrbState::Speaking), reduced));
+}
+
+#[test]
+fn pressing_a_passive_plan_step_does_nothing() {
+    let mut h = host(plan());
+    let step = node(&mut h, "Write the migration, Working");
+    h.perform_accessibility_action(step.id, &AccessAction::Press);
+    assert!(h.widget.is_open());
+}
+
+#[test]
+fn closing_a_subagent_takes_focus_off_its_hidden_calls() {
+    let mut h = host(subagent().with_open(true));
+    focus(&mut h);
+    h.dispatch(&key(Key::Tab));
+    h.widget.set_open(false);
+    h.layout();
+    h.dispatch(&key(Key::Enter));
+    assert!(
+        h.widget.is_open(),
+        "Enter reaches the card, not a hidden call"
+    );
+    assert!(!h.widget.tool_calls()[0].is_open());
+}

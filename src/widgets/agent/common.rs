@@ -790,6 +790,8 @@ pub(crate) struct Shell {
     pub id: WidgetId,
     pub bounds: Rect,
     pub nav: Nav,
+    /// Whether the last layout found an animation running.
+    pub animating: bool,
 }
 
 impl Shell {
@@ -798,6 +800,7 @@ impl Shell {
             id: WidgetId::next(),
             bounds: Rect::ZERO,
             nav: Nav::default(),
+            animating: false,
         }
     }
 }
@@ -849,6 +852,8 @@ pub(crate) fn model_measure<M: Model>(m: &M, c: Constraints, ctx: &UiContext<'_>
 pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
     let doc = m.build_bounded(Point::new(r.x, r.y), r.width, r.height, ctx);
     m.laid_out(&doc);
+    let animating = m.animating(ctx);
+    m.shell_mut().animating = animating;
     let semantics = m.semantics();
     let name = m.node_name();
     let own = m.shell().id;
@@ -943,7 +948,7 @@ pub(crate) fn model_action<M: Model>(
     let Some(stop) = m.shell().nav.stop(key).cloned() else {
         return EventResponse::IGNORED;
     };
-    if stop.disabled {
+    if stop.disabled || stop.passive {
         return EventResponse::IGNORED;
     }
     let focus = EventResponse {
@@ -987,6 +992,9 @@ macro_rules! model_widget {
             }
             fn paint(&self, c: &mut crate::Canvas<'_>, ctx: &crate::UiContext<'_>) {
                 $crate::widgets::agent::common::model_paint(self, c, ctx)
+            }
+            fn wants_tick(&self) -> bool {
+                $crate::widgets::agent::common::Model::shell(self).animating
             }
             fn handle_event(
                 &mut self,
