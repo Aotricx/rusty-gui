@@ -1173,3 +1173,24 @@ fn confirmation_keeps_its_buttons_when_the_text_does_not_fit() {
         assert!(r.handled);
     }
 }
+
+#[test]
+fn checkpoint_double_click_cannot_confirm_a_restore() {
+    for compact in [false, true] {
+        let mut h = host_with(checkpoint(), Theme::default_dark(), compact);
+        let pos = node(&mut h, "Restore").bounds.center();
+        h.dispatch(&down(pos));
+        h.dispatch(&up(pos));
+        h.layout();
+        h.dispatch(&down(pos));
+        h.dispatch(&Event::MultiClick {
+            pos,
+            button: MouseButton::Left,
+            count: 2,
+            modifiers: Modifiers::default(),
+        });
+        h.dispatch(&up(pos));
+        assert!(!h.widget.take_restore_confirmed(), "compact={compact}");
+        assert!(!h.widget.is_restored());
+    }
+}
