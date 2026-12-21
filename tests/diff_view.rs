@@ -419,3 +419,29 @@ fn dragging_in_a_collapsed_view_does_not_panic() {
     v.handle_event(&Event::Tick { dt_ms: 16. }, c);
     v.handle_event(&up(p), c);
 }
+
+#[test]
+fn visible_rows_are_exposed_to_assistive_technology() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let c = &UiContext {
+                theme: &theme,
+                compact,
+                scale_factor: 2.,
+                focused: None,
+                focus_visible: true,
+            };
+            let mut v = DiffView::new(sample());
+            let n = v.layout(R, c);
+            assert!(
+                audit_tree(&n, R, compact).is_empty(),
+                "{:?}",
+                audit_tree(&n, R, compact)
+            );
+            assert!(n.children.iter().any(|row| {
+                let name = row.semantics.as_ref().and_then(|s| s.name.as_deref());
+                name.is_some_and(|s| s.starts_with("Added line") && s.contains("fn c"))
+            }));
+        }
+    }
+}

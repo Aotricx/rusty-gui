@@ -623,3 +623,16 @@ fn blur_drops_a_composition_in_the_find_bar() {
     e.handle_event(&Event::FocusLost, &c);
     assert_eq!(e.ime_cursor_rect(&c), caret);
 }
+
+#[test]
+fn the_text_on_screen_is_exposed_and_bounded() {
+    let theme = Theme::default_dark();
+    let c = ctx(&theme, None, false);
+    for text in ["alpha\nbeta".to_owned(), "x".repeat(100_000)] {
+        let mut e = CodeEditor::new(text.clone(), Lang::Plain);
+        let n = e.layout(R, &c);
+        let semantics = n.semantics.as_ref().expect("semantics");
+        let value = semantics.value.as_ref().expect("value").display();
+        assert!(!value.is_empty() && value.len() <= 4096 && text.starts_with(&value));
+    }
+}

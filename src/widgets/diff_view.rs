@@ -7,16 +7,17 @@ use super::{
     copy_size,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key, LayoutNode,
-    MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key,
+    LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
     code::{byte_at_col, byte_at_col_from, cols_after, line_cols, row_starts},
-    diff::{DiffLayout, DiffModel, DisplayMap, Row},
+    diff::{DiffLayout, DiffModel, DisplayMap, LineRef, Row},
     font,
     input::CursorIcon,
     layout_engine::ScrollAxes,
     syntax::{Highlighter, Kind, Lang, LineSource, Token},
     text::word_range_at,
+    untrusted::display_text,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -536,6 +537,50 @@ impl DiffView {
         (start, end.max(start), col)
     }
 
+    /// What assistive technology reads for a row.
+    fn row_name(&self, row: &Row) -> String {
+        const MOST: usize = 512;
+        let line = |what: &str, number: usize, text: &str| {
+            let end = text.char_indices().nth(MOST).map_or(text.len(), |(i, _)| i);
+            format!("{what} {number}: {}", display_text(&text[..end]))
+        };
+        let removed = |l: LineRef| line("Removed line", l.number, self.model.old_line(l.index));
+        let added = |l: LineRef| line("Added line", l.number, self.model.new_line(l.index));
+        match row {
+            Row::Fold { hidden, header, .. } => header.as_deref().map_or_else(
+                || format!("{hidden} unchanged lines"),
+                |h| display_text(h).into_owned(),
+            ),
+            Row::Context { new, .. } => line("Line", new.number, self.model.new_line(new.index)),
+            Row::Removed { old, .. } => removed(*old),
+            Row::Added { new, .. } => added(*new),
+            Row::Changed { old, new } => [old.map(removed), new.map(added)]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("; "),
+        }
+    }
+
+    /// Nodes for the rows in view, so assistive technology can read them.
+    fn row_nodes(&self) -> Vec<LayoutNode> {
+        let v = self.pane.viewport;
+        let oy = self.pane.offset().y;
+        self.visible_rows()
+            .filter_map(|i| {
+                let name = self.row_name(&self.map.row(&self.model, i)?);
+                let top = v.y + self.row_top(i) - oy;
+                let height = self.rows_of(i) as f32 * self.m.row;
+                let bounds = Rect::new(v.x, top, v.width, height);
+                let semantics = Semantics::new(AccessRole::ListItem)
+                    .named(name.clone())
+                    .selected(i == self.current);
+                let id = self.id.derived(i as u32);
+                Some(LayoutNode::new(id, name, WidgetRole::Text, bounds).with_semantics(semantics))
+            })
+            .collect()
+    }
+
     // ---- selection -----------------------------------------------------------
 
     fn hit(&self, pos: Point, pane_hint: Option<Pane>) -> Option<(Pane, usize, usize)> {
@@ -1028,8 +1073,10 @@ impl Widget for DiffView {
         self.pane.configure(viewport, content, ctx);
         let p = &ctx.theme.palette;
         LayoutNode::new(self.id, "DiffView", WidgetRole::Surface, r)
+            .with_semantics(Semantics::new(AccessRole::List).named("Diff lines"))
             .with_clip_policy(crate::ClipPolicy::ScrollViewport)
             .with_contrast(p.text, p.surface_sunken, false)
+            .with_children(self.row_nodes())
     }
 
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {

@@ -9,8 +9,9 @@ use super::{
     copy_size,
 };
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, ImeEvent, Key,
-    LayoutNode, Modifiers, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
+    ImeEvent, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext,
+    Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
     code::{
         CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col_from,
@@ -334,6 +335,28 @@ impl CodeEditor {
         let v = self.pane.viewport;
         (y >= v.y - self.m.row && y <= v.bottom() && x >= v.x && x <= v.right())
             .then(|| Point::new(x, y))
+    }
+
+    /// The text on screen, for assistive technology: bounded however large the
+    /// document or its lines are.
+    fn visible_text(&self) -> &str {
+        const MOST: usize = 4096;
+        let doc = self.model.doc();
+        let first = (self.pane.offset().y / self.m.row) as usize;
+        let rows = (self.pane.viewport.height / self.m.row).ceil() as usize;
+        let last = (first + rows).min(self.wrap_map.total_rows().saturating_sub(1));
+        let at = |row: usize| {
+            let (line, sub) = self.wrap_map.line_at_row(row);
+            (doc.line_start(line), self.wrap_map.row_span(doc, line, sub))
+        };
+        let (line, span) = at(first.min(last));
+        let start = line + span.start;
+        let (line, span) = at(last);
+        let mut end = (line + span.end).min(start.saturating_add(MOST)).max(start);
+        while !doc.text().is_char_boundary(end) {
+            end -= 1;
+        }
+        doc.slice(start..end)
     }
 
     fn scroll_x(&self) -> f32 {
@@ -717,6 +740,12 @@ impl Widget for CodeEditor {
         }
         self.update_tick(ctx);
         LayoutNode::new(self.id, "CodeEditor", WidgetRole::Surface, r)
+            .with_semantics(
+                Semantics::new(AccessRole::MultilineTextBox)
+                    .named("Code editor")
+                    .with_text_value(self.visible_text())
+                    .read_only(self.read_only),
+            )
             .with_clip_policy(crate::ClipPolicy::ScrollViewport)
             .with_contrast(p.text, p.surface_sunken, false)
             .with_children(children)
