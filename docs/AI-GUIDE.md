@@ -37,12 +37,17 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
+| Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. See `examples/action_strip.rs`. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
+| Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
+| File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click |
+| Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
-| Dropdown select | `PickList` | `PickList::new(options).with_selected(idx)`, `selected()`, `take_changed()` |
+| Provider, model and reasoning effort | `ModelPicker` | Build a catalog with `ModelRoute::new(provider_id, provider_name, model_id, model_name)`. Add `.effort(id, name, detail)` for each supported level and choose `.default_effort(id)` when applicable. See [Model and effort in the Composers gallery](../examples/gallery/workspace.rs). |
+| Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
 | Radio option | `Radio` | `Radio::new("Private", selected)`, `was_selected()` |
@@ -51,6 +56,9 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0..=100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+
+For a staged model choice, use `ModelPicker::new(routes).with_layers(stack)`. Restore the current IDs with `set_selection(provider, model, effort)` and call `set_viewport(pane)` during layout. Route input to the open picker first and paint it last. Only apply a change when `take_changed()` returns a complete selection. A model without effort levels commits immediately with an empty effort ID. Escape dismisses tentative choices. Run `./scripts/dev.sh snapshot model_picker --snapshot .private/evidence/model-picker.png` to inspect the open cards. Add `--compact` to see one step at a time.
+When fitting picker rows, use local heights for the header, search field and list. Test the last visible row with a fractional trigger origin as well as integer coordinates.
 
 ### Navigation, Layout & Containers
 | Need | Widget | Key Constructors & Methods |
@@ -81,17 +89,19 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
+| Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `editor_mut()` for toolbar commands |
+| Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new(vec![TextSpan::new("...").bold(), TextSpan::link("id", "Docs")])`, `take_activated_link()` |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, blockquotes, links, tasks, embedded `CodeBlock`s |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
-| VT100/ANSI Terminal | `Terminal` | `Terminal::new(cols, rows)` or `Terminal::with_pty(pty)`, ANSI/256/TrueColor, scrollback, copy/paste |
+| Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). `FontRole::Mono` defaults to a fixed-pitch system face (`font::default_mono_family`); `font::set_family(FontRole::Mono, ..)` picks another. Custom painters draw box and block glyphs with `widgets::terminal::boxdraw::draw`. Headless-test via `TerminalState::feed_bytes` |
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer("...")` |
 | Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")]).with_variant(ListVariant::Inset \| Default \| Dense)` |
 | Sortable data table | `Table` | `Table::new(columns, rows)`, column sort + keyboard nav |
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
-| Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_png`/`decode_bmp`/`decode_ppm` |
+| Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG, BMP, PPM or the first GIF frame |
 | Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
@@ -109,7 +119,38 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
 
+### Canvas layers, blur, civil time and routing
+
+| Need | API |
+|---|---|
+| Rotated / faded / scaled group of drawing | `canvas.draw_layer(bounds, Transform2D::rotate_about(angle, pivot), opacity, \|c\| ...)`, `draw_rotated`, `draw_with_opacity`; blit a `Pixmap` with `draw_pixmap`, `draw_pixmap_rotated`, `draw_pixmap_transformed` |
+| Widget subtree into a `Pixmap` (drag preview, fade) | `render_widget(&widget, bounds, ctx, scale)` / `render_to_pixmap(bounds, scale, \|c\| ...)`, then blit; `pixmap.canvas_at(origin)` paints window coordinates into a small pixmap |
+| Scrim / frosted surface | `canvas.blur_backdrop(rect, radii, radius)`, `canvas.draw_frosted(rect, radii, radius, tint)`, `pixmap.blur(radius)`; cost is independent of radius and of `motion.reduced` |
+| Dashed outline | `canvas.stroke_dashed_rounded_rect(rect, radii, width, color, dash, gap)` |
+| Wrapped, centered text | `canvas.draw_text_centered(...)`, `canvas.draw_text_wrapped(text, rect, &WrappedText::new(..).centered())`, `measure_wrapped(...)` |
+| Embedded editor | `TextEditor::new().with_frameless(true)`, `set_placeholder`, `content_height()` |
+| Heading as selectable text | `RichText::new(spans).with_font_size(theme.type_scale.heading)` / `.with_scale(f)` |
+| Container event routing | `Router<K>::route(container_id, &mut [RouteItem], event, ctx)` |
+| Local time and dates | `civil::local_utc_offset(unix)`, `civil::TimeZone::parse_tzif`, `CivilDateTime::from_unix(..)`, `format_relative_day`, `format_age` |
+| Installed fonts and a user-chosen family | `font::installed_families()` (names + faces), `font::set_family(FontRole::Ui, Some("Inter"))`, `FontRole::Mono` for `Terminal` / `CodeBlock`, `None` restores defaults, `font::apply_settings(&FontSettings { ui, mono })`; then `handle.request_redraw()`. Missing glyphs fall back to the built-in faces; `FontWeight::Bold`, `font::with_text_style(role, FontStyle::Italic, ..)`, `Canvas::draw_text_styled` |
+| Custom title bar | `WindowConfig::desktop(..).with_chrome(WindowChrome::custom(40.).with_controls_side(ControlsSide::Left).with_controls_style(ControlsStyle::Circles).with_title_bar_color(Some(c)))` (a custom bar gets the whole window, no outer padding), draw it with `TitleBar::new(title, chrome, handle.clone())`, change it live with `handle.set_chrome(..)`, `handle.set_title(..)`, `handle.request_control(WindowControl::Minimize)`. Per-platform behaviour: `platform::chrome` module docs. Headless: `host.title()`, `host.chrome()`, `host.take_control_requests()` after `pump_wakes()` |
+| Read pixels of the presented frame (eyedropper) | `handle.set_frame_capture(true)`, then `handle.read_pixel(pos)` / `handle.last_frame()`; `HeadlessHost::read_pixel` / `last_frame`; `Canvas::read_pixel`, `Pixmap::read_logical` |
+| Host-grade child processes | `PtyCommand::new("/bin/sh").args(["-c", "..."]).cwd(d).env(k, v).size(120, 40)`; `NativePty::spawn_command(&cmd, Some(waker))` (`PosixPty` / Windows `ConPty`); `pid()`, `signal_group(PtySignal::Term \| Int \| Kill)`, `exit_status()`, `wait_exit(t)`, `try_read()` / `wait_output(t)` (bounded queue, backpressure, never drops), waker fires on output and exit |
+| Find processes again after a restart | `proctable::find_by_marker("MYAPP_TAG", value)`, `proctable::list(Some(var))`, `listening_ports_of(pid)`, `capabilities()` says what the OS hides (SIP binaries and other users are `Marker::Unreadable`; Windows has no argv/cwd/env) |
+| Shut down cleanly on Ctrl+C / SIGTERM / SIGHUP / console close | `signals::install()?.recv()` or `recv_timeout(d)` from a loop or reader thread (self-pipe on Unix, condvar on Windows; nothing polls); `Signal::Interrupt \| Terminate \| Hangup \| Break \| Close \| Logoff \| Shutdown` |
+| One process, not its group | `process::signal_process(pid, GroupSignal::Term)` (Unix), `terminate_process(pid)` (all), `group_alive(pgid)`, `assign_to_kill_on_close_job(pid)` (Windows job, no-op on Unix); `ProcessInfo::start_time_ms` with the pid identifies a process across pid reuse |
+| Process that outlives the app | `DaemonDir::new(dir)?.spawn("name", DaemonCommand::new(exe).inherit(fd), timeout)`; the daemon calls `daemon::publish_endpoint(&Endpoint::Unix(path))`; later `dir.find("name")` and `dir.connect("name")` |
+| Watch a folder tree | `Watcher::new(root, Duration::from_millis(150), window_sink(&handle))`; widgets decode `WatchEvent::from_event(&ev)`; `rescan` means re-read the tree |
+| Wake a window from any thread | `let h = WindowHandle::new(); run_window(config.with_handle(h.clone()), w)`; then `h.wake()`, `h.request_redraw()`, `h.post_user_event(tag, data)`, `h.post_event(ev)`, `h.waker()` (an `Arc<dyn Fn() + Send + Sync>`); widgets receive `Event::Wake` / `Event::User`. Headless: `host.handle()` + `host.pump_wakes()` |
+| Non-blocking file dialogs | `FileDialog::new().pick_file_async(&handle)` -> `DialogRequestId`; result arrives as `Event::FileDialog(FileDialogEvent { request, outcome })`; `pick_*_channel(Some(&handle))` returns a `Receiver` instead |
+| Animation discovered in layout | `fn wants_tick(&self) -> bool` on `Widget` (default `false`); hosts poll it after every layout pass; containers forward to children |
+| Pointer timestamp and kind | `event.pointer_info()` inside `handle_event` -> `PointerInfo { time_ms, kind: Mouse \| Touch \| Pen }`; tests: `HeadlessHost::dispatch_pointer(&ev, info)` |
+| Clipboard images | `clipboard.read_image()` / `write_image(&png_bytes)` |
+| Own hit-testing and selection on styled text | `TextLayout::styled(text, size, weight, wrap, limit, &[StyleRun::new(range, weight)])`, `hit_test`, `caret_rect`, `selection_rects`, `selection_on_lines` |
+| Search highlights / external selection | `RichText::with_highlights([Highlight::new(range).active()])`, `set_selection(range)`, `plain_text()`, `text_layout()` |
+
 ### Overlays & Native Desktop
+
 | Need | Widget / API | Notes |
 |---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
@@ -117,8 +158,11 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |
 | Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
+| Standard menu roles, Dock menu, quit guard | `NativeMenuItem::role(MenuRole::Copy, app)`, `install_dock_menu(&menu)`, `MacWindowExecutor::set_close_guard(id, true)` | Roles go to AppKit or the focused editor; a guarded window receives `MenuAction(CLOSE_REQUESTED)` / `MenuAction(QUIT_REQUESTED)` instead of closing or terminating |
 
 ---
+
+> Code views use `FontRole::Mono`, which defaults to a fixed-pitch system face when available. To override it, call `font::set_family(FontRole::Mono, Some("Menlo"))` with an installed fixed-pitch family at startup.
 
 ## 3. Design Token Cheatsheet (Never Hardcode Values!)
 
@@ -218,6 +262,36 @@ let json = parse_json(res.body_str()?)?;
 
 Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_unix` (Unix sockets), and `RpcClient` (NDJSON JSON-RPC integrated with `Task`).
 
+### Recipe 5: Pure-`std` Cryptography (`rusty_gui::crypto`)
+
+```rust
+use rusty_gui::crypto::*;
+
+let mut rng = OsRandom; // unix and windows; use TestRandom in tests
+let key = P256SecretKey::generate(&mut rng)?;
+let sig = key.sign(b"message"); // RFC 6979, 64-byte r||s
+assert!(key.public_key().verify(b"message", &sig));
+let sealed = aes256_gcm_seal(&[0; 32], &[0; 12], b"aad", b"plaintext")?;
+```
+
+Provides SHA-256/512, HMAC-SHA-256, HKDF, AES-256-GCM, P-256 (ECDSA, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, hex, DEFLATE/gzip/zlib and OS randomness. Secret-dependent paths are constant time by construction; see the module docs for the exact posture. `OsRandom` uses `/dev/urandom` on Unix and `BCryptGenRandom` on Windows. Never invent a protocol on top of these without review.
+
+### Recipe 6: HTTPS, Server-Sent Events and `wss://` (`rusty_gui::net`)
+
+```rust
+use rusty_gui::net::{HttpsClient, RedirectPolicy, Request, SseStream, WsClientConfig, connect_ws};
+use rusty_gui::ipc::WsMessage;
+
+let client = HttpsClient::new().with_redirects(RedirectPolicy::Follow { max: 5, same_host_only: false });
+let res = client.send(&Request::get("https://api.example.com/v1/me")?.with_bearer(&token))?; // token never leaves that origin
+let mut events = SseStream::open(&client, Request::get("https://db.example.com/feed.json")?, None)?;
+while let Some(event) = events.next_event()? { /* event.event, event.data */ }
+let mut ws = connect_ws("wss://relay.example.com/v1/host", &WsClientConfig::default())?;
+ws.send(&WsMessage::Text("hello".into()))?;
+```
+
+TLS comes from the operating system (Network.framework on macOS, SChannel on Windows, the system OpenSSL loaded with `dlopen` elsewhere), always verifies the chain and the host name, and fails with `TlsError::Unavailable` rather than falling back to plaintext. Everything blocks: run it on a worker. `TlsConfig::with_root_pem` adds a trust anchor for private PKI and local fakes. See `src/net/tls/mod.rs` for the backend table and failure semantics.
+
 ---
 
 ### Recipe 5: Where state lives — `Component` vs app state vs `Lazy`
@@ -286,6 +360,7 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
    | --- | --- |
    | Semantic contrast, field edges and dense spacing | `--test ui_foundations --test theme_contrast --test widget_borders` |
    | Selection, clipping, wrapping and readable labels | `--test theme_presets --test component_spacing --test gallery` |
+   | Staged model selection and gallery dismissal | `--test model_picker --test gallery --example model_picker` |
    | Reversal, idle behavior and system preference changes | `--test transition --example animations` |
    | Static HTML and generated CSS | `--test site` plus the [browser checks](PORTABLE.md#site-delivery-and-validation) |
 
@@ -312,6 +387,11 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 
 4. **Inspect every image and exercise the interaction.** Check focus rings, scroll edges, spacing, centering, text wrapping and contrast. Verify the actual host for browser or device behavior. Run `./scripts/dev.sh check-all` before integration for formatting, lint and tests.
 
+## Desktop services (`rusty_gui::platform`)
+
+`tray::Tray`, `notify::Notifier`, `keystore::KeyStore`, `single_instance::acquire`, `safe_open::open_or_reveal`, `process::{kill_process_group, ExitWatch}` and the in-crate `dbus` client are std-only. Services report through an `events::EventSink<T>`; use `events::window_sink(&handle)` to receive them as `Event::User` and decode with `T::from_event(&event)` (tags `0x5247_0001` tray, `0x5247_0002` notifications, `0x5247_0003` launch requests). Keystore and notification calls block: run them off the UI thread. `Tray::spawn` on macOS must run on the main thread. Tests use `Tray::fake`, `Notifier::fake`, `MemoryKeyStore` and `dbus::fake::FakeBus`; tests that touch the real desktop are `#[ignore]`.
+
+System services (`platform::power`, `idle`, `metrics`, `permissions`) are std-only and blocking: call them from a worker thread, never the UI thread. Hold a `power::KeepAwake` for as long as the machine must stay up and drop it to release. `idle::idle_time()` is a point query. `metrics::Sampler` keeps the previous sample, so CPU, network, disk and per-process rates are `None` on its first call; a reading the OS cannot give is `None`, never zero, and `Machine::unavailable` says why. `permissions::status` never prompts; `request` shows the system prompt once and blocks for Microphone and Automation until the user answers. `crypto::{sha1, hmac_sha1, hotp, totp, TotpSecret}` exist for one-time passwords and legacy protocols only. `net::tls::upgrade` finishes an IMAP or SMTP `STARTTLS` exchange the caller already did on a `TcpStream`. See `examples/system_services.rs`.
 ---
 
 ## Deterministic async tests (`TestScheduler`)

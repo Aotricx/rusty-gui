@@ -529,6 +529,7 @@ impl Widget for FileCollection {
             Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } if self.tab_entry && !ctx.is_focused(self.id) => {
                 if self.selected.is_none() {
                     self.select(Some(if modifiers.shift {
@@ -539,7 +540,7 @@ impl Widget for FileCollection {
                 }
                 return focus;
             }
-            Event::KeyDown { key, modifiers }
+            Event::KeyDown { key, modifiers, .. }
                 if ctx.is_focused(self.id) && !modifiers.primary() && !modifiers.alt =>
             {
                 let last = self.items.len() - 1;

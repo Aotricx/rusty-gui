@@ -15,6 +15,8 @@ const { instance } = await WebAssembly.instantiate(await readFile(
     next = Math.min(next, now + ms);
   }
 }});
+// A direct pointer event on wasm must use the host clock, including at startup.
+assert.equal(instance.exports.pointer_timestamp(), 0n);
 function render(at) {
   now = at;
   next = Infinity;
@@ -23,6 +25,7 @@ function render(at) {
 assert.equal(render(0), 3);
 assert.equal(next, 25);
 assert.equal(render(24), 3);
+assert.equal(instance.exports.pointer_timestamp(), 24n);
 assert.equal(next, 25);
 assert.equal(render(25), 13);
 assert.equal(next, 50);

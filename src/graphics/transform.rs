@@ -26,6 +26,23 @@ impl Transform2D {
         let (s, c) = angle.sin_cos();
         Self([c, s, -s, c, 0., 0.])
     }
+    /// Rotates clockwise by `angle` radians about `pivot`, leaving `pivot` fixed.
+    pub fn rotate_about(angle: f32, pivot: Point) -> Self {
+        Self::translate(-pivot.x, -pivot.y)
+            .then(Self::rotate(angle))
+            .then(Self::translate(pivot.x, pivot.y))
+    }
+    /// Scales both axes by `factor` about `pivot`, leaving `pivot` fixed.
+    pub fn scale_about(factor: f32, pivot: Point) -> Self {
+        Self::translate(-pivot.x, -pivot.y)
+            .then(Self::scale(factor, factor))
+            .then(Self::translate(pivot.x, pivot.y))
+    }
+    /// Returns the matrix that undoes this one, or `None` when it is singular or not finite.
+    #[must_use]
+    pub fn inverted(self) -> Option<Self> {
+        self.inverse()
+    }
     /// Applies this matrix first and the argument second.
     #[must_use]
     pub fn then(self, next: Self) -> Self {
@@ -45,13 +62,13 @@ impl Transform2D {
         let [a, b, c, d, e, f] = self.0;
         Point::new(a * p.x + c * p.y + e, b * p.x + d * p.y + f)
     }
-    pub(super) fn inverse(self) -> Option<Self> {
+    pub(crate) fn inverse(self) -> Option<Self> {
         let [a, b, c, d, e, f] = self.0;
         let det = a * d - b * c;
         (det != 0. && det.is_finite())
             .then(|| Self([d, -b, -c, a, c * f - d * e, b * e - a * f].map(|x| x / det)))
     }
-    pub(super) fn stretch(self) -> f32 {
+    pub(crate) fn stretch(self) -> f32 {
         let [a, b, c, d, ..] = self.0;
         // Largest singular value of the linear part.
         ((a + d).hypot(b - c) + (a - d).hypot(b + c)) * 0.5

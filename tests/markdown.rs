@@ -223,6 +223,7 @@ impl Clipboard for Capture {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -440,6 +441,7 @@ fn scroll_blur_failures_and_tick_lifetime() {
     );
     view.layout();
     view.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers {
             shift: true,

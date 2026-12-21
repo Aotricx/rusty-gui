@@ -311,13 +311,19 @@ impl Model for ControlBar {
             Event::KeyDown {
                 key: key @ (Key::ArrowLeft | Key::ArrowRight),
                 modifiers,
+                keypad,
             } => {
                 let key = if key == Key::ArrowLeft {
                     Key::ArrowUp
                 } else {
                     Key::ArrowDown
                 };
-                Some(nav.handle(&Event::KeyDown { key, modifiers }, ctx, own).0)
+                let mapped = Event::KeyDown {
+                    key,
+                    modifiers,
+                    keypad,
+                };
+                Some(nav.handle(&mapped, ctx, own).0)
             }
             Event::PointerMove(_) => {
                 let mut response = nav.handle(e, ctx, own).0;

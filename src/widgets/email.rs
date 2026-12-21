@@ -301,6 +301,7 @@ impl Widget for EmailView {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !result.handled && ctx.is_focused(self.id) {

@@ -11,6 +11,7 @@ const H: u32 = 520;
 
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }

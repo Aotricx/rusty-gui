@@ -174,6 +174,7 @@ fn run_section(section: usize, dark: bool, compact: bool) -> (Vec<String>, u64) 
     check(&mut host, "idle");
     let key = |host: &mut ApplicationHost<Wrapped>, key: Key| {
         host.dispatch(&Event::KeyDown {
+            keypad: false,
             key,
             modifiers: mods,
         });

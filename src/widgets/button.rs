@@ -150,6 +150,10 @@ impl Button {
         self.variant = variant;
         self
     }
+    /// Changes the emphasis of an existing button, e.g. to show a toggle's state.
+    pub fn set_variant(&mut self, variant: ButtonVariant) {
+        self.variant = variant;
+    }
     /// Force semicircular ends independently of the global corner style.
     #[must_use]
     pub fn with_round(mut self, round: bool) -> Self {

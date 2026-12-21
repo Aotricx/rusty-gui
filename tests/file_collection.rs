@@ -16,6 +16,7 @@ fn entries(n: usize) -> Vec<FileItem> {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }

@@ -641,7 +641,7 @@ impl Widget for ThemeSelector {
         if self.hex.is_disabled() {
             return EventResponse::IGNORED;
         }
-        if let Event::KeyDown { key, modifiers } = event {
+        if let Event::KeyDown { key, modifiers, .. } = event {
             if ctx.is_focused(self.id) && self.navigate(*key, modifiers.shift, ctx) {
                 return EventResponse::HANDLED_REPAINT;
             }

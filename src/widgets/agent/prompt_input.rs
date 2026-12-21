@@ -765,7 +765,7 @@ impl Widget for PromptInput {
                 }
                 return resp;
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 if *key == Key::Tab {
                     return self.tab(modifiers.shift);
                 }

@@ -96,11 +96,38 @@ pub struct TextLayout {
     version: Option<u64>,
 }
 
-/// A contiguous grapheme-aligned span in the source document.
-pub(crate) struct StyleRun {
+/// A contiguous grapheme-aligned span of the source text with its own typography.
+///
+/// Pass runs to [`TextLayout::styled`] so the layout measures each span with the right weight
+/// and inline padding. Runs should be ordered, non-overlapping and cover byte ranges of the
+/// laid-out text; text outside every run uses the layout's base weight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StyleRun {
+    /// UTF-8 byte range of the styled text.
     pub range: Range<usize>,
+    /// Font weight for the run.
     pub weight: FontWeight,
+    /// Extra horizontal space reserved at each end of the run (inline code, link targets).
     pub padding: f32,
+}
+
+impl StyleRun {
+    /// A run covering `range` with `weight` and no padding.
+    #[must_use]
+    pub const fn new(range: Range<usize>, weight: FontWeight) -> Self {
+        Self {
+            range,
+            weight,
+            padding: 0.0,
+        }
+    }
+
+    /// Sets the inline padding on both sides of the run.
+    #[must_use]
+    pub const fn with_padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
 }
 
 struct Cluster {
@@ -123,7 +150,11 @@ impl TextLayout {
         Self::styled(text, font_size, weight, wrap, max_width, &[])
     }
 
-    pub(crate) fn styled(
+    /// Lays out `text` with per-span [`StyleRun`] typography, [`WrapMode`] and optional
+    /// `limit` (maximum line width). The result supports the same hit-testing, caret and
+    /// selection queries as [`TextLayout::layout`].
+    #[must_use]
+    pub fn styled(
         text: &str,
         font_size: f32,
         weight: FontWeight,
@@ -429,11 +460,10 @@ impl TextLayout {
         self.selection_on_lines(selection, 0..self.lines.len())
     }
 
-    pub(crate) fn selection_on_lines(
-        &self,
-        selection: Selection,
-        visible: Range<usize>,
-    ) -> Vec<Rect> {
+    /// Like [`Self::selection_rects`] but only considers the visual lines in `visible`
+    /// (indices into [`Self::lines`]), so a long document costs O(visible lines).
+    #[must_use]
+    pub fn selection_on_lines(&self, selection: Selection, visible: Range<usize>) -> Vec<Rect> {
         let start = selection.start();
         let end = selection.end();
         if start >= end {
@@ -502,11 +532,16 @@ impl TextLayout {
             .saturating_sub(1)
     }
 
-    pub(crate) fn x_for_byte(&self, i: usize, byte: usize) -> f32 {
+    /// Horizontal offset, from the line origin, of byte `byte` on visual line `line`.
+    /// Panics if `line` is out of range of [`Self::lines`].
+    #[must_use]
+    pub fn x_for_byte(&self, i: usize, byte: usize) -> f32 {
         self.stops[i][self.column(i, byte)].1
     }
 
-    pub(crate) fn line_index_for_position(&self, pos: TextPosition) -> usize {
+    /// Index of the visual line that holds `pos`, honoring [`Affinity`] at soft wraps.
+    #[must_use]
+    pub fn line_index_for_position(&self, pos: TextPosition) -> usize {
         let idx = self
             .lines
             .partition_point(|l| l.range.start <= pos.byte)

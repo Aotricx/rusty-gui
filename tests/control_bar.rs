@@ -17,6 +17,7 @@ fn bar(width: u32) -> HeadlessHost<ControlBar> {
 
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }
@@ -207,6 +208,7 @@ fn escape_cancels_and_tab_hands_back_focus_at_both_edges() {
     assert!(h.dispatch(&key(Key::Tab)).handled);
     assert!(!h.dispatch(&key(Key::Tab)).handled);
     let backwards = Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers {
             shift: true,

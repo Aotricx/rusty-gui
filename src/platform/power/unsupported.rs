@@ -1,0 +1,14 @@
+//! No keep-awake mechanism on this target.
+use super::{Mechanism, PowerError};
+
+pub(super) const MECHANISM: Mechanism = Mechanism::SystemdInhibit;
+
+pub(super) struct Hold;
+
+impl Hold {
+    pub(super) fn acquire(_reason: &str) -> Result<Self, PowerError> {
+        Err(PowerError::Unavailable(
+            "this platform has no sleep inhibitor".into(),
+        ))
+    }
+}

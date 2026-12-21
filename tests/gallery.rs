@@ -78,6 +78,7 @@ fn click_at(host: &mut Host, label: &str, pos: Point) {
 
 fn key(host: &mut Host, key: Key) {
     host.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     });

@@ -68,6 +68,7 @@ fn key(w: &mut AgentRuns, k: Key, c: &UiContext<'_>) {
     assert!(
         w.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key: k,
                 modifiers: Modifiers::default()
             },

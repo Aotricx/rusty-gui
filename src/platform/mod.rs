@@ -1,11 +1,40 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+pub mod capture;
+pub mod chrome;
+#[cfg(any(unix, windows))]
+pub mod daemon;
+pub mod dbus;
 pub mod dialogs;
+pub mod events;
+mod frame_stats;
 pub mod headless;
+pub mod idle;
+pub mod keystore;
+pub mod metrics;
+pub mod mic;
 mod motion;
+pub mod notify;
+pub mod permissions;
 pub mod portable;
+pub mod power;
+pub mod process;
+pub mod proctable;
+#[cfg(any(unix, windows))]
+pub mod safe_open;
+pub mod signals;
+pub mod single_instance;
 pub mod site;
+pub mod synth;
+pub mod tray;
+pub mod wake;
+pub mod watch;
+#[cfg(windows)]
+pub(crate) mod win32;
+
+pub use chrome::{ControlsSide, ControlsStyle, WindowChrome, WindowControl, WindowUpdates};
+pub use wake::{Waker, WindowHandle};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -34,6 +63,10 @@ pub struct WindowConfig {
     pub theme: Theme,
     /// Whether compact / touch rules apply.
     pub compact: bool,
+    /// Optional handle that other threads use to wake this window (see [`WindowHandle`]).
+    pub handle: Option<WindowHandle>,
+    /// Title bar, window controls and title visibility (see [`WindowChrome`]).
+    pub chrome: WindowChrome,
 }
 
 impl WindowConfig {
@@ -46,8 +79,41 @@ impl WindowConfig {
             height,
             theme,
             compact: false,
+            handle: None,
+            chrome: WindowChrome::default(),
         }
     }
+
+    /// Sets the window chrome (custom title bar height, controls side/style, colour).
+    #[must_use]
+    pub fn with_chrome(mut self, chrome: WindowChrome) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
+    /// Attaches a [`WindowHandle`] that the backend binds when the window opens.
+    #[must_use]
+    pub fn with_handle(mut self, handle: WindowHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+
+    /// Creates (or reuses) the window's [`WindowHandle`] and passes its
+    /// `Arc<dyn Fn() + Send + Sync>` waker to `install` so the app can store it.
+    #[must_use]
+    pub fn with_waker_installer(mut self, install: impl FnOnce(Waker)) -> Self {
+        let handle = self.handle.get_or_insert_with(WindowHandle::new);
+        install(handle.waker());
+        self
+    }
+}
+
+/// What a native window shows.
+pub enum WindowContent {
+    /// Interactive widget with a software canvas.
+    Widget(Box<dyn Widget>),
+    /// Immutable display list rendered at the window's backing scale.
+    Scene(crate::scene::Scene),
 }
 
 /// Runs a live native window on supported desktop platforms (macOS AppKit/Metal,
@@ -78,12 +144,42 @@ pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Resul
     }
 }
 
+/// Opens several native windows (normal windows and overlay panels, see
+/// [`WindowKind`](crate::window::WindowKind)) in one event loop and returns when the last one
+/// closes. Windows opened later go through the platform's executor
+/// (`MacWindowExecutor`, `X11WindowExecutor` or `Win32WindowExecutor`).
+pub fn run_windows(
+    windows: impl IntoIterator<Item = (crate::window::WindowSettings, WindowContent)>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::run_windows(windows)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::run_windows(windows)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::run_windows(windows)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = windows;
+        Err("Live native windowing is not implemented for this target OS.".to_string())
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos_metal;
+#[cfg(target_os = "macos")]
+pub(crate) use macos_metal::render_scene_rgba as render_gpu_scene;
+#[cfg(target_os = "macos")]
+mod macos_panel;
 
 use crate::{
     Event, EventResponse, UiContext, WidgetId,
-    input::{CaptureManager, CursorIcon},
+    input::{CaptureManager, CursorIcon, PointerInfo, with_pointer_info},
 };
 
 /// Per-window interaction state. Neither backend schedules frames independently of this state.
@@ -94,9 +190,13 @@ struct HostInput {
     capture: CaptureManager,
     cursor: CursorIcon,
     armed: bool,
+    /// The tick period the widget asked for after the last layout; `None` is every frame.
+    tick_ms: Option<f32>,
     composing: bool,
     pointer_seen: bool,
     focus_visible: bool,
+    /// Metadata for the next pointer event, supplied by the backend from the native event.
+    pointer: Option<PointerInfo>,
 }
 
 impl HostInput {
@@ -109,6 +209,20 @@ impl HostInput {
         }
     }
 
+    /// Arms frames when the widget reports an animation after layout.
+    fn poll_wants_tick(&mut self, widget: &dyn Widget) {
+        if !self.blurred && widget.wants_tick() {
+            self.armed = true;
+        }
+        self.tick_ms = widget.tick_interval_ms().filter(|ms| *ms > 0.0);
+    }
+
+    /// The period between ticks while armed.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn tick_period(&self) -> std::time::Duration {
+        const FRAME_MS: f32 = 1000.0 / 60.0;
+        std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(FRAME_MS).max(FRAME_MS) / 1000.0)
+    }
     /// Routes an assistive-technology action into `widget`, mirroring [`Self::dispatch`] focus
     /// bookkeeping. `center` is the target's center for the pointer fallback used when no
     /// widget on the path implements [`Widget::handle_accessibility_action`] for a `Press`.
@@ -178,6 +292,17 @@ impl HostInput {
     }
 
     fn dispatch(
+        &mut self,
+        widget: &mut dyn Widget,
+        event: &Event,
+        ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        // Publish the native timestamp / device kind for the duration of this dispatch.
+        let info = self.pointer.take().unwrap_or_default();
+        with_pointer_info(info, || self.dispatch_inner(widget, event, ctx))
+    }
+
+    fn dispatch_inner(
         &mut self,
         widget: &mut dyn Widget,
         event: &Event,
@@ -286,11 +411,13 @@ impl HostInput {
 #[cfg(unix)]
 pub mod atspi;
 #[cfg(unix)]
-pub mod atspi_map;
+pub mod atspi_bus;
 #[cfg(unix)]
-pub mod dbus;
+pub mod atspi_map;
 #[cfg(target_os = "macos")]
 pub mod macos_accessibility;
+#[cfg(target_os = "macos")]
+mod macos_chrome;
 #[cfg(target_os = "macos")]
 mod macos_input;
 #[cfg(target_os = "macos")]

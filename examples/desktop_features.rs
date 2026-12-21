@@ -103,6 +103,7 @@ impl Desktop {
     }
     fn received(&mut self, payload: DropPayload) {
         self.status = match payload {
+            DropPayload::Png(bytes) => format!("Received a PNG ({} bytes)", bytes.len()),
             DropPayload::Files(files) => format!("Received {} file(s)", files.len()),
             DropPayload::Text(text) => format!(
                 "Received text  ·  {}",
@@ -183,6 +184,7 @@ impl Widget for Desktop {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             self.bar.close();
@@ -251,6 +253,7 @@ impl Widget for Desktop {
                 };
                 self.list.child.handle_event(
                     &Event::KeyDown {
+                        keypad: false,
                         key,
                         modifiers: Modifiers {
                             alt: true,
@@ -321,6 +324,7 @@ fn main() -> Result<(), String> {
         if menu {
             host.focused = Some(host.widget.id());
             host.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Character('\u{f70d}'),
                 modifiers: Modifiers {
                     shift: true,

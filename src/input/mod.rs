@@ -10,6 +10,9 @@ mod hit_test;
 mod key_context;
 mod keymap;
 mod keystroke;
+mod pointer;
+mod router;
+mod swipe;
 
 pub use action::{ActionId, dispatch_action_chain};
 pub use bindings::{
@@ -24,6 +27,9 @@ pub use hit_test::{HitBehavior, HitTestIndex, Hitbox};
 pub use key_context::{ContextPredicate, KeyContext, Os};
 pub use keymap::{KeyChord, Keymap};
 pub use keystroke::{Keystroke, format_keystrokes, parse_keystrokes, parse_keystrokes_for};
+pub use pointer::{PointerInfo, PointerKind, pointer_info, with_pointer_info};
+pub use router::{RouteItem, Router};
+pub use swipe::{Swipe, SwipeDirection, SwipeEvent};
 
 mod text;
 #[cfg(target_os = "macos")]

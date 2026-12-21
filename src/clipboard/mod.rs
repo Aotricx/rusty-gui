@@ -3,6 +3,13 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod memory;
+#[cfg(target_os = "windows")]
+pub mod windows;
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+pub mod x11;
 
 use crate::error::ClipboardError;
 
@@ -15,17 +22,55 @@ pub trait Clipboard {
 
     /// Replaces the clipboard contents with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError>;
+
+    /// Reads the HTML flavor of the clipboard, `Ok(None)` when it has none.
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(None)
+    }
+
+    /// Replaces the clipboard with `text` and, where the backend can, an HTML flavor of it.
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        let _ = html;
+        self.write_text(text)
+    }
+
+    /// Reads an image from the clipboard as PNG-encoded bytes, returning `Ok(None)` when the
+    /// clipboard holds no image. Backends without image support return `Ok(None)`.
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        Ok(None)
+    }
+
+    /// Replaces the clipboard contents with the PNG-encoded image in `png`.
+    /// Backends without image support return [`ClipboardError::Unavailable`].
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        let _ = png;
+        Err(ClipboardError::Unavailable(
+            "image clipboard is not supported by this backend".to_string(),
+        ))
+    }
 }
+
+/// The eight-byte signature every PNG stream starts with.
+pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 /// Default system clipboard for the current target platform.
 ///
 /// On macOS this delegates to AppKit's `NSPasteboard.generalPasteboard` via zero-dependency
-/// Objective-C FFI. On other platforms it falls back cleanly to [`MemoryClipboard`].
+/// Objective-C FFI, on Windows `OpenClipboard` with `CF_UNICODETEXT`, and on desktop Unix the
+/// X11 `CLIPBOARD` selection (text only; X11 needs a display, so use [`MemoryClipboard`] in
+/// headless tests). Other targets fall back to [`MemoryClipboard`].
 #[derive(Debug, Default)]
 pub struct SystemClipboard {
     #[cfg(target_os = "macos")]
     inner: macos::MacOsClipboard,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    inner: windows::WindowsClipboard,
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    inner: x11::X11Clipboard,
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
     inner: MemoryClipboard,
 }
 
@@ -39,7 +84,22 @@ impl SystemClipboard {
                 inner: macos::MacOsClipboard::new(),
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                inner: windows::WindowsClipboard,
+            }
+        }
+        #[cfg(all(
+            unix,
+            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+        ))]
+        {
+            Self {
+                inner: x11::X11Clipboard::new(),
+            }
+        }
+        #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
         {
             Self {
                 inner: MemoryClipboard::new(),
@@ -61,5 +121,21 @@ impl Clipboard for SystemClipboard {
             return Ok(());
         }
         self.inner.write_text(text)
+    }
+
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        self.inner.read_html()
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        self.inner.write_rich(text, html)
+    }
+
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        self.inner.read_image()
+    }
+
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        self.inner.write_image(png)
     }
 }

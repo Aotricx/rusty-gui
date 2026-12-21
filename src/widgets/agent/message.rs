@@ -712,7 +712,7 @@ impl Widget for Message {
                 resp.needs_repaint = true;
                 return resp.merge(r);
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 let back = modifiers.shift;
                 if *key == Key::Tab {
                     return self.tab(e, back, ctx);

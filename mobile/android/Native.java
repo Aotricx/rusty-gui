@@ -31,11 +31,11 @@ final class Native {
     private static final Paint metrics = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private static final Typeface[] faces = {
         Typeface.DEFAULT, Typeface.create(Typeface.DEFAULT, 500, false),
-        Typeface.create(Typeface.DEFAULT, 600, false)
+        Typeface.create(Typeface.DEFAULT, 600, false), Typeface.DEFAULT_BOLD
     };
 
     static void font(Paint p, float size, int weight) {
-        p.setTypeface(faces[weight >= 600 ? 2 : weight >= 500 ? 1 : 0]);
+        p.setTypeface(faces[weight >= 700 ? 3 : weight >= 600 ? 2 : weight >= 500 ? 1 : 0]);
         p.setTextSize(size);
     }
 

@@ -745,6 +745,7 @@ impl Widget for MessageActions {
         if let Event::KeyDown {
             key: Key::Character(ch),
             modifiers,
+            ..
         } = e
         {
             if ctx.is_focused(self.id) && modifiers.primary() {

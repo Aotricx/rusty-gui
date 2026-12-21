@@ -277,6 +277,7 @@ impl Widget for Studio {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !result.handled {

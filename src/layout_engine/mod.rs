@@ -1,10 +1,11 @@
-//! Constraint-based Flexbox, Container, Stack, Grid, Scrollable, Split, and Responsive layout solvers.
+//! Constraint-based Flexbox, Balanced, Container, Stack, Grid, Scrollable, Split, and Responsive layout solvers.
 //!
 //! Every solver emits valid [`crate::layout::LayoutNode`] trees (using
 //! [`crate::layout::OverlapPolicy::AllowIntentional`] on `Stack` and
 //! [`crate::layout::ClipPolicy::ScrollViewport`] on `Scrollable`) so composed screens are
 //! automatically verified by [`crate::probe::audit_tree`].
 
+pub mod balanced;
 pub mod container;
 pub mod flex;
 pub mod grid;
@@ -17,6 +18,10 @@ pub mod stack;
 
 use crate::layout::LayoutNode;
 
+pub use balanced::{
+    BALANCED_MAX_COLUMNS, BalancedLayout, BalancedPlacement, BalancedPlacements, BalancedSpec,
+    GridDirection, balanced_placements, balanced_row_lengths, solve_balanced_grid,
+};
 pub use container::{
     ContainerChild, ContainerOutput, ContainerSpec, measure_container, nested_corner_radii,
     nested_radius_uniform, solve_container,

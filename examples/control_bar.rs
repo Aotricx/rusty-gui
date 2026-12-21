@@ -32,12 +32,14 @@ impl Widget for Demo {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = event
         {
             if !response.handled && self.0.state() != ControlState::Ended {
                 let key = if modifiers.shift { Key::End } else { Key::Home };
                 response = self.0.handle_event(
                     &Event::KeyDown {
+                        keypad: false,
                         key,
                         modifiers: *modifiers,
                     },

@@ -44,12 +44,14 @@ fn audit_all<Wd: Widget>(name: &str, make: impl Fn() -> Wd) {
 
 fn key(k: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers::default(),
     }
 }
 fn alt(k: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key: k,
         modifiers: Modifiers {
             alt: true,

@@ -60,6 +60,7 @@ impl Widget for App {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !reply.handled {
@@ -131,6 +132,7 @@ mod tests {
         host.layout();
         for key in [Key::Tab, Key::Home, Key::Enter] {
             host.dispatch(&Event::KeyDown {
+                keypad: false,
                 key,
                 modifiers: Modifiers {
                     shift: key == Key::Tab,
@@ -152,6 +154,7 @@ mod tests {
                 assert!(findings.is_empty(), "{findings:?}");
                 for _ in 0..16 {
                     let r = host.dispatch(&Event::KeyDown {
+                        keypad: false,
                         key: Key::Tab,
                         modifiers: Modifiers::default(),
                     });

@@ -48,6 +48,7 @@ pub struct TextField<const MULTILINE: bool> {
     label: Option<String>,
     disabled: bool,
     error: bool,
+    frameless: bool,
     hovered: bool,
     pub(super) embedded: bool,
     bounds: Rect,
@@ -78,6 +79,7 @@ impl<const M: bool> TextField<M> {
             label: None,
             disabled: false,
             error: false,
+            frameless: false,
             hovered: false,
             embedded: false,
             bounds: Rect::ZERO,
@@ -127,6 +129,41 @@ impl<const M: bool> TextField<M> {
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = sanitize_single_line(&placeholder.into());
         self
+    }
+
+    /// Replaces the placeholder shown while the value is empty.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
+        self.placeholder = sanitize_single_line(&placeholder.into());
+    }
+
+    /// Enables the frameless, embedded presentation: no fill, border, focus ring or inner
+    /// padding, so the field reads as plain editable text inside a host surface (a composer
+    /// card, a chat bubble, an inline rename). The caret, selection and IME behave as usual;
+    /// focus is shown by the blinking caret alone. Contrast is audited against
+    /// `palette.surface`, so host the field on a surface-step background.
+    #[must_use]
+    pub fn with_frameless(mut self, frameless: bool) -> Self {
+        self.frameless = frameless;
+        self
+    }
+
+    /// Switches between the framed and frameless presentation; see [`Self::with_frameless`].
+    pub fn set_frameless(&mut self, frameless: bool) {
+        self.frameless = frameless;
+        self.layout = None;
+    }
+
+    /// Returns `true` in the frameless, embedded presentation.
+    #[must_use]
+    pub fn is_frameless(&self) -> bool {
+        self.frameless
+    }
+
+    /// Height of the laid-out text content (all wrapped lines, without padding). Use it to
+    /// grow a frameless editor with its text up to a host-chosen maximum.
+    #[must_use]
+    pub fn content_height(&self) -> f32 {
+        self.layout.as_ref().map_or(0.0, |l| l.size.height)
     }
 
     /// Sets an accessible debug label reported in [`LayoutNode::label`].
@@ -270,12 +307,6 @@ impl<const M: bool> TextField<M> {
         self.scroll_x
     }
 
-    /// Height of the wrapped text content from the last layout, excluding padding.
-    #[must_use]
-    pub fn content_height(&self) -> f32 {
-        self.layout.as_ref().map_or(0., |l| l.size.height)
-    }
-
     /// Returns the last laid-out outer border-box rectangle.
     #[must_use]
     pub fn bounds(&self) -> Rect {
@@ -297,6 +328,9 @@ impl<const M: bool> TextField<M> {
     }
 
     fn compute_padding(&self, ctx: &UiContext<'_>) -> Insets {
+        if self.frameless {
+            return Insets::ZERO;
+        }
         let s = &ctx.theme.spacing;
         let pad_v = if ctx.compact { s.s2 } else { s.s1_5 };
         let pad_right = if self.show_error_indicator() {
@@ -314,7 +348,7 @@ impl<const M: bool> TextField<M> {
 
     fn fill_color(&self, ctx: &UiContext<'_>) -> Color {
         let p = &ctx.theme.palette;
-        if self.embedded {
+        if self.frameless || self.embedded {
             p.surface
         } else if self.disabled {
             p.bg
@@ -409,7 +443,10 @@ impl<const M: bool> TextField<M> {
         let r = self.text_rect;
         Point::new(
             r.x - self.scroll_x,
-            if M {
+            if M && self.frameless && layout.size.height < r.height {
+                // Short embedded text sits centered in its minimum-height target.
+                r.center().y - layout.size.height * 0.5
+            } else if M {
                 r.y - self.scroll_y
             } else {
                 r.center().y - layout.size.height * 0.5
@@ -601,6 +638,25 @@ impl<const M: bool> Widget for TextField<M> {
 
     fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
         let desired_w = ctx.theme.spacing.s8 * 8.0;
+        if self.frameless {
+            // Plain text: as tall as the wrapped content, one line at least.
+            let size = super::copy_size(ctx);
+            let width = if constraints.max_width.is_finite() {
+                constraints.max_width
+            } else {
+                desired_w
+            };
+            let limit = M.then_some(width.max(1.));
+            let wrap = if M { WrapMode::Word } else { WrapMode::None };
+            let measured = TextLayout::layout(self.value(), size, FontWeight::Regular, wrap, limit);
+            // Never below the minimum pointer target (24px desktop, 44px compact).
+            let target = if ctx.compact {
+                ctx.theme.control_heights.touch
+            } else {
+                ctx.theme.control_heights.xs
+            };
+            return constraints.constrain(Size::new(width, measured.size.height.max(target)));
+        }
         let desired_h = if M {
             ctx.control_height() * 4.
         } else {
@@ -662,7 +718,7 @@ impl<const M: bool> Widget for TextField<M> {
         let t = ctx.theme;
         let radii = CornerRadii::all(if M { t.radii.md } else { t.radii.control() });
 
-        if !self.embedded {
+        if !self.frameless && !self.embedded {
             if ctx.is_focus_visible(self.id) && !self.disabled {
                 canvas.draw_focus_ring(
                     self.bounds,
@@ -679,7 +735,7 @@ impl<const M: bool> Widget for TextField<M> {
             canvas.stroke_rounded_rect(self.bounds, radii, border_width, border_color);
         }
 
-        if self.show_error_indicator() {
+        if !self.frameless && self.show_error_indicator() {
             self.paint_error_indicator(canvas, ctx);
         }
 
@@ -914,7 +970,7 @@ impl<const M: bool> Widget for TextField<M> {
                     ..EventResponse::HANDLED_REPAINT
                 };
             }
-            Event::KeyDown { key, modifiers } if focused => {
+            Event::KeyDown { key, modifiers, .. } if focused => {
                 if !self.key(*key, *modifiers) {
                     return EventResponse {
                         request_tick: self.wants_tick(focused, ctx),

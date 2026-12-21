@@ -1,12 +1,15 @@
-//! Bounded decoders for portable pixmaps, Windows bitmaps, GIF and non-interlaced PNG.
+//! Bounded decoders for portable pixmaps, Windows bitmaps, GIF, non-interlaced PNG,
+//! and baseline and progressive JPEG.
 //! Input and RGBA output are each limited to [`MAX_IMAGE_BYTES`].
 mod gif;
 mod inflate;
+mod jpeg;
 mod png;
 
 pub use crate::scene::{ImageData, MAX_IMAGE_BYTES};
 use ImageError::*;
 pub use gif::{GifDecoder, GifFrame, decode_gif};
+pub use jpeg::decode_jpeg;
 pub use png::decode_png;
 
 /// Reason an image could not be decoded.
@@ -62,6 +65,7 @@ pub fn decode(bytes: &[u8]) -> Result<ImageData> {
         }
         [b'B', b'M', ..] => decode_bmp(bytes),
         [137, b'P', b'N', b'G', ..] => decode_png(bytes),
+        [0xff, 0xd8, 0xff, ..] => decode_jpeg(bytes),
         _ => Err(Unsupported),
     }
 }

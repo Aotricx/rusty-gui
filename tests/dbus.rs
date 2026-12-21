@@ -2,7 +2,7 @@
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use rusty_gui::platform::dbus::*;
+use rusty_gui::platform::atspi_bus::*;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 

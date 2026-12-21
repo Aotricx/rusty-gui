@@ -48,6 +48,7 @@ fn press(host: &mut Host, name: &str) {
 
 fn key(host: &mut Host, key: Key) -> EventResponse {
     host.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     })
@@ -240,6 +241,7 @@ fn standalone_merge_previews_results_and_replays_from_the_keyboard() {
     for key in [Key::Tab, Key::Enter] {
         assert!(
             host.dispatch(&Event::KeyDown {
+                keypad: false,
                 key,
                 modifiers: Modifiers::default()
             })

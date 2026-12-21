@@ -659,6 +659,7 @@ impl Widget for ChangeReview {
             Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } if self.tab_entry && !ctx.is_focused(self.id) => {
                 self.active = if modifiers.shift {
                     self.files.len() - 1
@@ -703,7 +704,7 @@ impl Widget for ChangeReview {
                 self.pressed = None;
                 self.hover = None;
             }
-            Event::KeyDown { key, modifiers }
+            Event::KeyDown { key, modifiers, .. }
                 if ctx.is_focused(self.id) && !modifiers.primary() && !modifiers.alt =>
             {
                 let index = self.active;

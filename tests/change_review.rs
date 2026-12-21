@@ -34,6 +34,7 @@ fn host() -> HeadlessHost<ChangeReview> {
 
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }

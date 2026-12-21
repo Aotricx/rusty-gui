@@ -239,6 +239,7 @@ impl<W: Widget> Recorder<W> {
 
     fn escape(&mut self) {
         self.host.dispatch(&Event::KeyDown {
+            keypad: false,
             key: Key::Escape,
             modifiers: Modifiers::default(),
         });

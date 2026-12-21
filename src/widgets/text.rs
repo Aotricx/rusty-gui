@@ -40,6 +40,18 @@ impl Text {
         self.0.ellipsis = enabled;
         self
     }
+    /// Sets an explicit font size in logical pixels, e.g. a heading size from the type scale.
+    #[must_use]
+    pub fn with_font_size(mut self, size: f32) -> Self {
+        self.0 = self.0.with_font_size(size);
+        self
+    }
+    /// Multiplies the effective font size.
+    #[must_use]
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.0 = self.0.with_scale(scale);
+        self
+    }
     /// Replaces the default system clipboard.
     #[must_use]
     pub fn with_clipboard(self, clipboard: impl Clipboard + 'static) -> Self {

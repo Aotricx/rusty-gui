@@ -216,7 +216,7 @@ pub fn stylesheet() -> String {
 }
 
 /// Every icon with the name used on the reference page.
-pub const ICONS: [IconName; 34] = [
+pub const ICONS: [IconName; 49] = [
     IconName::Plus,
     IconName::Minus,
     IconName::Close,
@@ -251,6 +251,21 @@ pub const ICONS: [IconName; 34] = [
     IconName::Laptop,
     IconName::ArrowUp,
     IconName::ArrowDown,
+    IconName::Link,
+    IconName::Diagram,
+    IconName::Branch,
+    IconName::Star,
+    IconName::Reply,
+    IconName::Code,
+    IconName::Maximize,
+    IconName::Minimize,
+    IconName::CheckCircle,
+    IconName::CrossCircle,
+    IconName::Clock,
+    IconName::Circle,
+    IconName::ExternalLink,
+    IconName::Columns,
+    IconName::Archive,
 ];
 
 /// Variant name as written in source. A new icon fails to compile until it is listed.
@@ -290,6 +305,21 @@ pub const fn icon_name(icon: IconName) -> &'static str {
         IconName::Laptop => "Laptop",
         IconName::ArrowUp => "ArrowUp",
         IconName::ArrowDown => "ArrowDown",
+        IconName::Link => "Link",
+        IconName::Diagram => "Diagram",
+        IconName::Branch => "Branch",
+        IconName::Star => "Star",
+        IconName::Reply => "Reply",
+        IconName::Code => "Code",
+        IconName::Maximize => "Maximize",
+        IconName::Minimize => "Minimize",
+        IconName::CheckCircle => "CheckCircle",
+        IconName::CrossCircle => "CrossCircle",
+        IconName::Clock => "Clock",
+        IconName::Circle => "Circle",
+        IconName::ExternalLink => "ExternalLink",
+        IconName::Columns => "Columns",
+        IconName::Archive => "Archive",
     }
 }
 

@@ -294,6 +294,7 @@ impl Widget for TextBoxShowcase {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = event
         {
             let child_ctx = self.child_context(ctx);

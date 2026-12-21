@@ -420,6 +420,7 @@ fn resized_chart_hit_testing_and_keyboard() {
         (Key::ArrowRight, 1),
     ] {
         host.dispatch(&Event::KeyDown {
+            keypad: false,
             key,
             modifiers: Default::default(),
         });

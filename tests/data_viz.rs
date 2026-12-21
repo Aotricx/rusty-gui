@@ -15,6 +15,7 @@ fn context(t: &Theme) -> UiContext<'_> {
 }
 fn key(key: Key) -> Event {
     Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     }

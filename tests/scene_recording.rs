@@ -23,6 +23,7 @@ fn themes() -> [Theme; 2] {
 fn assert_parity<W: Widget>(name: &str, host: &mut HeadlessHost<W>, tab: bool) {
     if tab {
         host.dispatch(&Event::KeyDown {
+            keypad: false,
             key: Key::Tab,
             modifiers: Modifiers::default(),
         });

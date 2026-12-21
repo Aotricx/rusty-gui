@@ -438,7 +438,7 @@ impl DesktopView {
             | Event::KeyDown {
                 key: Key::Escape, ..
             } if self.pressed.take().is_some() => return EventResponse::HANDLED_REPAINT,
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 let size = self.source_size(self.screen.size());
                 let mut pt = self.pointer.position();
                 let step = if modifiers.shift {

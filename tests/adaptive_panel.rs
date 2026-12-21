@@ -15,6 +15,7 @@ fn small_slot_uses_one_trigger_and_keeps_the_same_child() {
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             for (key, open) in [(Key::Enter, true), (Key::Escape, false)] {
                 h.dispatch(&Event::KeyDown {
+                    keypad: false,
                     key,
                     modifiers: Modifiers::default(),
                 });

@@ -39,6 +39,7 @@ fn hit(h: &mut Host, name: &str) {
 }
 fn key(h: &mut Host, key: Key) {
     h.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     });
@@ -89,6 +90,7 @@ fn drafts_support_multiline_ime_and_pointer_submission() {
         hit(&mut h, "TextEditor(Message)");
         h.dispatch(&Event::TextInput("Review".into()));
         h.dispatch(&Event::KeyDown {
+            keypad: false,
             key: Key::Enter,
             modifiers: Modifiers {
                 shift: true,
@@ -138,6 +140,7 @@ fn command_shortcuts_and_controls_deliver_once() {
     hit(&mut h, "TextEditor(Message)");
     h.dispatch(&Event::TextInput("first".into()));
     h.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Enter,
         modifiers: Modifiers {
             ctrl: true,

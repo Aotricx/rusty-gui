@@ -27,6 +27,31 @@ pub enum WsMessage {
     Close(Option<(u16, String)>),
 }
 
+/// Client handshake parameters for [`WsConnection::connect_with_options`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WsHandshake {
+    /// Origin-form request target such as `/socket?x=1`.
+    pub path: String,
+    /// Value of the Host header (`host` or `host:port`).
+    pub host: String,
+    /// Extra request headers. Handshake-controlled names are rejected.
+    pub headers: Vec<(String, String)>,
+    /// Offered `Sec-WebSocket-Protocol` values, in preference order.
+    pub protocols: Vec<String>,
+}
+
+impl WsHandshake {
+    /// A handshake with no extra headers or subprotocols.
+    pub fn new(path: impl Into<String>, host: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            host: host.into(),
+            headers: vec![],
+            protocols: vec![],
+        }
+    }
+}
+
 fn accept_key(key: &str) -> String {
     base64_encode(&sha1(format!("{key}{GUID}").as_bytes()))
 }
@@ -59,6 +84,7 @@ pub struct WsConnection<S: Read + Write> {
     // Only clients mask. The entropy source must yield fresh bytes per frame.
     random: Option<Box<dyn Read + Send>>,
     fragmented: Option<(u8, Vec<u8>)>,
+    subprotocol: Option<String>,
     closing: bool,
     finished: bool,
 }
@@ -88,6 +114,7 @@ impl<S: Read + Write> WsConnection<S> {
             stream,
             random,
             fragmented: None,
+            subprotocol: None,
             closing: false,
             finished: false,
         }
@@ -96,11 +123,23 @@ impl<S: Read + Write> WsConnection<S> {
     /// Runs the client handshake over a connected stream. Supply a strong,
     /// unpredictable byte source for the nonce and every frame mask.
     pub fn connect_with_random(
-        mut stream: S,
+        stream: S,
         path: &str,
         host: &str,
+        random: impl Read + Send + 'static,
+    ) -> Result<Self, IpcError> {
+        Self::connect_with_options(stream, &WsHandshake::new(path, host), random)
+    }
+
+    /// Like [`Self::connect_with_random`] with extra request headers (for example
+    /// `Authorization` or `Origin`) and offered subprotocols. A response that
+    /// selects a subprotocol that was not offered is rejected.
+    pub fn connect_with_options(
+        mut stream: S,
+        options: &WsHandshake,
         mut random: impl Read + Send + 'static,
     ) -> Result<Self, IpcError> {
+        let (path, host) = (options.path.as_str(), options.host.as_str());
         http::check_target(path)?;
         http::check_host(host)?;
         if !path.starts_with('/') || host.len() + path.len() + 200 > http::MAX_HTTP_HEADER_BYTES {
@@ -109,22 +148,105 @@ impl<S: Read + Write> WsConnection<S> {
         let mut nonce = [0; 16];
         random.read_exact(&mut nonce)?;
         let key = base64_encode(&nonce);
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
-        )?;
+        let mut head = format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+        );
+        for (name, value) in &options.headers {
+            let reserved = [
+                "host",
+                "upgrade",
+                "connection",
+                "sec-websocket-key",
+                "sec-websocket-version",
+                "sec-websocket-protocol",
+                "sec-websocket-extensions",
+                "content-length",
+                "transfer-encoding",
+            ];
+            if reserved.iter().any(|r| name.eq_ignore_ascii_case(r))
+                || name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_|~".contains(&b))
+                || value.bytes().any(|b| b.is_ascii_control() && b != b'\t')
+            {
+                return Err(Protocol("invalid WebSocket handshake header"));
+            }
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        if !options.protocols.is_empty() {
+            for p in &options.protocols {
+                if p.is_empty()
+                    || !p
+                        .bytes()
+                        .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b))
+                {
+                    return Err(Protocol("invalid WebSocket subprotocol"));
+                }
+            }
+            head.push_str(&format!(
+                "Sec-WebSocket-Protocol: {}\r\n",
+                options.protocols.join(", ")
+            ));
+        }
+        head.push_str("\r\n");
+        if head.len() > http::MAX_HTTP_HEADER_BYTES {
+            return Err(Protocol("invalid WebSocket endpoint"));
+        }
+        stream.write_all(head.as_bytes())?;
         stream.flush()?;
         let res = http::response_head(&mut stream)?;
         check_upgrade(&res.headers)?;
+        let selected = http::single(&res.headers, "Sec-WebSocket-Protocol")?.map(str::to_owned);
         if res.status != 101
             || http::single(&res.headers, "Sec-WebSocket-Accept")?
                 != Some(accept_key(&key).as_str())
             || res.header("Sec-WebSocket-Extensions").is_some()
-            || res.header("Sec-WebSocket-Protocol").is_some()
+            || selected
+                .as_ref()
+                .is_some_and(|s| !options.protocols.iter().any(|p| p == s))
         {
             return Err(Protocol("invalid WebSocket handshake response"));
         }
-        Ok(Self::new(stream, Some(Box::new(random))))
+        let mut conn = Self::new(stream, Some(Box::new(random)));
+        conn.subprotocol = selected;
+        Ok(conn)
+    }
+
+    /// The subprotocol the server selected during the client handshake.
+    pub fn subprotocol(&self) -> Option<&str> {
+        self.subprotocol.as_deref()
+    }
+
+    /// Sends one text or binary message split into frames of at most
+    /// `fragment_size` payload bytes (RFC 6455 section 5.4). Control frames
+    /// cannot be fragmented.
+    pub fn send_fragmented(
+        &mut self,
+        message: &WsMessage,
+        fragment_size: usize,
+    ) -> Result<(), IpcError> {
+        if self.finished || self.closing {
+            return Err(Protocol("WebSocket closing"));
+        }
+        let (opcode, data): (u8, &[u8]) = match message {
+            WsMessage::Text(s) => (1, s.as_bytes()),
+            WsMessage::Binary(b) => (2, b),
+            _ => return Err(Protocol("only data messages can be fragmented")),
+        };
+        if fragment_size == 0 || data.len() > MAX_WS_MESSAGE_BYTES {
+            return Err(Limit("WebSocket payload"));
+        }
+        let count = data.len().div_ceil(fragment_size).max(1);
+        for (i, chunk) in data
+            .chunks(fragment_size)
+            .chain(data.is_empty().then_some(&[][..]))
+            .enumerate()
+        {
+            let op = if i == 0 { opcode } else { 0 };
+            self.write_frame_fin(op, chunk, i + 1 == count)?;
+        }
+        Ok(())
     }
 
     /// Accepts an upgrade from a trusted peer. For browser-facing services
@@ -196,9 +318,13 @@ impl<S: Read + Write> WsConnection<S> {
     }
 
     fn write_frame(&mut self, opcode: u8, data: &[u8]) -> Result<(), IpcError> {
+        self.write_frame_fin(opcode, data, true)
+    }
+
+    fn write_frame_fin(&mut self, opcode: u8, data: &[u8], fin: bool) -> Result<(), IpcError> {
         let mask = if self.random.is_some() { 128 } else { 0 };
         let mut head = Vec::with_capacity(14);
-        head.push(128 | opcode);
+        head.push(if fin { 128 } else { 0 } | opcode);
         match data.len() {
             n @ 0..=125 => head.push(mask | n as u8),
             n @ 126..=65535 => {

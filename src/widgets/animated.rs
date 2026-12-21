@@ -189,6 +189,10 @@ macro_rules! visibility {
             fn id(&self) -> WidgetId {
                 self.state.id
             }
+
+            fn wants_tick(&self) -> bool {
+                self.state.tween.active() || self.child.wants_tick()
+            }
             fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
                 self.desired_size(c, &self.state.context(ctx, self.child.id()))
             }
@@ -410,6 +414,10 @@ impl<A: Widget, B: Widget> Crossfade<A, B> {
 impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
     fn id(&self) -> WidgetId {
         self.state.id
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.state.tween.active() || self.first.wants_tick() || self.second.wants_tick()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext) -> Size {
         let a = self.first.measure(c, &self.context(false, ctx));

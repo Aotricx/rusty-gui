@@ -1,5 +1,6 @@
 //! Typed requests for the native window host.
 use super::WindowSettings;
+use crate::platform::WindowChrome;
 use crate::{Pixmap, Size, WindowError, WindowId};
 
 /// A window operation with an application-level completion message for opening.
@@ -19,6 +20,10 @@ pub enum WindowCommand<M> {
     Minimize(WindowId),
     /// Zoom to the available display area.
     Maximize(WindowId),
+    /// Move the content's top-left corner to a screen point.
+    MoveTo(WindowId, crate::Point),
+    /// Let pointer events pass through a panel, or take them again.
+    SetClickThrough(WindowId, bool),
     /// Capture content pixels at backing scale and report success or failure once.
     Screenshot(
         WindowId,
@@ -36,6 +41,8 @@ pub enum WindowCommand<M> {
     RequestRedraw(WindowId),
     /// Enter or leave fullscreen.
     SetFullscreen(WindowId, bool),
+    /// Replace the title bar, window controls and title visibility.
+    SetChrome(WindowId, WindowChrome),
 }
 
 impl<M: 'static> WindowCommand<M> {
@@ -51,12 +58,15 @@ impl<M: 'static> WindowCommand<M> {
             }
             Self::Minimize(id) => WindowCommand::Minimize(id),
             Self::Maximize(id) => WindowCommand::Maximize(id),
+            Self::MoveTo(id, point) => WindowCommand::MoveTo(id, point),
+            Self::SetClickThrough(id, value) => WindowCommand::SetClickThrough(id, value),
             Self::Close(id) => WindowCommand::Close(id),
             Self::Resize(id, size) => WindowCommand::Resize(id, size),
             Self::SetTitle(id, title) => WindowCommand::SetTitle(id, title),
             Self::Focus(id) => WindowCommand::Focus(id),
             Self::RequestRedraw(id) => WindowCommand::RequestRedraw(id),
             Self::SetFullscreen(id, value) => WindowCommand::SetFullscreen(id, value),
+            Self::SetChrome(id, chrome) => WindowCommand::SetChrome(id, chrome),
         }
     }
 }
@@ -75,10 +85,17 @@ pub enum WindowAction {
     RequestRedraw,
     /// Change fullscreen state.
     SetFullscreen(bool),
+    /// Replace the window chrome.
+    SetChrome(WindowChrome),
     /// Minimize this window.
     Minimize,
     /// Zoom this window.
     Maximize,
+    /// Move the content's top-left corner to a screen point (origin at the primary
+    /// display's top-left).
+    MoveTo(crate::Point),
+    /// Let pointer events pass through a panel (or take them again). Fails on a normal window.
+    SetClickThrough(bool),
 }
 
 /// Synchronous host interface. Completion-bearing commands return their message even on failure.
@@ -112,8 +129,11 @@ pub trait WindowCommandExecutor {
             C::Focus(id) => (id, A::Focus),
             C::RequestRedraw(id) => (id, A::RequestRedraw),
             C::SetFullscreen(id, value) => (id, A::SetFullscreen(value)),
+            C::SetChrome(id, chrome) => (id, A::SetChrome(chrome)),
             C::Minimize(id) => (id, A::Minimize),
             C::Maximize(id) => (id, A::Maximize),
+            C::MoveTo(id, point) => (id, A::MoveTo(point)),
+            C::SetClickThrough(id, value) => (id, A::SetClickThrough(value)),
         };
         self.apply(id, action)?;
         Ok(None)

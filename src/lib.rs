@@ -11,16 +11,22 @@
 
 pub mod accessibility;
 pub mod animation;
+pub mod civil;
 pub mod clipboard;
+pub mod code;
 pub mod collections;
 pub mod color;
 pub mod core;
+pub mod crypto;
 pub mod devtools;
+pub mod diagram;
+pub mod diff;
 pub mod error;
 pub mod event;
 pub mod font;
 mod font_fallback;
 pub mod geometry;
+pub mod graph;
 pub mod graphics;
 pub mod image;
 pub mod input;
@@ -28,6 +34,8 @@ pub mod ipc;
 pub mod layout;
 pub mod layout_engine;
 pub mod markdown;
+pub mod net;
+pub mod offscreen;
 pub mod overlay;
 pub mod paint;
 pub mod platform;
@@ -35,9 +43,11 @@ pub mod png;
 pub mod prelude;
 pub mod probe;
 pub mod renderer;
+pub mod richtext;
 pub mod runtime;
 pub mod scene;
 pub mod svg;
+pub mod syntax;
 pub mod terminal;
 pub mod text;
 pub mod theme;
@@ -64,25 +74,35 @@ pub use color::{Color, Oklab, Oklch};
 pub use core::{ClipId, ElementKey, Invalidation, LayerId, RedrawRequest, TransformId, WindowId};
 pub use error::{ClipboardError, Error, LayoutError, ReconcileError, RenderError, WindowError};
 pub use event::{
-    DragPhase, DropPayload, Event, EventResponse, ImeEvent, Key, Modifiers, MouseButton,
-    ScrollPhase, TouchPhase,
+    DialogOutcome, DialogRequestId, DragPhase, DropPayload, Event, EventResponse, FileDialogEvent,
+    ImeEvent, Key, Modifiers, MouseButton, ScrollPhase, TouchPhase, UserEvent,
 };
 pub use font::{
     FontWeight, GlyphCacheStats, ShapedGlyph, ShapedRun, glyph_cache_stats, set_glyph_cache_budget,
     shape_run,
 };
 pub use geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
+pub use graphics::Transform2D;
 pub use image::{
-    GifDecoder, GifFrame, ImageError, decode as decode_image, decode_bmp, decode_gif, decode_png,
-    decode_ppm,
+    GifDecoder, GifFrame, ImageError, decode as decode_image, decode_bmp, decode_gif, decode_jpeg,
+    decode_png, decode_ppm,
+};
+pub use input::{
+    PointerInfo, PointerKind, RouteItem, Router, Swipe, SwipeDirection, SwipeEvent, pointer_info,
+    with_pointer_info,
 };
 pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
-pub use paint::{Canvas, Pixmap};
+pub use offscreen::{render_to_pixmap, render_widget};
+pub use paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use platform::dialogs::{
-    FileDialog, FileFilter, NativeMenu, NativeMenuBar, NativeMenuItem, TrayMenuConfig,
-    install_menu_bar, install_tray, remove_tray, show_context_menu,
+    CLOSE_REQUESTED, DialogKind, FileDialog, FileFilter, MenuRole, NativeMenu, NativeMenuBar,
+    NativeMenuItem, QUIT_REQUESTED, TrayMenuConfig, install_dock_menu, install_menu_bar,
+    install_tray, remove_tray, show_context_menu,
 };
-pub use platform::{WindowConfig, run_window};
+pub use platform::{
+    ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,
+    WindowUpdates, run_window,
+};
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};
 pub use svg::{SvgDocument, SvgError};
@@ -95,27 +115,30 @@ pub use theme_presets::{
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
 pub use widgets::{
-    ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel, Agenda,
-    AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,
-    ArtifactCard, ArtifactKind, Availability, Avatar, AvatarSize, AvatarStatus, Badge, Bars,
-    BrowserEntry, BrowserRequest, Button, ButtonSize, ButtonVariant, Calendar, Card, CardVariant,
-    ChainOfThought, ChainStep, ChangeReview, ChangeReviewEvent, Checkbox, Checkpoint, Chip,
-    Citation, CodeBlock, Collapse, ColorPicker, Column, ColumnAlign, ComboBox, Component, Composer,
-    ComposerAction, ComposerSetting, ComposerStyle, Confirmation, ConfirmationState, Container,
-    ContentFit, ContextMenu, ContextUsage, ControlAction, ControlBar, ControlState, Conversation,
-    Crossfade, DataTooLong, DatePicker, Decision, DesktopView, Details, Dialog, DialogResult,
-    DialogSize, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing,
-    EffortLevel, EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser,
-    FileChange, FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree,
-    Grid, Heatmap, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, Image,
-    IndicatorSize, IndicatorStyle, InlineCitation, KeyValue, KeyValueItem, Lazy, List, ListRow,
-    ListRowItem, ListVariant, MarkdownView, Meeting, Menu, MenuBar, MenuButton, MenuItem, Message,
-    MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter, MeterPart, ModelOption,
-    ModelSelector, MouseAction, MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState,
-    Overlay, OverlayTone, PageHeader, PaneGrid, PickList, Plan, PlanStep, PointerStyle, Popover,
-    ProgressBar, ProgressRing, ProgressTone, PromptCard, PromptInput, QrCode, Queue, QueueItem,
-    QueueMove, QueueSection, Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile,
-    ReviewLine, RichText, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField,
+    ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
+    Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,
+    AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo, AgentRunsVariant, AnimatedImage,
+    ArtifactAction, ArtifactCard, ArtifactKind, Availability, Avatar, AvatarSize, AvatarStatus,
+    Badge, BalancedGrid, Bars, BrowserEntry, BrowserRequest, Button, ButtonSize, ButtonVariant,
+    Calendar, Card, CardVariant, ChainOfThought, ChainStep, ChangeReview, ChangeReviewEvent,
+    Checkbox, Checkpoint, Chip, Citation, CodeBlock, CodeEditor, Collapse, ColorPicker, Column,
+    ColumnAlign, ComboBox, CommitGraph, Component, Composer, ComposerAction, ComposerSetting,
+    ComposerStyle, Confirmation, ConfirmationState, Container, ContentFit, ContextMenu,
+    ContextUsage, ControlAction, ControlBar, ControlState, Conversation, Crossfade, DataTooLong,
+    DatePicker, Decision, DesktopView, Details, DiagramEditor, Dialog, DialogResult, DialogSize,
+    DiffView, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing, EffortLevel,
+    EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser, FileChange,
+    FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree, Grid,
+    Heatmap, Highlight, HighlightKind, Hover, Icon, IconButton, IconButtonSize, IconButtonVariant,
+    IconName, Image, IndicatorSize, IndicatorStyle, InlineCitation, KeyValue, KeyValueItem, Lazy,
+    List, ListRow, ListRowItem, ListVariant, MarkdownView, Meeting, Menu, MenuBar, MenuButton,
+    MenuItem, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter,
+    MeterPart, ModelOption, ModelPicker, ModelRoute, ModelSelection, ModelSelector, MouseAction,
+    MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState, Overlay, OverlayTone,
+    PageHeader, PaneGrid, PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar,
+    ProgressRing, ProgressTone, PromptCard, PromptInput, QrCode, Queue, QueueItem, QueueMove,
+    QueueSection, Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine,
+    RichText, RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField,
     SectionTitle, SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide,
     SimpleDate, Skeleton, SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources,
     Space, Sparkline, SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter,
@@ -123,12 +146,8 @@ pub use widgets::{
     Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList,
     Terminal, TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
     TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
-    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, Tone, ToolCall,
+    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
     ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
     VirtualList, VoiceCaption, VoiceEvent, VoiceSession,
-};
-pub use widgets::{
-    AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
-    AgentRunsVariant,
 };
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

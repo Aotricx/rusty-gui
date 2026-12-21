@@ -314,6 +314,7 @@ impl Application for App {
 
 fn press(h: &mut ApplicationHost<App>, key: Key, shift: bool) {
     h.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers {
             shift,

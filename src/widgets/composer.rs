@@ -676,6 +676,7 @@ impl Widget for Composer {
                 if let Event::KeyDown {
                     key: Key::Tab,
                     modifiers,
+                    ..
                 } = e
                 {
                     return result.merge(self.tab(modifiers.shift));
@@ -684,7 +685,7 @@ impl Widget for Composer {
                 return result;
             }
         }
-        if let Event::KeyDown { key, modifiers } = e {
+        if let Event::KeyDown { key, modifiers, .. } = e {
             if ctx.is_focused(self.id) {
                 if *key == Key::Tab {
                     return self.tab(modifiers.shift);

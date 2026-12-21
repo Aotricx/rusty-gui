@@ -397,7 +397,7 @@ impl Widget for DragList {
             Event::KeyDown {
                 key: Key::Escape, ..
             } if self.drag.is_some() => self.drag = None,
-            Event::KeyDown { key, modifiers }
+            Event::KeyDown { key, modifiers, .. }
                 if ctx.is_focused(self.id()) && self.drag.is_none() =>
             {
                 let i = self.selected.unwrap_or(0);

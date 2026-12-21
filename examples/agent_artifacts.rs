@@ -636,6 +636,7 @@ impl Widget for Demo {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             let n = self.slots.len();

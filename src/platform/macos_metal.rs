@@ -253,6 +253,130 @@ fn rgba_texture(device: Id, w: u32, h: u32, bytes: &[u8]) -> Option<Owned> {
     Some(tex)
 }
 
+/// The program of a shader scene: its source wrapped with a full-screen triangle and a fragment
+/// entry that calls the scene's `scene_pixel` and draws it opaque.
+fn scene_source(msl: &str) -> String {
+    format!(
+        "#include <metal_stdlib>\nusing namespace metal;\n{msl}\n\
+         struct SceneParams {{ float2 size; float time; float pad; }};\n\
+         vertex float4 scene_vs(uint vid [[vertex_id]]) {{\n\
+             return float4(vid==1u ? 3.0f : -1.0f, vid==2u ? 3.0f : -1.0f, 0.0f, 1.0f);\n\
+         }}\n\
+         fragment float4 scene_fs(float4 pos [[position]], constant SceneParams &s [[buffer(0)]]) {{\n\
+             float3 c=scene_pixel(float2(pos.x, s.size.y-pos.y), s.size, s.time);\n\
+             return float4(saturate(c), 1.0f);\n\
+         }}\n"
+    )
+}
+
+/// Compiles a shader scene to an opaque render pipeline, or `None` when Metal rejects it.
+fn scene_pipeline(device: Id, msl: &str) -> Option<Owned> {
+    unsafe {
+        let library = Owned::new(send!(device, "newLibraryWithSource:options:error:", Id,
+            Id => nsstring(&scene_source(msl)), Id => ptr::null_mut(), *mut Id => ptr::null_mut()))?;
+        let vertex =
+            Owned::new(send!(library.0, "newFunctionWithName:", Id, Id => nsstring("scene_vs")))?;
+        let fragment =
+            Owned::new(send!(library.0, "newFunctionWithName:", Id, Id => nsstring("scene_fs")))?;
+        let desc = Owned::new(msg_id(cls("MTLRenderPipelineDescriptor"), sel("new")))?;
+        msg_void_id(desc.0, sel("setVertexFunction:"), vertex.0);
+        msg_void_id(desc.0, sel("setFragmentFunction:"), fragment.0);
+        send!(attachment(desc.0), "setPixelFormat:", (), usize => BGRA8);
+        Owned::new(send!(
+            device, "newRenderPipelineStateWithDescriptor:error:", Id,
+            Id => desc.0, *mut Id => ptr::null_mut()))
+    }
+}
+
+/// A GPU-private texture a scene renders into and the compositor samples.
+fn scene_texture(device: Id, w: u32, h: u32) -> Option<Owned> {
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    unsafe {
+        let desc = send!(
+            cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+            usize => BGRA8, usize => w as usize, usize => h as usize, Bool => NO);
+        send!(desc, "setUsage:", (), usize => 5); // ShaderRead | RenderTarget
+        send!(desc, "setStorageMode:", (), usize => 2); // Private
+        Owned::new(send!(device, "newTextureWithDescriptor:", Id, Id => desc))
+    }
+}
+
+/// Draws `pipeline` over all of `target` (`size` pixels) at `time` seconds.
+fn encode_scene(command: Id, pipeline: Id, target: Id, size: [f32; 2], time: f32) -> Option<()> {
+    unsafe {
+        let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
+        let color = attachment(desc);
+        msg_void_id(color, sel("setTexture:"), target);
+        send!(color, "setLoadAction:", (), usize => 0); // DontCare: every pixel is drawn
+        send!(color, "setStoreAction:", (), usize => 1); // Store
+        let encoder = send!(command, "renderCommandEncoderWithDescriptor:", Id, Id => desc);
+        if encoder.is_null() {
+            return None;
+        }
+        let params = [size[0], size[1], time, 0.0];
+        msg_void_id(encoder, sel("setRenderPipelineState:"), pipeline);
+        send!(encoder, "setFragmentBytes:length:atIndex:", (),
+            *const f32 => params.as_ptr(), usize => 16, usize => 0);
+        send!(encoder, "drawPrimitives:vertexStart:vertexCount:", (),
+            usize => 3, usize => 0, usize => 3); // Triangle
+        msg_void(encoder, sel("endEncoding"));
+    }
+    Some(())
+}
+
+/// Renders `scene` once at `w` by `h` pixels and `time` seconds on the system GPU and reads it
+/// back as RGBA8 (row 0 is the top). `None` without a Metal device or when the program is
+/// rejected.
+pub(crate) fn render_scene_rgba(
+    scene: &crate::paint::GpuScene,
+    w: u32,
+    h: u32,
+    time: f32,
+) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    unsafe {
+        let pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new")))?;
+        let result = (|| {
+            let device = Owned::new(MTLCreateSystemDefaultDevice())?;
+            let program = scene_pipeline(device.0, scene.msl)?;
+            let queue = Owned::new(msg_id(device.0, sel("newCommandQueue")))?;
+            let desc = send!(
+                cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                usize => BGRA8, usize => w as usize, usize => h as usize, Bool => NO);
+            cpu_accessible(desc);
+            send!(desc, "setUsage:", (), usize => 5);
+            let target = Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))?;
+            let command = msg_id(queue.0, sel("commandBuffer"));
+            encode_scene(command, program.0, target.0, [w as f32, h as f32], time)?;
+            if send!(target.0, "storageMode", usize) == 1 {
+                let blit = msg_id(command, sel("blitCommandEncoder"));
+                msg_void_id(blit, sel("synchronizeResource:"), target.0);
+                msg_void(blit, sel("endEncoding"));
+            }
+            msg_void(command, sel("commit"));
+            msg_void(command, sel("waitUntilCompleted"));
+            if send!(command, "status", usize) != 4 {
+                return None;
+            }
+            let mut bytes = vec![0u8; w as usize * h as usize * 4];
+            send!(
+                target.0, "getBytes:bytesPerRow:fromRegion:mipmapLevel:", (),
+                *mut u8 => bytes.as_mut_ptr(), usize => w as usize * 4,
+                Region => Region { origin: [0, 0, 0], size: [w as usize, h as usize, 1] },
+                usize => 0);
+            for px in bytes.chunks_exact_mut(4) {
+                px.swap(0, 2); // BGRA to RGBA
+            }
+            Some(bytes)
+        })();
+        drop(pool);
+        result
+    }
+}
 /// Uploads `data` as an associated-alpha texture: interpolation must never blend the hidden
 /// RGB of transparent pixels.
 fn image_texture(device: Id, data: &crate::scene::ImageData) -> Option<Owned> {
@@ -299,6 +423,12 @@ struct DrawList {
     cache_hits: usize,
 }
 impl DrawList {
+    fn image(&mut self, texture: Id, instance: Instance) {
+        let index = self.images.len();
+        self.images.push(texture);
+        self.push(Kind::Image(index), instance);
+    }
+
     fn push(&mut self, kind: Kind, i: Instance) {
         if let Some(batch) = self.batches.last_mut() {
             if batch.kind == kind {
@@ -763,6 +893,98 @@ pub(super) struct MetalRenderer {
     layer: Owned,
     frames: [Frame; 3],
     images: ImageCache,
+    /// The backdrop of the layered frame being prepared, drawn under the foreground texture.
+    backdrop: Vec<Backdrop>,
+    /// Uploaded backdrop pictures by texture id, newest last.
+    pictures: Vec<(u64, Owned)>,
+    /// Compiled shader scenes by id; `None` is a program Metal rejected.
+    programs: Vec<(&'static str, Option<Owned>)>,
+    /// The last frame a shader scene rendered, redrawn only when its inputs change.
+    scene_frame: Option<SceneFrame>,
+}
+
+/// What the scene texture currently shows.
+struct SceneFrame {
+    id: &'static str,
+    texture: Owned,
+    width: u32,
+    height: u32,
+    time: f32,
+}
+
+/// One backdrop call of a layered frame, in physical-independent window coordinates.
+enum Backdrop {
+    Fill(Rect, CornerRadii, Color),
+    Image {
+        texture: u64,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    },
+    Scene {
+        id: &'static str,
+        rect: Rect,
+        time: f32,
+    },
+}
+
+impl crate::paint::BackdropSink for MetalRenderer {
+    fn begin(&mut self) {
+        self.backdrop.clear();
+    }
+
+    fn fill(&mut self, rect: Rect, radii: CornerRadii, color: Color) {
+        self.backdrop.push(Backdrop::Fill(rect, radii, color));
+    }
+
+    fn image(
+        &mut self,
+        data: &crate::scene::ImageData,
+        mapping: Rect,
+        rect: Rect,
+        radii: CornerRadii,
+        opacity: f32,
+    ) {
+        let id = data.texture_id().0;
+        if !self.pictures.iter().any(|(k, _)| *k == id) {
+            // Only the newest few pictures stay resident: an animated backdrop sends a new one
+            // per scene frame.
+            if self.pictures.len() >= 3 {
+                self.pictures.remove(0);
+            }
+            if let Some(tex) = rgba_texture(self.device.0, data.width(), data.height(), data.rgba())
+            {
+                self.pictures.push((id, tex));
+            }
+        }
+        self.backdrop.push(Backdrop::Image {
+            texture: id,
+            mapping,
+            rect,
+            radii,
+            opacity,
+        });
+    }
+
+    fn scene(&mut self, scene: &crate::paint::GpuScene, rect: Rect, time: f32) -> bool {
+        if !self.programs.iter().any(|(id, _)| *id == scene.id) {
+            let program = scene_pipeline(self.device.0, scene.msl);
+            self.programs.push((scene.id, program));
+        }
+        let ready = self
+            .programs
+            .iter()
+            .any(|(id, p)| *id == scene.id && p.is_some());
+        if ready {
+            self.backdrop.push(Backdrop::Scene {
+                id: scene.id,
+                rect,
+                time,
+            });
+        }
+        ready
+    }
 }
 
 impl MetalRenderer {
@@ -796,16 +1018,23 @@ impl MetalRenderer {
                 backing: None,
                 frames: Default::default(),
                 images: ImageCache::default(),
+                backdrop: Vec::new(),
+                pictures: Vec::new(),
+                programs: Vec::new(),
+                scene_frame: None,
             })
         }
     }
 
+    /// Upload only changed foreground pixels. A changed backdrop needs a full
+    /// composite, even when no foreground pixels changed.
     pub(super) fn present(
         &mut self,
         scene: Option<&Scene>,
         pixmap: &Pixmap,
         rect: NSRect,
         rects: &[PixelRect],
+        backdrop_changed: Option<bool>,
     ) -> bool {
         // If a primitive required software rendering, keep using the same
         // upload texture on partial frames. Retry native drawing on a full
@@ -823,9 +1052,12 @@ impl MetalRenderer {
             let transaction = cls("CATransaction");
             msg_void(transaction, sel("begin"));
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
-            let ok = self.submit(scene, pixmap, rect, rects).is_some();
+            let ok = self
+                .submit(scene, pixmap, rect, rects, backdrop_changed)
+                .is_some();
             if !ok {
                 self.backing = None;
+                self.scene_frame = None;
             }
             msg_void_bool(self.layer.0, sel("setHidden:"), if ok { NO } else { YES });
             msg_void(transaction, sel("commit"));
@@ -839,6 +1071,7 @@ impl MetalRenderer {
         pixmap: &Pixmap,
         rect: NSRect,
         rects: &[PixelRect],
+        backdrop_changed: Option<bool>,
     ) -> Option<()> {
         let (w, h) = (pixmap.width, pixmap.height);
         if w == 0 || h == 0 || w > 8192 || h > 8192 {
@@ -865,8 +1098,12 @@ impl MetalRenderer {
         } else {
             rects
         };
-        let dirty = if rects == [full] { &[][..] } else { rects };
-        if !reset && backing.rgba.is_some() {
+        let dirty = if backdrop_changed == Some(true) || rects == [full] {
+            &[][..]
+        } else {
+            rects
+        };
+        if !reset && backing.rgba.is_some() && !rects.is_empty() {
             // replaceRegion writes immediately. Finish the most recent read
             // of this shared upload texture before modifying it on the CPU.
             if let Some(last) = &self.frames[2].pending {
@@ -888,6 +1125,8 @@ impl MetalRenderer {
                     return None;
                 }
             }
+            // A shader scene to render into its texture before the frame composites it.
+            let mut scene_job: Option<(Id, Id, [f32; 2], f32)> = None;
             let (list, clear) = if let Some(scene) = scene {
                 (
                     frame.prepare(self.device.0, &mut self.images, scene, scale, size, dirty)?,
@@ -896,6 +1135,90 @@ impl MetalRenderer {
             } else {
                 let mut list = DrawList::default();
                 let full = [0., 0., size[0], size[1]];
+                if backdrop_changed.is_some() {
+                    // The backdrop first, then the foreground texture over it.
+                    let mut used_scene = false;
+                    for op in &self.backdrop {
+                        let mut i = Instance {
+                            clip: full,
+                            ..Default::default()
+                        };
+                        match op {
+                            Backdrop::Fill(rect, radii, fill) => {
+                                i.bounds = bounds(*rect, Point::ZERO, scale);
+                                i.radii = corners(*radii, scale);
+                                i.fill = color(*fill);
+                                list.push(Kind::Quad, i);
+                            }
+                            Backdrop::Image {
+                                texture,
+                                mapping,
+                                rect,
+                                radii,
+                                opacity,
+                            } => {
+                                let (_, tex) = self.pictures.iter().find(|(k, _)| k == texture)?;
+                                i.bounds = bounds(*rect, Point::ZERO, scale);
+                                i.radii = corners(*radii, scale);
+                                i.fill = [1., 1., 1., *opacity];
+                                i.uv = [
+                                    (rect.x - mapping.x) / mapping.width,
+                                    (rect.y - mapping.y) / mapping.height,
+                                    (rect.right() - mapping.x) / mapping.width,
+                                    (rect.bottom() - mapping.y) / mapping.height,
+                                ];
+                                list.image(tex.0, i);
+                            }
+                            Backdrop::Scene { id, rect, time } => {
+                                // A draw list borrows the sole scene texture until encoding.
+                                // Replacing it here would invalidate the earlier image.
+                                if used_scene {
+                                    return None;
+                                }
+                                used_scene = true;
+                                let (tw, th) = (
+                                    (rect.width * scale).round() as u32,
+                                    (rect.height * scale).round() as u32,
+                                );
+                                let program = self
+                                    .programs
+                                    .iter()
+                                    .find(|(k, _)| k == id)
+                                    .and_then(|(_, p)| p.as_ref())
+                                    .map(|p| p.0)?;
+                                let current = matches!(
+                                    &self.scene_frame,
+                                    Some(f) if f.id == *id && (f.width, f.height) == (tw, th)
+                                );
+                                if !current {
+                                    let texture = scene_texture(self.device.0, tw, th)?;
+                                    self.scene_frame = Some(SceneFrame {
+                                        id,
+                                        texture,
+                                        width: tw,
+                                        height: th,
+                                        time: f32::NAN,
+                                    });
+                                }
+                                let frame_texture = self.scene_frame.as_mut()?;
+                                if frame_texture.time.to_bits() != time.to_bits() {
+                                    frame_texture.time = *time;
+                                    scene_job = Some((
+                                        program,
+                                        frame_texture.texture.0,
+                                        [tw as f32, th as f32],
+                                        *time,
+                                    ));
+                                }
+                                i.bounds = bounds(*rect, Point::ZERO, scale);
+                                i.params[3] = 1.;
+                                i.fill = [1.; 4];
+                                i.uv = [0., 0., 1., 1.];
+                                list.image(frame_texture.texture.0, i);
+                            }
+                        }
+                    }
+                }
                 let tex = backing.rgba.as_ref()?.0;
                 for r in rects {
                     upload(
@@ -911,9 +1234,8 @@ impl MetalRenderer {
                         4,
                     )?;
                 }
-                list.images.push(tex);
-                list.push(
-                    Kind::Image(0),
+                list.image(
+                    tex,
                     Instance {
                         bounds: full,
                         clip: full,
@@ -937,6 +1259,9 @@ impl MetalRenderer {
             let command = msg_id(self.queue.0, sel("commandBuffer"));
             if texture.is_null() || command.is_null() {
                 return None;
+            }
+            if let Some((program, target, target_size, time)) = scene_job {
+                encode_scene(command, program, target, target_size, time)?;
             }
             self.pipelines.encode(
                 Pass {
@@ -979,6 +1304,56 @@ mod tests {
         assert_eq!(offset_of!(Instance, clip), 64);
         assert_eq!(offset_of!(Instance, params), 80);
         assert_eq!(offset_of!(Instance, uv), 96);
+    }
+
+    #[test]
+    fn a_shader_scene_renders_bottom_left_origin_pixels_and_bad_source_is_rejected()
+    -> Result<(), &'static str> {
+        unsafe {
+            let _pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))).ok_or("pool")?;
+            let Some(device) = Owned::new(MTLCreateSystemDefaultDevice()) else {
+                eprintln!("Metal device unavailable, skipping GPU test");
+                return Ok(());
+            };
+            assert!(scene_pipeline(device.0, "this is not metal").is_none());
+            let program = scene_pipeline(
+                device.0,
+                "float3 scene_pixel(float2 frag, float2 size, float time) \
+                 { return float3(frag.x / size.x, frag.y / size.y, time); }",
+            )
+            .ok_or("scene program")?;
+            let queue = Owned::new(msg_id(device.0, sel("newCommandQueue"))).ok_or("queue")?;
+            let desc = send!(
+                cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                usize => BGRA8, usize => 8, usize => 4, Bool => NO);
+            cpu_accessible(desc);
+            send!(desc, "setUsage:", (), usize => 5);
+            let target = Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))
+                .ok_or("target")?;
+            let command = msg_id(queue.0, sel("commandBuffer"));
+            encode_scene(command, program.0, target.0, [8., 4.], 0.5).ok_or("encode")?;
+            if send!(target.0, "storageMode", usize) == 1 {
+                let blit = msg_id(command, sel("blitCommandEncoder"));
+                msg_void_id(blit, sel("synchronizeResource:"), target.0);
+                msg_void(blit, sel("endEncoding"));
+            }
+            msg_void(command, sel("commit"));
+            msg_void(command, sel("waitUntilCompleted"));
+            assert_eq!(send!(command, "status", usize), 4);
+            let mut bytes = [0u8; 8 * 4 * 4];
+            send!(
+                target.0, "getBytes:bytesPerRow:fromRegion:mipmapLevel:", (),
+                *mut u8 => bytes.as_mut_ptr(), usize => 32,
+                Region => Region { origin: [0, 0, 0], size: [8, 4, 1] }, usize => 0);
+            let px = |x: usize, y: usize| {
+                let o = y * 32 + x * 4;
+                [bytes[o + 2], bytes[o + 1], bytes[o], bytes[o + 3]] // r g b a from BGRA
+            };
+            // Top-left pixel: x centre 0.5/8, y centre 3.5/4 (the origin is the bottom left).
+            assert_eq!(px(0, 0), [16, 223, 128, 255]);
+            assert_eq!(px(7, 3), [239, 32, 128, 255]);
+        }
+        Ok(())
     }
 
     #[test]

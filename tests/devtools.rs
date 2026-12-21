@@ -38,12 +38,14 @@ fn configs() -> Vec<(Theme, bool)> {
 
 fn key(host: &mut ApplicationHost<Demo>, key: Key) {
     host.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     });
 }
 fn chord(host: &mut ApplicationHost<Demo>, c: char) {
     host.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Character(c),
         modifiers: Modifiers {
             ctrl: true,

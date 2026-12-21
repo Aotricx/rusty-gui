@@ -5,14 +5,15 @@
 
 #![allow(non_snake_case)]
 
+use super::frame_stats::{self, Frame, FrameStats, Presenter};
 use super::motion::MotionPreference;
 use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRenderer};
-use crate::input::{Composition, CursorIcon, editing_shortcut};
+use crate::input::{Composition, CursorIcon, PointerInfo, PointerKind, editing_shortcut};
 use crate::{
     WindowError, WindowId,
     renderer::{CpuRenderer, CpuSurface, PixelRect, Renderer, crop_rect, damage_pixel_rects},
     scene::{Damage, DamageTracker, Scene},
-    window::{WindowAction, WindowCommandExecutor, WindowSettings, WindowState},
+    window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings, WindowState},
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -115,15 +116,10 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn CGImageRelease(image: *mut c_void);
     fn CGContextDrawImage(ctx: *mut c_void, rect: NSRect, image: *mut c_void);
+    fn CGContextClearRect(ctx: *mut c_void, rect: NSRect);
 }
 
-/// Native window contents. Recorded scenes bypass legacy CPU widget painting.
-pub enum WindowContent {
-    /// Interactive widget with a software canvas.
-    Widget(Box<dyn Widget>),
-    /// Immutable display list rendered at the window's backing scale.
-    Scene(Scene),
-}
+pub use super::WindowContent;
 
 /// Frame-to-frame presentation bookkeeping used to skip identical frames and re-render only
 /// damaged regions on the CoreGraphics fallback.
@@ -140,7 +136,8 @@ struct PresentState {
 
 pub(super) struct LiveState {
     pub(super) input: HostInput,
-    timer: Option<(Id, Instant)>,
+    /// The frame timer, when last fired, and its period.
+    timer: Option<(Id, Instant, std::time::Duration)>,
     preference: MotionPreference,
     pub(super) ime: Composition,
     pub(super) anchor: Option<std::ops::Range<usize>>,
@@ -148,19 +145,38 @@ pub(super) struct LiveState {
     pub(super) window: WindowState,
     pub(super) widget: Option<Box<dyn Widget>>,
     pixmap: Pixmap,
+    /// Repaints only what changed between widget frames.
+    painter: crate::paint::FramePainter,
     metal: Option<MetalRenderer>,
+    handle: Option<crate::platform::WindowHandle>,
     present: PresentState,
     pub(super) ax: macos_accessibility::AxState,
 }
 
 #[derive(Default)]
 struct Host {
+    // Only opted-in windows. The value records whether user close ordered the window out.
+    hide_on_close: HashMap<WindowId, bool>,
+    // Windows whose user close and application termination ask the widget first.
+    close_guard: std::collections::BTreeSet<WindowId>,
     views: HashMap<usize, WindowId>,
     windows: HashMap<WindowId, Rc<RefCell<LiveState>>>,
 }
 
 thread_local! {
     static HOST: RefCell<Host> = RefCell::new(Host::default());
+    /// Frame instrumentation, present only when `RUSTY_GUI_FRAME_STATS` is set.
+    static STATS: RefCell<Option<FrameStats>> =
+        RefCell::new(frame_stats::enabled().then(FrameStats::new));
+}
+
+/// Runs `f` on the frame statistics when instrumentation is enabled.
+fn with_stats(f: impl FnOnce(&mut FrameStats)) {
+    STATS.with_borrow_mut(|s| {
+        if let Some(s) = s {
+            f(s);
+        }
+    });
 }
 
 fn register_view(view: Id, state: LiveState) {
@@ -176,6 +192,85 @@ pub(super) fn live(view: Id) -> Option<Rc<RefCell<LiveState>>> {
     HOST.with_borrow(|host| host.windows.get(host.views.get(&(view as usize))?).cloned())
 }
 
+// NSWindow asks this only for a user close (including performClose:).
+// A direct close or application termination retains AppKit's usual lifecycle.
+extern "C" fn window_should_close(view: Id, _cmd: Sel, window: Id) -> Bool {
+    let (hide, guarded) = HOST.with_borrow_mut(|h| {
+        let Some(&id) = h.views.get(&(view as usize)) else {
+            return (None, false);
+        };
+        let hide = h.hide_on_close.get_mut(&id).map(|hidden| *hidden = true);
+        (hide, h.close_guard.contains(&id))
+    });
+    if hide.is_none() {
+        if guarded {
+            // The widget answers: it may confirm, then quit or close the window itself.
+            request(view, super::dialogs::CLOSE_REQUESTED);
+            return NO;
+        }
+        return YES;
+    }
+    unsafe { msg_void_id(window, sel("orderOut:"), ptr::null_mut()) };
+    NO
+}
+
+/// Deliver a lifecycle request to `view` now, or on the next loop turn when a widget callback
+/// holds its state (a synchronous close from inside an event).
+pub(super) fn request(view: Id, id: &'static str) {
+    let event = Event::MenuAction(id.into());
+    let busy = live(view).is_some_and(|state| state.try_borrow().is_err());
+    if busy {
+        let address = view as usize;
+        MacWindowExecutor::defer(move |_| {
+            dispatch_live_event(address as Id, &event);
+        });
+    } else {
+        dispatch_live_event(view, &event);
+    }
+}
+
+/// The first guarded window's view, which answers application termination requests.
+fn guarded_view() -> Option<Id> {
+    HOST.with_borrow(|h| {
+        let id = h.close_guard.iter().next()?;
+        h.views
+            .iter()
+            .find_map(|(&view, window)| (window == id).then_some(view as Id))
+    })
+}
+
+/// A live view for application-level menu commands when no window is key or main (the Dock).
+pub(super) fn any_view() -> Option<Id> {
+    guarded_view().or_else(|| HOST.with_borrow(|h| h.views.keys().min().map(|&v| v as Id)))
+}
+
+// NSApplicationTerminateReply: NSTerminateCancel = 0, NSTerminateNow = 1.
+extern "C" fn app_should_terminate(_delegate: Id, _cmd: Sel, _app: Id) -> usize {
+    match guarded_view() {
+        Some(view) => {
+            request(view, super::dialogs::QUIT_REQUESTED);
+            0
+        }
+        None => 1,
+    }
+}
+
+extern "C" fn app_reopen(_delegate: Id, _cmd: Sel, _app: Id, _visible: Bool) -> Bool {
+    // An overlay panel can remain visible when the primary window is hidden.
+    let hidden = HOST.with_borrow(|h| {
+        h.hide_on_close
+            .iter()
+            .filter_map(|(&id, &hidden)| hidden.then_some(id))
+            .min()
+    });
+    if let Some(id) = hidden {
+        if MacWindowExecutor.apply(id, WindowAction::Focus).is_ok() {
+            return NO;
+        }
+    }
+    YES
+}
+
 extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
     if let Some(state) = live(view) {
         let active = state
@@ -186,10 +281,22 @@ extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {
         }
         if let Ok(mut s) = state.try_borrow_mut() {
             s.stop_timer();
+            if let Some(handle) = s.handle.take() {
+                handle.close();
+            }
+        }
+    }
+    // The notification's object is the closing window (null for synthetic calls).
+    if !_notice.is_null() {
+        let window = unsafe { msg_id(_notice, sel("object")) };
+        if !window.is_null() {
+            super::macos_chrome::forget(window);
         }
     }
     let removed = HOST.with_borrow_mut(|host| {
         let id = host.views.remove(&(view as usize))?;
+        host.hide_on_close.remove(&id);
+        host.close_guard.remove(&id);
         host.windows.remove(&id)
     });
     drop(removed);
@@ -315,7 +422,20 @@ fn key_from_keycode(keycode: u16, first_char: Option<char>) -> Key {
         124 => Key::ArrowRight,
         125 => Key::ArrowDown,
         126 => Key::ArrowUp,
-        109 => Key::Character('\u{f70d}'), // NSF10FunctionKey
+        // F1-F12 and Insert (the Help key) as NSFunctionKey private-use characters.
+        122 => Key::Character('\u{f704}'),
+        120 => Key::Character('\u{f705}'),
+        99 => Key::Character('\u{f706}'),
+        118 => Key::Character('\u{f707}'),
+        96 => Key::Character('\u{f708}'),
+        97 => Key::Character('\u{f709}'),
+        98 => Key::Character('\u{f70a}'),
+        100 => Key::Character('\u{f70b}'),
+        101 => Key::Character('\u{f70c}'),
+        109 => Key::Character('\u{f70d}'),
+        103 => Key::Character('\u{f70e}'),
+        111 => Key::Character('\u{f70f}'),
+        114 => Key::Character('\u{f727}'),
         _ => match first_char {
             Some(c) if !c.is_control() => Key::Character(c),
             _ => Key::Unknown,
@@ -434,8 +554,30 @@ fn display_link(view: Id) -> Id {
 }
 
 impl LiveState {
+    // The CPU backing may be stale after a direct Metal frame or hold only
+    // the foreground. Repaint into a separate surface for one-off readback.
+    fn snapshot(&self) -> Result<Pixmap, WindowError> {
+        let Some(widget) = &self.widget else {
+            return self.window.capture_scene();
+        };
+        let mut frame = self.window.capture_scene()?;
+        let ctx = UiContext {
+            theme: &self.window.theme,
+            focused: self.window.focused,
+            scale_factor: self.window.scale_factor,
+            compact: self.window.compact,
+            focus_visible: self.input.focus_visible,
+        };
+        let mut canvas = frame.canvas();
+        if matches!(self.window.kind, WindowKind::Panel(_)) {
+            canvas.clear(crate::Color::TRANSPARENT);
+        }
+        widget.paint(&mut canvas, &ctx);
+        Ok(frame)
+    }
+
     fn stop_timer(&mut self) {
-        if let Some((timer, _)) = self.timer.take() {
+        if let Some((timer, _, _)) = self.timer.take() {
             unsafe {
                 msg_void(timer, sel("invalidate"));
             }
@@ -446,13 +588,18 @@ impl LiveState {
             self.stop_timer();
             return;
         }
-        if self.timer.is_some() {
+        let period = self.input.tick_period();
+        if self.timer.as_ref().is_some_and(|(_, _, p)| *p == period) {
             return;
         }
-        let link = display_link(view);
-        if !link.is_null() {
-            self.timer = Some((link, Instant::now()));
-            return;
+        // A new cadence (a slow backdrop gives way to a faster animation) replaces the timer.
+        self.stop_timer();
+        if period <= std::time::Duration::from_secs_f32(1.0 / 60.0) {
+            let link = display_link(view);
+            if !link.is_null() {
+                self.timer = Some((link, Instant::now(), period));
+                return;
+            }
         }
         unsafe {
             let schedule: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, Bool) -> Id =
@@ -460,7 +607,7 @@ impl LiveState {
             let timer = schedule(
                 cls("NSTimer"),
                 sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
-                1. / 60.,
+                period.as_secs_f64(),
                 view,
                 sel("rustyTick:"),
                 ptr::null_mut(),
@@ -476,7 +623,7 @@ impl LiveState {
                     timer,
                     NSRunLoopCommonModes,
                 );
-                self.timer = Some((timer, Instant::now()));
+                self.timer = Some((timer, Instant::now(), period));
             }
         }
     }
@@ -488,7 +635,7 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
         let Ok(mut s) = state.try_borrow_mut() else {
             return;
         };
-        let Some((current, last)) = &mut s.timer else {
+        let Some((current, last, _)) = &mut s.timer else {
             return;
         };
         if timer != *current {
@@ -500,6 +647,7 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
         s.input.armed.then_some(elapsed.as_secs_f32() * 1000.)
     };
     if let Some(dt_ms) = dt_ms {
+        with_stats(FrameStats::tick);
         dispatch_live_event(view, &Event::Tick { dt_ms });
     }
     if state.try_borrow().is_ok_and(|s| s.present.pending) {
@@ -508,6 +656,261 @@ extern "C" fn tick(view: Id, _cmd: Sel, timer: Id) {
     if let Ok(mut s) = state.try_borrow_mut() {
         s.sync_timer(view);
     }
+}
+
+thread_local! {
+    /// Start of the scripted input run (`RUSTY_GUI_FRAME_DRIVE`), once begun.
+    static DRIVE: RefCell<Option<Instant>> = const { RefCell::new(None) };
+}
+
+/// Starts the scripted input run when `RUSTY_GUI_FRAME_DRIVE=1` (with `RUSTY_GUI_FRAME_STATS`).
+///
+/// A measurement aid: it feeds the window synthetic events at 60 Hz (hover and resize at 120 Hz) through the same
+/// dispatch path as native ones (4 s each of idle, hover, scroll, typing and live resize,
+/// printing a `drive:` marker per phase) and exits the process at the end. It posts nothing
+/// to the system, so it never touches other windows.
+fn start_drive(view: Id) {
+    let on = std::env::var("RUSTY_GUI_FRAME_DRIVE").is_ok_and(|v| v == "1");
+    if !on || !frame_stats::enabled() || DRIVE.with_borrow(Option::is_some) {
+        return;
+    }
+    DRIVE.with_borrow_mut(|d| *d = Some(Instant::now()));
+    unsafe {
+        let schedule: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, Bool) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let timer = schedule(
+            cls("NSTimer"),
+            sel("timerWithTimeInterval:target:selector:userInfo:repeats:"),
+            1. / 120.,
+            view,
+            sel("rustyDrive:"),
+            ptr::null_mut(),
+            YES,
+        );
+        let add: unsafe extern "C" fn(Id, Sel, Id, Id) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        add(
+            msg_id(cls("NSRunLoop"), sel("mainRunLoop")),
+            sel("addTimer:forMode:"),
+            timer,
+            NSRunLoopCommonModes,
+        );
+    }
+}
+
+unsafe extern "C" {
+    fn _exit(code: i32) -> !;
+}
+
+/// Where the typing phase clicks first (`RUSTY_GUI_FRAME_DRIVE_CLICK=x,y`, default the search
+/// field).
+fn drive_click_point() -> Point {
+    std::env::var("RUSTY_GUI_FRAME_DRIVE_CLICK")
+        .ok()
+        .and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .unwrap_or_else(|| Point::new(300.0, 64.0))
+}
+
+/// Where the press lands (`RUSTY_GUI_FRAME_DRIVE_PRESS=x,y`), by default where the pointer
+/// went first. A composer that opens on hover has moved by then.
+fn drive_press_point() -> Point {
+    std::env::var("RUSTY_GUI_FRAME_DRIVE_PRESS")
+        .ok()
+        .and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .unwrap_or_else(drive_click_point)
+}
+
+/// Whether `window`'s edge is being dragged (or the scripted drive is resizing it), unless
+/// `RUSTY_GUI_LIVE_RESIZE=full` asks for sharp frames throughout.
+fn live_resize(window: Id) -> bool {
+    static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *FULL.get_or_init(|| std::env::var("RUSTY_GUI_LIVE_RESIZE").is_ok_and(|v| v == "full")) {
+        return false;
+    }
+    if DRIVE_RESIZING.get() {
+        return true;
+    }
+    if window.is_null() {
+        return false;
+    }
+    unsafe {
+        let flag: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        flag(window, sel("inLiveResize")) != NO
+    }
+}
+
+/// A float from the environment, for the drive script's knobs.
+fn drive_env_f32(name: &str, default: f32) -> f32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
+    let Some(start) = DRIVE.with_borrow(|d| *d) else {
+        return;
+    };
+    let t = start.elapsed().as_secs_f32();
+    // Phases: idle, hover, scroll (4 s each), typing (`RUSTY_GUI_FRAME_DRIVE_TYPE_SECS`, default
+    // 4 s), live resize (4 s).
+    let type_secs = drive_env_f32("RUSTY_GUI_FRAME_DRIVE_TYPE_SECS", 4.0).max(1.0);
+    let (phase, local) = if t < 12.0 {
+        ((t / 4.0) as u32, t % 4.0)
+    } else if t < 12.0 + type_secs {
+        (3, t - 12.0)
+    } else if t < 16.0 + type_secs {
+        (4, t - 12.0 - type_secs)
+    } else {
+        (5, 0.0)
+    };
+    let step = (local * 60.0) as i32;
+    let mods = Modifiers::default();
+    let pos = |x: f32, y: f32| Point::new(x, y);
+    DRIVE_RESIZING.set(phase == 4);
+    let new_phase = DRIVE_PHASE.with(|p| p.replace(phase)) != phase;
+    if new_phase && phase == 4 {
+        // `RUSTY_GUI_FRAME_DRIVE_SHOT=path` saves the window as it stands after the typing phase.
+        if let (Ok(path), Some(live)) = (std::env::var("RUSTY_GUI_FRAME_DRIVE_SHOT"), live(view)) {
+            if let Ok(state) = live.try_borrow() {
+                if let Ok(frame) = state.snapshot() {
+                    let _ = crate::png::write_png(path, &frame);
+                }
+            }
+        }
+    }
+    if step == 0 || new_phase {
+        eprintln!(
+            "drive: {}",
+            ["idle", "hover", "scroll", "typing", "resize"]
+                .get(phase as usize)
+                .copied()
+                .unwrap_or("done")
+        );
+    }
+    // The timer runs at 120 Hz so the resize can run at a ProMotion rate; hover moves at that rate too and the
+    // other phases keep their 60 Hz script.
+    if DRIVE_CALLS.with(|c| c.replace(c.get() + 1)) % 2 == 1 && !matches!(phase, 1 | 4) {
+        return;
+    }
+    match phase {
+        1 => {
+            // 120 events a second, sweeping the window at about 2000 px/s.
+            let a = local * 120.0 * 0.05;
+            dispatch_live_event(
+                view,
+                &Event::PointerMove(pos(
+                    640.0 + 330.0 * a.sin(),
+                    300.0 + 220.0 * (a * 1.7).cos(),
+                )),
+            );
+        }
+        2 => {
+            dispatch_live_event(
+                view,
+                &Event::Scroll {
+                    pos: pos(370.0, 290.0),
+                    delta_x: 0.0,
+                    delta_y: if (step / 10) % 2 == 0 { -10.0 } else { 10.0 },
+                    modifiers: mods,
+                },
+            );
+        }
+        3 => {
+            if local < 0.05 {
+                // The pointer arrives first and a frame lays out before the press, as it does for
+                // a person: the composer opens on hover.
+                let at = drive_click_point();
+                dispatch_live_event(view, &Event::PointerMove(at));
+            }
+            if local >= 0.3 && DRIVE_CLICKED.with(|c| !c.replace(true)) {
+                // `RUSTY_GUI_FRAME_DRIVE_CLICK=x,y` picks the field to type into (default: the
+                // search field).
+                let at = drive_press_point();
+                let moved = false;
+                let down = dispatch_live_event(
+                    view,
+                    &Event::PointerDown {
+                        pos: at,
+                        button: MouseButton::Left,
+                        modifiers: mods,
+                    },
+                );
+                let up = dispatch_live_event(
+                    view,
+                    &Event::PointerUp {
+                        pos: at,
+                        button: MouseButton::Left,
+                        modifiers: mods,
+                    },
+                );
+                let focus = live(view).and_then(|l| l.try_borrow().ok().map(|s| s.window.focused));
+                eprintln!("drive: click {at:?} moved {moved} down {down} up {up} focus {focus:?}");
+            }
+            // Keystrokes at `RUSTY_GUI_FRAME_DRIVE_KEY_HZ` (default 10, a fast human), as text
+            // that wraps; the composer keeps growing so growth costs show up.
+            let hz = drive_env_f32("RUSTY_GUI_FRAME_DRIVE_KEY_HZ", 10.0).max(0.5);
+            let n = (local * hz) as u32;
+            if DRIVE_KEYS.with(|k| k.replace(n)) != n && local > 0.6 {
+                const TEXT: &[u8] = b"the quick brown fox jumps over a lazy dog ";
+                let c = TEXT[(n as usize) % TEXT.len()] as char;
+                let kd = dispatch_live_event(
+                    view,
+                    &Event::KeyDown {
+                        key: Key::Character(c),
+                        modifiers: mods,
+                        keypad: false,
+                    },
+                );
+                let handled = dispatch_live_event(view, &Event::TextInput(c.to_string())) || kd;
+                eprintln!("drive: kd {kd}");
+                let focus = live(view).and_then(|l| {
+                    l.try_borrow()
+                        .ok()
+                        .map(|s| (s.window.focused, s.input.blurred))
+                });
+                eprintln!("drive: key {n} {c:?} handled {handled} focus/blurred {focus:?}");
+            }
+        }
+        4 => unsafe {
+            let window = msg_id(view, sel("window"));
+            if !window.is_null() {
+                let set: unsafe extern "C" fn(Id, Sel, NSSize) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let w = 980.0 + f64::from((step * 7) % 300);
+                set(
+                    window,
+                    sel("setContentSize:"),
+                    NSSize {
+                        width: w,
+                        height: 800.0,
+                    },
+                );
+            }
+        },
+        p if p >= 5 => unsafe { _exit(0) },
+        _ => {}
+    }
+}
+
+thread_local! {
+    /// A repaint was requested by a non-tick event since the last frame (stats level 2).
+    static ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last pointer move that asked for no repaint since the last frame (stats level 2).
+    static QUIET_MOVE: std::cell::Cell<Option<Point>> = const { std::cell::Cell::new(None) };
+    /// The scripted drive is in its resize phase, which counts as a live resize.
+    static DRIVE_RESIZING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRIVE_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DRIVE_CLICKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRIVE_KEYS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DRIVE_PHASE: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
 }
 
 fn set_cursor(icon: CursorIcon) {
@@ -528,6 +931,17 @@ fn set_cursor(icon: CursorIcon) {
 }
 
 pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
+    if matches!(
+        event,
+        Event::PointerMove(_)
+            | Event::PointerDown { .. }
+            | Event::PointerUp { .. }
+            | Event::Scroll { .. }
+            | Event::KeyDown { .. }
+            | Event::TextInput(_)
+    ) {
+        with_stats(|s| s.input(Instant::now()));
+    }
     let Some(live) = live(view) else { return false };
     let (resp, changed, focus_changed) = {
         let Ok(mut state) = live.try_borrow_mut() else {
@@ -541,6 +955,9 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
         } = &mut *state;
         let Some(widget) = widget else { return false };
         let prev = input.cursor;
+        if event.is_pointer() {
+            input.pointer = NATIVE_POINTER.get();
+        }
         let ctx = UiContext {
             theme: &window.theme,
             focused: window.focused,
@@ -548,14 +965,19 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
             compact: window.compact,
             focus_visible: input.focus_visible,
         };
+        // Opted-in background windows keep pumping application work while a companion
+        // is key, even though ordinary keyboard and pointer input stays blocked.
+        let background = matches!(event, Event::Wake | Event::User(_))
+            && HOST.with_borrow(|h| h.hide_on_close.contains_key(&window.id));
         // A tray action or Finder drag can arrive while another app is key.
         // Deliver it without stealing focus or cancelling the pending focus restore.
-        let (resp, focus) =
-            if input.blurred && matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)) {
-                (widget.handle_event(event, &ctx), ctx.focused)
-            } else {
-                input.dispatch(widget.as_mut(), event, ctx)
-            };
+        let (resp, focus) = if input.blurred
+            && (background || matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)))
+        {
+            (widget.handle_event(event, &ctx), ctx.focused)
+        } else {
+            input.dispatch(widget.as_mut(), event, ctx)
+        };
         let focus_changed = focus != window.focused;
         window.focus(focus);
         let changed = (prev != input.cursor).then_some(input.cursor);
@@ -567,6 +989,17 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
     }
     if resp.needs_repaint || focus_changed {
         request_frame(view);
+    }
+    if (resp.needs_repaint || focus_changed) && !matches!(event, Event::Tick { .. }) {
+        with_stats(FrameStats::repaint_requested);
+    }
+    if frame_stats::level() >= 2 && !matches!(event, Event::Tick { .. }) {
+        // Instrumentation: a pointer move that asked for no repaint, and the pointer.
+        if resp.needs_repaint || focus_changed {
+            ASKED.set(true);
+        } else if let Event::PointerMove(p) = event {
+            QUIET_MOVE.set(Some(*p));
+        }
     }
     resp.handled
 }
@@ -615,15 +1048,31 @@ pub(super) fn dispatch_live_action(
 }
 
 extern "C" fn window_resigned(view: Id, _cmd: Sel, _notice: Id) {
+    with_stats(|_| {
+        eprintln!("frame-stats: window lost key status (input is ignored until it returns)")
+    });
     macos_input::cancel(view);
     dispatch_live_event(view, &Event::FocusLost);
 }
 extern "C" fn window_became_key(view: Id, _cmd: Sel, _notice: Id) {
+    with_stats(|_| eprintln!("frame-stats: window became key"));
+    window_resized(view, _cmd, _notice);
     dispatch_live_event(view, &Event::FocusGained);
 }
 extern "C" fn backing_changed(view: Id, _cmd: Sel, _notice: Id) {
     unsafe {
         msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+    }
+}
+
+extern "C" fn view_accepts_first_mouse(view: Id, _cmd: Sel, _event: Id) -> Bool {
+    if live(view).is_some_and(|s| {
+        s.try_borrow()
+            .is_ok_and(|s| super::macos_panel::takes_first_mouse(s.window.kind))
+    }) {
+        YES
+    } else {
+        NO
     }
 }
 
@@ -644,13 +1093,16 @@ fn request_frame(view: Id) {
     // Pace submissions on the same display link as animations. Otherwise
     // rapid pointer or redraw requests can exhaust the drawable pool and
     // block the event loop in nextDrawable. A redraw alone never ticks a widget.
-    if state.present.shown {
+    if state.present.shown
+        && state.input.tick_period() <= std::time::Duration::from_secs_f32(1. / 60.)
+    {
         state.sync_timer(view);
         if state.timer.is_some() {
             return;
         }
     }
-    // Initial layout can precede attachment to a display.
+    // Initial layout can precede attachment to a display. A slow animation
+    // timer must not delay unrelated input redraws until its next tick.
     let id = state.window.id;
     MacWindowExecutor::defer(move |_| {
         if let Ok(view) = MacWindowExecutor::view(id) {
@@ -668,6 +1120,7 @@ fn invalidate_rect(view: Id, rect: NSRect) {
 }
 
 extern "C" fn view_draw_rect(this: Id, _cmd: Sel, dirty: NSRect) {
+    start_drive(this);
     render_frame(this, Some(dirty));
 }
 
@@ -678,10 +1131,18 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         .then(Instant::now);
     let bounds = unsafe { msg_rect(this, sel("bounds")) };
     let window = unsafe { msg_id(this, sel("window")) };
-    let scale = if !window.is_null() {
+    let backing = if !window.is_null() {
         (unsafe { msg_f64(window, sel("backingScaleFactor")) } as f32).clamp(1.0, 4.0)
     } else {
         1.0
+    };
+    // While the edge is being dragged every frame is a whole-window repaint, so the window
+    // draws at one pixel per point (a quarter of the pixels at 2x) and Core Animation scales
+    // it. The sharp frame follows the moment the drag ends.
+    let scale = if backing > 1.0 && live_resize(window) {
+        1.0
+    } else {
+        backing
     };
     let logical_w = bounds.size.width.round().max(1.0) as u32;
     let logical_h = bounds.size.height.round().max(1.0) as u32;
@@ -693,9 +1154,15 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         return;
     };
     let size = Size::new(logical_w as f32, logical_h as f32);
+    if state.window.chrome.is_custom() && !window.is_null() {
+        // AppKit re-lays out its title bar during display; restore the traffic lights.
+        let chrome = state.window.chrome;
+        unsafe { super::macos_chrome::layout_controls(window, &chrome) };
+    }
     if state.window.viewport.size() != size || state.window.scale_factor != scale {
         state.window.resize(size, scale);
         state.pixmap = Pixmap::new(logical_w, logical_h, scale);
+        state.painter.invalidate();
         state.present = PresentState::default();
         drop(state);
         dispatch_live_event(this, &Event::Resize(size));
@@ -716,51 +1183,116 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         }
     }
     state.present.pending = false;
+    let layout_start = Instant::now();
+    {
+        let LiveState {
+            input,
+            window,
+            widget,
+            ..
+        } = &mut *state;
+        if let Some(widget) = widget {
+            let ctx = UiContext {
+                theme: &window.theme,
+                focused: window.focused,
+                scale_factor: scale,
+                compact: window.compact,
+                focus_visible: input.focus_visible,
+            };
+            // A custom title bar owns the window edge, so the app lays out the full viewport.
+            let content = if window.chrome.is_custom() {
+                window.viewport
+            } else {
+                window.viewport.inset(Insets::all(window.theme.spacing.s6))
+            };
+            window.layout = Some(widget.layout(content, &ctx));
+            // Animations discovered during layout arm frames without another event.
+            input.poll_wants_tick(widget.as_ref());
+        }
+    }
+    if state.input.armed {
+        state.sync_timer(this);
+    }
+    let layout_ms = layout_start.elapsed().as_secs_f32() * 1000.0;
+    let paint_start = Instant::now();
     let LiveState {
         input,
         window,
         widget,
         pixmap,
+        painter,
         metal,
+        handle,
         present,
         ax,
         ..
     } = &mut *state;
     let mut recorded = None;
-    let mut ax_flush = false;
+    let mut foreground = crate::paint::FrameDamage::Full;
+    // Some(false) still means the host must composite the previous backdrop.
+    let mut backdrop_changed = None;
+    let ctx = UiContext {
+        theme: &window.theme,
+        focused: window.focused,
+        scale_factor: scale,
+        compact: window.compact,
+        focus_visible: input.focus_visible,
+    };
+    let panel = matches!(window.kind, WindowKind::Panel(_));
+    let bg = if panel {
+        crate::Color::TRANSPARENT
+    } else {
+        window.theme.palette.bg
+    };
     if let Some(widget) = widget {
-        let ctx = UiContext {
-            theme: &window.theme,
-            focused: window.focused,
-            scale_factor: scale,
-            compact: window.compact,
-            focus_visible: input.focus_visible,
-        };
-        window.layout = Some(widget.layout(
-            window.viewport.inset(Insets::all(window.theme.spacing.s6)),
-            &ctx,
-        ));
-        // Record the widget as real primitives. Metal draws them directly; the CPU
-        // fallback below replays the very same scene, so both paths stay identical.
-        let mut recorder = crate::scene::SceneBuilder::with_background(window.theme.palette.bg);
-        {
-            let mut canvas = crate::Canvas::record(&mut recorder, size.width, size.height);
-            widget.paint(&mut canvas, &ctx);
+        let capturing = handle.as_ref().is_some_and(|h| h.frame_capture());
+        if !capturing && !panel && window.scene.is_none() {
+            recorded = crate::paint::record_native(widget.as_ref(), &ctx, size, bg);
         }
-        recorded = Some(recorder.finish());
-        if let Some(layout) = window.layout.as_ref() {
-            ax_flush = ax.update(layout, window.focused);
+        if recorded.is_none() && window.scene.is_none() {
+            if !capturing && !panel {
+                if let Some(renderer) = metal.as_mut() {
+                    if let Some(frame) =
+                        painter.paint_layered(pixmap, renderer, |canvas| widget.paint(canvas, &ctx))
+                    {
+                        foreground = frame.damage;
+                        backdrop_changed = Some(frame.backdrop_changed);
+                    }
+                }
+            }
+            if backdrop_changed.is_none() {
+                foreground = painter.paint(pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+                if let Some(handle) = handle {
+                    if capturing
+                        && (foreground != crate::paint::FrameDamage::None
+                            || handle.last_frame_shared().is_none())
+                    {
+                        handle.publish_frame(pixmap);
+                    }
+                }
+            }
         }
     }
-    if ax_flush {
-        // Notifications post on the next run-loop turn, after this borrow ends.
-        macos_accessibility::schedule_flush(this);
+    if let Some(layout) = window.layout.as_ref() {
+        if ax.update(layout, window.focused) {
+            macos_accessibility::schedule_flush(this);
+        }
     }
     window.invalidation = crate::Invalidation::NONE;
     window.redraw = crate::RedrawRequest::None;
     // An explicit window scene takes precedence over the widget's recorded scene.
     let scene = window.scene.as_ref().or(recorded.as_ref());
-    let mut damage = scene.map_or(Damage::Full, |scene| present.tracker.compute(scene));
+    let mut damage = if let Some(scene) = scene {
+        painter.invalidate();
+        present.tracker.compute(scene)
+    } else {
+        present.tracker.reset();
+        match foreground {
+            crate::paint::FrameDamage::None => Damage::None,
+            crate::paint::FrameDamage::Regions(regions) => Damage::Regions(regions),
+            crate::paint::FrameDamage::Full => Damage::Full,
+        }
+    };
     let physical = crate::renderer::PhysicalSize::new(pixmap.width, pixmap.height);
     let mut rects = damage_pixel_rects(&damage, scale, physical);
     let record_us = start.map_or(0, |t| t.elapsed().as_micros());
@@ -780,19 +1312,74 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
             );
         }
     };
+    let paint_ms = paint_start.elapsed().as_secs_f32() * 1000.0;
+    let stats = if scene.is_some() {
+        crate::paint::PaintReport {
+            track_ms: paint_ms,
+            full: matches!(damage, Damage::Full),
+            damage_share: rects.iter().map(PixelRect::area).sum::<u64>() as f32
+                / (physical.width as f32 * physical.height as f32),
+            ..Default::default()
+        }
+    } else {
+        painter.last_report()
+    };
+    if frame_stats::level() >= 2 {
+        eprintln!("frame-stats damage {damage:?}");
+        let asked = ASKED.replace(false);
+        let quiet = QUIET_MOVE.take();
+        if let (false, Some(p), true) = (asked, quiet, !damage.is_empty()) {
+            eprintln!(
+                "frame-stats late damage: pointer {p:?} moved without a repaint request, shown by a later frame: {damage:?}"
+            );
+        }
+    }
+    let present_start = Instant::now();
+    let record = |presenter: Presenter| {
+        let now = Instant::now();
+        with_stats(|s| {
+            let latency_ms = s.take_latency(now);
+            s.frame(Frame {
+                layout_ms,
+                paint_ms,
+                present_ms: now.duration_since(present_start).as_secs_f32() * 1000.0,
+                presenter,
+                track_ms: stats.track_ms,
+                repaint_ms: stats.repaint_ms,
+                damage_share: stats.damage_share,
+                full: stats.full,
+                latency_ms,
+            });
+            if let Some(at) = stats.opaque_at {
+                eprintln!("frame-stats full repaint: pixel-reading call at {at}");
+            }
+            if let Some(line) = s.report(now) {
+                eprintln!("{line}");
+            }
+        });
+    };
     // Identical scene already on screen (layer contents persist): present nothing.
-    if scene.is_some() && rects.is_empty() && present.shown {
+    if rects.is_empty() && backdrop_changed != Some(true) && present.shown {
         report("skip", 0, &damage);
         return;
     }
     present.shown = false;
-    present.quartz = false;
+    let was_quartz = std::mem::take(&mut present.quartz);
     if let Some(renderer) = metal {
-        if renderer.present(scene, pixmap, bounds, &rects) {
+        if renderer.present(scene, pixmap, bounds, &rects, backdrop_changed) {
+            record(Presenter::Metal);
             present.shown = true;
             present.pixmap_current = false;
             report("metal", 0, &damage);
             return;
+        }
+        if backdrop_changed.is_some() {
+            // A foreground alone is not a valid Quartz fallback.
+            if let Some(widget) = widget {
+                painter.paint(pixmap, bg, |canvas| widget.paint(canvas, &ctx));
+                damage = Damage::Full;
+                rects = damage_pixel_rects(&damage, scale, physical);
+            }
         }
     }
     let mut raster_us = 0;
@@ -817,12 +1404,19 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
         present.pixmap_current = true;
         // Unsupported scenes can still use Metal for a dirty RGBA upload.
         if let Some(renderer) = metal {
-            if renderer.present(None, pixmap, bounds, &rects) {
+            if renderer.present(None, pixmap, bounds, &rects, None) {
+                record(Presenter::Metal);
                 present.shown = true;
                 report("upload", raster_us, &damage);
                 return;
             }
         }
+    }
+    // An upload failure can expose an AppKit backing store that has not
+    // received any of the previous Metal frames.
+    if !was_quartz {
+        damage = Damage::Full;
+        rects = damage_pixel_rects(&damage, scale, physical);
     }
     present.quartz = true;
     present.shown = true;
@@ -837,6 +1431,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>) {
             msg_void(this, sel("displayIfNeeded"));
         }
     }
+    record(Presenter::Cpu);
     report("quartz", raster_us, &damage);
 }
 
@@ -934,7 +1529,10 @@ fn draw_quartz_rect(pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
             0,
         );
         if !image.is_null() {
-            CGContextDrawImage(cg_ctx, quartz_rect(bounds, r, pixmap.scale_factor), image);
+            // Translucent panel pixels replace previous pixels in just this region.
+            let dest = quartz_rect(bounds, r, pixmap.scale_factor);
+            CGContextClearRect(cg_ctx, dest);
+            CGContextDrawImage(cg_ctx, dest, image);
             CGImageRelease(image);
         }
         CGDataProviderRelease(provider);
@@ -966,7 +1564,45 @@ fn press_events(pos: Point, modifiers: Modifiers, count: isize) -> [Option<Event
     ]
 }
 
+thread_local! {
+    /// Timestamp and device kind of the native event whose handler is running.
+    static NATIVE_POINTER: std::cell::Cell<Option<PointerInfo>> = const { std::cell::Cell::new(None) };
+}
+
+/// Reads the AppKit timestamp (seconds since boot) and mouse subtype (tablet point/proximity
+/// are pens, touch is a finger) of a mouse-type `NSEvent`.
+unsafe fn native_pointer_info(event: Id, has_subtype: bool) -> PointerInfo {
+    unsafe {
+        let ms = (msg_f64(event, sel("timestamp")) * 1000.0).max(0.0) as u64;
+        let kind = if has_subtype {
+            let f: unsafe extern "C" fn(Id, Sel) -> i16 =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            match f(event, sel("subtype")) {
+                1 | 2 => PointerKind::Pen,
+                3 => PointerKind::Touch,
+                _ => PointerKind::Mouse,
+            }
+        } else {
+            PointerKind::Mouse
+        };
+        PointerInfo::new(ms, kind)
+    }
+}
+
+/// Publishes `info` to every pointer event dispatched while `body` runs.
+fn with_native_pointer<R>(info: PointerInfo, body: impl FnOnce() -> R) -> R {
+    let previous = NATIVE_POINTER.replace(Some(info));
+    let result = body();
+    NATIVE_POINTER.set(previous);
+    result
+}
+
 extern "C" fn view_mouse_down(this: Id, _cmd: Sel, event: Id) {
+    let info = unsafe { native_pointer_info(event, true) };
+    with_native_pointer(info, || view_mouse_down_inner(this, event));
+}
+
+fn view_mouse_down_inner(this: Id, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     let count = unsafe {
@@ -974,8 +1610,23 @@ extern "C" fn view_mouse_down(this: Id, _cmd: Sel, event: Id) {
             std::mem::transmute(objc_msgSend as *const c_void);
         f(event, sel("clickCount"))
     };
+    let mut handled = false;
     for e in press_events(pos, mods, count).into_iter().flatten() {
-        dispatch_live_event(this, &e);
+        handled |= dispatch_live_event(this, &e);
+    }
+    // Unhandled presses in a custom title bar band move the window.
+    if !handled && count == 1 {
+        let in_band = live(this)
+            .and_then(|s| {
+                s.try_borrow()
+                    .ok()
+                    .map(|s| s.window.chrome.in_title_bar(pos, s.window.viewport.width))
+            })
+            .unwrap_or(false);
+        let window = unsafe { msg_id(this, sel("window")) };
+        if in_band && !window.is_null() {
+            unsafe { super::macos_chrome::start_drag(window, event) };
+        }
     }
 }
 
@@ -1013,6 +1664,11 @@ fn scroll_phase_edges(phase: usize, momentum: usize) -> (Option<ScrollPhase>, Op
 }
 
 extern "C" fn view_scroll(this: Id, _cmd: Sel, event: Id) {
+    let info = unsafe { native_pointer_info(event, false) };
+    with_native_pointer(info, || view_scroll_inner(this, event));
+}
+
+fn view_scroll_inner(this: Id, event: Id) {
     unsafe {
         let pos = event_point_in_view(this, event);
         let (before, after) = scroll_phase_edges(
@@ -1078,6 +1734,11 @@ extern "C" fn view_smart_magnify(this: Id, _cmd: Sel, event: Id) {
 }
 
 extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
+    let info = unsafe { native_pointer_info(event, true) };
+    with_native_pointer(info, || view_button_inner(this, cmd, event));
+}
+
+fn view_button_inner(this: Id, cmd: Sel, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let modifiers = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     let button = match unsafe { msg_usize(event, sel("buttonNumber")) } {
@@ -1105,8 +1766,11 @@ extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
 }
 
 extern "C" fn view_mouse_moved(this: Id, _cmd: Sel, event: Id) {
-    let pos = unsafe { event_point_in_view(this, event) };
-    dispatch_live_event(this, &Event::PointerMove(pos));
+    let info = unsafe { native_pointer_info(event, true) };
+    with_native_pointer(info, || {
+        let pos = unsafe { event_point_in_view(this, event) };
+        dispatch_live_event(this, &Event::PointerMove(pos));
+    });
 }
 
 fn event_text(event: Id, name: &str) -> String {
@@ -1120,7 +1784,15 @@ fn event_text(event: Id, name: &str) -> String {
     }
 }
 
-fn keystroke(event: Id) -> (Key, Modifiers) {
+/// Whether a macOS key code is on the numeric keypad.
+fn is_keypad_keycode(code: u16) -> bool {
+    matches!(
+        code,
+        65 | 67 | 69 | 71 | 75 | 76 | 78 | 81 | 82..=89 | 91 | 92
+    )
+}
+
+fn keystroke(event: Id) -> (Key, Modifiers, bool) {
     let code = unsafe { msg_u16(event, sel("keyCode")) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     (
@@ -1131,11 +1803,12 @@ fn keystroke(event: Id) -> (Key, Modifiers) {
                 .next(),
         ),
         mods,
+        is_keypad_keycode(code),
     )
 }
 
 extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, keypad) = keystroke(event);
     let marked = macos_input::has_mark(this);
     if marked && key == Key::Escape {
         macos_input::cancel(this);
@@ -1143,7 +1816,14 @@ extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
     }
     // Candidate navigation and confirmation belong to the input method first.
     if (!marked || modifiers.meta || modifiers.ctrl)
-        && dispatch_live_event(this, &Event::KeyDown { key, modifiers })
+        && dispatch_live_event(
+            this,
+            &Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            },
+        )
     {
         return;
     }
@@ -1152,20 +1832,32 @@ extern "C" fn view_key_down(this: Id, _cmd: Sel, event: Id) {
     }
 }
 extern "C" fn view_key_up(this: Id, _cmd: Sel, event: Id) {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, _) = keystroke(event);
     dispatch_live_event(this, &Event::KeyUp { key, modifiers });
 }
 
 extern "C" fn app_should_terminate_after_last_window(_self: Id, _cmd: Sel, _app: Id) -> Bool {
-    YES
+    // Closing a companion while its owner is ordered out must not quit the app.
+    if HOST.with_borrow(|h| h.hide_on_close.values().any(|&hidden| hidden)) {
+        NO
+    } else {
+        YES
+    }
 }
 
 // AppKit offers Command shortcuts to performKeyEquivalent: before keyDown:.
 // Consume only editing shortcuts so other application/menu commands still work.
 extern "C" fn view_key_equivalent(this: Id, _cmd: Sel, event: Id) -> Bool {
-    let (key, modifiers) = keystroke(event);
+    let (key, modifiers, keypad) = keystroke(event);
     (editing_shortcut(key, modifiers)
-        && dispatch_live_event(this, &Event::KeyDown { key, modifiers })) as Bool
+        && dispatch_live_event(
+            this,
+            &Event::KeyDown {
+                key,
+                modifiers,
+                keypad,
+            },
+        )) as Bool
 }
 
 pub(super) fn register_objc_classes() {
@@ -1187,6 +1879,12 @@ pub(super) fn register_objc_classes() {
                 sel("drawRect:"),
                 view_draw_rect as *const c_void,
                 c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}".as_ptr(),
+            );
+            class_addMethod(
+                view,
+                sel("acceptsFirstMouse:"),
+                view_accepts_first_mouse as *const c_void,
+                bool_arg.as_ptr(),
             );
             class_addMethod(
                 view,
@@ -1218,13 +1916,24 @@ pub(super) fn register_objc_classes() {
                 ("rightMouseDragged:", view_mouse_moved),
                 ("otherMouseDragged:", view_mouse_moved),
                 ("rustyTick:", tick),
+                ("rustyDrive:", drive),
                 ("windowDidBecomeKey:", window_became_key),
                 ("windowDidResignKey:", window_resigned),
                 ("windowDidChangeBackingProperties:", backing_changed),
                 ("windowWillClose:", window_will_close),
+                ("windowDidResize:", window_resized),
+                ("windowDidEndLiveResize:", live_resize_ended),
+                ("windowDidExitFullScreen:", window_resized),
+                ("windowDidEnterFullScreen:", window_resized),
             ] {
                 class_addMethod(view, sel(name), method as *const c_void, c"v@:@".as_ptr());
             }
+            class_addMethod(
+                view,
+                sel("windowShouldClose:"),
+                window_should_close as *const c_void,
+                bool_arg.as_ptr(),
+            );
             super::macos_native::register(view, bool_arg);
             macos_input::register(view, bool_getter);
             macos_accessibility::register(view);
@@ -1244,6 +1953,29 @@ pub(super) fn register_objc_classes() {
                 app_should_terminate_after_last_window as *const c_void,
                 bool_arg.as_ptr(),
             );
+            class_addMethod(
+                delegate,
+                sel("applicationShouldTerminate:"),
+                app_should_terminate as *const c_void,
+                c"Q@:@".as_ptr(),
+            );
+            class_addMethod(
+                delegate,
+                sel("applicationDockMenu:"),
+                super::macos_native::dock_menu as *const c_void,
+                c"@@:@".as_ptr(),
+            );
+            let reopen = if cfg!(target_arch = "aarch64") {
+                c"B@:@B"
+            } else {
+                c"c@:@c"
+            };
+            class_addMethod(
+                delegate,
+                sel("applicationShouldHandleReopen:hasVisibleWindows:"),
+                app_reopen as *const c_void,
+                reopen.as_ptr(),
+            );
             objc_registerClassPair(delegate);
         }
     });
@@ -1262,10 +1994,15 @@ pub fn run_windows(
     if unsafe { pthread_main_np() } == 0 {
         return Err("AppKit requires the main thread".into());
     }
-    let mut windows = windows.into_iter().peekable();
-    if windows.peek().is_none() {
+    let windows: Vec<_> = windows.into_iter().collect();
+    if windows.is_empty() {
         return Ok(());
     }
+    // An app made only of passive panels never takes the focus from what the person is using.
+    let activates = windows.iter().any(|(settings, _)| match settings.kind {
+        WindowKind::Normal => true,
+        WindowKind::Panel(style) => style.focusable,
+    });
     register_objc_classes();
     unsafe {
         let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
@@ -1278,10 +2015,13 @@ pub fn run_windows(
         let delegate = msg_id(cls("RustyGuiAppDelegate"), sel("new"));
         msg_void_id(app, sel("setDelegate:"), delegate);
         observe_motion(delegate, true);
-        let result =
-            windows.try_for_each(|(config, content)| open_window(config, content).map(|_| ()));
+        let result = windows
+            .into_iter()
+            .try_for_each(|(config, content)| open_window(config, content, true).map(|_| ()));
         if result.is_ok() {
-            msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+            if activates {
+                msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+            }
             msg_void(app, sel("run"));
         }
         let views = HOST.with_borrow(|host| host.views.keys().copied().collect::<Vec<_>>());
@@ -1296,11 +2036,113 @@ pub fn run_windows(
     }
 }
 
-fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowId, String> {
+/// Routes cross-thread wakes to the main queue, where the window drains them. The notifier
+/// only captures the window id, so it is `Send + Sync` and harmless after the window closes.
+fn bind_wake(handle: &crate::platform::WindowHandle, id: WindowId) {
+    handle.bind(std::sync::Arc::new(move || {
+        MacWindowExecutor::defer(move |_| drain_wake(id));
+    }));
+}
+
+fn drain_wake(id: WindowId) {
+    let Ok(view) = MacWindowExecutor::view(id) else {
+        return;
+    };
+    let Some(state) = live(view) else { return };
+    let (handle, busy) = match state.try_borrow() {
+        Ok(s) => (s.handle.clone(), false),
+        Err(_) => (None, true),
+    };
+    if busy {
+        // The window is inside a widget callback (nested run loop); try again afterwards.
+        MacWindowExecutor::defer(move |_| drain_wake(id));
+        return;
+    }
+    let Some(handle) = handle else { return };
+    let address = view as usize;
+    let redraw = handle.drain(|event| {
+        dispatch_live_event(address as Id, event);
+    });
+    let updates = handle.take_updates();
+    if !updates.is_empty() {
+        apply_updates(view, updates);
+    }
+    if redraw == Some(true) {
+        request_frame(view);
+    }
+}
+
+/// Applies title, chrome and control requests posted through the window's `WindowHandle`.
+fn apply_updates(view: Id, updates: crate::platform::WindowUpdates) {
+    let Some(state) = live(view) else { return };
+    let window = unsafe { msg_id(view, sel("window")) };
+    if window.is_null() {
+        return;
+    }
+    if let Some(title) = updates.title {
+        if let Ok(mut s) = state.try_borrow_mut() {
+            s.window.title.clone_from(&title);
+        }
+        unsafe { msg_void_id(window, sel("setTitle:"), nsstring(&title)) };
+    }
+    if let Some(chrome) = updates.chrome {
+        set_chrome(view, window, &state, chrome);
+    }
+    for control in updates.controls {
+        unsafe { super::macos_chrome::perform(window, control) };
+    }
+}
+
+fn set_chrome(
+    view: Id,
+    window: Id,
+    state: &Rc<RefCell<LiveState>>,
+    chrome: crate::platform::WindowChrome,
+) {
+    let bg = {
+        let Ok(mut s) = state.try_borrow_mut() else {
+            return;
+        };
+        s.window.chrome = chrome;
+        s.window.theme.palette.bg
+    };
+    unsafe {
+        super::macos_chrome::apply(window, &chrome, bg);
+    }
+    request_frame(view);
+}
+
+extern "C" fn window_resized(view: Id, _cmd: Sel, _notice: Id) {
+    let Some(state) = live(view) else { return };
+    let window = unsafe { msg_id(view, sel("window")) };
+    let chrome = state.try_borrow().map(|s| s.window.chrome);
+    if let (false, Ok(chrome)) = (window.is_null(), chrome) {
+        if chrome.is_custom() {
+            unsafe { super::macos_chrome::layout_controls(window, &chrome) };
+        }
+    }
+}
+
+extern "C" fn live_resize_ended(view: Id, cmd: Sel, notice: Id) {
+    window_resized(view, cmd, notice);
+    unsafe {
+        msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+    }
+}
+
+fn open_window(
+    config: WindowSettings,
+    content: WindowContent,
+    focus: bool,
+) -> Result<WindowId, String> {
+    let config_handle = config.handle.clone();
     let theme_mode = config.theme.mode;
     let bg_color = config.theme.palette.bg;
     let min = config.min_size;
     let resizable = config.resizable;
+    let chrome = config.chrome;
+    let kind = config.kind;
+    let position = config.position;
     let preference = MotionPreference::new(&config.theme);
     let mut state = WindowState::new(config);
     preference.apply(&mut state.theme, reduce_motion());
@@ -1323,16 +2165,25 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         }
     };
     unsafe {
+        let origin = position.map_or(NSPoint { x: 120.0, y: 120.0 }, |at| {
+            super::macos_panel::cocoa_origin(at, f64::from(size.height))
+        });
         let rect = NSRect {
-            origin: NSPoint { x: 120.0, y: 120.0 },
+            origin,
             size: NSSize {
                 width: f64::from(size.width),
                 height: f64::from(size.height),
             },
         };
         // Titled (1) | Closable (2) | Miniaturizable (4) | Resizable (8) = 15
-        let style_mask: usize = 1 | 2 | 4 | if resizable { 8 } else { 0 };
-        let window_alloc = msg_id(cls("NSWindow"), sel("alloc"));
+        let (class, style_mask) = match kind {
+            WindowKind::Normal => (cls("NSWindow"), 1 | 2 | 4 | if resizable { 8 } else { 0 }),
+            WindowKind::Panel(style) => (
+                super::macos_panel::class(style.focusable),
+                super::macos_panel::style_mask(&style, resizable),
+            ),
+        };
+        let window_alloc = msg_id(class, sel("alloc"));
         let init_win: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, Bool) -> Id =
             std::mem::transmute(objc_msgSend as *const c_void);
         let window = init_win(
@@ -1390,9 +2241,16 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
         if !ns_bg.is_null() {
             msg_void_id(window, sel("setBackgroundColor:"), ns_bg);
         }
-        msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
-
-        msg_void(window, sel("center"));
+        match kind {
+            WindowKind::Normal => {
+                msg_void_bool(window, sel("setTitlebarAppearsTransparent:"), YES);
+                super::macos_chrome::apply(window, &chrome, bg_color);
+            }
+            WindowKind::Panel(style) => super::macos_panel::configure(window, &style),
+        }
+        if position.is_none() {
+            msg_void(window, sel("center"));
+        }
         msg_void_bool(window, sel("setAcceptsMouseMovedEvents:"), YES);
 
         let view_alloc = msg_id(cls("RustyGuiView"), sel("alloc"));
@@ -1423,11 +2281,16 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
                 window: state,
                 widget,
                 pixmap,
+                painter: crate::paint::FramePainter::new(),
                 metal,
+                handle: config_handle.clone(),
                 present: Default::default(),
                 ax: Default::default(),
             },
         );
+        if let Some(handle) = config_handle {
+            bind_wake(&handle, id);
+        }
         msg_void_bool(window, sel("setReleasedWhenClosed:"), YES);
         msg_void_id(window, sel("setContentView:"), view);
         msg_void_id(window, sel("setDelegate:"), view);
@@ -1436,8 +2299,17 @@ fn open_window(config: WindowSettings, content: WindowContent) -> Result<WindowI
             std::mem::transmute(objc_msgSend as *const c_void);
         first(window, sel("makeFirstResponder:"), view);
         dispatch_live_event(view, &Event::Resize(size));
-        msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut());
+        match kind {
+            WindowKind::Panel(style) if !focus || !style.focusable => {
+                msg_void(window, sel("orderFrontRegardless"));
+            }
+            _ => msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut()),
+        }
         msg_void_bool(view, sel("setNeedsDisplay:"), YES);
+        // AppKit lays the traffic lights out once the window is on screen; move them after.
+        if kind == WindowKind::Normal {
+            super::macos_chrome::layout_controls(window, &chrome);
+        }
     }
     Ok(id)
 }
@@ -1475,18 +2347,106 @@ impl MacWindowExecutor {
             ids
         })
     }
+    /// Keep a window alive on user close, including the close button and performClose:.
+    /// The window continues receiving wake and user events when inactive. Focus or a
+    /// Dock reopen brings it back. Disabling this policy also restores a hidden window.
+    /// Explicit [`WindowAction::Close`] and application Quit still close normally.
+    pub fn set_hide_on_close(&mut self, id: WindowId, enabled: bool) -> Result<(), WindowError> {
+        Self::view(id)?;
+        let restore = HOST.with_borrow_mut(|h| {
+            if enabled {
+                h.hide_on_close.entry(id).or_insert(false);
+                false
+            } else {
+                h.hide_on_close.remove(&id) == Some(true)
+            }
+        });
+        if restore {
+            self.apply(id, WindowAction::Focus)?;
+        }
+        Ok(())
+    }
+
+    /// Ask before a user close (the close button, performClose:) or application termination
+    /// (the Dock's Quit, logout, `terminate:`) ends this window. The window receives
+    /// [`crate::Event::MenuAction`] with [`super::dialogs::CLOSE_REQUESTED`] or
+    /// [`super::dialogs::QUIT_REQUESTED`] instead, and decides itself. Hide-on-close takes
+    /// precedence for the close button. Explicit [`WindowAction::Close`] still closes.
+    pub fn set_close_guard(&mut self, id: WindowId, enabled: bool) -> Result<(), WindowError> {
+        Self::view(id)?;
+        HOST.with_borrow_mut(|h| {
+            if enabled {
+                h.close_guard.insert(id);
+            } else {
+                h.close_guard.remove(&id);
+            }
+        });
+        Ok(())
+    }
+
+    /// Whether [`Self::set_close_guard`] is on for `id`.
+    #[must_use]
+    pub fn close_guarded(id: WindowId) -> bool {
+        HOST.with_borrow(|h| h.close_guard.contains(&id))
+    }
+
+    /// Request the same close AppKit performs when the user clicks the close button.
+    pub fn perform_close(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let view = Self::view(id)?;
+        unsafe {
+            msg_void_id(
+                msg_id(view, sel("window")),
+                sel("performClose:"),
+                ptr::null_mut(),
+            )
+        };
+        Ok(())
+    }
+
+    /// Whether AppKit has this window ordered on screen, even if another window covers it.
+    pub fn is_visible(&self, id: WindowId) -> Result<bool, WindowError> {
+        let view = Self::view(id)?;
+        unsafe {
+            let flag: unsafe extern "C" fn(Id, Sel) -> Bool =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            Ok(flag(msg_id(view, sel("window")), sel("isVisible")) != NO)
+        }
+    }
+
     /// Open a new window with application-provided contents.
     pub fn open_content(
         &mut self,
         settings: WindowSettings,
         content: WindowContent,
     ) -> Result<WindowId, WindowError> {
+        self.open_with_focus(settings, content, true)
+    }
+
+    /// Show a panel without making it the key window. A focusable panel
+    /// still accepts a later [`WindowAction::Focus`], for instance once
+    /// the drag that opened a preview has actually dropped its payload.
+    pub fn open_inactive_panel(
+        &mut self,
+        settings: WindowSettings,
+        content: WindowContent,
+    ) -> Result<WindowId, WindowError> {
+        if !matches!(settings.kind, WindowKind::Panel(_)) {
+            return Err(WindowError::CreationFailed("Expected a panel".into()));
+        }
+        self.open_with_focus(settings, content, false)
+    }
+    fn open_with_focus(
+        &mut self,
+        settings: WindowSettings,
+        content: WindowContent,
+        focus: bool,
+    ) -> Result<WindowId, WindowError> {
         if self.ids().is_empty() {
             return Err(WindowError::CreationFailed(
                 "No active AppKit host on this thread".into(),
             ));
         }
-        open_window(settings, content).map_err(WindowError::CreationFailed)
+        open_window(settings, content, focus).map_err(WindowError::CreationFailed)
     }
 
     pub(super) fn view(id: WindowId) -> Result<Id, WindowError> {
@@ -1514,11 +2474,7 @@ impl WindowCommandExecutor for MacWindowExecutor {
         let s = state
             .try_borrow()
             .map_err(|_| WindowError::CreationFailed("Window is dispatching an event".into()))?;
-        if s.widget.is_some() {
-            Ok(s.pixmap.clone())
-        } else {
-            s.window.capture_scene()
-        }
+        s.snapshot()
     }
     fn apply(&mut self, id: WindowId, action: WindowAction) -> Result<(), WindowError> {
         let view = Self::view(id)?;
@@ -1556,7 +2512,28 @@ impl WindowCommandExecutor for MacWindowExecutor {
                 }
                 WindowAction::RequestRedraw => request_frame(view),
                 WindowAction::Focus => {
+                    let hidden = HOST.with_borrow_mut(|h| {
+                        h.hide_on_close.get_mut(&id).is_some_and(std::mem::take)
+                    });
+                    if hidden {
+                        let app = msg_id(cls("NSApplication"), sel("sharedApplication"));
+                        msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
+                    }
                     msg_void_id(window, sel("makeKeyAndOrderFront:"), ptr::null_mut())
+                }
+                WindowAction::SetChrome(chrome) => set_chrome(view, window, &state, chrome),
+                WindowAction::MoveTo(point) => super::macos_panel::move_to(window, point),
+                WindowAction::SetClickThrough(value) => {
+                    let mut s = state.try_borrow_mut().map_err(|_| {
+                        WindowError::CreationFailed("Window is dispatching an event".into())
+                    })?;
+                    let WindowKind::Panel(style) = &mut s.window.kind else {
+                        return Err(WindowError::CreationFailed(
+                            "Only panel windows can be click-through".into(),
+                        ));
+                    };
+                    style.click_through = value;
+                    super::macos_panel::set_click_through(window, value);
                 }
                 WindowAction::Minimize => msg_void_id(window, sel("miniaturize:"), ptr::null_mut()),
                 WindowAction::Maximize => {
@@ -1580,6 +2557,20 @@ impl WindowCommandExecutor for MacWindowExecutor {
 mod tests {
     use super::*;
     use crate::input::committed_text;
+
+    #[test]
+    fn keypad_keys_are_recognised_by_key_code() {
+        // 0-9, decimal, multiply, plus, divide, minus, equals and Enter.
+        for code in [
+            82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 65, 67, 69, 75, 78, 81, 76,
+        ] {
+            assert!(is_keypad_keycode(code), "keycode {code}");
+        }
+        // The main-block digits, Return, arrows and F-keys are not keypad keys.
+        for code in [18, 19, 29, 36, 24, 27, 123, 126, 122] {
+            assert!(!is_keypad_keycode(code), "keycode {code}");
+        }
+    }
 
     #[test]
     fn shortcuts_use_unmodified_characters_and_option_commits_text() {
@@ -1631,7 +2622,9 @@ mod tests {
                     window: WindowState::new(WindowSettings::default()),
                     widget: None,
                     pixmap: Pixmap::new(1, 1, 1.),
+                    painter: crate::paint::FramePainter::new(),
                     metal: None,
+                    handle: None,
                     present: Default::default(),
                     ax: Default::default(),
                 },
@@ -1648,6 +2641,89 @@ mod tests {
         assert!(live(views[1]).is_some());
         window_will_close(views[1], ptr::null_mut(), ptr::null_mut());
         assert!(HOST.with_borrow(|h| h.views.is_empty() && h.windows.is_empty()));
+    }
+
+    #[test]
+    fn guarded_windows_answer_close_and_termination_themselves() {
+        struct Recorder(crate::WidgetId, Rc<RefCell<Vec<String>>>);
+        impl crate::Widget for Recorder {
+            fn id(&self) -> crate::WidgetId {
+                self.0
+            }
+            fn measure(&self, _: crate::Constraints, _: &UiContext<'_>) -> Size {
+                Size::ZERO
+            }
+            fn layout(&mut self, r: crate::Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+                crate::LayoutNode::new(self.0, "Recorder", crate::WidgetRole::Container, r)
+            }
+            fn paint(&self, _: &mut crate::Canvas<'_>, _: &UiContext<'_>) {}
+            fn handle_event(&mut self, event: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+                if let Event::MenuAction(id) = event {
+                    self.1.borrow_mut().push(id.clone());
+                }
+                crate::EventResponse::IGNORED
+            }
+        }
+        let mut token = 0u8;
+        let view: Id = (&mut token as *mut u8).cast();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        register_view(
+            view,
+            LiveState {
+                input: Default::default(),
+                timer: None,
+                ime: Default::default(),
+                anchor: None,
+                preference: MotionPreference::new(&crate::Theme::default_light()),
+                window: WindowState::new(WindowSettings::default()),
+                widget: Some(Box::new(Recorder(crate::WidgetId::next(), seen.clone()))),
+                pixmap: Pixmap::new(1, 1, 1.),
+                painter: crate::paint::FramePainter::new(),
+                metal: None,
+                handle: None,
+                present: Default::default(),
+                ax: Default::default(),
+            },
+        );
+        // A Dock Quit arrives while another application is active.
+        if let Some(state) = live(view) {
+            state.borrow_mut().input.blurred = true;
+        }
+        let id = HOST.with_borrow(|h| h.views[&(view as usize)]);
+        // Unguarded: AppKit closes and terminates as usual.
+        assert_eq!(
+            window_should_close(view, ptr::null_mut(), ptr::null_mut()),
+            YES
+        );
+        assert_eq!(
+            app_should_terminate(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            1
+        );
+        assert!(seen.borrow().is_empty());
+        HOST.with_borrow_mut(|h| h.close_guard.insert(id));
+        assert!(MacWindowExecutor::close_guarded(id));
+        assert_eq!(
+            window_should_close(view, ptr::null_mut(), ptr::null_mut()),
+            NO
+        );
+        assert_eq!(
+            app_should_terminate(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            0
+        );
+        assert_eq!(
+            *seen.borrow(),
+            [
+                super::super::dialogs::CLOSE_REQUESTED,
+                super::super::dialogs::QUIT_REQUESTED
+            ]
+        );
+        assert_eq!(any_view(), Some(view));
+        window_will_close(view, ptr::null_mut(), ptr::null_mut());
+        assert!(!MacWindowExecutor::close_guarded(id));
+        assert_eq!(
+            app_should_terminate(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            1
+        );
     }
 
     #[test]

@@ -353,6 +353,7 @@ impl Widget for AgentRunsShowcase {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             let focused = ctx.is_focused(self.id);

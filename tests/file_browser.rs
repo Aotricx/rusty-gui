@@ -33,6 +33,7 @@ fn find<'a>(n: &'a LayoutNode, s: &str) -> Option<&'a LayoutNode> {
 }
 fn key(h: &mut HeadlessHost<FileBrowser>, key: Key) {
     h.dispatch(&Event::KeyDown {
+        keypad: false,
         key,
         modifiers: Modifiers::default(),
     });

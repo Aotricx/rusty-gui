@@ -4,10 +4,10 @@
 
 use rusty_gui::accessibility::{AccessAction, AccessRole, LivePoliteness, Semantics, Toggled};
 use rusty_gui::platform::atspi::{AtspiAdapter, Obj, ROOT_PATH};
+use rusty_gui::platform::atspi_bus::{Connection, Message, MessageType, Type, Value};
 use rusty_gui::platform::atspi_map::{
     atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
 };
-use rusty_gui::platform::dbus::{Connection, Message, MessageType, Type, Value};
 use rusty_gui::{AccessibilityTree, LayoutNode, Rect, WidgetId, WidgetRole};
 use std::os::unix::net::UnixStream;
 

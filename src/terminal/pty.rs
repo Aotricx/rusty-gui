@@ -1,5 +1,140 @@
 //! Terminal transports. PTY reads never block the UI thread.
+//!
+//! `PosixPty` (Unix) and `ConPty` (Windows, `CreatePseudoConsole`) share one host-grade
+//! API, aliased as [`NativePty`]:
+//!
+//! * [`PtyCommand`] describes the program, arguments, working directory, environment and size.
+//! * `spawn_command(&cmd, waker)` starts it. The optional [`PtyWaker`] is called, from a
+//!   background thread, whenever output is queued, when the output ends and when the child
+//!   exits, so a host never polls. Wakes are coalesced: after one wake, call
+//!   `try_read` (or `wait_output`) to re-arm.
+//! * Output goes through a bounded queue ([`OUTPUT_QUEUE_BYTES`] at most): when the consumer
+//!   is slow the reader thread stalls, the kernel buffer fills and the child blocks in
+//!   `write`. Bytes are never dropped.
+//! * `pid()`, `signal_group(PtySignal)` (the whole process group on Unix, the whole job on
+//!   Windows), `exit_status()` / `wait_exit(timeout)` and `resize`.
 use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+#[cfg(any(unix, windows))]
+use std::time::Duration;
+
+/// Callback invoked from background threads when a PTY has output, ended its output or
+/// exited. Keep it quick; typically it wakes a window (`WindowHandle::waker`).
+pub type PtyWaker = Arc<dyn Fn() + Send + Sync>;
+
+/// Bytes read from the child per queue entry.
+const READ_CHUNK: usize = 16 * 1024;
+/// Queue entries; with [`READ_CHUNK`] this bounds buffered output.
+const QUEUE_CHUNKS: usize = 64;
+/// Upper bound of output held between the child and the consumer by this library
+/// (excluding the kernel's own pipe buffers).
+pub const OUTPUT_QUEUE_BYTES: usize = READ_CHUNK * QUEUE_CHUNKS;
+
+/// What to run in a PTY and how.
+///
+/// `TERM=xterm-256color` and `COLORTERM=truecolor` are set first, so entries in `env`
+/// override them; they are set even when `env_clear` is true. Pass an absolute `program`
+/// when `env_clear` is set, since `PATH` is then not inherited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PtyCommand {
+    /// Program to run.
+    pub program: String,
+    /// Arguments after the program name.
+    pub args: Vec<String>,
+    /// Working directory; the current one when `None`.
+    pub cwd: Option<PathBuf>,
+    /// Environment variables to set, in order.
+    pub env: Vec<(String, String)>,
+    /// Start from an empty environment instead of inheriting this process's.
+    pub env_clear: bool,
+    /// Terminal width in character cells.
+    pub cols: usize,
+    /// Terminal height in character cells.
+    pub rows: usize,
+}
+
+impl PtyCommand {
+    /// A command for `program` with no arguments, inheriting the environment, 80x24.
+    #[must_use]
+    pub fn new(program: impl Into<String>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            env_clear: false,
+            cols: 80,
+            rows: 24,
+        }
+    }
+    /// Appends arguments.
+    #[must_use]
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+    /// Sets the working directory.
+    #[must_use]
+    pub fn cwd(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(dir.into());
+        self
+    }
+    /// Sets one environment variable.
+    #[must_use]
+    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+    /// Chooses whether the parent environment is dropped first.
+    #[must_use]
+    pub fn env_clear(mut self, clear: bool) -> Self {
+        self.env_clear = clear;
+        self
+    }
+    /// Sets the initial size in character cells.
+    #[must_use]
+    pub fn size(mut self, cols: usize, rows: usize) -> Self {
+        self.cols = cols;
+        self.rows = rows;
+        self
+    }
+}
+
+/// A signal for the child's whole process group (Unix) or job (Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PtySignal {
+    /// Ask to terminate (`SIGTERM`; terminates the job on Windows).
+    Term,
+    /// Interrupt like Ctrl+C (`SIGINT`; sends the Ctrl+C character through the console on Windows).
+    Int,
+    /// Kill unconditionally (`SIGKILL`; terminates the job on Windows).
+    Kill,
+}
+
+/// How a PTY child ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PtyExit {
+    /// Exit code, when it exited normally.
+    pub code: Option<i32>,
+    /// Terminating signal number, when a signal ended it (Unix only).
+    pub signal: Option<i32>,
+}
+
+#[cfg(unix)]
+impl PtyExit {
+    fn from_status(status: std::process::ExitStatus) -> Self {
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+        Self {
+            code: status.code(),
+            signal,
+        }
+    }
+}
 
 /// Byte-oriented connection between a terminal and its child.
 pub trait Pty {
@@ -51,10 +186,22 @@ impl Pty for MemoryPty {
 
 #[cfg(unix)]
 pub use unix::PosixPty;
+#[cfg(windows)]
+pub use windows_pty::ConPty;
+
+/// The PTY implementation of the current platform.
+#[cfg(unix)]
+pub type NativePty = PosixPty;
+/// The PTY implementation of the current platform.
+#[cfg(windows)]
+pub type NativePty = ConPty;
 
 #[cfg(unix)]
 mod unix {
     use super::*;
+    use crate::platform::process::{
+        ExitInterrupt, ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, signal_process_group,
+    };
     use std::ffi::{CStr, c_int, c_ulong, c_void};
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
@@ -62,12 +209,12 @@ mod unix {
     use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt};
     use std::process::{Child, Command};
     use std::sync::{
-        Arc,
+        Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel},
     };
     use std::thread::{self, JoinHandle};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     mod abi {
@@ -118,7 +265,6 @@ mod unix {
         fn posix_openpt(flags: c_int) -> c_int;
         fn grantpt(fd: c_int) -> c_int;
         fn unlockpt(fd: c_int) -> c_int;
-        fn kill(pid: c_int, signal: c_int) -> c_int;
         fn setsid() -> c_int;
         #[cfg(target_os = "macos")]
         fn notify_is_valid_token(token: c_int) -> bool;
@@ -176,25 +322,79 @@ mod unix {
         Ok((master, slave))
     }
 
-    /// Unix PTY with a bounded output queue and an owned child session.
+    /// State shared with the reader and exit-watcher threads.
+    struct Shared {
+        /// A wake was issued and the consumer has not started draining since.
+        wake_pending: AtomicBool,
+        waker: Option<PtyWaker>,
+        exited: (Mutex<bool>, Condvar),
+    }
+    impl Shared {
+        fn wake(&self) {
+            if let Some(w) = &self.waker {
+                w();
+            }
+        }
+    }
+
+    /// Unix PTY with a bounded, back-pressured output queue and an owned child session.
+    ///
+    /// The child is a session leader (`setsid`) with the slave as controlling terminal, so
+    /// its process group id equals [`pid`](Self::pid) and [`signal_group`](Self::signal_group)
+    /// reaches every descendant that stayed in the group. Dropping the PTY hangs up and then
+    /// kills the group while the leader is still running.
     pub struct PosixPty {
         master: Option<File>,
         child: Option<Child>,
+        pid: u32,
         output: Option<Receiver<Vec<u8>>>,
         reader: Option<JoinHandle<()>>,
+        watcher: Option<(JoinHandle<()>, ExitInterrupt)>,
         stop: Arc<AtomicBool>,
+        shared: Arc<Shared>,
+        exit: Option<PtyExit>,
+        drained: bool,
     }
     impl PosixPty {
+        /// Upper bound of output this library buffers per PTY.
+        pub const OUTPUT_QUEUE_BYTES: usize = OUTPUT_QUEUE_BYTES;
+
         /// Run a program with the slave as controlling terminal and all three
         /// standard streams. The program is resolved using the caller's PATH.
+        ///
+        /// # Errors
+        /// Whatever creating the PTY or spawning the program reports.
         pub fn spawn(program: &str, args: &[&str], cols: usize, rows: usize) -> io::Result<Self> {
+            let cmd = PtyCommand::new(program)
+                .args(args.iter().copied())
+                .size(cols, rows);
+            Self::spawn_command(&cmd, None)
+        }
+
+        /// Starts `cmd`. `waker` is called on output, end of output and exit (see the
+        /// module docs).
+        ///
+        /// # Errors
+        /// Whatever creating the PTY or spawning the program reports.
+        pub fn spawn_command(cmd: &PtyCommand, waker: Option<PtyWaker>) -> io::Result<Self> {
             let (master, slave) = pair()?;
-            size(&master, cols, rows)?;
+            size(&master, cmd.cols, cmd.rows)?;
             let mut input = master.try_clone()?;
-            let mut cmd = Command::new(program);
-            cmd.args(args)
+            let mut command = Command::new(&cmd.program);
+            command.args(&cmd.args);
+            if cmd.env_clear {
+                command.env_clear();
+            }
+            command
                 .env("TERM", "xterm-256color")
-                .env("COLORTERM", "truecolor")
+                .env("COLORTERM", "truecolor");
+            for (key, value) in &cmd.env {
+                command.env(key, value);
+            }
+            if let Some(dir) = &cmd.cwd {
+                command.current_dir(dir);
+            }
+            command
                 .stdin(slave.try_clone()?)
                 .stdout(slave.try_clone()?)
                 .stderr(slave);
@@ -202,7 +402,7 @@ mod unix {
             // async-signal-safe descriptor/session setup runs after fork.
             // SAFETY: stdin already refers to the slave, no allocation or locks.
             unsafe {
-                cmd.pre_exec(|| {
+                command.pre_exec(|| {
                     check(setsid())?;
                     check(ioctl(0, abi::SET_CTTY, 0 as c_int))
                 });
@@ -216,20 +416,32 @@ mod unix {
             unsafe {
                 notify_is_valid_token(0);
             }
-            let child = cmd.spawn()?;
-            drop(cmd);
-            let (send, recv) = sync_channel(64);
+            let child = command.spawn()?;
+            drop(command);
+            let pid = child.id();
+            let (send, recv) = sync_channel::<Vec<u8>>(QUEUE_CHUNKS);
             let stop = Arc::new(AtomicBool::new(false));
+            let shared = Arc::new(Shared {
+                wake_pending: AtomicBool::new(false),
+                waker,
+                exited: (Mutex::new(false), Condvar::new()),
+            });
             let mut pty = Self {
                 master: Some(master),
                 child: Some(child),
+                pid,
                 reader: None,
+                watcher: None,
                 output: Some(recv),
                 stop: stop.clone(),
+                shared: shared.clone(),
+                exit: None,
+                drained: false,
             };
+            let reader_shared = shared.clone();
             pty.reader = Some(thread::Builder::new().name("pty-reader".into()).spawn(
                 move || {
-                    let mut buf = [0u8; 8192];
+                    let mut buf = vec![0u8; READ_CHUNK];
                     while !stop.load(Ordering::Acquire) {
                         match ready(input.as_raw_fd(), 1, 50) {
                             Ok(false) => continue,
@@ -240,8 +452,12 @@ mod unix {
                         match input.read(&mut buf) {
                             Ok(0) => break,
                             Ok(n) => {
+                                // Blocks while the queue is full: backpressure.
                                 if send.send(buf[..n].to_vec()).is_err() {
                                     break;
+                                }
+                                if !reader_shared.wake_pending.swap(true, Ordering::AcqRel) {
+                                    reader_shared.wake();
                                 }
                             }
                             Err(e)
@@ -255,20 +471,138 @@ mod unix {
                             Err(_) => break,
                         }
                     }
+                    drop(send);
+                    reader_shared.wake();
                 },
             )?);
+            let (watch, interrupt) = match ExitWatch::new(pid) {
+                Ok(pair) => pair,
+                Err(_) => ExitWatch::with_strategy(pid, WatchStrategy::Polling)?,
+            };
+            let watch_shared = shared;
+            pty.watcher = Some((
+                thread::Builder::new()
+                    .name("pty-exit".into())
+                    .spawn(move || {
+                        if matches!(watch.wait(), Ok(WaitOutcome::Exited)) {
+                            let (lock, cv) = &watch_shared.exited;
+                            *lock.lock().unwrap_or_else(|p| p.into_inner()) = true;
+                            cv.notify_all();
+                            watch_shared.wake();
+                        }
+                    })?,
+                interrupt,
+            ));
             Ok(pty)
+        }
+
+        /// Process id of the child, which is also its process group id.
+        #[must_use]
+        pub fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        /// Sends `signal` to the child's whole process group.
+        ///
+        /// This is allowed after the leader has exited, to reach survivors; it then fails
+        /// with `NotFound` once the group is empty.
+        ///
+        /// # Errors
+        /// `NotFound` when no process of the group is left, otherwise the OS error.
+        pub fn signal_group(&self, signal: PtySignal) -> io::Result<()> {
+            signal_process_group(
+                self.pid,
+                match signal {
+                    PtySignal::Term => GroupSignal::Term,
+                    PtySignal::Int => GroupSignal::Int,
+                    PtySignal::Kill => GroupSignal::Kill,
+                },
+            )
+        }
+
+        /// The child's exit status once it has exited (reaping it), else `None`.
+        pub fn exit_status(&mut self) -> Option<PtyExit> {
+            if self.exit.is_none() {
+                let status = self.child.as_mut()?.try_wait().ok()??;
+                self.exit = Some(PtyExit::from_status(status));
+            }
+            self.exit
+        }
+
+        /// Waits up to `timeout` for the child to exit, without polling.
+        pub fn wait_exit(&mut self, timeout: Duration) -> Option<PtyExit> {
+            let deadline = Instant::now() + timeout;
+            loop {
+                if let Some(status) = self.exit_status() {
+                    return Some(status);
+                }
+                let (lock, cv) = &self.shared.exited;
+                let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                let now = Instant::now();
+                if now >= deadline {
+                    return None;
+                }
+                if !*guard {
+                    let _ = cv.wait_timeout(guard, deadline - now);
+                } else {
+                    // Exited per the watcher; the zombie is reapable immediately.
+                    drop(guard);
+                    thread::yield_now();
+                }
+            }
+        }
+
+        /// Whether the output stream ended and everything queued has been read.
+        #[must_use]
+        pub fn output_closed(&self) -> bool {
+            self.drained
+        }
+
+        /// Like [`Pty::try_read`] but first waits up to `timeout` for output.
+        pub fn wait_output(&mut self, timeout: Duration) -> Vec<u8> {
+            self.shared.wake_pending.store(false, Ordering::Release);
+            let mut out = Vec::new();
+            let Some(rx) = &self.output else {
+                return out;
+            };
+            match rx.recv_timeout(timeout) {
+                Ok(chunk) => out.extend(chunk),
+                Err(RecvTimeoutError::Timeout) => return out,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.drained = true;
+                    return out;
+                }
+            }
+            self.drain_into(&mut out);
+            out
+        }
+
+        fn drain_into(&mut self, out: &mut Vec<u8>) {
+            let Some(rx) = &self.output else {
+                return;
+            };
+            // The queue is bounded, so draining it fully is bounded work; the cap only
+            // protects against a producer that refills as fast as we drain.
+            for _ in 0..QUEUE_CHUNKS * 2 {
+                match rx.try_recv() {
+                    Ok(chunk) => out.extend(chunk),
+                    Err(TryRecvError::Empty) => return,
+                    Err(TryRecvError::Disconnected) => {
+                        self.drained = true;
+                        return;
+                    }
+                }
+            }
+            // More may remain: make sure the consumer is called again.
+            self.shared.wake_pending.store(true, Ordering::Release);
+            self.shared.wake();
         }
     }
     impl Pty for PosixPty {
         fn try_read(&mut self) -> Vec<u8> {
+            self.shared.wake_pending.store(false, Ordering::Release);
             let mut out = Vec::new();
-            if let Some(rx) = &self.output {
-                // Bound work per frame even for a continuous producer.
-                for chunk in rx.try_iter().take(64) {
-                    out.extend(chunk);
-                }
-            }
+            self.drain_into(&mut out);
             out
         }
         fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
@@ -293,24 +627,17 @@ mod unix {
             size(master, cols, rows)
         }
         fn is_alive(&mut self) -> bool {
-            self.child.as_mut().is_some_and(running)
+            self.exit_status().is_none()
         }
         fn needs_poll(&mut self) -> bool {
-            self.is_alive() || self.reader.as_ref().is_some_and(|t| !t.is_finished())
-        }
-    }
-    // Child::try_wait uses waitpid(WNOHANG) and caches an observed exit.
-    // Never signal a cached (potentially recycled) PID.
-    fn running(child: &mut Child) -> bool {
-        match child.try_wait() {
-            Ok(status) => status.is_none(),
-            Err(error) => error.kind() == io::ErrorKind::Interrupted,
+            self.is_alive()
+                || !self.drained && self.reader.as_ref().is_some_and(|t| !t.is_finished())
         }
     }
 
-    fn reap_within(child: &mut Child, budget: Duration) -> bool {
+    fn reap_within(pty: &mut PosixPty, budget: Duration) -> bool {
         let start = Instant::now();
-        while running(child) {
+        while pty.exit_status().is_none() {
             if start.elapsed() >= budget {
                 return false;
             }
@@ -322,38 +649,660 @@ mod unix {
     impl Drop for PosixPty {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
+            if let Some((handle, interrupt)) = self.watcher.take() {
+                interrupt.interrupt();
+                let _ = handle.join();
+            }
             self.output.take(); // unblock a full queue before joining
             if let Some(reader) = self.reader.take() {
                 // The reader has a 50 ms poll timeout and nonblocking reads.
                 let _ = reader.join();
             }
-            // Close both master handles before waiting. A child blocked on
-            // terminal output may otherwise never finish tearing down its tty.
+            // Close the master before waiting. A child blocked on terminal output may
+            // otherwise never finish tearing down its tty.
             self.master.take();
-            let Some(mut child) = self.child.take() else {
-                return;
-            };
-            if !running(&mut child) {
+            if self.exit_status().is_some() {
                 return;
             }
-            const SIGHUP: c_int = 1;
-            // SAFETY: this is our unreaped child, not a process group.
-            unsafe { kill(child.id() as c_int, SIGHUP) };
-            if reap_within(&mut child, Duration::from_millis(100)) {
+            // The leader is unreaped, so its pid (and group id) cannot be recycled.
+            let _ = signal_process_group(self.pid, GroupSignal::Hup);
+            if reap_within(self, Duration::from_millis(100)) {
+                let _ = signal_process_group(self.pid, GroupSignal::Kill);
                 return;
             }
-            let _ = child.kill();
-            if !reap_within(&mut child, Duration::from_millis(250)) {
+            let _ = signal_process_group(self.pid, GroupSignal::Kill);
+            if !reap_within(self, Duration::from_millis(250)) {
                 // A task stuck in kernel I/O can outlive SIGKILL. Retain
                 // ownership until it exits without blocking the UI thread.
-                let _ = thread::Builder::new()
-                    .name("pty-reaper".into())
-                    .spawn(move || {
-                        while running(&mut child) {
-                            thread::sleep(Duration::from_millis(100));
-                        }
-                    });
+                if let Some(mut child) = self.child.take() {
+                    let _ = thread::Builder::new()
+                        .name("pty-reaper".into())
+                        .spawn(move || {
+                            while child.try_wait().is_ok_and(|s| s.is_none()) {
+                                thread::sleep(Duration::from_millis(100));
+                            }
+                        });
+                }
             }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod windows_pty {
+    use super::*;
+    use crate::platform::process::Job;
+    use std::collections::BTreeMap;
+    use std::ffi::{OsStr, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::{
+        Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel},
+    };
+    use std::thread::{self, JoinHandle};
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Coord {
+        x: i16,
+        y: i16,
+    }
+    #[repr(C)]
+    struct StartupInfoW {
+        cb: u32,
+        reserved: *mut u16,
+        desktop: *mut u16,
+        title: *mut u16,
+        x: u32,
+        y: u32,
+        x_size: u32,
+        y_size: u32,
+        x_count: u32,
+        y_count: u32,
+        fill: u32,
+        flags: u32,
+        show: u16,
+        reserved2: u16,
+        reserved3: *mut u8,
+        std_input: Handle,
+        std_output: Handle,
+        std_error: Handle,
+    }
+    #[repr(C)]
+    struct StartupInfoExW {
+        info: StartupInfoW,
+        attributes: *mut c_void,
+    }
+    #[repr(C)]
+    struct ProcessInformation {
+        process: Handle,
+        thread: Handle,
+        process_id: u32,
+        thread_id: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreatePipe(
+            read: *mut Handle,
+            write: *mut Handle,
+            attrs: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn CreatePseudoConsole(
+            size: Coord,
+            input: Handle,
+            output: Handle,
+            flags: u32,
+            console: *mut Handle,
+        ) -> i32;
+        fn ResizePseudoConsole(console: Handle, size: Coord) -> i32;
+        fn ClosePseudoConsole(console: Handle);
+        fn InitializeProcThreadAttributeList(
+            list: *mut c_void,
+            count: u32,
+            flags: u32,
+            size: *mut usize,
+        ) -> i32;
+        fn UpdateProcThreadAttribute(
+            list: *mut c_void,
+            flags: u32,
+            attribute: usize,
+            value: *const c_void,
+            size: usize,
+            previous: *mut c_void,
+            returned: *mut usize,
+        ) -> i32;
+        fn DeleteProcThreadAttributeList(list: *mut c_void);
+        fn CreateProcessW(
+            application: *const u16,
+            command_line: *mut u16,
+            process_attrs: *const c_void,
+            thread_attrs: *const c_void,
+            inherit: i32,
+            flags: u32,
+            environment: *const c_void,
+            directory: *const u16,
+            startup: *const StartupInfoExW,
+            info: *mut ProcessInformation,
+        ) -> i32;
+        fn ResumeThread(thread: Handle) -> u32;
+        fn ReadFile(
+            file: Handle,
+            buffer: *mut c_void,
+            len: u32,
+            read: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            file: Handle,
+            buffer: *const c_void,
+            len: u32,
+            written: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+        fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x0002_0016;
+    const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+    const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    const WAIT_OBJECT_0: u32 = 0;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+    const STILL_ACTIVE: u32 = 259;
+
+    /// An owned kernel handle that is closed on drop.
+    struct Owned(Handle);
+    // SAFETY: kernel handles may be used and closed from any thread.
+    unsafe impl Send for Owned {}
+    // SAFETY: all operations on them are thread-safe syscalls.
+    unsafe impl Sync for Owned {}
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is owned and closed exactly once.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// Quotes one argument for a `CreateProcessW` command line (MSVCRT rules).
+    fn quote(arg: &str, out: &mut String) {
+        if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
+            out.push_str(arg);
+            return;
+        }
+        out.push('"');
+        let mut backslashes = 0;
+        for c in arg.chars() {
+            match c {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                _ => {
+                    out.extend(std::iter::repeat_n('\\', backslashes));
+                    out.push(c);
+                    backslashes = 0;
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', backslashes * 2));
+        out.push('"');
+    }
+
+    fn environment(cmd: &PtyCommand) -> Vec<u16> {
+        // Windows variable names are case-insensitive: key the map by upper case.
+        let mut vars: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut put = |k: &str, v: &str| {
+            vars.insert(k.to_uppercase(), (k.to_string(), v.to_string()));
+        };
+        if !cmd.env_clear {
+            for (k, v) in std::env::vars_os() {
+                put(&k.to_string_lossy(), &v.to_string_lossy());
+            }
+        }
+        put("TERM", "xterm-256color");
+        put("COLORTERM", "truecolor");
+        for (k, v) in &cmd.env {
+            put(k, v);
+        }
+        let mut block = Vec::new();
+        for (k, v) in vars.values() {
+            block.extend(format!("{k}={v}").encode_utf16());
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
+    fn coord(cols: usize, rows: usize) -> Coord {
+        let cells = |n: usize| n.clamp(1, i16::MAX as usize) as i16;
+        Coord {
+            x: cells(cols),
+            y: cells(rows),
+        }
+    }
+
+    struct Shared {
+        wake_pending: AtomicBool,
+        waker: Option<PtyWaker>,
+        exited: (Mutex<bool>, Condvar),
+    }
+    impl Shared {
+        fn wake(&self) {
+            if let Some(w) = &self.waker {
+                w();
+            }
+        }
+    }
+
+    /// Windows pseudo-console (ConPTY) with the same API as the Unix PTY.
+    ///
+    /// The child runs in a kill-on-close job object, so [`signal_group`](Self::signal_group)
+    /// with `Term` or `Kill` ends every descendant. `Int` writes Ctrl+C to the console input.
+    pub struct ConPty {
+        console: Handle,
+        input: Owned,
+        process: Owned,
+        job: Job,
+        pid: u32,
+        output: Option<Receiver<Vec<u8>>>,
+        reader: Option<JoinHandle<()>>,
+        watcher: Option<JoinHandle<()>>,
+        shared: Arc<Shared>,
+        exit: Option<PtyExit>,
+        drained: bool,
+    }
+    // SAFETY: the pseudo console handle is only used through thread-safe syscalls.
+    unsafe impl Send for ConPty {}
+
+    impl ConPty {
+        /// Upper bound of output this library buffers per PTY.
+        pub const OUTPUT_QUEUE_BYTES: usize = OUTPUT_QUEUE_BYTES;
+
+        /// Runs a program with the given size.
+        ///
+        /// # Errors
+        /// Whatever creating the pseudo console or the process reports.
+        pub fn spawn(program: &str, args: &[&str], cols: usize, rows: usize) -> io::Result<Self> {
+            let cmd = PtyCommand::new(program)
+                .args(args.iter().copied())
+                .size(cols, rows);
+            Self::spawn_command(&cmd, None)
+        }
+
+        /// Starts `cmd`; `waker` is called on output, end of output and exit.
+        ///
+        /// # Errors
+        /// Whatever creating the pseudo console or the process reports.
+        pub fn spawn_command(cmd: &PtyCommand, waker: Option<PtyWaker>) -> io::Result<Self> {
+            let null = std::ptr::null_mut();
+            let (mut in_read, mut in_write, mut out_read, mut out_write) = (null, null, null, null);
+            // SAFETY: out-pointers are live locals; null attributes request defaults.
+            unsafe {
+                if CreatePipe(&mut in_read, &mut in_write, std::ptr::null(), 0) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            let (in_read, input) = (Owned(in_read), Owned(in_write));
+            // SAFETY: as above.
+            unsafe {
+                if CreatePipe(&mut out_read, &mut out_write, std::ptr::null(), 0) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            let (out_read, out_write) = (Owned(out_read), Owned(out_write));
+            let mut console: Handle = null;
+            // SAFETY: both pipe ends are valid; the console handle is written on success.
+            let hr = unsafe {
+                CreatePseudoConsole(
+                    coord(cmd.cols, cmd.rows),
+                    in_read.0,
+                    out_write.0,
+                    0,
+                    &mut console,
+                )
+            };
+            if hr < 0 {
+                return Err(io::Error::from_raw_os_error(hr));
+            }
+            // The console now owns its ends of the pipes.
+            drop(in_read);
+            drop(out_write);
+
+            let spawned = Self::start_process(cmd, console);
+            let (process, pid, job) = match spawned {
+                Ok(v) => v,
+                Err(e) => {
+                    // SAFETY: valid console handle, closed once.
+                    unsafe { ClosePseudoConsole(console) };
+                    return Err(e);
+                }
+            };
+
+            let (send, recv) = sync_channel::<Vec<u8>>(QUEUE_CHUNKS);
+            let shared = Arc::new(Shared {
+                wake_pending: AtomicBool::new(false),
+                waker,
+                exited: (Mutex::new(false), Condvar::new()),
+            });
+            let reader_shared = shared.clone();
+            let read_handle = out_read;
+            let reader = thread::Builder::new()
+                .name("conpty-reader".into())
+                .spawn(move || {
+                    let read_handle = read_handle;
+                    let mut buf = vec![0u8; READ_CHUNK];
+                    loop {
+                        let mut n = 0u32;
+                        // SAFETY: buf is writable for its length; the handle is open.
+                        let ok = unsafe {
+                            ReadFile(
+                                read_handle.0,
+                                buf.as_mut_ptr().cast(),
+                                buf.len() as u32,
+                                &mut n,
+                                std::ptr::null_mut(),
+                            )
+                        };
+                        if ok == 0 || n == 0 {
+                            break;
+                        }
+                        // Blocks while the queue is full: backpressure.
+                        if send.send(buf[..n as usize].to_vec()).is_err() {
+                            break;
+                        }
+                        if !reader_shared.wake_pending.swap(true, Ordering::AcqRel) {
+                            reader_shared.wake();
+                        }
+                    }
+                    drop(send);
+                    reader_shared.wake();
+                })?;
+
+            let watch_shared = shared.clone();
+            let watch_process = Owned(process.0);
+            let watcher = thread::Builder::new()
+                .name("conpty-exit".into())
+                .spawn(move || {
+                    // SAFETY: the duplicate-free handle stays open until `Owned` drops below.
+                    unsafe { WaitForSingleObject(watch_process.0, INFINITE) };
+                    let (lock, cv) = &watch_shared.exited;
+                    *lock.lock().unwrap_or_else(|p| p.into_inner()) = true;
+                    cv.notify_all();
+                    watch_shared.wake();
+                    std::mem::forget(watch_process); // the ConPty owns and closes it
+                })?;
+            Ok(Self {
+                console,
+                input,
+                process,
+                job,
+                pid,
+                output: Some(recv),
+                reader: Some(reader),
+                watcher: Some(watcher),
+                shared,
+                exit: None,
+                drained: false,
+            })
+        }
+
+        fn start_process(cmd: &PtyCommand, console: Handle) -> io::Result<(Owned, u32, Job)> {
+            let mut size = 0usize;
+            // SAFETY: the first call only reports the required size.
+            unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
+            let mut list = vec![0u8; size];
+            let list_ptr = list.as_mut_ptr().cast::<c_void>();
+            // SAFETY: list has exactly the size reported above.
+            if unsafe { InitializeProcThreadAttributeList(list_ptr, 1, 0, &mut size) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: the console handle is passed by value as documented.
+            let updated = unsafe {
+                UpdateProcThreadAttribute(
+                    list_ptr,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                    console,
+                    std::mem::size_of::<Handle>(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            if updated == 0 {
+                let e = io::Error::last_os_error();
+                // SAFETY: initialised above.
+                unsafe { DeleteProcThreadAttributeList(list_ptr) };
+                return Err(e);
+            }
+            let mut line = String::new();
+            quote(&cmd.program, &mut line);
+            for a in &cmd.args {
+                line.push(' ');
+                quote(a, &mut line);
+            }
+            let mut line = wide(OsStr::new(&line));
+            let env = environment(cmd);
+            let dir = cmd.cwd.as_ref().map(|d| wide(d.as_os_str()));
+            // SAFETY: all-zero is a valid StartupInfoW (null pointers, zero numbers).
+            let mut startup: StartupInfoExW = unsafe { std::mem::zeroed() };
+            startup.info.cb = std::mem::size_of::<StartupInfoExW>() as u32;
+            startup.attributes = list_ptr;
+            // SAFETY: all-zero is a valid ProcessInformation.
+            let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
+            let job = Job::new()?;
+            // SAFETY: every pointer refers to a live, correctly laid out buffer.
+            let ok = unsafe {
+                CreateProcessW(
+                    std::ptr::null(),
+                    line.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                    env.as_ptr().cast(),
+                    dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
+                    &startup,
+                    &mut info,
+                )
+            };
+            let error = (ok == 0).then(io::Error::last_os_error);
+            // SAFETY: initialised above.
+            unsafe { DeleteProcThreadAttributeList(list_ptr) };
+            if let Some(e) = error {
+                return Err(e);
+            }
+            let process = Owned(info.process);
+            let thread = Owned(info.thread);
+            // Assign before resuming so no descendant can start outside the job.
+            if let Err(e) = job.assign(process.0) {
+                let _ = job.terminate();
+                return Err(e);
+            }
+            // SAFETY: valid suspended thread handle.
+            unsafe { ResumeThread(thread.0) };
+            Ok((process, info.process_id, job))
+        }
+
+        /// Process id of the child.
+        #[must_use]
+        pub fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        /// Signals the child's whole job: `Term` and `Kill` terminate every process in it,
+        /// `Int` sends Ctrl+C through the console input.
+        ///
+        /// # Errors
+        /// The OS error from the underlying call.
+        pub fn signal_group(&self, signal: PtySignal) -> io::Result<()> {
+            match signal {
+                PtySignal::Int => self.write_input(&[3]),
+                PtySignal::Term | PtySignal::Kill => self.job.terminate(),
+            }
+        }
+
+        fn write_input(&self, mut bytes: &[u8]) -> io::Result<()> {
+            while !bytes.is_empty() {
+                let mut n = 0u32;
+                // SAFETY: bytes is readable for its length.
+                let ok = unsafe {
+                    WriteFile(
+                        self.input.0,
+                        bytes.as_ptr().cast(),
+                        bytes.len() as u32,
+                        &mut n,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if n == 0 {
+                    return Err(io::ErrorKind::WriteZero.into());
+                }
+                bytes = &bytes[n as usize..];
+            }
+            Ok(())
+        }
+
+        /// The child's exit status once it has exited, else `None`.
+        pub fn exit_status(&mut self) -> Option<PtyExit> {
+            if self.exit.is_none() {
+                let mut code = 0u32;
+                // SAFETY: valid process handle and out-pointer.
+                if unsafe { GetExitCodeProcess(self.process.0, &mut code) } == 0
+                    || code == STILL_ACTIVE
+                {
+                    return None;
+                }
+                self.exit = Some(PtyExit {
+                    code: Some(code as i32),
+                    signal: None,
+                });
+            }
+            self.exit
+        }
+
+        /// Waits up to `timeout` for the child to exit, without polling.
+        pub fn wait_exit(&mut self, timeout: Duration) -> Option<PtyExit> {
+            let ms = timeout.as_millis().min(u128::from(INFINITE - 1)) as u32;
+            // SAFETY: valid process handle.
+            let r = unsafe { WaitForSingleObject(self.process.0, ms) };
+            if r == WAIT_OBJECT_0 {
+                return self.exit_status();
+            }
+            None
+        }
+
+        /// Whether the output stream ended and everything queued has been read.
+        #[must_use]
+        pub fn output_closed(&self) -> bool {
+            self.drained
+        }
+
+        /// Like [`Pty::try_read`] but first waits up to `timeout` for output.
+        pub fn wait_output(&mut self, timeout: Duration) -> Vec<u8> {
+            self.shared.wake_pending.store(false, Ordering::Release);
+            let mut out = Vec::new();
+            let Some(rx) = &self.output else {
+                return out;
+            };
+            match rx.recv_timeout(timeout) {
+                Ok(chunk) => out.extend(chunk),
+                Err(RecvTimeoutError::Timeout) => return out,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.drained = true;
+                    return out;
+                }
+            }
+            self.drain_into(&mut out);
+            out
+        }
+
+        fn drain_into(&mut self, out: &mut Vec<u8>) {
+            let Some(rx) = &self.output else {
+                return;
+            };
+            for _ in 0..QUEUE_CHUNKS * 2 {
+                match rx.try_recv() {
+                    Ok(chunk) => out.extend(chunk),
+                    Err(TryRecvError::Empty) => return,
+                    Err(TryRecvError::Disconnected) => {
+                        self.drained = true;
+                        return;
+                    }
+                }
+            }
+            self.shared.wake_pending.store(true, Ordering::Release);
+            self.shared.wake();
+        }
+    }
+
+    impl Pty for ConPty {
+        fn try_read(&mut self) -> Vec<u8> {
+            self.shared.wake_pending.store(false, Ordering::Release);
+            let mut out = Vec::new();
+            self.drain_into(&mut out);
+            out
+        }
+        fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.write_input(bytes)
+        }
+        fn resize(&mut self, cols: usize, rows: usize) -> io::Result<()> {
+            // SAFETY: valid console handle.
+            let hr = unsafe { ResizePseudoConsole(self.console, coord(cols, rows)) };
+            if hr < 0 {
+                Err(io::Error::from_raw_os_error(hr))
+            } else {
+                Ok(())
+            }
+        }
+        fn is_alive(&mut self) -> bool {
+            self.exit_status().is_none()
+        }
+        fn needs_poll(&mut self) -> bool {
+            self.is_alive()
+                || !self.drained && self.reader.as_ref().is_some_and(|t| !t.is_finished())
+        }
+    }
+
+    impl Drop for ConPty {
+        fn drop(&mut self) {
+            self.output.take(); // unblocks a reader stalled on a full queue
+            let _ = self.job.terminate();
+            let console = self.console as usize;
+            // ClosePseudoConsole can wait for pending output on older Windows builds, so
+            // never do it on the caller's thread. Closing ends the reader's pipe.
+            let reader = self.reader.take();
+            // The job kill makes the process exit promptly; the watcher must be done with
+            // the process handle before the fields close it.
+            if let Some(w) = self.watcher.take() {
+                let _ = w.join();
+            }
+            let _ = thread::Builder::new()
+                .name("conpty-close".into())
+                .spawn(move || {
+                    // SAFETY: the console handle is closed exactly once, here.
+                    unsafe { ClosePseudoConsole(console as Handle) };
+                    if let Some(r) = reader {
+                        let _ = r.join();
+                    }
+                });
         }
     }
 }

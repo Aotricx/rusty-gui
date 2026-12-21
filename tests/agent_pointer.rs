@@ -123,6 +123,7 @@ fn letterbox_clicks_cancel_outside_and_keyboard_matches_pointer() {
     for key in [Key::ArrowLeft, Key::Enter] {
         assert!(
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key,
                 modifiers: Modifiers::default()
             })

@@ -25,6 +25,7 @@ fn focus<'a>(w: &mut dyn Widget, ctx: UiContext<'a>) -> UiContext<'a> {
 fn press(w: &mut dyn Widget, ctx: &UiContext<'_>, key: Key) -> EventResponse {
     w.handle_event(
         &Event::KeyDown {
+            keypad: false,
             key,
             modifiers: Modifiers::default(),
         },
@@ -276,6 +277,7 @@ fn picker_drags_presets_and_hex_edits() {
     let hex = w.hex_bounds();
     click(&mut w, &ctx, hex);
     let select = Event::KeyDown {
+        keypad: false,
         key: Key::Character('a'),
         modifiers: Modifiers {
             ctrl: true,

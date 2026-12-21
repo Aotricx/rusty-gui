@@ -19,10 +19,26 @@ pub fn translate_virtual_key(vk: u32) -> Key {
         0x27 => Key::ArrowRight,
         0x28 => Key::ArrowDown,
         0x2e => Key::Delete,
+        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
+        0x2d => Key::Character('\u{f727}'),
+        0x70..=0x7b => Key::Character(char::from_u32(0xf704 + (vk - 0x70)).unwrap_or('\u{f704}')),
         0x20 | 0x30..=0x39 | 0x41..=0x5a => Key::Character((vk as u8 as char).to_ascii_lowercase()),
         0x60..=0x69 => Key::Character((vk as u8 - 0x30) as char),
+        0x6a => Key::Character('*'),
+        0x6b => Key::Character('+'),
+        0x6c => Key::Character(','),
+        0x6d => Key::Character('-'),
+        0x6e => Key::Character('.'),
+        0x6f => Key::Character('/'),
         _ => Key::Unknown,
     }
+}
+
+/// Whether a key message came from the numeric keypad: `VK_NUMPAD0`..`VK_DIVIDE`, or Enter
+/// with the extended-key bit (bit 24 of `lParam`) set.
+#[must_use]
+pub fn is_keypad_virtual_key(vk: u32, extended: bool) -> bool {
+    matches!(vk, 0x60..=0x6f) || (vk == 0x0d && extended)
 }
 
 /// Per-window decoder for UTF-16 WM_CHAR messages.
@@ -50,23 +66,31 @@ mod shared;
 #[cfg(target_os = "windows")]
 pub use shared::rgba_to_bgra;
 #[cfg(target_os = "windows")]
-pub use win32::run_window;
+pub use win32::{Win32WindowExecutor, run_window, run_windows};
+#[cfg(target_os = "windows")]
+#[path = "windows_dialogs.rs"]
+mod dialogs_impl;
+#[cfg(target_os = "windows")]
+pub(in crate::platform) use dialogs_impl::blocking_dialog;
 
 #[cfg(target_os = "windows")]
+#[allow(clashing_extern_declarations)] // the shared `platform::win32` helpers declare some of these with integer handles
 mod win32 {
     use super::{
-        Utf16Input,
-        shared::desktop::{FRAME_MS, Host, WHEEL_STEP},
+        Utf16Input, is_keypad_virtual_key,
+        shared::desktop::{Host, WHEEL_STEP},
         translate_virtual_key,
     };
     use crate::platform::windows_accessibility as ax;
     use crate::{
-        DragPhase, DropPayload, Event, Modifiers, MouseButton, Point, TouchPhase, Widget,
-        WindowConfig,
-        input::{CursorIcon, committed_text},
-        renderer::{PixelRect, crop_rect},
+        DragPhase, DropPayload, Event, Modifiers, MouseButton, Pixmap, Point, TouchPhase, Widget,
+        WindowConfig, WindowError, WindowId,
+        input::{CursorIcon, PointerKind, committed_text},
+        platform::{WindowChrome, WindowContent, WindowControl, WindowUpdates},
+        scene::Scene,
+        window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::ffi::{OsString, c_void};
     use std::os::windows::ffi::OsStringExt;
     use std::ptr::{null, null_mut};
@@ -208,7 +232,11 @@ mod win32 {
         fn DefWindowProcW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
         fn PostQuitMessage(code: i32);
         fn GetUpdateRgn(hwnd: Handle, region: Handle, erase: i32) -> i32;
-        fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
+        fn GetMessageTime() -> i32;
+        fn GetMessageExtraInfo() -> isize;
+        fn PostMessageW(hwnd: Handle, id: u32, w: usize, l: isize) -> i32;
+        fn GetDC(hwnd: Handle) -> Handle;
+        fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
         fn BeginPaint(hwnd: Handle, paint: *mut Paint) -> Handle;
         fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
         fn SetTimer(hwnd: Handle, id: usize, interval: u32, proc: *const c_void) -> usize;
@@ -221,12 +249,75 @@ mod win32 {
         fn ReleaseCapture() -> i32;
         fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
         fn SetCursor(cursor: Handle) -> Handle;
+        fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
+        fn SetWindowLongPtrW(hwnd: Handle, index: i32, value: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: Handle,
+            after: Handle,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
+        fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
+        fn IsZoomed(hwnd: Handle) -> i32;
+        fn SendMessageW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
+        fn GetWindowLongPtrW(hwnd: Handle, index: i32) -> isize;
+        fn SetForegroundWindow(hwnd: Handle) -> i32;
+        fn UpdateLayeredWindow(
+            hwnd: Handle,
+            dst_dc: Handle,
+            dst: *const WinPoint,
+            size: *const Extent,
+            src_dc: Handle,
+            src: *const WinPoint,
+            key: u32,
+            blend: *const Blend,
+            flags: u32,
+        ) -> i32;
+        fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
+        fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
+    }
+
+    /// `SIZE`.
+    #[repr(C)]
+    struct Extent {
+        cx: i32,
+        cy: i32,
+    }
+
+    /// `BLENDFUNCTION`.
+    #[repr(C)]
+    struct Blend {
+        op: u8,
+        flags: u8,
+        alpha: u8,
+        format: u8,
+    }
+
+    /// `MONITORINFO`.
+    #[repr(C)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: Handle,
+            attribute: u32,
+            value: *const c_void,
+            size: u32,
+        ) -> i32;
     }
 
     #[link(name = "gdi32")]
     unsafe extern "system" {
         fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> Handle;
-        fn DeleteObject(object: Handle) -> i32;
         fn GetRegionData(region: Handle, length: u32, data: *mut RegionData) -> u32;
         fn StretchDIBits(
             dc: Handle,
@@ -243,6 +334,18 @@ mod win32 {
             usage: u32,
             operation: u32,
         ) -> i32;
+        fn CreateCompatibleDC(dc: Handle) -> Handle;
+        fn DeleteDC(dc: Handle) -> i32;
+        fn CreateDIBSection(
+            dc: Handle,
+            info: *const BitmapInfoHeader,
+            usage: u32,
+            bits: *mut *mut c_void,
+            section: Handle,
+            offset: u32,
+        ) -> Handle;
+        fn SelectObject(dc: Handle, object: Handle) -> Handle;
+        fn DeleteObject(object: Handle) -> i32;
     }
 
     #[link(name = "shell32")]
@@ -258,7 +361,11 @@ mod win32 {
     const WM_SIZE: u32 = 0x05;
     const WM_SETFOCUS: u32 = 0x07;
     const WM_KILLFOCUS: u32 = 0x08;
+    const WM_CLOSE: u32 = 0x10;
     const WM_PAINT: u32 = 0x0f;
+    const WM_NCCALCSIZE: u32 = 0x83;
+    const WM_NCHITTEST: u32 = 0x84;
+    const WM_NCLBUTTONDOWN: u32 = 0xa1;
     const WM_SETCURSOR: u32 = 0x20;
     const WM_KEYDOWN: u32 = 0x100;
     const WM_KEYUP: u32 = 0x101;
@@ -290,6 +397,10 @@ mod win32 {
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
     const WM_DROPFILES: u32 = 0x233;
+    /// Posted from any thread by `WindowHandle` notifiers (`WM_APP + 1`).
+    const WM_WAKE: u32 = 0x8001;
+    /// Posted by [`Win32WindowExecutor::defer`] (`WM_APP + 2`).
+    const WM_DEFER: u32 = 0x8002;
     const WM_POINTERUPDATE: u32 = 0x245;
     const WM_POINTERDOWN: u32 = 0x246;
     const WM_POINTERUP: u32 = 0x247;
@@ -297,6 +408,62 @@ mod win32 {
     /// `POINTER_INPUT_TYPE` value of a finger contact.
     const PT_TOUCH: u32 = 2;
     const TIMER: usize = 1;
+    /// `WS_POPUP`: no frame, caption or border.
+    const STYLE_PANEL: u32 = 0x8000_0000;
+    const GWL_STYLE: i32 = -16;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOPMOST: u32 = 0x8;
+    const WS_EX_TRANSPARENT: u32 = 0x20;
+    const WS_EX_TOOLWINDOW: u32 = 0x80;
+    const WS_EX_LAYERED: u32 = 0x8_0000;
+    const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+    /// `WS_OVERLAPPEDWINDOW`: the system frame and caption.
+    const STYLE_NATIVE: u32 = 0x00cf0000;
+    /// `WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`: frameless
+    /// (the client area is the whole window, see `WM_NCCALCSIZE`) but still resizable,
+    /// snappable and minimizable.
+    const STYLE_CUSTOM: u32 = 0x800f0000;
+    /// Width of the invisible resize border of a frameless window, in pixels.
+    const RESIZE_BORDER: i32 = 6;
+
+    fn style_for(chrome: &WindowChrome) -> u32 {
+        if chrome.is_custom() {
+            STYLE_CUSTOM
+        } else {
+            STYLE_NATIVE
+        }
+    }
+
+    /// Tints the system caption (`DWMWA_CAPTION_COLOR`, Windows 11). Older systems ignore it.
+    fn tint_caption(hwnd: Handle, chrome: &WindowChrome) {
+        // COLORREF is 0x00BBGGRR; 0xFFFFFFFF is DWMWA_COLOR_DEFAULT.
+        let colorref: u32 = match chrome.title_bar_color {
+            Some(c) if !chrome.is_custom() => {
+                u32::from(c.b) << 16 | u32::from(c.g) << 8 | u32::from(c.r)
+            }
+            _ => 0xffff_ffff,
+        };
+        unsafe {
+            DwmSetWindowAttribute(hwnd, 35, (&raw const colorref).cast(), 4);
+        }
+    }
+
+    /// Message timestamp (ms since boot) and device kind of the mouse message being handled.
+    /// Touch and pen input synthesize mouse messages tagged with the `0xFF515700` signature
+    /// in the message extra info; bit `0x80` marks touch.
+    fn message_pointer() -> (u64, PointerKind) {
+        let (time, extra) = unsafe { (GetMessageTime(), GetMessageExtraInfo()) };
+        let kind = if (extra as usize & 0xffff_ff00) == 0xff51_5700 {
+            if extra as usize & 0x80 != 0 {
+                PointerKind::Touch
+            } else {
+                PointerKind::Pen
+            }
+        } else {
+            PointerKind::Mouse
+        };
+        (u64::from(time as u32), kind)
+    }
 
     fn modifiers() -> Modifiers {
         let down = |key| unsafe { GetKeyState(key) < 0 };
@@ -351,23 +518,133 @@ mod win32 {
         }
     }
 
+    /// A 32-bit top-down DIB section selected into a memory DC: the source of a layered
+    /// window's per-pixel-alpha update.
+    struct Surface {
+        dc: Handle,
+        bitmap: Handle,
+        previous: Handle,
+        bits: *mut u8,
+        width: u32,
+        height: u32,
+    }
+
+    impl Surface {
+        fn new(width: u32, height: u32) -> Option<Self> {
+            unsafe {
+                let dc = CreateCompatibleDC(null_mut());
+                if dc.is_null() {
+                    return None;
+                }
+                let info = BitmapInfoHeader {
+                    size: size_of::<BitmapInfoHeader>() as u32,
+                    width: width as i32,
+                    height: -(height as i32),
+                    planes: 1,
+                    bits: 32,
+                    ..Default::default()
+                };
+                let mut bits: *mut c_void = null_mut();
+                let bitmap = CreateDIBSection(dc, &info, 0, &mut bits, null_mut(), 0);
+                if bitmap.is_null() || bits.is_null() {
+                    DeleteDC(dc);
+                    return None;
+                }
+                let previous = SelectObject(dc, bitmap);
+                Some(Self {
+                    dc,
+                    bitmap,
+                    previous,
+                    bits: bits.cast(),
+                    width,
+                    height,
+                })
+            }
+        }
+    }
+
+    impl Drop for Surface {
+        fn drop(&mut self) {
+            unsafe {
+                SelectObject(self.dc, self.previous);
+                DeleteObject(self.bitmap);
+                DeleteDC(self.dc);
+            }
+        }
+    }
+
+    /// Copies the `rects` `(x, y, width, height)` of a `w` by `h` top-down BGRA frame to `dc`.
+    ///
+    /// # Safety
+    /// `dc` must be a live device context and `data` a full `w * h * 4` frame.
+    unsafe fn blit(dc: Handle, w: u32, h: u32, data: &[u8], rects: &[(u32, u32, u32, u32)]) {
+        if data.len() != w as usize * h as usize * 4 {
+            return;
+        }
+        let info = BitmapInfoHeader {
+            size: size_of::<BitmapInfoHeader>() as u32,
+            width: w as i32,
+            height: -(h as i32),
+            planes: 1,
+            bits: 32,
+            ..Default::default()
+        };
+        for &(x, y, rw, rh) in rects {
+            if rw == 0 || rh == 0 {
+                continue;
+            }
+            // BI_RGB, DIB_RGB_COLORS, SRCCOPY. The DIB is top-down, so source rows count from the
+            // top like the destination's.
+            unsafe {
+                StretchDIBits(
+                    dc,
+                    x as i32,
+                    y as i32,
+                    rw as i32,
+                    rh as i32,
+                    x as i32,
+                    y as i32,
+                    rw as i32,
+                    rh as i32,
+                    data.as_ptr().cast(),
+                    &info,
+                    0,
+                    0x00cc0020,
+                );
+            }
+        }
+    }
+
     struct Window {
+        id: WindowId,
         hwnd: Handle,
         host: Host,
         text: Utf16Input,
-        timer: bool,
+        /// Period of the running frame timer in milliseconds; zero when none runs.
+        timer: u32,
         error: Option<String>,
-        /// Reused staging buffer for the damaged sub-rectangle handed to GDI.
-        scratch: Vec<u8>,
+        /// Present only for panels, which are layered windows updated with per-pixel alpha.
+        layered: Option<Surface>,
+        /// Style and rectangle to restore when leaving fullscreen.
+        windowed: Option<(isize, Rect)>,
     }
 
     // One blocking message pump per calling thread. Never hold an exclusive
     // reference across DefWindowProcW, which can dispatch nested messages.
     thread_local! {
-        static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
+        static WINDOWS: RefCell<Vec<Window>> = const { RefCell::new(Vec::new()) };
+        /// Windows created and not yet destroyed on this thread.
+        static LIVE: Cell<usize> = const { Cell::new(0) };
     }
 
+    type Deferred = Box<dyn FnOnce(&mut Win32WindowExecutor) + Send>;
+    static DEFERRED: std::sync::Mutex<Vec<Deferred>> = std::sync::Mutex::new(Vec::new());
+    /// A live window of the running pump, which `defer` posts to (0 when none).
+    static NOTIFY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
     impl Window {
+        /// Answers `WM_PAINT`: the system lost part of the window, so the exposed rectangle is
+        /// sent again from the host's current frame.
         fn paint(&mut self) {
             unsafe {
                 // BeginPaint validates the update region and returns only its
@@ -388,57 +665,14 @@ mod win32 {
                 let mut paint: Paint = std::mem::zeroed();
                 let dc = BeginPaint(self.hwnd, &mut paint);
                 if !dc.is_null() {
-                    // Normally rendered in `sync`; this only covers state changed since.
-                    if self.host.dirty {
-                        if let Err(error) = self.host.render() {
-                            self.error = Some(error);
-                        }
-                    }
                     let (w, h, data) = self.host.pixels();
-                    for rect in parts.unwrap_or_else(|| std::slice::from_ref(&paint.rect)) {
-                        let x0 = rect.left.clamp(0, w as i32) as u32;
-                        let y0 = rect.top.clamp(0, h as i32) as u32;
-                        let x1 = rect.right.clamp(0, w as i32) as u32;
-                        let y1 = rect.bottom.clamp(0, h as i32) as u32;
-                        if x0 < x1 && y0 < y1 {
-                            let area = PixelRect {
-                                x: x0,
-                                y: y0,
-                                width: x1 - x0,
-                                height: y1 - y0,
-                            };
-                            let full = area.width == w && area.height == h;
-                            let pixels: *const c_void = if full {
-                                data.as_ptr().cast()
-                            } else {
-                                // Tightly packed copy: no ambiguity about DIB source origin.
-                                crop_rect(data, w, &area, &mut self.scratch);
-                                self.scratch.as_ptr().cast()
-                            };
-                            let info = BitmapInfoHeader {
-                                size: size_of::<BitmapInfoHeader>() as u32,
-                                width: area.width as i32,
-                                height: -(area.height as i32),
-                                planes: 1,
-                                bits: 32,
-                                ..Default::default()
-                            };
-                            // BI_RGB, DIB_RGB_COLORS, SRCCOPY, top-down rows.
-                            StretchDIBits(
-                                dc,
-                                area.x as i32,
-                                area.y as i32,
-                                area.width as i32,
-                                area.height as i32,
-                                0,
-                                0,
-                                area.width as i32,
-                                area.height as i32,
-                                pixels,
-                                &info,
-                                0,
-                                0x00cc0020,
-                            );
+                    for r in parts.unwrap_or_else(|| std::slice::from_ref(&paint.rect)) {
+                        let x = r.left.clamp(0, w as i32) as u32;
+                        let y = r.top.clamp(0, h as i32) as u32;
+                        let right = r.right.clamp(0, w as i32) as u32;
+                        let bottom = r.bottom.clamp(0, h as i32) as u32;
+                        if x < right && y < bottom {
+                            blit(dc, w, h, data, &[(x, y, right - x, bottom - y)]);
                         }
                     }
                 }
@@ -446,6 +680,125 @@ mod win32 {
             }
         }
 
+        /// Paints a pending frame and sends only the rectangles it changed to the window.
+        fn present(&mut self) {
+            unsafe {
+                let (w, h, rects, data) = self.host.paint_damage();
+                if rects.is_empty() {
+                    return;
+                }
+                let dc = GetDC(self.hwnd);
+                if !dc.is_null() {
+                    blit(dc, w, h, data, &rects);
+                    ReleaseDC(self.hwnd, dc);
+                }
+            }
+        }
+
+        /// Pushes the host's premultiplied frame to a layered panel with `UpdateLayeredWindow`.
+        fn present_layered(&mut self) {
+            let (w, h, data) = self.host.paint();
+            let stale = self
+                .layered
+                .as_ref()
+                .is_none_or(|surface| (surface.width, surface.height) != (w, h));
+            if stale {
+                self.layered = Surface::new(w, h);
+            }
+            let Some(surface) = &self.layered else {
+                self.error = Some("Could not allocate the panel surface".into());
+                return;
+            };
+            let blend = Blend {
+                op: 0, // AC_SRC_OVER
+                flags: 0,
+                alpha: 255,
+                format: 1, // AC_SRC_ALPHA: premultiplied per-pixel alpha
+            };
+            let size = Extent {
+                cx: w as i32,
+                cy: h as i32,
+            };
+            let origin = WinPoint::default();
+            unsafe {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), surface.bits, (w * h * 4) as usize);
+                // ULW_ALPHA = 2; a null destination position keeps the window where it is.
+                UpdateLayeredWindow(
+                    self.hwnd,
+                    null_mut(),
+                    null(),
+                    &size,
+                    surface.dc,
+                    &origin,
+                    0,
+                    &blend,
+                    2,
+                );
+            }
+        }
+
+        /// Applies title, chrome and control requests posted through the window handle.
+        fn apply(&mut self, updates: WindowUpdates) {
+            unsafe {
+                if let Some(title) = updates.title {
+                    SetWindowTextW(self.hwnd, wide(&title).as_ptr());
+                }
+                if let Some(chrome) = updates
+                    .chrome
+                    .filter(|_| self.host.kind() == WindowKind::Normal)
+                {
+                    // GWL_STYLE = -16; SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
+                    SetWindowLongPtrW(self.hwnd, -16, (style_for(&chrome) | 0x10000000) as isize);
+                    SetWindowPos(self.hwnd, null_mut(), 0, 0, 0, 0, 0x37);
+                    tint_caption(self.hwnd, &chrome);
+                }
+                for control in updates.controls {
+                    match control {
+                        WindowControl::Close => {
+                            PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+                        }
+                        WindowControl::Minimize => {
+                            ShowWindow(self.hwnd, 6); // SW_MINIMIZE
+                        }
+                        WindowControl::ToggleMaximize => {
+                            // SW_RESTORE when zoomed, SW_MAXIMIZE otherwise.
+                            let command = if IsZoomed(self.hwnd) != 0 { 9 } else { 3 };
+                            ShowWindow(self.hwnd, command);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Hit-test of the invisible resize border of a frameless window.
+        fn border_hit(&self, l: isize) -> isize {
+            const HTCLIENT: isize = 1;
+            unsafe {
+                if IsZoomed(self.hwnd) != 0 {
+                    return HTCLIENT;
+                }
+                let mut r = Rect::default();
+                if GetWindowRect(self.hwnd, &mut r) == 0 {
+                    return HTCLIENT;
+                }
+                let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+                let left = x < r.left + RESIZE_BORDER;
+                let right = x >= r.right - RESIZE_BORDER;
+                let top = y < r.top + RESIZE_BORDER;
+                let bottom = y >= r.bottom - RESIZE_BORDER;
+                match (left, right, top, bottom) {
+                    (true, _, true, _) => 13,
+                    (_, true, true, _) => 14,
+                    (true, _, _, true) => 16,
+                    (_, true, _, true) => 17,
+                    (true, ..) => 10,
+                    (_, true, ..) => 11,
+                    (_, _, true, _) => 12,
+                    (.., true) => 15,
+                    _ => HTCLIENT,
+                }
+            }
+        }
         /// Re-snapshots the UIA tree after layout; free until a UIA client first connects.
         fn refresh_accessibility(&mut self, force: bool) {
             if (force || ax::is_active()) && !self.hwnd.is_null() {
@@ -465,33 +818,32 @@ mod win32 {
 
         fn sync(&mut self) {
             unsafe {
-                if self.host.input.armed != self.timer {
-                    if self.timer {
-                        KillTimer(self.hwnd, TIMER);
-                        self.timer = false;
+                // Layout can discover animation work and change the tick period.
+                if self.host.dirty {
+                    self.refresh_accessibility(false);
+                    if matches!(self.host.kind(), WindowKind::Panel(_)) {
+                        self.present_layered();
                     } else {
-                        self.timer = SetTimer(self.hwnd, TIMER, FRAME_MS, null()) != 0;
-                        if !self.timer {
-                            self.error = Some("Could not start Win32 frame timer".into());
-                        }
+                        self.present();
                     }
                 }
-                if self.host.dirty {
-                    // Re-render only damaged tiles now, then invalidate just those rectangles
-                    // so WM_PAINT blits sub-rectangles instead of the whole client area.
-                    match self.host.render() {
-                        Ok(()) => {
-                            for r in self.host.damage_rects() {
-                                let rect = Rect {
-                                    left: r.x as i32,
-                                    top: r.y as i32,
-                                    right: (r.x + r.width) as i32,
-                                    bottom: (r.y + r.height) as i32,
-                                };
-                                InvalidateRect(self.hwnd, &rect, 0);
-                            }
+                let wanted = if self.host.input.armed {
+                    self.host.tick_period().as_millis().max(1) as u32
+                } else {
+                    0
+                };
+                if wanted != self.timer {
+                    if self.timer != 0 {
+                        KillTimer(self.hwnd, TIMER);
+                        self.timer = 0;
+                    }
+                    if wanted != 0 {
+                        // SetTimer replaces an existing timer with the same id.
+                        if SetTimer(self.hwnd, TIMER, wanted, null()) != 0 {
+                            self.timer = wanted;
+                        } else {
+                            self.error = Some("Could not start Win32 frame timer".into());
                         }
-                        Err(error) => self.error = Some(error),
                     }
                 }
                 let captured = GetCapture() == self.hwnd;
@@ -521,13 +873,13 @@ mod win32 {
                 });
                 return;
             }
-            self.host.dispatch(Event::PointerDown {
+            let mut handled = self.host.dispatch(Event::PointerDown {
                 pos,
                 button,
                 modifiers,
             });
             if matches!(id, WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK | WM_MBUTTONDBLCLK) {
-                self.host.dispatch(Event::MultiClick {
+                handled |= self.host.dispatch(Event::MultiClick {
                     pos,
                     button,
                     modifiers,
@@ -536,6 +888,13 @@ mod win32 {
             }
             if button == MouseButton::Right {
                 self.host.dispatch(Event::ContextMenu { pos });
+            }
+            // An unhandled press in a custom title bar band moves the window (HTCAPTION).
+            if !handled && id == WM_LBUTTONDOWN && self.host.is_title_bar(pos) {
+                unsafe {
+                    ReleaseCapture();
+                    SendMessageW(self.hwnd, WM_NCLBUTTONDOWN, 2, 0);
+                }
             }
         }
 
@@ -581,20 +940,45 @@ mod win32 {
         fn message(&mut self, id: u32, w: usize, l: isize) -> Option<isize> {
             let prev = self.host.input.cursor;
             let mut result = Some(0);
+            if (WM_MOUSEMOVE..=WM_MOUSEHWHEEL).contains(&id) {
+                let (time, kind) = message_pointer();
+                self.host.set_pointer(time, kind);
+            }
             match id {
                 WM_DESTROY => {
+                    if let Some(handle) = self.host.handle() {
+                        handle.close();
+                    }
                     ax::shutdown(self.hwnd);
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
                     unsafe {
-                        if self.timer {
+                        if self.timer != 0 {
                             KillTimer(self.hwnd, TIMER);
                         }
-                        PostQuitMessage(0);
                     }
                     self.hwnd = null_mut();
+                    // The loop ends with its last window.
+                    if LIVE.get() <= 1 {
+                        unsafe { PostQuitMessage(0) };
+                    }
+                    LIVE.set(LIVE.get().saturating_sub(1));
                     return Some(0);
+                }
+                WM_WAKE => {
+                    self.host.pump_wakes();
+                    let updates = self.host.take_updates();
+                    if !updates.is_empty() {
+                        self.apply(updates);
+                    }
+                }
+                WM_NCCALCSIZE if w != 0 && self.host.chrome().is_custom() => {
+                    // The client area is the whole window: no system caption or border.
+                    return Some(0);
+                }
+                WM_NCHITTEST if self.host.chrome().is_custom() => {
+                    return Some(self.border_hit(l));
                 }
                 WM_GETOBJECT if ax::is_root_request(l) => {
                     self.refresh_accessibility(true);
@@ -626,7 +1010,7 @@ mod win32 {
                     }
                     result = None;
                 }
-                WM_TIMER if w == TIMER && self.timer => self.host.tick(),
+                WM_TIMER if w == TIMER && self.timer != 0 => self.host.tick(),
                 WM_SETFOCUS => {
                     self.host.dispatch(Event::FocusGained);
                 }
@@ -661,9 +1045,14 @@ mod win32 {
                 }
                 WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
                     let key = translate_virtual_key(w as u32);
+                    let keypad = is_keypad_virtual_key(w as u32, l & (1 << 24) != 0);
                     let modifiers = modifiers();
                     let event = if matches!(id, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                        Event::KeyDown { key, modifiers }
+                        Event::KeyDown {
+                            key,
+                            modifiers,
+                            keypad,
+                        }
                     } else {
                         Event::KeyUp { key, modifiers }
                     };
@@ -703,11 +1092,22 @@ mod win32 {
     }
 
     unsafe extern "system" fn procedure(hwnd: Handle, id: u32, w: usize, l: isize) -> isize {
-        // Creation messages arrive before WINDOW is populated. User32 may also
+        if id == WM_DEFER {
+            // Run commands with no window borrowed: they open, move and close windows.
+            let callbacks = match DEFERRED.lock() {
+                Ok(mut queue) => std::mem::take(&mut *queue),
+                Err(_) => Vec::new(),
+            };
+            for callback in callbacks {
+                callback(&mut Win32WindowExecutor);
+            }
+            return 0;
+        }
+        // Creation messages arrive before the window is registered. User32 may also
         // reenter for cursor/capture changes or during a widget callback.
-        let reply = WINDOW.with(|slot| {
+        let reply = WINDOWS.with(|slot| {
             let mut guard = slot.try_borrow_mut().ok()?;
-            let window = guard.as_mut().filter(|window| window.hwnd == hwnd)?;
+            let window = guard.iter_mut().find(|window| window.hwnd == hwnd)?;
             let response =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| window.message(id, w, l)));
             match response {
@@ -736,10 +1136,35 @@ mod win32 {
         s.encode_utf16().filter(|u| *u != 0).chain([0]).collect()
     }
 
-    fn pump(hwnd: Handle) -> Result<(), String> {
+    /// Picks any live window for `defer` to post to, or 0 when none is left.
+    fn refresh_notify() {
+        let any = WINDOWS.with_borrow(|windows| {
+            windows
+                .iter()
+                .find(|w| !w.hwnd.is_null())
+                .map_or(0, |w| w.hwnd as usize)
+        });
+        NOTIFY.store(any, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn is_ours(hwnd: Handle) -> bool {
+        WINDOWS.with_borrow(|windows| windows.iter().any(|w| w.hwnd == hwnd))
+    }
+
+    fn pump() -> Result<(), String> {
         loop {
-            if let Some(error) = WINDOW.with_borrow_mut(|slot| slot.as_mut()?.error.take()) {
+            if let Some(error) =
+                WINDOWS.with_borrow_mut(|windows| windows.iter_mut().find_map(|w| w.error.take()))
+            {
                 return Err(error);
+            }
+            let removed = WINDOWS.with_borrow_mut(|windows| {
+                let before = windows.len();
+                windows.retain(|w| !w.hwnd.is_null());
+                before != windows.len()
+            });
+            if removed {
+                refresh_notify();
             }
             unsafe {
                 let mut msg: Message = std::mem::zeroed();
@@ -748,7 +1173,7 @@ mod win32 {
                     0 => return Ok(()),
                     _ => {}
                 }
-                if msg.hwnd == hwnd && msg.id == WM_KEYDOWN {
+                if msg.id == WM_KEYDOWN && is_ours(msg.hwnd) {
                     // As on AppKit, a consumed key must not also commit text.
                     if DispatchMessageW(&msg) == 0 {
                         TranslateMessage(&msg);
@@ -761,35 +1186,28 @@ mod win32 {
         }
     }
 
-    /// Opens a native Win32 widget window and pumps messages until it closes.
-    pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
-        if WINDOW.with(|slot| slot.try_borrow().map_or(true, |state| state.is_some())) {
-            return Err("A Win32 window is already running on this thread".into());
-        }
-        const STYLE: u32 = 0x00cf0000; // WS_OVERLAPPEDWINDOW
-        let name = wide("RustyGuiWindow");
-        let title = wide(&config.title);
-        let mut rect = Rect {
-            right: config.width as i32,
-            bottom: config.height as i32,
-            ..Default::default()
+    /// Where the window's top-left must be so its client area starts at `at`.
+    fn frame_origin(style: u32, ex_style: u32, at: Point) -> (i32, i32) {
+        let _ = ex_style;
+        let mut rect = Rect::default();
+        unsafe { AdjustWindowRect(&mut rect, style, 0) };
+        (at.x as i32 + rect.left, at.y as i32 + rect.top)
+    }
+
+    fn register_class(name: &[u16], instance: Handle) -> Result<(), String> {
+        let class = Class {
+            style: 8, // CS_DBLCLKS
+            procedure,
+            class_extra: 0,
+            window_extra: 0,
+            instance,
+            icon: null_mut(),
+            cursor: null_mut(),
+            background: null_mut(),
+            menu: null(),
+            name: name.as_ptr(),
         };
-        let host = Host::new(config, widget, reduced_motion().unwrap_or(false))?;
-        let _apartment = ComApartment(ax::initialize_thread());
         unsafe {
-            let instance = GetModuleHandleW(null());
-            let class = Class {
-                style: 8, // CS_DBLCLKS
-                procedure,
-                class_extra: 0,
-                window_extra: 0,
-                instance,
-                icon: null_mut(),
-                cursor: null_mut(),
-                background: null_mut(),
-                menu: null(),
-                name: name.as_ptr(),
-            };
             if RegisterClassW(&class) == 0 {
                 let error = std::io::Error::last_os_error();
                 if error.raw_os_error() != Some(1410) {
@@ -797,16 +1215,73 @@ mod win32 {
                     return Err(error.to_string());
                 }
             }
-            if AdjustWindowRect(&mut rect, STYLE, 0) == 0 {
-                return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+
+    /// Creates one window, shows it and registers it with the message pump.
+    fn open_window(
+        settings: WindowSettings,
+        content: WindowContent,
+    ) -> Result<WindowId, WindowError> {
+        let fail = |message: String| WindowError::CreationFailed(message);
+        let id = settings.id.unwrap_or_else(WindowId::next);
+        let chrome = settings.chrome;
+        let kind = settings.kind;
+        let position = settings.position;
+        let (width, height) = (settings.width as i32, settings.height as i32);
+        let title = wide(&settings.title);
+        let name = wide("RustyGuiWindow");
+        let (style, ex_style) = match kind {
+            WindowKind::Normal => (style_for(&chrome), 0),
+            WindowKind::Panel(panel) => (
+                STYLE_PANEL,
+                WS_EX_LAYERED
+                    | WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | if panel.focusable { 0 } else { WS_EX_NOACTIVATE }
+                    | if panel.click_through {
+                        WS_EX_TRANSPARENT
+                    } else {
+                        0
+                    },
+            ),
+        };
+        let mut rect = Rect {
+            right: width,
+            bottom: height,
+            ..Default::default()
+        };
+        let mut host = Host::with_content(settings, content).map_err(&fail)?;
+        host.update_motion(reduced_motion().unwrap_or(false));
+        unsafe {
+            let instance = GetModuleHandleW(null());
+            register_class(&name, instance).map_err(&fail)?;
+            // A frameless window's client area is the whole window.
+            if kind == WindowKind::Normal
+                && !chrome.is_custom()
+                && AdjustWindowRect(&mut rect, style, 0) == 0
+            {
+                return Err(fail(std::io::Error::last_os_error().to_string()));
             }
+            let (x, y) = position.map_or((i32::MIN, i32::MIN), |at| {
+                frame_origin(
+                    if kind == WindowKind::Normal && !chrome.is_custom() {
+                        style
+                    } else {
+                        0
+                    },
+                    ex_style,
+                    at,
+                )
+            });
             let hwnd = CreateWindowExW(
-                0,
+                ex_style,
                 name.as_ptr(),
                 title.as_ptr(),
-                STYLE,
-                i32::MIN,
-                i32::MIN,
+                style,
+                x,
+                y,
                 rect.right - rect.left,
                 rect.bottom - rect.top,
                 null_mut(),
@@ -815,33 +1290,317 @@ mod win32 {
                 null_mut(),
             );
             if hwnd.is_null() {
-                return Err(format!(
+                return Err(fail(format!(
                     "CreateWindowExW failed: {}. Use HeadlessHost for headless rendering.",
                     std::io::Error::last_os_error()
-                ));
+                )));
             }
             let mut window = Window {
+                id,
                 hwnd,
                 host,
-                timer: false,
+                timer: 0,
                 text: Utf16Input::default(),
                 error: None,
-                scratch: Vec::new(),
+                layered: None,
+                windowed: None,
             };
+            if let Some(handle) = window.host.handle() {
+                // PostMessageW is thread-safe; the address stays valid until `close()`.
+                let address = hwnd as usize;
+                handle.bind(std::sync::Arc::new(move || {
+                    PostMessageW(address as Handle, WM_WAKE, 0, 0);
+                }));
+            }
+            tint_caption(hwnd, &chrome);
+            LIVE.set(LIVE.get() + 1);
+            if kind == WindowKind::Normal {
+                DragAcceptFiles(hwnd, 1);
+            }
             window.sync();
-            WINDOW.set(Some(window));
-            DragAcceptFiles(hwnd, 1);
-            ShowWindow(hwnd, 5);
+            WINDOWS.with_borrow_mut(|windows| windows.push(window));
+            refresh_notify();
+            let passive = matches!(kind, WindowKind::Panel(p) if !p.focusable);
+            ShowWindow(hwnd, if passive { 4 } else { 5 }); // SW_SHOWNOACTIVATE / SW_SHOW
             UpdateWindow(hwnd);
-            let result = pump(hwnd);
-            // WM_DESTROY clears the handle. External WM_QUIT or pump errors
-            // still require teardown, without posting another WM_QUIT.
-            if let Some(window) = WINDOW.take() {
-                if !window.hwnd.is_null() {
-                    DestroyWindow(window.hwnd);
+            if kind != WindowKind::Normal {
+                // Layered windows get no WM_PAINT: draw the first frame now.
+                WINDOWS.with_borrow_mut(|windows| {
+                    if let Some(window) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
+                        window.present_layered();
+                    }
+                });
+            }
+        }
+        Ok(id)
+    }
+
+    /// Runs commands against the windows of a running Win32 message pump. Obtain one inside
+    /// the pump through [`Win32WindowExecutor::defer`].
+    pub struct Win32WindowExecutor;
+
+    impl Win32WindowExecutor {
+        /// Schedules `callback` on the pump thread. Call from any thread while it runs.
+        pub fn defer<F: FnOnce(&mut Self) + Send + 'static>(callback: F) {
+            if let Ok(mut queue) = DEFERRED.lock() {
+                queue.push(Box::new(callback));
+            }
+            let target = NOTIFY.load(std::sync::atomic::Ordering::SeqCst);
+            if target != 0 {
+                unsafe { PostMessageW(target as Handle, WM_DEFER, 0, 0) };
+            }
+        }
+
+        /// IDs of the open windows, in opening order.
+        pub fn ids(&self) -> Vec<WindowId> {
+            WINDOWS.with_borrow(|windows| {
+                windows
+                    .iter()
+                    .filter(|w| !w.hwnd.is_null())
+                    .map(|w| w.id)
+                    .collect()
+            })
+        }
+
+        /// Opens a window showing `content`.
+        pub fn open_content(
+            &mut self,
+            settings: WindowSettings,
+            content: WindowContent,
+        ) -> Result<WindowId, WindowError> {
+            open_window(settings, content)
+        }
+
+        fn hwnd(id: WindowId) -> Result<Handle, WindowError> {
+            WINDOWS
+                .with_borrow(|windows| windows.iter().find(|w| w.id == id).map(|w| w.hwnd))
+                .filter(|hwnd| !hwnd.is_null())
+                .ok_or(WindowError::UnknownWindow(id.0))
+        }
+
+        /// Runs `body` on the window with the registry borrowed. Never call a Win32 function
+        /// that dispatches messages from inside it.
+        fn with<R>(id: WindowId, body: impl FnOnce(&mut Window) -> R) -> Result<R, WindowError> {
+            WINDOWS
+                .with_borrow_mut(|windows| windows.iter_mut().find(|w| w.id == id).map(body))
+                .ok_or(WindowError::UnknownWindow(id.0))
+        }
+    }
+
+    impl WindowCommandExecutor for Win32WindowExecutor {
+        fn create(&mut self, settings: WindowSettings) -> Result<WindowId, WindowError> {
+            let scene = Scene::empty(settings.theme.palette.bg);
+            self.open_content(settings, WindowContent::Scene(scene))
+        }
+
+        fn screenshot(&mut self, id: WindowId) -> Result<Pixmap, WindowError> {
+            Self::with(id, |window| window.host.frame())
+        }
+
+        fn apply(&mut self, id: WindowId, action: WindowAction) -> Result<(), WindowError> {
+            let hwnd = Self::hwnd(id)?;
+            const SWP_NOSIZE: u32 = 0x1;
+            const SWP_NOMOVE: u32 = 0x2;
+            const SWP_NOZORDER: u32 = 0x4;
+            const SWP_NOACTIVATE: u32 = 0x10;
+            unsafe {
+                match action {
+                    WindowAction::Close => {
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    }
+                    WindowAction::Resize(size) => {
+                        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                        let mut rect = Rect {
+                            right: size.width as i32,
+                            bottom: size.height as i32,
+                            ..Default::default()
+                        };
+                        AdjustWindowRect(&mut rect, style, 0);
+                        SetWindowPos(
+                            hwnd,
+                            null_mut(),
+                            0,
+                            0,
+                            rect.right - rect.left,
+                            rect.bottom - rect.top,
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    WindowAction::SetTitle(title) => {
+                        SetWindowTextW(hwnd, wide(&title).as_ptr());
+                    }
+                    WindowAction::Focus => {
+                        ShowWindow(hwnd, 9); // SW_RESTORE
+                        SetForegroundWindow(hwnd);
+                    }
+                    WindowAction::RequestRedraw => {
+                        Self::with(id, |window| {
+                            window.host.dirty = true;
+                            window.sync();
+                        })?;
+                    }
+                    WindowAction::SetFullscreen(on) => Self::fullscreen(id, hwnd, on)?,
+                    WindowAction::SetChrome(chrome) => {
+                        let normal = Self::with(id, |window| {
+                            window.host.set_chrome(chrome);
+                            window.host.kind() == WindowKind::Normal
+                        })?;
+                        if normal {
+                            SetWindowLongPtrW(
+                                hwnd,
+                                GWL_STYLE,
+                                (style_for(&chrome) | 0x1000_0000) as isize,
+                            );
+                            SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
+                            tint_caption(hwnd, &chrome);
+                        }
+                    }
+                    WindowAction::Minimize => {
+                        ShowWindow(hwnd, 6); // SW_MINIMIZE
+                    }
+                    WindowAction::Maximize => {
+                        ShowWindow(hwnd, 3); // SW_MAXIMIZE
+                    }
+                    WindowAction::MoveTo(at) => {
+                        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                        let (x, y) = frame_origin(style, ex_style, at);
+                        SetWindowPos(
+                            hwnd,
+                            null_mut(),
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    WindowAction::SetClickThrough(through) => {
+                        let style = Self::with(id, |window| match window.host.kind() {
+                            WindowKind::Panel(mut panel) => {
+                                panel.click_through = through;
+                                window.host.set_kind(WindowKind::Panel(panel));
+                                true
+                            }
+                            WindowKind::Normal => false,
+                        })?;
+                        if !style {
+                            return Err(WindowError::CreationFailed(
+                                "Only panel windows can be click-through".into(),
+                            ));
+                        }
+                        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                        let ex_style = if through {
+                            ex_style | WS_EX_TRANSPARENT
+                        } else {
+                            ex_style & !WS_EX_TRANSPARENT
+                        };
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style as isize);
+                    }
                 }
             }
-            result
+            Ok(())
         }
+    }
+
+    impl Win32WindowExecutor {
+        /// Enters or leaves borderless fullscreen on the window's monitor, remembering the
+        /// windowed style and rectangle.
+        fn fullscreen(id: WindowId, hwnd: Handle, on: bool) -> Result<(), WindowError> {
+            unsafe {
+                if on {
+                    let mut rect = Rect::default();
+                    GetWindowRect(hwnd, &mut rect);
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    let mut info = MonitorInfo {
+                        size: size_of::<MonitorInfo>() as u32,
+                        monitor: Rect::default(),
+                        work: Rect::default(),
+                        flags: 0,
+                    };
+                    // MONITOR_DEFAULTTONEAREST = 2.
+                    if GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut info) == 0 {
+                        return Err(WindowError::CreationFailed(
+                            std::io::Error::last_os_error().to_string(),
+                        ));
+                    }
+                    let first = Self::with(id, |window| {
+                        let first = window.windowed.is_none();
+                        if first {
+                            window.windowed = Some((style, rect));
+                        }
+                        first
+                    })?;
+                    if first {
+                        SetWindowLongPtrW(hwnd, GWL_STYLE, (STYLE_PANEL | 0x1000_0000) as isize);
+                        let m = info.monitor;
+                        // SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
+                        SetWindowPos(
+                            hwnd,
+                            null_mut(),
+                            m.left,
+                            m.top,
+                            m.right - m.left,
+                            m.bottom - m.top,
+                            0x34,
+                        );
+                    }
+                } else if let Some((style, rect)) = Self::with(id, |window| window.windowed.take())?
+                {
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                    SetWindowPos(
+                        hwnd,
+                        null_mut(),
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        0x34,
+                    );
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Opens Win32 windows and pumps messages until the last one closes. Windows may be
+    /// normal or layered overlay panels.
+    pub fn run_windows(
+        windows: impl IntoIterator<Item = (WindowSettings, WindowContent)>,
+    ) -> Result<(), String> {
+        if WINDOWS.with(|slot| slot.try_borrow().map_or(true, |state| !state.is_empty())) {
+            return Err("Win32 windows are already running on this thread".into());
+        }
+        let mut windows = windows.into_iter().peekable();
+        if windows.peek().is_none() {
+            return Ok(());
+        }
+        let _apartment = ComApartment(ax::initialize_thread());
+        let mut executor = Win32WindowExecutor;
+        for (settings, content) in windows {
+            executor
+                .open_content(settings, content)
+                .map_err(|e| e.to_string())?;
+        }
+        let result = pump();
+        // WM_DESTROY clears each handle. External WM_QUIT or pump errors still require
+        // teardown of what remains.
+        let remaining = WINDOWS.take();
+        for window in remaining {
+            if !window.hwnd.is_null() {
+                unsafe { DestroyWindow(window.hwnd) };
+            }
+        }
+        LIVE.set(0);
+        NOTIFY.store(0, std::sync::atomic::Ordering::SeqCst);
+        result
+    }
+
+    /// Opens a native Win32 widget window and pumps messages until it closes.
+    pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
+        run_windows([(
+            WindowSettings::from(config),
+            WindowContent::Widget(Box::new(widget)),
+        )])
     }
 }

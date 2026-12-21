@@ -1334,7 +1334,7 @@ impl Widget for DocumentTabs {
                 self.down = None;
                 self.hover = None;
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => match key {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => match key {
                 Key::ArrowDown if !self.items.is_empty() => {
                     return self.start_search(ctx);
                 }

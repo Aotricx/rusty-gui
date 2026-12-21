@@ -54,6 +54,7 @@ fn key(w: &mut FileTree, c: &UiContext<'_>, key: Key) {
     assert!(
         w.handle_event(
             &Event::KeyDown {
+                keypad: false,
                 key,
                 modifiers: Modifiers::default()
             },

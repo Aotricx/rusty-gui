@@ -20,7 +20,7 @@ private var textBytes = 0
 private func shape(_ text: String, _ size: CGFloat, _ weight: Int) -> ShapedText {
     let key = TextKey(string: text, size: size, weight: weight)
     if let hit = textCache[key] { return hit }
-    let font = UIFont.systemFont(ofSize: size, weight: weight >= 600 ? .semibold : weight >= 500 ? .medium : .regular)
+    let font = UIFont.systemFont(ofSize: size, weight: weight >= 700 ? .bold : weight >= 600 ? .semibold : weight >= 500 ? .medium : .regular)
     let attributed = NSAttributedString(string: text, attributes: [
         .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
     ])

@@ -30,6 +30,7 @@ extension UIKey {
     var modifiers: Int32 {
         (modifierFlags.contains(.shift) ? 1 : 0) | (modifierFlags.contains(.control) ? 2 : 0)
         | (modifierFlags.contains(.alternate) ? 4 : 0) | (modifierFlags.contains(.command) ? 8 : 0)
+        | (modifierFlags.contains(.numericPad) ? 16 : 0)
     }
 }
 

@@ -457,6 +457,7 @@ impl Widget for Demo {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if ctx.is_focused(self.id) {
@@ -600,6 +601,7 @@ fn main() {
             // Show keyboard focus geometry: Tab into the conversation, then the first action.
             for _ in 0..6 {
                 host.dispatch(&Event::KeyDown {
+                    keypad: false,
                     key: Key::Tab,
                     modifiers: Modifiers::default(),
                 });

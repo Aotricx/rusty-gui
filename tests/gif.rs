@@ -352,3 +352,26 @@ fn painting_under_an_empty_clip_suspends_ticks() {
     h.record_scene();
     assert!(h.dispatch(&Event::Tick { dt_ms: 0. }).request_tick);
 }
+
+#[test]
+fn unrelated_partial_repaint_keeps_visible_gif_playing() {
+    use rusty_gui::paint::{FrameDamage, FramePainter};
+    let mut h = host(Some(0));
+    h.layout();
+    let mut painter = FramePainter::new();
+    let mut pixels = Pixmap::new(320, 240, 2.);
+    let paint = |canvas: &mut Canvas<'_>, color| {
+        canvas.clear(h.theme.palette.bg);
+        canvas.push_clip(Rect::new(50., 50., 220., 140.));
+        h.widget.paint(canvas, &h.context());
+        canvas.pop_clip();
+        canvas.fill_rect(Rect::new(2., 2., 4., 4.), color);
+    };
+    let mut full = Pixmap::new(320, 240, 2.);
+    paint(&mut full.canvas(), Color::WHITE);
+    painter.paint(&mut pixels, Color::BLACK, |c| paint(c, Color::BLACK));
+    let damage = painter.paint(&mut pixels, Color::BLACK, |c| paint(c, Color::WHITE));
+    assert!(matches!(damage, FrameDamage::Regions(_)));
+    assert!(h.dispatch(&Event::Tick { dt_ms: 100. }).needs_repaint);
+    assert!(pixels.data == full.data);
+}

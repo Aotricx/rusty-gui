@@ -12,7 +12,7 @@ One native UI thread owns an instance. A browser mount owns its own WebAssembly 
 
 ## Events
 
-The modifier mask uses Shift 1, Control 2, Alt 4 and Meta 8. Pointer coordinates are absolute. Scroll deltas advance the viewport in logical units.
+The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 for key presses. Pointer coordinates are absolute. Scroll deltas advance the viewport in logical units.
 
 | Kind | Input | Additional data |
 | --- | --- | --- |

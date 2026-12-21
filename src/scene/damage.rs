@@ -42,6 +42,7 @@ impl Damage {
 pub struct DamageTracker {
     previous: Option<Scene>,
     force_full: bool,
+    font_generation: u64,
 }
 
 impl DamageTracker {
@@ -51,6 +52,7 @@ impl DamageTracker {
         Self {
             previous: None,
             force_full: false,
+            font_generation: 0,
         }
     }
 
@@ -70,7 +72,11 @@ impl DamageTracker {
     /// and returns the resulting [`Damage`].
     #[must_use]
     pub fn compute(&mut self, current: &Scene) -> Damage {
-        let damage = if self.force_full {
+        // Text primitives retain their strings when the selected family changes.
+        let generation = crate::font::generation();
+        let fonts_changed = self.font_generation != generation;
+        self.font_generation = generation;
+        let damage = if self.force_full || fonts_changed {
             self.force_full = false;
             Damage::Full
         } else if let Some(prev) = &self.previous {

@@ -288,6 +288,7 @@ fn subscription_events_keyboard_pointer_frames_and_with_config() {
 
     assert_eq!(
         manager.dispatch_event(&Event::KeyDown {
+            keypad: false,
             key: Key::Enter,
             modifiers: Modifiers::default(),
         }),
@@ -295,6 +296,7 @@ fn subscription_events_keyboard_pointer_frames_and_with_config() {
     );
     assert_eq!(
         manager.dispatch_event(&Event::KeyDown {
+            keypad: false,
             key: Key::Escape,
             modifiers: Modifiers::default(),
         }),

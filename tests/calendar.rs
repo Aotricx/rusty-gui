@@ -18,6 +18,7 @@ fn inline_month_survives_selection_navigation_and_focus_changes() {
             for key in [Key::PageDown, Key::Enter] {
                 assert!(
                     h.dispatch(&Event::KeyDown {
+                        keypad: false,
                         key,
                         modifiers: Modifiers::default()
                     })

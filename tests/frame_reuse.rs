@@ -666,6 +666,7 @@ fn run_seed(seed: u64, steps: usize, verify: bool) -> rusty_gui::tree::ReuseStat
                     &mut cand,
                     &mut refr,
                     &Event::KeyDown {
+                        keypad: false,
                         key: Key::Tab,
                         modifiers: mods,
                     },
@@ -677,6 +678,7 @@ fn run_seed(seed: u64, steps: usize, verify: bool) -> rusty_gui::tree::ReuseStat
                     &mut cand,
                     &mut refr,
                     &Event::KeyDown {
+                        keypad: false,
                         key: Key::Tab,
                         modifiers: shift,
                     },
@@ -694,6 +696,7 @@ fn run_seed(seed: u64, steps: usize, verify: bool) -> rusty_gui::tree::ReuseStat
                     &mut cand,
                     &mut refr,
                     &Event::KeyDown {
+                        keypad: false,
                         key,
                         modifiers: mods,
                     },
@@ -1117,6 +1120,7 @@ fn press(h: &mut ApplicationHost<ProbeApp>, p: Point) {
 }
 fn tab(h: &mut ApplicationHost<ProbeApp>) {
     h.dispatch(&Event::KeyDown {
+        keypad: false,
         key: Key::Tab,
         modifiers: Modifiers::default(),
     });
@@ -1546,6 +1550,7 @@ fn key_scope_discovery_is_replayed_from_the_subtree_cache() {
         h.set_reuse_verification(verify);
         h.scene(240, 160, 1., false).expect("scene");
         h.dispatch(&Event::KeyDown {
+            keypad: false,
             key: Key::Tab,
             modifiers: Modifiers::default(),
         });

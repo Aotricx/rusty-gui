@@ -689,7 +689,7 @@ impl Widget for FileBrowser {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let child = self.context(ctx);
         let mut response = EventResponse::IGNORED;
-        if let Event::KeyDown { key, modifiers } = e {
+        if let Event::KeyDown { key, modifiers, .. } = e {
             if ctx.is_focused(self.id) {
                 match key {
                     Key::Escape if self.preview.is_some() => {
@@ -733,6 +733,7 @@ impl Widget for FileBrowser {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !response.handled && ctx.is_focused(self.id) {

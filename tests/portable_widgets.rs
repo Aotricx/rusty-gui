@@ -35,6 +35,7 @@ fn public_widgets_accept_the_portable_host() {
         Text, TextEditor, TextBox, ThemeSelector, Themer<Text>, Checkbox, Radio, Switch, Tooltip,
         Transition, VerticalSlider, VirtualList, ControlBar, ThreadSidebar, ChangeReview,
         AgentPointer, DesktopView, FilePreview, FileCollection, FileBrowser,
+        ActionStrip, BalancedGrid, CodeEditor, CommitGraph, DiffView, RichTextEditor, TitleBar,
     );
 }
 
@@ -95,9 +96,54 @@ fn terminal_accepts_ime_and_clipboard_without_a_local_pty() {
     input(&mut h, 23, " file", 0);
     input(&mut h, 7, "Enter", 0);
     assert_eq!(h.host.widget.take_input(), "月 file\r".as_bytes());
+    h.host.widget.feed_bytes(b"\x1b=");
+    input(&mut h, 7, "Enter", 16);
+    input(&mut h, 7, "Enter", 0);
+    assert_eq!(h.host.widget.take_input(), b"\x1bOM\r");
     h.event(14, 0., 0., 0., 0., 0);
     h.frame();
     assert!(h.caret().is_none());
+}
+
+#[test]
+fn portable_editors_publish_committed_text_and_utf16_selection() {
+    let mut rich = mount(RichTextEditor::new(), 240.);
+    tap(&mut rich, Point::new(80., 36.));
+    commit(&mut rich, "月🌗");
+    assert_eq!(rich.host.widget.doc().plain_text(), "月🌗");
+    assert_eq!(rich.document(), Some(("月🌗", 3..3)));
+
+    let mut code = mount(CodeEditor::new("", rusty_gui::syntax::Lang::Plain), 320.);
+    tap(&mut code, Point::new(80., 36.));
+    commit(&mut code, "月🌗");
+    assert_eq!(code.host.widget.text(), "月🌗");
+    assert_eq!(code.document(), Some(("月🌗", 3..3)));
+    let session = code.editor_id();
+    input(&mut code, 7, "h", 8);
+    assert!(code.host.widget.find_open());
+    assert_ne!(code.editor_id(), session);
+    commit(&mut code, "月");
+    assert_eq!(code.document(), Some(("月", 1..1)));
+    let search = code.editor_id();
+    input(&mut code, 7, "Tab", 0);
+    assert_ne!(code.editor_id(), search);
+    commit(&mut code, "日");
+    assert_eq!(code.document(), Some(("日", 1..1)));
+    assert_eq!(code.host.widget.text(), "月🌗");
+}
+
+#[test]
+fn read_only_code_has_no_keyboard_except_inside_search() {
+    let view = CodeEditor::new("example", rusty_gui::syntax::Lang::Plain).read_only(true);
+    let mut code = mount(view, 320.);
+    tap(&mut code, Point::new(80., 36.));
+    assert!(code.caret().is_none());
+    input(&mut code, 7, "f", 8);
+    assert!(code.caret().is_some());
+    commit(&mut code, "ex");
+    assert_eq!(code.document(), Some(("ex", 2..2)));
+    input(&mut code, 7, "Escape", 0);
+    assert!(code.caret().is_none());
 }
 
 #[test]

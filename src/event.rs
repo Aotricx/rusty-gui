@@ -125,6 +125,8 @@ pub enum DragPhase {
 /// Payload carried by an OS drag-and-drop operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropPayload {
+    /// Encoded PNG from an image drag without a file path.
+    Png(Vec<u8>),
     /// One or more filesystem paths dropped from the OS.
     Files(Vec<PathBuf>),
     /// Plain UTF-8 text dropped from another application.
@@ -157,6 +159,24 @@ pub enum ImeEvent {
     End,
     /// Cancels the active composition session and restores pre-composition text.
     Cancel,
+}
+
+impl Event {
+    /// Logical window position carried by pointer-addressed events (move, press, release,
+    /// scroll, multi-click, context menu and file drop), or `None` for the rest.
+    #[must_use]
+    pub fn pointer_position(&self) -> Option<Point> {
+        match *self {
+            Self::PointerMove(pos)
+            | Self::PointerDown { pos, .. }
+            | Self::PointerUp { pos, .. }
+            | Self::Scroll { pos, .. }
+            | Self::MultiClick { pos, .. }
+            | Self::ContextMenu { pos }
+            | Self::FileDrop { pos, .. } => Some(pos),
+            _ => None,
+        }
+    }
 }
 
 /// Platform-neutral UI event dispatched into the widget tree.
@@ -257,6 +277,9 @@ pub enum Event {
         key: Key,
         /// Active modifiers.
         modifiers: Modifiers,
+        /// The key is on the numeric keypad (digits, operators, `Enter`, decimal point).
+        /// `key` is the same as for the main block so shortcuts and text entry are unchanged.
+        keypad: bool,
     },
     /// Key released.
     KeyUp {
@@ -296,6 +319,60 @@ pub enum Event {
         /// Elapsed time since previous tick in milliseconds.
         dt_ms: f32,
     },
+    /// Another thread woke this window through a `WindowHandle`. Coalesced: one event may
+    /// represent many wake requests.
+    Wake,
+    /// Application-defined event posted from any thread through a `WindowHandle`.
+    User(UserEvent),
+    /// A non-blocking native file dialog finished.
+    FileDialog(FileDialogEvent),
+}
+
+/// Application-defined payload carried by [`Event::User`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserEvent {
+    /// Application-chosen discriminator.
+    pub tag: u64,
+    /// Free-form payload.
+    pub data: String,
+}
+
+/// Identifies one asynchronous file dialog request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DialogRequestId(u64);
+
+impl DialogRequestId {
+    /// Allocates a fresh, process-unique request id.
+    #[must_use]
+    pub fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Raw numeric value.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// How a native file dialog ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogOutcome {
+    /// The user chose one or more paths (exactly one for single-selection kinds).
+    Picked(Vec<PathBuf>),
+    /// The user cancelled.
+    Cancelled,
+    /// The dialog could not be shown or read.
+    Failed(String),
+}
+
+/// Result of an asynchronous file dialog, delivered as [`Event::FileDialog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDialogEvent {
+    /// Request this result answers.
+    pub request: DialogRequestId,
+    /// What happened.
+    pub outcome: DialogOutcome,
 }
 
 /// Result returned by `Widget::handle_event`.

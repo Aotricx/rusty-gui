@@ -660,7 +660,7 @@ impl Widget for Conversation {
                 }
                 return resp;
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 return self.key(key, modifiers.shift, e, ctx);
             }
             _ => {}

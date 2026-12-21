@@ -183,6 +183,7 @@ pub(crate) struct Samples {
     pub(crate) selector: ThemeSelector,
     pub(crate) picker: ColorPicker,
     drafts: [Composer; 4],
+    model: ModelPicker,
     feedback: Badge,
     permission: AdaptivePanel<Confirmation>,
     files: [ArtifactCard; 4],
@@ -262,6 +263,7 @@ impl Samples {
             reviews: workspace::reviews(),
             review_index: 0,
             drafts,
+            model: workspace::models().with_layers(layers.clone()),
             feedback: Badge::new("Local demo"),
             permission: AdaptivePanel::new("Review request", workspace::permission())
                 .with_height_limit(theme.control_heights.touch)
@@ -1314,6 +1316,8 @@ impl GalleryApp {
             Some(&s.pick)
         } else if s.date.is_open() {
             Some(&s.date)
+        } else if s.model.is_open() {
+            Some(&s.model)
         } else if s.permission.is_open() {
             Some(&s.permission)
         } else {
@@ -1382,6 +1386,7 @@ impl GalleryApp {
             self.samples.docs.close_search();
             self.samples.teammate.close();
             self.samples.date.close();
+            self.samples.model.close();
             self.samples.permission.close();
             for composer in &mut self.samples.drafts {
                 composer.close();
@@ -1695,6 +1700,7 @@ impl Widget for GalleryApp {
         for w in &mut self.samples.drafts {
             w.set_viewport(self.body)
         }
+        self.samples.model.set_viewport(self.body);
         self.samples.permission.set_viewport(self.body);
         let gap = if single { s.s4 } else { s.s6 };
         let column = if single { width } else { (width - gap) * 0.5 };
@@ -1943,6 +1949,8 @@ impl Widget for GalleryApp {
                     &mut s.teammate
                 } else if id == s.date.id() {
                     &mut s.date
+                } else if id == s.model.id() {
+                    &mut s.model
                 } else if id == s.permission.id() {
                     &mut s.permission
                 } else if let Some(d) = s.drafts.iter_mut().find(|d| d.id() == id) {
@@ -2023,6 +2031,7 @@ impl Widget for GalleryApp {
         if let Event::KeyDown {
             key: Key::Tab,
             modifiers,
+            ..
         } = e
         {
             if !response.handled {

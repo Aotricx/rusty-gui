@@ -43,6 +43,7 @@ pub(super) fn weight(w: FontWeight) -> i32 {
         FontWeight::Regular => 400,
         FontWeight::Medium => 500,
         FontWeight::SemiBold => 600,
+        FontWeight::Bold => 700,
     }
 }
 pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
@@ -314,6 +315,7 @@ impl<W: Widget> PortableHost<W> {
                     7 => Event::KeyDown {
                         key: key(&text),
                         modifiers,
+                        keypad: mods & 16 != 0,
                     },
                     8 => Event::KeyUp {
                         key: key(&text),
@@ -345,6 +347,7 @@ impl<W: Widget> PortableHost<W> {
                         self.clip.clear();
                         CLIP.with_borrow_mut(|slot| *slot = Some((kind == 23).then_some(text)));
                         Event::KeyDown {
+                            keypad: false,
                             key: Key::Character(match kind {
                                 23 => 'v',
                                 24 => 'c',

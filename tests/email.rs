@@ -17,6 +17,7 @@ fn html_renders_inertly_and_only_supported_absolute_links_reach_the_host() {
     h.layout();
     for key in [Key::Tab, Key::Enter] {
         h.dispatch(&Event::KeyDown {
+            keypad: false,
             key,
             modifiers: Modifiers::default(),
         });

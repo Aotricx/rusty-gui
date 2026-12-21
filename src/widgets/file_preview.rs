@@ -348,7 +348,7 @@ impl Widget for FilePreview {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let child = self.context(ctx);
-        if let Event::KeyDown { key, modifiers } = *e {
+        if let Event::KeyDown { key, modifiers, .. } = *e {
             if !ctx.is_focused(self.id) {
                 return if self.tab_entry
                     && ctx.focused.is_none()

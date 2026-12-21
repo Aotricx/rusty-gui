@@ -183,7 +183,8 @@ final class EditorConnection extends BaseInputConnection {
     static boolean handle(RustView view, KeyEvent event) {
         int code = event.getKeyCode();
         int mods = (event.isShiftPressed() ? 1 : 0) | (event.isCtrlPressed() ? 2 : 0)
-            | (event.isAltPressed() ? 4 : 0) | (event.isMetaPressed() ? 8 : 0);
+            | (event.isAltPressed() ? 4 : 0) | (event.isMetaPressed() ? 8 : 0)
+            | (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN ? 16 : 0);
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN, shortcut = (mods & 10) != 0;
         String keyName = name(code);
         if (keyName != null) return view.key(down ? KEY_DOWN : KEY_UP, keyName, mods);

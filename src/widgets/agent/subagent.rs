@@ -348,7 +348,7 @@ impl Widget for Subagent {
                     None => EventResponse::IGNORED,
                 }
             }
-            Event::KeyDown { key, modifiers } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 let cur = self.focus.unwrap_or(0).min(self.calls.len());
                 let r = self.forward(cur, e, ctx);
                 if r.handled || (r.needs_repaint && *key != Key::Tab) {

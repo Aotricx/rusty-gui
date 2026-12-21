@@ -350,6 +350,7 @@ impl Widget for Showcase {
             if let Event::KeyDown {
                 key: Key::Tab,
                 modifiers,
+                ..
             } = event
             {
                 let widgets = self.controls();

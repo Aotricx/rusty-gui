@@ -76,6 +76,7 @@ fn time_finder_combines_busy_intervals_and_offers_selectable_openings() {
             h.focused = Some(h.widget.id());
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             h.dispatch(&Event::KeyDown {
+                keypad: false,
                 key: Key::Enter,
                 modifiers: Modifiers::default(),
             });
@@ -97,6 +98,7 @@ fn range_indicator_clears_the_button_and_keyboard_focus_ring() {
                 if label == "Week" {
                     for key in [Key::Tab, Key::Enter] {
                         h.dispatch(&Event::KeyDown {
+                            keypad: false,
                             key,
                             modifiers: Modifiers::default(),
                         });

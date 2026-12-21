@@ -66,6 +66,11 @@ mod web {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn pointer_timestamp() -> u64 {
+        rusty_gui::PointerInfo::now().time_ms
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn portable_count(start: bool) -> u32 {
         SURFACE.with_borrow_mut(|surface| {
             let flags = if start {

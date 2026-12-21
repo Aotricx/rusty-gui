@@ -69,6 +69,53 @@ impl TextSpan {
     }
 }
 
+/// How strongly a [`Highlight`] stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HighlightKind {
+    /// An ordinary match (for example every occurrence of a search term).
+    #[default]
+    Match,
+    /// The current match (for example the occurrence a search is focused on).
+    Active,
+}
+
+/// A background highlight over a byte range of the plain text, drawn under the text and
+/// under any selection. Ranges index [`RichText::plain_text`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlight {
+    /// UTF-8 byte range of the highlighted text.
+    pub range: Range<usize>,
+    /// Emphasis level.
+    pub kind: HighlightKind,
+}
+
+impl Highlight {
+    /// An ordinary match highlight over `range`.
+    #[must_use]
+    pub fn new(range: Range<usize>) -> Self {
+        Self {
+            range,
+            kind: HighlightKind::Match,
+        }
+    }
+
+    /// Marks this highlight as the current match.
+    #[must_use]
+    pub fn active(mut self) -> Self {
+        self.kind = HighlightKind::Active;
+        self
+    }
+
+    /// Theme-token background for this highlight over the page background.
+    fn background(&self, t: &crate::Theme) -> crate::Color {
+        let amount = match self.kind {
+            HighlightKind::Match => 0.28,
+            HighlightKind::Active => 0.55,
+        };
+        t.palette.bg.mix(t.palette.warning, amount)
+    }
+}
+
 struct Fragment {
     span: usize,
     bytes: Range<usize>,
@@ -94,6 +141,9 @@ pub struct RichText {
     activated: Option<u64>,
     pub(super) wrap: WrapMode,
     pub(super) ellipsis: bool,
+    font_size: Option<f32>,
+    scale: f32,
+    highlights: Vec<Highlight>,
     pub(super) center_single_line: bool,
 }
 impl RichText {
@@ -119,6 +169,9 @@ impl RichText {
             activated: None,
             wrap: WrapMode::Word,
             ellipsis: false,
+            font_size: None,
+            scale: 1.0,
+            highlights: vec![],
             center_single_line: false,
         }
     }
@@ -128,11 +181,103 @@ impl RichText {
         self.wrap = wrap;
         self
     }
+    /// Sets an explicit font size in logical pixels (for example `theme.type_scale.heading`),
+    /// replacing the theme's body copy size. Headings built this way stay selectable rich
+    /// text with links, spans and copy. Non-finite or non-positive sizes are ignored.
+    #[must_use]
+    pub fn with_font_size(mut self, size: f32) -> Self {
+        self.font_size = (size.is_finite() && size > 0.0).then_some(size);
+        self
+    }
+    /// Multiplies the effective font size (body copy unless [`Self::with_font_size`] is set).
+    /// Non-finite or non-positive factors are ignored.
+    #[must_use]
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        self
+    }
+    /// Effective font size in logical pixels under `ctx`.
+    #[must_use]
+    pub fn font_size(&self, ctx: &UiContext<'_>) -> f32 {
+        self.font_size.unwrap_or_else(|| copy_size(ctx)) * self.scale
+    }
     /// Overrides the system clipboard.
     #[must_use]
     pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
         self.clipboard = Box::new(clipboard);
         self
+    }
+    /// The concatenated text of every span. Byte offsets for selections and highlights
+    /// index this string.
+    #[must_use]
+    pub fn plain_text(&self) -> &str {
+        self.editor.text()
+    }
+    /// Selects `range` of [`Self::plain_text`] from outside the widget (for example one slice of
+    /// a transcript-wide selection). Offsets are clamped to the text and snapped to grapheme
+    /// boundaries; an empty range collapses to a caret. Does not require focus.
+    pub fn set_selection(&mut self, range: Range<usize>) {
+        let text = self.editor.text();
+        let snap = |at: usize| clamp_to_grapheme_boundary(text, at.min(text.len()));
+        let (start, end) = (snap(range.start), snap(range.end));
+        self.editor.selection = Selection::new(start.min(end), end.max(start));
+    }
+    /// Builder form of [`Self::set_selection`].
+    #[must_use]
+    pub fn with_selection(mut self, range: Range<usize>) -> Self {
+        self.set_selection(range);
+        self
+    }
+    /// Collapses the selection to a caret at the start.
+    pub fn clear_selection(&mut self) {
+        self.editor.selection = Selection::caret(0);
+    }
+    /// The selected byte range of [`Self::plain_text`] (empty when nothing is selected).
+    #[must_use]
+    pub fn selection(&self) -> Range<usize> {
+        self.editor.selection.range()
+    }
+    /// Replaces the background highlights. Ranges are clamped to the text and snapped to
+    /// grapheme boundaries; empty ranges are dropped.
+    pub fn set_highlights(&mut self, highlights: impl IntoIterator<Item = Highlight>) {
+        let text = self.editor.text();
+        let snap = |at: usize| clamp_to_grapheme_boundary(text, at.min(text.len()));
+        self.highlights = highlights
+            .into_iter()
+            .filter_map(|h| {
+                let (start, end) = (snap(h.range.start), snap(h.range.end));
+                (start < end).then_some(Highlight {
+                    range: start..end,
+                    kind: h.kind,
+                })
+            })
+            .collect();
+    }
+    /// Builder form of [`Self::set_highlights`].
+    #[must_use]
+    pub fn with_highlights(mut self, highlights: impl IntoIterator<Item = Highlight>) -> Self {
+        self.set_highlights(highlights);
+        self
+    }
+    /// Removes every highlight.
+    pub fn clear_highlights(&mut self) {
+        self.highlights.clear();
+    }
+    /// The active highlights.
+    #[must_use]
+    pub fn highlights(&self) -> &[Highlight] {
+        &self.highlights
+    }
+    /// The laid-out text from the most recent layout pass, for application hit-testing and
+    /// selection geometry. Coordinates are relative to the widget's top-left; lines are
+    /// spaced by the widget's own row height, not [`TextLayout`] line bounds.
+    #[must_use]
+    pub fn text_layout(&self) -> &TextLayout {
+        &self.layout
     }
     /// Returns the selected plain text in document order.
     #[must_use]
@@ -160,7 +305,7 @@ impl RichText {
         }
     }
     fn row_height(&self, ctx: &UiContext<'_>) -> f32 {
-        let lh = font::line_height(copy_size(ctx));
+        let lh = font::line_height(self.font_size(ctx));
         if self.spans.iter().any(|s| s.link.is_some()) {
             lh.max(Self::target(ctx))
         } else {
@@ -168,7 +313,7 @@ impl RichText {
         }
     }
     fn shape(&self, width: f32, ctx: &UiContext<'_>) -> (TextLayout, Vec<StyleRun>) {
-        let size = copy_size(ctx);
+        let size = self.font_size(ctx);
         let text = self.editor.text();
         let mut styles = Vec::with_capacity(self.spans.len());
         let mut raw = 0;
@@ -328,7 +473,14 @@ impl Widget for RichText {
                 let width = self.layout.x_for_byte(i, end) - x;
                 let rect = Rect::new(origin.x + x, y, width, self.height);
                 let s = &self.spans[span];
-                let bg = if s.code {
+                let hl = self
+                    .highlights
+                    .iter()
+                    .filter(|h| h.range.start < end && h.range.end > start)
+                    .max_by_key(|h| h.kind as u8);
+                let bg = if let Some(h) = hl {
+                    h.background(t)
+                } else if s.code {
                     t.palette.surface_raised
                 } else {
                     t.palette.bg
@@ -376,6 +528,7 @@ impl Widget for RichText {
         c.push_clip(self.bounds);
         let lh = self.layout.lines[0].bounds.height;
         let selection = self.editor.selection.range();
+        let origin = self.text_origin();
         for f in &self.fragments {
             let s = &self.spans[f.span];
             let r = f.bounds;
@@ -394,18 +547,29 @@ impl Widget for RichText {
                 c.fill_rounded_rect(rect, radii, bg);
             }
             let mut fg = ink(s.tone.map_or(p.text, |tone| tone.color(t)), bg, t);
+            let line = self.layout.line_and_column(f.bytes.start).0;
+            let mut under = bg;
+            for h in &self.highlights {
+                let (hs, he) = (
+                    h.range.start.max(f.bytes.start),
+                    h.range.end.min(f.bytes.end),
+                );
+                if hs < he {
+                    let x = self.layout.x_for_byte(line, hs);
+                    let w = self.layout.x_for_byte(line, he) - x;
+                    under = h.background(t);
+                    c.fill_rounded_rect(Rect::new(origin.x + x, y, w, lh), radii, under);
+                }
+            }
+            if under != bg {
+                fg = ink(s.tone.map_or(p.text, |tone| tone.color(t)), under, t);
+            }
             let start = selection.start.max(f.bytes.start);
             let end = selection.end.min(f.bytes.end);
             if start < end {
-                let i = self.layout.line_and_column(f.bytes.start).0;
-                let x = self.layout.x_for_byte(i, start);
+                let x = self.layout.x_for_byte(line, start);
                 c.fill_rect(
-                    Rect::new(
-                        self.text_origin().x + x,
-                        y,
-                        self.layout.x_for_byte(i, end) - x,
-                        lh,
-                    ),
+                    Rect::new(origin.x + x, y, self.layout.x_for_byte(line, end) - x, lh),
                     p.selected,
                 );
                 fg = ink(fg, p.selected, t);
@@ -508,7 +672,9 @@ impl Widget for RichText {
                     ..ignored
                 }
             }
-            Event::KeyDown { key, modifiers: m } if ctx.is_focused(self.id) => {
+            Event::KeyDown {
+                key, modifiers: m, ..
+            } if ctx.is_focused(self.id) => {
                 match key {
                     Key::Character(ch) if (m.meta || m.ctrl) && ch.eq_ignore_ascii_case(&'c') => {
                         let _ = self.editor.copy(&mut *self.clipboard);
