@@ -117,10 +117,27 @@ impl Clipboard for SystemClipboard {
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        if crate::platform::portable::write_clipboard(text) {
-            return Ok(());
+        let taken = crate::platform::portable::write_clipboard(text);
+        // Here the inner clipboard is private memory, so a copy the host did not take never
+        // reached the system and must not report success.
+        #[cfg(any(target_os = "ios", target_os = "android", not(any(unix, windows))))]
+        {
+            self.inner.write_text(text)?;
+            if taken {
+                Ok(())
+            } else {
+                Err(ClipboardError::Unavailable(
+                    "the system clipboard can only be written from a user gesture".to_string(),
+                ))
+            }
         }
-        self.inner.write_text(text)
+        #[cfg(not(any(target_os = "ios", target_os = "android", not(any(unix, windows)))))]
+        {
+            if taken {
+                return Ok(());
+            }
+            self.inner.write_text(text)
+        }
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
@@ -128,6 +145,10 @@ impl Clipboard for SystemClipboard {
     }
 
     fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        // A portable host carries plain text only.
+        if crate::platform::portable::write_clipboard(text) {
+            return Ok(());
+        }
         self.inner.write_rich(text, html)
     }
 
