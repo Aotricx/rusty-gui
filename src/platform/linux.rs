@@ -915,7 +915,7 @@ mod x11 {
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
-        platform::{WindowContent, WindowControl},
+        platform::{WindowContent, WindowControl, synth::dl::Library},
         scene::Scene,
         window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
@@ -935,11 +935,7 @@ mod x11 {
         revents: i16,
     }
 
-    #[link(name = "dl")]
     unsafe extern "C" {
-        fn dlopen(name: *const c_char, flags: c_int) -> Handle;
-        fn dlsym(handle: Handle, symbol: *const c_char) -> Handle;
-        fn dlclose(handle: Handle) -> c_int;
         fn poll(fds: *mut c_void, count: c_ulong, timeout: c_int) -> c_int;
         fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
         fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
@@ -1083,15 +1079,6 @@ mod x11 {
         pad: [c_long; 24],
     }
 
-    struct Library(Handle);
-    impl Drop for Library {
-        fn drop(&mut self) {
-            unsafe {
-                dlclose(self.0);
-            }
-        }
-    }
-
     // Keep the library alive until after all display resources have been freed.
     macro_rules! xlib {
         ($($name:ident($($arg:ty),*) -> $ret:ty;)+) => {
@@ -1103,20 +1090,15 @@ mod x11 {
 
             impl Xlib {
                 fn load() -> Result<Self, String> {
-                    let handle = [c"libX11.so.6", c"libX11.so"].into_iter()
-                        .map(|name| unsafe { dlopen(name.as_ptr(), 2) }) // RTLD_NOW
-                        .find(|ptr| !ptr.is_null())
+                    let library = Library::open(&[c"libX11.so.6", c"libX11.so"])
                         .ok_or("Cannot load libX11.so.6. Install the X11 runtime or use HeadlessHost.")?;
-                    let library = Library(handle);
                     Ok(Self {
                         $($name: {
+                            let missing = || format!("X11 lacks {}. Use HeadlessHost.", stringify!($name));
                             let name = concat!(stringify!($name), "\0");
-                            let ptr = unsafe { dlsym(handle, name.as_ptr().cast()) };
-                            if ptr.is_null() {
-                                return Err(format!("X11 lacks {}. Use HeadlessHost.", stringify!($name)));
-                            }
-                            // POSIX dlsym returns a callable address for a function symbol.
-                            unsafe { std::mem::transmute::<Handle, unsafe extern "C" fn($($arg),*) -> $ret>(ptr) }
+                            let name = std::ffi::CStr::from_bytes_with_nul(name.as_bytes())
+                                .map_err(|_| missing())?;
+                            library.symbol(name).ok_or_else(missing)?
                         },)+
                         _library: library,
                     })
@@ -1238,41 +1220,12 @@ mod x11 {
 
     impl Xext {
         fn load() -> Option<Self> {
-            let handle = [c"libXext.so.6", c"libXext.so"]
-                .into_iter()
-                .map(|name| unsafe { dlopen(name.as_ptr(), 2) })
-                .find(|ptr| !ptr.is_null())?;
-            let library = Library(handle);
-            let find = |name: &std::ffi::CStr| {
-                let ptr = unsafe { dlsym(handle, name.as_ptr()) };
-                (!ptr.is_null()).then_some(ptr)
-            };
-            let rectangles = find(c"XShapeCombineRectangles")?;
-            let mask = find(c"XShapeCombineMask")?;
-            // dlsym returns the address of the named C function with the declared signature.
-            unsafe {
-                Some(Self {
-                    combine_rectangles: std::mem::transmute::<
-                        Handle,
-                        unsafe extern "C" fn(
-                            Handle,
-                            Xid,
-                            i32,
-                            i32,
-                            i32,
-                            *const c_void,
-                            i32,
-                            i32,
-                            i32,
-                        ),
-                    >(rectangles),
-                    combine_mask: std::mem::transmute::<
-                        Handle,
-                        unsafe extern "C" fn(Handle, Xid, i32, i32, i32, Xid, i32),
-                    >(mask),
-                    _library: library,
-                })
-            }
+            let library = Library::open(&[c"libXext.so.6", c"libXext.so"])?;
+            Some(Self {
+                combine_rectangles: library.symbol(c"XShapeCombineRectangles")?,
+                combine_mask: library.symbol(c"XShapeCombineMask")?,
+                _library: library,
+            })
         }
     }
 

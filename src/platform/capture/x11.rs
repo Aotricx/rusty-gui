@@ -5,19 +5,13 @@
 use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 use crate::geometry::Rect;
 use crate::paint::Pixmap;
+use crate::platform::synth::dl::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
 type Xid = c_ulong;
-
-#[cfg_attr(target_os = "linux", link(name = "dl"))]
-unsafe extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> Handle;
-    fn dlsym(handle: Handle, symbol: *const c_char) -> Handle;
-    fn dlclose(handle: Handle) -> c_int;
-}
 
 /// Prefix of `XImage` through its function table; the layout is fixed by Xlib's ABI.
 #[repr(C)]
@@ -57,22 +51,6 @@ struct MonitorInfo {
     outputs: *mut Xid,
 }
 
-struct Library(Handle);
-impl Library {
-    fn open(names: &[&CStr]) -> Option<Self> {
-        names
-            .iter()
-            .map(|n| unsafe { dlopen(n.as_ptr(), 2) }) // RTLD_NOW
-            .find(|p| !p.is_null())
-            .map(Self)
-    }
-}
-impl Drop for Library {
-    fn drop(&mut self) {
-        unsafe { dlclose(self.0) };
-    }
-}
-
 macro_rules! table {
     ($table:ident, $names:expr, $what:literal; $($name:ident($($arg:ty),*) -> $ret:ty;)+) => {
         #[allow(non_snake_case)]
@@ -85,12 +63,8 @@ macro_rules! table {
                 let library = Library::open(&$names)?;
                 Some(Self {
                     $($name: {
-                        let ptr = unsafe { dlsym(library.0, concat!(stringify!($name), "\0").as_ptr().cast()) };
-                        if ptr.is_null() {
-                            return None;
-                        }
-                        // A non-null dlsym address of a C function with this signature.
-                        unsafe { std::mem::transmute::<Handle, unsafe extern "C" fn($($arg),*) -> $ret>(ptr) }
+                        let name = concat!(stringify!($name), "\0");
+                        library.symbol(CStr::from_bytes_with_nul(name.as_bytes()).ok()?)?
                     },)+
                     _library: library,
                 })
