@@ -1,6 +1,6 @@
 //! Lexers for Python, Ruby, shell and SQL.
 
-use super::{Kind, Lang, Out, State, StrDelim, ident_end, number_end, string_end};
+use super::{Kind, Lang, Out, State, StrDelim, char_len, ident_end, number_end, string_end};
 
 const PY_KW: &str = "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case";
 const PY_CONST: &str = "True False None self cls";
@@ -214,7 +214,12 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
             } else {
                 let id = ident_end(s, i + 1);
                 if id == i + 1 {
-                    (i + 2).min(s.len())
+                    // `$?`, or a lone `$` before anything else.
+                    if i + 1 < s.len() {
+                        i + 1 + char_len(s, i + 1)
+                    } else {
+                        s.len()
+                    }
                 } else {
                     id
                 }

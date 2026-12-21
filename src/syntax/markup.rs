@@ -1,6 +1,6 @@
 //! Lexers for Markdown, HTML/XML and unified diffs.
 
-use super::{Kind, Lang, Out, State, string_end, tokenize_line};
+use super::{Kind, Lang, Out, State, char_len, string_end, tokenize_line};
 
 pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
     match lang {
@@ -61,9 +61,11 @@ fn markdown(state: State, s: &str, out: &mut Out) -> State {
         return state;
     }
     if let Some((ch, n, info)) = fence_of(s) {
-        let at = s.len() - info.len();
+        // `info` is trimmed at both ends, so locate its start, not the line's tail.
+        let t = s.trim_start();
+        let at = s.len() - t[n..].trim_start().len();
         out.push(0, at, Kind::Punctuation);
-        out.push(at, s.len(), Kind::Emphasis);
+        out.push(at, at + info.len(), Kind::Emphasis);
         return State::Fence {
             lang: Lang::from_tag(info),
             ch,
@@ -115,17 +117,23 @@ fn markdown(state: State, s: &str, out: &mut Out) -> State {
 
 fn inline(s: &str, mut i: usize, out: &mut Out) {
     let b = s.as_bytes();
+    // A closer missing after one opener is missing after every later one, so
+    // each kind is searched for in vain only once per line.
+    let mut unclosed: Vec<(u8, usize)> = Vec::new();
+    let mut no_link = false;
     while i < b.len() {
         let c = b[i];
         let rest = &s[i..];
         match c {
             b'`' => {
                 let n = rest.bytes().take_while(|&x| x == b'`').count();
-                let ticks = "`".repeat(n);
-                if let Some(e) = rest[n..].find(&ticks) {
-                    out.push(i, i + n + e + n, Kind::String);
-                    i += n + e + n;
-                    continue;
+                if !unclosed.contains(&(c, n)) {
+                    if let Some(e) = rest[n..].find(&rest[..n]) {
+                        out.push(i, i + n + e + n, Kind::String);
+                        i += n + e + n;
+                        continue;
+                    }
+                    unclosed.push((c, n));
                 }
                 out.push(i, i + n, Kind::Plain);
                 i += n;
@@ -134,13 +142,15 @@ fn inline(s: &str, mut i: usize, out: &mut Out) {
                 let n = rest.bytes().take_while(|&x| x == c).count().min(3);
                 let delim = String::from(c as char).repeat(n);
                 let word_inside = i > 0 && b[i - 1].is_ascii_alphanumeric() && c == b'_';
-                if !word_inside {
-                    if let Some(e) = rest[n..].find(&delim) {
-                        if e > 0 && !rest[n..n + e].starts_with(' ') {
+                if !word_inside && !unclosed.contains(&(c, n)) {
+                    match rest[n..].find(&delim) {
+                        Some(e) if e > 0 && !rest[n..n + e].starts_with(' ') => {
                             out.push(i, i + n + e + n, Kind::Emphasis);
                             i += n + e + n;
                             continue;
                         }
+                        Some(_) => {}
+                        None => unclosed.push((c, n)),
                     }
                 }
                 out.push(i, i + n, Kind::Plain);
@@ -155,18 +165,22 @@ fn inline(s: &str, mut i: usize, out: &mut Out) {
                 } else {
                     usize::MAX
                 };
-                if open != usize::MAX {
-                    if let Some(close) = s[open..].find("](").map(|n| open + n) {
-                        if let Some(end) = s[close + 2..].find(')').map(|n| close + 2 + n + 1) {
-                            out.push(start, open + 1, Kind::Punctuation);
-                            out.push(open + 1, close, Kind::Link);
-                            out.push(close, close + 2, Kind::Punctuation);
-                            out.push(close + 2, end - 1, Kind::String);
-                            out.push(end - 1, end, Kind::Punctuation);
-                            i = end;
-                            continue;
-                        }
+                if open != usize::MAX && !no_link {
+                    let link = s[open..].find("](").and_then(|n| {
+                        let close = open + n;
+                        let end = close + 2 + s[close + 2..].find(')')? + 1;
+                        Some((close, end))
+                    });
+                    if let Some((close, end)) = link {
+                        out.push(start, open + 1, Kind::Punctuation);
+                        out.push(open + 1, close, Kind::Link);
+                        out.push(close, close + 2, Kind::Punctuation);
+                        out.push(close + 2, end - 1, Kind::String);
+                        out.push(end - 1, end, Kind::Punctuation);
+                        i = end;
+                        continue;
                     }
+                    no_link = true;
                 }
                 out.push(i, i + 1, Kind::Plain);
                 i += 1;
@@ -181,7 +195,7 @@ fn inline(s: &str, mut i: usize, out: &mut Out) {
                 i += 1;
             }
             _ => {
-                let step = rest.chars().next().map_or(1, char::len_utf8);
+                let step = char_len(s, i);
                 out.push(i, i + step, Kind::Plain);
                 i += step;
             }
@@ -214,7 +228,7 @@ fn tag_body(s: &str, mut i: usize, out: &mut Out) -> Option<usize> {
             let e = s[i..]
                 .find(|ch: char| ch.is_whitespace() || "=<>/\"'".contains(ch))
                 .map_or(s.len(), |n| i + n)
-                .max(i + 1);
+                .max(i + char_len(s, i));
             out.push(i, e, Kind::Attribute);
             i = e;
         }
@@ -322,7 +336,7 @@ fn html(state: State, s: &str, out: &mut Out) -> State {
                 }
             }
         } else {
-            let step = rest.chars().next().map_or(1, char::len_utf8);
+            let step = char_len(s, i);
             out.push(i, i + step, Kind::Plain);
             i += step;
         }
