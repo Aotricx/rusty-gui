@@ -517,8 +517,7 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
         // The incoming view is one composited layer. Fading each primitive
         // separately would show the outgoing view through its text and fills.
         let scale = ctx.scale_factor.clamp(1., 4.);
-        let width = (clip.right() * scale).ceil() as u32;
-        let height = (clip.bottom() * scale).ceil() as u32;
+        let (origin, width, height) = layer_area(clip, scale);
         if let Some(len) = ImageData::byte_len(width, height) {
             let mut layer = Pixmap {
                 width,
@@ -526,13 +525,18 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
                 scale_factor: scale,
                 data: vec![0; len],
             };
-            let mut canvas = layer.canvas();
+            let mut canvas = layer.canvas_at(origin);
             canvas.push_clip(clip);
             canvas.fill_rect(clip, ctx.theme.palette.surface);
             self.second.paint(&mut canvas, &second);
             if let Some(image) = ImageData::new(width, height, layer.data).map(std::sync::Arc::new)
             {
-                let mapping = Rect::new(0., 0., width as f32 / scale, height as f32 / scale);
+                let mapping = Rect::new(
+                    origin.x,
+                    origin.y,
+                    width as f32 / scale,
+                    height as f32 / scale,
+                );
                 c.draw_shared_image(&image, mapping, clip, CornerRadii::ZERO, p);
             }
         }
@@ -555,5 +559,29 @@ impl<A: Widget, B: Widget> Widget for Crossfade<A, B> {
         } else {
             self.first.ime_cursor_rect(&self.context(false, ctx))
         }
+    }
+}
+
+/// The top-left corner and pixel size of an offscreen layer covering only `clip`,
+/// snapped outwards to device pixels.
+fn layer_area(clip: Rect, scale: f32) -> (Point, u32, u32) {
+    let (x, y) = ((clip.x * scale).floor(), (clip.y * scale).floor());
+    (
+        Point::new(x / scale, y / scale),
+        ((clip.right() * scale).ceil() - x).max(0.) as u32,
+        ((clip.bottom() * scale).ceil() - y).max(0.) as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layer_covers_its_clip_not_the_window_above_and_left_of_it() {
+        let (origin, width, height) = layer_area(Rect::new(600., 400., 40., 20.), 2.);
+        assert_eq!((origin.x, origin.y, width, height), (600., 400., 80, 40));
+        let (origin, width, height) = layer_area(Rect::new(10.25, 10.25, 4., 4.), 2.);
+        assert_eq!((origin.x, origin.y, width, height), (10., 10., 9, 9));
     }
 }
