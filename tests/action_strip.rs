@@ -59,3 +59,58 @@ fn interaction_and_layout() {
         }
     }
 }
+
+#[test]
+fn tab_leaves_the_strip_at_either_end_and_keys_need_focus() {
+    let theme = Theme::default_dark();
+    let mut strip = ActionStrip::new()
+        .action("edit", "Edit", None, true)
+        .action("close", "Close", None, false);
+    let outside = UiContext {
+        theme: &theme,
+        focused: Some(WidgetId::next()),
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: true,
+    };
+    let inside = UiContext {
+        focused: Some(strip.id()),
+        ..outside
+    };
+    strip.layout(Rect::new(0., 0., 320., 40.), &inside);
+    assert_eq!(
+        strip.handle_event(&key(Key::Enter), &outside),
+        EventResponse::IGNORED
+    );
+    assert!(strip.take_action().is_none());
+    assert!(strip.handle_event(&key(Key::Tab), &inside).handled);
+    let past = strip.handle_event(&key(Key::Tab), &inside);
+    assert!(past.release_focus && !past.handled);
+    strip.layout(Rect::new(0., 0., 320., 40.), &inside);
+    strip.handle_event(&Event::FocusLost, &outside);
+    assert!(strip.focus.is_empty() && !strip.keyboard);
+}
+
+#[test]
+fn a_column_moves_on_past_a_strip() {
+    let theme = Theme::default_dark();
+    let strip = ActionStrip::new().action("edit", "Edit", None, false);
+    let mut column = Column::new().push(strip).push(Button::new("Next"));
+    let c = UiContext {
+        theme: &theme,
+        focused: Some(column.id()),
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: true,
+    };
+    column.layout(Rect::new(0., 0., 320., 200.), &c);
+    for _ in 0..3 {
+        // Into the strip, out of it to the button, then Enter on the button.
+        column.handle_event(&key(Key::Tab), &c);
+        column.layout(Rect::new(0., 0., 320., 200.), &c);
+        column.handle_event(&key(Key::Tab), &c);
+        column.layout(Rect::new(0., 0., 320., 200.), &c);
+        assert!(column.handle_event(&key(Key::Enter), &c).handled);
+        column.handle_event(&key(Key::Tab), &c);
+    }
+}

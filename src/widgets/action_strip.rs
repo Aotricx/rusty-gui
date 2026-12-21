@@ -1,6 +1,6 @@
 //! Keyed toolbar controls for standalone and composite widgets.
 
-use crate::{FontWeight, WidgetRole, prelude::*, widgets::draw_icon};
+use crate::{AccessRole, FontWeight, Semantics, WidgetRole, prelude::*, widgets::draw_icon};
 use std::collections::HashMap;
 
 struct Part {
@@ -107,18 +107,30 @@ impl ActionStrip {
             .iter()
             .filter(|p| !p.key.is_empty())
             .map(|p| {
-                LayoutNode::new(
+                let node = LayoutNode::new(
                     self.ids[&p.key],
                     p.label.clone(),
                     WidgetRole::Control,
                     p.rect,
                 )
-                .with_interactive(true)
+                .with_interactive(true);
+                if p.on {
+                    node.with_semantics(
+                        Semantics::new(AccessRole::Button)
+                            .named(p.label.clone())
+                            .pressed(true),
+                    )
+                } else {
+                    node
+                }
             })
             .collect()
     }
     /// Paint the current placement, including its local keyboard focus.
     pub fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.draw(c, ctx, self.keyboard);
+    }
+    fn draw(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, ring: bool) {
         let t = ctx.theme;
         let p = &t.palette;
         for part in &self.parts {
@@ -134,7 +146,7 @@ impl ActionStrip {
                 } else if self.hover == part.key {
                     c.fill_rounded_rect(r, corner, p.hover)
                 }
-                if self.focus == part.key && self.keyboard {
+                if self.focus == part.key && ring {
                     c.draw_focus_ring(r, corner, t.focus_width, t.focus_offset, p.focus)
                 }
             }
@@ -318,12 +330,73 @@ impl Widget for ActionStrip {
                 selected,
             );
         }
+        // Focus that arrives from a parent lands on the first action.
+        if ctx.is_focused(self.id) && self.focus.is_empty() {
+            if let Some(first) = self.parts.iter().find(|p| !p.key.is_empty()) {
+                self.focus = first.key.clone();
+                self.keyboard = ctx.focus_visible;
+            }
+        }
         LayoutNode::new(self.id, "Actions", WidgetRole::Container, r).with_children(self.nodes())
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        self.paint(c, ctx)
+        self.draw(c, ctx, self.keyboard && ctx.is_focused(self.id));
     }
-    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        match e {
+            Event::FocusLost => {
+                let changed =
+                    !(self.focus.is_empty() && self.hover.is_empty() && self.pressed.is_empty());
+                self.focus.clear();
+                self.hover.clear();
+                self.pressed.clear();
+                self.keyboard = false;
+                return EventResponse {
+                    needs_repaint: changed,
+                    ..EventResponse::IGNORED
+                };
+            }
+            Event::KeyDown { key, modifiers, .. } => {
+                let entering = *key == Key::Tab && ctx.focused.is_none();
+                if !entering && !ctx.is_focused(self.id) {
+                    return EventResponse::IGNORED;
+                }
+                if *key == Key::Tab {
+                    let keys: Vec<&str> = self
+                        .parts
+                        .iter()
+                        .map(|p| p.key.as_str())
+                        .filter(|k| !k.is_empty())
+                        .collect();
+                    let at = keys.iter().position(|k| *k == self.focus);
+                    let past_end = match at {
+                        Some(i) if modifiers.shift => i == 0,
+                        Some(i) => i + 1 == keys.len(),
+                        None => keys.is_empty(),
+                    };
+                    let last = keys.last().map(|k| (*k).to_owned());
+                    if past_end {
+                        self.focus.clear();
+                        self.keyboard = false;
+                        return EventResponse {
+                            release_focus: true,
+                            needs_repaint: true,
+                            ..EventResponse::IGNORED
+                        };
+                    }
+                    // Shift+Tab into the strip starts at its far end.
+                    if let (None, true, Some(last)) = (at, modifiers.shift, last) {
+                        self.focus = last;
+                        self.keyboard = true;
+                        return EventResponse {
+                            request_focus: true,
+                            ..EventResponse::HANDLED_REPAINT
+                        };
+                    }
+                }
+            }
+            _ => {}
+        }
         if let Some(key) = self.event(e, &[]) {
             if !key.is_empty() {
                 self.pending = Some(key)

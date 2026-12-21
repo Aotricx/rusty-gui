@@ -39,6 +39,8 @@ struct Group {
     focus: Option<usize>,
     hover: Option<usize>,
     capture: Option<usize>,
+    /// Tab ran off the end of a child that gave focus up, so the next Tab starts over.
+    left: bool,
 }
 fn focusable(n: &LayoutNode) -> bool {
     n.interactive || n.children.iter().any(focusable)
@@ -53,6 +55,7 @@ impl Group {
             focus: None,
             hover: None,
             capture: None,
+            left: false,
         }
     }
     fn gap(&self, c: &UiContext<'_>) -> f32 {
@@ -282,18 +285,22 @@ impl Widget for Group {
             ..
         } = e
         {
-            if !result.handled && c.is_focused(self.id) {
+            let here = c.is_focused(self.id) || (self.left && c.focused.is_none());
+            if !result.handled && here {
+                // A child that gave focus up has already cleared `self.focus`.
                 let mut indices = 0..self.items.len();
                 self.focus = if modifiers.shift {
                     indices
                         .rev()
-                        .find(|&i| self.items[i].focusable && self.focus.is_none_or(|f| i < f))
+                        .find(|&i| self.items[i].focusable && previous.is_none_or(|f| i < f))
                 } else {
-                    indices.find(|&i| self.items[i].focusable && self.focus.is_none_or(|f| i > f))
+                    indices.find(|&i| self.items[i].focusable && previous.is_none_or(|f| i > f))
                 };
                 result.needs_repaint = true;
                 result.handled = self.focus.is_some();
                 result.request_focus = result.handled;
+                result.release_focus &= !result.handled;
+                self.left = !result.handled && result.release_focus;
             }
         }
         self.blur(previous, c, &mut result);
