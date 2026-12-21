@@ -70,3 +70,75 @@ fn reader_reflows_actions_and_keeps_quotes_collapsed_until_requested() {
         }
     }
 }
+
+#[test]
+fn narrow_measurement_does_not_panic() {
+    let msg = EmailView::plain("Subject", "Kai", "Body").with_attachment("a.txt");
+    let h = HeadlessHost::new(msg, Theme::default_dark(), 100, 100, 1., false);
+    let ctx = UiContext {
+        theme: &h.theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: false,
+    };
+    for width in [0., 1., 31.] {
+        let size = h
+            .widget
+            .measure(Constraints::loose(Size::new(width, 400.)), &ctx);
+        assert!(size.width <= width);
+    }
+    assert_eq!(Constraints::loose(Size::new(-8., -8.)).max_width, 0.);
+}
+
+#[test]
+fn many_attachments_scroll_and_leave_the_message_readable() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut msg = EmailView::plain("Subject", "Kai", "Body");
+            for i in 0..100 {
+                msg = msg.with_attachment(format!("attachment-{i}.txt"));
+            }
+            let mut h = HeadlessHost::new(msg, theme.clone(), 368, 600, 1., compact);
+            let node = h.layout();
+            let reader = &node.children[0];
+            assert!(reader.bounds.height >= 128., "{}", reader.bounds.height);
+            let actions = &node.children[1];
+            assert!(actions.bounds.bottom() <= node.bounds.bottom());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let first = actions.children[0].bounds.y;
+            h.dispatch(&Event::Scroll {
+                pos: actions.bounds.center(),
+                delta_x: 0.,
+                delta_y: 40.,
+                modifiers: Modifiers::default(),
+            });
+            assert!(h.layout().children[1].children[0].bounds.y < first);
+        }
+    }
+}
+
+#[test]
+fn reordering_characters_are_shown_and_disguised_links_name_their_host() {
+    let msg = EmailView::html(
+        "invoice\u{202E}fdp.exe",
+        "Kai",
+        "<p>&#8238;txt <a href='https://evil.example/login'>bank.com</a> \
+         <a href='https://www.example.com/a'>example.com</a></p>",
+    );
+    let doc = format!("{:?}", msg.document());
+    assert!(!doc.contains('\u{202E}') && doc.contains("<U+202E>"));
+    assert!(doc.contains(" (evil.example)"), "{doc}");
+    assert_eq!(doc.matches(" (").count(), 1, "{doc}");
+    let mut h = HeadlessHost::new(msg, Theme::default_dark(), 560, 640, 1., false);
+    let tree = format!("{:?}", h.layout());
+    assert!(!tree.contains('\u{202E}') && !tree.contains("\\u{202e}"));
+    assert!(tree.contains("https://evil.example/login"));
+}
+
+#[test]
+fn an_oversized_body_is_truncated_with_a_notice() {
+    let msg = EmailView::plain("Subject", "Kai", &"line\n".repeat(200_000));
+    assert!(msg.document().blocks.len() <= 5001);
+    assert!(format!("{:?}", msg.document().blocks.last()).contains("Message truncated."));
+}

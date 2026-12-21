@@ -1,6 +1,6 @@
 //! Convert a deliberately small, inert HTML vocabulary directly into styled runs.
 use super::{Block, Document, Inline};
-use crate::untrusted::is_safe_link;
+use crate::untrusted::{display_host, display_text, is_safe_link};
 
 fn decoded(mut text: &str) -> String {
     let mut out = String::new();
@@ -70,6 +70,8 @@ struct Body {
     bold: bool,
     italic: bool,
     link: Option<String>,
+    /// The text of the open link.
+    label: String,
 }
 impl Body {
     fn flush(&mut self) {
@@ -89,7 +91,10 @@ impl Body {
         if text.trim().is_empty() && self.line.is_empty() {
             return;
         }
-        let mut run = Inline::Text(text);
+        if self.link.is_some() {
+            self.label.push_str(&text);
+        }
+        let mut run = Inline::Text(display_text(&text).into_owned());
         if self.bold {
             run = Inline::Bold(vec![run])
         }
@@ -104,6 +109,47 @@ impl Body {
         }
         self.line.push(run)
     }
+    /// Ends a link, naming where it really goes when its text claims somewhere else.
+    fn close_link(&mut self) {
+        let label = std::mem::take(&mut self.label);
+        let Some(url) = self.link.take() else {
+            return;
+        };
+        if let Some(real) = disguised(&label, &url) {
+            self.line
+                .push(Inline::Text(format!(" ({})", display_text(real))));
+        }
+    }
+}
+
+/// The site or mail domain named by a word that reads as an address.
+fn claimed(word: &str) -> Option<&str> {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = word.strip_prefix("mailto:").unwrap_or(word);
+    let word = word.split_once("://").map_or(word, |(_, rest)| rest);
+    let site = word.split(['/', '?', '#', ':']).next()?;
+    let site = site.rsplit('@').next()?;
+    let (name, top) = site.rsplit_once('.')?;
+    (!name.is_empty() && top.len() > 1 && top.chars().all(char::is_alphabetic)).then_some(site)
+}
+
+/// Where `url` goes, when `label` names a different site.
+fn disguised<'a>(label: &str, url: &'a str) -> Option<&'a str> {
+    let real = match display_host(url) {
+        Some(host) => host,
+        None => url.strip_prefix("mailto:")?.split('?').next()?,
+    };
+    let bare = |site: &str| {
+        let site = site.to_ascii_lowercase();
+        site.strip_prefix("www.")
+            .map_or_else(|| site.clone(), str::to_owned)
+    };
+    let domain = bare(real.rsplit('@').next()?);
+    label
+        .split_whitespace()
+        .filter_map(claimed)
+        .any(|site| bare(site) != domain)
+        .then_some(real)
 }
 pub(super) fn parse(mut input: &str) -> Document {
     let mut body = Body::default();
@@ -173,15 +219,14 @@ pub(super) fn parse(mut input: &str) -> Document {
                 body.doc.blocks.push(Block::Rule)
             }
             "a" => {
-                body.link = if closing {
-                    None
-                } else {
-                    attr(attrs, "href").filter(|url| {
+                body.close_link();
+                if !closing {
+                    body.link = attr(attrs, "href").filter(|url| {
                         is_safe_link(url)
                             && ["https://", "http://", "mailto:"]
                                 .iter()
                                 .any(|s| url.starts_with(s))
-                    })
+                    });
                 }
             }
             "img" => {
@@ -195,6 +240,7 @@ pub(super) fn parse(mut input: &str) -> Document {
     if hidden.is_none() {
         body.text(decoded(input))
     }
+    body.close_link();
     body.flush();
     body.doc
 }

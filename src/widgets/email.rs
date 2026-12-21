@@ -1,11 +1,30 @@
 //! A local mail reader. The host supplies decoded text, attachments and actions.
 use crate::{
-    AccessRole, Button, ButtonVariant, Canvas, Constraints, CornerRadii, Event, EventResponse,
-    Insets, Key, LayoutNode, MarkdownView, Rect, Semantics, Size, UiContext, Widget, WidgetId,
-    WidgetRole,
+    AccessRole, Button, ButtonVariant, Canvas, ClipPolicy, Constraints, CornerRadii, Event,
+    EventResponse, Insets, Key, LayoutNode, MarkdownView, Point, Rect, Semantics, Size, UiContext,
+    Widget, WidgetId, WidgetRole,
     markdown::{Block, Document, Inline},
+    untrusted::display_text,
 };
 mod html;
+
+/// Bytes of a body or quote that are read; a message is not allowed to stall the reader.
+const MAX_BODY: usize = 512 * 1024;
+/// Blocks of a body that are shown.
+const MAX_BLOCKS: usize = 5000;
+
+/// The part of `text` that is read, and whether anything was left out.
+fn bounded(text: &str) -> (&str, bool) {
+    let mut end = text.len().min(MAX_BODY);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], end < text.len())
+}
+
+fn shown(text: &str) -> String {
+    display_text(text).into_owned()
+}
 
 /// Actions emitted by the reader. The host controls external navigation and delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,27 +63,42 @@ pub struct EmailView {
     action: Option<EmailAction>,
     reveal_quote: bool,
     bounds: Rect,
+    /// The box the buttons scroll in when there are too many to show at once.
+    actions_view: Rect,
+    actions_offset: f32,
+    actions_limit: f32,
+    reveal_focus: bool,
 }
 impl EmailView {
     /// Read literal text, preserving line boundaries without Markdown interpretation.
     pub fn plain(subject: impl Into<String>, sender: impl Into<String>, body: &str) -> Self {
+        let (body, cut) = bounded(body);
         Self::build(
             subject.into(),
             sender.into(),
             Document {
                 blocks: body
                     .lines()
-                    .map(|s| Block::Paragraph(vec![Inline::Text(s.to_owned())]))
+                    .map(|s| Block::Paragraph(vec![Inline::Text(shown(s))]))
                     .collect(),
             },
+            cut,
         )
     }
     /// Read structural HTML including headings, links, emphasis, lists and block quotes.
-    /// Images use alt text. No scripts, external content, forms or CSS are executed.
+    /// Images use alt text. No scripts, external content, forms or CSS are executed. A link
+    /// whose text names another site than the one it opens is followed by the real one.
     pub fn html(subject: impl Into<String>, sender: impl Into<String>, body: &str) -> Self {
-        Self::build(subject.into(), sender.into(), html::parse(body))
+        let (body, cut) = bounded(body);
+        Self::build(subject.into(), sender.into(), html::parse(body), cut)
     }
-    fn build(subject: String, sender: String, body: Document) -> Self {
+    fn build(subject: String, sender: String, mut body: Document, cut: bool) -> Self {
+        if cut || body.blocks.len() > MAX_BLOCKS {
+            body.blocks.truncate(MAX_BLOCKS);
+            body.blocks.push(Block::Paragraph(vec![Inline::Text(
+                "Message truncated.".to_owned(),
+            )]));
+        }
         let buttons = [
             ("Reply", EmailAction::Reply),
             ("Reply all", EmailAction::ReplyAll),
@@ -75,8 +109,8 @@ impl EmailView {
         .collect();
         let mut view = Self {
             id: WidgetId::next(),
-            subject,
-            sender,
+            subject: shown(&subject),
+            sender: shown(&sender),
             body,
             recipients: String::new(),
             timestamp: String::new(),
@@ -89,6 +123,10 @@ impl EmailView {
             action: None,
             reveal_quote: false,
             bounds: Rect::ZERO,
+            actions_view: Rect::ZERO,
+            actions_offset: 0.,
+            actions_limit: 0.,
+            reveal_focus: false,
         };
         view.compose();
         view
@@ -121,9 +159,9 @@ impl EmailView {
     /// Add To and Cc display strings.
     #[must_use]
     pub fn with_recipients(mut self, to: &str, cc: &str) -> Self {
-        self.recipients = format!("To  {to}");
+        self.recipients = format!("To  {}", shown(to));
         if !cc.is_empty() {
-            self.recipients.push_str(&format!("     Cc  {cc}"))
+            self.recipients.push_str(&format!("     Cc  {}", shown(cc)))
         }
         self.compose();
         self
@@ -131,7 +169,7 @@ impl EmailView {
     /// Localized timestamp supplied by the application.
     #[must_use]
     pub fn with_sent_at(mut self, time: impl Into<String>) -> Self {
-        self.timestamp = time.into();
+        self.timestamp = shown(&time.into());
         self.compose();
         self
     }
@@ -147,7 +185,7 @@ impl EmailView {
                 ),
             )
         }
-        self.quote = Some(quote.into());
+        self.quote = Some(shown(bounded(&quote.into()).0));
         self
     }
     /// Append an attachment. Contents are never opened automatically.
@@ -156,7 +194,7 @@ impl EmailView {
         self.buttons.insert(
             self.attachments,
             (
-                Button::new(name).with_round(true),
+                Button::new(shown(&name.into())).with_round(true),
                 Command::Action(EmailAction::Attachment(self.attachments)),
             ),
         );
@@ -219,15 +257,26 @@ impl Widget for EmailView {
         } else {
             s.s8 * 22.
         };
-        let (_, h) = self.toolbar(width - 2. * s.s4, ctx);
-        c.constrain(Size::new(width, h + s.s8 * 12. + s.s4 * 3.))
+        let (_, h) = self.toolbar((width - 2. * s.s4).max(0.), ctx);
+        c.constrain(Size::new(width, h.min(s.s8 * 6.) + s.s8 * 12. + s.s4 * 3.))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         let s = ctx.theme.spacing;
         let inner = r.inset(Insets::all(s.s4));
         let (buttons, h) = self.toolbar(inner.width, ctx);
-        let top = inner.bottom() - h;
+        // Many attachments scroll, so that the message keeps room to be read.
+        let room = inner.height - s.s4 - s.s8 * 4.;
+        let view = h.min(room.max(ctx.control_height())).min(inner.height);
+        let top = inner.bottom() - view;
+        self.actions_view = Rect::new(inner.x, top, inner.width, view);
+        self.actions_limit = (h - view).max(0.);
+        if std::mem::take(&mut self.reveal_focus) {
+            if let Some(rect) = self.focus.checked_sub(1).and_then(|i| buttons.get(i)) {
+                self.actions_offset = self.actions_offset.max(rect.bottom() - view).min(rect.y);
+            }
+        }
+        self.actions_offset = self.actions_offset.clamp(0., self.actions_limit);
         let mut node = LayoutNode::new(self.id, "EmailView", WidgetRole::Container, r)
             .with_semantics(
                 Semantics::new(AccessRole::Group)
@@ -247,10 +296,25 @@ impl Widget for EmailView {
         if std::mem::take(&mut self.reveal_quote) {
             self.reader.scroll(f32::MAX, &child);
         }
+        let mut actions = Vec::with_capacity(self.buttons.len());
         for ((b, _), mut rect) in self.buttons.iter_mut().zip(buttons) {
             rect.x += inner.x;
-            rect.y += top;
-            node.children.push(b.layout(rect, &child))
+            rect.y += top - self.actions_offset;
+            actions.push(b.layout(rect, &child))
+        }
+        if self.actions_limit > 0. {
+            node.children.push(
+                LayoutNode::new(
+                    self.id.derived(0),
+                    "EmailActions",
+                    WidgetRole::Container,
+                    self.actions_view,
+                )
+                .with_clip_policy(ClipPolicy::ScrollViewport)
+                .with_children(actions),
+            );
+        } else {
+            node.children.extend(actions);
         }
         node
     }
@@ -261,8 +325,15 @@ impl Widget for EmailView {
         c.stroke_rounded_rect(self.bounds, radii, t.border_width(), t.palette.border);
         let child = self.context(ctx);
         self.reader.paint(c, &child);
+        if self.actions_limit > 0. {
+            // Room for the focus ring of a button at the edge.
+            c.push_clip(self.actions_view.inflate(t.focus_width + t.focus_offset));
+        }
         for (button, _) in &self.buttons {
             button.paint(c, &child)
+        }
+        if self.actions_limit > 0. {
+            c.pop_clip();
         }
     }
     fn handle_accessibility_action(
@@ -281,12 +352,23 @@ impl Widget for EmailView {
                 crate::AccessAction::Press | crate::AccessAction::Focus
             ) {
                 self.focus = index + 1;
+                self.reveal_focus = true;
                 return crate::widget::keyboard_action(self, self.id, action, ctx);
             }
         }
         crate::widget::keyboard_action(self, target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let Event::Scroll { pos, delta_y, .. } = *e {
+            if self.actions_limit > 0. && self.actions_view.contains_half_open(pos) {
+                let next = (self.actions_offset + delta_y).clamp(0., self.actions_limit);
+                if next == self.actions_offset {
+                    return EventResponse::IGNORED;
+                }
+                self.actions_offset = next;
+                return EventResponse::HANDLED_REPAINT;
+            }
+        }
         let child = self.context(ctx);
         let mut result = EventResponse::IGNORED;
         if !matches!(e, Event::KeyDown { .. }) || ctx.is_focused(self.id) && self.focus == 0 {
@@ -305,6 +387,7 @@ impl Widget for EmailView {
         } = e
         {
             if !result.handled && ctx.is_focused(self.id) {
+                self.reveal_focus = true;
                 if modifiers.shift && self.focus > 0 {
                     self.focus -= 1
                 } else if !modifiers.shift && self.focus < self.buttons.len() {
@@ -315,9 +398,27 @@ impl Widget for EmailView {
                 return EventResponse::HANDLED_REPAINT;
             }
         }
+        // Buttons scrolled out of their box must not be hovered or pressed through the message.
+        let clipped = self.actions_limit > 0.
+            && e.pointer_position()
+                .is_some_and(|p| !self.actions_view.contains_half_open(p));
+        let nowhere = Point::new(-1., -1.);
+        let routed = match *e {
+            Event::PointerMove(_) if clipped => Some(Event::PointerMove(nowhere)),
+            Event::PointerUp {
+                button, modifiers, ..
+            } if clipped => Some(Event::PointerUp {
+                pos: nowhere,
+                button,
+                modifiers,
+            }),
+            _ if clipped => None,
+            _ => Some(e.clone()),
+        };
         let mut refresh = false;
         for (index, (b, command)) in self.buttons.iter_mut().enumerate() {
-            let response = b.handle_event(e, &child);
+            let Some(event) = &routed else { break };
+            let response = b.handle_event(event, &child);
             if response.request_focus {
                 self.focus = index + 1
             }

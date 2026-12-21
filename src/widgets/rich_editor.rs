@@ -20,12 +20,15 @@ use crate::scene::ImageData;
 use crate::text::{StyleRun, TextLayout, TextPosition, WrapMode};
 use crate::widget::{LayerEntry, LayerKind, LayerStack};
 use crate::{
-    Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets, Key,
-    LayoutNode, MouseButton, Point, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets,
+    Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
+    WidgetRole,
 };
 
 const BLINK_MS: f32 = 530.;
 const MAX_SUGGESTIONS: usize = 6;
+/// Largest clipboard flavor, in bytes, that a paste reads.
+const MAX_PASTE: usize = 4 * 1024 * 1024;
 
 /// A person who can be mentioned with `@`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +60,12 @@ struct Geo {
     /// Number shown for a numbered item.
     number: usize,
     image: Option<Rect>,
+}
+
+/// A link of a reader: its address and the boxes its text covers, in content coordinates.
+struct ReaderLink {
+    url: String,
+    rects: Vec<Rect>,
 }
 
 struct Suggest {
@@ -94,6 +103,10 @@ pub struct RichTextEditor {
     seen_revision: u64,
     link_requested: bool,
     activated: Option<String>,
+    /// A reader's keyboard-selected link.
+    reader_focus: Option<usize>,
+    /// The reader link the pointer went down on.
+    pressed_link: Option<usize>,
     pasted_image: Option<Vec<u8>>,
     layout_rev: u64,
 }
@@ -135,6 +148,8 @@ impl RichTextEditor {
             seen_revision: 0,
             link_requested: false,
             activated: None,
+            reader_focus: None,
+            pressed_link: None,
             pasted_image: None,
             layout_rev: 0,
         }
@@ -208,6 +223,7 @@ impl RichTextEditor {
     /// Replaces the document with Markdown, clearing undo history.
     pub fn set_markdown(&mut self, source: &str) {
         self.editor.set_doc(markdown::parse(source));
+        self.forget_layout();
         self.seen_revision = self.editor.revision();
         self.scroll_y = 0.;
         self.preedit = None;
@@ -231,6 +247,7 @@ impl RichTextEditor {
     /// Replaces the document, clearing undo history.
     pub fn set_doc(&mut self, doc: Doc) {
         self.editor.set_doc(doc);
+        self.forget_layout();
         self.seen_revision = self.editor.revision();
         self.scroll_y = 0.;
         self.preedit = None;
@@ -259,6 +276,7 @@ impl RichTextEditor {
     /// The editor, for toolbars and commands. Changes made through it show on the next layout.
     pub fn editor_mut(&mut self) -> &mut Editor {
         self.layout_rev += 1;
+        self.forget_layout();
         &mut self.editor
     }
     /// The editor.
@@ -289,6 +307,26 @@ impl RichTextEditor {
     #[must_use]
     pub fn overlay_bounds(&self) -> Option<Rect> {
         self.suggest.as_ref().map(|_| self.popup)
+    }
+
+    /// Drops block geometry that no longer describes the document; the next event or layout
+    /// builds it again.
+    fn forget_layout(&mut self) {
+        self.geo.clear();
+        self.reader_focus = None;
+        self.pressed_link = None;
+    }
+
+    /// What the block geometry was built from.
+    fn geo_stamp(&self, ctx: &UiContext<'_>) -> (u64, u32, u32, bool, u64, u64) {
+        (
+            self.editor.revision(),
+            self.content.width.round() as u32,
+            ctx.theme.type_scale.copy.to_bits(),
+            ctx.compact,
+            font::generation(),
+            self.layout_rev ^ self.preedit.as_ref().map_or(0, |p| p.0.len() as u64 + 1) << 32,
+        )
     }
 
     // ---- metrics ----
@@ -548,8 +586,9 @@ impl RichTextEditor {
         ))
     }
     fn pos_at(&self, p: Point) -> Pos {
-        let n = self.geo.len();
-        let mut at = n - 1;
+        let Some(mut at) = self.geo.len().checked_sub(1) else {
+            return Pos::default();
+        };
         for (i, g) in self.geo.iter().enumerate() {
             let next = self
                 .geo
@@ -569,7 +608,7 @@ impl RichTextEditor {
         Pos::new(
             at,
             self.undisp(at, byte)
-                .min(self.editor.doc().blocks[at].len()),
+                .min(self.editor.doc().blocks.get(at).map_or(0, Block::len)),
         )
     }
     fn reveal(&mut self, ctx: &UiContext<'_>) {
@@ -689,11 +728,11 @@ impl RichTextEditor {
             )
         };
         match (rich, text, image) {
-            (Some(h), _, _) if !plain && !h.trim().is_empty() => {
+            (Some(h), _, _) if !plain && h.len() <= MAX_PASTE && !h.trim().is_empty() => {
                 let doc = html::parse(&h);
                 self.editor.insert_doc(&doc);
             }
-            (_, Some(t), _) => {
+            (_, Some(t), _) if t.len() <= MAX_PASTE => {
                 if plain {
                     self.editor.insert_text(&t);
                 } else {
@@ -945,19 +984,10 @@ impl Widget for RichTextEditor {
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = bounds;
         self.content = bounds.inset(self.pad_of(ctx));
-        let key = (
-            self.editor.revision(),
-            self.content.width.round() as u32,
-            (ctx.scale_factor * 10.) as u32,
-            ctx.compact,
-            font::generation(),
-            self.layout_rev ^ self.preedit.as_ref().map_or(0, |p| p.0.len() as u64 + 1) << 32,
-        );
-        let theme_key = ctx.theme.type_scale.copy.to_bits();
-        let key6 = (key.0, key.1, theme_key, key.3, key.4, key.5);
-        if self.geo_key != Some(key6) || self.geo.is_empty() {
+        let stamp = self.geo_stamp(ctx);
+        if self.geo_key != Some(stamp) || self.geo.is_empty() {
             self.build(ctx);
-            self.geo_key = Some(key6);
+            self.geo_key = Some(stamp);
             self.clamp_scroll();
         }
         let fill = if self.reader {
@@ -974,7 +1004,18 @@ impl Widget for RichTextEditor {
         } else {
             ctx.theme.palette.text
         };
+        let (role, name) = if self.reader {
+            (AccessRole::Document, "Rich text")
+        } else {
+            (AccessRole::MultilineTextBox, "Rich text editor")
+        };
         LayoutNode::new(self.id, "Rich text editor", WidgetRole::Control, bounds)
+            .with_semantics(
+                Semantics::new(role)
+                    .named(name)
+                    .with_text_value(self.editor.doc().plain_text())
+                    .read_only(self.disabled),
+            )
             .with_padding(self.pad_of(ctx))
             .with_content_bounds(self.content)
             .with_interactive(!self.disabled)
@@ -1036,7 +1077,9 @@ impl Widget for RichTextEditor {
             if g.y + g.height < view_top || g.y > view_bottom {
                 continue;
             }
-            let block = &doc.blocks[i];
+            let Some(block) = doc.blocks.get(i) else {
+                break;
+            };
             let at = |r: Rect| Rect::new(o.x + r.x, o.y + r.y, r.width, r.height);
             let row = at(Rect::new(0., g.y, self.content.width, g.height));
             let selected_block = !sel.is_collapsed() && i >= sa.block && i <= sb.block;
@@ -1285,6 +1328,15 @@ impl Widget for RichTextEditor {
                 }
             }
         }
+        if self.reader && ctx.is_focus_visible(self.id) {
+            let links = self.reader_links();
+            if let Some(link) = self.reader_focus.and_then(|i| links.get(i)) {
+                for r in &link.rects {
+                    let r = Rect::new(o.x + r.x, o.y + r.y, r.width, r.height);
+                    c.stroke_rounded_rect(r, CornerRadii::all(t.radii.xs), t.focus_width, p.focus);
+                }
+            }
+        }
         c.pop_clip();
         // Mention list, above everything.
         if let Some(s) = &self.suggest {
@@ -1319,8 +1371,12 @@ impl Widget for RichTextEditor {
     }
 
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.geo.is_empty() && !self.bounds.is_empty() {
+            self.build(ctx);
+            self.clamp_scroll();
+        }
         if self.reader {
-            return self.read_event(event);
+            return self.read_event(event, ctx);
         }
         if self.disabled {
             return EventResponse::IGNORED;
@@ -1553,19 +1609,67 @@ impl RichTextEditor {
             (crate::ThemeMode::Light, false) => t.palette.surface,
         }
     }
-    /// What a reader does with an event: a pointer over a link shows the pointer cursor, and a
-    /// plain press on one activates it. Nothing else is handled.
-    fn read_event(&mut self, event: &Event) -> EventResponse {
-        let at = |s: &Self, pos: &Point| {
-            if !s.bounds.contains_half_open(*pos) || s.geo.is_empty() {
+    /// The web and mail links of a reader, in document order.
+    fn reader_links(&self) -> Vec<ReaderLink> {
+        let mut links: Vec<ReaderLink> = Vec::new();
+        for (block, g) in self.editor.doc().blocks.iter().zip(&self.geo) {
+            let Some(layout) = &g.layout else { continue };
+            let mut at = 0;
+            // Where the previous link of this block ended, to join runs of one link.
+            let mut joined: Option<usize> = None;
+            for run in &block.runs {
+                let (start, end) = (at, at + run.text.len());
+                at = end;
+                let Some(url) = run
+                    .marks
+                    .link
+                    .as_deref()
+                    .filter(|u| crate::untrusted::is_safe_web_link(u))
+                else {
+                    continue;
+                };
+                let rects = layout.lines.iter().enumerate().filter_map(|(i, line)| {
+                    let (a, b) = (start.max(line.range.start), end.min(line.range.end));
+                    (a < b).then(|| {
+                        let x = layout.x_for_byte(i, a);
+                        Rect::new(
+                            g.text_x + x,
+                            g.y + g.top + line.bounds.y,
+                            layout.x_for_byte(i, b) - x,
+                            line.bounds.height,
+                        )
+                    })
+                });
+                match links.last_mut() {
+                    Some(last) if joined == Some(start) && last.url == url => {
+                        last.rects.extend(rects);
+                    }
+                    _ => links.push(ReaderLink {
+                        url: url.to_owned(),
+                        rects: rects.collect(),
+                    }),
+                }
+                joined = Some(end);
+            }
+        }
+        links
+    }
+    /// What a reader does with an event: a pointer over a link's text shows the pointer cursor,
+    /// a press and release on it activates it, and Tab visits the links for Enter or Space.
+    fn read_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let at = |s: &Self, pos: Point| {
+            if !s.bounds.contains_half_open(pos) {
                 return None;
             }
             let local = Point::new(pos.x - s.origin().x, pos.y - s.origin().y);
-            s.link_at(s.pos_at(local))
+            s.reader_links()
+                .iter()
+                .position(|l| l.rects.iter().any(|r| r.contains_half_open(local)))
         };
+        let focused = ctx.is_focused(self.id);
         match event {
             Event::PointerMove(pos) => {
-                let link = at(self, pos).is_some();
+                let link = at(self, *pos).is_some();
                 let changed = link != self.hovered_link;
                 self.hovered_link = link;
                 EventResponse {
@@ -1578,13 +1682,81 @@ impl RichTextEditor {
                 pos,
                 button: MouseButton::Left,
                 ..
-            } => match at(self, pos) {
-                Some(url) => {
-                    self.activated = Some(url);
+            } => {
+                self.pressed_link = at(self, *pos);
+                if self.pressed_link.is_some() {
                     EventResponse::HANDLED_REPAINT
+                } else {
+                    EventResponse::IGNORED
                 }
-                None => EventResponse::IGNORED,
-            },
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let Some(pressed) = self.pressed_link.take() else {
+                    return EventResponse::IGNORED;
+                };
+                if at(self, *pos) == Some(pressed) {
+                    self.activated = self.reader_links().get(pressed).map(|l| l.url.clone());
+                }
+                EventResponse::HANDLED_REPAINT
+            }
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+                ..
+            } if !modifiers.ctrl && !modifiers.meta && !modifiers.alt => {
+                let count = self.reader_links().len();
+                let current = self.reader_focus.filter(|_| focused);
+                let next = if modifiers.shift {
+                    current.map_or(count.checked_sub(1), |i| i.checked_sub(1))
+                } else {
+                    Some(current.map_or(0, |i| i + 1)).filter(|&i| i < count)
+                };
+                self.reader_focus = next;
+                if next.is_some() {
+                    EventResponse {
+                        request_focus: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    }
+                } else {
+                    EventResponse {
+                        release_focus: current.is_some(),
+                        needs_repaint: current.is_some(),
+                        ..EventResponse::IGNORED
+                    }
+                }
+            }
+            Event::KeyDown {
+                key: Key::Enter | Key::Character(' '),
+                ..
+            } if focused => {
+                let links = self.reader_links();
+                let Some(link) = self.reader_focus.and_then(|i| links.get(i)) else {
+                    return EventResponse::IGNORED;
+                };
+                self.activated = Some(link.url.clone());
+                EventResponse::HANDLED_REPAINT
+            }
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if focused => {
+                self.reader_focus = None;
+                EventResponse {
+                    release_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                }
+            }
+            Event::FocusLost => {
+                self.reader_focus = None;
+                self.pressed_link = None;
+                EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                }
+            }
             _ => EventResponse::IGNORED,
         }
     }
@@ -1603,7 +1775,11 @@ impl RichTextEditor {
         for run in &b.runs {
             let end = at + run.text.len();
             if pos.offset >= at && pos.offset < end {
-                return run.marks.link.clone().filter(|u| crate::untrusted::is_safe_web_link(u));
+                return run
+                    .marks
+                    .link
+                    .clone()
+                    .filter(|u| crate::untrusted::is_safe_web_link(u));
             }
             at = end;
         }
@@ -1612,15 +1788,7 @@ impl RichTextEditor {
     fn after_edit(&mut self, ctx: &UiContext<'_>) {
         self.layout_rev += 1;
         self.build(ctx);
-        let rev = self.editor.revision();
-        self.geo_key = Some((
-            rev,
-            self.content.width.round() as u32,
-            ctx.theme.type_scale.copy.to_bits(),
-            ctx.compact,
-            font::generation(),
-            0,
-        ));
+        self.geo_key = Some(self.geo_stamp(ctx));
         self.clamp_scroll();
         self.refresh_suggestions();
         self.place_popup(ctx);
@@ -1647,5 +1815,30 @@ impl RichTextEditor {
             dismiss_on_escape: true,
             dismiss_on_outside: true,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::headless::HeadlessHost;
+
+    #[test]
+    fn typing_builds_the_geometry_once() {
+        let mut h = HeadlessHost::new(
+            RichTextEditor::new().with_markdown("one"),
+            Theme::default_dark(),
+            360,
+            240,
+            1.,
+            false,
+        );
+        h.focused = Some(h.widget.id());
+        h.layout();
+        h.dispatch(&Event::TextInput("two".into()));
+        // A rebuild would overwrite the mark.
+        h.widget.geo[0].number = 99;
+        h.layout();
+        assert_eq!(h.widget.geo[0].number, 99);
     }
 }
