@@ -300,6 +300,7 @@ pub mod lazy;
 pub mod list;
 pub mod markdown;
 pub mod menu;
+pub mod model_picker;
 pub mod mouse_area;
 pub mod navigation;
 pub mod pane_grid;
@@ -390,6 +391,7 @@ pub use lazy::Lazy;
 pub use list::{List, ListRow, ListRowItem, ListVariant};
 pub use markdown::MarkdownView;
 pub use menu::{Menu, MenuButton, MenuItem};
+pub use model_picker::{ModelPicker, ModelRoute, ModelSelection};
 pub use mouse_area::{Hover, MouseAction, MouseArea, Opaque};
 pub use navigation::{
     Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
