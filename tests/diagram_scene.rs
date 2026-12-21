@@ -241,3 +241,23 @@ fn text_is_escaped_in_svg() {
     assert!(svg.contains("a&lt;b &amp;"), "{svg}");
     assert!(!svg.contains("a<b"));
 }
+
+#[test]
+fn svg_export_only_embeds_inline_raster_images() {
+    for url in [
+        "https://example.com/x.png",
+        "data:image/svg+xml;base64,PHN2Zy8+",
+        "data:text/html;base64,AA==",
+        "data:image/png,plain",
+    ] {
+        let text = format!(
+            r#"{{"type":"excalidraw","elements":[{{"id":"i","type":"image","fileId":"f","width":10,"height":10}}],"files":{{"f":{{"id":"f","dataURL":"{url}"}}}}}}"#
+        );
+        let s = Scene::parse(&text).expect("parses");
+        let svg = export_svg(&s, &ExportOptions::default());
+        assert!(
+            !svg.contains("<image") && !svg.contains("example.com"),
+            "{url}"
+        );
+    }
+}

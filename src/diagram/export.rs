@@ -141,6 +141,16 @@ fn hex(c: &str, dark: bool) -> String {
     if k.a == 0 { "none".into() } else { k.to_hex() }
 }
 
+/// Whether an SVG may carry `url`: an inline raster image. A shared scene could otherwise
+/// make the exported file fetch a remote address or load another SVG document.
+fn embeddable(url: &str) -> bool {
+    url.split_once(";base64,").is_some_and(|(head, _)| {
+        ["png", "jpeg", "gif", "webp", "bmp"]
+            .iter()
+            .any(|kind| head.eq_ignore_ascii_case(&format!("data:image/{kind}")))
+    })
+}
+
 fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas: &str) {
     let (cx, cy) = if e.kind.is_linear() {
         let (a, b, c, d) = e.points_bounds();
@@ -197,7 +207,8 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
                 .file_id
                 .as_ref()
                 .and_then(|id| scene.files.iter().find(|f| &f.id == id))
-                .map(|f| f.data_url.as_str());
+                .map(|f| f.data_url.as_str())
+                .filter(|u| embeddable(u));
             match url {
                 Some(u) => {
                     let _ = write!(
