@@ -280,3 +280,27 @@ fn text_magnified_eight_times_is_rasterized_at_its_final_size() {
         "{differing} of {inked}"
     );
 }
+
+#[test]
+fn the_far_edges_belong_to_the_neighbour() {
+    let mut h = HeadlessHost::new(
+        VectorCanvas::new(Pen),
+        Theme::default_dark(),
+        180,
+        120,
+        2.,
+        false,
+    );
+    let bounds = h.layout().bounds;
+    for pos in [
+        Point::new(bounds.right(), bounds.y + 1.),
+        Point::new(bounds.x + 1., bounds.bottom()),
+    ] {
+        let press = Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+        };
+        assert!(!h.dispatch(&press).handled, "{pos:?}");
+    }
+}
