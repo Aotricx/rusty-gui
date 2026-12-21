@@ -78,7 +78,9 @@ struct Applied {
 
 #[derive(Clone, Debug)]
 struct Group {
-    applied: Vec<Applied>,
+    /// One batch per edit operation. A batch is ascending and disjoint, with
+    /// offsets into the text as it was before that batch.
+    applied: Vec<Vec<Applied>>,
     before: Vec<Selection>,
     after: Vec<Selection>,
     typing: bool,
@@ -582,6 +584,23 @@ impl CodeModel {
 
     // ---- editing --------------------------------------------------------
 
+    /// Applies ascending, disjoint replacements with one rebuild of the text, so
+    /// many carets cost one pass instead of one per caret.
+    fn replace_batch<'a>(&mut self, edits: impl Iterator<Item = (Range<usize>, &'a str)>) {
+        let mut edits = edits.peekable();
+        let Some(&(Range { start, .. }, _)) = edits.peek() else {
+            return;
+        };
+        let (mut end, mut text) = (start, String::new());
+        for (r, with) in edits {
+            text.push_str(self.doc.slice(end..r.start));
+            text.push_str(with);
+            end = r.end;
+        }
+        let e = self.doc.replace(start..end, &text);
+        self.pending.push(e);
+    }
+
     fn apply(
         &mut self,
         mut edits: Vec<(Range<usize>, String)>,
@@ -591,30 +610,56 @@ impl CodeModel {
         if edits.iter().all(|(r, t)| r.is_empty() && t.is_empty()) {
             return false;
         }
-        let carets = match &after {
-            After::Carets(c) => Some(c.clone()),
-            After::Map => None,
-        };
         // Offsets of the new selections, computed against the original order.
         let before = self.sel.clone();
-        let primary_index = self.primary;
-        let mut applied = Vec::with_capacity(edits.len());
+        let mut primary_index = self.primary;
+        // Carets close together delete overlapping ranges: merge them, keeping
+        // one caret for each merged range.
+        let mut carets = match after {
+            After::Carets(c) => Some(c),
+            After::Map => None,
+        };
+        let mut merged: Vec<(Range<usize>, String)> = Vec::with_capacity(edits.len());
+        let mut kept = Vec::new();
+        let mut order: Vec<usize> = (0..edits.len()).collect();
+        order.sort_by_key(|&i| (edits[i].0.start, edits[i].0.end));
+        for i in order {
+            let (r, t) = std::mem::take(&mut edits[i]);
+            match merged.last_mut() {
+                Some((last, text)) if r.start < last.end || r == *last => {
+                    last.end = last.end.max(r.end);
+                    text.push_str(&t);
+                }
+                _ => {
+                    merged.push((r, t));
+                    if let Some(c) = &carets {
+                        kept.push(c.get(i).copied().unwrap_or(0));
+                    }
+                }
+            }
+            if i == self.primary {
+                primary_index = merged.len() - 1;
+            }
+        }
+        let edits = merged;
+        if let Some(c) = carets.as_mut() {
+            *c = kept;
+        }
         let mut shifts = Vec::with_capacity(edits.len());
         let mut acc = 0isize;
         for (r, t) in &edits {
             shifts.push(acc);
             acc += t.len() as isize - r.len() as isize;
         }
-        for (r, t) in edits.iter_mut().rev() {
-            let removed = self.doc.slice(r.clone()).to_owned();
-            let e = self.doc.replace(r.clone(), t);
-            self.pending.push(e);
-            applied.push(Applied {
+        let applied: Vec<Applied> = edits
+            .iter()
+            .map(|(r, t)| Applied {
                 offset: r.start,
-                removed,
-                inserted: std::mem::take(t),
-            });
-        }
+                removed: self.doc.slice(r.clone()).to_owned(),
+                inserted: t.clone(),
+            })
+            .collect();
+        self.replace_batch(edits.iter().map(|(r, t)| (r.clone(), t.as_str())));
         let new_sel: Vec<Selection> = match carets {
             Some(c) => edits
                 .iter()
@@ -624,21 +669,20 @@ impl CodeModel {
                 .collect(),
             None => {
                 let map = |off: usize, after: bool| -> usize {
-                    let mut shift = 0isize;
-                    for ((r, _), sh) in edits.iter().zip(&shifts) {
-                        let ins = applied
-                            .iter()
-                            .find(|a| a.offset == r.start)
-                            .map_or(0, |a| a.inserted.len());
-                        let inside = off > r.start && off < r.end;
-                        if inside {
-                            return (r.start as isize + sh) as usize + ins;
+                    // Only the edits starting at or before `off` can move it.
+                    let mut k = edits.partition_point(|(r, _)| r.start <= off);
+                    while k > 0 {
+                        k -= 1;
+                        let (r, t) = &edits[k];
+                        if off > r.start && off < r.end {
+                            return (r.start as isize + shifts[k]) as usize + t.len();
                         }
                         if off > r.end || (off == r.end && (after || !r.is_empty())) {
-                            shift = *sh + ins as isize - r.len() as isize;
+                            let shift = shifts[k] + t.len() as isize - r.len() as isize;
+                            return (off as isize + shift) as usize;
                         }
                     }
-                    (off as isize + shift) as usize
+                    off
                 };
                 before
                     .iter()
@@ -668,7 +712,7 @@ impl CodeModel {
             && self.undo.last().is_some_and(|g| {
                 g.typing
                     && g.after == before
-                    && !(g.applied.last().is_some_and(|a| {
+                    && !(g.applied.last().and_then(|b| b.first()).is_some_and(|a| {
                         a.inserted
                             .chars()
                             .last()
@@ -679,12 +723,12 @@ impl CodeModel {
             });
         if merge {
             if let Some(g) = self.undo.last_mut() {
-                g.applied.extend(applied);
+                g.applied.push(applied);
                 g.after = self.sel.clone();
             }
         } else {
             self.undo.push(Group {
-                applied,
+                applied: vec![applied],
                 before,
                 after: self.sel.clone(),
                 typing,
@@ -1026,6 +1070,9 @@ impl CodeModel {
         if lines.is_empty() {
             return false;
         }
+        // Recognising a comment skips any whitespace; new comments line up on
+        // the common run of spaces and tabs, which every line has.
+        let blank = |line: &str| line.len() - line.trim_start().len();
         let all = lines
             .iter()
             .all(|&l| self.doc.line(l).trim_start().starts_with(prefix));
@@ -1039,7 +1086,7 @@ impl CodeModel {
             .map(|l| {
                 let s = self.doc.line_start(l);
                 if all {
-                    let indent = self.line_indent(l).len();
+                    let indent = blank(self.doc.line(l));
                     let after = &self.doc.line(l)[indent + prefix.len()..];
                     let n = prefix.len() + usize::from(after.starts_with(' '));
                     (s + indent..s + indent + n, String::new())
@@ -1112,11 +1159,14 @@ impl CodeModel {
         let Some(g) = self.undo.pop() else {
             return false;
         };
-        for a in g.applied.iter().rev() {
-            let e = self
-                .doc
-                .replace(a.offset..a.offset + a.inserted.len(), &a.removed);
-            self.pending.push(e);
+        for batch in g.applied.iter().rev() {
+            // Offsets are from before the batch; shift them past earlier edits.
+            let mut shift = 0isize;
+            self.replace_batch(batch.iter().map(|a| {
+                let at = (a.offset as isize + shift) as usize;
+                shift += a.inserted.len() as isize - a.removed.len() as isize;
+                (at..at + a.inserted.len(), a.removed.as_str())
+            }));
         }
         self.sel = g.before.clone();
         self.primary = self.sel.len() - 1;
@@ -1130,11 +1180,12 @@ impl CodeModel {
         let Some(g) = self.redo.pop() else {
             return false;
         };
-        for a in &g.applied {
-            let e = self
-                .doc
-                .replace(a.offset..a.offset + a.removed.len(), &a.inserted);
-            self.pending.push(e);
+        for batch in &g.applied {
+            self.replace_batch(
+                batch
+                    .iter()
+                    .map(|a| (a.offset..a.offset + a.removed.len(), a.inserted.as_str())),
+            );
         }
         self.sel = g.after.clone();
         self.primary = self.sel.len() - 1;

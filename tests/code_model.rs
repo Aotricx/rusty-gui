@@ -388,3 +388,83 @@ fn large_documents_edit_in_place() {
     assert_eq!(m.doc().line(100_000), "Xline 100000");
     assert_eq!(m.doc().line_count(), 200_001);
 }
+
+#[test]
+fn close_carets_delete_the_union_of_their_ranges() {
+    type Delete = fn(&mut CodeModel) -> bool;
+    const DELETES: [Delete; 6] = [
+        CodeModel::backspace,
+        CodeModel::delete_forward,
+        CodeModel::delete_word_backward,
+        CodeModel::delete_word_forward,
+        CodeModel::delete_to_line_start,
+        CodeModel::delete_to_line_end,
+    ];
+    let text = "hello wörld ()\n    two more\n";
+    let offsets: Vec<usize> = (0..=text.len())
+        .filter(|&i| text.is_char_boundary(i))
+        .collect();
+    for delete in DELETES {
+        for (n, &a) in offsets.iter().enumerate() {
+            for &b in &offsets[n + 1..] {
+                let c = offsets[(n + 7) % offsets.len()];
+                let carets = [a, b, c];
+                let mut gone = vec![false; text.len()];
+                for &h in &carets {
+                    let mut one = model(text);
+                    at(&mut one, &[h]);
+                    delete(&mut one);
+                    let from = one.primary().head;
+                    let len = text.len() - one.text().len();
+                    gone[from..from + len].fill(true);
+                }
+                let kept: Vec<u8> = text
+                    .bytes()
+                    .zip(&gone)
+                    .filter(|&(_, &g)| !g)
+                    .map(|(byte, _)| byte)
+                    .collect();
+                let mut m = model(text);
+                at(&mut m, &carets);
+                delete(&mut m);
+                assert_eq!(m.text().as_bytes(), kept, "carets {carets:?}");
+                if m.can_undo() {
+                    assert!(m.undo());
+                    assert_eq!(m.text(), text);
+                    assert!(m.redo());
+                    assert_eq!(m.text().as_bytes(), kept);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn many_carets_edit_the_document_in_one_pass() {
+    let text = "abcdefghij\n".repeat(10_000);
+    let mut m = model(&text);
+    let carets: Vec<usize> = (0..10_000).map(|i| i * 11 + 5).collect();
+    at(&mut m, &carets);
+    let _ = m.take_edits();
+    assert!(m.insert("xy"));
+    assert_eq!(m.take_edits().len(), 1);
+    assert_eq!(m.text(), "abcdexyfghij\n".repeat(10_000));
+    assert_eq!(m.selections()[9_999].head, 9_999 * 13 + 7);
+    assert!(m.undo());
+    assert_eq!(m.take_edits().len(), 1);
+    assert_eq!(m.text(), text);
+    assert!(m.redo());
+    assert_eq!(m.text(), "abcdexyfghij\n".repeat(10_000));
+}
+
+#[test]
+fn comments_toggle_after_unicode_indentation() {
+    for indent in ["\u{3000}", "\u{a0}", " \u{3000}"] {
+        let text = format!("{indent}// x");
+        let mut m = model(&text);
+        assert!(m.toggle_comment());
+        assert_eq!(m.text(), format!("{indent}x"));
+        assert!(m.toggle_comment());
+        assert!(m.text().contains("// "));
+    }
+}
