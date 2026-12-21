@@ -38,12 +38,14 @@ impl Path {
         &self.0
     }
     /// Adaptively subdivides curves to a chord error in path units.
-    /// Subdivision stops at depth 16 even for pathological inputs.
+    /// Subdivision stops at depth 16 even for pathological inputs, and after about a million
+    /// splits per path the remaining curves become their chords.
     pub fn flatten(&self, tolerance: f32) -> Vec<Polyline> {
         let tol = tolerance.max(f32::EPSILON);
         let mut out = Vec::new();
         let mut line = Polyline::default();
         let mut current = Point::ZERO;
+        let mut splits = MAX_SPLITS;
         for &cmd in self.commands() {
             use PathCommand::*;
             if line.points.is_empty() && !matches!(cmd, MoveTo(_) | Close) {
@@ -75,11 +77,12 @@ impl Path {
                         [current, mix(current, b, 2. / 3.), mix(p, b, 2. / 3.), p],
                         tol,
                         0,
+                        &mut splits,
                     );
                     current = p;
                 }
                 CubicTo(b, c, p) => {
-                    cubic(&mut line.points, [current, b, c, p], tol, 0);
+                    cubic(&mut line.points, [current, b, c, p], tol, 0, &mut splits);
                     current = p;
                 }
             }
@@ -95,7 +98,10 @@ fn mix(a: Point, b: Point, t: f32) -> Point {
     Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-fn cubic(out: &mut Vec<Point>, [a, b, c, d]: [Point; 4], tol: f32, depth: u8) {
+/// Curve splits one flattened path may spend: each adds at most one point.
+const MAX_SPLITS: usize = 1 << 20;
+
+fn cubic(out: &mut Vec<Point>, [a, b, c, d]: [Point; 4], tol: f32, depth: u8, splits: &mut usize) {
     // Bound the entire control hull against the finite chord, including backtracking.
     let (x, y) = (d.x - a.x, d.y - a.y);
     let len = x * x + y * y;
@@ -109,6 +115,7 @@ fn cubic(out: &mut Vec<Point>, [a, b, c, d]: [Point; 4], tol: f32, depth: u8) {
         (p.x - q.x).hypot(p.y - q.y) <= tol
     };
     if depth >= 16
+        || *splits == 0
         || !len.is_finite()
         || ![b, c].iter().all(|p| p.x.is_finite() && p.y.is_finite())
         || (near(b) && near(c))
@@ -116,14 +123,15 @@ fn cubic(out: &mut Vec<Point>, [a, b, c, d]: [Point; 4], tol: f32, depth: u8) {
         out.push(d);
         return;
     }
+    *splits -= 1;
     let ab = mix(a, b, 0.5);
     let bc = mix(b, c, 0.5);
     let cd = mix(c, d, 0.5);
     let left = mix(ab, bc, 0.5);
     let right = mix(bc, cd, 0.5);
     let mid = mix(left, right, 0.5);
-    cubic(out, [a, ab, left, mid], tol, depth + 1);
-    cubic(out, [mid, right, cd, d], tol, depth + 1);
+    cubic(out, [a, ab, left, mid], tol, depth + 1, splits);
+    cubic(out, [mid, right, cd, d], tol, depth + 1, splits);
 }
 
 /// Mutable path recorder. Methods chain and build drains the recorder.

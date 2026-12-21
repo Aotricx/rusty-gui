@@ -228,9 +228,24 @@ fn span(row: &mut [f64], left: Edge, right: Edge, y: f64, end: f64) {
     }
 }
 
+/// Most edges or slabs one scanline resolves exactly. Past it the work grows with the cube of
+/// the edge count, so the row is sampled on fixed sub-scanlines instead.
+const MAX_SLABS: usize = 256;
+const SUB_SCANLINES: u32 = 16;
+
+fn sample(y: f64, ys: &mut Vec<f64>) {
+    ys.clear();
+    ys.extend((0..=SUB_SCANLINES).map(|i| y + f64::from(i) / f64::from(SUB_SCANLINES)));
+}
+
 // Split at every order change. Bounding the horizontal extent avoids
 // comparing disjoint edges even on densely populated scanlines.
-fn cuts(active: &mut [Edge], y: f64, ys: &mut Vec<f64>) {
+// Returns whether the row is too dense for that and `ys` holds sub-scanlines.
+fn cuts(active: &mut [Edge], y: f64, ys: &mut Vec<f64>) -> bool {
+    if active.len() > MAX_SLABS {
+        sample(y, ys);
+        return true;
+    }
     let range = |e: Edge| {
         let a = e.at(y.max(e.top));
         let b = e.at((y + 1.).min(e.bottom));
@@ -263,6 +278,11 @@ fn cuts(active: &mut [Edge], y: f64, ys: &mut Vec<f64>) {
     }
     ys.sort_unstable_by(f64::total_cmp);
     ys.dedup();
+    let dense = ys.len() > MAX_SLABS + 1;
+    if dense {
+        sample(y, ys);
+    }
+    dense
 }
 
 pub(super) fn scan(
@@ -310,7 +330,7 @@ pub(super) fn scan(
             }
             continue;
         }
-        cuts(&mut active, y, &mut ys);
+        let sampled = cuts(&mut active, y, &mut ys);
         // Each slab has a fixed ordering, hence is a union of trapezoids.
         let mut start = row.len();
         let mut stop = 0;
@@ -342,7 +362,18 @@ pub(super) fn scan(
                 } else if let Some(l) = left.take() {
                     start = start.min(l.at(top).min(l.at(bottom)).floor() as usize);
                     stop = stop.max(e.at(top).max(e.at(bottom)).ceil() as usize);
-                    span(&mut row, l, e, top, bottom);
+                    if sampled {
+                        // Edges cross inside a sub-scanline, and a shallow one extended to
+                        // the slab's ends would leave its own segment: hold both upright.
+                        let upright = |edge: Edge| Edge {
+                            x: edge.at(mid),
+                            slope: 0.,
+                            ..edge
+                        };
+                        span(&mut row, upright(l), upright(e), top, bottom);
+                    } else {
+                        span(&mut row, l, e, top, bottom);
+                    }
                 }
             }
         }
@@ -364,5 +395,53 @@ pub(super) fn scan(
             let index = (py as usize * target.width as usize + x) * 4;
             target.data[index..index + 4].copy_from_slice(&[c.r, c.g, c.b, c.a]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scanline_of_crossing_chords_is_sampled_not_split_at_every_crossing() {
+        let mut all = Vec::new();
+        for i in 0..2_000 {
+            let x = i as f32;
+            let chord = [
+                Point::new(x, -1.),
+                Point::new(2_000. - x, 2.),
+                Point::new(2_001. - x, 2.),
+            ];
+            edges(&mut all, &chord, Transform2D::IDENTITY, false);
+        }
+        let mut ys = Vec::new();
+        assert!(cuts(&mut all, 0., &mut ys));
+        assert_eq!(ys.len(), SUB_SCANLINES as usize + 1);
+
+        // Below the limit every crossing still gets its own slab.
+        assert!(!cuts(&mut all[..40], 0., &mut ys));
+        assert!(ys.len() > 2);
+    }
+
+    #[test]
+    fn a_dense_row_still_covers_what_it_should() {
+        let mut target = Pixmap::new(16, 4, 1.);
+        // Two hundred identical squares exceed the exact limit and union to one square.
+        let square = vec![
+            Point::new(2., 0.),
+            Point::new(10., 0.),
+            Point::new(10., 4.),
+            Point::new(2., 4.),
+        ];
+        scan(
+            &mut target,
+            vec![square; 200],
+            Transform2D::IDENTITY,
+            &[],
+            FillRule::NonZero,
+            |_| Color::WHITE,
+        );
+        assert_eq!(target.pixel(5, 2), Color::WHITE);
+        assert_eq!(target.pixel(12, 2), Color::TRANSPARENT);
     }
 }
