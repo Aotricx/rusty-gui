@@ -163,3 +163,18 @@ fn fractional_trigger_origin_keeps_the_final_row_visible() {
         );
     }
 }
+
+#[test]
+fn widths_follow_the_spacing_tokens() {
+    let width = |scale: f32| {
+        let mut theme = Theme::default_dark();
+        theme.spacing.s4 *= scale;
+        theme.spacing.s8 *= scale;
+        let h = Host::new(ModelPicker::new(Vec::new()), theme, 800, 520, 2., false);
+        h.widget
+            .measure(Constraints::loose(Size::new(2000., 200.)), &h.context())
+            .width
+    };
+    assert_eq!(width(1.), 240.);
+    assert_eq!(width(2.), 480.);
+}

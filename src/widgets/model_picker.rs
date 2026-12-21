@@ -247,14 +247,16 @@ impl ModelPicker {
             None => o.name.clone(),
         }
     }
-    fn viewport(&self) -> Rect {
+    fn viewport(&self, ctx: &UiContext<'_>) -> Rect {
+        let s = ctx.theme.spacing;
         self.viewport.unwrap_or_else(|| {
             let r = self.control.bounds;
-            Rect::new(r.x, r.y, r.width, 360.)
+            Rect::new(r.x, r.y, r.width, s.s8 * 11. + s.s2)
         })
     }
     fn narrow(&self, ctx: &UiContext<'_>) -> bool {
-        ctx.compact || self.viewport().width < 660.
+        let s = ctx.theme.spacing;
+        ctx.compact || self.viewport(ctx).width < s.s8 * 20. + s.s5
     }
     fn open(&mut self, ctx: &UiContext<'_>) {
         if self.options.is_empty() || self.control.disabled {
@@ -375,7 +377,7 @@ impl ModelPicker {
         let t = ctx.theme;
         let s = t.spacing;
         let margin = s.s2;
-        let view = self.viewport().inset(Insets::all(margin));
+        let view = self.viewport(ctx).inset(Insets::all(margin));
         self.compact = self.narrow(ctx);
         let count = if self.compact {
             1
@@ -387,9 +389,9 @@ impl ModelPicker {
         let gap = if ctx.compact { s.touch_gap } else { s.s1 };
         let h = ctx.control_height();
         let width = view.width.min(if self.compact {
-            400.
+            s.s8 * 12. + s.s4
         } else {
-            count as f32 * 244. + s.s2 * (count - 1) as f32
+            count as f32 * (s.s8 * 7. + s.s5) + s.s2 * (count - 1) as f32
         });
         let anchor = self.control.bounds;
         let above = (anchor.y - margin - view.y).max(0.);
@@ -692,7 +694,8 @@ impl Widget for ModelPicker {
         self.control.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        c.constrain(Size::new(240., ctx.control_height()))
+        let s = ctx.theme.spacing;
+        c.constrain(Size::new(s.s8 * 7. + s.s4, ctx.control_height()))
     }
     fn layout(&mut self, mut r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         r.height = r.height.min(ctx.control_height());
