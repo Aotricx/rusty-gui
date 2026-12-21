@@ -4,6 +4,8 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
     Theme, UiContext, Widget, WidgetId, WidgetRole, font,
+    text::TextLayout,
+    untrusted::display_text,
     widgets::{
         activity::{ActivityState, draw_status},
         label,
@@ -164,6 +166,10 @@ pub fn format_duration(ms: f32) -> String {
     }
 }
 
+/// Node indices of the chips and summary count down from the top, clear of any row index.
+const CHIP_NODE: u32 = u32::MAX;
+const SUMMARY_NODE: u32 = u32::MAX - 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Detail {
     Message,
@@ -174,7 +180,8 @@ enum Detail {
 enum Row {
     Suite(usize),
     Test(usize, usize),
-    Detail(usize, usize, Detail),
+    /// One wrapped line of a failure: its index in the line list and whether it starts the part.
+    Detail(usize, usize, Detail, usize, bool),
 }
 impl Row {
     fn selectable(self) -> bool {
@@ -198,13 +205,32 @@ pub struct TestResults {
     bounds: Rect,
     chips: [Rect; 4],
     opened: Option<(String, String)>,
+    counts: (usize, usize, usize),
+    /// Visible rows and the text of their failure lines, rebuilt when either could change.
+    shown: Vec<Row>,
+    lines: Vec<String>,
+    wrap: f32,
+    detail_size: f32,
 }
 impl TestResults {
     /// Creates results; suites start expanded and failure details are shown.
     #[must_use]
     pub fn new(suites: Vec<TestSuite>) -> Self {
-        Self {
+        let mut counts = (0, 0, 0);
+        for t in suites.iter().flat_map(|s| &s.tests) {
+            match t.status {
+                TestStatus::Passed => counts.0 += 1,
+                TestStatus::Failed => counts.1 += 1,
+                TestStatus::Skipped => counts.2 += 1,
+            }
+        }
+        let mut results = Self {
             id: WidgetId::next(),
+            counts,
+            shown: Vec::new(),
+            lines: Vec::new(),
+            wrap: f32::MAX,
+            detail_size: Theme::default_dark().type_scale.label,
             open_suite: vec![true; suites.len()],
             open_detail: suites
                 .iter()
@@ -219,20 +245,14 @@ impl TestResults {
             bounds: Rect::ZERO,
             chips: [Rect::ZERO; 4],
             opened: None,
-        }
+        };
+        results.refresh();
+        results
     }
     /// Passed, failed and skipped totals.
     #[must_use]
     pub fn counts(&self) -> (usize, usize, usize) {
-        let mut n = (0, 0, 0);
-        for t in self.suites.iter().flat_map(|s| &s.tests) {
-            match t.status {
-                TestStatus::Passed => n.0 += 1,
-                TestStatus::Failed => n.1 += 1,
-                TestStatus::Skipped => n.2 += 1,
-            }
-        }
-        n
+        self.counts
     }
     /// Total run time in milliseconds.
     #[must_use]
@@ -257,14 +277,15 @@ impl TestResults {
     /// Changes the status filter.
     pub fn set_filter(&mut self, filter: StatusFilter) {
         self.filter = filter;
+        self.refresh();
         if self.cursor >= 4 {
-            self.cursor = self.cursor.min(3 + self.rows().len().max(1));
+            self.cursor = self.cursor.min(3 + self.shown.len().max(1));
         }
     }
     /// Number of visible rows (suites, tests and detail lines).
     #[must_use]
     pub fn row_count(&self) -> usize {
-        self.rows().len()
+        self.shown.len()
     }
     /// Whether the named suite is expanded.
     #[must_use]
@@ -278,7 +299,7 @@ impl TestResults {
     #[must_use]
     pub fn selected_label(&self) -> Option<String> {
         let i = self.cursor.checked_sub(4)?;
-        self.rows().get(i).map(|r| self.row_text(*r))
+        self.shown.get(i).map(|r| self.row_text(*r))
     }
     /// Takes the `(suite, test)` pair of a test the user opened with Enter on a passing test.
     pub fn take_open_request(&mut self) -> Option<(String, String)> {
@@ -292,8 +313,13 @@ impl TestResults {
             .position(|f| *f == filter)
             .unwrap_or(0)]
     }
-    fn rows(&self) -> Vec<Row> {
+    fn refresh(&mut self) {
+        (self.shown, self.lines) = self.rows_at(self.wrap);
+    }
+    /// The visible rows with failure text wrapped to `width`, so all of it can be read.
+    fn rows_at(&self, width: f32) -> (Vec<Row>, Vec<String>) {
         let mut out = Vec::new();
+        let mut lines = Vec::new();
         for (si, s) in self.suites.iter().enumerate() {
             let tests: Vec<usize> = (0..s.tests.len())
                 .filter(|&ti| self.filter.matches(s.tests[ti].status))
@@ -308,22 +334,44 @@ impl TestResults {
             for ti in tests {
                 out.push(Row::Test(si, ti));
                 let test = &s.tests[ti];
-                if self.open_detail[si][ti] {
-                    if let Some(f) = &test.failure {
-                        if !f.message.is_empty() {
-                            out.push(Row::Detail(si, ti, Detail::Message));
-                        }
-                        if f.expected.is_some() {
-                            out.push(Row::Detail(si, ti, Detail::Expected));
-                        }
-                        if f.actual.is_some() {
-                            out.push(Row::Detail(si, ti, Detail::Actual));
-                        }
+                if !self.open_detail[si][ti] {
+                    continue;
+                }
+                let Some(f) = &test.failure else {
+                    continue;
+                };
+                let parts = [
+                    (
+                        Detail::Message,
+                        (!f.message.is_empty()).then(|| f.message.clone()),
+                    ),
+                    (
+                        Detail::Expected,
+                        f.expected.as_ref().map(|v| format!("Expected: {v}")),
+                    ),
+                    (
+                        Detail::Actual,
+                        f.actual.as_ref().map(|v| format!("Actual: {v}")),
+                    ),
+                ];
+                for (kind, text) in parts {
+                    let Some(text) = text else {
+                        continue;
+                    };
+                    let layout = TextLayout::wrapped(
+                        &display_text(&text),
+                        self.detail_size,
+                        FontWeight::Medium,
+                        width,
+                    );
+                    for i in 0..layout.lines.len() {
+                        out.push(Row::Detail(si, ti, kind, lines.len(), i == 0));
+                        lines.push(layout.line_text(i).trim_end().to_owned());
                     }
                 }
             }
         }
-        out
+        (out, lines)
     }
     fn row_text(&self, row: Row) -> String {
         match row {
@@ -340,18 +388,13 @@ impl TestResults {
                     format_duration(t.duration_ms)
                 )
             }
-            Row::Detail(si, ti, d) => {
-                let f = self.suites[si].tests[ti]
-                    .failure
-                    .clone()
-                    .unwrap_or_default();
-                match d {
-                    Detail::Message => f.message,
-                    Detail::Expected => format!("Expected: {}", f.expected.unwrap_or_default()),
-                    Detail::Actual => format!("Actual: {}", f.actual.unwrap_or_default()),
-                }
-            }
+            Row::Detail(_, _, _, line, _) => self.lines.get(line).cloned().unwrap_or_default(),
         }
+    }
+    /// Room for one line of failure text beside its indent and marker.
+    fn detail_width(inner: f32, ctx: &UiContext<'_>) -> f32 {
+        let s = ctx.theme.spacing;
+        (inner - s.s8 - s.s6 - s.s4 - s.s3).max(1.)
     }
     fn header(&self, inner: Rect, ctx: &UiContext<'_>) -> (Vec<Rect>, f32) {
         let t = ctx.theme;
@@ -394,6 +437,7 @@ impl TestResults {
             }
             Row::Detail(..) => {}
         }
+        self.refresh();
     }
     fn set_open(&mut self, row: Row, open: bool) {
         match row {
@@ -403,6 +447,7 @@ impl TestResults {
             }
             _ => {}
         }
+        self.refresh();
     }
     fn is_open(&self, row: Row) -> Option<bool> {
         match row {
@@ -418,14 +463,13 @@ impl TestResults {
             self.set_filter(StatusFilter::ALL[self.cursor]);
             return;
         }
-        let rows = self.rows();
-        if let Some(row) = rows.get(self.cursor - 4).copied() {
+        if let Some(row) = self.shown.get(self.cursor - 4).copied() {
             self.toggle(row);
         }
-        self.cursor = self.cursor.min(3 + self.rows().len().max(1));
+        self.cursor = self.cursor.min(3 + self.shown.len().max(1));
     }
     fn step(&mut self, dir: isize) {
-        let rows = self.rows();
+        let rows = &self.shown;
         let mut i = self.cursor as isize + dir;
         while i >= 4 && (i as usize - 4) < rows.len() && !rows[i as usize - 4].selectable() {
             i += dir;
@@ -450,13 +494,13 @@ impl TestResults {
         if let Some(k) = self.chips.iter().position(|r| r.contains_half_open(p)) {
             return Some(k);
         }
-        let rows = self.rows();
+        let rows = &self.shown;
         let i = self.list.hit(p, rows.len(), ctx.control_height())?;
         rows[i].selectable().then_some(i + 4)
     }
     fn reveal(&mut self, ctx: &UiContext<'_>) {
         if self.cursor >= 4 {
-            let n = self.rows().len();
+            let n = self.shown.len();
             self.list.reveal(self.cursor - 4, n, ctx.control_height());
         }
     }
@@ -605,7 +649,7 @@ impl TestResults {
                     false,
                 );
             }
-            Row::Detail(_, _, d) => {
+            Row::Detail(_, _, d, _, first) => {
                 let x = r.x + s.s8 + s.s6;
                 let text = self.row_text(row);
                 let (mark, ink) = match d {
@@ -613,7 +657,7 @@ impl TestResults {
                     Detail::Expected => (Some(false), p.success),
                     Detail::Actual => (Some(true), p.danger),
                 };
-                if let Some(minus) = mark {
+                if let Some(minus) = mark.filter(|_| first) {
                     let m = Point::new(x + s.s1, r.center().y);
                     c.draw_line(
                         Point::new(m.x - s.s1, m.y),
@@ -652,8 +696,9 @@ impl Widget for TestResults {
         let width = c.constrain(Size::new(s.s8 * 14., 0.)).width;
         let inner = Rect::new(0., 0., width - 2. * s.s1, 0.);
         let (_, header_h) = self.header(inner, ctx);
+        let (shown, _) = self.rows_at(Self::detail_width(inner.width, ctx));
         let rows = RowList::height(
-            self.rows().len().max(1),
+            shown.len().max(1),
             ctx.control_height(),
             super::chat_kit::gap(ctx),
         );
@@ -675,7 +720,13 @@ impl Widget for TestResults {
             inner.width,
             (inner.height - header_h).max(0.),
         );
-        let rows = self.rows();
+        let wrap = Self::detail_width(inner.width, ctx);
+        if self.wrap != wrap || self.detail_size != t.type_scale.label {
+            self.wrap = wrap;
+            self.detail_size = t.type_scale.label;
+            self.refresh();
+        }
+        let rows = &self.shown;
         self.list.clamp(rows.len(), ch);
         self.cursor = self.cursor.min(3 + rows.len().max(1));
         let mut node = LayoutNode::new(self.id, "TestResults", WidgetRole::Control, r)
@@ -688,7 +739,7 @@ impl Widget for TestResults {
             .with_contrast(p.text, p.surface, false);
         node.children.push(
             LayoutNode::new(
-                self.id.derived(30_000),
+                self.id.derived(SUMMARY_NODE),
                 self.summary(),
                 WidgetRole::Text,
                 Rect::new(
@@ -704,7 +755,7 @@ impl Widget for TestResults {
             let name = format!("Show {}", self.chip_text(*f));
             node.children.push(
                 LayoutNode::new(
-                    self.id.derived(20_000 + k as u32),
+                    self.id.derived(CHIP_NODE - k as u32),
                     name.clone(),
                     WidgetRole::Control,
                     self.chips[k],
@@ -834,7 +885,7 @@ impl Widget for TestResults {
             t.border_width(),
             p.border_subtle,
         );
-        let rows = self.rows();
+        let rows = &self.shown;
         c.push_clip(self.list.bounds);
         for i in self.list.range(rows.len(), ch) {
             self.draw_row(c, i, rows[i], radii, ctx);
@@ -892,7 +943,7 @@ impl Widget for TestResults {
                 }
             }
             Event::Scroll { pos, delta_y, .. } if self.list.bounds.contains(*pos) => {
-                let n = self.rows().len();
+                let n = self.shown.len();
                 if self.list.scroll_by(*delta_y, n, ch) {
                     self.hover = self.hit(*pos, ctx);
                     return EventResponse::HANDLED_REPAINT;
@@ -908,7 +959,7 @@ impl Widget for TestResults {
                 };
             }
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
-                let rows = self.rows();
+                let rows = self.shown.clone();
                 let in_chips = self.cursor < 4;
                 match key {
                     Key::ArrowRight if in_chips => self.cursor = (self.cursor + 1).min(3),
@@ -943,7 +994,7 @@ impl Widget for TestResults {
                         if let Some(row) = rows.get(self.cursor - 4).copied() {
                             if self.is_open(row) == Some(true) {
                                 self.set_open(row, false);
-                            } else if let Row::Test(si, _) | Row::Detail(si, _, _) = row {
+                            } else if let Row::Test(si, _) | Row::Detail(si, ..) = row {
                                 if let Some(pos) = rows.iter().position(|r| *r == Row::Suite(si)) {
                                     self.cursor = 4 + pos;
                                 }
@@ -970,9 +1021,9 @@ impl Widget for TestResults {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
-        let rows = self.rows();
+        let rows = self.shown.clone();
         let cursor = (0..4)
-            .find(|&k| self.id.derived(20_000 + k as u32) == target)
+            .find(|&k| self.id.derived(CHIP_NODE - k as u32) == target)
             .or_else(|| {
                 (0..rows.len())
                     .find(|&i| self.id.derived(i as u32) == target && rows[i].selectable())

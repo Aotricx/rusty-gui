@@ -576,6 +576,46 @@ fn test_results_status_glyphs_differ_without_color() {
     assert_ne!(b.data, c.data);
 }
 
+#[test]
+fn test_results_wraps_long_failure_text_instead_of_cutting_it() {
+    let words: Vec<String> = (0..60).map(|i| format!("word{i:02}")).collect();
+    let results = TestResults::new(vec![TestSuite::new(
+        "parser",
+        vec![TestCase::failed(
+            "long",
+            1.,
+            TestFailure::new(words.join(" ")).with_diff("Ok(())", "Err(Trailing)"),
+        )],
+    )]);
+    let mut h = HeadlessHost::new(results, Theme::default_dark(), 360, 2000, 1.0, false);
+    let root = h.layout();
+    assert!(
+        h.widget.row_count() > 2 + 3,
+        "the message takes several rows"
+    );
+    let shown = root
+        .children
+        .iter()
+        .map(|n| n.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for word in &words {
+        assert!(shown.contains(word.as_str()), "{word} is missing");
+    }
+    assert!(h.audit().is_empty());
+}
+
+#[test]
+fn control_nodes_stay_clear_of_row_indices() {
+    let top = |id: WidgetId| id.raw() & u64::from(u32::MAX) > u64::from(u32::MAX - 16);
+    let mut h = host(trace(), true, false);
+    let copy = h.layout();
+    assert!(top(find_node(&copy, "Copy stack trace").expect("copy").id));
+    let mut h = host(results(), true, false);
+    let root = h.layout();
+    assert!(top(find_node(&root, "Show All 5").expect("chip").id));
+}
+
 // ============================================================ ActivityIndicator
 
 fn each_indicator(mut f: impl FnMut(IndicatorStyle)) {
