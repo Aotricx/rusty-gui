@@ -12,6 +12,15 @@ const ZIGZAG: [usize; 64] = [
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
+/// Largest frame decoded: the coefficient grids, planes and RGBA output all scale with it.
+const MAX_PIXELS: usize = 50_000_000;
+/// Most scans in one file (encoders write about ten).
+const MAX_SCANS: usize = 100;
+/// Most blocks visited over all scans together.
+const MAX_BLOCK_VISITS: usize = 1 << 26;
+/// Zero bytes a scan may read past its data before it counts as truncated.
+const MAX_PADDING: u32 = 4;
+
 #[derive(Clone)]
 struct Huffman {
     /// Smallest code of each length (1..=16) and the index of its first symbol.
@@ -57,11 +66,17 @@ struct Bits<'a> {
     acc: u32,
     count: u32,
     marker: bool,
+    /// Zero bytes supplied since the scan's data ran out.
+    padded: u32,
 }
 impl<'a> Bits<'a> {
     fn bit(&mut self) -> Result<i32> {
         if self.count == 0 {
             let byte = if self.marker {
+                self.padded += 1;
+                if self.padded > MAX_PADDING {
+                    return Err(Invalid);
+                }
                 0
             } else {
                 match self.data.get(self.pos) {
@@ -128,6 +143,7 @@ impl<'a> Bits<'a> {
     fn restart(&mut self) -> Result<()> {
         self.count = 0;
         self.marker = false;
+        self.padded = 0;
         // Skip fill bytes up to the marker.
         while self.data.get(self.pos) == Some(&0xff) && self.data.get(self.pos + 1) == Some(&0xff) {
             self.pos += 1;
@@ -170,6 +186,19 @@ struct Scan {
     al: u32,
 }
 
+impl Scan {
+    /// Blocks this scan walks.
+    fn blocks(&self, comps: &[Component]) -> usize {
+        match self.parts.as_slice() {
+            [(ci, _, _)] => comps[*ci].cover_w * comps[*ci].cover_h,
+            parts => parts
+                .iter()
+                .map(|&(ci, _, _)| comps[ci].blocks_w * comps[ci].blocks_h)
+                .sum(),
+        }
+    }
+}
+
 /// Entropy-decoder state across the blocks of one scan.
 struct Decoder<'a> {
     bits: Bits<'a>,
@@ -188,7 +217,10 @@ impl Decoder<'_> {
         if !self.progressive {
             let (dct, act) = (dct.ok_or(Invalid)?, act.ok_or(Invalid)?);
             let t = self.bits.decode(dct)? as u32;
-            *pred += self.bits.extend(t)?;
+            if t > 11 {
+                return Err(Invalid);
+            }
+            *pred = pred.wrapping_add(self.bits.extend(t)?);
             coef[0] = *pred as i16;
             let mut k = 1;
             while k < 64 {
@@ -214,7 +246,10 @@ impl Decoder<'_> {
             if scan.ah == 0 {
                 let dct = dct.ok_or(Invalid)?;
                 let t = self.bits.decode(dct)? as u32;
-                *pred += self.bits.extend(t)?;
+                if t > 15 {
+                    return Err(Invalid);
+                }
+                *pred = pred.wrapping_add(self.bits.extend(t)?);
                 coef[0] = (*pred << scan.al) as i16;
             } else if self.bits.bit()? == 1 {
                 coef[0] |= 1 << scan.al;
@@ -390,6 +425,7 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
     let mut restart = 0usize;
     let mut progressive = false;
     let mut adobe_transform: Option<u8> = None;
+    let (mut scans, mut visits) = (0usize, 0usize);
     let mut scanned = false;
     loop {
         // Find the next marker.
@@ -432,7 +468,10 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
                         ..Default::default()
                     });
                 }
-                allocate(&mut comps, width, height)?;
+                if width.saturating_mul(height) > MAX_PIXELS {
+                    return Err(TooLarge);
+                }
+                allocate(&mut comps, width, height, bytes.len() - pos)?;
             }
             0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(Unsupported),
             0xc4 => {
@@ -497,6 +536,11 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
                 }
                 let s = segment(bytes, &mut pos)?;
                 let scan = parse_scan(s, &comps, progressive)?;
+                scans += 1;
+                visits = visits.saturating_add(scan.blocks(&comps));
+                if scans > MAX_SCANS || visits > MAX_BLOCK_VISITS {
+                    return Err(TooLarge);
+                }
                 for &(ci, _, _) in &scan.parts {
                     if comps[ci].table.is_none() {
                         comps[ci].table = Some(quant[comps[ci].quant]);
@@ -561,17 +605,25 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
     ImageData::new(width as u32, height as u32, rgba).ok_or(Invalid)
 }
 
-/// Sizes every component's coefficient grid from the frame header.
-fn allocate(comps: &mut [Component], width: usize, height: usize) -> Result<()> {
+/// Sizes every component's coefficient grid from the frame header. `remaining` is the number of
+/// bytes after that header: every block of a real image needs at least one bit of them.
+fn allocate(comps: &mut [Component], width: usize, height: usize, remaining: usize) -> Result<()> {
     let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
     let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
     let (mcus_x, mcus_y) = (width.div_ceil(8 * hmax), height.div_ceil(8 * vmax));
-    let mut total = 0usize;
+    let mut covered = 0usize;
     for c in comps.iter_mut() {
         c.blocks_w = mcus_x * c.h;
         c.blocks_h = mcus_y * c.v;
         c.cover_w = (width * c.h).div_ceil(hmax).div_ceil(8);
         c.cover_h = (height * c.v).div_ceil(vmax).div_ceil(8);
+        covered = covered.saturating_add(c.cover_w.saturating_mul(c.cover_h));
+    }
+    if covered > remaining.saturating_mul(8) {
+        return Err(Invalid);
+    }
+    let mut total = 0usize;
+    for c in comps.iter_mut() {
         let len = c
             .blocks_w
             .checked_mul(c.blocks_h)
@@ -652,6 +704,7 @@ fn decode_scan(
             acc: 0,
             count: 0,
             marker: false,
+            padded: 0,
         },
         eobrun: 0,
         progressive,
@@ -720,4 +773,20 @@ fn reconstruct(c: &Component) -> Result<Vec<u8>> {
         }
     }
     Ok(plane)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_alone_reserves_no_coefficients() {
+        let mut comps = vec![Component {
+            h: 1,
+            v: 1,
+            ..Default::default()
+        }];
+        assert_eq!(allocate(&mut comps, 4_000, 4_000, 16), Err(Invalid));
+        assert_eq!(comps[0].coef.capacity(), 0);
+    }
 }
