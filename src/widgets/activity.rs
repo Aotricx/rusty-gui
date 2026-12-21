@@ -276,6 +276,9 @@ impl DisplayWidget for ProgressRing {
             EventResponse::IGNORED
         }
     }
+    fn animating(&self) -> bool {
+        self.frame.lively && self.percent.is_none()
+    }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let ink = t.palette.accent_ink;
@@ -971,6 +974,9 @@ impl AgentCard {
 impl Widget for AgentCard {
     fn id(&self) -> WidgetId {
         self.control.id
+    }
+    fn wants_tick(&self) -> bool {
+        self.spinning() && self.progress.wants_tick()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;

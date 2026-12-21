@@ -169,3 +169,57 @@ fn a_slider_released_outside_a_scroll_viewport_keeps_its_value() {
     );
     assert_eq!(view.child.value(), dragged);
 }
+
+#[test]
+fn programmatic_changes_ask_for_ticks_until_they_arrive() {
+    let theme = Theme::default_dark();
+    let c = context(&theme);
+    let mut bar = ProgressBar::new(0., 100.);
+    let mut meter = Meter::new(0.);
+    let mut gauge = RingGauge::new(0.);
+    let mut switch = Switch::new("Notify");
+    let widgets: [&mut dyn Widget; 4] = [&mut bar, &mut meter, &mut gauge, &mut switch];
+    for widget in widgets {
+        widget.layout(view(), &c);
+        assert!(!widget.wants_tick());
+    }
+    bar.set_value(80.);
+    meter.set_fraction(0.8);
+    gauge.set_fraction(0.8);
+    switch.set_checked(true);
+    let widgets: [&mut dyn Widget; 4] = [&mut bar, &mut meter, &mut gauge, &mut switch];
+    for widget in widgets {
+        widget.layout(view(), &c);
+        assert!(widget.wants_tick());
+        widget.handle_event(&Event::Tick { dt_ms: 1000. }, &c);
+        assert!(!widget.wants_tick());
+    }
+}
+
+#[test]
+fn loaders_and_late_entrances_start_without_an_input_event() {
+    let mut theme = Theme::default_dark();
+    let calm = context(&theme);
+    let mut skeleton = Skeleton::new();
+    skeleton.layout(view(), &calm);
+    assert!(!skeleton.wants_tick());
+    theme.motion.lively = true;
+    let c = context(&theme);
+    let mut spinner = ProgressRing::new(None);
+    skeleton.layout(view(), &c);
+    spinner.layout(view(), &c);
+    assert!(skeleton.wants_tick() && spinner.wants_tick());
+
+    let mut dialog = Dialog::new("Rename");
+    dialog.layout(view(), &c);
+    assert!(!dialog.wants_tick());
+    dialog.open();
+    dialog.layout(view(), &c);
+    assert!(dialog.wants_tick());
+
+    let mut popover = Popover::new(Button::new("More"), Button::new("Copy"));
+    popover.layout(Rect::new(40., 40., 120., 32.), &c);
+    popover.set_open(true);
+    popover.layout(Rect::new(40., 40., 120., 32.), &c);
+    assert!(popover.wants_tick());
+}

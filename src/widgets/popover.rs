@@ -134,7 +134,8 @@ impl<T: Widget, C: Widget> Widget for Popover<T, C> {
     }
 
     fn wants_tick(&self) -> bool {
-        self.trigger.wants_tick() || (self.open && self.content.wants_tick())
+        self.trigger.wants_tick()
+            || (self.open && (self.entrance.pending() || self.content.wants_tick()))
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.trigger.measure(l, c)

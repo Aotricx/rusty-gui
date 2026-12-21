@@ -402,4 +402,7 @@ impl Widget for ProgressBar {
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         self.value.tick(event, ctx)
     }
+    fn wants_tick(&self) -> bool {
+        self.value.pending()
+    }
 }

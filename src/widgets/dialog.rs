@@ -29,6 +29,10 @@ impl Entrance {
             self.0.value()
         }
     }
+    /// Still on its way in, so the host must keep sending ticks.
+    pub(super) fn pending(&self) -> bool {
+        self.0.value() < 1.
+    }
     pub(super) fn prepare(&mut self, ctx: &UiContext<'_>) {
         self.0.set_target(1., &ctx.theme.motion);
     }
@@ -560,6 +564,9 @@ impl Widget for Dialog {
     fn id(&self) -> WidgetId {
         self.layer.id
     }
+    fn wants_tick(&self) -> bool {
+        self.open && (self.slide.pending() || self.scrim.pending())
+    }
     fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
         Size::new(c.max_width, c.max_height)
     }
@@ -910,6 +917,9 @@ macro_rules! panel_widget {
         impl Widget for $name {
             fn id(&self) -> WidgetId {
                 self.0.id()
+            }
+            fn wants_tick(&self) -> bool {
+                self.0.wants_tick()
             }
             fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
                 self.0.measure(c, ctx)

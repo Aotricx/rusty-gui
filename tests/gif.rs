@@ -375,3 +375,12 @@ fn unrelated_partial_repaint_keeps_visible_gif_playing() {
     assert!(h.dispatch(&Event::Tick { dt_ms: 100. }).needs_repaint);
     assert!(pixels.data == full.data);
 }
+
+#[test]
+fn a_visible_animation_starts_without_an_input_event() {
+    let mut h = host(Some(0));
+    h.layout();
+    assert!(h.is_tick_armed());
+    h.widget.set_paused(true);
+    assert!(!h.widget.wants_tick());
+}
