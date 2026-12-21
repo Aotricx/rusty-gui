@@ -92,6 +92,13 @@ fn find(node: &LayoutNode, id: WidgetId) -> Option<Rect> {
     node.children.iter().find_map(|n| find(n, id))
 }
 
+fn up(pos: Point) -> Event {
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
 fn press(pos: Point) -> Event {
     Event::PointerDown {
         pos,
@@ -312,7 +319,7 @@ fn the_child_focus_moves_away_from_is_told() {
             )
         },
     ];
-    for build in cases {
+    for (case, build) in cases.into_iter().enumerate() {
         let (first, first_log) = Probe::new();
         let (second, second_log) = Probe::new();
         let (a, b) = (first.id, second.id);
@@ -325,8 +332,13 @@ fn the_child_focus_moves_away_from_is_told() {
         let node = tree.layout(view, &c);
         let (a, b) = (find(&node, a).unwrap(), find(&node, b).unwrap());
         tree.handle_event(&press(a.center()), &c);
+        tree.handle_event(&up(a.center()), &c);
         tree.handle_event(&press(b.center()), &c);
-        assert_eq!(first_log.borrow().events.last(), Some(&Event::FocusLost));
+        assert_eq!(
+            first_log.borrow().events.last(),
+            Some(&Event::FocusLost),
+            "case {case}"
+        );
         assert!(!second_log.borrow().events.contains(&Event::FocusLost));
     }
 }

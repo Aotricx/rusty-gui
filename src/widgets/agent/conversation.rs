@@ -355,13 +355,13 @@ impl Widget for Conversation {
                 }
                 if !self.measured[i] || self.items[i].is_streaming() {
                     let h = self.items[i].fit(content_w, ctx);
-                    let grew = h - self.heights[i];
+                    let before = self.total();
+                    changed |= self.set_height(i, h, gap);
                     // A message met while scrolling up starts above the view: hold what is
                     // below it still. One already on screen keeps its top instead.
                     if !self.stuck && !seen.contains(&i) && top < self.offset {
-                        self.offset = (self.offset + grew).max(0.);
+                        self.offset = (self.offset + self.total() - before).max(0.);
                     }
-                    changed |= self.set_height(i, h, gap);
                 }
                 i += 1;
             }

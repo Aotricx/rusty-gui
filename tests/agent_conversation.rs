@@ -388,6 +388,8 @@ fn conversation_detaches_on_scroll_up_and_jump_button_restores() {
             &fc,
         );
         assert!(!conv.is_stuck());
+        // Settle on the measured heights of the messages the scroll brought in.
+        conv.layout(r, c);
         // A message arriving while detached does not move the view.
         let before = conv.scroll_offset();
         conv.push(Message::user("new"));
