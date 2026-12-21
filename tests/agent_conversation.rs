@@ -1471,3 +1471,22 @@ fn scrolling_up_past_unmeasured_messages_does_not_jump() {
         }
     });
 }
+
+#[test]
+fn a_revealed_secret_hides_again_on_submit_blur_and_clear() {
+    matrix(|c| {
+        let mut w = SecureInput::new("API key");
+        w.layout(Rect::new(0., 0., 320., c.control_height()), c);
+        let fc = focused(c, w.id());
+        w.set_value("secret");
+        w.set_revealed(true);
+        w.handle_event(&key(Key::Enter), &fc);
+        assert!(!w.is_revealed());
+        w.set_revealed(true);
+        w.handle_event(&Event::FocusLost, c);
+        assert!(!w.is_revealed());
+        w.set_revealed(true);
+        w.clear();
+        assert!(!w.is_revealed());
+    });
+}
