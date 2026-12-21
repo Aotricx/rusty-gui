@@ -1308,7 +1308,7 @@ mod win32 {
             if let Some(handle) = window.host.handle() {
                 // PostMessageW is thread-safe; the address stays valid until `close()`.
                 let address = hwnd as usize;
-                handle.bind(std::sync::Arc::new(move || {
+                handle.bind_native(std::sync::Arc::new(move || {
                     PostMessageW(address as Handle, WM_WAKE, 0, 0);
                 }));
             }

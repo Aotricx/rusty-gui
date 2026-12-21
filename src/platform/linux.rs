@@ -105,7 +105,8 @@ pub(in crate::platform) mod desktop {
             widget: impl Widget + 'static,
         ) -> Result<Self, String> {
             let surface = surface(config.width, config.height)?;
-            let handle = config.handle.clone();
+            // Every window has one, so a late fallback font can repaint it.
+            let handle = Some(config.handle.clone().unwrap_or_default());
             let preference = MotionPreference::new(&config.theme);
             let mut host = Self {
                 handle,
@@ -1968,7 +1969,7 @@ mod x11 {
             host.update_motion(self.conn.reduced_motion());
             if let Some(handle) = host.handle() {
                 let wake = Arc::clone(&self.wake);
-                handle.bind(Arc::new(move || wake.poke()));
+                handle.bind_native(Arc::new(move || wake.poke()));
             }
             self.slots.push(Slot {
                 id,

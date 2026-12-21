@@ -2300,7 +2300,7 @@ pub fn run_windows(
 /// Routes cross-thread wakes to the main queue, where the window drains them. The notifier
 /// only captures the window id, so it is `Send + Sync` and harmless after the window closes.
 fn bind_wake(handle: &crate::platform::WindowHandle, id: WindowId) {
-    handle.bind(std::sync::Arc::new(move || {
+    handle.bind_native(std::sync::Arc::new(move || {
         MacWindowExecutor::defer(move |_| drain_wake(id));
     }));
 }
@@ -2465,7 +2465,8 @@ fn open_window(
     content: WindowContent,
     focus: bool,
 ) -> Result<WindowId, String> {
-    let config_handle = config.handle.clone();
+    // Every window has one, so a late fallback font can repaint it.
+    let config_handle = Some(config.handle.clone().unwrap_or_default());
     let theme_mode = config.theme.mode;
     let bg_color = config.theme.palette.bg;
     let min = config.min_size;
