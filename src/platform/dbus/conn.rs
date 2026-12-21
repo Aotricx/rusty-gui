@@ -347,6 +347,10 @@ impl Connection {
 
     /// Sends a method call and waits up to `timeout` for the reply.
     ///
+    /// A reply this client cannot decode, such as one carrying a byte array of about 1 MiB
+    /// or more (see [`Message::decode`]), is dropped, so the call ends in
+    /// [`DbusError::Timeout`].
+    ///
     /// # Errors
     /// [`DbusError::Remote`] for an error reply, [`DbusError::Timeout`],
     /// [`DbusError::Disconnected`], or marshalling / I/O errors.
@@ -440,7 +444,8 @@ impl Connection {
         *lock(&self.shared.method_handler) = Some(handler);
     }
 
-    /// Registers a handler for every incoming signal; filter inside it by member.
+    /// Registers a handler for every incoming signal; filter inside it by member. Messages
+    /// this client cannot decode (see [`Message::decode`]) never arrive.
     pub fn on_signal(&self, handler: SignalHandler) -> SignalHandlerId {
         let id = self.shared.next_handler.fetch_add(1, Ordering::Relaxed);
         lock(&self.shared.signal_handlers).push((id, handler));

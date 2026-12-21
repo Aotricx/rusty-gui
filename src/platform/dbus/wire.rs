@@ -6,6 +6,10 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// Largest message this implementation will encode or accept (the spec allows 128 MiB).
+///
+/// Decoding has a second limit of 1,048,576 (`1 << 20`) values per message, header fields
+/// included. Every element of a byte array (`ay`) is one [`Value`], many times the size of
+/// its byte, so an incoming byte array of about 1 MiB or more is refused.
 pub const MAX_MESSAGE_LEN: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 32;
 /// Most values one decoded message may hold. A byte costs about 80 bytes once decoded, so
@@ -122,7 +126,8 @@ impl Value {
             items,
         }
     }
-    /// An `ay` byte array.
+    /// An `ay` byte array. One of about 1 MiB or more can be sent but not decoded here: see
+    /// [`MAX_MESSAGE_LEN`].
     #[must_use]
     pub fn byte_array(bytes: &[u8]) -> Self {
         Self::array("y", bytes.iter().copied().map(Value::Byte).collect())
@@ -971,7 +976,8 @@ impl Message {
     /// Unmarshals one message from the start of `bytes`; returns it and the bytes used.
     ///
     /// # Errors
-    /// [`WireError`] for anything malformed; never panics.
+    /// [`WireError`] for anything malformed; never panics. [`WireError::TooLarge`] also
+    /// for more than 1,048,576 values, which a byte array of about 1 MiB reaches.
     pub fn decode(bytes: &[u8]) -> Result<(Message, usize), WireError> {
         let total = Self::frame_len(bytes.get(..16).ok_or(WireError::Truncated)?)?;
         let frame = bytes.get(..total).ok_or(WireError::Truncated)?;
