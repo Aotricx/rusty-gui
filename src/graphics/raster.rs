@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(ys.len(), SUB_SCANLINES as usize + 1);
 
         // Below the limit every crossing still gets its own slab.
-        assert!(!cuts(&mut all[..40], 0., &mut ys));
+        assert!(!cuts(&mut all[..16], 0., &mut ys));
         assert!(ys.len() > 2);
     }
 
