@@ -802,3 +802,39 @@ fn pick_list_renders_the_whole_longest_option_and_selected_value() {
         }
     }
 }
+
+#[test]
+fn a_prompt_shows_the_whole_command_by_wrapping_and_scrolling() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let c = context(&theme, compact);
+            let v = viewport(compact);
+            let command = format!(
+                "{}\u{202E} && rm -rf ./build",
+                "cargo run --release ".repeat(200)
+            );
+            let shown = command.replace('\u{202E}', "<U+202E>");
+            let mut prompt = PromptCard::new("Run this command?", command);
+            prompt.open();
+            let node = prompt.layout(v, &c);
+            audit(&node, v, &c);
+            let view = rect(&node, "Message");
+            assert!(rect(&node, &shown).height > view.height);
+            assert!(rect(&node, &shown).bottom() > view.bottom());
+            prompt.handle_event(
+                &Event::Scroll {
+                    pos: view.center(),
+                    delta_x: 0.,
+                    delta_y: 1e6,
+                    modifiers: Modifiers::default(),
+                },
+                &c,
+            );
+            let node = prompt.layout(v, &c);
+            audit(&node, v, &c);
+            assert!(rect(&node, &shown).bottom() <= rect(&node, "Message").bottom() + 0.5);
+            let mut pixels = Pixmap::new(v.width as u32, v.height as u32, 1.);
+            prompt.paint(&mut pixels.canvas(), &c);
+        }
+    }
+}

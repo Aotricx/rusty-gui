@@ -1,10 +1,13 @@
 //! Modal `Dialog`, side/bottom `Sheet`, `PromptCard`, and host-radius-inheriting `Overlay`.
-use super::{copy_size, label};
+use super::copy_size;
 use crate::{
-    AccessRole, Button, ButtonVariant, Canvas, Constraints, CornerRadii, Easing, Event,
-    EventResponse, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode, Pace, Point, Rect,
-    Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId, WidgetRole, font,
+    AccessRole, Button, ButtonVariant, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Easing,
+    Event, EventResponse, FontWeight, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode,
+    Pace, Point, Rect, Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId,
+    WidgetRole, font,
     overlay::{AnchorPlacement, PlacementRequest, compute_placement},
+    text::TextLayout,
+    untrusted::display_text,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -88,6 +91,38 @@ impl Entrance {
         canvas.push_clip(shifted(clip, delta));
         paint(canvas, delta);
         canvas.pop_clip();
+    }
+}
+/// Remote text as the person deciding on it must see it.
+fn printable(text: &str) -> String {
+    display_text(text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', "    ")
+}
+fn wrapped(text: &str, size: f32, width: f32) -> TextLayout {
+    TextLayout::wrapped(&printable(text), size, FontWeight::Medium, width.max(1.))
+}
+/// Draws the lines of `text` `step` apart, centred in `area` when they do not fill it. Only
+/// lines inside the current clip are emitted.
+fn draw_lines(c: &mut Canvas<'_>, text: &TextLayout, area: Rect, step: f32, ink: Color) {
+    let line = font::line_height(text.font_size);
+    let used = text.lines.len() as f32 * step;
+    let top = area.y + (area.height - used).max(0.) * 0.5 + (step - line) * 0.5;
+    let clip = c.current_clip();
+    let first = ((clip.y - top) / step).floor().max(0.) as usize;
+    for i in first..text.lines.len() {
+        let y = top + i as f32 * step;
+        if y >= clip.bottom() {
+            break;
+        }
+        c.draw_text(
+            text.line_text(i),
+            Point::new(area.x, y),
+            text.font_size,
+            text.weight,
+            ink,
+        );
     }
 }
 pub(super) fn shifted(r: Rect, delta: Point) -> Rect {
@@ -272,9 +307,17 @@ pub struct Dialog {
     title_box: Rect,
     description_box: Rect,
     body_box: Rect,
+    /// Wrapped copy from the last layout: heading, description and body.
+    title_text: Option<TextLayout>,
+    description_text: Option<TextLayout>,
+    body_text: Option<TextLayout>,
+    /// Region the copy is seen through, and how far it has been scrolled within it.
+    text_view: Rect,
+    scroll: f32,
+    max_scroll: f32,
     handle: Rect,
     radii: CornerRadii,
-    text_ids: [WidgetId; 3],
+    text_ids: [WidgetId; 4],
     actions: [Button; 3],
     active: usize,
 }
@@ -301,6 +344,12 @@ impl Dialog {
             title_box: Rect::ZERO,
             description_box: Rect::ZERO,
             body_box: Rect::ZERO,
+            title_text: None,
+            description_text: None,
+            body_text: None,
+            text_view: Rect::ZERO,
+            scroll: 0.,
+            max_scroll: 0.,
             handle: Rect::ZERO,
             radii: CornerRadii::ZERO,
             text_ids: std::array::from_fn(|_| WidgetId::next()),
@@ -372,6 +421,7 @@ impl Dialog {
             self.start_entrance();
         }
         self.open = true;
+        self.scroll = 0.;
         self.result = None;
         self.active = if self.kind == Panel::Prompt { 0 } else { 1 };
         self.actions = Self::buttons(self.kind, false);
@@ -437,6 +487,7 @@ impl Dialog {
         self.slide = Entrance::settled();
         self.scrim = Entrance::settled();
         self.open = false;
+        self.scroll = 0.;
         self.guarding = false;
         self.dirty = false;
     }
@@ -454,6 +505,7 @@ impl Dialog {
             self.guarding = !self.guarding;
             self.actions = Self::buttons(self.kind, self.guarding);
             self.active = 0;
+            self.scroll = 0.;
             self.layout(self.viewport, ctx);
             return;
         }
@@ -497,21 +549,36 @@ impl Dialog {
         } else {
             0.
         };
-        let desc = if self.description.is_empty() || self.guarding {
-            0.
-        } else {
-            s.s6
-        };
+        // Commands and names may come from elsewhere and a person decides on them, so all of
+        // it is wrapped, never ellipsised, and scrolls when it does not fit.
+        let inner_width = (width - 2. * pad).max(1.);
+        let title_width = inner_width - if self.count() == 3 { h + s.s2 } else { 0. };
+        let copy = copy_size(ctx);
+        let title = wrapped(self.heading(), t.type_scale.heading, title_width);
+        let description = (!self.description.is_empty() && !self.guarding)
+            .then(|| wrapped(&self.description, copy, title_width));
+        let text = (!self.body.is_empty() && !self.guarding)
+            .then(|| wrapped(&self.body, copy, title_width));
+        let title_height = h.max(title.size.height);
+        let desc = description.as_ref().map_or(0., |d| d.size.height.max(s.s6));
+        let text_height = text.as_ref().map_or(0., |b| {
+            b.lines.len() as f32 * (font::line_height(copy) + s.s1)
+        });
+        self.title_text = Some(title);
+        self.description_text = description;
+        self.body_text = text;
         let footer = if ctx.compact { 2. * h + s.touch_gap } else { h };
         let body = if self.guarding || prompt {
             s.s3
         } else {
             s.s8 * 4.
-        };
+        }
+        .max(text_height);
         let height = if right {
             v.height
         } else {
-            (pad * 2. + grab + h + desc + body + s.s4 + footer).min(v.height - 2. * margin)
+            (pad * 2. + grab + title_height + desc + body + s.s4 + footer)
+                .min(v.height - 2. * margin)
         };
         let r = Rect::new(
             if prompt || right {
@@ -544,20 +611,40 @@ impl Dialog {
         };
         let inner = r.inset(Insets::all(pad));
         let header_y = inner.y + grab;
-        self.title_box = Rect::new(
-            inner.x,
-            header_y,
-            inner.width - if self.count() == 3 { h + s.s2 } else { 0. },
-            h,
-        );
-        self.description_box = Rect::new(inner.x, header_y + h, inner.width, desc);
+        let end = inner.bottom() - footer - s.s2;
+        // Leaves the close button's column alone.
+        self.text_view = Rect::new(inner.x, header_y, title_width, (end - header_y).max(0.));
+        let content = title_height
+            + desc
+            + if text_height > 0. {
+                s.s2 + text_height
+            } else {
+                0.
+            };
+        let overflow = content - self.text_view.height;
+        self.max_scroll = if overflow > 0.5 { overflow } else { 0. };
+        self.scroll = self.scroll.min(self.max_scroll);
+        self.title_box = Rect::new(inner.x, header_y - self.scroll, title_width, title_height);
+        self.description_box = Rect::new(inner.x, self.title_box.bottom(), inner.width, desc);
         let start = self.description_box.bottom() + s.s2;
-        self.body_box = Rect::new(
-            inner.x,
-            start,
-            inner.width,
-            inner.bottom() - footer - s.s2 - start,
-        );
+        let body_height = if self.max_scroll > 0. && text_height > 0. {
+            text_height
+        } else {
+            (end - start).max(0.)
+        };
+        self.body_box = Rect::new(inner.x, start, inner.width, body_height);
+    }
+    fn scroll_by(&mut self, delta: f32) {
+        let next = (self.scroll + delta).max(0.).min(self.max_scroll);
+        let moved = self.scroll - next;
+        self.scroll = next;
+        for r in [
+            &mut self.title_box,
+            &mut self.description_box,
+            &mut self.body_box,
+        ] {
+            r.y += moved;
+        }
     }
 }
 impl Widget for Dialog {
@@ -585,20 +672,20 @@ impl Widget for Dialog {
         let t = ctx.theme;
         let p = &t.palette;
         let s = t.spacing;
-        let mut nodes = vec![
+        let mut copy = vec![
             LayoutNode::new(
                 self.text_ids[0],
-                self.heading(),
+                printable(self.heading()),
                 WidgetRole::Text,
                 self.title_box,
             )
             .with_contrast(p.text, p.surface_overlay, false),
         ];
         if !self.description_box.is_empty() {
-            nodes.push(
+            copy.push(
                 LayoutNode::new(
                     self.text_ids[1],
-                    &self.description,
+                    printable(&self.description),
                     WidgetRole::Text,
                     self.description_box,
                 )
@@ -606,7 +693,7 @@ impl Widget for Dialog {
             );
         }
         if !self.guarding && self.kind != Panel::Prompt {
-            nodes.push(
+            copy.push(
                 LayoutNode::new(
                     self.text_ids[2],
                     "Body",
@@ -616,6 +703,20 @@ impl Widget for Dialog {
                 .with_contrast(p.text, p.surface_overlay, false),
             );
         }
+        let mut nodes = if self.max_scroll > 0. {
+            vec![
+                LayoutNode::new(
+                    self.text_ids[3],
+                    "Message",
+                    WidgetRole::Container,
+                    self.text_view,
+                )
+                .with_clip_policy(ClipPolicy::ScrollViewport)
+                .with_children(copy),
+            ]
+        } else {
+            copy
+        };
         let h = ctx.control_height();
         let r = self.body_box;
         let mut x = r.right();
@@ -640,7 +741,7 @@ impl Widget for Dialog {
             }
         }
         if self.count() == 3 {
-            self.action_bounds[2] = Rect::new(r.right() - h, self.title_box.y, h, h);
+            self.action_bounds[2] = Rect::new(r.right() - h, self.text_view.y, h, h);
             let mut close = self.actions[2].layout(self.action_bounds[2], ctx);
             close.label = "Close".into();
             nodes.push(close);
@@ -664,8 +765,8 @@ impl Widget for Dialog {
         LayoutNode::new(self.id(), name, WidgetRole::Overlay, self.bounds)
             .with_semantics(
                 Semantics::new(role)
-                    .named(self.heading())
-                    .described(self.description.clone()),
+                    .named(printable(self.heading()))
+                    .described(printable(&self.description)),
             )
             .with_children(nodes)
     }
@@ -701,38 +802,38 @@ impl Widget for Dialog {
                 p.muted,
             )
         }
-        let title = shifted(self.title_box, delta);
-        label(
-            c,
-            title,
-            self.heading(),
-            t.type_scale.heading,
-            p.text,
-            false,
-        );
-        if !self.description_box.is_empty() {
-            label(
-                c,
-                shifted(self.description_box, delta),
-                &self.description,
-                copy_size(ctx),
-                p.muted,
-                false,
-            )
+        let view = shifted(self.text_view, delta);
+        c.push_clip(view);
+        if let Some(text) = &self.title_text {
+            let area = shifted(self.title_box, delta);
+            draw_lines(c, text, area, font::line_height(text.font_size), p.text);
         }
-        if !self.body_box.is_empty() && !self.guarding {
-            let body = shifted(self.body_box, delta);
-            let mut line = body;
-            line.height = font::line_height(copy_size(ctx)) + t.spacing.s1;
-            c.push_clip(body);
-            for text in self.body.lines() {
-                label(c, line, text, copy_size(ctx), p.text, false);
-                line.y += line.height;
-                if line.y >= body.bottom() {
-                    break;
-                }
-            }
-            c.pop_clip();
+        if let Some(text) = &self.description_text {
+            let area = shifted(self.description_box, delta);
+            draw_lines(c, text, area, font::line_height(text.font_size), p.muted);
+        }
+        if let Some(text) = &self.body_text {
+            let mut area = shifted(self.body_box, delta);
+            let step = font::line_height(text.font_size) + t.spacing.s1;
+            area.height = text.lines.len() as f32 * step;
+            draw_lines(c, text, area, step, p.text);
+        }
+        c.pop_clip();
+        if self.max_scroll > 0. {
+            // Shows that there is more to read before deciding.
+            let shown = view.height / (view.height + self.max_scroll);
+            let height = (view.height * shown).max(t.spacing.s4).min(view.height);
+            let y = view.y + (view.height - height) * self.scroll / self.max_scroll;
+            c.fill_rounded_rect(
+                Rect::new(
+                    shifted(self.body_box, delta).right() + t.spacing.s1,
+                    y,
+                    t.spacing.s1,
+                    height,
+                ),
+                CornerRadii::all(t.radii.pill),
+                p.muted,
+            );
         }
         for (i, button) in self.actions.iter().take(self.count()).enumerate() {
             let focused = i == self.active && ctx.is_focused(self.id());
@@ -745,8 +846,7 @@ impl Widget for Dialog {
             );
         }
         if self.count() == 3 {
-            let x = title.right() + t.spacing.s2 + ctx.control_height() * 0.5;
-            let y = title.center().y;
+            let Point { x, y } = shifted(self.action_bounds[2], delta).center();
             let d = t.spacing.s1_5;
             for dy in [-d, d] {
                 c.draw_line(
@@ -794,6 +894,12 @@ impl Dialog {
                 ..EventResponse::HANDLED_REPAINT
             };
         }
+        if let Event::Scroll { pos, delta_y, .. } = *e {
+            if self.max_scroll > 0. && self.bounds.contains_half_open(pos) {
+                self.scroll_by(delta_y);
+                return EventResponse::HANDLED_REPAINT;
+            }
+        }
         let count = self.count();
         if let Event::KeyDown { key, modifiers, .. } = e {
             if !modal && !ctx.is_focused(self.id()) {
@@ -805,6 +911,11 @@ impl Dialog {
                     let back = matches!(key, Key::ArrowLeft | Key::ArrowUp)
                         || (*key == Key::Tab && modifiers.shift);
                     self.active = (self.active + if back { count - 1 } else { 1 }) % count;
+                }
+                Key::PageUp | Key::PageDown if self.max_scroll > 0. => {
+                    let line = font::line_height(copy_size(ctx));
+                    let page = (self.text_view.height - line).max(line);
+                    self.scroll_by(if *key == Key::PageUp { -page } else { page });
                 }
                 Key::Home => self.active = 0,
                 Key::End => self.active = count - 1,
