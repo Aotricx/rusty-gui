@@ -184,6 +184,17 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
             let Some(group) = group.shifted(offset, false) else {
                 return;
             };
+            if group.blur() > 0.0 {
+                canvas.draw_layer(
+                    group.source(),
+                    group.transform(),
+                    group.opacity(),
+                    |layer| {
+                        replay_group(&group, layer);
+                    },
+                );
+                return;
+            }
             // A tile or a damaged region rasterizes just the part of the group it shows. Bilinear
             // samples reach one texel past it.
             let visible = group.transform().inverted().and_then(|back| {
@@ -204,6 +215,14 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
 
     if pushed_clip {
         canvas.pop_clip();
+    }
+}
+
+/// Draws the content of `group` in the group's own coordinates.
+pub(crate) fn replay_group(group: &crate::scene::CompositePrim, canvas: &mut Canvas<'_>) {
+    CpuRenderer::replay_to_canvas(group.scene(), canvas);
+    if group.blur() > 0.0 {
+        canvas.blur_backdrop(group.source(), group.radii(), group.blur());
     }
 }
 

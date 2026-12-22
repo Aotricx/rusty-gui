@@ -344,11 +344,12 @@ impl<W: Widget> HeadlessHost<W> {
 
     /// The first drawing call of the widget that needs pixels. While there is one, a window paints
     /// all of itself on the CPU; without one (`None`) its frames are recorded and drawn on the GPU.
+    /// This is the answer for macOS; other platforms also paint backdrop blurs on the CPU.
     pub fn pixel_reading_call(&mut self) -> Option<&'static std::panic::Location<'static>> {
         self.compute_layout();
         let ctx = self.context();
         let (width, height) = (self.width as f32, self.height as f32);
-        crate::paint::record_layers(width, height, self.theme.palette.bg, |canvas| {
+        crate::paint::record_layers(width, height, self.theme.palette.bg, true, |canvas| {
             self.widget.paint(canvas, &ctx);
         })
         .err()

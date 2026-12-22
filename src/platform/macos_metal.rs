@@ -121,6 +121,17 @@ fragment float4 image_fs(Vertex v [[stage_in]],constant Instance* instances [[bu
     float coverage=saturate(0.5f-sdf(v.pos.xy,i))*i.fill.a;
     return i.params.w>0 ? c*coverage : premul(c,coverage);
 }
+struct Blur { float2 step; int taps; float centre; float4 pairs[64]; };
+fragment float4 blur_fs(Vertex v [[stage_in]],constant Blur &b [[buffer(0)]],
+                        texture2d<float> tex [[texture(0)]]) {
+    constexpr sampler s(coord::normalized,filter::linear,address::clamp_to_edge);
+    float4 c=tex.sample(s,v.tex)*b.centre;
+    for(int i=0;i<b.taps;i++){
+        float2 at=b.step*b.pairs[i].x;
+        c+=(tex.sample(s,v.tex+at)+tex.sample(s,v.tex-at))*b.pairs[i].y;
+    }
+    return c;
+}
 "#;
 
 const BGRA8: usize = 80;
@@ -178,7 +189,11 @@ fn pipeline(device: Id, library: Id, vertex: Id, name: &str) -> Option<Owned> {
         msg_void_bool(
             color,
             sel("setBlendingEnabled:"),
-            if name == "clear_fs" { NO } else { YES },
+            if matches!(name, "clear_fs" | "blur_fs") {
+                NO
+            } else {
+                YES
+            },
         );
         // Premultiplied source-over (One, OneMinusSourceAlpha).
         send!(color, "setSourceRGBBlendFactor:", (), usize => 1);
@@ -438,12 +453,74 @@ struct DrawList {
     layers: Vec<LayerJob>,
 }
 
-/// A group whose texture is out of date.
-struct LayerJob {
-    texture: Id,
-    size: [f32; 2],
-    clear: Color,
-    list: DrawList,
+/// A step that brings the texture of a group up to date.
+enum LayerJob {
+    /// Renders the group.
+    Render {
+        texture: Id,
+        size: [f32; 2],
+        clear: Color,
+        list: DrawList,
+    },
+    /// Blurs the rendered group: rows into `between`, then columns into `texture`.
+    Blur {
+        source: Id,
+        between: Id,
+        texture: Id,
+        size: [f32; 2],
+        kernel: Box<BlurKernel>,
+    },
+}
+
+const BLUR_TAPS: usize = 64;
+
+/// One direction of a separable blur. Matches `Blur` in the shader.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct BlurKernel {
+    step: [f32; 2],
+    taps: i32,
+    centre: f32,
+    /// Distance from the centre and weight, two texels at a time: the sampler blends them.
+    pairs: [[f32; 4]; BLUR_TAPS],
+}
+
+impl BlurKernel {
+    /// The weights the CPU blur uses for a deviation of `sigma` pixels. A very wide blur skips
+    /// texels, which its smoothness hides.
+    fn new(sigma: f32) -> Self {
+        let mut stride = 1.0;
+        let mut weights = crate::paint::blur_kernel(sigma);
+        while weights.len() > 2 * BLUR_TAPS {
+            stride *= 2.0;
+            weights = crate::paint::blur_kernel(sigma / stride);
+        }
+        let mut pairs = [[0.; 4]; BLUR_TAPS];
+        let mut taps = 0;
+        let (centre, rest) = weights.split_first().unwrap_or((&1., &[]));
+        for (slot, pair) in pairs.iter_mut().zip(rest.chunks(2)) {
+            let near = (2 * taps + 1) as f32;
+            let (a, b) = (pair[0], pair.get(1).copied().unwrap_or(0.));
+            *slot = [
+                (near + b / (a + b).max(f32::MIN_POSITIVE)) * stride,
+                a + b,
+                0.,
+                0.,
+            ];
+            taps += 1;
+        }
+        Self {
+            step: [0., 0.],
+            taps,
+            centre: *centre,
+            pairs,
+        }
+    }
+
+    fn along(mut self, step: [f32; 2]) -> Self {
+        self.step = step;
+        self
+    }
 }
 
 impl DrawList {
@@ -503,8 +580,17 @@ struct LayerTexture {
     area: [f32; 4],
     scale: f32,
     texture: Owned,
+    blurred: Option<Blurred>,
     /// Shown by the frame being prepared.
     live: bool,
+}
+
+/// The blurred copy of a group.
+struct Blurred {
+    /// Deviation in physical pixels; `None` when the group was rendered again since.
+    sigma: Option<f32>,
+    between: Owned,
+    texture: Owned,
 }
 
 impl ImageCache {
@@ -534,19 +620,51 @@ impl ImageCache {
             .layers
             .iter()
             .position(|l| !l.live && size(l.area) == [w, h]);
-        let texture = match stale {
-            Some(index) => self.layers.swap_remove(index).texture,
-            None => scene_texture(device, w as u32, h as u32)?,
+        let (texture, mut blurred) = match stale {
+            Some(index) => {
+                let old = self.layers.swap_remove(index);
+                (old.texture, old.blurred)
+            }
+            None => (scene_texture(device, w as u32, h as u32)?, None),
         };
+        if let Some(blurred) = &mut blurred {
+            blurred.sigma = None;
+        }
         let id = texture.0;
         self.layers.push(LayerTexture {
             scene: std::sync::Arc::clone(scene),
             area,
             scale,
             texture,
+            blurred,
             live: true,
         });
         Some(id)
+    }
+
+    /// The copy of the group in `source` blurred by `sigma`, and the job that makes it when it is
+    /// not there yet.
+    fn blurred(&mut self, device: Id, source: Id, sigma: f32) -> Option<(Id, Option<LayerJob>)> {
+        let layer = self.layers.iter_mut().find(|l| l.texture.0 == source)?;
+        let size = [layer.area[2] - layer.area[0], layer.area[3] - layer.area[1]];
+        if layer.blurred.is_none() {
+            let make = || scene_texture(device, size[0] as u32, size[1] as u32);
+            layer.blurred = Some(Blurred {
+                sigma: None,
+                between: make()?,
+                texture: make()?,
+            });
+        }
+        let blurred = layer.blurred.as_mut()?;
+        let job = (blurred.sigma != Some(sigma)).then(|| LayerJob::Blur {
+            source,
+            between: blurred.between.0,
+            texture: blurred.texture.0,
+            size,
+            kernel: Box::new(BlurKernel::new(sigma)),
+        });
+        blurred.sigma = Some(sigma);
+        Some((blurred.texture.0, job))
     }
 }
 
@@ -796,12 +914,21 @@ impl Frame {
                         let mut content =
                             self.collect(device, cache, group.scene(), scale, area, &[], used)?;
                         content.shift_back([area[0], area[1]]);
-                        list.layers.push(LayerJob {
+                        list.layers.push(LayerJob::Render {
                             texture,
                             size: [area[2] - area[0], area[3] - area[1]],
                             clear: group.scene().background,
                             list: content,
                         });
+                        texture
+                    };
+                    let texture = if group.blur() > 0. {
+                        let sigma = group.blur() * scale * 0.5;
+                        let (texture, job) = cache.blurred(device, texture, sigma)?;
+                        list.layers.extend(job);
+                        i.radii = corners(group.radii(), scale);
+                        texture
+                    } else {
                         texture
                     };
                     let [left, top, right, bottom] = area.map(|v| v / scale);
@@ -902,6 +1029,7 @@ struct Pipelines {
     shadow: Owned,
     glyph: Owned,
     image: Owned,
+    blur: Owned,
 }
 
 impl Pipelines {
@@ -919,20 +1047,42 @@ impl Pipelines {
                 shadow: make("shadow_fs")?,
                 glyph: make("glyph_fs")?,
                 image: make("image_fs")?,
+                blur: make("blur_fs")?,
             })
         }
     }
 
     fn encode(&self, pass: Pass<'_>, frame: &Frame, list: &DrawList) -> Option<()> {
         for layer in &list.layers {
-            let target = Pass {
-                command: pass.command,
-                dirty: &[],
-                texture: layer.texture,
-                size: layer.size,
-                clear: layer.clear,
-            };
-            self.encode(target, frame, &layer.list)?;
+            match layer {
+                LayerJob::Render {
+                    texture,
+                    size,
+                    clear,
+                    list,
+                } => {
+                    let target = Pass {
+                        command: pass.command,
+                        dirty: &[],
+                        texture: *texture,
+                        size: *size,
+                        clear: *clear,
+                    };
+                    self.encode(target, frame, list)?;
+                }
+                LayerJob::Blur {
+                    source,
+                    between,
+                    texture,
+                    size,
+                    kernel,
+                } => {
+                    let rows = kernel.along([1. / size[0], 0.]);
+                    self.blur(pass.command, *source, *between, *size, &rows)?;
+                    let columns = kernel.along([0., 1. / size[1]]);
+                    self.blur(pass.command, *between, *texture, *size, &columns)?;
+                }
+            }
         }
         unsafe {
             let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
@@ -980,6 +1130,49 @@ impl Pipelines {
                     self.draw(encoder, frame, list);
                 }
             }
+            msg_void(encoder, sel("endEncoding"));
+        }
+        Some(())
+    }
+
+    /// Runs one direction of a blur over the whole of `from` into `to`.
+    fn blur(
+        &self,
+        command: Id,
+        from: Id,
+        to: Id,
+        size: [f32; 2],
+        kernel: &BlurKernel,
+    ) -> Option<()> {
+        unsafe {
+            let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
+            let target = attachment(desc);
+            msg_void_id(target, sel("setTexture:"), to);
+            send!(target, "setLoadAction:", (), usize => 0); // Every pixel is replaced
+            send!(target, "setStoreAction:", (), usize => 1); // Store
+            let encoder = send!(command, "renderCommandEncoderWithDescriptor:", Id, Id => desc);
+            if encoder.is_null() {
+                return None;
+            }
+            let whole = Instance {
+                bounds: [0., 0., size[0], size[1]],
+                uv: [0., 0., 1., 1.],
+                ..Default::default()
+            };
+            msg_void_id(encoder, sel("setRenderPipelineState:"), self.blur.0);
+            send!(encoder, "setFragmentTexture:atIndex:", (), Id => from, usize => 0);
+            send!(
+                encoder, "setVertexBytes:length:atIndex:", (),
+                *const f32 => size.as_ptr(), usize => 8, usize => 1);
+            send!(
+                encoder, "setVertexBytes:length:atIndex:", (),
+                *const Instance => &raw const whole, usize => size_of::<Instance>(), usize => 0);
+            send!(
+                encoder, "setFragmentBytes:length:atIndex:", (),
+                *const BlurKernel => ptr::from_ref(kernel), usize => size_of::<BlurKernel>(),
+                usize => 0);
+            send!(encoder, "drawPrimitives:vertexStart:vertexCount:", (),
+                usize => 4, usize => 0, usize => 4); // Triangle strip
             msg_void(encoder, sel("endEncoding"));
         }
         Some(())
@@ -2199,7 +2392,13 @@ mod tests {
     }
 
     fn rendered(list: &DrawList) -> usize {
-        list.layers.iter().map(|l| 1 + rendered(&l.list)).sum()
+        list.layers
+            .iter()
+            .map(|job| match job {
+                LayerJob::Render { list, .. } => 1 + rendered(list),
+                LayerJob::Blur { .. } => 1,
+            })
+            .sum()
     }
 
     /// A panel like a dialog: a shadow, a card, a line, overlapping translucent fills and a clip.
@@ -2264,7 +2463,7 @@ mod tests {
                 );
             }
         };
-        let scene = crate::paint::record_layers(48., 48., Color::WHITE, paint)
+        let scene = crate::paint::record_layers(48., 48., Color::WHITE, true, paint)
             .map_err(|_| "styled text must not need pixels")?;
         let (got, _) = gpu.render(&scene, &[]).ok_or("render")?;
         let mut cpu = Pixmap::new(48, 48, 2.);
@@ -2280,6 +2479,61 @@ mod tests {
             .max();
         assert!(worst.is_some_and(|w| w <= 3), "{worst:?}");
         assert!(got.iter().any(|v| *v < 90), "no text was drawn");
+        Ok(())
+    }
+
+    #[test]
+    fn metal_blurs_a_backdrop_like_the_cpu_and_keeps_it() -> Result<(), &'static str> {
+        let Some(mut gpu) = Offscreen::new() else {
+            return Ok(());
+        };
+        let beneath = |c: &mut crate::Canvas<'_>, color| {
+            c.fill_rect(Rect::new(8., 0., 9., 48.), color);
+            c.fill_circle(Point::new(30., 20.), 8., Color::rgb(20, 90, 200));
+        };
+        let red = Color::rgb(220, 30, 30);
+        // The whole window, then a rounded part of it. The renders are the window and its blur.
+        let whole = Rect::new(0., 0., 48., 48.);
+        let part = Rect::new(4., 6., 40., 30.);
+        for (rect, corner, radius, color, typed, renders) in [
+            (whole, 0., 1., red, 0., 2),
+            (whole, 0., 4., red, 0., 1),
+            // Something drawn over the blur leaves it alone.
+            (whole, 0., 4., red, 9., 0),
+            (whole, 0., 4., Color::rgb(0, 120, 60), 9., 2),
+            (part, 0., 4., red, 0., 2),
+            (part, 10., 4., red, 0., 0),
+            (whole, 0., 12., red, 0., 2),
+        ] {
+            let paint = |c: &mut crate::Canvas<'_>| {
+                beneath(c, color);
+                c.blur_backdrop(rect, crate::CornerRadii::all(corner), radius);
+                c.fill_rect(Rect::new(20., 20., typed, 4.), Color::BLACK);
+            };
+            let scene = crate::paint::record_layers(48., 48., Color::WHITE, true, paint)
+                .map_err(|_| "a blur must not need pixels")?;
+            let (got, groups) = gpu.render(&scene, &[]).ok_or("render")?;
+            assert_eq!(groups, renders, "radius {radius} typed {typed}");
+            let mut cpu = Pixmap::new(48, 48, 2.);
+            cpu.canvas().clear(Color::WHITE);
+            paint(&mut cpu.canvas());
+            let mut replayed = Pixmap::new(48, 48, 2.);
+            crate::renderer::CpuRenderer::replay_to_canvas(&scene, &mut replayed.canvas());
+            let far = replayed.data.iter().zip(&cpu.data);
+            let far = far.map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(far.is_some_and(|far| far <= 1), "replay is off by {far:?}");
+            let mut worst = (0, 0, 0);
+            for (i, px) in got.chunks_exact(4).enumerate() {
+                let (x, y) = (i % SIDE, i / SIDE);
+                let c = cpu.pixel(x as u32, y as u32);
+                let far = px.iter().zip([c.b, c.g, c.r, c.a]);
+                let far = far.map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+                worst = worst.max((far, x, y));
+            }
+            // The passes of a wide blur repeat the edge one after another on the CPU.
+            let limit = if radius < 6. { 1 } else { 6 };
+            assert!(worst.0 <= limit, "radius {radius}: {worst:?}");
+        }
         Ok(())
     }
 
@@ -2306,7 +2560,7 @@ mod tests {
                 });
             };
             let background = Color::rgb(90, 120, 150);
-            let scene = crate::paint::record_layers(48., 48., background, layer)
+            let scene = crate::paint::record_layers(48., 48., background, true, layer)
                 .map_err(|_| "a group must not need pixels")?;
             let (got, groups) = gpu.render(&scene, &[]).ok_or("render")?;
             assert_eq!(groups, if scale == 1. && rise == 0. { 2 } else { 0 });
@@ -2339,7 +2593,7 @@ mod tests {
             return Ok(());
         };
         let shows = |first: Color, second: Color, opacity: f32| {
-            crate::paint::record_layers(48., 48., Color::WHITE, |c| {
+            crate::paint::record_layers(48., 48., Color::WHITE, true, |c| {
                 c.draw_layer(PANEL, entrance(0.96 + opacity * 0.04, 0.), opacity, |c| {
                     panel(c, first);
                 });
@@ -2388,7 +2642,7 @@ mod tests {
         let mut tracker = crate::scene::DamageTracker::new();
         for step in 0_u8..12 {
             let t = f32::from(step) / 8.;
-            let scene = crate::paint::record_layers(48., 48., Color::rgb(30, 40, 50), |c| {
+            let scene = crate::paint::record_layers(48., 48., Color::rgb(30, 40, 50), true, |c| {
                 c.fill_rect(Rect::new(2., 30., 30., 12.), Color::rgba(200, 90, 20, 200));
                 // Gone at the end, at rest for the frames before that.
                 if step < 11 {

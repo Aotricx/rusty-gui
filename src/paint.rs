@@ -19,6 +19,8 @@ pub use gpu_scene::GpuScene;
 mod layers;
 pub use layers::{CpuBackdrop, composite_bgra};
 mod blur;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use blur::kernel as blur_kernel;
 mod damage;
 mod dashed;
 mod text_wrap;
@@ -1613,7 +1615,11 @@ enum Target<'a> {
 }
 
 /// Where a recording first asked for pixels, which it does not have.
-type PixelFlag = std::cell::Cell<Option<&'static std::panic::Location<'static>>>;
+struct PixelFlag {
+    at: std::cell::Cell<Option<&'static std::panic::Location<'static>>>,
+    /// The renderer blurs a backdrop itself.
+    blurs: bool,
+}
 
 struct Recorder<'a> {
     scene: &'a mut SceneBuilder,
@@ -1657,21 +1663,29 @@ impl PixelMemory {
     }
 }
 
-/// Records `paint` as a native frame, or says which drawing call needs pixels.
+/// Records `paint` as a native frame, or says which drawing call needs pixels. `blurs` is whether
+/// the renderer blurs backdrops.
 pub(crate) fn record_layers(
     width: f32,
     height: f32,
     background: Color,
+    blurs: bool,
     paint: impl FnOnce(&mut Canvas<'_>),
 ) -> Result<crate::scene::Scene, &'static std::panic::Location<'static>> {
     let mut builder = SceneBuilder::with_background(background);
-    let needs_pixels = PixelFlag::new(None);
+    let needs_pixels = PixelFlag {
+        at: std::cell::Cell::new(None),
+        blurs,
+    };
     let mut canvas = Canvas::record(&mut builder, width, height);
     if let Target::Record(r) = &mut canvas.target {
         r.needs_pixels = Some(&needs_pixels);
     }
     paint(&mut canvas);
-    needs_pixels.get().map_or_else(|| Ok(builder.finish()), Err)
+    needs_pixels
+        .at
+        .get()
+        .map_or_else(|| Ok(builder.finish()), Err)
 }
 
 /// Record ordinary native frames once. Backdrops, pixel effects and styled
@@ -1697,9 +1711,13 @@ pub(crate) fn record_native(
     if MEMORY.with_borrow_mut(|memory| memory.skip(key)) {
         return None;
     }
-    let scene = record_layers(size.width, size.height, background, |c| {
-        widget.paint(c, ctx)
-    });
+    let scene = record_layers(
+        size.width,
+        size.height,
+        background,
+        cfg!(target_os = "macos"),
+        |c| widget.paint(c, ctx),
+    );
     MEMORY.with_borrow_mut(|memory| memory.note(key, scene.is_err()));
     if let Err(at) = &scene {
         static STATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1756,7 +1774,8 @@ impl<'a> Canvas<'a> {
     fn require_pixels(&self) -> bool {
         if let Target::Record(r) = &self.target {
             if let Some(flag) = r.needs_pixels {
-                flag.set(flag.get().or(Some(std::panic::Location::caller())));
+                flag.at
+                    .set(flag.at.get().or(Some(std::panic::Location::caller())));
                 return true;
             }
         }
@@ -2005,7 +2024,7 @@ impl<'a> Canvas<'a> {
     ) {
         match &mut self.target {
             Target::Pixmap(r) => r.draw_image(data, mapping, rect, radii, opacity),
-            Target::Record(r) if r.needs_pixels.is_some_and(|flag| flag.get().is_some()) => {}
+            Target::Record(r) if r.needs_pixels.is_some_and(|flag| flag.at.get().is_some()) => {}
             Target::Record(_) => {
                 self.draw_shared_image(&Arc::new(data.clone()), mapping, rect, radii, opacity);
             }
@@ -2343,7 +2362,7 @@ mod shaping_tests {
     #[test]
     fn a_layer_that_moves_scales_and_fades_records_without_pixels() {
         let record = |transform| {
-            record_layers(100., 80., Color::WHITE, |c| {
+            record_layers(100., 80., Color::WHITE, true, |c| {
                 c.draw_layer(Rect::new(10., 10., 50., 40.), transform, 0.5, |c| {
                     c.fill_rect(Rect::new(10., 10., 30., 20.), Color::rgb(200, 0, 0));
                     c.fill_rect(Rect::new(20., 20., 30., 20.), Color::rgb(200, 0, 0));
@@ -2383,7 +2402,7 @@ mod shaping_tests {
         // A rotation is resampled by the painter.
         assert!(record(crate::Transform2D::rotate(0.2)).is_err());
         // An invisible layer costs nothing.
-        let hidden = record_layers(100., 80., Color::WHITE, |c| {
+        let hidden = record_layers(100., 80., Color::WHITE, true, |c| {
             c.draw_with_opacity(Rect::new(0., 0., 9., 9.), 0., |_| unreachable!());
         });
         assert!(hidden.is_ok_and(|s| s.commands.is_empty()));
@@ -2397,7 +2416,7 @@ mod shaping_tests {
             let at = Point::new(4., 30.);
             c.draw_text_styled("il code", at, 14., Regular, Color::BLACK, (Mono, Italic));
         };
-        let scene = record_layers(100., 60., Color::WHITE, paint).unwrap_or_default();
+        let scene = record_layers(100., 60., Color::WHITE, true, paint).unwrap_or_default();
         assert_eq!(scene.commands.len(), 2);
         let mut replayed = Pixmap::new(100, 60, 2.);
         crate::renderer::CpuRenderer::replay_to_canvas(&scene, &mut replayed.canvas());

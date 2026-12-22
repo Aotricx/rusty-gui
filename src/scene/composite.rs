@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::geometry::{Point, Rect};
+use crate::geometry::{CornerRadii, Point, Rect};
 use crate::graphics::Transform2D;
 use crate::scene::primitive::rect_is_finite;
 use crate::scene::recorder::Scene;
@@ -17,6 +17,8 @@ pub struct CompositePrim {
     source: Rect,
     transform: Transform2D,
     opacity: f32,
+    blur: f32,
+    radii: CornerRadii,
     scene: Arc<Scene>,
 }
 
@@ -25,6 +27,8 @@ impl PartialEq for CompositePrim {
         self.source == other.source
             && self.transform == other.transform
             && self.opacity == other.opacity
+            && self.blur == other.blur
+            && self.radii == other.radii
             && (Arc::ptr_eq(&self.scene, &other.scene) || self.scene == other.scene)
     }
 }
@@ -43,7 +47,25 @@ impl CompositePrim {
             source,
             transform,
             opacity: opacity.clamp(0.0, 1.0),
+            blur: 0.0,
+            radii: CornerRadii::all(0.0),
             scene,
+        })
+    }
+
+    /// The region `source` of `beneath`, everything drawn before this command, blurred by `blur`
+    /// and shaped by `radii`. See [`crate::Canvas::blur_backdrop`].
+    pub(crate) fn blurred(
+        source: Rect,
+        radii: CornerRadii,
+        blur: f32,
+        beneath: Arc<Scene>,
+    ) -> Option<Self> {
+        let group = Self::new(source, Transform2D::IDENTITY, 1.0, beneath)?;
+        (blur.is_finite() && blur > 0.0).then_some(Self {
+            blur,
+            radii,
+            ..group
         })
     }
 
@@ -73,6 +95,18 @@ impl CompositePrim {
     #[must_use]
     pub fn opacity(&self) -> f32 {
         self.opacity
+    }
+
+    /// Blur radius applied to the finished group; `0.0` keeps it sharp.
+    #[must_use]
+    pub fn blur(&self) -> f32 {
+        self.blur
+    }
+
+    /// Corners of a blurred region.
+    #[must_use]
+    pub fn radii(&self) -> CornerRadii {
+        self.radii
     }
 
     /// The commands of the group.

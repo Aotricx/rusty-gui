@@ -33,6 +33,23 @@ fn box_radii(sigma: f32) -> [usize; 3] {
     out
 }
 
+/// The weights of the three box passes for `sigma` as one pass, from the centre outwards.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn kernel(sigma: f32) -> Vec<f32> {
+    let mut row = vec![1.0_f32];
+    for r in box_radii(sigma) {
+        let width = 2 * r + 1;
+        let mut wider = vec![0.0; row.len() + 2 * r];
+        for (at, weight) in row.iter().enumerate() {
+            for slot in &mut wider[at..at + width] {
+                *slot += weight / width as f32;
+            }
+        }
+        row = wider;
+    }
+    row.split_off(row.len() / 2)
+}
+
 /// Averages a running sum: `round(sum / window)` using a reciprocal so the loop vectorizes.
 #[inline(always)]
 fn average(sum: u32, inv: f32) -> u16 {
@@ -370,6 +387,16 @@ impl Canvas<'_> {
     pub fn blur_backdrop(&mut self, rect: Rect, radii: CornerRadii, radius: f32) {
         if let super::Target::Pixmap(r) = &mut self.target {
             r.blur_backdrop(rect, radii, radius);
+            return;
+        }
+        if let super::Target::Record(r) = &mut self.target {
+            if r.needs_pixels.is_some_and(|flag| flag.blurs) {
+                let radius = radius.min(MAX_RADIUS);
+                if radius > 0.0 && !rect.is_empty() {
+                    r.scene.blur_backdrop(rect, radii, radius);
+                }
+                return;
+            }
         }
         self.require_pixels();
         // Scene recording has no readable destination. The frosted tint is still recorded.

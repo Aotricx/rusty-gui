@@ -99,7 +99,7 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
             // host's canvases record a layer as its pixels.
             Primitive::Composite(g) => {
                 let paint = |c: &mut crate::Canvas<'_>| {
-                    crate::renderer::CpuRenderer::replay_to_canvas(g.scene(), c);
+                    crate::renderer::cpu::replay_group(g, c);
                 };
                 let Some(pixels) = crate::paint::render_layer(g.source(), 2.0, paint) else {
                     continue;

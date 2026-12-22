@@ -575,6 +575,31 @@ impl SceneBuilder {
         self.push_primitive(Primitive::Composite(group));
     }
 
+    /// Blurs what has been recorded so far beneath `rect`. The command carries a copy of all that,
+    /// so it changes whenever something beneath it does.
+    pub(crate) fn blur_backdrop(&mut self, rect: Rect, radii: CornerRadii, radius: f32) {
+        let offset = self.current_translation();
+        let mut beneath = Scene {
+            commands: self.commands.clone(),
+            clips: self.clips.clone(),
+            transforms: self.transforms.clone(),
+            background: self.background,
+        };
+        beneath.commands.sort_by_key(|cmd| (cmd.layer, cmd.order));
+        let group = CompositePrim::blurred(
+            translate_rect(rect, offset),
+            radii,
+            radius,
+            std::sync::Arc::new(beneath),
+        )
+        .and_then(|group| group.shifted(Point::new(-offset.x, -offset.y), false));
+        if let Some(group) = group {
+            // A captured group cannot be reused over something else.
+            self.resets = self.resets.wrapping_add(1);
+            self.composite(group);
+        }
+    }
+
     fn fragment_context(&self) -> FragmentContext {
         FragmentContext {
             clip: self
