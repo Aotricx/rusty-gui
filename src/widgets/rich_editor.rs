@@ -481,11 +481,19 @@ impl RichTextEditor {
                         } else {
                             weight
                         };
-                        StyleRun::new(seg.range.clone(), w).with_padding(if seg.marks.code {
-                            s.s1
+                        let role = if mono || seg.marks.code {
+                            FontRole::Mono
                         } else {
-                            0.
-                        })
+                            FontRole::Ui
+                        };
+                        let slant = if seg.marks.italic {
+                            FontStyle::Italic
+                        } else {
+                            FontStyle::Normal
+                        };
+                        StyleRun::new(seg.range.clone(), w)
+                            .with_font(role, slant)
+                            .with_padding(if seg.marks.code { s.s1 } else { 0. })
                     })
                     .collect();
                 let build = || {
@@ -1893,5 +1901,33 @@ mod tests {
         h.widget.geo[0].number = 99;
         h.layout();
         assert_eq!(h.widget.geo[0].number, 99);
+    }
+
+    /// Inline code used to be measured in the interface font and drawn in the fixed-pitch one,
+    /// so it ran into the next word.
+    #[test]
+    fn inline_code_gets_the_room_it_is_drawn_in() {
+        let mut h = HeadlessHost::new(
+            RichTextEditor::new().with_markdown("the `legacy` table"),
+            Theme::default_light(),
+            360,
+            240,
+            1.,
+            false,
+        );
+        h.layout();
+        let geo = &h.widget.geo[0];
+        let code = &geo.segs.iter().find(|s| s.marks.code).unwrap().range;
+        let layout = geo.layout.as_ref().unwrap();
+        let room = layout.x_for_byte(0, code.end) - layout.x_for_byte(0, code.start);
+        let drawn = font::measure_text_styled(
+            "legacy",
+            geo.size,
+            geo.weight,
+            FontRole::Mono,
+            FontStyle::Normal,
+        )
+        .width;
+        assert!(room >= drawn, "the code needs {drawn} and gets {room}");
     }
 }

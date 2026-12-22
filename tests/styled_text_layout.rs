@@ -68,3 +68,34 @@ fn hit_testing_and_selection_work_on_styled_layouts() {
     );
     assert!(layout.x_for_byte(0, 5) > layout.x_for_byte(0, 0));
 }
+
+#[test]
+fn a_run_in_another_font_is_measured_in_that_font() {
+    use rusty_gui::font::{FontRole, FontStyle, measure_text_styled};
+    let text = "keep legacy running";
+    let layout = TextLayout::styled(
+        text,
+        14.0,
+        FontWeight::Regular,
+        WrapMode::None,
+        None,
+        &[
+            StyleRun::new(0..5, FontWeight::Regular),
+            StyleRun::new(5..11, FontWeight::Regular).with_font(FontRole::Mono, FontStyle::Normal),
+            StyleRun::new(11..19, FontWeight::Regular),
+        ],
+    );
+    let room = layout.x_for_byte(0, 11) - layout.x_for_byte(0, 5);
+    let drawn = measure_text_styled(
+        "legacy",
+        14.0,
+        FontWeight::Regular,
+        FontRole::Mono,
+        FontStyle::Normal,
+    )
+    .width;
+    assert!(
+        (room - drawn).abs() < 0.5,
+        "the code needs {drawn} and gets {room}"
+    );
+}

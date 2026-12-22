@@ -158,6 +158,7 @@ impl Page {
                 weight: style.weight,
                 range: start..text.len(),
                 padding,
+                font: None,
             });
         }
         let layout = crate::text::with_shared_line_cache(|cache| {

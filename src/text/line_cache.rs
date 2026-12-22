@@ -177,7 +177,14 @@ impl LineLayoutCache {
         let style_hash = {
             let mut h = DefaultHasher::new();
             for s in styles {
-                (s.range.start, s.range.end, s.weight, s.padding.to_bits()).hash(&mut h);
+                (
+                    s.range.start,
+                    s.range.end,
+                    s.weight,
+                    s.padding.to_bits(),
+                    s.font,
+                )
+                    .hash(&mut h);
             }
             h.finish()
         };
@@ -224,4 +231,33 @@ thread_local! {
 /// unchanged paragraphs are not re-shaped each frame.
 pub fn with_shared_line_cache<R>(f: impl FnOnce(&mut LineLayoutCache) -> R) -> R {
     SHARED.with(|c| f(&mut c.borrow_mut()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::{FontRole, FontStyle};
+
+    #[test]
+    fn the_same_text_in_another_font_is_not_a_hit() {
+        let mut cache = LineLayoutCache::default();
+        let plain = StyleRun::new(0..6, FontWeight::Regular);
+        let mono = plain.clone().with_font(FontRole::Mono, FontStyle::Normal);
+        let mut width = |run: &StyleRun| {
+            let run = std::slice::from_ref(run);
+            cache
+                .styled(
+                    "legacy",
+                    14.,
+                    FontWeight::Regular,
+                    WrapMode::None,
+                    None,
+                    1.,
+                    run,
+                )
+                .size
+                .width
+        };
+        assert!((width(&plain) - width(&mono)).abs() > 0.5);
+    }
 }

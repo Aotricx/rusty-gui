@@ -368,6 +368,7 @@ impl RichText {
                 range: start..end,
                 weight: span.weight,
                 padding,
+                font: None,
             });
             start = end;
         }

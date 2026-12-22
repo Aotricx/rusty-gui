@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use crate::font::{self, FontWeight};
+use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::geometry::{Point, Rect, Size};
 use crate::text::TextBuffer;
 use crate::text::editor::Selection;
@@ -109,6 +109,8 @@ pub struct StyleRun {
     pub weight: FontWeight,
     /// Extra horizontal space reserved at each end of the run (inline code, link targets).
     pub padding: f32,
+    /// Font and slant the run is drawn with, when they differ from the text around it.
+    pub font: Option<(FontRole, FontStyle)>,
 }
 
 impl StyleRun {
@@ -119,7 +121,15 @@ impl StyleRun {
             range,
             weight,
             padding: 0.0,
+            font: None,
         }
+    }
+
+    /// Measures the run in the font and slant it is drawn with, such as inline code.
+    #[must_use]
+    pub const fn with_font(mut self, role: FontRole, style: FontStyle) -> Self {
+        self.font = Some((role, style));
+        self
     }
 
     /// Sets the inline padding on both sides of the run.
@@ -257,11 +267,16 @@ impl TextLayout {
             while at < end {
                 let span = styles.get(style);
                 let until = span.map_or(end, |s| end.min(s.range.end));
-                let run = font::shape_run(
+                let (text, weight) = (
                     &self.text[at..until],
-                    self.font_size,
                     span.map_or(self.weight, |s| s.weight),
                 );
+                let run = match span.and_then(|s| s.font) {
+                    Some((role, slant)) => {
+                        font::shape_run_styled(text, self.font_size, weight, role, slant)
+                    }
+                    None => font::shape_run(text, self.font_size, weight),
+                };
                 for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
                     let r = &group[0].cluster;
                     let range = at + r.start..at + r.end;
