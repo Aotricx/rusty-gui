@@ -7,7 +7,8 @@ use super::{
 use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
     LayerStack, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, TextBox, UiContext,
-    Widget, WidgetId, WidgetRole, overlay::AnchorPlacement,
+    Widget, WidgetId, WidgetRole,
+    overlay::{AnchorPlacement, without_window},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -302,14 +303,16 @@ impl DatePicker {
         if self.is_invalid() {
             anchor.height = self.error_box.bottom() - anchor.y
         }
-        let r = place(
-            anchor,
-            size,
-            self.viewport,
-            AnchorPlacement::BottomStart,
-            ctx,
-        );
-        if self.arrange_month(r, ctx) {
+        let viewport = self.viewport;
+        let place = || place(anchor, size, viewport, AnchorPlacement::BottomStart, ctx);
+        let mut r = place();
+        let mut fits = self.arrange_month(r, ctx);
+        if !fits && viewport.is_none() {
+            // A month cannot scroll, so in a window this small it is cut off.
+            r = without_window(place);
+            fits = self.arrange_month(r, ctx);
+        }
+        if fits {
             self.popup = Some(r);
             self.layer
                 .register(LayerKind::Popover, vec![self.anchor, r], true);

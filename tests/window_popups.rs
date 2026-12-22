@@ -275,3 +275,22 @@ fn a_model_picker_near_the_bottom_opens_upward() {
     };
     in_form(6, 10, make, |h, _, _| inside(h.viewport(), overlay(h)));
 }
+
+/// Cut off beats not opening at all, as long as the application set no bounds.
+#[test]
+fn a_window_too_short_for_a_popup_does_not_keep_it_shut() {
+    let items = (1..=5).map(|i| MenuItem::action(format!("{i}"), format!("Action {i}")));
+    let menu = MenuButton::new("Actions", items);
+    let mut h = HeadlessHost::new(menu, Theme::default_dark(), 200, 40, 1., false)
+        .with_padding(Insets::all(0.));
+    let row = h.layout().bounds;
+    click(&mut h, row.center());
+    assert!(h.widget.is_open());
+    let mut h = HeadlessHost::new(DatePicker::new(), Theme::default_dark(), 390, 44, 1., false)
+        .with_padding(Insets::all(0.));
+    h.layout();
+    let toggle = h.accessibility_tree();
+    let toggle = toggle.find_by_name("Show calendar").expect("toggle").bounds;
+    click(&mut h, toggle.center());
+    assert!(h.widget.is_open());
+}

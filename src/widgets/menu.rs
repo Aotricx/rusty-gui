@@ -9,7 +9,7 @@ use crate::{
     AccessRole, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton, Pace, Point, Rect, Semantics,
     Size, UiContext, Widget, WidgetId, WidgetRole, font,
-    overlay::{AnchorPlacement, window_viewport},
+    overlay::{AnchorPlacement, window_viewport, without_window},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -229,15 +229,21 @@ impl MenuButton {
                 height = height.min(room);
             }
         }
-        let popup = place(
-            self.anchor,
-            Size::new(width, height),
-            self.viewport,
-            AnchorPlacement::BottomStart,
-            ctx,
-        );
-        let inner = popup.inset(Insets::all(pad));
-        if inner.height < ctx.control_height() || inner.width < ctx.control_height() {
+        let size = Size::new(width, height);
+        let place = || {
+            let bottom = AnchorPlacement::BottomStart;
+            place(self.anchor, size, self.viewport, bottom, ctx)
+        };
+        let row = ctx.control_height();
+        let too_small = |inner: Rect| inner.height < row || inner.width < row;
+        let mut popup = place();
+        let mut inner = popup.inset(Insets::all(pad));
+        if self.viewport.is_none() && too_small(inner) {
+            // Not one row fits in the window, so the menu is cut off rather than kept shut.
+            popup = without_window(place);
+            inner = popup.inset(Insets::all(pad));
+        }
+        if too_small(inner) {
             self.close();
             return;
         }
