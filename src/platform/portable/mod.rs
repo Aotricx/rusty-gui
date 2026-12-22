@@ -125,7 +125,8 @@ fn face(w: FontWeight, role: font::FontRole, slant: font::FontStyle) -> i32 {
 }
 pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
     let cb = MEASURE.get()?;
-    let (role, slant) = font::text_style();
+    // Hosts draw the interface or monospaced family, without letter spacing, so both are left out here too.
+    let (role, slant, _, _) = font::text_style();
     let key = (size.to_bits(), face(w, role, slant));
     if let Some(width) = CACHE.with_borrow(|(_, fonts)| fonts.get(&key)?.get(text).copied()) {
         return Some(width);
