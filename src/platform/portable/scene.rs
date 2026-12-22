@@ -48,7 +48,7 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
             }
             Primitive::TextRun(t) => {
                 h[16] = t.font_size.to_bits();
-                h[17] = (super::weight(t.weight) as f32).to_bits();
+                h[17] = (super::face(t.weight, t.role, t.slant) as f32).to_bits();
                 payload = t.text.as_bytes();
                 h[22] = payload.len() as u32;
                 (

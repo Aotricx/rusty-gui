@@ -87,13 +87,21 @@ impl Drop for Dispatch {
     }
 }
 
+/// Added to the weight a host receives for [`font::FontRole::Mono`] text.
+const MONO: i32 = 1 << 10;
+/// Added to the weight a host receives for [`font::FontStyle::Italic`] text.
+const ITALIC: i32 = 1 << 11;
+
 /// Registers a synchronous text measurement callback for the current UI thread.
 /// Call before constructing widgets, and clear it on teardown or font changes.
+///
+/// The callback receives the text, the font size and the face: the CSS weight (400 to 700),
+/// plus 1024 for monospaced and 2048 for italic text. Measure with the font that draws it.
 pub fn set_measure(callback: Option<Measure>) {
     MEASURE.set(callback);
     CACHE.with_borrow_mut(|cache| *cache = (0, HashMap::new()));
 }
-pub(super) fn weight(w: FontWeight) -> i32 {
+fn weight(w: FontWeight) -> i32 {
     match w {
         FontWeight::Regular => 400,
         FontWeight::Medium => 500,
@@ -101,9 +109,24 @@ pub(super) fn weight(w: FontWeight) -> i32 {
         FontWeight::Bold => 700,
     }
 }
+/// The weight, role and slant of a run, packed as hosts and the draw stream read them.
+fn face(w: FontWeight, role: font::FontRole, slant: font::FontStyle) -> i32 {
+    let mono = if role == font::FontRole::Mono {
+        MONO
+    } else {
+        0
+    };
+    let italic = if slant == font::FontStyle::Italic {
+        ITALIC
+    } else {
+        0
+    };
+    weight(w) | mono | italic
+}
 pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
     let cb = MEASURE.get()?;
-    let key = (size.to_bits(), weight(w));
+    let (role, slant) = font::text_style();
+    let key = (size.to_bits(), face(w, role, slant));
     if let Some(width) = CACHE.with_borrow(|(_, fonts)| fonts.get(&key)?.get(text).copied()) {
         return Some(width);
     }

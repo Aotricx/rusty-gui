@@ -45,8 +45,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             clearTimeout(wake);
             wake=setTimeout(()=>{ due=Infinity;send(28); },Math.min(delay,2147483647));
         },
-        rg_measure(ptr,len,size,weight) {
-            measure.font=font(size,weight);
+        rg_measure(ptr,len,size,face) {
+            measure.font=font(size,face);
             return measure.measureText(string(ptr,len)).width;
         },
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),

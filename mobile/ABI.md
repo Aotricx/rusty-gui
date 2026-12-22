@@ -4,7 +4,7 @@ One native UI thread owns an instance. A browser mount owns its own WebAssembly 
 
 ## Lifecycle and ownership
 
-1. The platform supplies `float rg_measure(const uint8_t *utf8, int len, float size, int weight)` for logical width using its drawing font and weights 400, 500, 600 or 700. The callback may read the bytes synchronously. Never retain them or reenter Rust. WebAssembly also imports `env.rg_epoch_days()` for UTC days since the Unix epoch, and the [runtime clock and wake callbacks](../docs/PORTABLE-RUNTIME.md).
+1. The platform supplies `float rg_measure(const uint8_t *utf8, int len, float size, int face)` for logical width using its drawing font. `face` is the weight (400, 500, 600 or 700), plus 1024 for monospaced text and 2048 for italic text. The callback may read the bytes synchronously. Never retain them or reenter Rust. WebAssembly also imports `env.rg_epoch_days()` for UTC days since the Unix epoch, and the [runtime clock and wake callbacks](../docs/PORTABLE-RUNTIME.md).
 2. Optionally fill the UTF-8 buffer returned by `rg_route(length)` before `rg_init(dark,reduced)`. The limit is 1024 bytes. The sample defaults to Controls. Then call `rg_resize(width,height,scale,compact)` with logical points, dp or CSS pixels.
 3. For text events, copy UTF-8 bytes into `rg_buffer(length)` immediately before `rg_event(kind,x,y,a,b,mods)`. A null pointer rejects a nonempty request. The input limit is 1 MiB. No trailing NUL is needed. Get the WebAssembly memory view **after** asking for storage, since allocating can detach the previous view.
 4. Resize and event calls return a bitmask. Bit 0 means handled, bit 1 requests painting, bit 2 requests the next display tick, bit 3 indicates an editor with a caret in the last layout and bit 4 (only from `rg_event`) means a press or key made a widget copy: read `rg_clip` and write the system clipboard before returning from the gesture. Call `rg_frame()` to present pending work. Its bit 1 indicates a new scene. Read `rg_data()` for `rg_size()` bytes. The scene, texture and semantics data are borrowed through the current frame. Never mutate or free returned bytes. In JavaScript reacquire memory views after any allocating call.
@@ -49,7 +49,7 @@ The stream starts with a little-endian ARGB background word. Each command has 24
 | --- | --- | --- |
 | 1 | Quad | Fill 14, border 15, inside border width 16 |
 | 2 | Shadow | Color 14, dx, dy, blur and spread 16–19 |
-| 3 | Text | Top left 6–7, line height 9, color 14, size 16, weight 17, inline UTF-8 byte length 22 |
+| 3 | Text | Top left 6–7, line height 9, color 14, size 16, face 17 (as for `rg_measure`), inline UTF-8 byte length 22 |
 | 4 | Line | Start 6–7, end 8–9, color 14, width 16, round caps |
 | 5 | Circle | Center 6–7, radius 8, color 14 |
 | 6 | Image | Rounded clip, mapped rectangle 16–19, opacity 20, texture ID 21, pixel width and height 22–23 |

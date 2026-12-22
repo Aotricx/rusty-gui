@@ -4,7 +4,7 @@ import test from 'node:test';
 import {setMaxListeners} from 'node:events';
 import {mount} from '../web/host.mjs';
 import {accessibility} from '../web/access.mjs';
-import {renderer} from '../web/scene.mjs';
+import {font,renderer} from '../web/scene.mjs';
 
 function dom(t, platform='Linux x86_64') {
     const global=(name,value)=>{
@@ -30,7 +30,9 @@ function dom(t, platform='Linux x86_64') {
         replaceChildren(...nodes){for(const n of [...this.childNodes])n.remove();this.append(...nodes);}
         getBoundingClientRect(){return {left:0,top:0,width:16};}
         getContext(){
-            return new Proxy({canvas:this},{get:(target,name)=>name in target?target[name]:()=>{},set:()=>true});
+            // Keeps what is assigned, and measures a string as wide as the font in use.
+            const state={canvas:this,measureText(){return {width:this.font.length};}};
+            return new Proxy(state,{get:(target,name)=>name in target?target[name]:()=>{}});
         }
         setAttribute(name,value){this.attributes[name]=String(value);}
         getAttribute(name){return this.attributes[name]??null;}
@@ -73,7 +75,8 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         new Uint8Array(memory.buffer,1<<21,bytes.length).set(bytes);clip=bytes.length;
     };
     if(snapshot)new Uint8Array(memory.buffer,1<<20,snapshot.length).set(snapshot);
-    t.mock.method(WebAssembly,'instantiate',async()=>({exports:api}));
+    let imports;
+    t.mock.method(WebAssembly,'instantiate',async(_,given)=>{imports=given;return {exports:api};});
     const mod=new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0));
     const root=new Node();
     const app=await mount(root,mod,options);
@@ -84,7 +87,7 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         surface.handlers.keydown({isTrusted:true,key,target:canvas,preventDefault(){prevented=true;},...more});
         return prevented;
     };
-    return {app,root,surface,canvas,tree,editor,help,events,press,setClip,written};
+    return {app,root,surface,canvas,tree,editor,help,events,press,setClip,written,memory,imports};
 }
 const kinds=events=>events.splice(0).map(e=>e.kind);
 
@@ -277,4 +280,36 @@ test('a failed module load is not cached, so the docs gallery can retry', async 
     retry();
     await settle();
     assert.equal(fetched,first+1);
+});
+
+const MONO='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+const FACES=[
+    [400,'400 13px system-ui, sans-serif'],
+    [700,'700 13px system-ui, sans-serif'],
+    [400+1024,'400 13px '+MONO],
+    [600+2048,'italic 600 13px system-ui, sans-serif'],
+    [700+1024+2048,'italic 700 13px '+MONO],
+];
+
+test('an encoded weight chooses the family and slant', () => {
+    for(const [face,css] of FACES)assert.equal(font(13,face),css);
+});
+
+test('text is measured in the same font it is drawn with', async t => {
+    const f=await fixture(t);
+    new Uint8Array(f.memory.buffer,64,1).set([97]);
+    for(const [face,css] of FACES)
+        assert.equal(f.imports.env.rg_measure(64,1,13,face),css.length);
+    const drawn=[];
+    const ctx=new Proxy({canvas:{width:100,height:100},fillText(){drawn.push(this.font);}},
+        {get:(target,name)=>name in target?target[name]:()=>{}});
+    const buffer=new ArrayBuffer(4+FACES.length*96);
+    const view=new DataView(buffer);
+    FACES.forEach(([face],n)=>{
+        const at=4+n*96;
+        view.setUint32(at,3,true);view.setUint32(at+4,96,true);
+        view.setFloat32(at+16*4,13,true);view.setFloat32(at+17*4,face,true);
+    });
+    renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{});
+    assert.deepEqual(drawn,FACES.map(([,css])=>css));
 });

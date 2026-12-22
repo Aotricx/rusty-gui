@@ -1,6 +1,11 @@
 // Synchronous v1 command playback. No WASM memory views survive a Rust call.
-export function font(size,weight) {
-    return weight + ' ' + size + 'px system-ui, sans-serif';
+// `face` is the weight from the draw stream and rg_measure, plus 1024 for monospaced
+// and 2048 for italic text. Measuring and drawing both build their font here.
+export function font(size,face) {
+    const family=face&1024
+        ? 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
+        : 'system-ui, sans-serif';
+    return (face&2048?'italic ':'') + (face&1023) + ' ' + size + 'px ' + family;
 }
 
 // The browser cannot restyle pixels already drawn on a canvas. In forced

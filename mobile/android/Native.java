@@ -31,19 +31,26 @@ final class Native {
         PASTE_PIECE = 29;
 
     private static final Paint metrics = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-    private static final Typeface[] faces = {
-        Typeface.DEFAULT, Typeface.create(Typeface.DEFAULT, 500, false),
-        Typeface.create(Typeface.DEFAULT, 600, false), Typeface.DEFAULT_BOLD
-    };
+    // Indexed by weight step 0..3, plus 4 for monospaced and 8 for italic.
+    private static final Typeface[] faces = new Typeface[16];
+    static {
+        for (int i = 0; i < faces.length; i++) {
+            Typeface family = (i & 4) != 0 ? Typeface.MONOSPACE : Typeface.DEFAULT;
+            faces[i] = Typeface.create(family, 400 + 100 * (i & 3), (i & 8) != 0);
+        }
+    }
 
-    static void font(Paint p, float size, int weight) {
-        p.setTypeface(faces[weight >= 700 ? 3 : weight >= 600 ? 2 : weight >= 500 ? 1 : 0]);
+    // `face` is the weight, plus 1024 for monospaced and 2048 for italic text.
+    static void font(Paint p, float size, int face) {
+        int weight = face & 1023;
+        int step = weight >= 700 ? 3 : weight >= 600 ? 2 : weight >= 500 ? 1 : 0;
+        p.setTypeface(faces[step | ((face & 1024) != 0 ? 4 : 0) | ((face & 2048) != 0 ? 8 : 0)]);
         p.setTextSize(size);
     }
 
     // Called synchronously from Rust, including while laying out the first frame.
-    static float measure(byte[] bytes, float size, int weight) {
-        font(metrics, size, weight);
+    static float measure(byte[] bytes, float size, int face) {
+        font(metrics, size, face);
         return metrics.measureText(new String(bytes, StandardCharsets.UTF_8));
     }
 }

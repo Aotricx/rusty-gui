@@ -5,7 +5,7 @@ import UIKit
 private struct TextKey: Hashable {
     let string: String
     let size: CGFloat
-    let weight: Int
+    let face: Int
 }
 
 private struct ShapedText {
@@ -17,10 +17,22 @@ private struct ShapedText {
 private var textCache = [TextKey: ShapedText]()
 private var textBytes = 0
 
-private func shape(_ text: String, _ size: CGFloat, _ weight: Int) -> ShapedText {
-    let key = TextKey(string: text, size: size, weight: weight)
+// `face` is the weight, plus 1024 for monospaced and 2048 for italic text.
+private func textFont(_ size: CGFloat, _ face: Int) -> UIFont {
+    let weight = face & 1023
+    let strength: UIFont.Weight = weight >= 700 ? .bold : weight >= 600 ? .semibold : weight >= 500 ? .medium : .regular
+    let upright = face & 1024 != 0
+        ? UIFont.monospacedSystemFont(ofSize: size, weight: strength)
+        : UIFont.systemFont(ofSize: size, weight: strength)
+    let traits = upright.fontDescriptor.symbolicTraits.union(.traitItalic)
+    guard face & 2048 != 0, let slanted = upright.fontDescriptor.withSymbolicTraits(traits) else { return upright }
+    return UIFont(descriptor: slanted, size: size)
+}
+
+private func shape(_ text: String, _ size: CGFloat, _ face: Int) -> ShapedText {
+    let key = TextKey(string: text, size: size, face: face)
     if let hit = textCache[key] { return hit }
-    let font = UIFont.systemFont(ofSize: size, weight: weight >= 700 ? .bold : weight >= 600 ? .semibold : weight >= 500 ? .medium : .regular)
+    let font = textFont(size, face)
     let attributed = NSAttributedString(string: text, attributes: [
         .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
     ])
@@ -41,10 +53,10 @@ private func clearTextCache() {
 }
 
 @_cdecl("rg_measure")
-func measure(_ ptr: UnsafePointer<UInt8>?, _ length: Int32, _ size: Float, _ weight: Int32) -> Float {
+func measure(_ ptr: UnsafePointer<UInt8>?, _ length: Int32, _ size: Float, _ face: Int32) -> Float {
     guard let ptr, length > 0 else { return 0 }
     let text = String(decoding: UnsafeBufferPointer(start: ptr, count: Int(length)), as: UTF8.self)
-    return Float(shape(text, CGFloat(size), Int(weight)).width)
+    return Float(shape(text, CGFloat(size), Int(face)).width)
 }
 
 private extension UIColor {

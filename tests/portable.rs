@@ -2,7 +2,11 @@
 #[allow(dead_code)]
 #[path = "../examples/gallery.rs"]
 mod gallery;
-use rusty_gui::{platform::portable::PortableHost, *};
+use rusty_gui::{
+    font::{FontRole, FontStyle},
+    platform::portable::PortableHost,
+    *,
+};
 
 #[test]
 fn portable_gallery_handles_input_and_sleeps_when_idle() {
@@ -370,4 +374,84 @@ fn accessibility_reports_mixed_checks_and_slider_ranges() {
     for (key, value) in [("min", 0.), ("max", 80.), ("now", 20.)] {
         assert_eq!(slider.get(key).and_then(|v| v.as_f64()), Some(value));
     }
+}
+
+/// Mono or italic text in one widget: a plain run and every styled one, all of one size and weight.
+struct Faces {
+    id: WidgetId,
+    measured: std::cell::RefCell<Vec<f32>>,
+}
+
+const FACES: [(FontRole, FontStyle); 4] = [
+    (FontRole::Ui, FontStyle::Normal),
+    (FontRole::Mono, FontStyle::Normal),
+    (FontRole::Ui, FontStyle::Italic),
+    (FontRole::Mono, FontStyle::Italic),
+];
+
+impl Widget for Faces {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, constraints: Constraints, _: &UiContext<'_>) -> Size {
+        constraints.constrain(Size::new(200., 100.))
+    }
+    fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
+        LayoutNode::new(self.id, "Faces", WidgetRole::Text, bounds)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let ink = ctx.theme.palette.text;
+        let mut measured = self.measured.borrow_mut();
+        measured.clear();
+        // Twice, so the second pass is answered from the cache.
+        for _ in 0..2 {
+            for (role, style) in FACES {
+                let size = font::measure_text_styled("abc", 14., FontWeight::Medium, role, style);
+                measured.push(size.width);
+                canvas.draw_text_styled(
+                    "abc",
+                    Point::new(4., 4.),
+                    14.,
+                    FontWeight::Medium,
+                    ink,
+                    (role, style),
+                );
+            }
+        }
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::default()
+    }
+}
+
+#[test]
+fn portable_text_keeps_its_role_and_slant_when_measured_and_recorded() {
+    use rusty_gui::platform::portable::set_measure;
+    set_measure(Some(|_, _, face| face as f32));
+    let faces = Faces {
+        id: WidgetId::from_raw(1),
+        measured: Default::default(),
+    };
+    let mut app = PortableHost::new(faces, Theme::default_light());
+    app.resize(200., 100., 2., false);
+    app.frame();
+    set_measure(None);
+    // The weight, plus 1024 for monospaced and 2048 for italic.
+    let encoded = [500., 1524., 2548., 3572.];
+    assert_eq!(
+        *app.host.widget.measured.borrow(),
+        [encoded, encoded].concat()
+    );
+    let bytes = app.data();
+    let mut recorded = Vec::new();
+    let mut i = 4;
+    while i < bytes.len() {
+        let word =
+            |n: usize| u32::from_le_bytes(bytes[i + n * 4..i + n * 4 + 4].try_into().unwrap());
+        if word(0) == 3 {
+            recorded.push(f32::from_bits(word(17)));
+        }
+        i += word(1) as usize;
+    }
+    assert_eq!(recorded, [encoded, encoded].concat());
 }
