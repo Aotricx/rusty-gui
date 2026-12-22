@@ -18,6 +18,7 @@ pub mod mic;
 mod motion;
 pub mod notify;
 pub mod permissions;
+pub mod pictures;
 pub mod portable;
 pub mod power;
 pub mod process;
