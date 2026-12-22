@@ -1,10 +1,13 @@
 //! Shared plumbing of the code widgets: monospace metrics, a two-axis scroll
 //! pane with draggable scrollbars, and highlighted-run painting.
 
-use super::{card::ink, copy_size};
+use super::{
+    card::ink,
+    copy_size,
+    rail::{Bars, Drag, HANDLED, Press, Rail, Step},
+};
 use crate::{
-    Canvas, Color, CornerRadii, Event, FontWeight, Insets, MouseButton, Point, Rect, Size,
-    UiContext,
+    Canvas, Color, Event, EventResponse, FontWeight, Point, Rect, Size, UiContext,
     code::{advance, cols_after, expand_tabs},
     font,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec},
@@ -42,18 +45,14 @@ pub(super) fn metrics(ctx: &UiContext<'_>) -> Metrics {
     })
 }
 
-#[derive(Clone, Copy)]
-struct Drag {
-    vertical: bool,
-    grab: f32,
-}
-
 /// Scroll offsets, extents and scrollbar interaction for a code viewport.
 pub(super) struct ScrollPane {
     pub state: ScrollState,
     pub viewport: Rect,
     spec: ScrollbarSpec,
-    drag: Option<Drag>,
+    rail: Rail,
+    tap: Option<Press>,
+    replaying: bool,
 }
 
 impl ScrollPane {
@@ -62,7 +61,9 @@ impl ScrollPane {
             state: ScrollState::default(),
             viewport: Rect::ZERO,
             spec: ScrollbarSpec::default(),
-            drag: None,
+            rail: Rail::default(),
+            tap: None,
+            replaying: false,
         }
     }
 
@@ -119,93 +120,71 @@ impl ScrollPane {
         }
     }
 
-    /// Handles wheel and scrollbar pointer events. Returns `Some(changed)` when
-    /// the event belonged to the scrollbars or wheel.
-    pub(super) fn handle(&mut self, e: &Event, axes: ScrollAxes) -> Option<bool> {
-        match *e {
-            Event::Scroll {
-                pos,
-                delta_x,
-                delta_y,
-                modifiers,
-            } if self.viewport.contains_half_open(pos) => {
-                let (dx, dy) = if modifiers.shift {
-                    (delta_x + delta_y, 0.)
-                } else {
-                    (delta_x, delta_y)
-                };
-                let out = self.state.apply_wheel(dx, dy, axes);
-                Some(out.consumed_any())
+    fn bars(&self) -> Bars {
+        [self.vbar(), self.hbar()]
+    }
+
+    /// Handles wheel and scrollbar pointer events. Returns the response when the event belonged
+    /// to the scrollbars or wheel. Ask [`Self::take_tap`] afterwards.
+    pub(super) fn handle(
+        &mut self,
+        e: &Event,
+        axes: ScrollAxes,
+        ctx: &UiContext<'_>,
+    ) -> Option<EventResponse> {
+        if let Event::Scroll {
+            pos,
+            delta_x,
+            delta_y,
+            modifiers,
+        } = *e
+        {
+            if !self.viewport.contains_half_open(pos) {
+                return None;
             }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } => {
-                for (vertical, bar) in [(true, self.vbar()), (false, self.hbar())] {
-                    if let Some(b) = bar.filter(|b| b.track.contains_half_open(pos)) {
-                        let grab = if b.thumb.contains_half_open(pos) {
-                            if vertical {
-                                pos.y - b.thumb.y
-                            } else {
-                                pos.x - b.thumb.x
-                            }
-                        } else if vertical {
-                            b.thumb.height * 0.5
-                        } else {
-                            b.thumb.width * 0.5
-                        };
-                        let d = Drag { vertical, grab };
-                        self.drag = Some(d);
-                        self.move_thumb(d, pos);
-                        return Some(true);
-                    }
-                }
-                None
+            let (dx, dy) = if modifiers.shift {
+                (delta_x + delta_y, 0.)
+            } else {
+                (delta_x, delta_y)
+            };
+            return Some(EventResponse {
+                needs_repaint: self.state.apply_wheel(dx, dy, axes).consumed_any(),
+                ..HANDLED
+            });
+        }
+        if self.replaying {
+            return None;
+        }
+        match self.rail.feed(e, &self.bars(), ctx) {
+            Step::Pass => None,
+            Step::Hold => Some(HANDLED),
+            Step::Move { drag, to, start } => {
+                self.move_thumb(drag, to);
+                Some(EventResponse {
+                    request_focus: start,
+                    ..EventResponse::HANDLED_REPAINT
+                })
             }
-            Event::PointerMove(pos) => {
-                let d = self.drag?;
-                self.move_thumb(d, pos);
-                Some(true)
+            Step::Tap(press) => {
+                self.tap = Some(press);
+                Some(HANDLED)
             }
-            Event::PointerUp {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } => {
-                let d = self.drag.take()?;
-                self.move_thumb(d, pos);
-                Some(true)
-            }
-            _ => None,
         }
     }
 
+    /// A tap on a bar that belongs to the code below. Replay it between [`Self::replaying`]
+    /// calls, so the bars let it through.
+    pub(super) fn take_tap(&mut self) -> Option<Press> {
+        self.tap.take()
+    }
+
+    /// Lets presses pass the bars while `on`.
+    pub(super) fn replaying(&mut self, on: bool) {
+        self.replaying = on;
+    }
+
     pub(super) fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        for (vertical, bar) in [(true, self.vbar()), (false, self.hbar())] {
-            let Some(b) = bar else { continue };
-            let thin = t.spacing.s2;
-            let trim = |r: Rect| {
-                if vertical {
-                    Rect::new(r.right() - thin, r.y, thin, r.height)
-                } else {
-                    Rect::new(r.x, r.bottom() - thin, r.width, thin)
-                }
-            };
-            let radius = CornerRadii::all(thin * 0.5);
-            c.fill_rounded_rect(trim(b.track), radius, t.palette.surface_sunken);
-            let pad = t.focus_width * 0.5;
-            c.fill_rounded_rect(
-                trim(b.thumb).inset(Insets::all(pad)),
-                radius.inner(pad),
-                if self.drag.is_some_and(|d| d.vertical == vertical) {
-                    t.palette.text
-                } else {
-                    t.palette.muted
-                },
-            );
-        }
+        self.rail.paint(c, &self.bars(), ctx);
     }
 }
 

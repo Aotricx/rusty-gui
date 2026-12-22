@@ -1291,18 +1291,14 @@ impl Widget for DiffView {
             horizontal: !self.wrap,
             vertical: true,
         };
-        if let Some(changed) = self.pane.handle(e, axes) {
-            if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse {
-                    request_focus: true,
-                    ..repaint
-                };
-            }
-            return EventResponse {
-                handled: true,
-                needs_repaint: changed,
-                ..EventResponse::IGNORED
+        if let Some(response) = self.pane.handle(e, axes, ctx) {
+            let Some(tap) = self.pane.take_tap() else {
+                return response;
             };
+            self.pane.replaying(true);
+            let response = tap.replay(|e| self.handle_event(e, ctx));
+            self.pane.replaying(false);
+            return response;
         }
         match *e {
             Event::PointerMove(pos) => {
@@ -1344,7 +1340,7 @@ impl Widget for DiffView {
                     && !self
                         .pane
                         .vbar()
-                        .is_some_and(|b| b.track.contains_half_open(pos))
+                        .is_some_and(|b| pos.x >= b.track.right() - ctx.theme.spacing.s2)
                 {
                     Some(CursorIcon::Text)
                 } else {

@@ -317,6 +317,7 @@ pub mod pane_grid;
 pub mod pick_list;
 pub mod popover;
 pub mod qr_code;
+pub(crate) mod rail;
 pub mod rich_editor;
 pub mod rich_text;
 pub mod rule;
