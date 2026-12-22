@@ -167,7 +167,9 @@ struct Host {
     // Windows whose user close and application termination ask the widget first.
     close_guard: std::collections::BTreeSet<WindowId>,
     views: HashMap<usize, WindowId>,
-    windows: HashMap<WindowId, Rc<RefCell<LiveState>>>,
+    // Closing a window drops its state. Exiting the process must not: other thread-local state
+    // the widgets use may already be gone, and a panic there aborts the exit.
+    windows: std::mem::ManuallyDrop<HashMap<WindowId, Rc<RefCell<LiveState>>>>,
 }
 
 thread_local! {
@@ -3090,6 +3092,80 @@ mod tests {
         assert!(live(views[1]).is_some());
         window_will_close(views[1], ptr::null_mut(), ptr::null_mut());
         assert!(HOST.with_borrow(|h| h.views.is_empty() && h.windows.is_empty()));
+    }
+
+    /// An app may end the process from inside an event, while its windows are still open.
+    #[test]
+    fn exiting_with_an_open_window_does_not_tear_down_its_widgets() {
+        const CHILD: &str = "RUSTY_GUI_EXIT_CHILD";
+        thread_local! {
+            static STATE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        }
+        /// Uses thread-local state while it is dropped, as real widget trees do.
+        struct Tree(crate::WidgetId);
+        impl Drop for Tree {
+            fn drop(&mut self) {
+                STATE.with_borrow_mut(|s| s.push(1));
+            }
+        }
+        impl crate::Widget for Tree {
+            fn id(&self) -> crate::WidgetId {
+                self.0
+            }
+            fn measure(&self, _: crate::Constraints, _: &UiContext<'_>) -> Size {
+                Size::ZERO
+            }
+            fn layout(&mut self, r: crate::Rect, _: &UiContext<'_>) -> crate::LayoutNode {
+                crate::LayoutNode::new(self.0, "Tree", crate::WidgetRole::Container, r)
+            }
+            fn paint(&self, _: &mut crate::Canvas<'_>, _: &UiContext<'_>) {}
+            fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> crate::EventResponse {
+                crate::EventResponse::IGNORED
+            }
+        }
+        if std::env::var_os(CHILD).is_some() {
+            let mut token = 0u8;
+            register_view(
+                (&mut token as *mut u8).cast(),
+                LiveState {
+                    input: Default::default(),
+                    timer: None,
+                    last_fire: None,
+                    phase: None,
+                    occluded: false,
+                    ime: Default::default(),
+                    anchor: None,
+                    preference: MotionPreference::new(&crate::Theme::default_light()),
+                    window: WindowState::new(WindowSettings::default()),
+                    widget: Some(Box::new(Tree(crate::WidgetId::next()))),
+                    pixmap: Pixmap::new(1, 1, 1.),
+                    painter: crate::paint::FramePainter::new(),
+                    metal: None,
+                    handle: None,
+                    present: Default::default(),
+                    ax: Default::default(),
+                },
+            );
+            // Registered after the windows, so it is destroyed before them.
+            STATE.with_borrow_mut(|s| s.push(0));
+            std::process::exit(7);
+        }
+        let out = std::env::current_exe()
+            .and_then(|exe| {
+                std::process::Command::new(exe)
+                    .args(["--exact", "--test-threads=1"])
+                    .arg("platform::macos::tests::exiting_with_an_open_window_does_not_tear_down_its_widgets")
+                    .env(CHILD, "1")
+                    .output()
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            out.status.code(),
+            Some(7),
+            "{:?} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
