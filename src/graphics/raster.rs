@@ -80,14 +80,14 @@ fn between(out: &mut Vec<Point>, center: Point, ray: Point, angle: f32, step: f3
 // share cancel. What a round pen covers is nearest to a segment, a corner or an end, so it
 // lies in one of them, tight bends and segments that double back included.
 fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
-    use std::f32::consts::PI;
+    use std::f32::consts::{FRAC_PI_4, PI};
     let mut out = Vec::new();
     let r = style.width * 0.5;
     if r <= 0. || !r.is_finite() {
         return out;
     }
-    // The widest turn whose chord stays within the tolerance.
-    let step = (2. * (1. - tol / r).clamp(0., 1.).acos()).max(1e-3);
+    // The widest turn whose chord stays within the tolerance, and no coarser than an octagon.
+    let step = (2. * (1. - tol / r).clamp(0., 1.).acos()).clamp(1e-3, FRAC_PI_4);
     for Polyline { mut points, closed } in lines {
         let has_segment = points.len() > 1;
         points.dedup();
@@ -117,7 +117,7 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
             let b = points[(i + 1) % n];
             let (x, y) = (b.x - a.x, b.y - a.y);
             let len = x.hypot(y);
-            Point::new(x / len, y / len)
+            (Point::new(x / len, y / len), len)
         };
         // Offsets against the normal and along it.
         let mut sides = [Vec::with_capacity(n + 8), Vec::with_capacity(n + 8)];
@@ -126,7 +126,7 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
             sides[1].push(offset(p, normal, r));
         };
         for i in 0..count {
-            let d = direction(i);
+            let (d, len) = direction(i);
             let side = normal(d);
             let mut a = points[i];
             let mut b = points[(i + 1) % n];
@@ -152,11 +152,14 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
                 }
                 continue;
             }
-            let next = direction((i + 1) % count);
+            let (next, next_len) = direction((i + 1) % count);
             let other = normal(next);
             let along = d.x * next.x + d.y * next.y;
             let angle = cross(d, next).atan2(along);
-            if angle.abs() <= step.min(0.5) {
+            // Half of what the inner side of a segment loses to a turn at both of its ends. In a
+            // bend tighter than the pen the sides would run backwards and cancel the fill.
+            let lost = 2. * r * (cross(d, next) / (1. + along)).abs();
+            if angle.abs() <= step.min(0.5) && lost <= len.min(next_len) {
                 // Part of a curve: one point at half the turn is as near as the flattening.
                 let m = Point::new(side.x + other.x, side.y + other.y);
                 let len = m.x.hypot(m.y);
@@ -254,8 +257,13 @@ fn span(row: &mut [f64], left: Edge, right: Edge, y: f64, end: f64) {
     let start = l0.min(l1).floor() as usize;
     let stop = (r0.max(r1).ceil() as usize).min(row.len());
     // Pixels between both edges take the whole slab, so only the ends need the integral.
-    let solid = (l0.max(l1).ceil() as usize).clamp(start, stop.max(start));
-    let after = (r0.min(r1).floor().max(0.) as usize).clamp(solid, stop.max(solid));
+    let (solid, after) = if stop > start + 3 {
+        let solid = (l0.max(l1).ceil() as usize).clamp(start, stop);
+        let after = (r0.min(r1).floor().max(0.) as usize).clamp(solid, stop);
+        (solid, after)
+    } else {
+        (stop, stop)
+    };
     for (i, pixel) in row.iter_mut().enumerate().take(stop).skip(start) {
         if i >= solid && i < after {
             *pixel += end - y;
@@ -510,6 +518,62 @@ mod tests {
             for x in 0..64 {
                 let (a, b) = (wedges.pixel(x, y).a, disks.pixel(x, y).a);
                 assert!(a.abs_diff(b) <= 40, "{x},{y}: {a} instead of {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pen_wider_than_the_bend_leaves_no_hole() {
+        let stroke = |path: &Path, width, join, cap| {
+            let mut target = Pixmap::new(64, 64, 2.);
+            let color = Color::WHITE;
+            stroke_path(
+                &mut target,
+                path,
+                Stroke {
+                    width,
+                    color,
+                    join,
+                    cap,
+                },
+            );
+            target
+        };
+        let at = |radius: f32, t: f32| Point::new(32. + radius * t.cos(), 32. + radius * t.sin());
+        for join in [LineJoin::Round, LineJoin::Miter, LineJoin::Bevel] {
+            for cap in [LineCap::Butt, LineCap::Round, LineCap::Square] {
+                // Circles from curves and from many points, all smaller than the pen's radius.
+                for (radius, width) in [(2., 6.), (2., 16.), (6., 14.)] {
+                    let circle = super::super::PathBuilder::new()
+                        .circle(Point::new(32., 32.), radius)
+                        .build();
+                    let mut dense = super::super::PathBuilder::new();
+                    dense.move_to(at(radius, 0.));
+                    for i in 1..300 {
+                        dense.line_to(at(radius, std::f32::consts::TAU * i as f32 / 300.));
+                    }
+                    for path in [circle, dense.close().build()] {
+                        let target = stroke(&path, width, join, cap);
+                        let solid = radius + width * 0.5 - 1.;
+                        for y in 0..128 {
+                            for x in 0..128 {
+                                let (dx, dy) = (x as f32 / 2. - 32., y as f32 / 2. - 32.);
+                                if dx.hypot(dy) < solid {
+                                    let a = target.pixel(x, y).a;
+                                    assert!(a > 250, "{radius} {width} {join:?} {x},{y}: {a}");
+                                }
+                            }
+                        }
+                    }
+                }
+                // A straight line that ends in a tight turn: the pen sweeps over its center.
+                let mut path = super::super::PathBuilder::new();
+                path.move_to(Point::new(8., 30.));
+                for i in 0..=60 {
+                    path.line_to(at(2., (i as f32 / 60. - 1.) * std::f32::consts::FRAC_PI_2));
+                }
+                let target = stroke(&path.build(), 12., join, cap);
+                assert!(target.pixel(60, 66).a > 250, "{join:?} {cap:?}");
             }
         }
     }
