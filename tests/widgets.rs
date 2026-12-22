@@ -224,7 +224,9 @@ fn editor_drag_word_line_and_clipboard_history() {
 #[test]
 fn editor_wrapping_wheel_and_page_navigation_survive_relayout() {
     let mut h = host(TextEditor::new().with_value("one two three four ".repeat(60)));
+    assert_eq!(h.widget.scroll_y(), 0., "long text opens at its start");
     h.focused = Some(h.widget.id());
+    h.render();
     let bottom = h.widget.scroll_y();
     assert!(bottom > 0.);
     h.dispatch(&Event::Scroll {
