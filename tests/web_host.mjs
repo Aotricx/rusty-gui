@@ -129,6 +129,23 @@ test('the hidden editor never capitalises or corrects', async t => {
     assert.equal(f.editor.spellcheck,false);
 });
 
+test('the mouse events iOS sends after a tap leave the focus alone', async t => {
+    const f=await fixture(t);
+    const outside={}, send=(name,target)=>{
+        let prevented=false;
+        window.handlers[name]?.({isTrusted:true,target,preventDefault(){prevented=true;}});
+        return prevented;
+    };
+    // The keyboard may have shrunk the application by then, so they can land beside it.
+    send('pointerdown',f.canvas);
+    assert.equal(send('mousedown',f.canvas),true);
+    assert.equal(send('mousedown',outside),true);
+    // A press elsewhere on the page keeps its default action.
+    assert.equal(send('pointerdown',outside),false);
+    assert.equal(send('mousedown',outside),false);
+    f.app.destroy();
+});
+
 test('Escape twice then Tab leaves a widget that takes both keys', async t => {
     const f=await fixture(t,()=>1);
     assert.match(f.help.textContent,/Escape twice/);

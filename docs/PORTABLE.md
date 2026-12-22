@@ -126,6 +126,12 @@ Vertical momentum arrives as scroll events after release unless motion is reduce
 Text inputs retain deferred taps and scrolling. Sliders keep their direct dragging.
 Test actual touch contacts in the browser as well as widget-level pointer events.
 
+The host focuses a hidden text field inside the tap, so a phone keyboard opens on the
+first one. iOS sends the tap's mouse events after that, possibly to a page element that
+the keyboard moved under the finger. The host cancels their default action, which would
+take the focus back and close the keyboard. A `mousedown` listener on the page still runs.
+Check the first tap in iOS Safari itself, because desktop WebKit does not do this.
+
 For mobile packaging follow the [UIKit guide](../mobile/ios/README.md) and
 [Android guide](../mobile/android/README.md). Both use native views, local
 Rust static libraries and the [same scene format](../mobile/ABI.md). The

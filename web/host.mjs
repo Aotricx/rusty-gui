@@ -268,6 +268,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(!cancel){draw();(editing?editor:canvas).focus({preventScroll:true});}
     }
     on(canvas,'pointerup',release);on(canvas,'pointercancel',release);
+    // iOS sends a tap's mouse events after pointerup, to whatever is under the finger by then.
+    // Their default action would take focus from the field the tap opened and close the keyboard.
+    let pressed=false;
+    on(window,'pointerdown',e=>{pressed=e.target===canvas;},{capture:true});
+    on(window,'mousedown',e=>{if(pressed)e.preventDefault();},{capture:true});
     on(canvas,'pointerleave',()=>{if(!drag)send(1,-1,-1);});
     on(canvas,'contextmenu',e=>{
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
