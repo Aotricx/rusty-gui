@@ -37,6 +37,19 @@ pub(super) fn quoted(text: &str) -> Result<String, KeyStoreError> {
     ))
 }
 
+/// `password`, quoted, in the forms to try for `set-generic-password-partition-list`. That command
+/// takes the number of UTF-16 units for the number of bytes, so it cuts the end off a password
+/// with other letters than ASCII. The second form is longer by just what gets lost.
+pub(super) fn password_forms(password: &str) -> Result<Vec<Wiped>, KeyStoreError> {
+    let lost = password.len() - password.encode_utf16().count();
+    let mut forms = vec![Wiped(quoted(password)?)];
+    if lost > 0 {
+        let longer = Wiped(format!("{password}{}", "x".repeat(lost)));
+        forms.push(Wiped(quoted(&longer.0)?));
+    }
+    Ok(forms)
+}
+
 fn unavailable(e: &std::io::Error) -> KeyStoreError {
     KeyStoreError::Unavailable(format!("the security tool did not run: {e}"))
 }
@@ -154,6 +167,17 @@ impl KeyStore for SecurityTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_password_with_other_letters_has_a_second_form() {
+        let forms = |text: &str| -> Vec<String> {
+            let forms = password_forms(text).unwrap();
+            forms.iter().map(|form| form.0.clone()).collect()
+        };
+        assert_eq!(forms("plain"), ["\"plain\""]);
+        assert_eq!(forms("aüb"), ["\"aüb\"", "\"aübx\""]);
+        assert_eq!(forms("€😀"), ["\"€😀\"", "\"€😀xxxx\""]);
+    }
 
     #[test]
     fn names_and_passwords_are_quoted_for_the_command_reader() {

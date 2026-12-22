@@ -54,9 +54,9 @@ hash_of() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 [[ "$(requirement "$root/old")" == "$(requirement "$root/new")" ]]
 [[ "$(hash_of "$root/old")" != "$(hash_of "$root/new")" ]]
 
-apart security create-keychain -p 'pass "word\' "$keychain"
+apart security create-keychain -p 'pass "wörd €\' "$keychain"
 apart security set-keychain-settings "$keychain"
-apart security unlock-keychain -p 'pass "word\' "$keychain"
+apart security unlock-keychain -p 'pass "wörd €\' "$keychain"
 # These two write to the preferences below the temporary home.
 apart security list-keychains -d user -s "$keychain"
 apart security default-keychain -d user -s "$keychain"
@@ -102,7 +102,7 @@ step() { # description, expected, actual
 step "nothing moves without the password" "new: moved 0 left 2" "$(move '' new)"
 step "a wrong password changes nothing" \
   "new: REFUSED (access to the credential store was denied: the password is not right)" "$(move nope new)"
-step "one password moves everything" "new: moved 2 left 0" "$(move 'pass "word\' new)"
+step "one password moves everything" "new: moved 2 left 0" "$(move 'pass "wörd €\' new)"
 expect "nothing is waiting" 0 new "$dir" waiting
 expect "the new build reads the first" "first secret" new "$dir" read example.mail one
 expect "and the second" 'sec"ond\ ü' new "$dir" read example.vault "two words"
@@ -114,7 +114,7 @@ echo "-- an update that is taken back, then made again"
 sleep 2 # The keychain counts whole seconds.
 expect "the old build saves again" saved old item save example.vault "two words" "saved since"
 expect "the newer item is waiting" 1 new "$dir" waiting
-step "and moves with the password" "new: moved 1 left 0" "$(move 'pass "word\' new)"
+step "and moves with the password" "new: moved 1 left 0" "$(move 'pass "wörd €\' new)"
 expect "the newest one counts" "saved since" new "$dir" read example.vault "two words"
 expect "nothing is waiting again" 0 new "$dir" waiting
 echo "-- another default keychain for a while"

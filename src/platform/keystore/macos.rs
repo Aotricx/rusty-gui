@@ -460,21 +460,26 @@ impl EarlierItems for EarlierKeychainItems {
 
     fn allow(&self, items: &[EarlierItem], password: &str) -> Result<(), KeyStoreError> {
         let partitions = quoted(&own_partitions().join(","))?;
-        let password =
-            Wiped(quoted(password).map_err(|_| KeyStoreError::Denied(WRONG_PASSWORD.into()))?);
+        let mut forms = security_tool::password_forms(password)
+            .map_err(|_| KeyStoreError::Denied(WRONG_PASSWORD.into()))?;
         for item in items {
             let (Ok(service), Ok(key)) = (quoted(&item.service), quoted(&item.key)) else {
                 continue;
             };
-            let line = Wiped(format!(
-                "set-generic-password-partition-list -s {service} -a {key} \
-                 -S {partitions} -k {}\n",
-                password.0
-            ));
-            let output = run_lines(&line.0)?;
-            // The tool checks the password first and names that step when it fails.
-            let refused = String::from_utf8_lossy(&output.stderr).contains("SecKeychainUnlock");
-            if refused {
+            while let Some(password) = forms.first() {
+                let line = Wiped(format!(
+                    "set-generic-password-partition-list -s {service} -a {key} \
+                     -S {partitions} -k {}\n",
+                    password.0
+                ));
+                let output = run_lines(&line.0)?;
+                // The tool checks the password first and names that step when it fails.
+                if !String::from_utf8_lossy(&output.stderr).contains("SecKeychainUnlock") {
+                    break;
+                }
+                forms.remove(0);
+            }
+            if forms.is_empty() {
                 return Err(KeyStoreError::Denied(WRONG_PASSWORD.into()));
             }
         }
