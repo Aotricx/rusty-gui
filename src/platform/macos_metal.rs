@@ -140,6 +140,10 @@ fragment float4 blur_fs(Vertex v [[stage_in]],constant Blur &b [[buffer(0)]],
 }
 "#;
 
+/// Pixels a filled shape is drawn past its bounds. An edge between two pixels covers part of the
+/// outer one, whose centre lies outside the shape.
+const EDGE: f32 = 1.;
+
 const BGRA8: usize = 80;
 const RGBA8: usize = 70;
 const R8: usize = 10;
@@ -833,6 +837,7 @@ impl Frame {
                     if q.border_width > 0. {
                         i.params[0] = (q.border_width * scale).max(1.);
                     }
+                    i.params[1] = EDGE;
                     Kind::Quad
                 }
                 Primitive::Shadow(sh) => {
@@ -853,6 +858,7 @@ impl Frame {
                     ];
                     i.radii = [r; 4];
                     i.fill = color(c.color);
+                    i.params[1] = EDGE;
                     Kind::Quad
                 }
                 Primitive::Line(l) => {
@@ -2561,6 +2567,41 @@ mod tests {
             .max();
         assert!(worst.is_some_and(|w| w <= 3), "{worst:?}");
         assert!(got.iter().any(|v| *v < 90), "no text was drawn");
+        Ok(())
+    }
+
+    #[test]
+    fn metal_draws_edges_between_pixels_like_the_cpu() -> Result<(), &'static str> {
+        let Some(mut metal) = Offscreen::new() else {
+            return Ok(());
+        };
+        let paint = |c: &mut crate::Canvas<'_>| {
+            let ink = Color::rgb(20, 40, 80);
+            c.fill_rect(Rect::new(4.1, 4.2, 1., 30.), ink);
+            c.fill_rect(Rect::new(10.35, 6.65, 12.25, 9.15), ink);
+            c.fill_rounded_rect(Rect::new(26.15, 6.1, 14.1, 14.2), CornerRadii::all(4.), ink);
+            c.stroke_rounded_rect(
+                Rect::new(10.1, 24.2, 16.15, 14.1),
+                CornerRadii::all(3.),
+                1.3,
+                ink,
+            );
+        };
+        let scene = crate::paint::record_layers((48., 48., 2.), Color::WHITE, true, paint)
+            .map_err(|_| "shapes are recorded")?;
+        let (gpu, _) = metal.render(&scene, &[]).ok_or("render")?;
+        let mut cpu = Pixmap::new(48, 48, 2.);
+        cpu.canvas().clear(Color::WHITE);
+        paint(&mut cpu.canvas());
+        let worst = gpu
+            .chunks_exact(4)
+            .enumerate()
+            .map(|(i, px)| {
+                let c = cpu.pixel((i % SIDE) as u32, (i / SIDE) as u32);
+                (px[1].abs_diff(c.g), i % SIDE, i / SIDE, px[1], c.g)
+            })
+            .max();
+        assert!(worst.is_some_and(|w| w.0 <= 6), "{worst:?}");
         Ok(())
     }
 
