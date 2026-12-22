@@ -122,6 +122,23 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
 
+### Working with AI Models
+All of them treat text from a model as untrusted, queue what the person did (`while let Some(event) = widget.take_event()`, or the method named below), and keep still under `motion.reduced`. See `examples/ai_workbench.rs` (`--widget <name>`).
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Two to four answers side by side | `ResponseCompare` | `ResponseCompare::new(vec![ComparedAnswer::new("a", "Swift 3")])`, `with_blind(true)`, `push_text` while it streams, `set_state`, `CompareEvent::{Voted, Stop, Retry}` |
+| How sure a model was of each word | `TokenView` | `TokenView::new(vec![ScoredToken::new("Paris", 0.92)])`, `with_branching(true)` for `TokenEvent` |
+| Prompt with variables to fill in | `PromptTemplate` | `PromptTemplate::new("Write to {{name}}")` `.with_variable(PromptVariable::new("name"))`, `problem(name)`, `rendered()`, `take_submitted()` |
+| What the agent remembers | `MemoryList` | `MemoryList::new(vec![MemoryEntry::new("food", "Eats no nuts")])`, `MemoryEvent::{Pinned, Edited, Forgotten}`; forgetting can be undone for 8 s |
+| A picture being generated | `ImageGeneration` | `ImageGeneration::new(prompt)`, `set_state`, `set_progress`, `set_preview`, `finish(images)`, `with_pictures(images)` for a saved one, `ImageGenerationEvent` |
+| Test cases by models | `EvalBoard` | `EvalBoard::new(["Swift 3"]).with_cases(cases)`, `EvalScore::new(0.81).with_interval(0.74, 0.88).with_baseline(0.9)` |
+| Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
+| What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
+| Passages found and used | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `RetrievalEvent` |
+| Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
+| Tools and their permissions | `ToolCatalog` | `ToolCatalog::new(vec![CatalogTool::new("mail.send", "Mail", "Send mail")])`, `ToolPermission::{Allow, Ask, Block}`, `ToolCatalogEvent` |
+
 ### Canvas layers, blur, civil time and routing
 
 | Need | API |

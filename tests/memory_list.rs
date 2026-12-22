@@ -1,0 +1,247 @@
+//! Behavior, accessibility and geometry of `MemoryList`.
+#[path = "support_workbench/mod.rs"]
+mod support;
+use rusty_gui::Toggled;
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::prelude::*;
+use support::*;
+
+fn memories() -> Vec<MemoryEntry> {
+    vec![
+        MemoryEntry::new("m1", "Prefers short answers with the result first.")
+            .with_source("Chat about the release notes")
+            .with_age("3 days ago")
+            .with_excerpt("Just give me the answer, details after.")
+            .with_pinned(true),
+        MemoryEntry::new("m2", "Works in the Lisbon office, UTC+0.")
+            .with_source("Profile")
+            .with_age("2 months ago"),
+        MemoryEntry::new("m3", "The staging database is read-only on Fridays.")
+            .with_source("Chat about the migration")
+            .with_age("yesterday"),
+    ]
+}
+fn list() -> MemoryList {
+    MemoryList::new(memories())
+}
+
+#[test]
+fn audits_in_every_theme_size_and_state() {
+    audit_all("list", list);
+    audit_all("empty", || MemoryList::new(vec![]));
+    audit_all("open", || list().with_open("m1"));
+    audit_all("nothing found", || list().with_query("zebra"));
+    audit_all("editing", || {
+        let mut l = list();
+        l.edit("m2");
+        l
+    });
+    audit_all("forgotten", || {
+        let mut l = list();
+        l.forget("m2");
+        l
+    });
+    audit_all("long", || {
+        MemoryList::new(
+            (0..80)
+                .map(|i| {
+                    MemoryEntry::new(format!("{i}"), "word ".repeat(80))
+                        .with_source("s".repeat(300))
+                        .with_age("a long time ago".repeat(8))
+                })
+                .collect(),
+        )
+    });
+}
+
+#[test]
+fn search_filters_text_and_source_and_can_be_empty() {
+    let mut h = host(list());
+    click_on(&mut h, "Search memory");
+    type_text(&mut h, "CHAT");
+    assert_eq!(h.widget.visible_ids(), ["m1", "m3"]);
+    type_text(&mut h, "zz");
+    assert!(
+        find(&mut h, "Nothing matches “CHATzz”").is_some(),
+        "{:?}",
+        names(&mut h)
+    );
+    keys(&mut h, &[Key::Escape]);
+    assert_eq!(h.widget.visible_ids().len(), 3);
+}
+
+#[test]
+fn pin_moves_a_memory_up_and_reports_it() {
+    let mut h = host(list());
+    assert_eq!(h.widget.visible_ids(), ["m1", "m2", "m3"]);
+    click_on(&mut h, "Pin: The staging");
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Pinned("m3".into(), true))
+    );
+    assert_eq!(h.widget.visible_ids(), ["m1", "m3", "m2"]);
+    assert_eq!(
+        node(&mut h, "Pin: The staging").states.pressed,
+        Some(Toggled::True)
+    );
+}
+
+#[test]
+fn editing_saves_on_enter_and_escape_keeps_the_old_text() {
+    let mut h = host(list());
+    click_on(&mut h, "Works in the Lisbon");
+    click_on(&mut h, "Edit");
+    type_text(&mut h, " Prefers mornings.");
+    keys(&mut h, &[Key::Enter]);
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Edited(
+            "m2".into(),
+            "Works in the Lisbon office, UTC+0. Prefers mornings.".into()
+        ))
+    );
+    click_on(&mut h, "Edit");
+    type_text(&mut h, "xyz");
+    keys(&mut h, &[Key::Escape]);
+    assert_eq!(h.widget.take_event(), None);
+    assert!(
+        find(
+            &mut h,
+            "Works in the Lisbon office, UTC+0. Prefers mornings."
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn an_edit_cannot_leave_a_memory_empty() {
+    let mut h = host(list());
+    h.widget.edit("m2");
+    fit(&mut h);
+    focus(&mut h);
+    for _ in 0..60 {
+        h.dispatch(&press(Key::Backspace));
+    }
+    h.layout();
+    assert!(node(&mut h, "Save").states.disabled);
+    keys(&mut h, &[Key::Enter]);
+    assert_eq!(h.widget.take_event(), None);
+}
+
+#[test]
+fn forgetting_waits_for_the_undo_time_and_pauses_under_the_pointer() {
+    let mut h = host(list());
+    click_on(&mut h, "Works in the Lisbon");
+    click_on(&mut h, "Forget");
+    assert_eq!(h.widget.take_event(), None, "nothing is final yet");
+    let undo = node(&mut h, "Undo");
+    // The pointer still rests on the row, which holds the clock.
+    h.dispatch(&Event::PointerMove(undo.bounds.center()));
+    run(&mut h, 20_000.);
+    assert_eq!(h.widget.take_event(), None);
+    click_on(&mut h, "Undo");
+    assert!(find(&mut h, "Works in the Lisbon").is_some());
+
+    h.widget.forget("m2");
+    h.focused = None;
+    h.dispatch(&Event::PointerMove(Point::new(-5., -5.)));
+    fit(&mut h);
+    assert!(h.is_tick_armed());
+    run(&mut h, 7_900.);
+    assert_eq!(h.widget.take_event(), None);
+    run(&mut h, 200.);
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Forgotten("m2".into()))
+    );
+    assert_eq!(h.widget.visible_ids(), ["m1", "m3"]);
+    assert_still(&mut h);
+}
+
+#[test]
+fn closing_early_settles_what_was_forgotten() {
+    let mut l = list();
+    l.forget("m1");
+    l.forget("m3");
+    l.settle();
+    assert_eq!(l.take_event(), Some(MemoryEvent::Forgotten("m1".into())));
+    assert_eq!(l.take_event(), Some(MemoryEvent::Forgotten("m3".into())));
+    assert_eq!(l.visible_ids(), ["m2"]);
+}
+
+#[test]
+fn reduced_motion_keeps_the_same_time_and_says_it_in_words() {
+    let mut l = list();
+    l.forget("m2");
+    let mut h = reduced(l);
+    assert!(
+        find(&mut h, "Forgotten. Undo within 8 s").is_some(),
+        "{:?}",
+        names(&mut h)
+    );
+    run(&mut h, 3_100.);
+    assert!(find(&mut h, "Forgotten. Undo within 5 s").is_some());
+}
+
+#[test]
+fn keyboard_reaches_everything_and_long_lists_unfold() {
+    let mut h = host(list());
+    focus(&mut h);
+    keys(&mut h, &[Key::Tab, Key::Enter]);
+    assert!(find(&mut h, "Edit").is_some());
+    keys(&mut h, &[Key::Enter]);
+    assert!(find(&mut h, "Edit").is_none());
+    let mut h = host(MemoryList::new(
+        (0..80)
+            .map(|i| MemoryEntry::new(format!("{i}"), format!("fact {i}")))
+            .collect(),
+    ));
+    assert!(find(&mut h, "fact 70").is_none());
+    click_on(&mut h, "Show 40 more");
+    assert!(find(&mut h, "fact 70").is_some());
+    assert_gpu(&mut h);
+}
+
+#[test]
+fn a_shortened_memory_ends_in_an_ellipsis_right_behind_its_words() {
+    let text = "The Atlas project is written in Rust and has no outside packages at all";
+    let entry = MemoryEntry::new("a", text).with_source("Read in the project");
+    for width in [300, 330, 360, 390] {
+        let make = || MemoryList::new(vec![entry.clone()]);
+        let mut h = host_at(make(), Theme::default_light(), width, true);
+        let all = drawn(&mut h);
+        let Some(dots) = all.iter().find(|t| t.0.trim() == "…") else {
+            continue;
+        };
+        let words = all
+            .iter()
+            .filter(|t| t.1.y <= dots.1.y + 1. && t.1.bottom() > dots.1.center().y)
+            .filter(|t| text.contains(t.0.trim()) && t.0 != dots.0)
+            .map(|t| t.1.right())
+            .fold(0., f32::max);
+        assert!(words > 0., "{width}: {all:?}");
+        assert!((dots.1.x - words).abs() < 14., "{width}: {words} {dots:?}");
+    }
+}
+
+#[test]
+fn a_long_title_wraps_instead_of_being_cut() {
+    let make = || list().with_title("What the assistant remembers");
+    let mut h = host_at(make(), Theme::default_light(), 390, true);
+    let all: String = drawn(&mut h).into_iter().map(|t| t.0 + " ").collect();
+    assert!(all.contains("What the assistant remembers"), "{all}");
+    assert!(all.contains("3 memories"), "{all}");
+}
+
+#[test]
+fn a_forgotten_memory_is_not_counted_until_it_is_brought_back() {
+    let mut h = host(list());
+    h.widget.forget("m2");
+    let says = |h: &mut HeadlessHost<MemoryList>, text: &str| {
+        h.layout();
+        drawn(h).iter().any(|t| t.0 == text)
+    };
+    assert!(says(&mut h, "2 memories"), "{:?}", drawn(&mut h));
+    click_on(&mut h, "Undo");
+    assert!(says(&mut h, "3 memories"), "{:?}", drawn(&mut h));
+}

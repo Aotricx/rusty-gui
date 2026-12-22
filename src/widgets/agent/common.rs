@@ -13,7 +13,8 @@ use crate::{
     text::{TextLayout, WrapMode, with_shared_line_cache},
     untrusted::display_text,
 };
-use std::{collections::HashMap, sync::Arc};
+use crate::{Widget, widgets::TextBox};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 /// Token-derived sizes shared by every agent widget.
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +73,7 @@ pub(crate) fn para_height(text: &str, size: f32, width: f32) -> f32 {
 }
 
 /// Word-wrapped layout from the shared cache, so unchanged text is shaped once.
-fn wrapped(text: &str, size: f32, width: f32) -> Arc<TextLayout> {
+pub(crate) fn wrapped(text: &str, size: f32, width: f32) -> Arc<TextLayout> {
     with_shared_line_cache(|cache| {
         cache.layout(
             text,
@@ -96,6 +97,28 @@ pub(crate) enum Chrome {
     Icon(IconName),
     /// Invisible hit target.
     Bare,
+    /// One option of a set; the picked one has a stronger edge and a selected fill.
+    Choice(bool),
+    /// A text field of [`Model::fields`] with the same key, laid out in the stop's rectangle.
+    Field,
+}
+
+/// A text field a [`Model`] hosts. It takes part in the widget's Tab order as the stop with `key`.
+#[derive(Debug)]
+pub(crate) struct Field {
+    pub key: u64,
+    pub input: TextBox,
+}
+
+/// Paints what the other commands cannot say. Clones share the closure.
+#[derive(Clone)]
+pub(crate) struct Painter(Rc<PaintFn>);
+type PaintFn = dyn Fn(&mut Canvas<'_>, &UiContext<'_>);
+
+impl std::fmt::Debug for Painter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Painter")
+    }
 }
 
 /// One keyboard/pointer focus stop.
@@ -110,9 +133,15 @@ pub(crate) struct Stop {
     pub disabled: bool,
     pub chrome: Chrome,
     pub arrow: bool,
+    /// Whether Tab stops here. Off for the other options of a set, which arrow keys reach.
+    pub tab: bool,
     pub shortcut: Option<String>,
     pub description: Option<String>,
     pub passive: bool,
+    /// States and values beyond the name, role and description.
+    pub semantics: Option<Box<Semantics>>,
+    /// Room left and right of a hosted field inside the rectangle.
+    pub pad: f32,
 }
 
 impl Stop {
@@ -128,10 +157,35 @@ impl Stop {
             disabled: false,
             chrome: Chrome::Bare,
             arrow: false,
+            tab: true,
             shortcut: None,
             description: None,
             passive: false,
+            semantics: None,
+            pad: 0.,
         }
+    }
+    /// Replaces the generated semantics. The name is filled in when `s` has none.
+    pub fn semantics(mut self, s: Semantics) -> Self {
+        if let Some(role) = s.role {
+            self.role = role;
+        }
+        self.semantics = Some(Box::new(s));
+        self
+    }
+    /// Hosts the field with the same key, `pad` inside the rectangle on both sides.
+    pub fn field(mut self, pad: f32) -> Self {
+        self.pad = pad;
+        self.chrome(Chrome::Field)
+    }
+    /// Shows `text` instead of the accessible name.
+    pub fn labelled(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
     pub fn chrome(mut self, chrome: Chrome) -> Self {
         self.chrome = chrome;
@@ -147,6 +201,10 @@ impl Stop {
     }
     pub fn arrow(mut self) -> Self {
         self.arrow = true;
+        self
+    }
+    pub fn skip_tab(mut self) -> Self {
+        self.tab = false;
         self
     }
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
@@ -213,6 +271,14 @@ pub(crate) enum Cmd {
     /// Clips everything until the matching [`Cmd::Unclip`].
     Clip(Rect),
     Unclip,
+    /// Semibold single-line text.
+    Strong {
+        r: Rect,
+        text: String,
+        size: f32,
+        ink: Color,
+    },
+    Draw(Painter),
     Stop(Stop),
 }
 
@@ -253,6 +319,20 @@ impl Doc {
                 center: false,
             });
         }
+    }
+    pub fn strong(&mut self, r: Rect, text: &str, size: f32, ink: Color) {
+        if !text.is_empty() {
+            self.cmds.push(Cmd::Strong {
+                r,
+                text: text.to_owned(),
+                size,
+                ink,
+            });
+        }
+    }
+    /// Adds a custom painting step.
+    pub fn draw(&mut self, paint: impl Fn(&mut Canvas<'_>, &UiContext<'_>) + 'static) {
+        self.cmds.push(Cmd::Draw(Painter(Rc::new(paint))));
     }
     pub fn text_center(&mut self, r: Rect, text: &str, size: f32, ink: Color) {
         self.cmds.push(Cmd::Text {
@@ -408,6 +488,18 @@ impl Doc {
                 Cmd::Line { a, b, ink } => c.draw_line(*a, *b, t.focus_width * 0.5, *ink),
                 Cmd::Clip(r) => c.push_clip(*r),
                 Cmd::Unclip => c.pop_clip(),
+                Cmd::Strong { r, text, size, ink } => {
+                    crate::widgets::line_label(
+                        c,
+                        *r,
+                        text,
+                        *size,
+                        FontWeight::SemiBold,
+                        *ink,
+                        false,
+                    );
+                }
+                Cmd::Draw(painter) => (painter.0)(c, ctx),
                 Cmd::Stop(s) => {
                     let hot = nav.hover == Some(s.key) && !s.disabled;
                     let down = hot && nav.pressed == Some(s.key);
@@ -464,7 +556,33 @@ impl Doc {
                             };
                             symbol(c, r, icon, ink, ctx);
                         }
-                        Chrome::Bare => {}
+                        Chrome::Choice(on) => {
+                            let fill = if down {
+                                p.press
+                            } else if on {
+                                p.selected
+                            } else if hot {
+                                p.hover
+                            } else {
+                                p.surface_control
+                            };
+                            c.fill_rounded_rect(s.rect, radii, fill);
+                            let (w, edge) = if on {
+                                (t.input_border_width(), p.text)
+                            } else {
+                                (t.border_width(), p.control_border(hot))
+                            };
+                            c.stroke_rounded_rect(s.rect, radii, w, edge);
+                            label(
+                                c,
+                                s.rect.inset(crate::Insets::symmetric(t.spacing.s2, 0.)),
+                                &s.text,
+                                metrics(ctx).copy,
+                                if s.disabled { p.muted } else { p.text },
+                                true,
+                            );
+                        }
+                        Chrome::Bare | Chrome::Field => {}
                     }
                     if focus == Some(s.key) && ctx.is_focus_visible(own) {
                         c.draw_focus_ring(s.rect, radii, t.focus_width, t.focus_offset, p.focus);
@@ -616,7 +734,7 @@ impl Nav {
     fn enabled(&self, arrows: bool) -> Vec<u64> {
         self.stops
             .iter()
-            .filter(|s| !s.disabled && !s.passive && (!arrows || s.arrow))
+            .filter(|s| !s.disabled && !s.passive && if arrows { s.arrow } else { s.tab })
             .map(|s| s.key)
             .collect()
     }
@@ -723,8 +841,15 @@ impl Nav {
         let current = self.focus_key(ctx, own);
         let step = |order: &[u64], delta: isize, wrap_out: bool| -> Option<Option<u64>> {
             let cur = current.and_then(|k| order.iter().position(|&x| x == k));
-            let cur = cur.unwrap_or(0) as isize;
-            let next = cur + delta;
+            let next = match (cur, current) {
+                (None, Some(k)) => {
+                    // From an option Tab skips: on to the stop after or before it.
+                    let place = |k: u64| self.stops.iter().position(|s| s.key == k);
+                    let before = order.iter().filter(|&&o| place(o) < place(k)).count() as isize;
+                    if delta > 0 { before } else { before - 1 }
+                }
+                _ => cur.unwrap_or(0) as isize + delta,
+            };
             if next < 0 || next >= order.len() as isize {
                 return wrap_out.then_some(None);
             }
@@ -756,12 +881,15 @@ impl Nav {
                 if order.is_empty() {
                     return (EventResponse::IGNORED, None);
                 }
-                let at = current
-                    .and_then(|k| order.iter().position(|&x| x == k))
-                    .unwrap_or(0);
+                let at = current.and_then(|k| order.iter().position(|&x| x == k));
+                // From a stop the arrows do not visit, they go to the nearest one they do.
+                let place = |k: u64| self.stops.iter().position(|s| s.key == k);
+                let before = current
+                    .and_then(place)
+                    .map_or(0, |c| order.iter().filter(|&&k| place(k) < Some(c)).count());
                 let to = match key {
-                    Key::ArrowDown => (at + 1).min(order.len() - 1),
-                    Key::ArrowUp => at.saturating_sub(1),
+                    Key::ArrowDown => at.map_or(before, |i| i + 1).min(order.len() - 1),
+                    Key::ArrowUp => at.unwrap_or(before).saturating_sub(1),
                     Key::Home => 0,
                     _ => order.len() - 1,
                 };
@@ -833,6 +961,19 @@ pub(crate) trait Model {
     fn fit_width(&self, _ctx: &UiContext<'_>) -> Option<f32> {
         None
     }
+    /// Text fields the widget hosts; a field is live while the document has a stop with its key.
+    fn fields(&self) -> &[Field] {
+        &[]
+    }
+    fn fields_mut(&mut self) -> &mut [Field] {
+        &mut []
+    }
+    /// An assistive increment or decrement of stop `key`.
+    fn adjust(&mut self, _key: u64, _up: bool, _ctx: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+    /// The text of field `key` changed.
+    fn edited(&mut self, _key: u64, _ctx: &UiContext<'_>) {}
     /// Whether a running animation needs demand-driven ticks.
     fn animating(&self, _ctx: &UiContext<'_>) -> bool {
         false
@@ -863,7 +1004,22 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
     let t = ctx.theme;
     let p = &t.palette;
     let mut children = Vec::new();
-    for s in sh.nav.stops().to_vec() {
+    let stops = sh.nav.stops().to_vec();
+    let typing = stops
+        .iter()
+        .any(|s| matches!(s.chrome, Chrome::Field))
+        .then(|| sh.nav.focus_key(ctx, own))
+        .flatten();
+    for s in stops {
+        if matches!(s.chrome, Chrome::Field) {
+            if let Some(f) = m.fields_mut().iter_mut().find(|f| f.key == s.key) {
+                let ctx = field_ctx(ctx, f, typing);
+                let r = s.rect.inset(crate::Insets::symmetric(s.pad, 0.));
+                children.push(f.input.layout(r, &ctx));
+                continue;
+            }
+        }
+        let sh = m.shell_mut();
         let id = sh.nav.id(s.key);
         let (ink, fill, ui) = match s.chrome {
             Chrome::Button(v) => {
@@ -871,9 +1027,16 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
                 (ink, if fill.a == 0 { p.surface } else { fill }, false)
             }
             Chrome::Icon(_) => (p.muted, p.surface, true),
+            Chrome::Choice(true) => (p.text, p.selected, false),
             _ => (p.text, p.surface, false),
         };
-        let mut sem = Semantics::new(s.role).named(&s.name);
+        let mut sem = s
+            .semantics
+            .clone()
+            .map_or_else(|| Semantics::new(s.role), |s| *s);
+        if sem.name.is_none() {
+            sem = sem.named(&s.name);
+        }
         if !s.passive {
             sem = sem.disabled(s.disabled);
         }
@@ -916,24 +1079,119 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
 pub(crate) fn model_paint<M: Model>(m: &M, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
     let b = m.shell().bounds;
     let doc = m.build_bounded(Point::new(b.x, b.y), b.width, b.height, ctx);
-    doc.paint(c, ctx, &m.shell().nav, m.shell().id, b);
+    let nav = &m.shell().nav;
+    doc.paint(c, ctx, nav, m.shell().id, b);
+    if !m.fields().is_empty() {
+        let typing = nav.focus_key(ctx, m.shell().id);
+        c.push_clip(b);
+        for f in m.fields().iter().filter(|f| nav.stop(f.key).is_some()) {
+            f.input.paint(c, &field_ctx(ctx, f, typing));
+        }
+        c.pop_clip();
+    }
+}
+
+/// The context a hosted field sees: it owns focus while it is the current stop. The document draws
+/// the keyboard ring.
+fn field_ctx<'a>(ctx: &UiContext<'a>, f: &Field, typing: Option<u64>) -> UiContext<'a> {
+    UiContext {
+        focused: (typing == Some(f.key)).then(|| f.input.id()),
+        focus_visible: false,
+        ..*ctx
+    }
+}
+
+/// The key of the hosted field that has the caret.
+fn typing_in<M: Model>(m: &M, ctx: &UiContext<'_>) -> Option<u64> {
+    let key = m.shell().nav.focus_key(ctx, m.shell().id)?;
+    m.fields().iter().any(|f| f.key == key).then_some(key)
+}
+
+/// Sends `e` to the hosted fields that are on screen. Keys and text reach only the one with the
+/// caret.
+fn fields_event<M: Model>(m: &mut M, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+    let typing = typing_in(m, ctx);
+    let live: Vec<u64> = m
+        .fields()
+        .iter()
+        .map(|f| f.key)
+        .filter(|k| m.shell().nav.stop(*k).is_some())
+        .collect();
+    let pointer = matches!(
+        e,
+        Event::PointerMove(_)
+            | Event::PointerDown { .. }
+            | Event::PointerUp { .. }
+            | Event::MultiClick { .. }
+            | Event::FocusLost
+    );
+    let mut resp = EventResponse::IGNORED;
+    let mut changed = Vec::new();
+    for f in m.fields_mut().iter_mut().filter(|f| live.contains(&f.key)) {
+        if pointer || typing == Some(f.key) {
+            let before = f.input.value().to_owned();
+            let mut r = f.input.handle_event(e, &field_ctx(ctx, f, typing));
+            // Leaving a field for another part of the widget is not leaving the widget.
+            r.release_focus = false;
+            resp = resp.merge(r);
+            if f.input.value() != before {
+                changed.push(f.key);
+            }
+        }
+    }
+    for key in changed {
+        m.edited(key, ctx);
+    }
+    resp
 }
 
 pub(crate) fn model_event<M: Model>(m: &mut M, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+    let hosts_fields = !m.fields().is_empty();
     let mut resp = if let Event::Tick { dt_ms } = e {
-        m.tick(*dt_ms, ctx)
+        let resp = m.tick(*dt_ms, ctx);
+        if hosts_fields {
+            resp.merge(fields_event(m, e, ctx))
+        } else {
+            resp
+        }
     } else if let Some(r) = m.pre_event(e, ctx) {
         r
     } else {
-        let own = m.shell().id;
-        let (resp, act) = m.shell_mut().nav.handle(e, ctx, own);
-        match act {
-            Some(k) => resp.merge(m.activate(k, ctx)),
-            None => resp,
+        let first = if hosts_fields {
+            fields_event(m, e, ctx)
+        } else {
+            EventResponse::IGNORED
+        };
+        // A key the field used, and every character meant for it, stops here.
+        let typed = matches!(
+            e,
+            Event::KeyDown {
+                key: Key::Character(_),
+                ..
+            }
+        ) && hosts_fields
+            && typing_in(m, ctx).is_some();
+        if (first.handled && matches!(e, Event::KeyDown { .. })) || typed {
+            first
+        } else {
+            let own = m.shell().id;
+            let (resp, act) = m.shell_mut().nav.handle(e, ctx, own);
+            let resp = first.merge(resp);
+            match act {
+                Some(k) => resp.merge(m.activate(k, ctx)),
+                None => resp,
+            }
         }
     };
     resp.request_tick |= m.animating(ctx);
     resp
+}
+
+/// The caret of the hosted field being typed in.
+pub(crate) fn model_caret<M: Model>(m: &M, ctx: &UiContext<'_>) -> Option<Rect> {
+    let key = typing_in(m, ctx)?;
+    let f = m.fields().iter().find(|f| f.key == key)?;
+    f.input.ime_cursor_rect(&field_ctx(ctx, f, Some(key)))
 }
 
 pub(crate) fn model_action<M: Model>(
@@ -942,6 +1200,21 @@ pub(crate) fn model_action<M: Model>(
     action: &AccessAction,
     ctx: &UiContext<'_>,
 ) -> EventResponse {
+    if let Some(i) = m.fields().iter().position(|f| f.input.id() == target) {
+        let key = m.fields()[i].key;
+        if m.shell().nav.stop(key).is_none() {
+            return EventResponse::IGNORED;
+        }
+        m.shell_mut().nav.focus_on(key);
+        let f = &mut m.fields_mut()[i];
+        let before = f.input.value().to_owned();
+        let ctx = field_ctx(ctx, f, Some(key));
+        let resp = f.input.handle_accessibility_action(target, action, &ctx);
+        if f.input.value() != before {
+            m.edited(key, &ctx);
+        }
+        return resp;
+    }
     let Some(key) = m.shell().nav.key_for(target) else {
         return EventResponse::IGNORED;
     };
@@ -963,6 +1236,10 @@ pub(crate) fn model_action<M: Model>(
         AccessAction::Press => {
             m.shell_mut().nav.focus_on(key);
             focus.merge(m.activate(key, ctx))
+        }
+        AccessAction::Increment | AccessAction::Decrement => {
+            m.shell_mut().nav.focus_on(key);
+            focus.merge(m.adjust(key, matches!(action, AccessAction::Increment), ctx))
         }
         AccessAction::Expand | AccessAction::Collapse => {
             let want = matches!(action, AccessAction::Expand);
@@ -995,6 +1272,9 @@ macro_rules! model_widget {
             }
             fn wants_tick(&self) -> bool {
                 $crate::widgets::agent::common::Model::shell(self).animating
+            }
+            fn ime_cursor_rect(&self, ctx: &crate::UiContext<'_>) -> Option<crate::Rect> {
+                $crate::widgets::agent::common::model_caret(self, ctx)
             }
             fn handle_event(
                 &mut self,
