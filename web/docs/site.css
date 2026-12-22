@@ -1354,6 +1354,7 @@ td code { overflow-wrap: break-word; }
   }
   .side.is-folded section { display: none; }
   .side__toggle {
+    text-align: start;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1412,6 +1413,7 @@ td code { overflow-wrap: break-word; }
 @media (pointer: coarse) {
   .button, .demo__action, .chip, .seed, .copy { min-height: var(--h-touch); }
   .seed { width: var(--h-touch); }
+  .demo__bar { height: calc(var(--h-touch) + var(--s2)); }
   .seg button { height: var(--h-touch); }
   .copy { opacity: 1; }
 }
