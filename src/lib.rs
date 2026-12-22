@@ -102,7 +102,7 @@ pub use platform::dialogs::{
 };
 pub use platform::{
     ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,
-    WindowUpdates, run_window,
+    WindowUpdates, prepare_window, run_window,
 };
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};

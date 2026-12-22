@@ -9,7 +9,13 @@ use crate::{
     renderer::{DirtyRect, GlyphAtlas, GlyphKey, PixelRect},
     scene::{Primitive, Scene},
 };
-use std::{ffi::c_void, ptr, sync::Arc, time::Instant};
+use std::{
+    ffi::c_void,
+    ptr,
+    sync::{Arc, Mutex, PoisonError},
+    thread::JoinHandle,
+    time::Instant,
+};
 
 #[link(name = "IOSurface", kind = "framework")]
 unsafe extern "C" {
@@ -1034,6 +1040,8 @@ struct Pipelines {
 
 impl Pipelines {
     fn new(device: Id) -> Option<Self> {
+        #[cfg(test)]
+        BUILT_HERE.with(|built| built.set(built.get() + 1));
         unsafe {
             let library = Owned::new(send!(device, "newLibraryWithSource:options:error:", Id,
                 Id => nsstring(MSL_SOURCE), Id => ptr::null_mut(), *mut Id => ptr::null_mut()))?;
@@ -1332,6 +1340,66 @@ pub(super) struct PresentTimes {
     pub pixels: u64,
 }
 
+/// The device and its compiled programs: everything a renderer needs before it has a view.
+struct Programs {
+    device: Owned,
+    pipelines: Pipelines,
+}
+
+// Metal documents devices and pipeline states as usable from any thread, and `Owned` only
+// moves its reference.
+unsafe impl Send for Programs {}
+
+#[cfg(test)]
+thread_local! {
+    /// How many sets of programs this thread compiled.
+    static BUILT_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Programs being compiled for the next window.
+static PREPARED: Mutex<Option<JoinHandle<Option<Programs>>>> = Mutex::new(None);
+
+impl Programs {
+    fn new() -> Option<Self> {
+        unsafe {
+            let _pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new")))?;
+            let device = Owned::new(MTLCreateSystemDefaultDevice())?;
+            let pipelines = Pipelines::new(device.0)?;
+            Some(Self { device, pipelines })
+        }
+    }
+
+    /// The prepared programs, or newly compiled ones for a window nobody prepared.
+    fn take() -> Option<Self> {
+        let prepared = PREPARED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        prepared
+            .and_then(|thread| thread.join().ok().flatten())
+            .or_else(Self::new)
+    }
+}
+
+/// Starts compiling the programs of the next window on another thread.
+pub(super) fn prepare() {
+    if cpu_requested() {
+        return;
+    }
+    let mut prepared = PREPARED.lock().unwrap_or_else(PoisonError::into_inner);
+    if prepared.is_none() {
+        // Without a thread the window compiles them itself.
+        *prepared = std::thread::Builder::new()
+            .name("metal-programs".into())
+            .spawn(Programs::new)
+            .ok();
+    }
+}
+
+fn cpu_requested() -> bool {
+    std::env::var("RUSTY_GUI_RENDERER").as_deref() == Ok("cpu")
+}
+
 pub(super) struct MetalRenderer {
     pub(super) times: PresentTimes,
     backing: Option<Backing>,
@@ -1451,13 +1519,12 @@ impl crate::paint::BackdropSink for MetalRenderer {
 impl MetalRenderer {
     // Safety: view is a live NSView owned by the calling main thread.
     pub(super) unsafe fn attach(view: Id) -> Option<Self> {
-        if std::env::var("RUSTY_GUI_RENDERER").as_deref() == Ok("cpu") {
+        if cpu_requested() {
             return None;
         }
         unsafe {
-            let device = Owned::new(MTLCreateSystemDefaultDevice())?;
+            let Programs { device, pipelines } = Programs::take()?;
             let queue = Owned::new(msg_id(device.0, sel("newCommandQueue")))?;
-            let pipelines = Pipelines::new(device.0)?;
             let layer = Owned::new(msg_id(cls("CAMetalLayer"), sel("new")))?;
             msg_void_id(layer.0, sel("setDevice:"), device.0);
             send!(layer.0, "setPixelFormat:", (), usize => BGRA8);
@@ -2317,6 +2384,21 @@ mod tests {
             );
             Ok(())
         }
+    }
+
+    #[test]
+    fn prepared_programs_are_compiled_off_the_window_thread_and_used_once() {
+        if unsafe { Owned::new(MTLCreateSystemDefaultDevice()) }.is_none() {
+            return;
+        }
+        let built = || BUILT_HERE.with(std::cell::Cell::get);
+        super::prepare();
+        super::prepare();
+        assert!(Programs::take().is_some());
+        assert_eq!(built(), 0, "the window thread compiled prepared programs");
+        // A second window has nothing waiting for it and still gets its programs.
+        assert!(Programs::take().is_some());
+        assert_eq!(built(), 1);
     }
 
     const SIDE: usize = 96;

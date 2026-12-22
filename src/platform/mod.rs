@@ -116,6 +116,16 @@ pub enum WindowContent {
     Scene(crate::scene::Scene),
 }
 
+/// Starts preparing the graphics device and programs of the first window on another thread.
+///
+/// Optional. Call it first thing in `main`, before the application loads its own state: macOS
+/// compiles the Metal programs meanwhile, which takes over 100 ms after an install or update,
+/// and the window opens without waiting for them. It does nothing on other platforms.
+pub fn prepare_window() {
+    #[cfg(target_os = "macos")]
+    macos_metal::prepare();
+}
+
 /// Runs a live native window on supported desktop platforms (macOS AppKit/Metal,
 /// Linux X11, and Windows Win32 via zero-dependency system FFI).
 ///
