@@ -98,6 +98,10 @@ fn only_reviewed_files_start_processes() {
                 "fixed Linux dialog helpers, arguments passed separately",
             ),
             (
+                "src/platform/keystore/security_tool.rs",
+                "fixed system tool, names passed separately or quoted, secrets only through a pipe",
+            ),
+            (
                 "src/platform/notify/macos.rs",
                 "fixed script, text passed as arguments",
             ),

@@ -8,11 +8,16 @@
 //! | `WindowsCredentialStore` (Windows) | Credential Manager via `CredWriteW` / `CredReadW` |
 //! | `SecretServiceStore` (Unix) | The freedesktop Secret Service over D-Bus (GNOME Keyring, KWallet) |
 //! | [`EncryptedFileStore`] | An AES-256-GCM file; its key is held in another store (usually the OS one) or in a `0600` key file |
+//! | [`AppSecrets`] | Encrypted files whose one key every build of the app can read, so an update never asks again |
 //! | [`EnvOverride`] | Wraps any store; named environment variables win and are **never** written back |
 //! | [`MemoryKeyStore`] | Process memory, for tests |
 //!
 //! [`os_keystore`] picks the OS backend; [`default_keystore`] falls back to an encrypted
 //! file when the OS has none (a headless Linux box without a Secret Service).
+//!
+//! On macOS a Keychain item belongs to the program that saved it. An app without an Apple team
+//! identifier is a new program after every update, and the system then asks for the password
+//! again for each item. Ship such an app with [`AppSecrets`].
 //!
 //! # Threading
 //!
@@ -25,14 +30,18 @@
 //! Values are returned as ordinary `String`s and are not zeroed after use; the encryption
 //! key of [`EncryptedFileStore`] is wiped on drop of its temporary copies, best effort.
 
+mod app;
 mod file;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
 mod secret_service;
+#[cfg(target_os = "macos")]
+mod security_tool;
 #[cfg(windows)]
 mod windows;
 
+pub use app::{AppSecrets, EarlierItem, EarlierItems, Moved, WRONG_PASSWORD};
 pub use file::EncryptedFileStore;
 #[cfg(unix)]
 pub use secret_service::SecretServiceStore;
@@ -52,6 +61,9 @@ pub enum KeyStoreError {
     Unavailable(String),
     /// The person or the OS refused access (cancelled unlock prompt, locked keychain).
     Denied(String),
+    /// An earlier build of the app saved this secret, and the OS would have to ask the person
+    /// before this build may read it. See [`AppSecrets::move_earlier`].
+    NeedsPermission,
     /// Stored data failed authentication or could not be parsed.
     Corrupt(String),
     /// The store reported some other failure.
@@ -66,6 +78,9 @@ impl fmt::Display for KeyStoreError {
             Self::InvalidKey => f.write_str("invalid credential name"),
             Self::Unavailable(why) => write!(f, "no credential store available: {why}"),
             Self::Denied(why) => write!(f, "access to the credential store was denied: {why}"),
+            Self::NeedsPermission => f.write_str(
+                "an earlier version of this app saved it, and reading it needs your permission",
+            ),
             Self::Corrupt(why) => write!(f, "stored credentials are unreadable: {why}"),
             Self::Backend(why) => write!(f, "credential store error: {why}"),
             Self::Io(e) => write!(f, "credential file error: {e}"),

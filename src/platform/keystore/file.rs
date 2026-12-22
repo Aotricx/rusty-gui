@@ -47,7 +47,7 @@ fn random32() -> Result<[u8; 32], KeyStoreError> {
         .map_err(|e| KeyStoreError::Unavailable(e.to_string()))
 }
 
-fn wipe(bytes: &mut [u8]) {
+pub(super) fn wipe(bytes: &mut [u8]) {
     for b in bytes.iter_mut() {
         // SAFETY: valid exclusive reference; volatile so the store is not elided.
         unsafe { std::ptr::write_volatile(b, 0) };
@@ -253,6 +253,12 @@ impl EncryptedFileStore {
             let _ = std::fs::remove_file(&tmp);
         }
         result.map_err(Into::into)
+    }
+
+    /// Makes `value` the only secret in the file, whatever the file held before.
+    pub(super) fn replace(&self, key: &str, value: &str) -> Result<(), KeyStoreError> {
+        let _g = self.guard();
+        self.save(&BTreeMap::from([(key.to_string(), value.to_string())]))
     }
 
     fn guard(&self) -> std::sync::MutexGuard<'_, ()> {
