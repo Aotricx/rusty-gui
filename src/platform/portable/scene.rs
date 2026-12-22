@@ -14,8 +14,17 @@ fn radii(r: CornerRadii) -> [f32; 4] {
     [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
 }
 
-pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mut super::Textures) {
-    textures.clear();
+/// Packs `scene` into `out`. Images go into `textures` and are named, or whole into the stream
+/// without it.
+pub(super) fn encode(
+    out: &mut Vec<u8>,
+    scene: &Scene,
+    view: Rect,
+    mut textures: Option<&mut super::Textures>,
+) {
+    if let Some(textures) = &mut textures {
+        textures.clear();
+    }
     out.clear();
     out.extend_from_slice(&argb(scene.background).to_le_bytes());
     for cmd in &scene.commands {
@@ -33,8 +42,8 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
         let mut h = [0u32; 24];
         h[2..6].copy_from_slice(&rect(clip, Point::ZERO).map(f32::to_bits));
         let mut payload: &[u8] = &[];
-        let layer;
-        let (kind, bounds, corners, color) = match &cmd.primitive {
+        let (layer, corners);
+        let (kind, bounds, radius, color) = match &cmd.primitive {
             Primitive::Quad(q) => {
                 h[15] = argb(q.border);
                 h[16] = q.border_width.to_bits();
@@ -78,13 +87,28 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
                 [0.; 4],
                 c.color,
             ),
+            Primitive::Polygon(area) => {
+                corners = area.points.iter().fold(Vec::new(), |mut bytes, at| {
+                    bytes.extend_from_slice(&(at.x + p.x).to_le_bytes());
+                    bytes.extend_from_slice(&(at.y + p.y).to_le_bytes());
+                    bytes
+                });
+                payload = &corners;
+                h[22] = area.points.len() as u32;
+                (
+                    7,
+                    rect(crate::scene::primitive::corners_bounds(&area.points), p),
+                    [0.; 4],
+                    area.color,
+                )
+            }
             Primitive::Image(i) => {
                 h[16..20].copy_from_slice(&rect(i.mapped_rect(), p).map(f32::to_bits));
                 h[20] = i.opacity.to_bits();
                 let id = i.data.texture_id().0;
                 // Integer texture tokens stay exact through a float32 scene slot.
                 // After the exact range is exhausted, fall back to inline data.
-                if id <= 0xff_ffff {
+                if let Some(textures) = textures.as_mut().filter(|_| id <= 0xff_ffff) {
                     h[21] = (id as f32).to_bits();
                     textures.entry(id as u32).or_insert_with(|| i.data.clone());
                 } else {
@@ -117,7 +141,7 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
         h[0] = kind;
         h[1] = (96 + payload.len().next_multiple_of(4)) as u32;
         h[6..10].copy_from_slice(&bounds.map(f32::to_bits));
-        h[10..14].copy_from_slice(&corners.map(f32::to_bits));
+        h[10..14].copy_from_slice(&radius.map(f32::to_bits));
         h[14] = argb(color);
         for n in h {
             out.extend_from_slice(&n.to_le_bytes());

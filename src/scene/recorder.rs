@@ -6,8 +6,8 @@ use crate::geometry::{CornerRadii, Point, Rect};
 use crate::scene::batch::{Batch, build_batches};
 use crate::scene::composite::CompositePrim;
 use crate::scene::primitive::{
-    CirclePrim, ImagePrim, LinePrim, Primitive, Quad, Shadow, TextRun, point_is_finite,
-    rect_is_finite, translate_rect,
+    CirclePrim, ImagePrim, LinePrim, PolygonPrim, Primitive, Quad, Shadow, TextRun,
+    point_is_finite, rect_is_finite, translate_rect,
 };
 use crate::theme::ThemeMode;
 
@@ -343,6 +343,12 @@ fn shift_primitive(primitive: &Primitive, delta: Point, exact: bool) -> Option<P
             center: shift_point(c.center, delta, exact)?,
             ..*c
         }),
+        Primitive::Polygon(p) => Primitive::Polygon(PolygonPrim {
+            points: (p.points.iter())
+                .map(|at| shift_point(*at, delta, exact))
+                .collect::<Option<_>>()?,
+            color: p.color,
+        }),
         Primitive::Image(i) => Primitive::Image(ImagePrim {
             bounds: shift_rect_with(i.bounds, delta, exact)?,
             mapping: match i.mapping {
@@ -563,6 +569,11 @@ impl SceneBuilder {
     /// Records an anti-aliased filled circle.
     pub fn circle(&mut self, circle: CirclePrim) {
         self.push_primitive(Primitive::Circle(circle));
+    }
+
+    /// Emits a filled area between straight edges.
+    pub fn polygon(&mut self, polygon: PolygonPrim) {
+        self.push_primitive(Primitive::Polygon(polygon));
     }
 
     /// Records a textured RGBA8 image quad.

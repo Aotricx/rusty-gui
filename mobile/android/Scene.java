@@ -172,6 +172,18 @@ final class Scene {
                 case 5:
                     canvas.drawCircle(x, y, w, shape);
                     break;
+                case 7:
+                    int corners = data.getInt(pos + 88);
+                    if (corners < 3 || length < HEADER + 8L*corners) break;
+                    path.rewind();
+                    path.setFillType(Path.FillType.WINDING);
+                    for (int k = 0; k < corners; k++) {
+                        float px = data.getFloat(pos + HEADER + 8*k), py = data.getFloat(pos + HEADER + 4 + 8*k);
+                        if (k == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                    }
+                    path.close();
+                    canvas.drawPath(path, shape);
+                    break;
                 case 6:
                     Bitmap image = image(data, pos, length);
                     if (image == null) break;

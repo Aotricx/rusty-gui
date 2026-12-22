@@ -24,7 +24,7 @@ fn portable_gallery_handles_input_and_sleeps_when_idle() {
                 let word = |n: usize| {
                     u32::from_le_bytes(bytes[i + n * 4..i + n * 4 + 4].try_into().unwrap())
                 };
-                assert!((1..=6).contains(&word(0)));
+                assert!((1..=7).contains(&word(0)));
                 assert!(word(1) >= 96 && word(1) % 4 == 0);
                 i += word(1) as usize;
             }
@@ -454,4 +454,56 @@ fn portable_text_keeps_its_role_and_slant_when_measured_and_recorded() {
         i += word(1) as usize;
     }
     assert_eq!(recorded, [encoded, encoded].concat());
+}
+
+/// Draws one area at a place of its own.
+struct Filled(WidgetId, Rect);
+impl Widget for Filled {
+    fn id(&self) -> WidgetId {
+        self.0
+    }
+    fn measure(&self, constraints: Constraints, _: &UiContext<'_>) -> Size {
+        constraints.constrain(Size::new(100., 80.))
+    }
+    fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
+        self.1 = bounds;
+        LayoutNode::new(self.0, "Filled", WidgetRole::Surface, bounds)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, _: &UiContext<'_>) {
+        let at = |x, y| Point::new(self.1.x + x, self.1.y + y);
+        canvas.fill_polygon(
+            &[at(10., 20.), at(50., 20.), at(30., 60.)],
+            Color::rgba(1, 2, 3, 4),
+        );
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+
+#[test]
+fn a_filled_area_carries_its_corners_and_no_pixels() {
+    let mut app = PortableHost::new(Filled(WidgetId::next(), Rect::ZERO), Theme::default_dark());
+    app.resize(100., 80., 2., true);
+    app.frame();
+    let bytes = app.data();
+    let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let mut i = 4;
+    let mut found = 0;
+    while i < bytes.len() {
+        if word(i) == 7 {
+            found += 1;
+            let number = |n: usize| f32::from_bits(word(i + n * 4));
+            assert_eq!(word(i + 4), 96 + 3 * 8);
+            assert_eq!(word(i + 14 * 4), 0x0401_0203);
+            assert_eq!(word(i + 22 * 4), 3);
+            let corners: Vec<f32> = (24..30).map(number).collect();
+            assert_eq!(corners[2] - corners[0], 40.);
+            assert_eq!(corners[5] - corners[1], 40.);
+            assert_eq!([number(6), number(7)], [corners[0], corners[1]]);
+            assert_eq!([number(8), number(9)], [40., 40.]);
+        }
+        i += word(i + 4) as usize;
+    }
+    assert_eq!(found, 1);
 }

@@ -34,7 +34,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const encoder=new TextEncoder(), decoder=new TextDecoder();
     const decode=bytes=>decoder.decode(bytes);
     const paint=renderer(ctx,decode);
-    let api;
+    let api, small;
     const string=(ptr,n)=>decode(new Uint8Array(api.memory.buffer,ptr,n));
     let wake, due=Infinity;
     const imports={env:{
@@ -48,6 +48,28 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         rg_measure(ptr,len,size,face) {
             measure.font=font(size,face);
             return measure.measureText(string(ptr,len)).width;
+        },
+        // A small copy of a drawing for the module to look at. It is painted by the processor, since
+        // reading back from the graphics card holds up the page.
+        rg_copy(ptr,len,w,h,scale,out) {
+            if(!small) {
+                const context=document.createElement('canvas').getContext('2d',{alpha:false,willReadFrequently:true});
+                if(!context)return 0;
+                small={context,paint:renderer(context,decode)};
+            }
+            const {context}=small, target=context.canvas;
+            // One more row holds known colors. Some browsers give wrong pixels to protect a person
+            // from being recognized, and then nobody can say what the copy shows.
+            if(target.width!==w||target.height!==h+1) {target.width=w;target.height=h+1;}
+            // Letters at their exact place, not moved to whole pixels. A new size forgets this.
+            context.textRendering='geometricPrecision';
+            small.paint(api.memory.buffer,ptr,len,scale,api,systemPalette);
+            context.setTransform(1,0,0,1,0,0);
+            for(let x=0;x<w;x++) {context.fillStyle=x&1?'#fff':'#000';context.fillRect(x,h,1,1);}
+            const seen=context.getImageData(0,0,w,h+1).data;
+            for(let x=0,i=w*h*4;x<w;x++,i+=4)if(Math.abs(seen[i]-(x&1?255:0))>8)return 0;
+            new Uint8Array(api.memory.buffer,out,w*h*4).set(seen.subarray(0,w*h*4));
+            return 1;
         },
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),
         rg_epoch_ms:()=>Date.now(),

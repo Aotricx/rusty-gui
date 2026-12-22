@@ -148,6 +148,43 @@ pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
     Some(n)
 }
 
+/// The small copy of a drawing as the browser itself paints it. `None` when it cannot be read.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn small_copy(scene: &crate::scene::Scene, target: &mut Pixmap) -> Option<()> {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn rg_copy(ptr: *const u8, len: u32, w: u32, h: u32, scale: f32, out: *mut u8) -> i32;
+    }
+    let scale = target.scale_factor;
+    let view = Rect::new(
+        0.0,
+        0.0,
+        target.width as f32 / scale,
+        target.height as f32 / scale,
+    );
+    let mut stream = Vec::new();
+    scene::encode(&mut stream, scene, view, None);
+    // SAFETY: a synchronous import that never calls back. It reads `len` bytes at `ptr` and writes
+    // `w * h * 4` bytes at `out`, which is how long the pixels of a pixmap are.
+    let done = unsafe {
+        rg_copy(
+            stream.as_ptr(),
+            stream.len() as u32,
+            target.width,
+            target.height,
+            scale,
+            target.data.as_mut_ptr(),
+        )
+    };
+    (done != 0).then_some(())
+}
+
+/// Whether a host measures text, whose fonts this side does not have.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn has_host_fonts() -> bool {
+    MEASURE.get().is_some()
+}
+
 pub(crate) fn read_clipboard() -> Option<Option<String>> {
     CLIP.with_borrow(Clone::clone)
 }
@@ -513,7 +550,7 @@ impl<W: Widget> PortableHost<W> {
             &mut self.stream,
             &scene,
             self.host.viewport(),
-            &mut self.textures,
+            Some(&mut self.textures),
         );
         let previous_caret = self.caret;
         self.caret = None;

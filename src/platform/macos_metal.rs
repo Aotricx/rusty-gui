@@ -861,6 +861,24 @@ impl Frame {
                     i.params[1] = EDGE;
                     Kind::Quad
                 }
+                Primitive::Polygon(area) => {
+                    // Its edges are found here and its inside is left to the graphics card.
+                    let corners: Vec<Point> = (area.points.iter())
+                        .map(|at| Point::new((at.x + p.x) * scale, (at.y + p.y) * scale))
+                        .collect();
+                    let size = (
+                        clip[2].min(screen[2]).ceil().max(0.) as u32,
+                        clip[3].min(screen[3]).ceil().max(0.) as u32,
+                    );
+                    i.fill = color(area.color);
+                    crate::graphics::polygon_runs(&corners, size, |y, from, to, coverage| {
+                        let mut run = i;
+                        run.bounds = [from as f32, y as f32, (to - from) as f32, 1.];
+                        run.fill[3] *= coverage;
+                        list.push(Kind::Quad, run);
+                    });
+                    continue;
+                }
                 Primitive::Line(l) => {
                     i.bounds = bounds(cmd.bounds, Point::ZERO, scale);
                     i.radii =
@@ -2602,6 +2620,41 @@ mod tests {
             })
             .max();
         assert!(worst.is_some_and(|w| w.0 <= 6), "{worst:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn metal_fills_areas_like_the_cpu() -> Result<(), &'static str> {
+        let Some(mut metal) = Offscreen::new() else {
+            return Ok(());
+        };
+        let at = |all: &[[f32; 2]]| -> Vec<Point> {
+            all.iter().map(|p| Point::new(p[0], p[1])).collect()
+        };
+        let paint = |c: &mut crate::Canvas<'_>| {
+            let ink = Color::rgb(20, 40, 80);
+            c.fill_polygon(&at(&[[3.2, 4.1], [22.7, 6.3], [9.4, 21.9]]), ink);
+            // A star crosses itself, and a clip cuts it.
+            c.push_clip(Rect::new(20., 20., 24., 16.));
+            let star = [[32., 18.], [40., 44.], [18., 28.], [46., 28.], [24., 44.]];
+            c.fill_polygon(&at(&star), ink.with_alpha(0.5));
+            c.pop_clip();
+        };
+        let scene = crate::paint::record_layers((48., 48., 2.), Color::WHITE, true, paint)
+            .map_err(|_| "areas are recorded")?;
+        let (gpu, _) = metal.render(&scene, &[]).ok_or("render")?;
+        let mut cpu = Pixmap::new(48, 48, 2.);
+        cpu.canvas().clear(Color::WHITE);
+        paint(&mut cpu.canvas());
+        let worst = gpu
+            .chunks_exact(4)
+            .enumerate()
+            .map(|(i, px)| {
+                let c = cpu.pixel((i % SIDE) as u32, (i / SIDE) as u32);
+                (px[1].abs_diff(c.g), i % SIDE, i / SIDE, px[1], c.g)
+            })
+            .max();
+        assert!(worst.is_some_and(|w| w.0 <= 3), "{worst:?}");
         Ok(())
     }
 

@@ -226,6 +226,14 @@ final class Renderer {
             case 5:
                 let r = cmd.f(8)
                 context.fillEllipse(in: CGRect(x: cmd.f(6)-r, y: cmd.f(7)-r, width: 2*r, height: 2*r))
+            case 7:
+                let count = Int(cmd.word(22))
+                guard count >= 3, count <= (size - 96) / 8 else { return false }
+                context.beginPath()
+                context.move(to: cmd.point(24))
+                for k in 1..<count { context.addLine(to: cmd.point(24 + 2*k)) }
+                context.closePath()
+                context.fillPath()
             case 6:
                 guard let image = image(cmd) else { continue }
                 context.addPath(cmd.path())

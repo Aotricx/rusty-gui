@@ -19,6 +19,8 @@ pub enum PipelineKind {
     Line,
     /// Anti-aliased filled circles.
     Circle,
+    /// Filled polygons.
+    Polygon,
     /// Textured RGBA8 image quads.
     Image,
     /// Groups composited from their own offscreen texture.
@@ -66,6 +68,7 @@ pub fn batch_key_for(cmd: &DrawCommand) -> BatchKey {
         Primitive::TextRun(_) => (PipelineKind::Text, None),
         Primitive::Line(_) => (PipelineKind::Line, None),
         Primitive::Circle(_) => (PipelineKind::Circle, None),
+        Primitive::Polygon(_) => (PipelineKind::Polygon, None),
         Primitive::Image(img) => (PipelineKind::Image, Some(img.data.texture_id())),
         Primitive::Composite(_) => (PipelineKind::Composite, None),
     };

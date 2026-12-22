@@ -488,6 +488,56 @@ impl CirclePrim {
     }
 }
 
+/// Anti-aliased filled area between straight edges.
+///
+/// The last corner is joined to the first. Edges may cross: whatever the outline winds around is
+/// inside, and a part it winds around twice is filled once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolygonPrim {
+    /// Corners in logical pixels, at least three.
+    pub points: Arc<[Point]>,
+    /// Fill color.
+    pub color: Color,
+}
+
+impl PolygonPrim {
+    /// Creates a new filled area.
+    #[must_use]
+    pub fn new(points: impl Into<Arc<[Point]>>, color: Color) -> Self {
+        Self {
+            points: points.into(),
+            color,
+        }
+    }
+
+    /// Computes the logical bounds of the corners. Empty when the area draws nothing.
+    #[must_use]
+    pub fn visual_bounds(&self) -> Rect {
+        if self.color.a == 0 {
+            return Rect::ZERO;
+        }
+        corners_bounds(&self.points)
+    }
+}
+
+/// The box around the corners of a filled area. Empty when they do not enclose anything.
+pub(crate) fn corners_bounds(points: &[Point]) -> Rect {
+    if points.len() < 3 || !points.iter().all(|p| point_is_finite(*p)) {
+        return Rect::ZERO;
+    }
+    let (mut x0, mut y0) = (f32::INFINITY, f32::INFINITY);
+    let (mut x1, mut y1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for p in points {
+        (x0, y0) = (x0.min(p.x), y0.min(p.y));
+        (x1, y1) = (x1.max(p.x), y1.max(p.y));
+    }
+    let bounds = Rect::new(x0, y0, x1 - x0, y1 - y0);
+    if bounds.is_empty() || !rect_is_finite(bounds) {
+        return Rect::ZERO;
+    }
+    bounds
+}
+
 /// Textured RGBA8 image quad with optional rounded corners and opacity.
 #[derive(Debug, Clone)]
 pub struct ImagePrim {
@@ -573,6 +623,8 @@ pub enum Primitive {
     Line(LinePrim),
     /// Anti-aliased filled circle.
     Circle(CirclePrim),
+    /// Anti-aliased filled area between straight edges.
+    Polygon(PolygonPrim),
     /// Textured RGBA8 image quad.
     Image(ImagePrim),
     /// A group of commands composited as one unit.
@@ -589,6 +641,7 @@ impl Primitive {
             Self::TextRun(t) => t.visual_bounds(),
             Self::Line(l) => l.visual_bounds(),
             Self::Circle(c) => c.visual_bounds(),
+            Self::Polygon(p) => p.visual_bounds(),
             Self::Image(i) => i.visual_bounds(),
             Self::Composite(c) => c.visual_bounds(),
         }

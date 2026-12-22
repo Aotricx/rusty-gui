@@ -150,6 +150,14 @@ export function renderer(ctx,decode) {
                     ctx.drawImage(bitmap,f(16),f(17),f(18),f(19));ctx.restore();
                     break;
                 }
+                case 7: {
+                    const n=u(22);
+                    if (n<3 || u(1)<96+8*n) throw Error('Invalid area');
+                    ctx.beginPath();ctx.moveTo(f(24),f(25));
+                    for(let k=1;k<n;k++)ctx.lineTo(f(24+2*k),f(25+2*k));
+                    ctx.closePath();ctx.fillStyle=css(u(14));ctx.fill();
+                    break;
+                }
                 default: throw Error('Unsupported draw command');
                 }
             }

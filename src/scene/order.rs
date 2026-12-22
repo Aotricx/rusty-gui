@@ -210,7 +210,10 @@ pub enum DrawClass {
 impl DrawClass {
     fn of(kind: PipelineKind) -> Self {
         match kind {
-            PipelineKind::Quad | PipelineKind::Line | PipelineKind::Circle => Self::Quad,
+            PipelineKind::Quad
+            | PipelineKind::Line
+            | PipelineKind::Circle
+            | PipelineKind::Polygon => Self::Quad,
             PipelineKind::Shadow => Self::Shadow,
             PipelineKind::Text => Self::Text,
             PipelineKind::Image | PipelineKind::Composite => Self::Image,

@@ -14,7 +14,7 @@ pub use order::{
     BoundsIndex, DrawClass, PlannedBatch, RenderPlan, assign_levels, sequential_draw_calls,
 };
 pub use primitive::{
-    CirclePrim, ImageData, ImagePrim, LinePrim, MAX_IMAGE_BYTES, Primitive, Quad, Shadow, TextRun,
-    TextureId,
+    CirclePrim, ImageData, ImagePrim, LinePrim, MAX_IMAGE_BYTES, PolygonPrim, Primitive, Quad,
+    Shadow, TextRun, TextureId,
 };
 pub use recorder::{Clip, DrawCommand, GroupMark, Scene, SceneBuilder, SceneFragment, Transform};

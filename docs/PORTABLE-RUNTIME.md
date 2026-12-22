@@ -21,6 +21,8 @@ The browser supplies two `env` imports for runtime scheduling.
 
 Code that asks for the date or time of day also imports `rg_epoch_days() -> f64` (whole days since the Unix epoch) or `rg_epoch_ms() -> f64` (milliseconds since it).
 
+Code that calls `offscreen::render_small` also imports `rg_copy(ptr, len, w, h, scale, out) -> i32`. The host paints the command stream at `ptr` into a canvas of `w` by `h` pixels, with `scale` pixels for each logical one, and writes the RGBA pixels to `out`. It returns 1, or 0 when the browser does not let it read what it painted. `web/host.mjs` does this on the processor, because reading pixels back from the graphics card holds up the page.
+
 The supplied host sends event 28 for a runtime wake, including when animation is idle. The driver rechecks deadlines so an early wake cannot fire a timer early. When a turn finishes with nothing ready, it requests only the next deadline. With no remaining deadlines it stops requesting work. Presentation uses the browser's frame clock and only runs for invalidated surfaces.
 
 ## Verification

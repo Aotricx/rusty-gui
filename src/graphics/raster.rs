@@ -352,13 +352,80 @@ pub(super) fn scan(
     for clip in clips {
         edges(&mut all, clip, device, true);
     }
+    let (width, height) = (target.width, target.height);
+    rows(all, width, height, rule, clips.len(), |py, row, span| {
+        for x in span {
+            let Some(area) = row.get_mut(x) else { break };
+            let coverage = std::mem::take(area);
+            if coverage <= 0. {
+                continue;
+            }
+            let p = Point::new((x as f32 + 0.5) / s, (py as f32 + 0.5) / s);
+            let src = color(p).with_alpha(coverage as f32);
+            if src.a == 0 {
+                continue;
+            }
+            let c = if src.a == 255 {
+                src
+            } else {
+                src.blend_over(target.pixel(x as u32, py))
+            };
+            let index = (py as usize * target.width as usize + x) * 4;
+            target.data[index..index + 4].copy_from_slice(&[c.r, c.g, c.b, c.a]);
+        }
+    });
+}
+
+/// The pixels of a surface of `width` by `height` that a filled area covers, as runs of a row with
+/// the same coverage: `each(y, from, to, coverage)`. The corners are in physical pixels.
+pub(crate) fn polygon_runs(
+    corners: &[Point],
+    (width, height): (u32, u32),
+    mut each: impl FnMut(u32, u32, u32, f32),
+) {
+    let mut all = Vec::new();
+    edges(&mut all, corners, Transform2D::IDENTITY, false);
+    rows(all, width, height, FillRule::NonZero, 0, |py, row, span| {
+        let mut run = (span.start, 0.);
+        for x in span.clone() {
+            let Some(area) = row.get_mut(x) else { break };
+            // Sums of slabs differ in their last bits inside an area.
+            let coverage = ((std::mem::take(area) * 255.).round() / 255.) as f32;
+            if coverage != run.1 {
+                if run.1 > 0. {
+                    each(py, run.0 as u32, x as u32, run.1);
+                }
+                run = (x, coverage);
+            }
+        }
+        let end = span.end.min(row.len());
+        if run.1 > 0. && end > run.0 {
+            each(py, run.0 as u32, end as u32, run.1);
+        }
+    });
+}
+
+/// Sweeps the edges and gives each row that something covers, with the part of it that may have
+/// coverage. `each` leaves that part of the row at zero.
+fn rows(
+    mut all: Vec<Edge>,
+    width: u32,
+    height: u32,
+    rule: FillRule,
+    clips: usize,
+    mut each: impl FnMut(u32, &mut [f64], std::ops::Range<usize>),
+) {
     all.sort_unstable_by(|a, b| a.top.total_cmp(&b.top));
-    let mut row = vec![0.; target.width as usize];
+    let Some(first) = all.first() else {
+        return;
+    };
+    let first = first.top.floor() as u32;
+    let mut row = vec![0.; width as usize];
     let mut active = Vec::<Edge>::new();
     let mut sorted = Vec::new();
     let mut ys = Vec::new();
     let mut remaining = &all[..];
-    for py in all[0].top.floor() as u32..target.height {
+    for py in first..height {
         let y = f64::from(py);
         active.retain(|e| e.bottom > y);
         while let Some((&e, rest)) = remaining.split_first() {
@@ -402,7 +469,7 @@ pub(super) fn scan(
                 let inside = match rule {
                     FillRule::NonZero => winding != 0,
                     FillRule::EvenOdd => winding & 1 != 0,
-                } && clip_depth.unsigned_abs() as usize == clips.len();
+                } && clip_depth.unsigned_abs() as usize == clips;
                 if inside {
                     left.get_or_insert(e);
                 } else if let Some(l) = left.take() {
@@ -423,23 +490,8 @@ pub(super) fn scan(
                 }
             }
         }
-        for (x, area) in row.iter_mut().enumerate().take(stop).skip(start) {
-            let coverage = std::mem::take(area);
-            if coverage <= 0. {
-                continue;
-            }
-            let p = Point::new((x as f32 + 0.5) / s, (py as f32 + 0.5) / s);
-            let src = color(p).with_alpha(coverage as f32);
-            if src.a == 0 {
-                continue;
-            }
-            let c = if src.a == 255 {
-                src
-            } else {
-                src.blend_over(target.pixel(x as u32, py))
-            };
-            let index = (py as usize * target.width as usize + x) * 4;
-            target.data[index..index + 4].copy_from_slice(&[c.r, c.g, c.b, c.a]);
+        if start < stop {
+            each(py, &mut row, start..stop.min(width as usize));
         }
     }
 }

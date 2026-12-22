@@ -175,6 +175,9 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
             let center = Point::new(circle.center.x + offset.x, circle.center.y + offset.y);
             canvas.fill_circle(center, circle.radius, circle.color);
         }
+        Primitive::Polygon(area) => {
+            canvas.fill_polygon_at(&area.points, offset, area.color);
+        }
         Primitive::Image(img) => {
             let rect = translate_rect(img.bounds, offset);
             let mapping = translate_rect(img.mapped_rect(), offset);

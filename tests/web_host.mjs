@@ -313,3 +313,56 @@ test('text is measured in the same font it is drawn with', async t => {
     renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{});
     assert.deepEqual(drawn,FACES.map(([,css])=>css));
 });
+
+// One area with three corners, as the runtime packs it.
+function area(count=3,length=96+24) {
+    const buffer=new ArrayBuffer(4+length), view=new DataView(buffer);
+    for(const [word,value] of [[0,7],[1,length],[14,0xff112233],[22,count]])view.setUint32(4+word*4,value,true);
+    [[4,100],[5,100],[24,1],[25,2],[26,30],[27,4],[28,5],[29,60]]
+        .forEach(([word,value])=>view.setFloat32(4+word*4,value,true));
+    return buffer;
+}
+
+test('an area is one filled path through its corners', () => {
+    const calls=[];
+    const ctx=new Proxy({canvas:{width:100,height:100}},{get:(target,name)=>name in target?target[name]
+        :(...args)=>{if(/^(moveTo|lineTo|closePath|fill)$/.test(name))calls.push([name,...args,name==='fill'?target.fillStyle:'']);}});
+    const paint=renderer(ctx,()=>'');
+    const buffer=area();
+    paint(buffer,0,buffer.byteLength,1,{});
+    assert.deepEqual(calls,[['moveTo',1,2,''],['lineTo',30,4,''],['lineTo',5,60,''],['closePath',''],['fill','#112233ff']]);
+    // More corners than it brings, or too few.
+    for(const count of [2,4,1<<30]) {
+        const bad=area(count);
+        assert.throws(()=>paint(bad,0,bad.byteLength,1,{}),/Invalid area/);
+    }
+});
+
+test('a small copy is read back, and refused where the browser gives wrong pixels', async t => {
+    const f=await fixture(t);
+    const stream=area();
+    new Uint8Array(f.memory.buffer,64,stream.byteLength).set(new Uint8Array(stream));
+    let honest=true, options;
+    document.createElement=()=>{
+        const canvas={width:0,height:0,getContext(_,given){options=given;return context;}};
+        const row=[];
+        const context=new Proxy({canvas,
+            fillRect(x,y){if(y===canvas.height-1&&y>0)row[x]=this.fillStyle==='#fff'?255:0;},
+            getImageData(x,y,w,h){
+                const data=new Uint8ClampedArray(w*h*4).fill(7);
+                for(let i=0;i<w;i++)data[(h-1)*w*4+i*4]=honest?row[i]:255;
+                return {data};
+            }},{get:(target,name)=>name in target?target[name]:()=>{}});
+        return canvas;
+    };
+    const copy=()=>f.imports.env.rg_copy(64,stream.byteLength,5,4,0.25,4096);
+    const seen=()=>new Uint8Array(f.memory.buffer,4096,5*4*4+4);
+    assert.equal(copy(),1);
+    assert.equal(options.willReadFrequently,true);
+    assert.ok(seen().subarray(0,80).every(v=>v===7));
+    assert.ok(seen().subarray(80).every(v=>v===0),'the row for the check stays outside');
+    seen().fill(0);
+    honest=false;
+    assert.equal(copy(),0);
+    assert.ok(seen().every(v=>v===0));
+});
