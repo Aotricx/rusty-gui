@@ -668,9 +668,30 @@ impl LiveState {
                 compact: window.compact,
                 focus_visible: input.focus_visible,
             };
-            window.layout = Some(widget.layout(content_bounds(window), &ctx));
+            let bounds = content_bounds(window);
+            let layout = input.layout(widget.as_mut(), window.viewport, bounds, &ctx);
+            window.layout = Some(layout);
             // Animations discovered during layout arm frames without another event.
             input.poll_wants_tick(widget.as_ref());
+        }
+    }
+
+    /// The accessibility node with the keyboard. An inactive window has one too: it is what the
+    /// window goes back to.
+    pub(super) fn reading_focus(&self) -> Option<crate::WidgetId> {
+        let window = &self.window;
+        let ctx = UiContext {
+            theme: &window.theme,
+            focused: window
+                .focused
+                .or(self.input.restore.filter(|_| self.input.blurred)),
+            scale_factor: window.scale_factor,
+            compact: window.compact,
+            focus_visible: self.input.focus_visible,
+        };
+        match (&self.widget, &window.layout) {
+            (Some(widget), Some(layout)) => HostInput::reading_focus(widget.as_ref(), layout, &ctx),
+            _ => ctx.focused,
         }
     }
 
@@ -1190,7 +1211,10 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
         let (resp, focus) = if input.blurred
             && (background || matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)))
         {
-            (widget.handle_event(event, &ctx), ctx.focused)
+            (
+                input.in_window(|_| widget.handle_event(event, &ctx)),
+                ctx.focused,
+            )
         } else {
             input.dispatch(widget.as_mut(), event, ctx)
         };
@@ -1250,6 +1274,19 @@ pub(super) fn dispatch_live_action(
         let (resp, focus) = input.perform_action(widget.as_mut(), target, action, bounds, ctx);
         let focus_changed = focus != window.focused;
         window.focus(focus);
+        // A covered window may not draw for a long time, and whoever acted reads back now.
+        if state.ax.is_live() {
+            state.layout_widget();
+            let focused = state.reading_focus();
+            let LiveState { ax, window, .. } = &mut *state;
+            if window
+                .layout
+                .as_ref()
+                .is_some_and(|layout| ax.update(layout, focused))
+            {
+                macos_accessibility::schedule_flush(view);
+            }
+        }
         state.sync_timer(view);
         (resp, focus_changed)
     };
@@ -1401,6 +1438,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     if state.input.armed {
         state.sync_timer(this);
     }
+    let reading_focus = state.ax.is_live().then(|| state.reading_focus()).flatten();
     let layout_ms = layout_start.elapsed().as_secs_f32() * 1000.0;
     let paint_start = Instant::now();
     let LiveState {
@@ -1462,7 +1500,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
         }
     }
     if let Some(layout) = window.layout.as_ref() {
-        if ax.update(layout, window.focused) {
+        if ax.update(layout, reading_focus) {
             macos_accessibility::schedule_flush(this);
         }
     }

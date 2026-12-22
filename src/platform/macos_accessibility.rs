@@ -10,11 +10,15 @@
 //! The pure parts — role/subrole string mapping and the [`ElementRegistry`] that maps native
 //! element slots to [`WidgetId`]s — carry no AppKit dependency and are unit-tested without a GUI
 //! session.
-use super::{macos::*, macos_input::screen_rect};
+use super::{
+    macos::*,
+    macos_input::{NativeRange, screen_rect, string},
+};
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessSort, AccessValue, AccessibilityChange,
     AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, Toggled, diff_trees,
 };
+use crate::input::{utf8_to_utf16, utf16_to_utf8};
 use crate::{LayoutNode, WidgetId};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -76,6 +80,45 @@ pub fn native_subrole(role: AccessRole) -> Option<&'static str> {
         AccessRole::TreeItem => Some("AXOutlineRow"),
         _ => None,
     }
+}
+
+/// `AXSubrole` for `node`. A secret is announced as a secure field, which screen readers do not
+/// echo and automation knows to leave alone.
+#[must_use]
+pub fn node_subrole(node: &AccessibilityNode) -> Option<&'static str> {
+    let entry = matches!(
+        node.access_role,
+        AccessRole::TextBox | AccessRole::SearchBox | AccessRole::MultilineTextBox
+    );
+    if entry && node.states.protected {
+        return Some("AXSecureTextField");
+    }
+    native_subrole(node.access_role)
+}
+
+/// `node`'s text and its selection in UTF-16 units, when it exposes both.
+#[must_use]
+pub fn text_and_selection(node: &AccessibilityNode) -> Option<(&str, std::ops::Range<usize>)> {
+    match (&node.value, &node.text_selection) {
+        (Some(AccessValue::Text(text)), Some(range)) if !node.states.protected => {
+            Some((text, utf8_to_utf16(text, range.clone())?))
+        }
+        _ => None,
+    }
+}
+
+/// UTF-8 bytes of `text` for a native range. An end past the text, or inside a surrogate pair,
+/// moves to the nearest place before it.
+#[must_use]
+pub fn text_bytes(text: &str, units: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let count = text.encode_utf16().count();
+    let place = |at: usize| {
+        let at = at.min(count);
+        utf16_to_utf8(text, 0..at)
+            .or_else(|| utf16_to_utf8(text, 0..at.saturating_sub(1)))
+            .map_or(0, |r| r.end)
+    };
+    place(units.start)..place(units.end)
 }
 
 /// Heading level exposed to VoiceOver, or `None` for non-headings.
@@ -261,6 +304,11 @@ impl AxState {
         }
     }
 
+    /// Whether an assistive client has asked for the tree.
+    pub(super) fn is_live(&self) -> bool {
+        self.tree.is_some()
+    }
+
     /// Takes a fresh snapshot, once a client has asked for one: without any, a frame does no
     /// accessibility work. Returns `true` when notifications became pending and a flush must
     /// be scheduled.
@@ -327,6 +375,7 @@ unsafe extern "C" {
     fn object_getIvar(obj: Id, ivar: *mut c_void) -> Id;
     fn object_setIvar(obj: Id, ivar: *mut c_void, value: Id);
     fn object_getClass(obj: Id) -> Id;
+    fn class_getMethodImplementation(cls: Id, sel: Sel) -> *const c_void;
 }
 
 #[link(name = "AppKit", kind = "framework")]
@@ -335,6 +384,7 @@ unsafe extern "C" {
     fn NSAccessibilityPostNotificationWithUserInfo(element: Id, notification: Id, info: Id);
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
+    static NSAccessibilitySelectedTextChangedNotification: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
     static NSAccessibilityAnnouncementRequestedNotification: Id;
     static NSAccessibilityAnnouncementKey: Id;
@@ -354,6 +404,12 @@ pub fn selector_action(selector: &str) -> Option<AccessActionKind> {
         "accessibilityPerformDecrement" => Some(AccessActionKind::Decrement),
         "accessibilityPerformShowMenu" => Some(AccessActionKind::ShowMenu),
         "setAccessibilityValue:" => Some(AccessActionKind::SetValue),
+        "setAccessibilitySelectedText:" => Some(AccessActionKind::SetSelectedText),
+        "setAccessibilitySelectedTextRange:"
+        | "accessibilitySelectedTextRange"
+        | "accessibilityNumberOfCharacters"
+        | "accessibilityVisibleCharacterRange"
+        | "accessibilityStringForRange:" => Some(AccessActionKind::SetTextSelection),
         "setAccessibilityFocused:" => Some(AccessActionKind::Focus),
         _ => None,
     }
@@ -361,6 +417,15 @@ pub fn selector_action(selector: &str) -> Option<AccessActionKind> {
 
 /// Whether an element whose node declares `actions` may expose `selector`.
 pub fn selector_allowed(selector: &str, actions: &[AccessActionKind]) -> bool {
+    if selector == "accessibilitySelectedText" {
+        // Read-only text can still be selected, and a secret can only be typed over.
+        return [
+            AccessActionKind::SetTextSelection,
+            AccessActionKind::SetSelectedText,
+        ]
+        .iter()
+        .any(|kind| actions.contains(kind));
+    }
     selector_action(selector).is_none_or(|kind| actions.contains(&kind))
 }
 
@@ -382,6 +447,11 @@ const BOOL_SETTER: &CStr = if cfg!(target_arch = "aarch64") {
     c"v@:c"
 };
 
+const SETTABLE: &CStr = if cfg!(target_arch = "aarch64") {
+    c"B@:@"
+} else {
+    c"c@:@"
+};
 const SELECTOR_ALLOWED: &CStr = if cfg!(target_arch = "aarch64") {
     c"B@::"
 } else {
@@ -504,7 +574,7 @@ extern "C" fn el_role(this: Id, _: Sel) -> Id {
     unsafe { nsstring(role) }
 }
 extern "C" fn el_subrole(this: Id, _: Sel) -> Id {
-    match with_node(this, |_, n, _| native_subrole(n.access_role)).flatten() {
+    match with_node(this, |_, n, _| node_subrole(n)).flatten() {
         Some(s) => unsafe { nsstring(s) },
         None => std::ptr::null_mut(),
     }
@@ -512,6 +582,17 @@ extern "C" fn el_subrole(this: Id, _: Sel) -> Id {
 extern "C" fn el_label(this: Id, _: Sel) -> Id {
     let label = with_node(this, |_, n, _| n.label.clone()).unwrap_or_default();
     unsafe { nsstring(&label.replace('\0', "")) }
+}
+/// The element showing the visible label, when it is in the tree.
+extern "C" fn el_title_element(this: Id, _: Sel) -> Id {
+    let label = with_node(this, |view, n, tree| {
+        let label = n.labelled_by.filter(|id| tree.find(*id).is_some());
+        label.map(|id| (view, id))
+    });
+    match label.flatten() {
+        Some((view, id)) => element_for(view, id),
+        None => std::ptr::null_mut(),
+    }
 }
 extern "C" fn el_help(this: Id, _: Sel) -> Id {
     match with_node(this, |_, n, _| n.description.clone()).flatten() {
@@ -682,12 +763,8 @@ extern "C" fn el_set_value(this: Id, _: Sel, value: Id) {
         return;
     }
     let action = unsafe {
-        if msg_bool_id(value, sel("isKindOfClass:"), cls("NSString")) {
-            let utf8 = msg_id(value, sel("UTF8String")) as *const c_char;
-            if utf8.is_null() {
-                return;
-            }
-            AccessAction::SetValueText(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+        if is_text(value) {
+            AccessAction::SetValueText(string(value))
         } else if msg_bool_id(value, sel("isKindOfClass:"), cls("NSNumber")) {
             AccessAction::SetValueNumber(msg_f64_get(value, sel("doubleValue")))
         } else {
@@ -695,6 +772,57 @@ extern "C" fn el_set_value(this: Id, _: Sel, value: Id) {
         }
     };
     perform(this, action);
+}
+
+fn is_text(value: Id) -> bool {
+    ["NSString", "NSAttributedString"]
+        .iter()
+        .any(|class| unsafe { msg_bool_id(value, sel("isKindOfClass:"), cls(class)) })
+}
+extern "C" fn el_set_selected_text(this: Id, _: Sel, value: Id) {
+    if !value.is_null() && is_text(value) {
+        perform(this, AccessAction::SetSelectedText(string(value)));
+    }
+}
+extern "C" fn el_set_selected_range(this: Id, _: Sel, range: NativeRange) {
+    let bytes = with_node(this, |_, n, _| {
+        let (text, _) = text_and_selection(n)?;
+        Some(text_bytes(text, range.units()?))
+    });
+    if let Some(bytes) = bytes.flatten() {
+        perform(this, AccessAction::SetTextSelection(bytes));
+    }
+}
+
+// --- Text -------------------------------------------------------------------------------------
+
+/// Runs `f` with the text of `this` and its selection in UTF-16 units.
+fn with_text<R>(this: Id, f: impl FnOnce(&str, std::ops::Range<usize>) -> R) -> Option<R> {
+    with_node(this, |_, n, _| text_and_selection(n).map(|(t, s)| f(t, s))).flatten()
+}
+extern "C" fn el_selected_text(this: Id, _: Sel) -> Id {
+    match with_text(this, |text, units| text[text_bytes(text, units)].to_owned()) {
+        Some(text) => unsafe { nsstring(&text.replace('\0', "")) },
+        None => std::ptr::null_mut(),
+    }
+}
+extern "C" fn el_selected_range(this: Id, _: Sel) -> NativeRange {
+    with_text(this, |_, units| units.into()).unwrap_or(NativeRange::NONE)
+}
+extern "C" fn el_character_count(this: Id, _: Sel) -> isize {
+    with_text(this, |text, _| text.encode_utf16().count() as isize).unwrap_or(0)
+}
+extern "C" fn el_visible_range(this: Id, cmd: Sel) -> NativeRange {
+    (0..el_character_count(this, cmd).max(0) as usize).into()
+}
+extern "C" fn el_string_for_range(this: Id, _: Sel, range: NativeRange) -> Id {
+    let part = with_text(this, |text, _| {
+        Some(text[text_bytes(text, range.units()?)].to_owned())
+    });
+    match part.flatten() {
+        Some(text) => unsafe { nsstring(&text.replace('\0', "")) },
+        None => std::ptr::null_mut(),
+    }
 }
 
 extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
@@ -705,10 +833,36 @@ extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
     let Ok(name) = name.to_str() else {
         return YES;
     };
-    if selector_action(name).is_none() {
+    if selector_action(name).is_none() && name != "accessibilitySelectedText" {
         return YES;
     }
     to_bool(with_node(this, |_, n, _| selector_allowed(name, &n.actions)).unwrap_or(false))
+}
+
+/// The setter behind an attribute that not every element lets a client change.
+fn attribute_setter(attribute: &str) -> Option<&'static str> {
+    match attribute {
+        "AXValue" => Some("setAccessibilityValue:"),
+        "AXSelectedText" => Some("setAccessibilitySelectedText:"),
+        "AXSelectedTextRange" => Some("setAccessibilitySelectedTextRange:"),
+        _ => None,
+    }
+}
+
+/// AppKit calls every attribute with a setter settable. Answering for the text attributes tells
+/// a client which writes are refused. The write itself still reports success, as AppKit only
+/// learns of a failure from an exception, which must not unwind through Rust.
+extern "C" fn el_settable(this: Id, cmd: Sel, attribute: Id) -> Bool {
+    if let Some(setter) = attribute_setter(&string(attribute)) {
+        return to_bool(
+            with_node(this, |_, n, _| selector_allowed(setter, &n.actions)).unwrap_or(false),
+        );
+    }
+    unsafe {
+        let base = class_getMethodImplementation(cls("NSAccessibilityElement"), cmd);
+        let base: unsafe extern "C" fn(Id, Sel, Id) -> Bool = std::mem::transmute(base);
+        base(this, cmd, attribute)
+    }
 }
 
 fn register_element_class() {
@@ -729,6 +883,11 @@ fn register_element_class() {
             ("accessibilityRole", el_role as *const c_void, c"@@:"),
             ("accessibilitySubrole", el_subrole as *const c_void, c"@@:"),
             ("accessibilityLabel", el_label as *const c_void, c"@@:"),
+            (
+                "accessibilityTitleUIElement",
+                el_title_element as *const c_void,
+                c"@@:",
+            ),
             ("accessibilityHelp", el_help as *const c_void, c"@@:"),
             ("accessibilityLevel", el_level as *const c_void, c"@@:"),
             (
@@ -817,6 +976,46 @@ fn register_element_class() {
                 c"v@:@",
             ),
             (
+                "setAccessibilitySelectedText:",
+                el_set_selected_text as *const c_void,
+                c"v@:@",
+            ),
+            (
+                "setAccessibilitySelectedTextRange:",
+                el_set_selected_range as *const c_void,
+                c"v@:{_NSRange=QQ}",
+            ),
+            (
+                "accessibilitySelectedText",
+                el_selected_text as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilitySelectedTextRange",
+                el_selected_range as *const c_void,
+                c"{_NSRange=QQ}@:",
+            ),
+            (
+                "accessibilityVisibleCharacterRange",
+                el_visible_range as *const c_void,
+                c"{_NSRange=QQ}@:",
+            ),
+            (
+                "accessibilityNumberOfCharacters",
+                el_character_count as *const c_void,
+                c"q@:",
+            ),
+            (
+                "accessibilityStringForRange:",
+                el_string_for_range as *const c_void,
+                c"@@:{_NSRange=QQ}",
+            ),
+            (
+                "accessibilityIsAttributeSettable:",
+                el_settable as *const c_void,
+                SETTABLE,
+            ),
+            (
                 "isAccessibilitySelectorAllowed:",
                 el_selector_allowed as *const c_void,
                 SELECTOR_ALLOWED,
@@ -861,8 +1060,9 @@ extern "C" fn view_children(view: Id, _: Sel) -> Id {
         let Ok(mut state) = live.try_borrow_mut() else {
             return ns_array([]);
         };
+        let focused = state.reading_focus();
         let LiveState { ax, window, .. } = &mut *state;
-        ax.ensure(window.layout.as_ref(), window.focused);
+        ax.ensure(window.layout.as_ref(), focused);
         let id = state.ax.tree.as_ref().map(|t| t.root.id);
         id.map(|id| state.ax.element(view, id))
     };
@@ -876,8 +1076,9 @@ extern "C" fn view_focused(view: Id, _: Sel) -> Id {
     let Ok(mut state) = live.try_borrow_mut() else {
         return std::ptr::null_mut();
     };
+    let focused = state.reading_focus();
     let LiveState { ax, window, .. } = &mut *state;
-    ax.ensure(window.layout.as_ref(), window.focused);
+    ax.ensure(window.layout.as_ref(), focused);
     let focused = state
         .ax
         .tree
@@ -907,6 +1108,7 @@ pub(super) fn schedule_flush(view: Id) {
 enum Post {
     Focus(Id),
     Value(Id),
+    Selection(Id),
     Layout,
     Announce(String, LivePoliteness, Id),
 }
@@ -934,11 +1136,14 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                     {
                         layout = true;
                     }
-                    if changes.contains(&NodeChange::Value) || changes.contains(&NodeChange::States)
-                    {
+                    let value = changes.contains(&NodeChange::Value)
+                        || changes.contains(&NodeChange::States);
+                    let selection = changes.contains(&NodeChange::TextSelection);
+                    if value || selection {
                         let element = state.ax.element(view, id);
                         if !element.is_null() {
-                            posts.push(Post::Value(element));
+                            posts.extend(value.then_some(Post::Value(element)));
+                            posts.extend(selection.then_some(Post::Selection(element)));
                         }
                     }
                 }
@@ -976,6 +1181,12 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                 }
                 Post::Value(el) => {
                     NSAccessibilityPostNotification(el, NSAccessibilityValueChangedNotification);
+                }
+                Post::Selection(el) => {
+                    NSAccessibilityPostNotification(
+                        el,
+                        NSAccessibilitySelectedTextChangedNotification,
+                    );
                 }
                 Post::Layout => {
                     NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);

@@ -15,6 +15,8 @@ pub enum NodeChange {
     Description,
     /// Value changed.
     Value,
+    /// Caret moved or selected text changed.
+    TextSelection,
     /// States changed.
     States,
     /// Supported actions changed.
@@ -126,6 +128,9 @@ pub fn diff_trees(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<Acces
         }
         if before.value != node.value {
             changes.push(NodeChange::Value);
+        }
+        if before.text_selection != node.text_selection {
+            changes.push(NodeChange::TextSelection);
         }
         if before.states != node.states || before.sort != node.sort {
             changes.push(NodeChange::States);

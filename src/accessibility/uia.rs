@@ -134,6 +134,8 @@ pub mod property {
     pub const IS_OFFSCREEN: i32 = 30022;
     /// `UIA_FrameworkIdPropertyId`.
     pub const FRAMEWORK_ID: i32 = 30024;
+    /// `UIA_LabeledByPropertyId`. Its value is an element, so the provider answers it.
+    pub const LABELED_BY: i32 = 30018;
     /// `UIA_IsRequiredForFormPropertyId`.
     pub const IS_REQUIRED_FOR_FORM: i32 = 30025;
     /// `UIA_ValueValuePropertyId`.

@@ -136,6 +136,7 @@ impl Widget for ComboBox {
             Semantics::new(AccessRole::ComboBox)
                 .named(self.label.as_deref().unwrap_or("Search and select"))
                 .with_text_value(self.query())
+                .with_text_selection(self.field.selected_range())
                 .expanded(self.is_open())
                 .disabled(self.disabled)
                 .with_actions(&[
@@ -174,15 +175,6 @@ impl Widget for ComboBox {
         if self.is_open() && matches!(action, AccessAction::Press) {
             if let Some(row) = self.popup.option_bounds(target, c) {
                 return crate::widget::pointer_action(self, row.center(), c);
-            }
-        }
-        if target == self.id() {
-            if let AccessAction::SetValueText(text) = action {
-                self.field.set_value(text.clone());
-                self.selected = None;
-                self.filter();
-                self.show(c);
-                return EventResponse::HANDLED_REPAINT;
             }
         }
         let key = match action {

@@ -11,7 +11,10 @@ use crate::{
     LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
     code::{byte_at_col, byte_at_col_from, cols_after, line_cols, row_starts},
-    diff::{DiffLayout, DiffModel, DisplayMap, LineRef, Row},
+    diff::{
+        DiffLayout, DiffModel, DiffPosition, DisplayMap, LineRef, MOST_MARKS, Mark, Row,
+        marks_from, row_for, surviving,
+    },
     font,
     input::CursorIcon,
     layout_engine::ScrollAxes,
@@ -30,6 +33,8 @@ use std::{
 /// unified.
 const SPLIT_MIN_STEPS: f32 = 20.;
 const TAB: usize = 4;
+/// Most files whose place is remembered.
+const MOST_PLACES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pane {
@@ -113,6 +118,12 @@ pub struct DiffView {
     clipboard: Rc<RefCell<dyn Clipboard>>,
     painted: Cell<usize>,
     needs_wrap: bool,
+    /// The file shown, when the application said which.
+    file: Option<String>,
+    /// Where other files were left, oldest first.
+    places: Vec<DiffPosition>,
+    /// The place to return to once the rows are laid out.
+    resume: Option<DiffPosition>,
 }
 
 impl DiffView {
@@ -162,6 +173,9 @@ impl DiffView {
             clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
             painted: Cell::new(0),
             needs_wrap: true,
+            file: None,
+            places: Vec::new(),
+            resume: None,
         };
         v.rebuild_map();
         v
@@ -203,7 +217,8 @@ impl DiffView {
         self.hl_new.replace(Highlighter::new(lang));
     }
 
-    /// Replaces the diff shown, resetting folds, selection and scroll.
+    /// Replaces the diff shown, resetting folds, selection and scroll. To update a diff that is
+    /// being read, use [`Self::show`].
     pub fn set_model(&mut self, model: DiffModel) {
         self.model = model;
         self.expanded.clear();
@@ -213,7 +228,141 @@ impl DiffView {
         self.hl_old.replace(Highlighter::new(self.lang));
         self.hl_new.replace(Highlighter::new(self.lang));
         self.pane.state.set_offset(0., 0.);
+        self.file = None;
+        self.resume = None;
         self.rebuild_map();
+    }
+
+    /// Shows `model` as the diff of `file`, for a diff that changes while it is read.
+    ///
+    /// When `file` is the one already shown, the line at the top of the view stays where it is,
+    /// found again by its content even if its number changed. If that line is gone the next line
+    /// on screen that survived holds its place, and if none did the view goes to the same line
+    /// number. Folds the reader opened stay open. A view at the very start stays there.
+    ///
+    /// Another `file` opens where it was last left, or at the start. [`Self::set_model`] always
+    /// starts over and forgets which file is shown.
+    pub fn show(&mut self, file: impl Into<String>, model: DiffModel) {
+        let file = file.into();
+        let here = self.reading_position();
+        let next = if self.file.as_ref() == Some(&file) {
+            Some(here)
+        } else {
+            if here.file.is_some() {
+                self.places.retain(|p| p.file != here.file);
+                if self.places.len() >= MOST_PLACES {
+                    self.places.remove(0);
+                }
+                self.places.push(here);
+            }
+            let known = |p: &DiffPosition| p.file() == Some(file.as_str());
+            self.places.iter().find(|p| known(p)).cloned()
+        };
+        self.set_model(model);
+        self.file = Some(file);
+        self.resume = next;
+    }
+
+    /// The reader's place, to give to [`Self::restore_position`] later. Use it when the view
+    /// itself is rebuilt; [`Self::show`] keeps the place in a view that is reused.
+    #[must_use]
+    pub fn reading_position(&self) -> DiffPosition {
+        if let Some(waiting) = &self.resume {
+            return waiting.clone();
+        }
+        let offset = self.pane.offset();
+        let rows = self.visible_rows();
+        let marks = |rows: Range<usize>| {
+            rows.flat_map(|i| {
+                let below = (self.row_top(i) - offset.y) / self.m.row;
+                self.lines_of(i)
+                    .into_iter()
+                    .flatten()
+                    .map(move |(new_side, line)| (new_side, line, below))
+            })
+            .map(|(new_side, line, below)| Mark::of(&self.model, new_side, line, below))
+            .take(MOST_MARKS)
+            .collect::<Vec<_>>()
+        };
+        let near = self.current..self.map.len().min(self.current.saturating_add(8));
+        DiffPosition {
+            file: self.file.clone(),
+            at_start: offset.y <= 0.,
+            scroll_x: offset.x,
+            screen: marks(rows),
+            current: if self.current == 0 {
+                Vec::new()
+            } else {
+                marks(near)
+            },
+            opened: self
+                .expanded
+                .iter()
+                .filter_map(|&key| self.model.fold_start(key))
+                .map(|line| marks_from(&self.model, line))
+                .collect(),
+        }
+    }
+
+    /// Returns to a place taken by [`Self::reading_position`], following the same rules as
+    /// [`Self::show`]. It takes effect at the next layout. Returns `false`, changing nothing,
+    /// when the position belongs to another file.
+    pub fn restore_position(&mut self, position: &DiffPosition) -> bool {
+        if let (Some(a), Some(b)) = (&self.file, &position.file) {
+            if a != b {
+                return false;
+            }
+        }
+        self.resume = Some(position.clone());
+        true
+    }
+
+    /// The lines a row shows, the new one first: side, then index.
+    fn lines_of(&self, row: usize) -> [Option<(bool, usize)>; 2] {
+        match self.map.row(&self.model, row) {
+            Some(Row::Context { new, .. } | Row::Added { new, .. }) => {
+                [Some((true, new.index)), None]
+            }
+            Some(Row::Removed { old, .. }) => [Some((false, old.index)), None],
+            Some(Row::Changed { old, new }) => {
+                [new.map(|l| (true, l.index)), old.map(|l| (false, l.index))]
+            }
+            Some(Row::Fold { .. }) | None => [None, None],
+        }
+    }
+
+    /// Opens the folds that hide what the reader had opened. Rows are planned again if any did.
+    fn reopen(&mut self, position: &DiffPosition) {
+        let keys: Vec<usize> = position
+            .opened
+            .iter()
+            .filter_map(|marks| surviving(&self.model, marks))
+            .filter_map(|(mark, line)| self.map.row_of(&self.model, mark.new_side, line))
+            .filter_map(|row| self.map.fold_key(row))
+            .collect();
+        if !keys.is_empty() {
+            self.expanded.extend(keys);
+            self.rebuild_map();
+        }
+    }
+
+    /// Scrolls to `position` in rows that are laid out.
+    fn resume_at(&mut self, position: &DiffPosition) {
+        if let Some((row, _)) = row_for(&self.model, &self.map, &position.current) {
+            self.current = row;
+            self.hunk = self.map.hunk_rows().iter().position(|&r| r == row);
+        }
+        let y = if position.at_start {
+            0.
+        } else {
+            row_for(&self.model, &self.map, &position.screen).map_or(0., |(row, below)| {
+                // A line that wraps into fewer rows now has no such part to return to.
+                let rows = self.rows_of(row) as f32;
+                let below = if below <= -rows { 1. - rows } else { below };
+                self.row_top(row) - below * self.m.row
+            })
+        };
+        self.pane.set_offset(position.scroll_x, y);
     }
 
     /// Chooses unified or side-by-side.
@@ -1045,6 +1194,10 @@ impl Widget for DiffView {
         if self.map_key.get().0 != self.effective {
             self.rebuild_map();
         }
+        let resume = self.resume.take();
+        if let Some(position) = &resume {
+            self.reopen(position);
+        }
         let cols = {
             let code_w = self
                 .geom
@@ -1071,6 +1224,9 @@ impl Widget for DiffView {
         };
         let content = Size::new(viewport.width + extra, self.content_height());
         self.pane.configure(viewport, content, ctx);
+        if let Some(position) = &resume {
+            self.resume_at(position);
+        }
         let p = &ctx.theme.palette;
         LayoutNode::new(self.id, "DiffView", WidgetRole::Surface, r)
             .with_semantics(Semantics::new(AccessRole::List).named("Diff lines"))

@@ -5,7 +5,7 @@ use crate::{
     Event, EventResponse, FontWeight, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode,
     Pace, Point, Rect, Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId,
     WidgetRole, font,
-    overlay::{AnchorPlacement, PlacementRequest, compute_placement},
+    overlay::{AnchorPlacement, PlacementRequest, compute_placement, window_viewport},
     text::TextLayout,
     untrusted::display_text,
 };
@@ -205,7 +205,7 @@ pub(super) fn place(
     ctx: &UiContext<'_>,
 ) -> Rect {
     let gap = ctx.theme.spacing.s2;
-    let viewport = viewport.unwrap_or_else(|| {
+    let viewport = viewport.or_else(window_viewport).unwrap_or_else(|| {
         Rect::new(
             0.,
             0.,

@@ -3,12 +3,15 @@ use super::{Control, copy_size, label};
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
     LayerEntry, LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
-    UiContext, Widget, WidgetId, WidgetRole, widget::keyboard_action,
+    UiContext, Widget, WidgetId, WidgetRole, overlay::window_viewport, widget::keyboard_action,
 };
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
+/// A list that has to scroll covers its trigger rather than show fewer rows than this.
+pub(super) const FEWEST_ROWS: usize = 3;
 
 /// Dropdown selection. Lay out the trigger in the normal flow and paint it
 /// after siblings. Use [`Self::with_layers`] to share the host dismissal stack.
@@ -279,7 +282,16 @@ impl PickList {
         let row = ctx.control_height();
         let spacing = super::option_gap(ctx);
         let desired = (row + spacing) * self.options.len() as f32 - spacing + 2. * pad;
-        let (above, space) = if let Some(v) = self.viewport {
+        // Bounds the application set are kept as they are. The window gets a gutter.
+        let window = window_viewport()
+            .filter(|_| self.viewport.is_none())
+            .map(|w| w.inset(Insets::all(gap)));
+        let area = self.viewport.or(window);
+        let rows_in = |space: f32| {
+            let rows = ((space - 2. * pad + spacing) / (row + spacing)).floor() as usize;
+            self.options.len().min(rows)
+        };
+        let (above, space) = if let Some(v) = area {
             let top = r.y - v.y - gap;
             let bottom = v.bottom() - r.bottom() - gap;
             let above = desired > bottom && top > bottom;
@@ -287,10 +299,11 @@ impl PickList {
         } else {
             (false, desired)
         };
-        self.visible = self
-            .options
-            .len()
-            .min(((space - 2. * pad + spacing) / (row + spacing)).floor() as usize);
+        let mut visible = rows_in(space);
+        if let Some(w) = window.filter(|_| visible < FEWEST_ROWS.min(self.options.len())) {
+            visible = rows_in(w.height).clamp(1, FEWEST_ROWS);
+        }
+        self.visible = visible;
         if self.visible == 0 {
             self.close();
             return;
@@ -303,7 +316,10 @@ impl PickList {
             r.bottom() + gap
         };
         let mut menu = Rect::new(r.x, y, r.width.max(self.menu_width(ctx)), h);
-        if let Some(v) = self.viewport {
+        if let Some(w) = window {
+            menu.y = menu.y.clamp(w.y, w.y + (w.height - menu.height).max(0.));
+        }
+        if let Some(v) = area {
             menu.width = menu.width.min(v.width);
             menu.x = menu.x.clamp(v.x, v.x + (v.width - menu.width).max(0.));
         }

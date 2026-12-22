@@ -176,6 +176,67 @@ impl LayoutNode {
         self
     }
 
+    /// Names this control by `label`, the element showing its visible label, and links the two for
+    /// assistive technology. Lay the label out as a sibling with [`WidgetRole::Text`].
+    ///
+    /// For a wrapper, this names the one control inside it, or the wrapper as a group when it
+    /// holds several. A button with a name of its own keeps it and is described by the label.
+    #[must_use]
+    pub fn labelled_by(mut self, label: &LayoutNode) -> Self {
+        use crate::AccessRole;
+        let name = |node: &LayoutNode| {
+            let own = node.semantics.as_ref().and_then(|s| s.name.clone());
+            own.filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| node.label.clone())
+        };
+        let text = name(label);
+        let Some(node) = self.labelled_part() else {
+            let group = self.semantics.get_or_insert_default();
+            group.role.get_or_insert(AccessRole::Group);
+            group.name = Some(text);
+            group.labelled_by = Some(label.id);
+            return self;
+        };
+        let named = !name(node).trim().is_empty();
+        let role = node.semantics.as_ref().and_then(|s| s.role);
+        let role = role.unwrap_or_else(|| AccessRole::from_widget_role(node.role));
+        let semantics = node.semantics.get_or_insert_default();
+        if named && matches!(role, AccessRole::Button | AccessRole::Link) {
+            semantics.description.get_or_insert(text);
+        } else {
+            semantics.name = Some(text);
+            semantics.labelled_by = Some(label.id);
+        }
+        self
+    }
+
+    /// The control a label beside this subtree is about, unless there are several or none.
+    pub(crate) fn labelled_part(&mut self) -> Option<&mut Self> {
+        fn controls(node: &LayoutNode) -> usize {
+            if node.is_part() {
+                1
+            } else if node.role == WidgetRole::Overlay {
+                0
+            } else {
+                node.children.iter().map(controls).sum()
+            }
+        }
+        if self.is_part() {
+            return Some(self);
+        }
+        if controls(self) != 1 {
+            return None;
+        }
+        let holder = self.children.iter_mut().find(|c| controls(c) == 1)?;
+        holder.labelled_part()
+    }
+
+    /// Whether this is a control or shows a value, rather than text or a wrapper.
+    fn is_part(&self) -> bool {
+        let shows_value = self.semantics.as_ref().is_some_and(|s| s.value.is_some());
+        self.role == WidgetRole::Control || self.interactive || shows_value
+    }
+
     /// Sets the `tabindex` (see [`FocusPolicy::tab_index`]).
     #[must_use]
     pub fn with_tab_index(mut self, index: i32) -> Self {

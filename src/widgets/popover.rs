@@ -3,7 +3,7 @@ use super::dialog::{Entrance, Layer, place, shifted, surface};
 use crate::{
     AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
     LayerStack, LayoutNode, MouseButton, Pace, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
-    overlay::AnchorPlacement,
+    overlay::{AnchorPlacement, window_viewport},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -104,9 +104,12 @@ impl<T: Widget, C: Widget> Popover<T, C> {
     }
     fn position(&mut self, c: &UiContext<'_>) -> LayoutNode {
         let pad = c.theme.spacing.s2;
-        let mut limit = self.viewport.map_or(Size::new(f32::MAX, f32::MAX), |v| {
-            v.inset(Insets::all(pad)).size()
-        });
+        let mut limit = self
+            .viewport
+            .or_else(window_viewport)
+            .map_or(Size::new(f32::MAX, f32::MAX), |v| {
+                v.inset(Insets::all(pad)).size()
+            });
         limit.width = limit.width.min(self.max_content_width);
         let desired = self
             .content

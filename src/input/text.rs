@@ -122,6 +122,7 @@ impl Composition {
 type Document = (String, Range<usize>);
 thread_local! {
     static PORTABLE: std::cell::RefCell<Option<Option<(crate::WidgetId, Document)>>> = const { std::cell::RefCell::new(None) };
+    static EDITOR: std::cell::Cell<Option<Option<crate::WidgetId>>> = const { std::cell::Cell::new(None) };
     static DOCUMENT: std::cell::RefCell<Option<Option<Document>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -144,8 +145,24 @@ pub(crate) fn query_document(query: impl FnOnce()) -> Option<Document> {
     DOCUMENT.replace(prev).flatten()
 }
 
+/// The text editor that would receive typing. `query` calls Widget::ime_cursor_rect.
+pub(crate) fn focused_editor(query: impl FnOnce()) -> Option<crate::WidgetId> {
+    let prev = EDITOR.replace(Some(None));
+    query();
+    EDITOR.replace(prev).flatten()
+}
+
+/// Name the editor answering Widget::ime_cursor_rect by its accessibility node. A widget that
+/// stands in for the editor inside it does this last.
+pub(crate) fn note_editor(id: crate::WidgetId) {
+    if EDITOR.get().is_some() {
+        EDITOR.set(Some(Some(id)));
+    }
+}
+
 /// Supply text only while responding to the corresponding input query.
 pub(crate) fn set_editor_document(id: crate::WidgetId, text: &str, selection: Range<usize>) {
+    note_editor(id);
     set_ime_document(text, selection.clone());
     if text.len() > 65536 {
         return;

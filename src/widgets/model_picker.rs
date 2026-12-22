@@ -3,7 +3,7 @@ use super::{Control, IconName, SearchField, Svg, draw_icon, label, pick_list::Ro
 use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerEntry,
     LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size, SvgDocument,
-    UiContext, Widget, WidgetId, WidgetRole,
+    UiContext, Widget, WidgetId, WidgetRole, overlay::window_viewport,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -251,7 +251,10 @@ impl ModelPicker {
         let s = ctx.theme.spacing;
         self.viewport.unwrap_or_else(|| {
             let r = self.control.bounds;
-            Rect::new(r.x, r.y, r.width, s.s8 * 11. + s.s2)
+            match window_viewport() {
+                Some(w) => Rect::new(r.x, w.y, r.width, w.height),
+                None => Rect::new(r.x, r.y, r.width, s.s8 * 11. + s.s2),
+            }
         })
     }
     fn narrow(&self, ctx: &UiContext<'_>) -> bool {

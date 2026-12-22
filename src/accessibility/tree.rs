@@ -33,6 +33,10 @@ pub struct AccessibilityNode {
     pub shortcut: Option<String>,
     /// Current value.
     pub value: Option<AccessValue>,
+    /// Selected UTF-8 bytes of a text value, empty at the caret.
+    pub text_selection: Option<std::ops::Range<usize>>,
+    /// Element whose text names this one.
+    pub labelled_by: Option<WidgetId>,
     /// States.
     pub states: AccessStates,
     /// Live-region politeness.
@@ -69,10 +73,21 @@ impl AccessibilityNode {
         if !node.interactive && node.role == crate::WidgetRole::Control {
             states.disabled = true;
         }
-        let actions = sem
-            .actions
-            .clone()
-            .unwrap_or_else(|| Semantics::default_actions(access_role, node.interactive));
+        use AccessActionKind::{SetSelectedText, SetTextSelection, SetValue};
+        let editable = !states.read_only && !states.disabled;
+        let mut actions = sem.actions.clone().unwrap_or_else(|| {
+            let mut implied = Semantics::default_actions(access_role, node.interactive);
+            implied.retain(|kind| editable || !matches!(kind, SetValue | SetSelectedText));
+            implied
+        });
+        if sem.text_selection.is_some() && !states.disabled {
+            let kinds = [Some(SetTextSelection), editable.then_some(SetSelectedText)];
+            for kind in kinds.into_iter().flatten() {
+                if !actions.contains(&kind) {
+                    actions.push(kind);
+                }
+            }
+        }
         Self {
             id: node.id,
             label: shown(
@@ -89,6 +104,8 @@ impl AccessibilityNode {
             description: sem.description.as_deref().map(shown),
             shortcut: sem.shortcut.clone(),
             value: sem.value.clone(),
+            text_selection: sem.text_selection.clone(),
+            labelled_by: sem.labelled_by,
             states,
             live: sem.live,
             actions,
@@ -98,6 +115,18 @@ impl AccessibilityNode {
             sort: sem.sort,
             children: Vec::new(),
         }
+    }
+
+    /// `at`, or a point beside it that is on this node and on no control inside it.
+    pub(crate) fn spot_clear_of_children(&self, at: crate::Point) -> Option<crate::Point> {
+        let edge = self.bounds.width.min(16.) * 0.5;
+        [at.x, self.bounds.x + edge, self.bounds.right() - edge]
+            .into_iter()
+            .map(|x| crate::Point::new(x, at.y))
+            .find(|&p| {
+                let covers = |n: &Self| n.interactive && n.bounds.contains_half_open(p);
+                self.bounds.contains_half_open(p) && !self.children.iter().any(covers)
+            })
     }
 
     /// Depth-first search for `id`.

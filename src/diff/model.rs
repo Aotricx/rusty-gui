@@ -122,6 +122,17 @@ struct Seg {
     new_no: usize,
 }
 
+impl Seg {
+    /// The lines of one side and the number of the first.
+    fn side(&self, new_side: bool) -> (Range<usize>, usize) {
+        if new_side {
+            (self.new.clone(), self.new_no)
+        } else {
+            (self.old.clone(), self.old_no)
+        }
+    }
+}
+
 /// Two texts and their line-level differences.
 pub struct DiffModel {
     old: Lines,
@@ -284,6 +295,64 @@ impl DiffModel {
     #[must_use]
     pub fn new_len(&self) -> usize {
         self.new.len()
+    }
+
+    /// Text of a line of either side.
+    pub(crate) fn line(&self, new_side: bool, index: usize) -> &str {
+        if new_side {
+            self.new.get(index)
+        } else {
+            self.old.get(index)
+        }
+    }
+
+    /// Number of lines on either side.
+    pub(crate) fn side_len(&self, new_side: bool) -> usize {
+        if new_side {
+            self.new.len()
+        } else {
+            self.old.len()
+        }
+    }
+
+    /// The segment holding a line, or the last one before it.
+    fn seg_of(&self, new_side: bool, index: usize) -> Option<&Seg> {
+        let at = self
+            .segs
+            .partition_point(|s| s.side(new_side).0.end <= index);
+        self.segs.get(at)
+    }
+
+    /// The number shown beside a line.
+    pub(crate) fn number_of(&self, new_side: bool, index: usize) -> usize {
+        self.seg_of(new_side, index).map_or(index + 1, |s| {
+            let (range, first) = s.side(new_side);
+            first.saturating_add(index.saturating_sub(range.start))
+        })
+    }
+
+    /// The line numbered `number`, or the nearest one there is.
+    pub(crate) fn index_near(&self, new_side: bool, number: usize) -> Option<usize> {
+        let near = self
+            .segs
+            .iter()
+            .filter(|s| !s.side(new_side).0.is_empty())
+            .map(|s| {
+                let (range, first) = s.side(new_side);
+                let last = first.saturating_add(range.len() - 1);
+                let to = number.clamp(first, last);
+                (to.abs_diff(number), range.start + (to - first))
+            })
+            .min_by_key(|(far, _)| *far)?;
+        Some(near.1)
+    }
+
+    /// The new-side line where the fold `key` begins, when it hides any.
+    pub(crate) fn fold_start(&self, key: usize) -> Option<usize> {
+        self.segs
+            .iter()
+            .find(|s| s.kind == SegKind::Equal && s.old.contains(&key))
+            .map(|s| s.new.start + (key - s.old.start))
     }
 
     /// Largest line number either side shows, for sizing the gutter.
@@ -558,6 +627,52 @@ impl DisplayMap {
                 }
             }
         })
+    }
+
+    /// The row that shows a line, or the fold that hides it.
+    pub(crate) fn row_of(&self, model: &DiffModel, new_side: bool, index: usize) -> Option<usize> {
+        self.blocks.iter().zip(&self.starts).find_map(|(b, row)| {
+            let (seg, skip, count) = match b {
+                Block::Equal { seg, skip, count } => (*seg, *skip, *count),
+                Block::Change { seg } => (*seg, 0, model.segs[*seg].side(new_side).0.len()),
+                Block::Fold {
+                    key,
+                    hidden,
+                    expandable: true,
+                    ..
+                } => {
+                    let start = model.fold_start(*key)?;
+                    let start = if new_side { start } else { *key };
+                    return (start..start + hidden).contains(&index).then_some(*row);
+                }
+                Block::Fold { .. } => return None,
+            };
+            let s = &model.segs[seg];
+            let start = s.side(new_side).0.start + skip;
+            if !(start..start + count).contains(&index) {
+                return None;
+            }
+            let added = matches!(b, Block::Change { .. }) && new_side;
+            let above = if added && self.layout == DiffLayout::Unified {
+                s.old.len()
+            } else {
+                0
+            };
+            Some(row + above + (index - start))
+        })
+    }
+
+    /// The key of the fold on `row`, when its lines can be shown.
+    pub(crate) fn fold_key(&self, row: usize) -> Option<usize> {
+        let at = self.starts.partition_point(|&s| s <= row).checked_sub(1)?;
+        match self.blocks.get(at)? {
+            Block::Fold {
+                key,
+                expandable: true,
+                ..
+            } => Some(*key),
+            _ => None,
+        }
     }
 
     /// Index of the hunk containing or following row `i`, if any.

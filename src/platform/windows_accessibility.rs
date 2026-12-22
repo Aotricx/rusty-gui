@@ -52,6 +52,7 @@ const VT_I4: u16 = 3;
 const VT_R8: u16 = 5;
 const VT_BSTR: u16 = 8;
 const VT_BOOL: u16 = 11;
+const VT_UNKNOWN: u16 = 13;
 const VARIANT_TRUE: i16 = -1;
 const COINIT_APARTMENTTHREADED: u32 = 0x2;
 /// `NotificationKind_Other`.
@@ -144,6 +145,7 @@ union VariantData {
     double: f64,
     boolean: i16,
     bstr: *mut u16,
+    unknown: *mut c_void,
     // Sizes the union like the native `VARIANT` (two pointers on x64, one on x86).
     pad: [usize; 2],
 }
@@ -858,6 +860,19 @@ unsafe extern "system" fn simple_get_property_value(
     unsafe { *out = Variant::empty() };
     // Safety: COM contract; `this` is a live slot-0 interface pointer.
     let provider = unsafe { obj::<SLOT_SIMPLE>(this) };
+    if property_id == uia::property::LABELED_BY {
+        return match with_node(provider.hwnd, provider.id, |node, _| node.labelled_by) {
+            Ok(label) => {
+                let unknown = provider_if_present(provider.hwnd, label);
+                if !unknown.is_null() {
+                    // Safety: `out` is writable; the reference to the label passes to the caller.
+                    unsafe { *out = Variant::typed(VT_UNKNOWN, VariantData { unknown }) };
+                }
+                S_OK
+            }
+            Err(code) => code,
+        };
+    }
     let value = with_node(provider.hwnd, provider.id, |node, _| {
         uia::property_value(node, property_id)
     });

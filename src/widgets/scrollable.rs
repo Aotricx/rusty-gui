@@ -370,7 +370,8 @@ impl<W: Widget> Widget for Scrollable<W> {
         }
         canvas.pop_clip();
         // Open overlays sit above the scrollbars and are not clipped to the viewport: repaint
-        // the child through the overlay's rectangle, so the trigger itself stays clipped.
+        // the child where the overlay crosses a scrollbar or leaves the viewport. What is
+        // already on screen is left alone, as a second shadow over the first would darken it.
         if let Some(o) = self.overlay {
             let v = self.bounds;
             let strips = [
@@ -389,8 +390,10 @@ impl<W: Widget> Widget for Scrollable<W> {
                     o.height,
                 ),
             ];
-            let inside = o.intersection(&v);
-            for region in inside.into_iter().chain(strips) {
+            let bars = [self.vertical_scrollbar(), self.horizontal_scrollbar()];
+            let bars = bars.into_iter().flatten();
+            let covered = bars.filter_map(|bar| bar.track.intersection(&o)?.intersection(&v));
+            for region in covered.chain(strips) {
                 if region.width > 0. && region.height > 0. {
                     canvas.push_clip(region);
                     self.child.paint(canvas, &self.context(c));
@@ -408,6 +411,11 @@ impl<W: Widget> Widget for Scrollable<W> {
         let response = self
             .child
             .handle_accessibility_action(target, action, &self.context(c));
+        if response.request_focus {
+            self.child_focus = true;
+        } else if response.release_focus {
+            self.child_focus = false;
+        }
         if matches!(action, AccessAction::ScrollIntoView) {
             let layout = self.arrange(c);
             if let Some(rect) = find_rect(&layout, target) {

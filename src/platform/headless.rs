@@ -176,7 +176,8 @@ impl<W: Widget> HeadlessHost<W> {
     }
 
     fn compute_layout(&mut self) -> LayoutNode {
-        let content_bounds = self.viewport().inset(self.padding);
+        let window = self.viewport();
+        let content_bounds = window.inset(self.padding);
         let ctx = UiContext {
             theme: &self.theme,
             focused: self.focused,
@@ -184,7 +185,9 @@ impl<W: Widget> HeadlessHost<W> {
             compact: self.compact,
             focus_visible: self.input.focus_visible,
         };
-        let node = self.widget.layout(content_bounds, &ctx);
+        let node = self
+            .input
+            .layout(&mut self.widget, window, content_bounds, &ctx);
         self.input.poll_wants_tick(&self.widget);
         node
     }
@@ -217,7 +220,8 @@ impl<W: Widget> HeadlessHost<W> {
     /// Snapshot of the current layout as an accessibility tree.
     pub fn accessibility_tree(&mut self) -> crate::AccessibilityTree {
         let root = self.layout();
-        crate::AccessibilityTree::from_layout(&root, self.focused)
+        let focused = super::HostInput::reading_focus(&self.widget, &root, &self.context());
+        crate::AccessibilityTree::from_layout(&root, focused)
     }
 
     /// Performs an assistive-technology action on the node `target`, exactly as the equivalent
