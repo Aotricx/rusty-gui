@@ -297,6 +297,20 @@ struct LoadedFace {
     index: usize,
     weight: u16,
     italic: bool,
+    /// What the system calls this face, for text that it draws itself.
+    #[cfg(target_os = "macos")]
+    name: Option<Arc<str>>,
+}
+impl LoadedFace {
+    fn new(index: usize, weight: u16, italic: bool) -> Self {
+        Self {
+            index,
+            weight,
+            italic,
+            #[cfg(target_os = "macos")]
+            name: face(index).and_then(|f| f.name()).map(Into::into),
+        }
+    }
 }
 
 struct LoadedFamily {
@@ -421,6 +435,9 @@ fn register_design(index: usize, design: &[([u8; 4], f32)]) -> Option<usize> {
 
 /// The face a run should try first, and how much synthetic weight it still needs.
 struct Chain {
+    /// The system's name of the face a document asked for.
+    #[cfg(target_os = "macos")]
+    name: Option<Arc<str>>,
     head: Option<usize>,
     head_weight: FontWeight,
     weight: FontWeight,
@@ -429,6 +446,8 @@ struct Chain {
 impl Chain {
     fn current(weight: FontWeight) -> Self {
         let plain = Self {
+            #[cfg(target_os = "macos")]
+            name: None,
             head: None,
             head_weight: weight,
             weight,
@@ -477,6 +496,8 @@ impl Chain {
             weight
         };
         Self {
+            #[cfg(target_os = "macos")]
+            name: None,
             head: Some(face.index),
             head_weight,
             weight,
@@ -497,6 +518,8 @@ impl Chain {
         let face = family.faces.iter().min_by_key(distance)?;
         let imitate = want >= 600 && face.weight < 600;
         Some(Self {
+            #[cfg(target_os = "macos")]
+            name: face.name.clone(),
             head: Some(face.index),
             head_weight: if imitate { weight } else { FontWeight::Regular },
             weight,
@@ -594,13 +617,7 @@ fn load_family(family: &FontFamily) -> Result<Arc<LoadedFamily>, FontError> {
     let faces: Vec<LoadedFace> = family
         .faces
         .iter()
-        .filter_map(|f| {
-            Some(LoadedFace {
-                index: register_face(f)?,
-                weight: f.weight,
-                italic: f.italic,
-            })
-        })
+        .filter_map(|f| Some(LoadedFace::new(register_face(f)?, f.weight, f.italic)))
         .collect();
     if faces.is_empty() {
         return Err(FontError::Unreadable(family.name.clone()));
@@ -678,15 +695,35 @@ pub fn load_family_from(family: &FontFamily) -> Result<FamilyId, FontError> {
 /// # Errors
 /// The system's font is not one with several designs, which is so everywhere but on macOS.
 pub fn load_system_text_family(size: f32) -> Result<FamilyId, FontError> {
+    system_text(size, &[400, 500, 600, 700])
+}
+
+/// [`load_system_text_family`] in a single weight between 100 and 900, such as a light 300, for
+/// text that asks for one [`FontWeight`] does not have. Draw it with [`FontWeight::Regular`].
+///
+/// # Errors
+/// As for [`load_system_text_family`].
+pub fn load_system_text_weight(size: f32, weight: u16) -> Result<FamilyId, FontError> {
+    system_text(size, &[(weight.clamp(100, 900) + 50) / 100 * 100])
+}
+
+fn system_text(size: f32, weights: &[u16]) -> Result<FamilyId, FontError> {
     const FILES: [(&str, bool); 2] = [
         ("/System/Library/Fonts/SFNS.ttf", false),
         ("/System/Library/Fonts/SFNSItalic.ttf", true),
     ];
-    static LOADED: Mutex<[Option<FamilyId>; 12]> = Mutex::new([None; 12]);
+    /// Families by their design and first weight.
+    static LOADED: Mutex<[[Option<FamilyId>; 10]; 12]> = Mutex::new([[None; 10]; 12]);
     // The designs stand on whole steps: one between two of them looks like its neighbours.
     let step = (size.clamp(17., 28.) - 17.).round() as usize;
     let loaded = || LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(id) = loaded()[step] {
+    let weights = weights.iter().copied();
+    // The family with all usual weights has a place of its own.
+    let kind = match weights.clone().next() {
+        Some(w) if weights.len() == 1 => usize::from(w / 100).min(9),
+        _ => 0,
+    };
+    if let Some(id) = loaded()[step][kind] {
         return Ok(id);
     }
     let mut faces = Vec::new();
@@ -703,23 +740,19 @@ pub fn load_system_text_family(size: f32) -> Result<FamilyId, FontError> {
         let Some(index) = register_face(&file) else {
             continue;
         };
-        for weight in [400u16, 500, 600, 700] {
+        for weight in weights.clone() {
             let design = [(*b"opsz", 17. + step as f32), (*b"wght", f32::from(weight))];
             if let Some(index) = register_design(index, &design) {
-                faces.push(LoadedFace {
-                    index,
-                    weight,
-                    italic,
-                });
+                faces.push(LoadedFace::new(index, weight, italic));
             }
         }
     }
-    let name = format!("System text {}", 17 + step);
+    let name = format!("System text {} {kind}", 17 + step);
     if !faces.iter().any(|f| !f.italic) {
         return Err(FontError::NotFound(name));
     }
     let id = keep_family(Arc::new(LoadedFamily { name, faces }))?;
-    loaded()[step] = Some(id);
+    loaded()[step][kind] = Some(id);
     Ok(id)
 }
 
@@ -936,6 +969,45 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
             continue;
         }
         #[cfg(target_os = "macos")]
+        if joining(&text[start..end]) {
+            // Its letters are narrower side by side than one by one, and they are drawn together.
+            let next = |at| crate::text::segmentation::grapheme_cluster_end(text, at);
+            let mut ends = vec![end];
+            let mut stop = end;
+            while stop < text.len() && joining(&text[stop..next(stop)]) {
+                stop = next(stop);
+                ends.push(stop);
+            }
+            let advance = |part: &str| match native_bitmap(part, font_size, weight, [255; 3]) {
+                Some(GlyphBitmap::Color { advance, .. }) => advance,
+                _ => 0.,
+            };
+            let whole = advance(&text[start..stop]);
+            if whole > 0. {
+                let mut from = start;
+                let mut alone = Vec::with_capacity(ends.len());
+                for &to in &ends {
+                    alone.push(advance(&text[from..to]).max(0.01));
+                    from = to;
+                }
+                let part = whole / alone.iter().sum::<f32>();
+                for (to, advance) in ends.into_iter().zip(alone) {
+                    glyphs.push(ShapedGlyph {
+                        cluster: start..to,
+                        face_index: chain.head.or_else(primary).unwrap_or(usize::MAX),
+                        glyph_id: 0,
+                        advance: advance * part,
+                        offset: Point::ZERO,
+                        hidden: false,
+                    });
+                    start = to;
+                }
+                width += whole;
+                previous = None;
+                continue;
+            }
+        }
+        #[cfg(target_os = "macos")]
         if needs_fallback(&text[start..end]) {
             // A flag or ZWJ sequence has one advance, irrespective of how many
             // scalar values make up its source cluster.
@@ -1028,6 +1100,8 @@ enum CacheKey {
         px_tenths: u32,
         weight: FontWeight,
         ink: [u8; 3],
+        /// The face it was asked in, when that is not the interface's.
+        face: Option<Arc<str>>,
     },
 }
 
@@ -1406,6 +1480,13 @@ fn core_text_color_is_blended_onto_canvas() {
     assert!(glyph_cache_stats().hits > hits);
 }
 
+/// Whether a cluster is of a script whose letters change beside each other.
+#[cfg(target_os = "macos")]
+fn joining(cluster: &str) -> bool {
+    let first = cluster.chars().next();
+    first.is_some_and(|c| matches!(c as u32,0x590..=0x109f|0x1780..=0x18af))
+}
+
 /// Whether a line needs CoreText shaping or a fallback outside the primary outlines.
 #[cfg(target_os = "macos")]
 #[must_use]
@@ -1448,14 +1529,17 @@ fn native_bitmap(text: &str, px: f32, weight: FontWeight, ink: [u8; 3]) -> Optio
         return None;
     }
     let px_tenths = (px * 10.).round() as u32;
+    let face = Chain::current(weight).name;
     let key = CacheKey::Color {
         text: text.into(),
         px_tenths,
         weight,
         ink,
+        face: face.clone(),
     };
     cached(key, || {
-        crate::platform::macos_native::rasterize(text, px_tenths as f32 / 10., weight, ink)
+        let px = px_tenths as f32 / 10.;
+        crate::platform::macos_native::rasterize(text, px, weight, ink, face.as_deref())
     })
 }
 
@@ -1492,6 +1576,7 @@ pub(crate) fn fallback_pieces(
         return None;
     }
     let px = font_size * scale;
+    let spacing = CURRENT.get().3;
     let mut spans = Vec::new();
     let mut start = 0;
     // Keep joined emoji and regional indicator pairs intact. Adjacent joining
@@ -1499,12 +1584,8 @@ pub(crate) fn fallback_pieces(
     while start < text.len() {
         let mut end = crate::text::segmentation::grapheme_cluster_end(text, start);
         let native = needs_fallback(&text[start..end]);
-        let joining = |s: &str| {
-            s.chars()
-                .next()
-                .is_some_and(|c| matches!(c as u32,0x590..=0x109f|0x1780..=0x18af))
-        };
-        if !native || joining(&text[start..end]) {
+        let joined = joining(&text[start..end]);
+        if !native || joined {
             while end < text.len() {
                 let next = crate::text::segmentation::grapheme_cluster_end(text, end);
                 let cluster = &text[end..next];
@@ -1525,12 +1606,12 @@ pub(crate) fn fallback_pieces(
         } else {
             None
         };
-        spans.push((span, glyph));
+        spans.push((span, glyph, joined));
         start = end;
     }
     let mut pieces = Vec::new();
     let mut x = origin.x;
-    for (span, glyph) in spans {
+    for (span, glyph, joined) in spans {
         if let Some(GlyphBitmap::Color {
             width,
             height,
@@ -1553,7 +1634,7 @@ pub(crate) fn fallback_pieces(
                 height as f32 / scale,
             );
             pieces.push(FallbackPiece::Bitmap { rect, data: rgba });
-            x += advance / scale;
+            x += advance / scale + if joined { 0. } else { spacing };
         } else {
             pieces.push(FallbackPiece::Text { span, x });
             x += measure_text(span, font_size, weight).width;

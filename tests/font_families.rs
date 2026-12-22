@@ -571,4 +571,34 @@ fn system_text_has_its_own_heavier_and_slanted_faces() {
     .map(|w| width(FontStyle::Normal, w));
     assert!(upright.windows(2).all(|w| w[0] < w[1]), "{upright:?}");
     assert_ne!(width(FontStyle::Italic, FontWeight::Regular), upright[0]);
+    let single = |weight| {
+        let id = font::load_system_text_weight(14., weight).unwrap();
+        font::with_family(id, FontStyle::Normal, || {
+            font::measure_text("Heading", 14., FontWeight::Regular).width
+        })
+    };
+    assert!(single(300) < upright[0] && single(800) > upright[3]);
+    assert_eq!(single(400), upright[0]);
+}
+
+/// Letters that change beside each other are measured the way they are drawn, together, and in
+/// the face that was asked for when it has them.
+#[cfg(target_os = "macos")]
+#[test]
+fn joined_letters_are_measured_together() {
+    let _isolated = Isolated::new();
+    let word = "مرحبا";
+    let sum: f32 = word
+        .chars()
+        .map(|c| width(c.encode_utf8(&mut [0; 4])))
+        .sum();
+    let whole = width(word);
+    assert!(whole > 10. && whole < sum * 0.9, "{whole} {sum}");
+    let half = font::char_x_offset(word, 2, 16., FontWeight::Regular);
+    assert!(half > 0. && half < whole);
+    let Ok(arial) = font::load_named_family("Arial") else {
+        return;
+    };
+    let named = font::with_family(arial, FontStyle::Normal, || width("שלום"));
+    assert!((named - width("שלום")).abs() > 0.5, "{named}");
 }

@@ -895,6 +895,7 @@ pub(crate) fn rasterize(
     px: f32,
     weight: crate::FontWeight,
     ink: [u8; 3],
+    face: Option<&str>,
 ) -> Option<crate::font::GlyphBitmap> {
     use crate::{FontWeight, font::GlyphBitmap, scene::ImageData};
     if !(1.0..=2048.).contains(&px) || text.is_empty() || text.len() > 32768 {
@@ -902,11 +903,11 @@ pub(crate) fn rasterize(
     }
     let null = ptr::null_mut();
     unsafe {
-        let name = Owned::text(match weight {
+        let name = Owned::text(face.unwrap_or(match weight {
             FontWeight::Regular => "HelveticaNeue",
             FontWeight::Medium => "HelveticaNeue-Medium",
             FontWeight::SemiBold | FontWeight::Bold => "HelveticaNeue-Bold",
-        })?;
+        }))?;
         let font = Owned::new(CTFontCreateWithName(name.0, px.into(), null))?;
         let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
         let [r, g, b] = ink.map(|v| f64::from(v) / 255.);

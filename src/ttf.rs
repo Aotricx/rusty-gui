@@ -166,6 +166,31 @@ impl TrueTypeFont {
         Some(read_u32(&self.data, record + 8)? as usize)
     }
 
+    /// The PostScript name, which is what the system knows the face by. Not for the system's own
+    /// hidden fonts, whose names begin with a dot.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn name(&self) -> Option<String> {
+        let data = &*self.data;
+        let table = self.table(b"name")?;
+        let text = table + usize::from(read_u16(data, table + 4)?);
+        for n in 0..usize::from(read_u16(data, table + 2)?) {
+            let record = table + 6 + n * 12;
+            if read_u16(data, record + 6)? != 6 {
+                continue;
+            }
+            let start = text + usize::from(read_u16(data, record + 10)?);
+            let bytes = data.get(start..start + usize::from(read_u16(data, record + 8)?))?;
+            let name: String = bytes
+                .iter()
+                .filter(|b| **b != 0)
+                .map(|b| char::from(*b))
+                .collect();
+            let fits = (1..64).contains(&name.len()) && !name.starts_with('.');
+            return (fits && name.bytes().all(|b| b.is_ascii_graphic())).then_some(name);
+        }
+        None
+    }
+
     /// Room the font asks for after every letter at a size, in pixels (Apple's `trak` table).
     pub(crate) fn tracking(&self, size: f32) -> f32 {
         self.tracking_of(size).unwrap_or(0.)
