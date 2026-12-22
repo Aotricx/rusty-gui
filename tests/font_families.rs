@@ -505,3 +505,70 @@ fn metrics_include_a_lowercase_letter() {
     let m = font::metrics(100., FontWeight::Regular);
     assert!(m.x_height > 40. && m.x_height < m.ascent, "{m:?}");
 }
+
+/// Widths a browser gave `BlinkMacSystemFont`, in parts of the size.
+#[cfg(target_os = "macos")]
+#[test]
+fn system_text_is_as_wide_as_in_a_browser() {
+    let _isolated = Isolated::new();
+    let width = |text: &str, size: f32| {
+        let id = font::load_system_text_family(size).unwrap();
+        font::with_family(id, FontStyle::Normal, || {
+            font::with_letter_spacing(font::system_text_spacing(size), || {
+                font::measure_text(text, size, FontWeight::Regular).width / size
+            })
+        })
+    };
+    for (size, letter, want) in [
+        (12., "a", 0.5518),
+        (12., "7", 0.5879),
+        (12., "r", 0.3902),
+        (12., "W", 0.9678),
+        (14., "a", 0.5410),
+        (14., "7", 0.5772),
+        (14., "r", 0.3794),
+        (14., "W", 0.9570),
+        (17., "a", 0.5264),
+        (17., "7", 0.5625),
+        (17., "r", 0.3648),
+        (17., "W", 0.9424),
+        (20., "a", 0.5176),
+        (20., "7", 0.5557),
+        (20., "r", 0.3484),
+        (20., "W", 0.9351),
+        (28., "a", 0.5156),
+        (28., "7", 0.5605),
+        (28., "r", 0.3218),
+        (28., "W", 0.9375),
+    ] {
+        let has = width(&letter.repeat(20), size) / 20.;
+        assert!(
+            (has - want).abs() < 0.0005,
+            "{letter} at {size}: {has} {want}"
+        );
+    }
+    // Small sizes share a design, large ones too.
+    let same = |a, b| font::load_system_text_family(a) == font::load_system_text_family(b);
+    assert!(same(9., 17.) && same(28., 90.) && !same(17., 22.) && same(f32::NAN, 17.));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_text_has_its_own_heavier_and_slanted_faces() {
+    let _isolated = Isolated::new();
+    let id = font::load_system_text_family(14.).unwrap();
+    let width = |style, weight| {
+        font::with_family(id, style, || {
+            font::measure_text("Heading", 14., weight).width
+        })
+    };
+    let upright = [
+        FontWeight::Regular,
+        FontWeight::Medium,
+        FontWeight::SemiBold,
+        FontWeight::Bold,
+    ]
+    .map(|w| width(FontStyle::Normal, w));
+    assert!(upright.windows(2).all(|w| w[0] < w[1]), "{upright:?}");
+    assert_ne!(width(FontStyle::Italic, FontWeight::Regular), upright[0]);
+}

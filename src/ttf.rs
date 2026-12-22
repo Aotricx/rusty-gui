@@ -2,10 +2,13 @@
 //! anti-aliased scanline rasterizer.
 //!
 //! Supports `head`, `hhea`, `hmtx`, `maxp`, `loca` (16-bit & 32-bit), `glyf` (simple &
-//! compound glyphs), `cmap` (formats 4 & 12), and `kern` (pairs, in both layouts). Outlines are flattened
+//! compound glyphs), `cmap` (formats 4 & 12), and `kern` (pairs, in both layouts). `GPOS` pairs and
+//! the designs of variable fonts are read on request. Outlines are flattened
 //! adaptively from quadratic Bézier curves and rasterized using exact signed scanline area
 //! coverage for crisp, FreeType-grade anti-aliasing at any logical size and HiDPI scale.
 
+use crate::pairs::Pairs;
+use crate::variation::Variation;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -52,6 +55,12 @@ pub struct TrueTypeFont {
     /// Height of a lowercase letter without strokes above it, 0 when the file does not say.
     x_height: i16,
     kern_pairs: HashMap<(u16, u16), i16>,
+    /// Where this face begins in its file.
+    sfnt_off: usize,
+    /// The design of a variable font that is drawn, when it is not the default one.
+    variation: Option<Variation>,
+    /// Pairs of the `GPOS` table, once [`Self::with_pairs`] has looked for them.
+    pairs: Option<Pairs>,
 }
 
 impl TrueTypeFont {
@@ -132,7 +141,76 @@ impl TrueTypeFont {
             cmap: Self::select_cmap(&data, cmap_off),
             x_height,
             kern_pairs,
+            sfnt_off,
+            variation: None,
+            pairs: None,
             data,
+        })
+    }
+
+    /// Kerns with the pairs of the `GPOS` table when the font has no `kern` table.
+    pub(crate) fn with_pairs(mut self) -> Self {
+        if self.kern_pairs.is_empty() {
+            self.pairs = self
+                .table(b"GPOS")
+                .and_then(|gpos| Pairs::new(&self.data, gpos, self.table(b"GDEF")));
+        }
+        self
+    }
+
+    fn table(&self, tag: &[u8; 4]) -> Option<usize> {
+        let count = usize::from(read_u16(&self.data, self.sfnt_off + 4)?);
+        let record = (0..count)
+            .map(|n| self.sfnt_off + 12 + n * 16)
+            .find(|&r| self.data.get(r..r + 4) == Some(tag.as_slice()))?;
+        Some(read_u32(&self.data, record + 8)? as usize)
+    }
+
+    /// Room the font asks for after every letter at a size, in pixels (Apple's `trak` table).
+    pub(crate) fn tracking(&self, size: f32) -> f32 {
+        self.tracking_of(size).unwrap_or(0.)
+    }
+    fn tracking_of(&self, size: f32) -> Option<f32> {
+        let data = &*self.data;
+        let trak = self.table(b"trak")?;
+        let list = trak + usize::from(read_u16(data, trak + 6)?);
+        let tracks = usize::from(read_u16(data, list)?);
+        let sizes = usize::from(read_u16(data, list + 2)?);
+        let steps = trak + read_u32(data, list + 4)? as usize;
+        // The normal track is number zero.
+        let normal = (0..tracks)
+            .map(|n| list + 8 + n * 8)
+            .find(|&at| read_u32(data, at) == Some(0))?;
+        let values = trak + usize::from(read_u16(data, normal + 6)?);
+        let step = |n: usize| {
+            let at = read_u32(data, steps + n * 4)? as i32 as f32 / 65536.;
+            Some((at, f32::from(read_i16(data, values + n * 2)?)))
+        };
+        let mut before = step(0)?;
+        let mut room = before.1;
+        for n in 1..sizes {
+            if size <= before.0 {
+                break;
+            }
+            let next = step(n)?;
+            let part = ((size - before.0) / (next.0 - before.0).max(0.01)).min(1.);
+            room = before.1 + (next.1 - before.1) * part;
+            before = next;
+        }
+        Some(room * size / f32::from(self.units_per_em.max(1)))
+    }
+
+    /// The same face in another design, such as `[(*b"wght", 700.)]`. Nothing when the font is
+    /// not variable. The file is shared, not read again.
+    pub(crate) fn varied(&self, axes: &[([u8; 4], f32)]) -> Option<Self> {
+        let data = &self.data;
+        let variation = Variation::new(data, |tag| self.table(tag), axes)?;
+        Some(Self {
+            data: Arc::clone(data),
+            kern_pairs: self.kern_pairs.clone(),
+            variation: Some(variation),
+            pairs: self.pairs.clone(),
+            ..*self
         })
     }
 
@@ -244,15 +322,19 @@ impl TrueTypeFont {
         } else {
             read_u16(&self.data, self.hmtx_off + (num_h - 1) * 4).unwrap_or(0)
         };
-        f32::from(adv) * scale
+        let vary = |v: &Variation| v.advance(&self.data, glyph_id);
+        (f32::from(adv) + self.variation.as_ref().map_or(0., vary)).max(0.) * scale
     }
 
     /// Returns horizontal kerning adjustment in pixels between two glyphs at `px_size`.
     #[must_use]
     pub fn kerning_px(&self, left: u16, right: u16, px_size: f32) -> f32 {
-        self.kern_pairs
-            .get(&(left, right))
-            .map_or(0.0, |&k| (f32::from(k) / self.units_per_em()) * px_size)
+        let units = if let Some(pairs) = &self.pairs {
+            pairs.between(&self.data, self.variation.as_ref(), left, right)
+        } else {
+            f32::from(self.kern_pairs.get(&(left, right)).copied().unwrap_or(0))
+        };
+        units / self.units_per_em() * px_size
     }
 
     /// Rasterizes `glyph_id` at physical pixel size `px_size` with optional synthetic emboldening
@@ -402,16 +484,22 @@ impl TrueTypeFont {
                 &self.data[start..end],
                 num_contours as usize,
                 transform,
+                |ends, xs, ys| {
+                    if let Some(v) = &self.variation {
+                        v.outline(&self.data, glyph_id, ends, xs, ys);
+                    }
+                },
                 out,
             );
         } else if num_contours < 0 {
-            self.parse_compound_glyph(&self.data[start..end], transform, depth, components, out);
+            self.parse_compound_glyph(glyph_id, start..end, transform, depth, components, out);
         }
     }
 
     fn parse_compound_glyph(
         &self,
-        slice: &[u8],
+        glyph_id: u16,
+        bytes: std::ops::Range<usize>,
         parent: [f32; 6],
         depth: u8,
         components: &mut usize,
@@ -424,6 +512,9 @@ impl TrueTypeFont {
         const WE_HAVE_AN_X_AND_Y_SCALE: u16 = 0x0040;
         const WE_HAVE_A_TWO_BY_TWO: u16 = 0x0080;
 
+        let slice = &self.data[bytes];
+        // The parts, their first four numbers of transform, and where each one goes.
+        let (mut parts, mut xs, mut ys) = (Vec::new(), Vec::new(), Vec::new());
         let mut pos = 10usize;
         while let Some(flags) = read_u16(slice, pos) {
             let Some(sub_glyph) = read_u16(slice, pos + 2) else {
@@ -497,17 +588,24 @@ impl TrueTypeFont {
                 d = f32::from(m3) / 16384.0;
             }
 
-            let local = [a, b, c, d, dx, dy];
-            let combined = mul_affine(parent, local);
             if *components == 0 {
                 break;
             }
             *components -= 1;
-            self.collect_contours(sub_glyph, combined, depth + 1, components, out);
+            parts.push((sub_glyph, [a, b, c, d]));
+            xs.push(dx);
+            ys.push(dy);
 
             if (flags & MORE_COMPONENTS) == 0 {
                 break;
             }
+        }
+        if let Some(v) = &self.variation {
+            v.outline(&self.data, glyph_id, &[], &mut xs, &mut ys);
+        }
+        for (((sub_glyph, [a, b, c, d]), dx), dy) in parts.into_iter().zip(xs).zip(ys) {
+            let combined = mul_affine(parent, [a, b, c, d, dx, dy]);
+            self.collect_contours(sub_glyph, combined, depth + 1, components, out);
         }
     }
 }
@@ -534,6 +632,7 @@ fn parse_simple_glyph(
     slice: &[u8],
     num_contours: usize,
     transform: [f32; 6],
+    vary: impl FnOnce(&[usize], &mut [f32], &mut [f32]),
     out: &mut Vec<Vec<OutlinePoint>>,
 ) {
     let mut pos = 10usize;
@@ -626,6 +725,8 @@ fn parse_simple_glyph(
         }
         ys.push(cur_y as f32);
     }
+
+    vary(&end_pts, &mut xs, &mut ys);
 
     let mut start_idx = 0usize;
     for end_idx in end_pts {
@@ -1216,5 +1317,50 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(parse(1000, &[testfont::square()], Some(kern)).is_some());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// Every table of a design is read from the file while text is drawn, so damage anywhere in
+    /// them must only change how letters look.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_damaged_variable_font_is_harmless() {
+        let Ok(whole) = std::fs::read("/System/Library/Fonts/SFNS.ttf") else {
+            return;
+        };
+        let design = [(*b"opsz", 17.), (*b"wght", 650.)];
+        let font = TrueTypeFont::from_bytes(whole.clone(), 0).unwrap();
+        let tables = [
+            b"gvar", b"HVAR", b"GPOS", b"GDEF", b"fvar", b"avar", b"trak",
+        ];
+        let starts: Vec<usize> = tables.iter().filter_map(|t| font.table(t)).collect();
+        assert_eq!(starts.len(), tables.len());
+        let mut seed = 7u32;
+        let mut next = |most: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as usize % most
+        };
+        for round in 0..60 {
+            let mut data = whole.clone();
+            for start in &starts {
+                // Heads of tables hold the offsets that matter most.
+                for reach in [40, 400, 20_000] {
+                    let at = (start + next(reach)).min(data.len() - 1);
+                    data[at] = next(256) as u8;
+                }
+            }
+            if round % 6 == 5 {
+                data.truncate(starts[next(starts.len())] + next(3000));
+            }
+            let font = TrueTypeFont::from_bytes(data, 0).map(TrueTypeFont::with_pairs);
+            let Some(font) = font.as_ref().and_then(|f| f.varied(&design)) else {
+                continue;
+            };
+            for letter in ['a', 'é', 'W', '7'] {
+                let id = font.glyph_index(letter);
+                assert!(font.advance_px(id, 14.) >= 0.);
+                let _ = (font.kerning_px(id, id, 14.), font.tracking(14.));
+                let _ = font.rasterize(id, 14., 0.);
+            }
+        }
     }
 }

@@ -307,6 +307,8 @@ struct LoadedFamily {
 struct DynamicFace {
     path: std::path::PathBuf,
     collection: usize,
+    /// The design of a variable font, or nothing for the default one.
+    design: Vec<([u8; 4], f32)>,
     font: Option<&'static TrueTypeFont>,
 }
 
@@ -361,7 +363,9 @@ fn dynamic_face(slot: usize) -> Option<&'static TrueTypeFont> {
 /// Reads (once) and registers a family face, returning its face-table index.
 fn register_face(face: &FontFace) -> Option<usize> {
     let lock = || DYNAMIC.lock().unwrap_or_else(|e| e.into_inner());
-    let same = |d: &DynamicFace| d.path == face.path && d.collection == face.collection_index;
+    let same = |d: &DynamicFace| {
+        d.path == face.path && d.collection == face.collection_index && d.design.is_empty()
+    };
     let known = lock().iter().position(same);
     let slot = match known {
         Some(slot) => slot,
@@ -369,7 +373,8 @@ fn register_face(face: &FontFace) -> Option<usize> {
             // Read outside the lock: painting looks faces up through it.
             let font = fs::read(&face.path)
                 .ok()
-                .and_then(|bytes| TrueTypeFont::from_bytes(bytes, face.collection_index));
+                .and_then(|bytes| TrueTypeFont::from_bytes(bytes, face.collection_index))
+                .map(TrueTypeFont::with_pairs);
             let mut table = lock();
             // Another thread may have registered it meanwhile.
             match table.iter().position(same) {
@@ -378,6 +383,7 @@ fn register_face(face: &FontFace) -> Option<usize> {
                     table.push(DynamicFace {
                         path: face.path.clone(),
                         collection: face.collection_index,
+                        design: Vec::new(),
                         font: font.map(|f| &*Box::leak(Box::new(f))),
                     });
                     table.len() - 1
@@ -386,6 +392,30 @@ fn register_face(face: &FontFace) -> Option<usize> {
         }
     };
     lock()[slot].font?;
+    Some(FACES.len() + slot * 2)
+}
+
+/// Registers another design of the variable font behind the registered face `index`.
+fn register_design(index: usize, design: &[([u8; 4], f32)]) -> Option<usize> {
+    let slot = (index - FACES.len()) / 2;
+    let mut table = DYNAMIC.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, collection) = (table.get(slot)?.path.clone(), table[slot].collection);
+    let known = table
+        .iter()
+        .position(|d| d.path == path && d.collection == collection && d.design == design);
+    let slot = match known {
+        Some(slot) => slot,
+        None => {
+            let font = table[slot].font?.varied(design)?;
+            table.push(DynamicFace {
+                path,
+                collection,
+                design: design.to_vec(),
+                font: Some(Box::leak(Box::new(font))),
+            });
+            table.len() - 1
+        }
+    };
     Some(FACES.len() + slot * 2)
 }
 
@@ -634,7 +664,77 @@ pub fn load_named_family(name: &str) -> Result<FamilyId, FontError> {
 /// # Errors
 /// None of its files can be read, or too many families are loaded.
 pub fn load_family_from(family: &FontFamily) -> Result<FamilyId, FontError> {
-    let loaded = load_family(family)?;
+    keep_family(load_family(family)?)
+}
+
+/// The system's own interface family as the system draws it at `size` logical pixels, for
+/// [`with_family`]. On macOS that is a design with wider letters for small text and real medium,
+/// semibold and bold weights, where [`FontRole::Ui`] draws one design at every size and imitates
+/// the heavier weights. Every size up to 17 shares a design. A caller adds
+/// [`system_text_spacing`] itself.
+///
+/// The first call reads the font files, so a caller that must not wait does this on a worker.
+///
+/// # Errors
+/// The system's font is not one with several designs, which is so everywhere but on macOS.
+pub fn load_system_text_family(size: f32) -> Result<FamilyId, FontError> {
+    const FILES: [(&str, bool); 2] = [
+        ("/System/Library/Fonts/SFNS.ttf", false),
+        ("/System/Library/Fonts/SFNSItalic.ttf", true),
+    ];
+    static LOADED: Mutex<[Option<FamilyId>; 12]> = Mutex::new([None; 12]);
+    // The designs stand on whole steps: one between two of them looks like its neighbours.
+    let step = (size.clamp(17., 28.) - 17.).round() as usize;
+    let loaded = || LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(id) = loaded()[step] {
+        return Ok(id);
+    }
+    let mut faces = Vec::new();
+    for (path, italic) in FILES {
+        let file = FontFace {
+            path: path.into(),
+            collection_index: 0,
+            family: String::new(),
+            style: String::new(),
+            weight: 400,
+            italic,
+            monospace: false,
+        };
+        let Some(index) = register_face(&file) else {
+            continue;
+        };
+        for weight in [400u16, 500, 600, 700] {
+            let design = [(*b"opsz", 17. + step as f32), (*b"wght", f32::from(weight))];
+            if let Some(index) = register_design(index, &design) {
+                faces.push(LoadedFace {
+                    index,
+                    weight,
+                    italic,
+                });
+            }
+        }
+    }
+    let name = format!("System text {}", 17 + step);
+    if !faces.iter().any(|f| !f.italic) {
+        return Err(FontError::NotFound(name));
+    }
+    let id = keep_family(Arc::new(LoadedFamily { name, faces }))?;
+    loaded()[step] = Some(id);
+    Ok(id)
+}
+
+/// Room that belongs after every letter of [`load_system_text_family`] at `size`, for
+/// [`with_letter_spacing`]. Zero where that family does not exist.
+#[must_use]
+pub fn system_text_spacing(size: f32) -> f32 {
+    let Ok(id) = load_system_text_family(size) else {
+        return 0.;
+    };
+    let first = named(id).and_then(|f| f.faces.first().map(|f| f.index));
+    first.and_then(face).map_or(0., |f| f.tracking(size))
+}
+
+fn keep_family(loaded: Arc<LoadedFamily>) -> Result<FamilyId, FontError> {
     let same = |f: &LoadedFamily| {
         f.name == loaded.name
             && f.faces.len() == loaded.faces.len()
@@ -648,7 +748,7 @@ pub fn load_family_from(family: &FontFamily) -> Result<FamilyId, FontError> {
         return Ok(FamilyId(at as u16));
     }
     if table.len() >= 4096 {
-        return Err(FontError::Unreadable(family.name.clone()));
+        return Err(FontError::Unreadable(loaded.name.clone()));
     }
     table.push(loaded);
     Ok(FamilyId((table.len() - 1) as u16))
