@@ -162,7 +162,9 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
         }
         Primitive::TextRun(run) => {
             let origin = Point::new(run.origin.x + offset.x, run.origin.y + offset.y);
-            canvas.draw_text(&run.text, origin, run.font_size, run.weight, run.color);
+            run.with_style(|| {
+                canvas.draw_text(&run.text, origin, run.font_size, run.weight, run.color);
+            });
         }
         Primitive::Line(line) => {
             let a = Point::new(line.a.x + offset.x, line.a.y + offset.y);

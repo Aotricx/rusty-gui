@@ -62,6 +62,7 @@ fn sample(src: &Pixmap, u: f32, v: f32) -> [f32; 4] {
 impl Canvas<'_> {
     /// Blits `src` scaled into `dest` with `opacity`, using bilinear filtering (box-averaged
     /// supersampling when minified), clipped to the current clip.
+    #[track_caller]
     pub fn draw_pixmap(&mut self, src: &Pixmap, dest: Rect, opacity: f32) {
         self.draw_pixmap_transformed(src, dest, Transform2D::IDENTITY, opacity);
     }
@@ -172,6 +173,7 @@ impl Canvas<'_> {
     }
 
     /// Paints `draw` offscreen and composites it with `opacity` (a group fade).
+    #[track_caller]
     pub fn draw_with_opacity(
         &mut self,
         bounds: Rect,
@@ -183,6 +185,7 @@ impl Canvas<'_> {
 
     /// Paints `draw` offscreen and composites it rotated clockwise by `radians` about
     /// `pivot` (logical coordinates), so everything drawn by the closure turns as one.
+    #[track_caller]
     pub fn draw_rotated(
         &mut self,
         bounds: Rect,

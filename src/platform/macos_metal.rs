@@ -586,7 +586,8 @@ impl Frame {
                 continue;
             }
             let key = GlyphKey {
-                face: 0,
+                // The families behind a role change with the settings.
+                face: font::tracking_key(),
                 glyph: ch as u32,
                 physical_size: ((run.font_size * scale).max(1.) * 10.).round() as u32,
                 weight: run.weight,
@@ -813,66 +814,68 @@ impl Frame {
                     continue;
                 }
                 Primitive::TextRun(run) => {
-                    i.fill = color(run.color);
-                    let origin = Point::new(run.origin.x + p.x, run.origin.y + p.y);
-                    if font::needs_fallback(&run.text) {
-                        // Mixed CoreText/TrueType line: color bitmaps become cached image
-                        // quads, remaining spans go through the glyph atlas.
-                        let pieces = font::fallback_pieces(
-                            &run.text,
-                            origin,
-                            run.font_size,
-                            run.weight,
-                            run.color,
-                            scale,
-                        )?;
-                        for piece in pieces {
-                            match piece {
-                                font::FallbackPiece::Text { span, x } => self.glyphs(
-                                    &mut list,
-                                    used,
-                                    i,
-                                    span,
-                                    Point::new(x, origin.y),
-                                    run,
-                                    scale,
-                                )?,
-                                font::FallbackPiece::Bitmap { rect, data } => {
-                                    let key = std::sync::Arc::as_ptr(&data) as usize;
-                                    let index = if let Some(&index) = images.get(&key) {
-                                        index
-                                    } else {
-                                        let index = list.images.len();
-                                        if let Some((_, texture)) = cache.entries.get(&key) {
-                                            list.cache_hits += 1;
-                                            list.images.push(texture.0);
+                    run.with_style(|| {
+                        i.fill = color(run.color);
+                        let origin = Point::new(run.origin.x + p.x, run.origin.y + p.y);
+                        if font::needs_fallback(&run.text) {
+                            // Mixed CoreText/TrueType line: color bitmaps become cached image
+                            // quads, remaining spans go through the glyph atlas.
+                            let pieces = font::fallback_pieces(
+                                &run.text,
+                                origin,
+                                run.font_size,
+                                run.weight,
+                                run.color,
+                                scale,
+                            )?;
+                            for piece in pieces {
+                                match piece {
+                                    font::FallbackPiece::Text { span, x } => self.glyphs(
+                                        &mut list,
+                                        used,
+                                        i,
+                                        span,
+                                        Point::new(x, origin.y),
+                                        run,
+                                        scale,
+                                    )?,
+                                    font::FallbackPiece::Bitmap { rect, data } => {
+                                        let key = std::sync::Arc::as_ptr(&data) as usize;
+                                        let index = if let Some(&index) = images.get(&key) {
+                                            index
                                         } else {
-                                            let texture = image_texture(device, &data)?;
-                                            list.images.push(texture.0);
-                                            cache.bytes += data.rgba().len();
-                                            cache.entries.insert(
-                                                key,
-                                                (std::sync::Arc::clone(&data), texture),
-                                            );
-                                        }
-                                        images.insert(key, index);
-                                        index
-                                    };
-                                    let mut quad = Instance {
-                                        clip,
-                                        ..Default::default()
-                                    };
-                                    quad.bounds = bounds(rect, Point::ZERO, scale);
-                                    quad.params[3] = 1.;
-                                    quad.fill = [1., 1., 1., f32::from(run.color.a) / 255.];
-                                    quad.uv = [0., 0., 1., 1.];
-                                    list.push(Kind::Image(index), quad);
+                                            let index = list.images.len();
+                                            if let Some((_, texture)) = cache.entries.get(&key) {
+                                                list.cache_hits += 1;
+                                                list.images.push(texture.0);
+                                            } else {
+                                                let texture = image_texture(device, &data)?;
+                                                list.images.push(texture.0);
+                                                cache.bytes += data.rgba().len();
+                                                cache.entries.insert(
+                                                    key,
+                                                    (std::sync::Arc::clone(&data), texture),
+                                                );
+                                            }
+                                            images.insert(key, index);
+                                            index
+                                        };
+                                        let mut quad = Instance {
+                                            clip,
+                                            ..Default::default()
+                                        };
+                                        quad.bounds = bounds(rect, Point::ZERO, scale);
+                                        quad.params[3] = 1.;
+                                        quad.fill = [1., 1., 1., f32::from(run.color.a) / 255.];
+                                        quad.uv = [0., 0., 1., 1.];
+                                        list.push(Kind::Image(index), quad);
+                                    }
                                 }
                             }
+                            return Some(());
                         }
-                        continue;
-                    }
-                    self.glyphs(&mut list, used, i, &run.text, origin, run, scale)?;
+                        self.glyphs(&mut list, used, i, &run.text, origin, run, scale)
+                    })?;
                     continue;
                 }
             };
@@ -2234,6 +2237,53 @@ mod tests {
     }
 
     #[test]
+    fn metal_draws_code_and_italic_text_like_the_cpu() -> Result<(), &'static str> {
+        use font::{FontRole, FontStyle};
+        let Some(mut gpu) = Offscreen::new() else {
+            return Ok(());
+        };
+        if !font::has_system_truetype() {
+            return Ok(());
+        }
+        // The same letters in each style, so a glyph cached for one must not serve another.
+        let styles = [
+            (FontRole::Ui, FontStyle::Normal),
+            (FontRole::Mono, FontStyle::Normal),
+            (FontRole::Mono, FontStyle::Italic),
+        ];
+        let paint = |c: &mut crate::Canvas<'_>| {
+            for (row, style) in (0_u8..).zip(styles) {
+                let at = Point::new(2., f32::from(row) * 15.);
+                c.draw_text_styled(
+                    "ilm0",
+                    at,
+                    11.,
+                    font::FontWeight::Regular,
+                    Color::BLACK,
+                    style,
+                );
+            }
+        };
+        let scene = crate::paint::record_layers(48., 48., Color::WHITE, paint)
+            .map_err(|_| "styled text must not need pixels")?;
+        let (got, _) = gpu.render(&scene, &[]).ok_or("render")?;
+        let mut cpu = Pixmap::new(48, 48, 2.);
+        cpu.canvas().clear(Color::WHITE);
+        paint(&mut cpu.canvas());
+        let worst = got
+            .chunks_exact(4)
+            .enumerate()
+            .map(|(i, px)| {
+                let c = cpu.pixel((i % SIDE) as u32, (i / SIDE) as u32);
+                px[1].abs_diff(c.g)
+            })
+            .max();
+        assert!(worst.is_some_and(|w| w <= 3), "{worst:?}");
+        assert!(got.iter().any(|v| *v < 90), "no text was drawn");
+        Ok(())
+    }
+
+    #[test]
     fn a_metal_group_matches_the_same_layer_on_the_cpu() -> Result<(), &'static str> {
         let Some(mut gpu) = Offscreen::new() else {
             return Ok(());
@@ -2257,7 +2307,7 @@ mod tests {
             };
             let background = Color::rgb(90, 120, 150);
             let scene = crate::paint::record_layers(48., 48., background, layer)
-                .ok_or("a group must not need pixels")?;
+                .map_err(|_| "a group must not need pixels")?;
             let (got, groups) = gpu.render(&scene, &[]).ok_or("render")?;
             assert_eq!(groups, if scale == 1. && rise == 0. { 2 } else { 0 });
             let mut cpu = Pixmap::new(48, 48, 2.);
@@ -2295,7 +2345,7 @@ mod tests {
                 });
                 c.draw_with_opacity(PANEL, 0.5, |c| panel(c, second));
             })
-            .ok_or("record")
+            .map_err(|_| "record")
         };
         let (red, green, blue) = (
             Color::rgb(200, 0, 0),
@@ -2348,7 +2398,7 @@ mod tests {
                     });
                 }
             })
-            .ok_or("record")?;
+            .map_err(|_| "record")?;
             let rects = crate::renderer::damage_pixel_rects(
                 &tracker.compute(&scene),
                 2.,

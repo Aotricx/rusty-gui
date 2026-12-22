@@ -315,8 +315,9 @@ struct DynamicFace {
 static DYNAMIC: Mutex<Vec<DynamicFace>> = Mutex::new(Vec::new());
 static SELECTION: RwLock<[Option<Arc<LoadedFamily>>; 2]> = RwLock::new([None, None]);
 static CUSTOM: AtomicBool = AtomicBool::new(false);
-pub(crate) fn default_text_style() -> bool {
-    CURRENT.get() == (FontRole::Ui, FontStyle::Normal)
+/// The role and slant [`with_text_style`] set on this thread.
+pub(crate) fn text_style() -> (FontRole, FontStyle) {
+    CURRENT.get()
 }
 
 /// A value that changes whenever the text system's output for the same string could change:

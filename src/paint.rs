@@ -1612,11 +1612,14 @@ enum Target<'a> {
     Record(Recorder<'a>),
 }
 
+/// Where a recording first asked for pixels, which it does not have.
+type PixelFlag = std::cell::Cell<Option<&'static std::panic::Location<'static>>>;
+
 struct Recorder<'a> {
     scene: &'a mut SceneBuilder,
     // Native hosts can replay the widget on a pixel canvas when the scene
     // vocabulary cannot express a drawing operation.
-    needs_pixels: Option<&'a std::cell::Cell<bool>>,
+    needs_pixels: Option<&'a PixelFlag>,
     clip_stack: Vec<Rect>,
 }
 
@@ -1654,22 +1657,21 @@ impl PixelMemory {
     }
 }
 
-/// Records `paint` as a native frame. `None` when it needs pixels.
-#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
+/// Records `paint` as a native frame, or says which drawing call needs pixels.
 pub(crate) fn record_layers(
     width: f32,
     height: f32,
     background: Color,
     paint: impl FnOnce(&mut Canvas<'_>),
-) -> Option<crate::scene::Scene> {
+) -> Result<crate::scene::Scene, &'static std::panic::Location<'static>> {
     let mut builder = SceneBuilder::with_background(background);
-    let needs_pixels = std::cell::Cell::new(false);
+    let needs_pixels = PixelFlag::new(None);
     let mut canvas = Canvas::record(&mut builder, width, height);
     if let Target::Record(r) = &mut canvas.target {
         r.needs_pixels = Some(&needs_pixels);
     }
     paint(&mut canvas);
-    (!needs_pixels.get()).then(|| builder.finish())
+    needs_pixels.get().map_or_else(|| Ok(builder.finish()), Err)
 }
 
 /// Record ordinary native frames once. Backdrops, pixel effects and styled
@@ -1698,8 +1700,14 @@ pub(crate) fn record_native(
     let scene = record_layers(size.width, size.height, background, |c| {
         widget.paint(c, ctx)
     });
-    MEMORY.with_borrow_mut(|memory| memory.note(key, scene.is_none()));
-    scene
+    MEMORY.with_borrow_mut(|memory| memory.note(key, scene.is_err()));
+    if let Err(at) = &scene {
+        static STATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *STATS.get_or_init(|| std::env::var_os("RUSTY_GUI_FRAME_STATS").is_some()) {
+            eprintln!("frame-stats painted on the CPU: pixels needed at {at}");
+        }
+    }
+    scene.ok()
 }
 
 impl<'a> Canvas<'a> {
@@ -1744,10 +1752,11 @@ impl<'a> Canvas<'a> {
         }
         self
     }
+    #[track_caller]
     fn require_pixels(&self) -> bool {
         if let Target::Record(r) = &self.target {
             if let Some(flag) = r.needs_pixels {
-                flag.set(true);
+                flag.set(flag.get().or(Some(std::panic::Location::caller())));
                 return true;
             }
         }
@@ -1755,6 +1764,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// Begins a separately composited backdrop when supported by the host.
+    #[track_caller]
     pub fn begin_backdrop(&mut self) {
         if let Target::Pixmap(r) = &mut self.target {
             r.begin_backdrop()
@@ -1769,6 +1779,7 @@ impl<'a> Canvas<'a> {
         }
     }
     /// Offers the scene to the host. When false, paint the CPU fallback.
+    #[track_caller]
     pub fn backdrop_scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
         match &mut self.target {
             Target::Pixmap(r) => r.backdrop_scene(scene, rect, time),
@@ -1778,6 +1789,7 @@ impl<'a> Canvas<'a> {
         }
     }
     /// Reads a pixel, or returns None for recording canvases and out-of-bounds positions.
+    #[track_caller]
     pub fn read_pixel(&self, pos: Point) -> Option<Color> {
         match &self.target {
             Target::Pixmap(r) => r.read_pixel(pos),
@@ -1802,6 +1814,7 @@ impl<'a> Canvas<'a> {
         }
     }
     /// Captures a pixel-only operation as an image for scene replay.
+    #[track_caller]
     fn record_pixels(&mut self, bounds: Rect, draw: impl FnOnce(&mut Canvas<'_>)) {
         if self.require_pixels() {
             return;
@@ -1992,7 +2005,7 @@ impl<'a> Canvas<'a> {
     ) {
         match &mut self.target {
             Target::Pixmap(r) => r.draw_image(data, mapping, rect, radii, opacity),
-            Target::Record(r) if r.needs_pixels.is_some_and(std::cell::Cell::get) => {}
+            Target::Record(r) if r.needs_pixels.is_some_and(|flag| flag.get().is_some()) => {}
             Target::Record(_) => {
                 self.draw_shared_image(&Arc::new(data.clone()), mapping, rect, radii, opacity);
             }
@@ -2137,16 +2150,9 @@ impl<'a> Canvas<'a> {
         match &mut self.target {
             Target::Pixmap(r) => r.draw_text(text, origin, font_size, weight, color),
             Target::Record(r) => {
-                // TextRun does not carry a thread-local font role or slant.
-                if let Some(flag) = r.needs_pixels {
-                    if !font::default_text_style() {
-                        flag.set(true);
-                        return;
-                    }
-                }
                 if color.a != 0 && !text.is_empty() && font_size > 0.0 {
                     r.scene
-                        .text(TextRun::new(text, origin, font_size, weight, color));
+                        .text(TextRun::new(text, origin, font_size, weight, color).styled());
                 }
             }
         }
@@ -2375,11 +2381,29 @@ mod shaping_tests {
         };
         assert!(far(&whole, &direct) <= 1 && far(&tiled, &direct) <= 1);
         // A rotation is resampled by the painter.
-        assert!(record(crate::Transform2D::rotate(0.2)).is_none());
+        assert!(record(crate::Transform2D::rotate(0.2)).is_err());
         // An invisible layer costs nothing.
         let hidden = record_layers(100., 80., Color::WHITE, |c| {
             c.draw_with_opacity(Rect::new(0., 0., 9., 9.), 0., |_| unreachable!());
         });
-        assert!(hidden.is_some_and(|s| s.commands.is_empty()));
+        assert!(hidden.is_ok_and(|s| s.commands.is_empty()));
+    }
+
+    #[test]
+    fn code_and_italic_text_records_without_pixels() {
+        use font::{FontRole::Mono, FontStyle::Italic, FontWeight::Regular};
+        let paint = |c: &mut Canvas<'_>| {
+            c.draw_text("plain", Point::new(4., 4.), 14., Regular, Color::BLACK);
+            let at = Point::new(4., 30.);
+            c.draw_text_styled("il code", at, 14., Regular, Color::BLACK, (Mono, Italic));
+        };
+        let scene = record_layers(100., 60., Color::WHITE, paint).unwrap_or_default();
+        assert_eq!(scene.commands.len(), 2);
+        let mut replayed = Pixmap::new(100, 60, 2.);
+        crate::renderer::CpuRenderer::replay_to_canvas(&scene, &mut replayed.canvas());
+        let mut direct = Pixmap::new(100, 60, 2.);
+        direct.canvas().clear(Color::WHITE);
+        paint(&mut direct.canvas());
+        assert!(replayed.data == direct.data);
     }
 }

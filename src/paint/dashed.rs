@@ -83,6 +83,7 @@ impl Canvas<'_> {
     /// space between dashes, in logical pixels. The pattern is nudged so a whole number of
     /// dashes fits the perimeter and the outline closes without a short or doubled dash.
     /// `gap <= 0` strokes a solid outline.
+    #[track_caller]
     pub fn stroke_dashed_rounded_rect(
         &mut self,
         rect: Rect,

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::color::Color;
-use crate::font::{self, FontWeight};
+use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::geometry::{CornerRadii, Point, Rect};
 use crate::scene::composite::CompositePrim;
 use crate::theme::ThemeMode;
@@ -335,6 +335,10 @@ pub struct TextRun {
     pub weight: FontWeight,
     /// Foreground text color.
     pub color: Color,
+    /// Font family role.
+    pub role: FontRole,
+    /// Upright or italic slant.
+    pub slant: FontStyle,
 }
 
 impl TextRun {
@@ -353,7 +357,21 @@ impl TextRun {
             font_size,
             weight,
             color,
+            role: FontRole::Ui,
+            slant: FontStyle::Normal,
         }
+    }
+
+    /// The run in the role and slant that [`font::with_text_style`] set on this thread.
+    #[must_use]
+    pub(crate) fn styled(mut self) -> Self {
+        (self.role, self.slant) = font::text_style();
+        self
+    }
+
+    /// Runs `f` in the role and slant of this run.
+    pub(crate) fn with_style<R>(&self, f: impl FnOnce() -> R) -> R {
+        font::with_text_style(self.role, self.slant, f)
     }
 
     /// Computes conservative logical visual bounds including glyph overhang padding.
@@ -367,7 +385,8 @@ impl TextRun {
         {
             return Rect::ZERO;
         }
-        let measured = font::measure_text(&self.text, self.font_size, self.weight);
+        let measured =
+            self.with_style(|| font::measure_text(&self.text, self.font_size, self.weight));
         // Pad conservatively for glyph left/right overhangs, bold stem dilation, and ascenders/descenders.
         let pad_x = (self.font_size * 0.35).max(4.0);
         let pad_y = (self.font_size * 0.25).max(4.0);

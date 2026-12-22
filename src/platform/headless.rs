@@ -342,6 +342,18 @@ impl<W: Widget> HeadlessHost<W> {
         (builder.finish(), changed)
     }
 
+    /// The first drawing call of the widget that needs pixels. While there is one, a window paints
+    /// all of itself on the CPU; without one (`None`) its frames are recorded and drawn on the GPU.
+    pub fn pixel_reading_call(&mut self) -> Option<&'static std::panic::Location<'static>> {
+        self.compute_layout();
+        let ctx = self.context();
+        let (width, height) = (self.width as f32, self.height as f32);
+        crate::paint::record_layers(width, height, self.theme.palette.bg, |canvas| {
+            self.widget.paint(canvas, &ctx);
+        })
+        .err()
+    }
+
     /// Records the widget into a scene and rasterizes that scene with the CPU renderer.
     /// Pixel-identical to [`HeadlessHost::render`].
     pub fn render_via_scene(&mut self) -> Pixmap {
