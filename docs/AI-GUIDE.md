@@ -47,7 +47,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
 | Provider, model and reasoning effort | `ModelPicker` | Build a catalog with `ModelRoute::new(provider_id, provider_name, model_id, model_name)`. Add `.effort(id, name, detail)` for each supported level and choose `.default_effort(id)` when applicable. See [Model and effort in the Composers gallery](../examples/gallery/workspace.rs). |
-| Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `set_viewport(window)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
+| Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Date input + calendar | `DatePicker` | `DatePicker::new(SimpleDate::new(2026, 6, 18))`, ISO input + Gregorian popup |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
 | Radio option | `Radio` | `Radio::new("Private", selected)`, `was_selected()` |
@@ -56,6 +56,8 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0..=100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+
+Every host tells popups where the window ends, so menus, dropdowns, calendars, tooltips and popovers flip and scroll to stay inside it. Call `set_viewport(rect)` only to keep a popup inside a smaller pane; those bounds then win, however small, so never pass the bounds of a form or a scroll area. A widget with its own popup reads `overlay::window_viewport()`.
 
 For a staged model choice, use `ModelPicker::new(routes).with_layers(stack)`. Restore the current IDs with `set_selection(provider, model, effort)` and call `set_viewport(pane)` during layout. Route input to the open picker first and paint it last. Only apply a change when `take_changed()` returns a complete selection. A model without effort levels commits immediately with an empty effort ID. Escape dismisses tentative choices. Run `./scripts/dev.sh snapshot model_picker --snapshot .private/evidence/model-picker.png` to inspect the open cards. Add `--compact` to see one step at a time.
 When fitting picker rows, use local heights for the header, search field and list. Test the last visible row with a fractional trigger origin as well as integer coordinates.

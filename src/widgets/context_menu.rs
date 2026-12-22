@@ -4,7 +4,7 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Insets, Key, LayerStack, LayoutNode, MenuButton, MenuItem,
     Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
-    font, widgets::draw_icon,
+    font, overlay::without_window, widgets::draw_icon,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -74,7 +74,8 @@ impl Popup {
         // Before clipping the first layout to the viewport, record the stable
         // row IDs. This preserves duplicate labels and scrolling offsets.
         if self.indices.is_empty() {
-            if let Some(all) = self.menu.layout(anchor, ctx).children.pop() {
+            let mut all = without_window(|| self.menu.layout(anchor, ctx));
+            if let Some(all) = all.children.pop() {
                 self.indices = all
                     .children
                     .iter()

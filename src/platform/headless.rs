@@ -176,7 +176,8 @@ impl<W: Widget> HeadlessHost<W> {
     }
 
     fn compute_layout(&mut self) -> LayoutNode {
-        let content_bounds = self.viewport().inset(self.padding);
+        let window = self.viewport();
+        let content_bounds = window.inset(self.padding);
         let ctx = UiContext {
             theme: &self.theme,
             focused: self.focused,
@@ -184,7 +185,9 @@ impl<W: Widget> HeadlessHost<W> {
             compact: self.compact,
             focus_visible: self.input.focus_visible,
         };
-        let node = self.widget.layout(content_bounds, &ctx);
+        let node = self
+            .input
+            .layout(&mut self.widget, window, content_bounds, &ctx);
         self.input.poll_wants_tick(&self.widget);
         node
     }

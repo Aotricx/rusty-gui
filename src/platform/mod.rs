@@ -180,6 +180,7 @@ mod macos_panel;
 use crate::{
     Event, EventResponse, UiContext, WidgetId,
     input::{CaptureManager, CursorIcon, PointerInfo, with_pointer_info},
+    overlay::with_window_viewport,
 };
 
 /// Per-window interaction state. Neither backend schedules frames independently of this state.
@@ -197,6 +198,8 @@ struct HostInput {
     focus_visible: bool,
     /// Metadata for the next pointer event, supplied by the backend from the native event.
     pointer: Option<PointerInfo>,
+    /// The whole window at the last layout, which popups stay inside.
+    window: Option<crate::Rect>,
 }
 
 impl HostInput {
@@ -206,6 +209,26 @@ impl HostInput {
         Self {
             focus_visible: true,
             ..Self::default()
+        }
+    }
+
+    /// Lays `widget` out at `bounds` in a window covering `window`.
+    fn layout(
+        &mut self,
+        widget: &mut dyn Widget,
+        window: crate::Rect,
+        bounds: crate::Rect,
+        ctx: &UiContext<'_>,
+    ) -> crate::LayoutNode {
+        self.window = Some(window);
+        with_window_viewport(window, || widget.layout(bounds, ctx))
+    }
+
+    /// Runs `body` with the window of the last layout known to popups.
+    fn in_window<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        match self.window {
+            Some(window) => with_window_viewport(window, || body(self)),
+            None => body(self),
         }
     }
 
@@ -238,10 +261,10 @@ impl HostInput {
         // so lift the blur gate for this action only and restore it afterwards.
         let blurred = std::mem::replace(&mut self.blurred, false);
         let edit = crate::accessibility::text_edit::TextEdit::of(action);
-        let result = match edit {
-            Some(edit) => self.edit_text(widget, target, action, edit, bounds, ctx),
-            None => self.perform_action_unblurred(widget, target, action, bounds, ctx),
-        };
+        let result = self.in_window(|input| match edit {
+            Some(edit) => input.edit_text(widget, target, action, edit, bounds, ctx),
+            None => input.perform_action_unblurred(widget, target, action, bounds, ctx),
+        });
         self.blurred = blurred;
         if blurred && result.0.request_focus {
             // What was acted on has the keyboard when the window comes back.
@@ -451,7 +474,9 @@ impl HostInput {
     ) -> (EventResponse, Option<WidgetId>) {
         // Publish the native timestamp / device kind for the duration of this dispatch.
         let info = self.pointer.take().unwrap_or_default();
-        with_pointer_info(info, || self.dispatch_inner(widget, event, ctx))
+        with_pointer_info(info, || {
+            self.in_window(|input| input.dispatch_inner(widget, event, ctx))
+        })
     }
 
     fn dispatch_inner(

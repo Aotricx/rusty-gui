@@ -5,7 +5,9 @@ use crate::{
     AccessAction, AccessRole, Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse,
     FontWeight, IconName, Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton,
     OverlapPolicy, Point, Rect, SearchField, Semantics, Size, UiContext, Widget, WidgetId,
-    WidgetRole, font, overlay::AnchorPlacement, widget::keyboard_action,
+    WidgetRole, font,
+    overlay::{AnchorPlacement, window_viewport},
+    widget::keyboard_action,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -244,7 +246,7 @@ impl ModelSelector {
     fn max_list(&self, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;
         let cap = Self::row_h(ctx) * 7.;
-        match self.viewport {
+        match self.viewport.or_else(window_viewport) {
             Some(v) => {
                 cap.min((v.height - Self::row_h(ctx) - s.s2 * 4. - s.s4).max(Self::row_h(ctx)))
             }

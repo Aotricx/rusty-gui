@@ -354,7 +354,8 @@ pub(in crate::platform) mod desktop {
             } else {
                 bounds.inset(Insets::all(ctx.theme.spacing.s6))
             };
-            self.widget.layout(content, &ctx);
+            self.input
+                .layout(self.widget.as_mut(), bounds, content, &ctx);
             let panel = self.is_panel();
             let bg = if panel {
                 crate::Color::TRANSPARENT
@@ -502,7 +503,11 @@ pub(in crate::platform) mod desktop {
         ) -> (crate::LayoutNode, Option<WidgetId>) {
             let bounds = self.content_bounds();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let root = self.widget.layout(bounds, &ctx);
+            let Size { width, height } = self.size();
+            let window = Rect::new(0., 0., width, height);
+            let root = self
+                .input
+                .layout(self.widget.as_mut(), window, bounds, &ctx);
             let focused = HostInput::reading_focus(self.widget.as_ref(), &root, &ctx);
             (root, focused.filter(|_| !self.input.blurred))
         }
@@ -583,7 +588,10 @@ pub(in crate::platform) mod desktop {
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
             let bounds = self.content_bounds();
             let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            self.widget.layout(bounds, &ctx)
+            let Size { width, height } = self.size();
+            let window = Rect::new(0., 0., width, height);
+            self.input
+                .layout(self.widget.as_mut(), window, bounds, &ctx)
         }
     }
 

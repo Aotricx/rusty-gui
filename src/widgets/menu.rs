@@ -8,7 +8,8 @@ use super::{
 use crate::{
     AccessRole, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton, Pace, Point, Rect, Semantics,
-    Size, UiContext, Widget, WidgetId, WidgetRole, font, overlay::AnchorPlacement,
+    Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    overlay::{AnchorPlacement, window_viewport},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -217,6 +218,15 @@ impl MenuButton {
                         + hint
                         + 2. * (pad + s.s3),
                 );
+            }
+        }
+        if let (None, Some(window)) = (self.viewport, window_viewport()) {
+            // A menu that has to scroll stays beside its trigger while that leaves a usable list.
+            let above = self.anchor.y - window.y;
+            let below = window.bottom() - self.anchor.bottom();
+            let room = above.max(below) - 2. * s.s2;
+            if room >= super::pick_list::FEWEST_ROWS as f32 * ctx.control_height() + 2. * pad {
+                height = height.min(room);
             }
         }
         let popup = place(

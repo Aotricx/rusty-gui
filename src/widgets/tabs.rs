@@ -8,6 +8,7 @@ use crate::{
     AccessAction, AccessRole, Animated, Canvas, Color, ComboBox, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayerStack, LayoutNode, MouseButton, Point, Rect,
     ScrollPhase, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    overlay::window_viewport,
     scene::ImageData,
     widget::{keyboard_action, pointer_action},
 };
@@ -857,6 +858,7 @@ impl DocumentTabs {
         let menu = 6. * ctx.control_height() + 5. * super::option_gap(ctx) + 2. * s.s1 + s.s2;
         let view = self
             .viewport
+            .or_else(|| window_viewport().map(|w| Rect::new(r.x, w.y, r.width, w.height)))
             .unwrap_or(Rect::new(r.x, r.y, r.width, r.height + menu));
         let top = view.y.max(r.y - menu);
         Rect::new(

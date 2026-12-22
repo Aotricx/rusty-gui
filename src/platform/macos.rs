@@ -668,7 +668,9 @@ impl LiveState {
                 compact: window.compact,
                 focus_visible: input.focus_visible,
             };
-            window.layout = Some(widget.layout(content_bounds(window), &ctx));
+            let bounds = content_bounds(window);
+            let layout = input.layout(widget.as_mut(), window.viewport, bounds, &ctx);
+            window.layout = Some(layout);
             // Animations discovered during layout arm frames without another event.
             input.poll_wants_tick(widget.as_ref());
         }
@@ -1209,7 +1211,10 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
         let (resp, focus) = if input.blurred
             && (background || matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)))
         {
-            (widget.handle_event(event, &ctx), ctx.focused)
+            (
+                input.in_window(|_| widget.handle_event(event, &ctx)),
+                ctx.focused,
+            )
         } else {
             input.dispatch(widget.as_mut(), event, ctx)
         };
