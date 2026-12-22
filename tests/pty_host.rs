@@ -347,3 +347,39 @@ fn drop_hangs_up_members_left_behind_by_an_exited_leader() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(after > before, "{before} hang-ups before, {after} after");
 }
+
+#[test]
+fn terminals_open_while_others_close() {
+    // macOS answers some of these opens with an internal "open it again" code.
+    let openers: Vec<_> = (0..8)
+        .map(|_| {
+            std::thread::spawn(|| {
+                (0..60)
+                    .filter_map(|_| PosixPty::spawn("/usr/bin/true", &[], 20, 5).err())
+                    .map(|e| e.to_string())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let failures: Vec<_> = openers
+        .into_iter()
+        .flat_map(|t| t.join().expect("opener"))
+        .collect();
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn a_terminal_takes_ctrl_c_when_the_application_ignores_it() {
+    unsafe extern "C" {
+        fn signal(number: i32, handler: usize) -> usize;
+    }
+    // Ignoring the interrupt here stands for an application started in the background.
+    // SAFETY: 1 is SIG_IGN, and the previous handler is put back.
+    let before = unsafe { signal(2, 1) };
+    let pty = PosixPty::spawn_command(&sh("echo READY; exec sleep 300"), None);
+    unsafe { signal(2, before) };
+    let mut pty = pty.expect("spawn");
+    assert!(read_until(&mut pty, "READY", Duration::from_secs(5)).contains("READY"));
+    pty.write_all(b"\x03").expect("ctrl c");
+    assert_eq!(wait_exit(&mut pty).signal, Some(2));
+}

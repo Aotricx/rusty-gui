@@ -359,6 +359,7 @@ mod unix {
         fn grantpt(fd: c_int) -> c_int;
         fn unlockpt(fd: c_int) -> c_int;
         fn setsid() -> c_int;
+        fn signal(number: c_int, handler: usize) -> usize;
         #[cfg(target_os = "macos")]
         fn notify_is_valid_token(token: c_int) -> bool;
         fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
@@ -389,11 +390,29 @@ mod unix {
         // SAFETY: winsize is four consecutive unsigned shorts.
         check(unsafe { ioctl(master.as_raw_fd(), abi::SET_SIZE, ws.as_ptr()) })
     }
+    fn open_master() -> io::Result<c_int> {
+        /// Darwin's kernel-internal EREDRIVEOPEN: open it again. It reaches the caller when
+        /// terminals open and close at the same moment.
+        const OPEN_AGAIN: c_int = -6;
+        let mut tries = 0;
+        loop {
+            // SAFETY: the call takes no pointers.
+            let fd = unsafe { posix_openpt(2 | abi::NOCTTY | abi::CLOEXEC) };
+            let Err(error) = check(fd) else {
+                return Ok(fd);
+            };
+            let again = cfg!(target_vendor = "apple") && error.raw_os_error() == Some(OPEN_AGAIN);
+            if !again || tries == 200 {
+                return Err(error);
+            }
+            tries += 1;
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
     fn pair() -> io::Result<(File, File)> {
-        // SAFETY: take ownership only on success. File closes the descriptor
+        let fd = open_master()?;
+        // SAFETY: the descriptor is new and has no other owner. File closes it
         // on every subsequent failure path.
-        let fd = unsafe { posix_openpt(2 | abi::NOCTTY | abi::CLOEXEC) };
-        check(fd)?;
         let master = unsafe { File::from_raw_fd(fd) };
         // SAFETY: all operations use the live master descriptor. Set
         // FD_CLOEXEC and O_NONBLOCK before starting any child or reader.
@@ -516,6 +535,11 @@ mod unix {
             // SAFETY: stdin already refers to the slave, no allocation or locks.
             unsafe {
                 command.pre_exec(|| {
+                    // An ignored signal survives exec. Without this, an application started in the
+                    // background (or by nohup) opens terminals that ignore Ctrl+C or a hangup.
+                    for number in 1..32 {
+                        signal(number, 0);
+                    }
                     check(setsid())?;
                     check(ioctl(0, abi::SET_CTTY, 0 as c_int))
                 });
