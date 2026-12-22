@@ -11,11 +11,15 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Nobody attaches a debugger here. Without its data, over 200 test programs link much faster.
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
   check:
     name: ${{ matrix.os }} (stable)
-    timeout-minutes: 15
+    # Windows machines need 12 to 16 minutes for everything, depending on how busy they are.
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
