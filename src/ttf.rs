@@ -2,7 +2,7 @@
 //! anti-aliased scanline rasterizer.
 //!
 //! Supports `head`, `hhea`, `hmtx`, `maxp`, `loca` (16-bit & 32-bit), `glyf` (simple &
-//! compound glyphs), `cmap` (formats 4 & 12), and `kern` (format 0). Outlines are flattened
+//! compound glyphs), `cmap` (formats 4 & 12), and `kern` (pairs, in both layouts). Outlines are flattened
 //! adaptively from quadratic Bézier curves and rasterized using exact signed scanline area
 //! coverage for crisp, FreeType-grade anti-aliasing at any logical size and HiDPI scale.
 
@@ -49,6 +49,8 @@ pub struct TrueTypeFont {
     loca_off: usize,
     glyf_off: usize,
     cmap: Option<(u16, usize)>,
+    /// Height of a lowercase letter without strokes above it, 0 when the file does not say.
+    x_height: i16,
     kern_pairs: HashMap<(u16, u16), i16>,
 }
 
@@ -106,6 +108,11 @@ impl TrueTypeFont {
         let num_hmetrics = read_u16(&data, hhea_off + 34)?;
         let num_glyphs = read_u16(&data, maxp_off + 4)?;
 
+        let x_height = tables
+            .get(b"OS/2")
+            .filter(|(off, _)| read_u16(&data, *off).is_some_and(|version| version >= 2))
+            .and_then(|(off, _)| read_i16(&data, off + 86))
+            .unwrap_or(0);
         let mut kern_pairs = HashMap::new();
         if let Some(&(kern_off, _)) = tables.get(b"kern") {
             parse_kern_table(&data, kern_off, &mut kern_pairs);
@@ -123,6 +130,7 @@ impl TrueTypeFont {
             loca_off,
             glyf_off,
             cmap: Self::select_cmap(&data, cmap_off),
+            x_height,
             kern_pairs,
             data,
         })
@@ -150,6 +158,16 @@ impl TrueTypeFont {
     #[must_use]
     pub fn line_gap_px(&self, px_size: f32) -> f32 {
         (f32::from(self.line_gap) / self.units_per_em()) * px_size
+    }
+
+    /// Height of a lowercase letter such as `x`, in pixels at `px_size`.
+    #[must_use]
+    pub fn x_height_px(&self, px_size: f32) -> f32 {
+        if self.x_height > 0 {
+            f32::from(self.x_height) / self.units_per_em() * px_size
+        } else {
+            px_size * 0.5
+        }
     }
 
     /// Natural line height in pixels at `px_size`.
@@ -957,6 +975,44 @@ fn parse_kern_table(data: &[u8], kern_off: usize, out: &mut HashMap<(u16, u16), 
     let Some(version) = read_u16(data, kern_off) else {
         return;
     };
+    let mut budget = MAX_KERN_PAIRS;
+    let mut pairs = |at: usize, budget: &mut usize| {
+        let n_pairs = usize::from(read_u16(data, at).unwrap_or(0)).min(*budget);
+        *budget -= n_pairs;
+        let mut pair_pos = at + 8;
+        for _ in 0..n_pairs {
+            if let (Some(l), Some(r), Some(v)) = (
+                read_u16(data, pair_pos),
+                read_u16(data, pair_pos + 2),
+                read_i16(data, pair_pos + 4),
+            ) {
+                out.insert((l, r), v);
+            }
+            pair_pos += 6;
+        }
+    };
+    if version == 1 {
+        // Apple's own layout, which the faces macOS comes with use: wider headers, and flags for
+        // the unusual cases instead of for the usual one.
+        let num_tables = read_u32(data, kern_off + 4).unwrap_or(0).min(64);
+        let mut pos = kern_off + 8;
+        for _ in 0..num_tables {
+            let (Some(length), Some(coverage)) = (read_u32(data, pos), read_u16(data, pos + 4))
+            else {
+                break;
+            };
+            // Shorter than its own header, the next subtable would be this one again.
+            if length < 8 {
+                break;
+            }
+            // Vertical, across the line, for variations, or not a plain list of pairs.
+            if coverage & 0xe0ff == 0 {
+                pairs(pos + 8, &mut budget);
+            }
+            pos = pos.saturating_add(length as usize);
+        }
+        return;
+    }
     if version != 0 {
         return;
     }
@@ -964,7 +1020,6 @@ fn parse_kern_table(data: &[u8], kern_off: usize, out: &mut HashMap<(u16, u16), 
         return;
     };
     let mut pos = kern_off + 4;
-    let mut budget = MAX_KERN_PAIRS;
     for _ in 0..num_tables {
         let Some(length) = read_u16(data, pos + 2) else {
             break;
@@ -980,21 +1035,7 @@ fn parse_kern_table(data: &[u8], kern_off: usize, out: &mut HashMap<(u16, u16), 
         let is_horizontal = (coverage & 0x0001) != 0;
         let is_minimum = (coverage & 0x0002) != 0;
         if format == 0 && is_horizontal && !is_minimum {
-            if let Some(n_pairs) = read_u16(data, pos + 6) {
-                let mut pair_pos = pos + 14;
-                let n_pairs = usize::from(n_pairs).min(budget);
-                budget -= n_pairs;
-                for _ in 0..n_pairs {
-                    if let (Some(l), Some(r), Some(v)) = (
-                        read_u16(data, pair_pos),
-                        read_u16(data, pair_pos + 2),
-                        read_i16(data, pair_pos + 4),
-                    ) {
-                        out.insert((l, r), v);
-                    }
-                    pair_pos += 6;
-                }
-            }
+            pairs(pos + 6, &mut budget);
         }
         pos += usize::from(length);
     }
@@ -1150,6 +1191,20 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(font.is_some_and(|f| f.rasterize(2, 16., 0.).width == 0));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn both_layouts_of_kerning_pairs_are_read() {
+        let pair = [1u16, 6, 0, 0, 1, 1, (-90i16) as u16];
+        let microsoft = [&[0u16, 1, 0, 20, 1], &pair[..]].concat();
+        let apple = [&[1u16, 0, 0, 1, 0, 22, 0, 0], &pair[..]].concat();
+        let vertical = [&[1u16, 0, 0, 1, 0, 22, 0x8000, 0], &pair[..]].concat();
+        for (words, want) in [(microsoft, -90.), (apple, -90.), (vertical, 0.)] {
+            let kern = words.iter().flat_map(|v| v.to_be_bytes()).collect();
+            let font = parse(1000, &[testfont::square()], Some(kern));
+            let font = font.unwrap_or_else(|| panic!("the test font parses"));
+            assert_eq!(font.kerning_px(1, 1, 1000.), want, "{words:?}");
+        }
     }
 
     #[test]

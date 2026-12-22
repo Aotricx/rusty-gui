@@ -315,15 +315,14 @@ struct DynamicFace {
 static DYNAMIC: Mutex<Vec<DynamicFace>> = Mutex::new(Vec::new());
 static SELECTION: RwLock<[Option<Arc<LoadedFamily>>; 2]> = RwLock::new([None, None]);
 static CUSTOM: AtomicBool = AtomicBool::new(false);
-/// The role, slant and own family [`with_text_style`] and [`with_family`] set on this thread.
-pub(crate) fn text_style() -> (FontRole, FontStyle, Option<FamilyId>) {
+/// The role, slant, own family and room after each letter.
+pub(crate) type TextLook = (FontRole, FontStyle, Option<FamilyId>, f32);
+/// What [`with_text_style`], [`with_family`] and [`with_letter_spacing`] set on this thread.
+pub(crate) fn text_style() -> TextLook {
     CURRENT.get()
 }
 /// Runs `f` with everything [`text_style`] returned earlier.
-pub(crate) fn with_style<R>(
-    style: (FontRole, FontStyle, Option<FamilyId>),
-    f: impl FnOnce() -> R,
-) -> R {
+pub(crate) fn with_style<R>(style: TextLook, f: impl FnOnce() -> R) -> R {
     let previous = CURRENT.replace(style);
     let result = f();
     CURRENT.set(previous);
@@ -333,9 +332,12 @@ pub(crate) fn with_style<R>(
 /// A value that changes whenever the text system's output for the same string could change:
 /// font registration or the active role and style. Used by frame damage tracking.
 pub(crate) fn tracking_key() -> u64 {
-    let (role, style, family) = CURRENT.get();
+    let (role, style, family, spacing) = CURRENT.get();
     let family = family.map_or(0, |f| u64::from(f.0) + 1);
-    (GENERATION.load(Ordering::Relaxed) << 24)
+    // Spread over all bits: plain text has none, which leaves its key as it was.
+    let spacing = u64::from(spacing.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    spacing
+        ^ (GENERATION.load(Ordering::Relaxed) << 24)
         ^ (family << 8)
         ^ ((role as u64) << 4)
         ^ (style as u64)
@@ -344,8 +346,8 @@ pub(crate) fn tracking_key() -> u64 {
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    static CURRENT: Cell<(FontRole, FontStyle, Option<FamilyId>)> =
-        const { Cell::new((FontRole::Ui, FontStyle::Normal, None)) };
+    static CURRENT: Cell<TextLook> =
+        const { Cell::new((FontRole::Ui, FontStyle::Normal, None, 0.)) };
 }
 
 fn dynamic_face(slot: usize) -> Option<&'static TrueTypeFont> {
@@ -401,7 +403,7 @@ impl Chain {
             head_weight: weight,
             weight,
         };
-        let (role, style, own) = CURRENT.get();
+        let (role, style, own, _) = CURRENT.get();
         if let Some(chain) = own
             .and_then(named)
             .and_then(|f| Self::matched(&f, weight, style))
@@ -598,7 +600,7 @@ pub fn apply_settings(settings: &FontSettings) -> Vec<(FontRole, FontError)> {
 /// Runs `f` with every measurement, shaping and drawing call on this thread using `role` and
 /// `style`. Widgets that show code or terminal text wrap their layout and paint in this.
 pub fn with_text_style<R>(role: FontRole, style: FontStyle, f: impl FnOnce() -> R) -> R {
-    with_style((role, style, None), f)
+    with_style((role, style, None, 0.), f)
 }
 
 /// An installed family that single runs of text use beside the two [`FontRole`] families, such
@@ -655,7 +657,21 @@ pub fn load_family_from(family: &FontFamily) -> Result<FamilyId, FontError> {
 /// Runs `f` with every measurement, shaping and drawing call on this thread using `family` in
 /// `style`. Characters the family lacks come from the interface face, as in any other text.
 pub fn with_family<R>(family: FamilyId, style: FontStyle, f: impl FnOnce() -> R) -> R {
-    with_style((FontRole::Ui, style, Some(family)), f)
+    with_style((FontRole::Ui, style, Some(family), 0.), f)
+}
+
+/// Runs `f` with `spacing` logical pixels of extra room after every letter that is measured or
+/// drawn on this thread. Negative values bring letters closer. Text in a browser canvas, where
+/// the page measures, is not spaced. Use it inside [`with_family`] or [`with_text_style`], which
+/// begin without spacing.
+pub fn with_letter_spacing<R>(spacing: f32, f: impl FnOnce() -> R) -> R {
+    let (role, style, family, _) = CURRENT.get();
+    let spacing = if spacing.is_finite() {
+        spacing + 0.
+    } else {
+        0.
+    };
+    with_style((role, style, family, spacing), f)
 }
 
 /// Vertical measures of a face in logical pixels, as its file states them.
@@ -667,6 +683,8 @@ pub struct FontMetrics {
     pub descent: f32,
     /// Extra space the face asks for between lines.
     pub line_gap: f32,
+    /// Height of a lowercase `x`.
+    pub x_height: f32,
 }
 
 /// Measures of the face that [`with_text_style`] or [`with_family`] selects. Without a system
@@ -683,11 +701,13 @@ pub fn metrics(font_size: f32, weight: FontWeight) -> FontMetrics {
             ascent: font_size * 0.95,
             descent: font_size * 0.25,
             line_gap: 0.,
+            x_height: font_size * 0.5,
         },
         |f| FontMetrics {
             ascent: f.ascent_px(font_size),
             descent: -f.descent_px(font_size),
             line_gap: f.line_gap_px(font_size),
+            x_height: f.x_height_px(font_size),
         },
     )
 }
@@ -792,6 +812,7 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
     SHAPED_LINES.set(SHAPED_LINES.get() + 1);
     let mut host_measured = false;
     let chain = Chain::current(weight);
+    let spacing = CURRENT.get().3;
     let mut glyphs = Vec::with_capacity(text.len());
     let mut width = 0.;
     let mut previous = None;
@@ -822,6 +843,7 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                 native_bitmap(&text[start..end], font_size, weight, [255; 3])
             {
                 // CoreText draws this cluster, so no font file is read looking for it.
+                let advance = advance + spacing;
                 glyphs.push(ShapedGlyph {
                     cluster: start..end,
                     face_index: chain.head.or_else(primary).unwrap_or(usize::MAX),
@@ -871,6 +893,11 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                 hidden,
             });
             width += advance;
+        }
+        // Once for a letter with its marks, and not for characters that show nothing.
+        if let Some(last) = glyphs.last_mut().filter(|g| spacing != 0. && !g.hidden) {
+            last.advance += spacing;
+            width += spacing;
         }
         start = end;
     }

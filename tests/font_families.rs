@@ -473,3 +473,35 @@ fn metrics_put_the_baseline_where_text_is_drawn() {
     let twice = font::metrics(40., FontWeight::Regular);
     assert!((twice.ascent - m.ascent * 2.).abs() < 0.01);
 }
+
+#[test]
+fn letter_spacing_moves_every_letter_and_nothing_else() {
+    let _isolated = Isolated::new();
+    let plain = width("Quickly");
+    let (wide, middle, reached) = font::with_letter_spacing(2., || {
+        (
+            width("Quickly"),
+            font::char_x_offset("Quickly", 3, 16., FontWeight::Regular),
+            font::hit_test_x("Quickly", 1000., 16., FontWeight::Regular),
+        )
+    });
+    assert!((wide - plain - 14.).abs() < 0.01, "{plain} {wide}");
+    let before = font::char_x_offset("Quickly", 3, 16., FontWeight::Regular);
+    assert!((middle - before - 6.).abs() < 0.01, "{before} {middle}");
+    assert_eq!(reached, 7);
+    // A letter with its accent moves once, and other text on the thread not at all.
+    let accent = |spacing| font::with_letter_spacing(spacing, || width("e\u{301}x"));
+    assert!((accent(3.) - accent(0.) - 6.).abs() < 0.01);
+    assert_eq!(width("Quickly"), plain);
+    assert_eq!(
+        font::with_letter_spacing(f32::NAN, || width("Quickly")),
+        plain
+    );
+}
+
+#[test]
+fn metrics_include_a_lowercase_letter() {
+    let _isolated = Isolated::new();
+    let m = font::metrics(100., FontWeight::Regular);
+    assert!(m.x_height > 40. && m.x_height < m.ascent, "{m:?}");
+}

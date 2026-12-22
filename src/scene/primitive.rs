@@ -341,6 +341,8 @@ pub struct TextRun {
     pub slant: FontStyle,
     /// A family of its own, instead of that of the role.
     pub family: Option<font::FamilyId>,
+    /// Extra room after every letter.
+    pub spacing: f32,
 }
 
 impl TextRun {
@@ -362,19 +364,20 @@ impl TextRun {
             role: FontRole::Ui,
             slant: FontStyle::Normal,
             family: None,
+            spacing: 0.,
         }
     }
 
-    /// The run in the role and slant that [`font::with_text_style`] set on this thread.
+    /// The run in the look that [`font::with_text_style`] and its relatives set on this thread.
     #[must_use]
     pub(crate) fn styled(mut self) -> Self {
-        (self.role, self.slant, self.family) = font::text_style();
+        (self.role, self.slant, self.family, self.spacing) = font::text_style();
         self
     }
 
     /// Runs `f` in the role and slant of this run.
     pub(crate) fn with_style<R>(&self, f: impl FnOnce() -> R) -> R {
-        font::with_style((self.role, self.slant, self.family), f)
+        font::with_style((self.role, self.slant, self.family, self.spacing), f)
     }
 
     /// Computes conservative logical visual bounds including glyph overhang padding.
