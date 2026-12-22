@@ -1143,8 +1143,10 @@ impl Widget for CodeEditor {
         })
     }
 
+    /// Only edge scrolling needs every frame. The caret asks through its responses, like the
+    /// other text widgets, so a resting editor does not hold the window at the display rate.
     fn wants_tick(&self) -> bool {
-        self.ticking
+        self.auto.is_some()
     }
 }
 

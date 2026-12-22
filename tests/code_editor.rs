@@ -472,21 +472,29 @@ fn wrapping_scrolls_vertically_and_never_sideways() {
 fn blink_ticks_only_while_focused_and_stop_with_reduced_motion() {
     let mut e = CodeEditor::new("x", Lang::Plain);
     let dark = Theme::default_dark();
+    let tick = Event::Tick { dt_ms: 16. };
     let idle = ctx(&dark, None, false);
     e.layout(R, &idle);
-    assert!(!e.wants_tick());
+    assert!(!e.handle_event(&tick, &idle).request_tick);
     let focused = ctx(&dark, Some(e.id()), false);
-    e.handle_event(&Event::FocusGained, &focused);
+    assert!(
+        e.handle_event(&Event::FocusGained, &focused).request_tick,
+        "gaining focus starts the caret"
+    );
     e.layout(R, &focused);
-    assert!(e.wants_tick());
+    assert!(e.handle_event(&tick, &focused).request_tick);
+    assert!(
+        !e.wants_tick(),
+        "a resting caret is slow, so it must not hold the window at the display rate"
+    );
     let mut calm = Theme::default_dark();
     calm.motion.reduced = true;
     let c = ctx(&calm, Some(e.id()), false);
     e.layout(R, &c);
-    assert!(!e.wants_tick());
-    e.handle_event(&Event::FocusLost, &idle);
+    assert!(!e.handle_event(&tick, &c).request_tick);
+    assert!(!e.handle_event(&Event::FocusLost, &idle).request_tick);
     e.layout(R, &idle);
-    assert!(!e.wants_tick());
+    assert!(!e.handle_event(&tick, &idle).request_tick);
 }
 
 #[test]
