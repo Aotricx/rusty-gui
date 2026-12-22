@@ -263,14 +263,15 @@ fn horizontal_scroll_tracks_caret_and_clips_long_text() {
         2.0,
         false,
     );
+    // Focusing the field brings the caret at its end into view.
+    host.focused = Some(host.widget.id());
     let node = host.layout();
     assert!(
         host.widget.scroll_x() > 0.0,
         "caret at end of long text should scroll horizontally"
     );
 
-    // Focus and jump to Home: scroll_x should return to 0.
-    host.focused = Some(host.widget.id());
+    // Jump to Home: scroll_x should return to 0.
     host.dispatch(&key_down(Key::Home));
     assert_eq!(host.widget.caret(), 0);
     assert_eq!(host.widget.scroll_x(), 0.0);
@@ -645,6 +646,7 @@ fn edge_scroll_keeps_moving_across_wide_glyphs() {
 #[test]
 fn replacing_a_scrolled_value_refreshes_hit_testing_before_next_layout() {
     let mut h = field(&"old ".repeat(50));
+    h.dispatch(&key_down(Key::End));
     assert!(h.widget.scroll_x() > 0.);
     h.widget.set_value("new");
     let r = h.widget.text_rect();
@@ -983,4 +985,62 @@ fn wrapped_editor_lines_start_at_a_word_and_keep_the_space_editable() {
         }
     }
     assert!(wraps > 30, "the text must wrap: {wraps}");
+}
+
+/// A field that only shows a value (a saved command, a prompt in a settings form) starts at its
+/// first words. The caret, which begins at the end, comes into view once the field is used.
+#[test]
+fn a_long_value_shows_its_start_until_the_field_is_focused_or_edited() {
+    let long = "first words ".repeat(40);
+    for set_later in [false, true] {
+        let (mut field, mut area) = (TextBox::new(), TextEditor::new());
+        if !set_later {
+            field = field.with_value(long.clone());
+            area = area.with_value(long.clone());
+        }
+        let theme = Theme::default_dark;
+        let mut h = HeadlessHost::new(field, theme(), 240, 80, 2., false);
+        let mut a = HeadlessHost::new(area, theme(), 240, 120, 2., false);
+        h.layout();
+        a.layout();
+        if set_later {
+            h.widget.set_value("short");
+            h.widget.set_value(long.clone());
+            a.widget.set_value(long.clone());
+        }
+        // Neither a layout nor a resize is use.
+        for width in [240, 200] {
+            (h.width, a.width) = (width, width);
+            h.layout();
+            a.layout();
+            assert_eq!((h.widget.scroll_x(), a.widget.scroll_y()), (0., 0.));
+        }
+    }
+}
+
+#[test]
+fn using_a_long_field_brings_its_caret_into_view() {
+    let long = "first words ".repeat(40);
+    let host = || {
+        let field = TextBox::new().with_value(long.clone());
+        HeadlessHost::new(field, Theme::default_dark(), 240, 80, 2., false)
+    };
+    // Keyboard focus: the caret is at the end.
+    let mut h = host();
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h.layout();
+    assert!(h.widget.scroll_x() > 0.);
+    // An edit made by the application.
+    let mut h = host();
+    h.layout();
+    h.widget.set_caret(long.len());
+    assert!(h.widget.scroll_x() > 0.);
+    // A press goes to the letter that is drawn there, and the view stays put under it.
+    let mut h = host();
+    let r = h.layout().bounds;
+    h.dispatch(&pointer_down(Point::new(r.x + 40., r.center().y)));
+    h.layout();
+    assert_eq!(h.widget.scroll_x(), 0.);
+    assert!(h.widget.caret() < 10, "{}", h.widget.caret());
 }

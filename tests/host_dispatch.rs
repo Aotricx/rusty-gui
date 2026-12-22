@@ -274,13 +274,16 @@ fn textbox_edge_drag_arms_host_tick_and_committed_document_excludes_preedit() {
     });
     // Focused collapsed caret arms the blink tick.
     assert!(host.is_tick_armed());
-    // Drag past the left edge -> keeps tick armed for edge-drag auto-scroll.
-    host.dispatch(&Event::PointerMove(Point::new(bounds.x - 24.0, center.y)));
+    // Drag past the right edge, where text is hidden -> keeps tick armed for edge-drag auto-scroll.
+    host.dispatch(&Event::PointerMove(Point::new(
+        bounds.right() + 24.0,
+        center.y,
+    )));
     assert!(host.is_tick_armed());
     assert!(host.step_tick(16.0).is_some());
     // Releasing with a non-empty selection disarms both edge-drag and caret blink.
     host.dispatch(&Event::PointerUp {
-        pos: Point::new(bounds.x - 24.0, center.y),
+        pos: Point::new(bounds.right() + 24.0, center.y),
         button: MouseButton::Left,
         modifiers: Modifiers::default(),
     });

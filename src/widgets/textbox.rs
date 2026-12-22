@@ -44,6 +44,9 @@ pub struct TextField<const MULTILINE: bool> {
     blink_ms: f32,
     scroll_x: f32,
     scroll_y: f32,
+    /// Whether the view follows the caret. A field shows the start of its text until it is
+    /// focused or edited.
+    follows: bool,
     drag: Option<Point>,
     placeholder: String,
     label: Option<String>,
@@ -75,6 +78,7 @@ impl<const M: bool> TextField<M> {
             blink_ms: 0.,
             scroll_x: 0.,
             scroll_y: 0.,
+            follows: false,
             drag: None,
             placeholder: String::new(),
             label: None,
@@ -118,10 +122,10 @@ impl<const M: bool> TextField<M> {
         };
         self.scroll_x = 0.;
         self.scroll_y = 0.;
+        self.follows = false;
         self.blink_ms = 0.;
         if let Some(layout) = &self.layout {
             self.reflow(layout.font_size);
-            self.reveal();
         }
     }
 
@@ -200,9 +204,14 @@ impl<const M: bool> TextField<M> {
 
     /// Replaces the document, clearing history and clamping the previous caret.
     pub fn set_value(&mut self, value: impl Into<String>) {
-        let caret = self.caret();
+        let (caret, follows) = (self.caret(), self.follows);
         self.reset(value.into());
         self.set_caret(caret);
+        if !follows {
+            self.follows = false;
+            self.scroll_x = 0.;
+            self.scroll_y = 0.;
+        }
     }
 
     /// Directional (anchor, head) UTF-8 byte offsets, or None for a collapsed caret.
@@ -429,6 +438,7 @@ impl<const M: bool> TextField<M> {
 
     fn reveal(&mut self) {
         let Some(layout) = &self.layout else { return };
+        self.follows = true;
         let caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
         let (start, extent, total, available, scroll) = if M {
             (
@@ -731,6 +741,9 @@ impl<const M: bool> Widget for TextField<M> {
         self.caret_width = caret_width;
         if changed {
             self.reflow(super::copy_size(ctx));
+        }
+        let entered = !self.follows && ctx.is_focused(self.id);
+        if entered || (changed && self.follows) {
             self.reveal();
         }
         let kind = if M { "TextEditor" } else { "TextBox" };
