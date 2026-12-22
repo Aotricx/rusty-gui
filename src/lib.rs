@@ -33,6 +33,7 @@ pub mod input;
 pub mod ipc;
 pub mod layout;
 pub mod layout_engine;
+pub mod locale;
 pub mod markdown;
 pub mod net;
 pub mod offscreen;

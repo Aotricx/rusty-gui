@@ -12,6 +12,7 @@ mod frame_stats;
 pub mod headless;
 pub mod idle;
 pub mod keystore;
+pub(crate) mod locale;
 pub mod metrics;
 pub mod mic;
 mod motion;

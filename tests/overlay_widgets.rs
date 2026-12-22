@@ -322,7 +322,7 @@ fn calendar_pointer_keyboard_and_text() {
     w.layout(r, &c);
     w.handle_event(&Event::TextInput("2023-02-29".into()), &c);
     assert!(w.is_invalid());
-    assert!(find(&w.layout(r, &c), "Invalid date (YYYY-MM-DD)").is_some());
+    assert!(find(&w.layout(r, &c), "Invalid date (MM/DD/YYYY)").is_some());
     w.set_date(date("2024-01-31"));
     action(&mut w, r, "Calendar", &c);
     action(&mut w, r, "Next month", &c);

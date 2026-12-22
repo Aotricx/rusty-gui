@@ -1,4 +1,4 @@
-//! Interactive `DatePicker` with YYYY-MM-DD input and month calendar grid.
+//! Interactive `DatePicker` with a date field in the owner's format and a month calendar grid.
 use super::{
     Control, copy_size,
     dialog::{Layer, place, surface},
@@ -7,7 +7,7 @@ use super::{
 use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
     LayerStack, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, TextBox, UiContext,
-    Widget, WidgetId, WidgetRole,
+    Widget, WidgetId, WidgetRole, locale,
     overlay::{AnchorPlacement, without_window},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -149,24 +149,10 @@ impl SimpleDate {
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
 const WEEK: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const ERROR: &str = "Invalid date (YYYY-MM-DD)";
 
-/// Editable ISO field with a Sunday-first calendar. Arrow Down opens the
+/// Editable date field with a calendar. The field, the first day of the week and the names follow
+/// [`crate::locale`]; a date typed as YYYY-MM-DD is understood everywhere. Arrow Down opens the
 /// calendar, Page Up/Down changes month and Enter commits the highlighted day.
 pub struct DatePicker {
     layer: Layer,
@@ -185,6 +171,9 @@ pub struct DatePicker {
     weekdays: [Rect; 7],
     header: Rect,
     marked: Vec<SimpleDate>,
+    chosen: Option<SimpleDate>,
+    /// The [`locale::revision`] the field was written under.
+    written: u64,
 }
 impl Default for DatePicker {
     fn default() -> Self {
@@ -199,7 +188,7 @@ impl DatePicker {
         Self {
             field: TextBox::new()
                 .with_label("Date")
-                .with_placeholder("YYYY-MM-DD"),
+                .with_placeholder(locale::current().date_hint()),
             layer,
             toggle: Control::new(),
             anchor: Rect::ZERO,
@@ -215,6 +204,8 @@ impl DatePicker {
             weekdays: [Rect::ZERO; 7],
             header: Rect::ZERO,
             marked: vec![],
+            chosen: None,
+            written: locale::revision(),
         }
     }
     /// Sets the accessible name of the date field, normally its visible label (`"Due date"`).
@@ -236,7 +227,7 @@ impl DatePicker {
     /// Returns a valid typed or chosen date.
     #[must_use]
     pub fn date(&self) -> Option<SimpleDate> {
-        SimpleDate::parse_iso(self.field.value())
+        self.chosen
     }
     /// Sets a valid date and closes the popup. Invalid component values are ignored.
     pub fn set_date(&mut self, d: SimpleDate) {
@@ -244,10 +235,29 @@ impl DatePicker {
             return;
         }
         self.cursor = d;
-        self.field.set_value(d.format_iso());
-        self.field.set_caret(10);
+        self.chosen = Some(d);
+        self.write(d);
         self.field.set_error(false);
         self.close();
+    }
+    fn write(&mut self, d: SimpleDate) {
+        let text = locale::current().numeric_date(d);
+        let end = text.len();
+        self.field.set_value(text);
+        self.field.set_caret(end);
+    }
+    /// Writes the date again when the owner changed the format, so it keeps its meaning.
+    fn follow_locale(&mut self) {
+        let now = locale::revision();
+        if std::mem::replace(&mut self.written, now) != now {
+            self.field.set_placeholder(locale::current().date_hint());
+            if let Some(d) = self.chosen {
+                self.write(d);
+            }
+        }
+    }
+    fn error() -> String {
+        format!("Invalid date ({})", locale::current().date_hint())
     }
     /// Current field text, including incomplete input.
     #[must_use]
@@ -353,11 +363,13 @@ impl DatePicker {
         self.prev.bounds = Rect::new(header.x, header.y, h, h);
         self.next.bounds = Rect::new(header.right() - h, header.y, h, h);
         self.header = Rect::new(header.x + h, header.y, header.width - 2. * h, h);
-        let first = SimpleDate {
-            day: 1,
-            ..self.cursor
-        }
-        .weekday() as usize;
+        let first = locale::current().week_column(
+            SimpleDate {
+                day: 1,
+                ..self.cursor
+            }
+            .weekday(),
+        ) as usize;
         for (i, box_) in self.weekdays.iter_mut().enumerate() {
             *box_ = Rect::new(inner.x + i as f32 * dx, inner.y + dy, h, weekday_h);
         }
@@ -379,13 +391,14 @@ impl DatePicker {
     }
     fn navigate(&mut self, k: Key, ctx: &UiContext<'_>) -> bool {
         let d = self.cursor;
+        let column = i32::from(locale::current().week_column(d.weekday()));
         self.cursor = match k {
             Key::ArrowLeft => d.add_days(-1),
             Key::ArrowRight => d.add_days(1),
             Key::ArrowUp => d.add_days(-7),
             Key::ArrowDown => d.add_days(7),
-            Key::Home => d.add_days(-i32::from(d.weekday())),
-            Key::End => d.add_days(6 - i32::from(d.weekday())),
+            Key::Home => d.add_days(-column),
+            Key::End => d.add_days(6 - column),
             Key::PageUp => d.add_months(-1),
             Key::PageDown => d.add_months(1),
             Key::Enter | Key::Character(' ') => {
@@ -457,6 +470,7 @@ impl Widget for DatePicker {
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.follow_locale();
         let t = ctx.theme;
         let p = &t.palette;
         let h = ctx.control_height();
@@ -493,10 +507,10 @@ impl Widget for DatePicker {
                 WidgetRole::Text
             };
             root.children.push(
-                LayoutNode::new(self.error_id, ERROR, role, self.error_box)
+                LayoutNode::new(self.error_id, Self::error(), role, self.error_box)
                     .with_semantics(
                         Semantics::new(AccessRole::Alert)
-                            .named(ERROR)
+                            .named(Self::error())
                             .live(LivePoliteness::Assertive),
                     )
                     .with_contrast(p.text, p.bg, false),
@@ -538,7 +552,7 @@ impl Widget for DatePicker {
             label(
                 c,
                 self.error_box,
-                ERROR,
+                &Self::error(),
                 t.type_scale.label,
                 if p.danger.contrast_ratio(p.bg) >= 4.5 {
                     p.danger
@@ -634,7 +648,8 @@ impl Widget for DatePicker {
         }
         let result = self.field.handle_event(e, &self.field_context(ctx));
         if result.handled {
-            let date = self.date();
+            let date = locale::current().parse_date(self.field.value());
+            self.chosen = date;
             self.field
                 .set_error(!self.value().is_empty() && date.is_none());
             if let Some(d) = date {
@@ -665,6 +680,7 @@ impl DatePicker {
             );
         }
         let chosen = self.date();
+        let formats = locale::current();
         for (i, d) in self.days[..self.count()].iter().enumerate() {
             let day = i as u8 + 1;
             let selected = chosen == Some(SimpleDate { day, ..self.cursor });
@@ -677,7 +693,7 @@ impl DatePicker {
                 LayoutNode::new(d.id, day.to_string(), WidgetRole::Control, d.bounds)
                     .with_semantics(
                         Semantics::new(AccessRole::Button)
-                            .named(SimpleDate { day, ..self.cursor }.format_iso())
+                            .named(formats.full_date(SimpleDate { day, ..self.cursor }))
                             .selected(selected)
                             .described(
                                 if self
@@ -720,14 +736,11 @@ impl DatePicker {
                 )
             }
         }
-        let title = format!(
-            "{} {}",
-            MONTHS[self.cursor.month as usize - 1],
-            self.cursor.year
-        );
+        let formats = locale::current();
+        let title = formats.month_year(self.cursor);
         label(c, self.header, &title, t.type_scale.copy_lg, p.text, true);
-        for (text, r) in WEEK.iter().zip(self.weekdays) {
-            label(c, r, text, t.type_scale.label, p.muted, true)
+        for (day, r) in formats.week().into_iter().zip(self.weekdays) {
+            label(c, r, WEEK[day as usize], t.type_scale.label, p.muted, true)
         }
         let chosen = self.date();
         for (i, day) in self.days[..self.count()].iter().enumerate() {
@@ -769,7 +782,7 @@ impl DatePicker {
     }
 }
 
-/// A persistent, Sunday-first month calendar. Arrow keys move the cursor,
+/// A persistent month calendar whose weeks begin where [`crate::locale`] says. Arrow keys move the cursor,
 /// Page Up and Page Down change month, and Enter selects the highlighted day.
 pub struct Calendar {
     grid: DatePicker,

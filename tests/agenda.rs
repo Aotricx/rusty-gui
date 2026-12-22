@@ -151,7 +151,7 @@ fn every_opening_of_a_free_day_can_be_picked() {
             let late = tree
                 .children
                 .iter()
-                .find(|n| n.label == "16:30")
+                .find(|n| n.label == "4:30 PM")
                 .unwrap()
                 .bounds
                 .center();

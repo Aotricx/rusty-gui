@@ -1078,6 +1078,7 @@ mod win32 {
                     if let Some(reduced) = reduced_motion() {
                         self.host.update_motion(reduced);
                     }
+                    crate::locale::refresh();
                     result = None;
                 }
                 WM_TIMER if w == TIMER && self.timer != 0 => self.host.tick(),

@@ -66,10 +66,9 @@ impl Registry {
         list.push(Arc::downgrade(&handle.shared));
     }
 
-    fn request_redraw(&self) {
-        // Collected first: a notifier must not run under the list lock.
-        let handles: Vec<WindowHandle> = self
-            .0
+    /// Collected first: a notifier must not run under the list lock.
+    fn open(&self) -> Vec<WindowHandle> {
+        self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
@@ -78,10 +77,20 @@ impl Registry {
                     shared: w.upgrade()?,
                 })
             })
-            .collect();
-        for handle in handles {
+            .collect()
+    }
+
+    fn request_redraw(&self) {
+        for handle in self.open() {
             handle.request_redraw();
         }
+    }
+}
+
+/// Gives every open native window an [`Event::Wake`] and a repaint.
+pub(crate) fn wake_native_windows() {
+    for handle in NATIVE.open() {
+        handle.wake();
     }
 }
 

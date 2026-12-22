@@ -1,7 +1,7 @@
 //! Date-based scheduling and meeting responses for a host-supplied calendar.
 use super::agent::common::{Chrome, Doc, Model, Shell, Stop, metrics, model_widget, text_width};
 use crate::{
-    AccessRole, ButtonVariant, EventResponse, Point, Rect, Semantics, SimpleDate, UiContext,
+    AccessRole, ButtonVariant, EventResponse, Point, Rect, Semantics, SimpleDate, UiContext, locale,
 };
 
 /// Current response to a calendar invitation.
@@ -179,7 +179,10 @@ impl Model for Agenda {
         "Agenda"
     }
     fn semantics(&self) -> Semantics {
-        Semantics::new(AccessRole::Group).named(format!("Agenda for {}", self.date.format_iso()))
+        Semantics::new(AccessRole::Group).named(format!(
+            "Agenda for {}",
+            locale::current().full_date(self.date)
+        ))
     }
     fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
         let t = ctx.theme;
@@ -212,9 +215,10 @@ impl Model for Agenda {
             next += size + s.s2.max(m.gap);
         }
         y = rule_y + t.focus_width + s.s2;
+        let formats = locale::current();
         let start = if self.week {
             self.date
-                .add_days(-i32::from((self.date.weekday() + 6) % 7))
+                .add_days(-i32::from(formats.week_column(self.date.weekday())))
         } else {
             self.date
         };
@@ -223,7 +227,6 @@ impl Model for Agenda {
             if offset > 0 && date == start.add_days(offset - 1) {
                 break;
             }
-            let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.weekday() as usize];
             let range = self.on(date);
             let suffix = if range.is_empty() {
                 "    No meetings"
@@ -232,7 +235,7 @@ impl Model for Agenda {
             };
             d.text(
                 Rect::new(x, y, width, t.control_heights.xs),
-                &format!("{day}   {}{suffix}", date.format_iso()),
+                &format!("{}{suffix}", formats.full_date(date)),
                 m.copy,
                 p.text,
             );
@@ -260,9 +263,8 @@ impl Model for Agenda {
                     ""
                 };
                 let detail = format!(
-                    "{} – {}   ·   {status}{warning}",
-                    clock(item.start),
-                    clock(item.end)
+                    "{}   ·   {status}{warning}",
+                    formats.time_range(item.start, item.end)
                 );
                 y += d.para(x + s.s2, y, width - s.s2, &detail, m.label, p.muted) + s.s3;
                 if open {
@@ -408,9 +410,6 @@ impl Availability {
         self.selection.take()
     }
 }
-fn clock(n: u16) -> String {
-    format!("{:02}:{:02}", n / 60, n % 60)
-}
 impl Model for Availability {
     fn shell(&self) -> &Shell {
         &self.shell
@@ -422,8 +421,10 @@ impl Model for Availability {
         "Availability"
     }
     fn semantics(&self) -> Semantics {
-        Semantics::new(AccessRole::Group)
-            .named(format!("Available times for {}", self.day.format_iso()))
+        Semantics::new(AccessRole::Group).named(format!(
+            "Available times for {}",
+            locale::current().full_date(self.day)
+        ))
     }
     fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
         let t = ctx.theme;
@@ -434,10 +435,10 @@ impl Model for Availability {
         let x = o.x + m.pad;
         let mut y = o.y + m.pad;
         let width = (w - 2. * m.pad).max(0.);
+        let formats = locale::current();
         let label = format!(
-            "{} – {}    ·    {} min slots",
-            clock(self.hours.start),
-            clock(self.hours.end),
+            "{}    ·    {} min slots",
+            formats.time_range(self.hours.start, self.hours.end),
             self.duration
         );
         y += d.para(x, y, width, &label, m.copy, p.text) + s.s3;
@@ -468,7 +469,7 @@ impl Model for Availability {
             y += d.para(x, y, width, "No openings in working hours", m.copy, p.muted)
         } else {
             for r in &slots {
-                let name = clock(r.start);
+                let name = formats.minutes(r.start);
                 let b = (text_width(&name, m.copy) + s.s6).max(m.row).min(width);
                 if left > x && left + b > x + width {
                     left = x;
