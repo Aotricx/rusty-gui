@@ -910,6 +910,7 @@ impl Model for HandoffGraph {
         // The selected agent's wires lie on top.
         order.sort_by_key(|&k| picked == Some(wires[k].from) || picked == Some(wires[k].to));
         let mut labels: Vec<Rect> = Vec::new();
+        let mut names: Vec<(Rect, String, bool)> = Vec::new();
         for k in order {
             let wire = &wires[k];
             let points: Vec<Point> = plan.lines[k].iter().map(|q| shift(*q)).collect();
@@ -946,14 +947,18 @@ impl Model for HandoffGraph {
                     .all(|b| !b.overlaps(&r.inflate(s.s1), 0.));
                 // Half a word says nothing; the agent's own list has the whole name.
                 if clear && tw <= room {
-                    let edge = if strong { p.text } else { p.border };
-                    let line = (t.border_width(), edge);
-                    d.rect(r, th * 0.5, Some(p.surface_raised), Some(line));
-                    let ink = if strong { p.text } else { p.muted };
-                    d.text_center(r.inset(Insets::symmetric(s.s2, 0.)), &text, m.label, ink);
                     labels.push(r);
+                    names.push((r, text, strong));
                 }
             }
+        }
+        // Above every line, so that none runs through a word.
+        for (r, text, strong) in names {
+            let edge = if strong { p.text } else { p.border };
+            let line = (t.border_width(), edge);
+            d.rect(r, r.height * 0.5, Some(p.surface_raised), Some(line));
+            let ink = if strong { p.text } else { p.muted };
+            d.text_center(r.inset(Insets::symmetric(s.s2, 0.)), &text, m.label, ink);
         }
         let mut stops: Vec<usize> = (0..self.agents.len()).collect();
         // Reading order: columns from the left, then from the top.

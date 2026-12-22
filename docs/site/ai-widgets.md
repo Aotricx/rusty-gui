@@ -73,7 +73,8 @@ while let Some(event) = compare.take_event() {
 }
 ```
 
-- **States.** Each answer is `Waiting`, `Writing`, `Done`, `Stopped` or `Failed` with a reason. `with_blind(true)` hides the model names until the person has voted.
+- **States.** Each answer is `Waiting`, `Writing`, `Done`, `Stopped` or `Failed` with a reason. `with_blind(true)` hides the model names until the person has voted. An answer that starts again takes its vote back.
+- **Reading back.** `text(id)` is everything an answer has said so far, and `differences(id)` the passages only it has.
 - **Events.** `CompareEvent::Voted` with `AnswerVote::{Answer, Tie, Neither}`, or `None` when the vote was taken back, `Stop` and `Retry`.
 - **Keyboard.** Where answers are behind tabs, Left and Right change the tab.
 

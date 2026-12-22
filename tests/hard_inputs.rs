@@ -380,13 +380,20 @@ fn a_ring_reaches_every_control_without_a_pointer() {
                 Key::End,
             ];
             let mut dice = Dice(7);
-            for _ in 0..400 {
+            for step in 0..500 {
                 // Tab leaves at the end; come in again at the front.
                 if h.focused.is_none() {
                     h.focused = Some(h.widget.id());
                 }
                 h.dispatch(&Event::KeyDown {
-                    key: keys[dice.roll(keys.len())],
+                    // Once through with Tab and with the arrows, then anywhere.
+                    key: match step {
+                        0..60 => Key::Tab,
+                        60 => Key::Home,
+                        61..80 => Key::ArrowRight,
+                        80..100 => Key::ArrowDown,
+                        _ => keys[dice.roll(keys.len())],
+                    },
                     modifiers: Modifiers::default(),
                     keypad: false,
                 });
@@ -426,7 +433,7 @@ fn random_events_leave_every_widget_sound_and_at_rest() {
     each(|name, make| {
         for seed in 1..=6_u64 {
             let compact = seed % 2 == 0;
-            let mut dice = Dice(seed * 0x9e37_79b9_7f4a_7c15);
+            let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let mut h = host(make, "Harbor survey", &Theme::default_dark(), 420, compact);
             for _ in 0..500 {
                 let pos = Point::new(
