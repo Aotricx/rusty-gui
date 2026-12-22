@@ -214,6 +214,46 @@ impl<const M: bool> TextField<M> {
         }
     }
 
+    /// Takes the place of `earlier` on a screen that built its widgets again: the same
+    /// [`WidgetId`], and with the same text also its caret, selection, undo history, scroll offset
+    /// and open input method composition. When the owner changed the text meanwhile, the caret
+    /// stays at its character index, as after [`Self::set_value`]. Placeholder, label and state
+    /// flags are those of `self`. Returns whether the text was the same.
+    pub fn resume_from(&mut self, earlier: &Self) -> bool {
+        self.id = earlier.id;
+        self.hovered = earlier.hovered;
+        let same = self.value() == earlier.value();
+        if same {
+            self.editor = earlier.editor.clone();
+            self.blink_ms = earlier.blink_ms;
+            self.drag = earlier.drag;
+        } else {
+            self.reset_caret(earlier.caret());
+        }
+        self.layout = None;
+        self.caret_width = earlier.caret_width;
+        self.text_rect = earlier.text_rect;
+        self.bounds = earlier.bounds;
+        if let Some(layout) = &earlier.layout {
+            self.reflow(layout.font_size);
+        }
+        self.follows = earlier.follows;
+        if same {
+            (self.scroll_x, self.scroll_y) = (earlier.scroll_x, earlier.scroll_y);
+        } else if self.follows {
+            self.reveal();
+        }
+        if self.disabled {
+            self.set_disabled(true);
+        }
+        same
+    }
+
+    fn reset_caret(&mut self, char_index: usize) {
+        self.set_caret(char_index);
+        self.follows = false;
+    }
+
     /// Directional (anchor, head) UTF-8 byte offsets, or None for a collapsed caret.
     #[must_use]
     pub fn selection(&self) -> Option<(usize, usize)> {

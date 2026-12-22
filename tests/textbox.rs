@@ -1076,3 +1076,89 @@ fn a_long_hint_wraps_in_a_text_area_that_has_room() {
     assert_eq!(ink("Short", 160), 1);
     assert!(ink(hint, 160) >= 3, "{}", ink(hint, 160));
 }
+
+/// A screen that draws itself again builds a new field from its data. The person typing must not
+/// notice: caret, selection, undo and composition go on.
+#[test]
+fn a_rebuilt_field_goes_on_where_the_earlier_one_was() {
+    fn host(field: TextBox) -> HeadlessHost<TextBox> {
+        HeadlessHost::new(field, Theme::default_dark(), 220, 60, 2., false)
+    }
+    let long = "a long text that does not fit into this narrow field";
+    let mut first = host(TextBox::new().with_value(long));
+    let at = first.layout().bounds.center();
+    first.dispatch(&pointer_down(at));
+    first.dispatch(&pointer_up(at));
+    first.dispatch(&key_down(Key::End));
+    first.dispatch(&key_down(Key::ArrowLeft));
+    first.dispatch(&Event::TextInput("X".into()));
+    first.layout();
+    let text = first.widget.value().to_string();
+    let (caret, scroll) = (first.widget.caret(), first.widget.scroll_x());
+    assert_eq!(caret, long.chars().count());
+    assert!(scroll > 0.);
+
+    let mut next = TextBox::new()
+        .with_value(&text)
+        .with_placeholder("New hint");
+    assert!(next.resume_from(&first.widget));
+    let mut second = host(next);
+    second.focused = first.focused;
+    second.layout();
+    assert_eq!(second.widget.id(), first.widget.id());
+    assert_eq!(second.widget.placeholder(), "New hint");
+    assert_eq!(second.widget.caret(), caret);
+    assert!((second.widget.scroll_x() - scroll).abs() < 0.5);
+    second.dispatch(&Event::TextInput("Y".into()));
+    assert!(
+        second.widget.value().ends_with("XYd"),
+        "{}",
+        second.widget.value()
+    );
+    let undo = Modifiers {
+        meta: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    for _ in 0..2 {
+        second.dispatch(&Event::KeyDown {
+            key: Key::Character('z'),
+            keypad: false,
+            modifiers: undo,
+        });
+    }
+    assert_eq!(
+        second.widget.value(),
+        long,
+        "undo reaches back past the rebuild"
+    );
+
+    // The owner put something else there: its text wins, the caret stays close.
+    let mut changed = TextBox::new().with_value("short");
+    assert!(!changed.resume_from(&second.widget));
+    assert_eq!((changed.value(), changed.caret()), ("short", 5));
+}
+
+#[test]
+fn a_rebuilt_field_keeps_its_selection_and_open_composition() {
+    use rusty_gui::ImeEvent;
+    let mut first = TextEditor::new().with_value("one two");
+    first.select_all();
+    let mut next = TextEditor::new().with_value("one two");
+    assert!(next.resume_from(&first));
+    assert_eq!(next.selected_text(), "one two");
+
+    let mut host = HeadlessHost::new(first, Theme::default_dark(), 220, 90, 2., false);
+    let at = host.layout().bounds.center();
+    host.dispatch(&pointer_down(at));
+    host.dispatch(&pointer_up(at));
+    host.dispatch(&Event::Ime(ImeEvent::Start));
+    host.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "ni".into(),
+        selection: Some(2..2),
+        replacement: None,
+    }));
+    let mut next = TextEditor::new().with_value(host.widget.value());
+    assert!(next.resume_from(&host.widget));
+    assert!(next.composition().is_some());
+}
