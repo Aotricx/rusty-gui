@@ -1627,6 +1627,8 @@ struct Recorder<'a> {
     // vocabulary cannot express a drawing operation.
     needs_pixels: Option<&'a PixelFlag>,
     clip_stack: Vec<Rect>,
+    /// Physical pixels per logical one where the recording is shown.
+    scale: f32,
 }
 
 /// Frames a window that needed pixels paints directly before it is recorded again.
@@ -1666,8 +1668,7 @@ impl PixelMemory {
 /// Records `paint` as a native frame, or says which drawing call needs pixels. `blurs` is whether
 /// the renderer blurs backdrops.
 pub(crate) fn record_layers(
-    width: f32,
-    height: f32,
+    (width, height, scale): (f32, f32, f32),
     background: Color,
     blurs: bool,
     paint: impl FnOnce(&mut Canvas<'_>),
@@ -1677,7 +1678,7 @@ pub(crate) fn record_layers(
         at: std::cell::Cell::new(None),
         blurs,
     };
-    let mut canvas = Canvas::record(&mut builder, width, height);
+    let mut canvas = Canvas::record_scaled(&mut builder, width, height, scale);
     if let Target::Record(r) = &mut canvas.target {
         r.needs_pixels = Some(&needs_pixels);
     }
@@ -1712,8 +1713,7 @@ pub(crate) fn record_native(
         return None;
     }
     let scene = record_layers(
-        size.width,
-        size.height,
+        (size.width, size.height, ctx.scale_factor),
         background,
         cfg!(target_os = "macos"),
         |c| widget.paint(c, ctx),
@@ -1829,7 +1829,7 @@ impl<'a> Canvas<'a> {
     pub fn scale_factor(&self) -> f32 {
         match &self.target {
             Target::Pixmap(r) => r.scale_factor(),
-            Target::Record(_) => 1.0,
+            Target::Record(r) => r.scale,
         }
     }
     /// Captures a pixel-only operation as an image for scene replay.
@@ -1841,7 +1841,7 @@ impl<'a> Canvas<'a> {
         let Some(region) = bounds.intersection(&self.current_clip()) else {
             return;
         };
-        if let Some((pix, area)) = render_layer(region, 1., draw) {
+        if let Some((pix, area)) = render_layer(region, self.scale_factor(), draw) {
             if let Some(image) = ImageData::new(pix.width, pix.height, pix.data) {
                 self.draw_image(&image, area, area, CornerRadii::all(0.), 1.);
             }
@@ -1930,11 +1930,19 @@ impl<'a> Canvas<'a> {
     ///
     /// `width` and `height` are the logical surface size and form the initial clip.
     pub fn record(scene: &'a mut SceneBuilder, width: f32, height: f32) -> Self {
+        Self::record_scaled(scene, width, height, 1.0)
+    }
+
+    /// [`Self::record`] for a surface with `scale` physical pixels per logical one.
+    /// [`Self::scale_factor`] reports it, so what a widget draws or caches per device pixel is as
+    /// fine as on a pixmap canvas.
+    pub fn record_scaled(scene: &'a mut SceneBuilder, width: f32, height: f32, scale: f32) -> Self {
         Self {
             target: Target::Record(Recorder {
                 scene,
                 needs_pixels: None,
                 clip_stack: vec![Rect::new(0.0, 0.0, width, height)],
+                scale,
             }),
         }
     }
@@ -2348,6 +2356,21 @@ mod shaping_tests {
     }
 
     #[test]
+    fn a_recording_reports_the_scale_it_is_shown_at() {
+        // Widgets step by device pixel and cache icons at this scale. Reporting 1 made both
+        // coarse on a Retina display, but only while the window was drawn on the GPU.
+        let scales = std::cell::RefCell::new(Vec::new());
+        let note = |c: &Canvas<'_>| scales.borrow_mut().push(c.scale_factor());
+        let area = Rect::new(10., 10., 40., 40.);
+        let scene = record_layers((100., 80., 2.), Color::WHITE, true, |c| {
+            note(c);
+            c.draw_with_opacity(area, 0.5, |c| note(c));
+        });
+        assert!(scene.is_ok());
+        assert_eq!(*scales.borrow(), [2., 2.]);
+    }
+
+    #[test]
     fn a_window_that_needed_pixels_is_recorded_again_only_rarely() {
         let key = (crate::WidgetId::from_raw(1), 1);
         let mut memory = PixelMemory::default();
@@ -2362,7 +2385,7 @@ mod shaping_tests {
     #[test]
     fn a_layer_that_moves_scales_and_fades_records_without_pixels() {
         let record = |transform| {
-            record_layers(100., 80., Color::WHITE, true, |c| {
+            record_layers((100., 80., 1.), Color::WHITE, true, |c| {
                 c.draw_layer(Rect::new(10., 10., 50., 40.), transform, 0.5, |c| {
                     c.fill_rect(Rect::new(10., 10., 30., 20.), Color::rgb(200, 0, 0));
                     c.fill_rect(Rect::new(20., 20., 30., 20.), Color::rgb(200, 0, 0));
@@ -2402,7 +2425,7 @@ mod shaping_tests {
         // A rotation is resampled by the painter.
         assert!(record(crate::Transform2D::rotate(0.2)).is_err());
         // An invisible layer costs nothing.
-        let hidden = record_layers(100., 80., Color::WHITE, true, |c| {
+        let hidden = record_layers((100., 80., 1.), Color::WHITE, true, |c| {
             c.draw_with_opacity(Rect::new(0., 0., 9., 9.), 0., |_| unreachable!());
         });
         assert!(hidden.is_ok_and(|s| s.commands.is_empty()));
@@ -2416,7 +2439,7 @@ mod shaping_tests {
             let at = Point::new(4., 30.);
             c.draw_text_styled("il code", at, 14., Regular, Color::BLACK, (Mono, Italic));
         };
-        let scene = record_layers(100., 60., Color::WHITE, true, paint).unwrap_or_default();
+        let scene = record_layers((100., 60., 1.), Color::WHITE, true, paint).unwrap_or_default();
         assert_eq!(scene.commands.len(), 2);
         let mut replayed = Pixmap::new(100, 60, 2.);
         crate::renderer::CpuRenderer::replay_to_canvas(&scene, &mut replayed.canvas());

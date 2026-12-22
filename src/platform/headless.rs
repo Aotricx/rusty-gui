@@ -336,7 +336,12 @@ impl<W: Widget> HeadlessHost<W> {
         let mut builder = SceneBuilder::with_background(self.theme.palette.bg);
         {
             let ctx = self.context();
-            let mut canvas = Canvas::record(&mut builder, self.width as f32, self.height as f32);
+            let mut canvas = Canvas::record_scaled(
+                &mut builder,
+                self.width as f32,
+                self.height as f32,
+                ctx.scale_factor,
+            );
             self.widget.paint(&mut canvas, &ctx);
         }
         (builder.finish(), changed)
@@ -348,8 +353,8 @@ impl<W: Widget> HeadlessHost<W> {
     pub fn pixel_reading_call(&mut self) -> Option<&'static std::panic::Location<'static>> {
         self.compute_layout();
         let ctx = self.context();
-        let (width, height) = (self.width as f32, self.height as f32);
-        crate::paint::record_layers(width, height, self.theme.palette.bg, true, |canvas| {
+        let size = (self.width as f32, self.height as f32, ctx.scale_factor);
+        crate::paint::record_layers(size, self.theme.palette.bg, true, |canvas| {
             self.widget.paint(canvas, &ctx);
         })
         .err()

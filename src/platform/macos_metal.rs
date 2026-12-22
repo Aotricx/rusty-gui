@@ -2545,7 +2545,7 @@ mod tests {
                 );
             }
         };
-        let scene = crate::paint::record_layers(48., 48., Color::WHITE, true, paint)
+        let scene = crate::paint::record_layers((48., 48., 2.), Color::WHITE, true, paint)
             .map_err(|_| "styled text must not need pixels")?;
         let (got, _) = gpu.render(&scene, &[]).ok_or("render")?;
         let mut cpu = Pixmap::new(48, 48, 2.);
@@ -2592,7 +2592,7 @@ mod tests {
                 c.blur_backdrop(rect, crate::CornerRadii::all(corner), radius);
                 c.fill_rect(Rect::new(20., 20., typed, 4.), Color::BLACK);
             };
-            let scene = crate::paint::record_layers(48., 48., Color::WHITE, true, paint)
+            let scene = crate::paint::record_layers((48., 48., 2.), Color::WHITE, true, paint)
                 .map_err(|_| "a blur must not need pixels")?;
             let (got, groups) = gpu.render(&scene, &[]).ok_or("render")?;
             assert_eq!(groups, renders, "radius {radius} typed {typed}");
@@ -2642,7 +2642,7 @@ mod tests {
                 });
             };
             let background = Color::rgb(90, 120, 150);
-            let scene = crate::paint::record_layers(48., 48., background, true, layer)
+            let scene = crate::paint::record_layers((48., 48., 2.), background, true, layer)
                 .map_err(|_| "a group must not need pixels")?;
             let (got, groups) = gpu.render(&scene, &[]).ok_or("render")?;
             assert_eq!(groups, if scale == 1. && rise == 0. { 2 } else { 0 });
@@ -2675,7 +2675,7 @@ mod tests {
             return Ok(());
         };
         let shows = |first: Color, second: Color, opacity: f32| {
-            crate::paint::record_layers(48., 48., Color::WHITE, true, |c| {
+            crate::paint::record_layers((48., 48., 2.), Color::WHITE, true, |c| {
                 c.draw_layer(PANEL, entrance(0.96 + opacity * 0.04, 0.), opacity, |c| {
                     panel(c, first);
                 });
@@ -2724,17 +2724,18 @@ mod tests {
         let mut tracker = crate::scene::DamageTracker::new();
         for step in 0_u8..12 {
             let t = f32::from(step) / 8.;
-            let scene = crate::paint::record_layers(48., 48., Color::rgb(30, 40, 50), true, |c| {
-                c.fill_rect(Rect::new(2., 30., 30., 12.), Color::rgba(200, 90, 20, 200));
-                // Gone at the end, at rest for the frames before that.
-                if step < 11 {
-                    let t = t.min(1.);
-                    c.draw_layer(PANEL, entrance(0.9 + t * 0.1, 5. - t * 5.), t, |c| {
-                        panel(c, Color::rgb(200, 0, 0));
-                    });
-                }
-            })
-            .map_err(|_| "record")?;
+            let scene =
+                crate::paint::record_layers((48., 48., 2.), Color::rgb(30, 40, 50), true, |c| {
+                    c.fill_rect(Rect::new(2., 30., 30., 12.), Color::rgba(200, 90, 20, 200));
+                    // Gone at the end, at rest for the frames before that.
+                    if step < 11 {
+                        let t = t.min(1.);
+                        c.draw_layer(PANEL, entrance(0.9 + t * 0.1, 5. - t * 5.), t, |c| {
+                            panel(c, Color::rgb(200, 0, 0));
+                        });
+                    }
+                })
+                .map_err(|_| "record")?;
             let rects = crate::renderer::damage_pixel_rects(
                 &tracker.compute(&scene),
                 2.,

@@ -158,11 +158,13 @@ impl Canvas<'_> {
             return None;
         }
         let mut group = SceneBuilder::with_background(Color::TRANSPARENT);
+        let scale = r.scale;
         draw(&mut Canvas {
             target: super::Target::Record(super::Recorder {
                 scene: &mut group,
                 needs_pixels: Some(needs_pixels),
                 clip_stack: vec![bounds],
+                scale,
             }),
         });
         let group = CompositePrim::new(bounds, transform, opacity, Arc::new(group.finish()));

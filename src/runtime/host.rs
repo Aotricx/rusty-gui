@@ -1145,7 +1145,7 @@ impl<A: Application> ApplicationHost<A> {
         let bg = self.theme().palette.bg;
         let mut scene = SceneBuilder::with_background(bg);
         {
-            let mut canvas = Canvas::record(&mut scene, width as f32, height as f32);
+            let mut canvas = Canvas::record_scaled(&mut scene, width as f32, height as f32, scale);
             self.draw(&mut canvas);
         }
         self.paint_pending.set(false);
@@ -1161,7 +1161,7 @@ impl<A: Application> ApplicationHost<A> {
             self.frame_times.borrow_mut().record(started.elapsed());
         }
         scene.with_layer(devtools::LAYER, |scene| {
-            let mut canvas = Canvas::record(scene, width as f32, height as f32);
+            let mut canvas = Canvas::record_scaled(scene, width as f32, height as f32, scale);
             self.draw_devtools(&mut canvas);
         });
         let scene = scene.finish();
