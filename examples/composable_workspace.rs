@@ -139,7 +139,11 @@ impl Studio {
             Panel::new("Effects", "Signal chain", Scrollable::new(rack)),
         );
         let gain = Themer::new(
-            Panel::new("Gain", "", VerticalSlider::new(0., 100., 68.)),
+            Panel::new(
+                "Gain",
+                "",
+                VerticalSlider::new(0., 100., 68.).with_label("Gain"),
+            ),
             if light {
                 Theme::default_dark()
             } else {

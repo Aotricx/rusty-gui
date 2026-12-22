@@ -78,12 +78,16 @@ impl Showcase {
             divider: 0.,
             title: TextBox::new().with_placeholder("Untitled project"),
             team: PickList::new(["Design studio", "Editorial", "Research", "Production"]),
-            notes: TextEditor::new().with_placeholder("Add project notes"),
+            notes: TextEditor::new()
+                .with_label("Notes")
+                .with_placeholder("Add project notes"),
             alerts: Checkbox::new("Notify team"),
             sync: Switch::new("Auto-sync"),
             private: Radio::new("Private"),
             public: Radio::new("Public"),
-            slider: Slider::new(0., 100., 0.).with_step(5.),
+            slider: Slider::new(0., 100., 0.)
+                .with_label("Completion")
+                .with_step(5.),
             progress: ProgressBar::new(0., 100.),
             clear: Button::new("Clear notes").with_variant(ButtonVariant::Danger),
             reset: Button::new("Revert").with_variant(ButtonVariant::Ghost),

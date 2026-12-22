@@ -80,6 +80,7 @@ impl Showcase {
                 TextSpan::new("a link").link(1).weight(FontWeight::SemiBold),
             ]),
             editor: TextEditor::new()
+                .with_label("Reply")
                 .with_frameless(true)
                 .with_placeholder("Write a reply")
                 .with_value(
