@@ -2,11 +2,7 @@
 use rusty_gui::{ImageError, platform::pictures};
 
 const WEBP: &[u8] = include_bytes!("fixtures/corners-24x16.webp");
-const LOSSY: &[u8] = include_bytes!("fixtures/corners-lossy-24x16.webp");
 const AVIF: &[u8] = include_bytes!("fixtures/corners-24x16.avif");
-const MOVING: &[u8] = include_bytes!("fixtures/two-frames-24x16.webp");
-/// 38 bytes that claim 80 million pixels.
-const HUGE: &[u8] = include_bytes!("fixtures/huge-16000x5000.webp");
 const MANY: usize = 64_000_000;
 
 #[test]
@@ -42,6 +38,11 @@ fn a_system_without_a_decoder_says_so() {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
+
+    const LOSSY: &[u8] = include_bytes!("fixtures/corners-lossy-24x16.webp");
+    const MOVING: &[u8] = include_bytes!("fixtures/two-frames-24x16.webp");
+    /// 38 bytes that claim 80 million pixels.
+    const HUGE: &[u8] = include_bytes!("fixtures/huge-16000x5000.webp");
 
     fn near(got: &[u8], want: [u8; 4], by: u8) -> bool {
         got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= by)
