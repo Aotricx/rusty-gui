@@ -68,7 +68,7 @@ Every single demo below is recorded live through `HeadlessHost` at 20 fps — ze
 <table>
   <tr>
     <td width="50%"><img src="docs/assets/demos/companion.gif" alt="One character acting out ten states of an agent"></td>
-    <td width="50%"><img src="docs/assets/demos/companion-crew.gif" alt="Four characters handing work to each other"></td>
+    <td width="50%"><img src="docs/assets/demos/companion-crew.gif" alt="Three characters handing work to each other"></td>
   </tr>
   <tr>
     <td align="center"><b>Companion</b><br><code>cargo run --release --example companions</code><br><sub>Six original species act out ten agent states, follow the pointer and like to be petted</sub></td>

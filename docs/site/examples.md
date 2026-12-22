@@ -58,7 +58,7 @@ alt: One character listens, thinks, works, asks, is happy, loses the thread, apo
 caption: `companions` shows six species of characters, a bubble, a crew, reactions and a celebration. [Guide to characters](characters.md).
 
 name: companion-crew
-alt: Four characters stand side by side. An envelope flies from one to the next and both turn to it
+alt: Three characters stand side by side. A folder flies from one to the next and both watch it
 caption: A crew hands work to each other in the gallery's Characters section.
 
 name: handoff-graph

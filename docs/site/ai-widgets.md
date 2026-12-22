@@ -40,7 +40,7 @@ To compare two versions of a file use `DiffView`.
 ```shot
 name: widget-response-compare
 frame: window
-alt: Two answers side by side with time and cost bars. Passages that only one answer has are underlined
+alt: Two answers with time and cost bars. Passages that only one answer has are underlined
 ```
 
 ```video
@@ -94,7 +94,8 @@ use rusty_gui::prelude::*;
 
 let mut view = TokenView::new(vec![
     ScoredToken::new("Use a", 0.98),
-    ScoredToken::new(" lock", 0.41).with_alternatives([(" queue", 0.33), (" flag", 0.1)]),
+    ScoredToken::new(" lock", 0.41)
+        .with_alternatives([(" queue", 0.33), (" flag", 0.1)]),
 ])
 .with_branching(true);
 view.push_token(ScoredToken::new(".", 0.97));
@@ -289,7 +290,10 @@ caption: A patch, one missing test sent back, and the approval.
 use rusty_gui::prelude::*;
 
 let mut graph = HandoffGraph::new(
-    vec![HandoffAgent::new("plan", "Planner"), HandoffAgent::new("build", "Builder")],
+    vec![
+        HandoffAgent::new("plan", "Planner"),
+        HandoffAgent::new("build", "Builder"),
+    ],
     vec![Handoff::new("plan", "build", "Endpoint plan")],
 );
 graph.set_agent("build", ActivityState::Working, "Adds the endpoint");
@@ -327,7 +331,9 @@ caption: Playing the steps of a refund.
 ```rust
 use rusty_gui::prelude::*;
 
-let mut steps = ComputerSteps::new(vec![]).with_title("Refund an order").with_running(true);
+let mut steps = ComputerSteps::new(vec![])
+    .with_title("Refund an order")
+    .with_running(true);
 steps.push(ComputerStep::new(StepAction::Open("shop.example.com".into())));
 steps.push(
     ComputerStep::new(StepAction::Click("Orders".into()))
