@@ -4,6 +4,8 @@ use super::{Canvas, PixelBounds, Pixmap, blend_rgba};
 use crate::color::Color;
 use crate::geometry::{Point, Rect};
 use crate::graphics::Transform2D;
+use crate::scene::{CompositePrim, SceneBuilder};
+use std::sync::Arc;
 
 /// Upper bound on the physical pixels of one offscreen layer (guards runaway allocations).
 const MAX_LAYER_PIXELS: u64 = 64 * 1024 * 1024;
@@ -122,13 +124,51 @@ impl Canvas<'_> {
                 return;
             }
         }
-        if self.require_pixels() {
+        let Some(draw) = self.record_layer(bounds, transform, opacity, draw) else {
             return;
-        }
+        };
         let scale = self.scale_factor();
         if let Some((layer, area)) = render_layer(bounds, scale, draw) {
             self.draw_pixmap_transformed(&layer, area, transform, opacity);
         }
+    }
+
+    /// Records the layer as a group when a native host draws the recording. Gives `draw` back when
+    /// this canvas needs its pixels now.
+    #[track_caller]
+    fn record_layer<F: FnOnce(&mut Canvas<'_>)>(
+        &mut self,
+        bounds: Rect,
+        transform: Transform2D,
+        opacity: f32,
+        draw: F,
+    ) -> Option<F> {
+        let super::Target::Record(r) = &mut self.target else {
+            return Some(draw);
+        };
+        let Some(needs_pixels) = r.needs_pixels else {
+            return Some(draw);
+        };
+        if bounds.is_empty() || !opacity.is_finite() || opacity <= 0.0 {
+            return None;
+        }
+        if !CompositePrim::takes(bounds, transform) {
+            self.require_pixels();
+            return None;
+        }
+        let mut group = SceneBuilder::with_background(Color::TRANSPARENT);
+        draw(&mut Canvas {
+            target: super::Target::Record(super::Recorder {
+                scene: &mut group,
+                needs_pixels: Some(needs_pixels),
+                clip_stack: vec![bounds],
+            }),
+        });
+        let group = CompositePrim::new(bounds, transform, opacity, Arc::new(group.finish()));
+        if let Some(group) = group {
+            r.scene.composite(group);
+        }
+        None
     }
 
     /// Paints `draw` offscreen and composites it with `opacity` (a group fade).

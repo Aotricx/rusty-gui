@@ -4,6 +4,7 @@ use crate::color::Color;
 use crate::core::{ClipId, LayerId, TransformId};
 use crate::geometry::{CornerRadii, Point, Rect};
 use crate::scene::batch::{Batch, build_batches};
+use crate::scene::composite::CompositePrim;
 use crate::scene::primitive::{
     CirclePrim, ImagePrim, LinePrim, Primitive, Quad, Shadow, TextRun, point_is_finite,
     rect_is_finite, translate_rect,
@@ -350,6 +351,7 @@ fn shift_primitive(primitive: &Primitive, delta: Point, exact: bool) -> Option<P
             },
             ..i.clone()
         }),
+        Primitive::Composite(c) => Primitive::Composite(c.shifted(delta, exact)?),
     })
 }
 
@@ -566,6 +568,11 @@ impl SceneBuilder {
     /// Records a textured RGBA8 image quad.
     pub fn image(&mut self, image: ImagePrim) {
         self.push_primitive(Primitive::Image(image));
+    }
+
+    /// Records a group composited as one unit.
+    pub fn composite(&mut self, group: CompositePrim) {
+        self.push_primitive(Primitive::Composite(group));
     }
 
     fn fragment_context(&self) -> FragmentContext {

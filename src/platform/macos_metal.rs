@@ -434,8 +434,36 @@ struct DrawList {
     images: Vec<Id>,
     /// Number of draw instances skipped texture re-uploads for (cache hits).
     cache_hits: usize,
+    /// Groups to render into their textures before this list draws them.
+    layers: Vec<LayerJob>,
 }
+
+/// A group whose texture is out of date.
+struct LayerJob {
+    texture: Id,
+    size: [f32; 2],
+    clear: Color,
+    list: DrawList,
+}
+
 impl DrawList {
+    /// Moves everything `[x, y]` pixels up and to the left, into a texture that starts there.
+    fn shift_back(&mut self, [x, y]: [f32; 2]) {
+        for i in self.batches.iter_mut().flat_map(|b| &mut b.instances) {
+            i.bounds[0] -= x;
+            i.bounds[1] -= y;
+            for (edge, by) in i.clip.iter_mut().zip([x, y, x, y]) {
+                *edge -= by;
+            }
+            // The radii of a line are its endpoints.
+            if i.params[2] > 0. {
+                for (end, by) in i.radii.iter_mut().zip([x, y, x, y]) {
+                    *end -= by;
+                }
+            }
+        }
+    }
+
     fn image(&mut self, texture: Id, instance: Instance) {
         let index = self.images.len();
         self.images.push(texture);
@@ -462,8 +490,65 @@ impl DrawList {
 struct ImageCache {
     entries: std::collections::HashMap<usize, (std::sync::Arc<crate::scene::ImageData>, Owned)>,
     bytes: usize,
+    /// Rendered groups of the last frame. All frame slots share them: the queue runs the passes
+    /// that write and read a texture in order.
+    layers: Vec<LayerTexture>,
 }
 const IMAGE_CACHE_BYTES: usize = 128 << 20;
+
+/// The pixels of one composited group.
+struct LayerTexture {
+    scene: std::sync::Arc<Scene>,
+    /// Left, top, right and bottom in physical pixels of the group's own coordinates.
+    area: [f32; 4],
+    scale: f32,
+    texture: Owned,
+    /// Shown by the frame being prepared.
+    live: bool,
+}
+
+impl ImageCache {
+    /// The texture already showing `scene`, kept for the next frame.
+    fn layer(&mut self, scene: &std::sync::Arc<Scene>, area: [f32; 4], scale: f32) -> Option<Id> {
+        let found = self.layers.iter_mut().find(|l| {
+            l.area == area
+                && l.scale == scale
+                && (std::sync::Arc::ptr_eq(&l.scene, scene) || l.scene == *scene)
+        })?;
+        found.live = true;
+        Some(found.texture.0)
+    }
+
+    /// A texture for `scene`, whose pixels the caller has to render. Takes over the texture of a
+    /// group of the same size that this frame has not used.
+    fn new_layer(
+        &mut self,
+        device: Id,
+        scene: &std::sync::Arc<Scene>,
+        area: [f32; 4],
+        scale: f32,
+    ) -> Option<Id> {
+        let size = |a: [f32; 4]| [a[2] - a[0], a[3] - a[1]];
+        let [w, h] = size(area);
+        let stale = self
+            .layers
+            .iter()
+            .position(|l| !l.live && size(l.area) == [w, h]);
+        let texture = match stale {
+            Some(index) => self.layers.swap_remove(index).texture,
+            None => scene_texture(device, w as u32, h as u32)?,
+        };
+        let id = texture.0;
+        self.layers.push(LayerTexture {
+            scene: std::sync::Arc::clone(scene),
+            area,
+            scale,
+            texture,
+            live: true,
+        });
+        Some(id)
+    }
+}
 
 // Each slot has its own mutable textures. Reuse only after completion. The
 // command buffer retains immutable resources until the GPU finishes with them.
@@ -535,13 +620,60 @@ impl Frame {
         viewport: [f32; 2],
         dirty: &[PixelRect],
     ) -> Option<DrawList> {
-        let mut list = DrawList::default();
         let mut used = [None; MAX_PAGES];
-        let mut images = std::collections::HashMap::new();
         // Evict only between frames: encoded passes retain the textures they bind.
         if cache.bytes > IMAGE_CACHE_BYTES {
             cache.entries.clear();
             cache.bytes = 0;
+        }
+        for layer in &mut cache.layers {
+            layer.live = false;
+        }
+        let screen = [0., 0., viewport[0], viewport[1]];
+        let list = self.collect(device, cache, scene, scale, screen, dirty, &mut used)?;
+        cache.layers.retain(|layer| layer.live);
+        for (index, generation) in used.iter().enumerate() {
+            let page = self.atlas.pages().get(index);
+            if let Some(expected) = generation {
+                if page?.generation() != *expected {
+                    return None;
+                }
+            }
+            let Some(page) = page else {
+                break;
+            };
+            if self.masks.len() == index {
+                self.masks.push(texture(device, R8, PAGE, PAGE)?);
+            }
+            if let Some(rect) = page.dirty() {
+                upload(self.masks[index].0, rect, page.pixels(), PAGE as usize, 1)?;
+                self.atlas.take_dirty(index);
+            }
+        }
+        Some(list)
+    }
+
+    /// The draws of `scene` that show in `screen` (left, top, right and bottom in physical
+    /// pixels) and touch `dirty`, everything when that is empty.
+    #[allow(clippy::too_many_arguments)]
+    fn collect(
+        &mut self,
+        device: Id,
+        cache: &mut ImageCache,
+        scene: &Scene,
+        scale: f32,
+        screen: [f32; 4],
+        dirty: &[PixelRect],
+        used: &mut [Option<u64>; MAX_PAGES],
+    ) -> Option<DrawList> {
+        let mut list = DrawList::default();
+        let mut images = std::collections::HashMap::new();
+        // Claim the groups that did not change first, also outside the damage, so that one that
+        // did cannot take over their textures.
+        for cmd in &scene.commands {
+            if let Primitive::Composite(group) = &cmd.primitive {
+                let _ = cache.layer(group.scene(), layer_area(group.source(), scale), scale);
+            }
         }
         // Z-order independent draw order: non-overlapping primitives of one kind end up
         // adjacent and merge into a single instanced draw.
@@ -560,11 +692,9 @@ impl Frame {
                 continue;
             }
             let p = scene.transform_offset(cmd.transform);
-            let clip = scene
-                .clip_rect(cmd.clip)
-                .map_or([0., 0., viewport[0], viewport[1]], |r| {
-                    [r.x, r.y, r.right(), r.bottom()].map(|v| v * scale)
-                });
+            let clip = scene.clip_rect(cmd.clip).map_or(screen, |r| {
+                [r.x, r.y, r.right(), r.bottom()].map(|v| v * scale)
+            });
             let mut i = Instance {
                 clip,
                 ..Default::default()
@@ -655,6 +785,33 @@ impl Frame {
                     };
                     Kind::Image(index)
                 }
+                Primitive::Composite(group) => {
+                    let area = layer_area(group.source(), scale);
+                    let texture = if let Some(texture) = cache.layer(group.scene(), area, scale) {
+                        list.cache_hits += 1;
+                        texture
+                    } else {
+                        let texture = cache.new_layer(device, group.scene(), area, scale)?;
+                        let mut content =
+                            self.collect(device, cache, group.scene(), scale, area, &[], used)?;
+                        content.shift_back([area[0], area[1]]);
+                        list.layers.push(LayerJob {
+                            texture,
+                            size: [area[2] - area[0], area[3] - area[1]],
+                            clear: group.scene().background,
+                            list: content,
+                        });
+                        texture
+                    };
+                    let [left, top, right, bottom] = area.map(|v| v / scale);
+                    let shown = group.map(Rect::new(left, top, right - left, bottom - top));
+                    i.bounds = bounds(shown, p, scale);
+                    i.params[3] = 1.;
+                    i.fill = [1., 1., 1., group.opacity()];
+                    i.uv = [0., 0., 1., 1.];
+                    list.image(texture, i);
+                    continue;
+                }
                 Primitive::TextRun(run) => {
                     i.fill = color(run.color);
                     let origin = Point::new(run.origin.x + p.x, run.origin.y + p.y);
@@ -673,7 +830,7 @@ impl Frame {
                             match piece {
                                 font::FallbackPiece::Text { span, x } => self.glyphs(
                                     &mut list,
-                                    &mut used,
+                                    used,
                                     i,
                                     span,
                                     Point::new(x, origin.y),
@@ -715,32 +872,25 @@ impl Frame {
                         }
                         continue;
                     }
-                    self.glyphs(&mut list, &mut used, i, &run.text, origin, run, scale)?;
+                    self.glyphs(&mut list, used, i, &run.text, origin, run, scale)?;
                     continue;
                 }
             };
             list.push(kind, i);
         }
-        for (index, generation) in used.iter().enumerate() {
-            let page = self.atlas.pages().get(index);
-            if let Some(expected) = generation {
-                if page?.generation() != *expected {
-                    return None;
-                }
-            }
-            let Some(page) = page else {
-                break;
-            };
-            if self.masks.len() == index {
-                self.masks.push(texture(device, R8, PAGE, PAGE)?);
-            }
-            if let Some(rect) = page.dirty() {
-                upload(self.masks[index].0, rect, page.pixels(), PAGE as usize, 1)?;
-                self.atlas.take_dirty(index);
-            }
-        }
         Some(list)
     }
+}
+
+/// The whole pixels that cover `source`: left, top, right and bottom.
+fn layer_area(source: Rect, scale: f32) -> [f32; 4] {
+    let (left, top) = ((source.x * scale).floor(), (source.y * scale).floor());
+    [
+        left,
+        top,
+        (source.right() * scale).ceil().max(left + 1.),
+        (source.bottom() * scale).ceil().max(top + 1.),
+    ]
 }
 
 struct Pipelines {
@@ -771,6 +921,16 @@ impl Pipelines {
     }
 
     fn encode(&self, pass: Pass<'_>, frame: &Frame, list: &DrawList) -> Option<()> {
+        for layer in &list.layers {
+            let target = Pass {
+                command: pass.command,
+                dirty: &[],
+                texture: layer.texture,
+                size: layer.size,
+                clear: layer.clear,
+            };
+            self.encode(target, frame, &layer.list)?;
+        }
         unsafe {
             let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
             let target = attachment(desc);
@@ -1196,6 +1356,7 @@ impl MetalRenderer {
         self.acquired = None;
         self.backing = None;
         self.scene_frame = None;
+        self.images.layers.clear();
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -1261,6 +1422,7 @@ impl MetalRenderer {
             if !ok {
                 self.backing = None;
                 self.scene_frame = None;
+                self.images.layers.clear();
             }
             msg_void_bool(self.layer.0, sel("setHidden:"), if ok { NO } else { YES });
             msg_void(transaction, sel("commit"));
@@ -1959,5 +2121,251 @@ mod tests {
             );
             Ok(())
         }
+    }
+
+    const SIDE: usize = 96;
+
+    /// Renders scenes offscreen the way a window does, keeping textures between frames.
+    struct Offscreen {
+        device: Owned,
+        queue: Owned,
+        pipelines: Pipelines,
+        target: Owned,
+        frame: Frame,
+        cache: ImageCache,
+        _pool: Owned,
+    }
+
+    impl Offscreen {
+        /// `None` without a Metal device.
+        fn new() -> Option<Self> {
+            unsafe {
+                let pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new")))?;
+                let device = Owned::new(MTLCreateSystemDefaultDevice())?;
+                let desc = send!(
+                    cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
+                    usize => BGRA8, usize => SIDE, usize => SIDE, Bool => NO);
+                cpu_accessible(desc);
+                send!(desc, "setUsage:", (), usize => 4);
+                Some(Self {
+                    queue: Owned::new(msg_id(device.0, sel("newCommandQueue")))?,
+                    pipelines: Pipelines::new(device.0)?,
+                    target: Owned::new(
+                        send!(device.0, "newTextureWithDescriptor:", Id, Id => desc),
+                    )?,
+                    device,
+                    frame: Frame::default(),
+                    cache: ImageCache::default(),
+                    _pool: pool,
+                })
+            }
+        }
+
+        /// The BGRA pixels at 2x, and how many groups had to be rendered for them.
+        fn render(&mut self, scene: &Scene, dirty: &[PixelRect]) -> Option<(Vec<u8>, usize)> {
+            let size = [SIDE as f32; 2];
+            let list =
+                self.frame
+                    .prepare(self.device.0, &mut self.cache, scene, 2., size, dirty)?;
+            unsafe {
+                let command = msg_id(self.queue.0, sel("commandBuffer"));
+                let pass = Pass {
+                    command,
+                    dirty,
+                    texture: self.target.0,
+                    size,
+                    clear: scene.background,
+                };
+                self.pipelines.encode(pass, &self.frame, &list)?;
+                if send!(self.target.0, "storageMode", usize) == 1 {
+                    let blit = msg_id(command, sel("blitCommandEncoder"));
+                    msg_void_id(blit, sel("synchronizeResource:"), self.target.0);
+                    msg_void(blit, sel("endEncoding"));
+                }
+                msg_void(command, sel("commit"));
+                msg_void(command, sel("waitUntilCompleted"));
+                assert_eq!(send!(command, "status", usize), 4);
+                let mut bytes = vec![0u8; SIDE * SIDE * 4];
+                send!(
+                    self.target.0, "getBytes:bytesPerRow:fromRegion:mipmapLevel:", (),
+                    *mut u8 => bytes.as_mut_ptr(), usize => SIDE * 4,
+                    Region => Region { origin: [0, 0, 0], size: [SIDE, SIDE, 1] }, usize => 0);
+                Some((bytes, rendered(&list)))
+            }
+        }
+    }
+
+    fn rendered(list: &DrawList) -> usize {
+        list.layers.iter().map(|l| 1 + rendered(&l.list)).sum()
+    }
+
+    /// A panel like a dialog: a shadow, a card, a line, overlapping translucent fills and a clip.
+    fn panel(c: &mut crate::Canvas<'_>, accent: Color) {
+        let card = Rect::new(12., 12., 24., 20.);
+        c.draw_elevation_shadow(card, CornerRadii::all(4.), 2, crate::ThemeMode::Light);
+        c.fill_rounded_rect(card, CornerRadii::all(4.), Color::rgb(240, 240, 244));
+        c.fill_rect(Rect::new(15., 15., 10., 6.), accent);
+        c.fill_rect(Rect::new(20., 17., 10., 6.), Color::rgba(0, 0, 255, 128));
+        c.draw_line(
+            Point::new(14., 27.),
+            Point::new(33., 29.),
+            1.,
+            Color::rgb(0, 0, 0),
+        );
+        c.push_clip(Rect::new(26., 24., 5., 20.));
+        c.fill_rounded_rect(
+            Rect::new(24., 25., 12., 5.),
+            CornerRadii::all(2.),
+            Color::rgb(20, 160, 60),
+        );
+        c.pop_clip();
+    }
+
+    const PANEL: Rect = Rect {
+        x: 3.,
+        y: 3.,
+        width: 42.,
+        height: 40.,
+    };
+
+    fn entrance(scale: f32, rise: f32) -> crate::Transform2D {
+        crate::Transform2D::scale_about(scale, Point::new(24., 24.))
+            .then(crate::Transform2D::translate(0., rise))
+    }
+
+    #[test]
+    fn a_metal_group_matches_the_same_layer_on_the_cpu() -> Result<(), &'static str> {
+        let Some(mut gpu) = Offscreen::new() else {
+            return Ok(());
+        };
+        let red = Color::rgb(220, 30, 30);
+        for (scale, rise, opacity) in [
+            (1., 0., 1.),
+            (1., 3., 0.5),
+            (0.97, 4., 0.3),
+            (0.985, 1.25, 0.8),
+        ] {
+            let layer = |c: &mut crate::Canvas<'_>| {
+                c.draw_layer(PANEL, entrance(scale, rise), opacity, |c| {
+                    panel(c, red);
+                    // A group within the group.
+                    c.draw_with_opacity(Rect::new(13., 22., 8., 8.), 0.5, |c| {
+                        c.fill_rect(Rect::new(13., 22., 6., 6.), red);
+                        c.fill_rect(Rect::new(15., 24., 6., 6.), red);
+                    });
+                });
+            };
+            let background = Color::rgb(90, 120, 150);
+            let scene = crate::paint::record_layers(48., 48., background, layer)
+                .ok_or("a group must not need pixels")?;
+            let (got, groups) = gpu.render(&scene, &[]).ok_or("render")?;
+            assert_eq!(groups, if scale == 1. && rise == 0. { 2 } else { 0 });
+            let mut cpu = Pixmap::new(48, 48, 2.);
+            cpu.canvas().clear(background);
+            layer(&mut cpu.canvas());
+            // The rasterizers round coverage differently on slanted and round edges.
+            let mut off = 0;
+            for (i, px) in got.chunks_exact(4).enumerate() {
+                let c = cpu.pixel((i % SIDE) as u32, (i / SIDE) as u32);
+                let far = px
+                    .iter()
+                    .zip([c.b, c.g, c.r, c.a])
+                    .map(|(&v, e)| v.abs_diff(e))
+                    .max();
+                assert!(far <= Some(24), "{scale} {rise}: {px:?} vs {c:?} at {i}");
+                off += usize::from(far > Some(4));
+            }
+            assert!(
+                off < SIDE * SIDE / 50,
+                "{scale} {rise}: {off} pixels differ"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_group_is_rendered_again_only_when_its_content_changes() -> Result<(), &'static str> {
+        let Some(mut gpu) = Offscreen::new() else {
+            return Ok(());
+        };
+        let shows = |first: Color, second: Color, opacity: f32| {
+            crate::paint::record_layers(48., 48., Color::WHITE, |c| {
+                c.draw_layer(PANEL, entrance(0.96 + opacity * 0.04, 0.), opacity, |c| {
+                    panel(c, first);
+                });
+                c.draw_with_opacity(PANEL, 0.5, |c| panel(c, second));
+            })
+            .ok_or("record")
+        };
+        let (red, green, blue) = (
+            Color::rgb(200, 0, 0),
+            Color::rgb(0, 200, 0),
+            Color::rgb(0, 0, 200),
+        );
+        let mut count = |scene: &Scene, dirty: &[PixelRect]| {
+            gpu.render(scene, dirty).map(|(_, n)| n).ok_or("render")
+        };
+        assert_eq!(count(&shows(red, green, 0.1)?, &[])?, 2);
+        for step in 2_u8..10 {
+            let scene = shows(red, green, f32::from(step) / 10.)?;
+            assert_eq!(count(&scene, &[])?, 0, "step {step}");
+        }
+        // The other group keeps its texture although both have the same size.
+        assert_eq!(count(&shows(blue, green, 1.)?, &[])?, 1);
+        assert_eq!(count(&shows(blue, green, 1.)?, &[])?, 0);
+        // Damage elsewhere leaves both alone.
+        let corner = PixelRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        assert_eq!(count(&shows(blue, green, 1.)?, &[corner])?, 0);
+        assert_eq!(count(&shows(blue, green, 1.)?, &[])?, 0);
+        assert_eq!(gpu.cache.layers.len(), 2);
+        // Nothing is kept for groups that are gone.
+        let empty = crate::scene::SceneBuilder::with_background(Color::WHITE).finish();
+        gpu.render(&empty, &[]).ok_or("render")?;
+        assert!(gpu.cache.layers.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_moving_fading_group_repaints_incrementally() -> Result<(), &'static str> {
+        let (Some(mut partial), Some(mut full)) = (Offscreen::new(), Offscreen::new()) else {
+            return Ok(());
+        };
+        let mut tracker = crate::scene::DamageTracker::new();
+        for step in 0_u8..12 {
+            let t = f32::from(step) / 8.;
+            let scene = crate::paint::record_layers(48., 48., Color::rgb(30, 40, 50), |c| {
+                c.fill_rect(Rect::new(2., 30., 30., 12.), Color::rgba(200, 90, 20, 200));
+                // Gone at the end, at rest for the frames before that.
+                if step < 11 {
+                    let t = t.min(1.);
+                    c.draw_layer(PANEL, entrance(0.9 + t * 0.1, 5. - t * 5.), t, |c| {
+                        panel(c, Color::rgb(200, 0, 0));
+                    });
+                }
+            })
+            .ok_or("record")?;
+            let rects = crate::renderer::damage_pixel_rects(
+                &tracker.compute(&scene),
+                2.,
+                crate::renderer::PhysicalSize::new(SIDE as u32, SIDE as u32),
+            );
+            if step > 0 && rects.is_empty() {
+                continue;
+            }
+            let dirty = if step == 0 { &[][..] } else { &rects };
+            let (got, _) = partial.render(&scene, dirty).ok_or("partial")?;
+            let (want, _) = full.render(&scene, &[]).ok_or("full")?;
+            assert_eq!(
+                got.iter().zip(&want).position(|(a, b)| a != b),
+                None,
+                "step {step}"
+            );
+        }
+        Ok(())
     }
 }

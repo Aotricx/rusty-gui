@@ -126,7 +126,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 
 | Need | API |
 |---|---|
-| Rotated / faded / scaled group of drawing | `canvas.draw_layer(bounds, Transform2D::rotate_about(angle, pivot), opacity, \|c\| ...)`, `draw_rotated`, `draw_with_opacity`; blit a `Pixmap` with `draw_pixmap`, `draw_pixmap_rotated`, `draw_pixmap_transformed` |
+| Rotated / faded / scaled group of drawing | `canvas.draw_layer(bounds, Transform2D::rotate_about(angle, pivot), opacity, \|c\| ...)`, `draw_rotated`, `draw_with_opacity`; blit a `Pixmap` with `draw_pixmap`, `draw_pixmap_rotated`, `draw_pixmap_transformed`. Moving, uniform fading and scaling stay on the GPU and reuse the layer's texture while its content is unchanged; rotation, mirroring and pixmap blits repaint the window on the CPU |
 | Widget subtree into a `Pixmap` (drag preview, fade) | `render_widget(&widget, bounds, ctx, scale)` / `render_to_pixmap(bounds, scale, \|c\| ...)`, then blit; `pixmap.canvas_at(origin)` paints window coordinates into a small pixmap |
 | Scrim / frosted surface | `canvas.blur_backdrop(rect, radii, radius)`, `canvas.draw_frosted(rect, radii, radius, tint)`, `pixmap.blur(radius)`; cost is independent of radius and of `motion.reduced` |
 | Dashed outline | `canvas.stroke_dashed_rounded_rect(rect, radii, width, color, dash, gap)` |

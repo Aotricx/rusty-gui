@@ -213,7 +213,7 @@ impl DrawClass {
             PipelineKind::Quad | PipelineKind::Line | PipelineKind::Circle => Self::Quad,
             PipelineKind::Shadow => Self::Shadow,
             PipelineKind::Text => Self::Text,
-            PipelineKind::Image => Self::Image,
+            PipelineKind::Image | PipelineKind::Composite => Self::Image,
         }
     }
 }

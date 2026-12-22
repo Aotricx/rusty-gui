@@ -178,6 +178,26 @@ fn replay_command(canvas: &mut Canvas<'_>, scene: &Scene, cmd: &DrawCommand) {
             let mapping = translate_rect(img.mapped_rect(), offset);
             canvas.draw_image(&img.data, mapping, rect, img.radii, img.opacity);
         }
+        Primitive::Composite(group) => {
+            let Some(group) = group.shifted(offset, false) else {
+                return;
+            };
+            // A tile or a damaged region rasterizes just the part of the group it shows. Bilinear
+            // samples reach one texel past it.
+            let visible = group.transform().inverted().and_then(|back| {
+                let clip = canvas.current_clip().inflate(1.0);
+                let [a, _, _, d, ..] = back.0;
+                let at = back.transform_point(Point::new(clip.x, clip.y));
+                Rect::new(at.x, at.y, clip.width * a, clip.height * d)
+                    .inflate(2.0)
+                    .intersection(&group.source())
+            });
+            if let Some(visible) = visible {
+                canvas.draw_layer(visible, group.transform(), group.opacity(), |layer| {
+                    CpuRenderer::replay_to_canvas(group.scene(), layer);
+                });
+            }
+        }
     }
 
     if pushed_clip {

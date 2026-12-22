@@ -1654,6 +1654,24 @@ impl PixelMemory {
     }
 }
 
+/// Records `paint` as a native frame. `None` when it needs pixels.
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
+pub(crate) fn record_layers(
+    width: f32,
+    height: f32,
+    background: Color,
+    paint: impl FnOnce(&mut Canvas<'_>),
+) -> Option<crate::scene::Scene> {
+    let mut builder = SceneBuilder::with_background(background);
+    let needs_pixels = std::cell::Cell::new(false);
+    let mut canvas = Canvas::record(&mut builder, width, height);
+    if let Target::Record(r) = &mut canvas.target {
+        r.needs_pixels = Some(&needs_pixels);
+    }
+    paint(&mut canvas);
+    (!needs_pixels.get()).then(|| builder.finish())
+}
+
 /// Record ordinary native frames once. Backdrops, pixel effects and styled
 /// runs use the immediate painter, which preserves those operations at device scale.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -1677,17 +1695,11 @@ pub(crate) fn record_native(
     if MEMORY.with_borrow_mut(|memory| memory.skip(key)) {
         return None;
     }
-    let mut builder = SceneBuilder::with_background(background);
-    let needs_pixels = std::cell::Cell::new(false);
-    {
-        let mut canvas = Canvas::record(&mut builder, size.width, size.height);
-        if let Target::Record(r) = &mut canvas.target {
-            r.needs_pixels = Some(&needs_pixels);
-        }
-        widget.paint(&mut canvas, ctx);
-    }
-    MEMORY.with_borrow_mut(|memory| memory.note(key, needs_pixels.get()));
-    (!needs_pixels.get()).then(|| builder.finish())
+    let scene = record_layers(size.width, size.height, background, |c| {
+        widget.paint(c, ctx)
+    });
+    MEMORY.with_borrow_mut(|memory| memory.note(key, scene.is_none()));
+    scene
 }
 
 impl<'a> Canvas<'a> {
@@ -2320,5 +2332,54 @@ mod shaping_tests {
         assert!(!memory.skip(key));
         memory.note(key, false);
         assert!(!memory.skip(key));
+    }
+
+    #[test]
+    fn a_layer_that_moves_scales_and_fades_records_without_pixels() {
+        let record = |transform| {
+            record_layers(100., 80., Color::WHITE, |c| {
+                c.draw_layer(Rect::new(10., 10., 50., 40.), transform, 0.5, |c| {
+                    c.fill_rect(Rect::new(10., 10., 30., 20.), Color::rgb(200, 0, 0));
+                    c.fill_rect(Rect::new(20., 20., 30., 20.), Color::rgb(200, 0, 0));
+                });
+            })
+        };
+        let grown = crate::Transform2D::scale_about(0.95, Point::new(35., 30.))
+            .then(crate::Transform2D::translate(0., 8.));
+        let scene = record(grown).unwrap_or_default();
+        assert_eq!(scene.commands.len(), 1);
+        let damage = scene.commands[0].bounds;
+        assert!(damage.height < 45. && damage.contains(Point::new(35., 55.)));
+        // Replaying the recording in tiles gives the pixels of painting it directly.
+        let mut tiled = Pixmap::new(100, 80, 2.);
+        let mut whole = tiled.clone();
+        crate::renderer::CpuRenderer::replay_to_canvas(&scene, &mut whole.canvas());
+        for tile in 0..12_u8 {
+            let at = Point::new(f32::from(tile % 4) * 25., f32::from(tile / 4) * 27.);
+            let mut canvas = tiled.canvas();
+            canvas.push_clip(Rect::new(at.x, at.y, 25., 27.));
+            crate::renderer::CpuRenderer::replay_to_canvas(&scene, &mut canvas);
+            canvas.pop_clip();
+        }
+        let mut direct = Pixmap::new(100, 80, 2.);
+        direct.canvas().clear(Color::WHITE);
+        direct
+            .canvas()
+            .draw_layer(Rect::new(10., 10., 50., 40.), grown, 0.5, |c| {
+                c.fill_rect(Rect::new(10., 10., 30., 20.), Color::rgb(200, 0, 0));
+                c.fill_rect(Rect::new(20., 20., 30., 20.), Color::rgb(200, 0, 0));
+            });
+        let far = |a: &Pixmap, b: &Pixmap| {
+            let pairs = a.data.iter().zip(&b.data);
+            pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0)
+        };
+        assert!(far(&whole, &direct) <= 1 && far(&tiled, &direct) <= 1);
+        // A rotation is resampled by the painter.
+        assert!(record(crate::Transform2D::rotate(0.2)).is_none());
+        // An invisible layer costs nothing.
+        let hidden = record_layers(100., 80., Color::WHITE, |c| {
+            c.draw_with_opacity(Rect::new(0., 0., 9., 9.), 0., |_| unreachable!());
+        });
+        assert!(hidden.is_some_and(|s| s.commands.is_empty()));
     }
 }

@@ -21,6 +21,8 @@ pub enum PipelineKind {
     Circle,
     /// Textured RGBA8 image quads.
     Image,
+    /// Groups composited from their own offscreen texture.
+    Composite,
 }
 
 /// Alpha compositing mode for a batch.
@@ -65,6 +67,7 @@ pub fn batch_key_for(cmd: &DrawCommand) -> BatchKey {
         Primitive::Line(_) => (PipelineKind::Line, None),
         Primitive::Circle(_) => (PipelineKind::Circle, None),
         Primitive::Image(img) => (PipelineKind::Image, Some(img.data.texture_id())),
+        Primitive::Composite(_) => (PipelineKind::Composite, None),
     };
     BatchKey {
         pipeline,

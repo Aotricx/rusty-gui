@@ -33,6 +33,7 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
         let mut h = [0u32; 24];
         h[2..6].copy_from_slice(&rect(clip, Point::ZERO).map(f32::to_bits));
         let mut payload: &[u8] = &[];
+        let layer;
         let (kind, bounds, corners, color) = match &cmd.primitive {
             Primitive::Quad(q) => {
                 h[15] = argb(q.border);
@@ -93,6 +94,24 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
                 h[23] = i.data.height();
 
                 (6, rect(i.bounds, p), radii(i.radii), Color::TRANSPARENT)
+            }
+            // The draw stream has no groups. Only a scene built by hand can hold one, because this
+            // host's canvases record a layer as its pixels.
+            Primitive::Composite(g) => {
+                let paint = |c: &mut crate::Canvas<'_>| {
+                    crate::renderer::CpuRenderer::replay_to_canvas(g.scene(), c);
+                };
+                let Some(pixels) = crate::paint::render_layer(g.source(), 2.0, paint) else {
+                    continue;
+                };
+                layer = pixels;
+                let (group, area) = &layer;
+                h[16..20].copy_from_slice(&rect(g.map(*area), p).map(f32::to_bits));
+                h[20] = g.opacity().to_bits();
+                h[22] = group.width;
+                h[23] = group.height;
+                payload = &group.data;
+                (6, rect(g.map(*area), p), [0.; 4], Color::TRANSPARENT)
             }
         };
         h[0] = kind;

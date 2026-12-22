@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::color::Color;
 use crate::font::{self, FontWeight};
 use crate::geometry::{CornerRadii, Point, Rect};
+use crate::scene::composite::CompositePrim;
 use crate::theme::ThemeMode;
 
 static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(1);
@@ -549,6 +550,8 @@ pub enum Primitive {
     Circle(CirclePrim),
     /// Textured RGBA8 image quad.
     Image(ImagePrim),
+    /// A group of commands composited as one unit.
+    Composite(CompositePrim),
 }
 
 impl Primitive {
@@ -562,6 +565,7 @@ impl Primitive {
             Self::Line(l) => l.visual_bounds(),
             Self::Circle(c) => c.visual_bounds(),
             Self::Image(i) => i.visual_bounds(),
+            Self::Composite(c) => c.visual_bounds(),
         }
     }
 }
