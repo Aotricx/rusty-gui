@@ -19,7 +19,7 @@ pub use gpu_scene::GpuScene;
 mod layers;
 pub use layers::{CpuBackdrop, composite_bgra};
 mod blur;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub(crate) use blur::kernel as blur_kernel;
 mod damage;
 mod dashed;

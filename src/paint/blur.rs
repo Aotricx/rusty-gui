@@ -34,7 +34,7 @@ fn box_radii(sigma: f32) -> [usize; 3] {
 }
 
 /// The weights of the three box passes for `sigma` as one pass, from the centre outwards.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub(crate) fn kernel(sigma: f32) -> Vec<f32> {
     let mut row = vec![1.0_f32];
     for r in box_radii(sigma) {
