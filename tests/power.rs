@@ -13,6 +13,16 @@ fn listing() -> String {
     String::from_utf8_lossy(&out.expect("power listing tool").stdout).into_owned()
 }
 
+/// On Linux a helper process registers the hold, so it can appear a moment after it is taken.
+fn is_listed(reason: &str) -> bool {
+    (0..40).any(|_| {
+        listing().contains(reason) || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            false
+        }
+    })
+}
+
 #[test]
 fn hold_is_visible_to_the_os_and_released_on_drop() {
     let reason = format!("rusty-gui keep-awake test {}", std::process::id());
@@ -24,7 +34,7 @@ fn hold_is_visible_to_the_os_and_released_on_drop() {
     assert_eq!(hold.mechanism(), Mechanism::IoPmAssertion);
     #[cfg(target_os = "linux")]
     assert_eq!(hold.mechanism(), Mechanism::SystemdInhibit);
-    assert!(listing().contains(&reason), "assertion listed while held");
+    assert!(is_listed(&reason), "assertion listed while held");
     drop(hold);
     let mut gone = false;
     for _ in 0..40 {
@@ -43,7 +53,7 @@ fn holds_are_independent() {
     let b = KeepAwake::acquire("rusty-gui keep-awake b");
     if let (Ok(a), Ok(b)) = (a, b) {
         drop(a);
-        assert!(listing().contains("rusty-gui keep-awake b"));
+        assert!(is_listed("rusty-gui keep-awake b"));
         drop(b);
     }
 }
