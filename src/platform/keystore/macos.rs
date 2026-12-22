@@ -1,8 +1,10 @@
 //! Keychain generic passwords through Security.framework.
 
-use super::{KeyStore, KeyStoreError, check_key};
+use super::security_tool::{self, quoted, run_lines};
+use super::{EarlierItem, EarlierItems, KeyStore, KeyStoreError, WRONG_PASSWORD, check_key};
 use std::ffi::{c_char, c_void};
 use std::ptr;
+use std::sync::{Mutex, PoisonError};
 
 type CFTypeRef = *mut c_void;
 type OSStatus = i32;
@@ -13,6 +15,7 @@ const ERR_SEC_DUPLICATE_ITEM: OSStatus = -25299;
 const ERR_SEC_USER_CANCELED: OSStatus = -128;
 const ERR_SEC_AUTH_FAILED: OSStatus = -25293;
 const ERR_SEC_INTERACTION_NOT_ALLOWED: OSStatus = -25308;
+const ERR_SEC_NO_DEFAULT_KEYCHAIN: OSStatus = -25307;
 const ERR_SEC_NOT_AVAILABLE: OSStatus = -25291;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -42,6 +45,11 @@ unsafe extern "C" {
     fn CFStringGetMaximumSizeForEncoding(len: isize, encoding: u32) -> isize;
     fn CFStringGetCString(s: CFTypeRef, buf: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFRelease(value: CFTypeRef);
+    fn CFArrayGetCount(array: CFTypeRef) -> isize;
+    fn CFArrayGetValueAtIndex(array: CFTypeRef, index: isize) -> CFTypeRef;
+    fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+    fn CFGetTypeID(value: CFTypeRef) -> usize;
+    fn CFStringGetTypeID() -> usize;
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -54,6 +62,19 @@ unsafe extern "C" {
     static kSecReturnData: CFTypeRef;
     static kSecMatchLimit: CFTypeRef;
     static kSecMatchLimitOne: CFTypeRef;
+    static kSecReturnAttributes: CFTypeRef;
+    static kSecMatchLimitAll: CFTypeRef;
+    static kSecCodeInfoUnique: CFTypeRef;
+    static kSecCodeInfoTeamIdentifier: CFTypeRef;
+    fn SecKeychainGetUserInteractionAllowed(state: *mut u8) -> OSStatus;
+    fn SecKeychainSetUserInteractionAllowed(state: u8) -> OSStatus;
+    fn SecKeychainGetStatus(keychain: CFTypeRef, status: *mut u32) -> OSStatus;
+    fn SecCodeCopySelf(flags: u32, code: *mut CFTypeRef) -> OSStatus;
+    fn SecCodeCopySigningInformation(
+        code: CFTypeRef,
+        flags: u32,
+        information: *mut CFTypeRef,
+    ) -> OSStatus;
     fn SecItemAdd(attributes: CFTypeRef, result: *mut CFTypeRef) -> OSStatus;
     fn SecItemCopyMatching(query: CFTypeRef, result: *mut CFTypeRef) -> OSStatus;
     fn SecItemUpdate(query: CFTypeRef, attributes: CFTypeRef) -> OSStatus;
@@ -110,21 +131,30 @@ impl Drop for Cf {
     }
 }
 
+/// The text of a CFString, `None` for anything else.
+fn text(value: CFTypeRef) -> Option<String> {
+    // SAFETY: only a non-null CFString is read, into a buffer sized for its UTF-8 form + NUL.
+    unsafe {
+        if value.is_null() || CFGetTypeID(value) != CFStringGetTypeID() {
+            return None;
+        }
+        let cap = CFStringGetMaximumSizeForEncoding(CFStringGetLength(value), UTF8) + 1;
+        let mut buf = vec![0u8; cap.max(1) as usize];
+        if CFStringGetCString(value, buf.as_mut_ptr().cast(), cap, UTF8) == 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        buf.truncate(end);
+        String::from_utf8(buf).ok()
+    }
+}
+
 fn describe_status(status: OSStatus) -> String {
     // SAFETY: returns a new CFString (or null) that `Cf` releases.
     let message = Cf(unsafe { SecCopyErrorMessageString(status, ptr::null()) });
-    if message.0.is_null() {
-        return format!("OSStatus {status}");
-    }
-    // SAFETY: `message.0` is a valid CFString; the buffer is sized for the UTF-8 form + NUL.
-    unsafe {
-        let cap = CFStringGetMaximumSizeForEncoding(CFStringGetLength(message.0), UTF8) + 1;
-        let mut buf = vec![0u8; cap.max(1) as usize];
-        if CFStringGetCString(message.0, buf.as_mut_ptr().cast(), cap, UTF8) == 0 {
-            return format!("OSStatus {status}");
-        }
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        format!("{} ({status})", String::from_utf8_lossy(&buf[..end]))
+    match text(message.0) {
+        Some(message) => format!("{message} ({status})"),
+        None => format!("OSStatus {status}"),
     }
 }
 
@@ -151,6 +181,18 @@ impl MacKeychain {
     pub fn new(service: &str) -> Self {
         Self {
             service: service.to_string(),
+        }
+    }
+
+    /// Whether there is an item for `key`. Reads no secret, so it asks nothing.
+    fn has(&self, key: &str) -> Result<bool, KeyStoreError> {
+        // SAFETY: reading framework constants.
+        let (query, _keep) = unsafe { self.query(key, &[(kSecMatchLimit, kSecMatchLimitOne)]) };
+        // SAFETY: valid query dictionary; no result requested.
+        match silently(|| unsafe { SecItemCopyMatching(query.0, ptr::null_mut()) }) {
+            0 => Ok(true),
+            ERR_SEC_ITEM_NOT_FOUND | ERR_SEC_NO_DEFAULT_KEYCHAIN => Ok(false),
+            other => Err(error(other)),
         }
     }
 
@@ -245,5 +287,159 @@ impl KeyStore for MacKeychain {
 
     fn describe(&self) -> String {
         "your Keychain".into()
+    }
+}
+
+/// Runs `work` while the Security framework may not ask the person anything: what needs a
+/// prompt fails instead. The switch belongs to the whole process, so one runs at a time. A
+/// prompt that another thread asks for at that moment fails too, and none appears unasked.
+fn silently<T>(work: impl FnOnce() -> T) -> T {
+    static ONE: Mutex<()> = Mutex::new(());
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: a plain process-wide flag.
+            unsafe { SecKeychainSetUserInteractionAllowed(self.0) };
+        }
+    }
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut before = 1u8;
+    // SAFETY: valid out-pointer, then a plain process-wide flag.
+    unsafe {
+        SecKeychainGetUserInteractionAllowed(&mut before);
+        SecKeychainSetUserInteractionAllowed(0);
+    }
+    let _restore = Restore(before);
+    work()
+}
+
+fn is_locked() -> bool {
+    const UNLOCKED: u32 = 1;
+    let mut status = 0u32;
+    // SAFETY: null selects the default keychain; valid out-pointer.
+    let result = unsafe { SecKeychainGetStatus(ptr::null_mut(), &mut status) };
+    result == 0 && status & UNLOCKED == 0
+}
+
+/// The partitions macOS may count this program to. The list of an item has to name one.
+fn own_partitions() -> Vec<String> {
+    let mut code: CFTypeRef = ptr::null_mut();
+    let mut info: CFTypeRef = ptr::null_mut();
+    // SAFETY: valid out-pointers; both results are owned by `Cf` from here on.
+    let (_code, info) = unsafe {
+        SecCodeCopySelf(0, &mut code);
+        let code = Cf(code);
+        if !code.0.is_null() {
+            SecCodeCopySigningInformation(code.0, 0, &mut info);
+        }
+        (code, Cf(info))
+    };
+    let mut found = Vec::new();
+    if !info.0.is_null() {
+        // SAFETY: borrowed values of a live dictionary; the data is copied.
+        unsafe {
+            if let Some(team) = text(CFDictionaryGetValue(info.0, kSecCodeInfoTeamIdentifier)) {
+                found.push(format!("teamid:{team}"));
+            }
+            let unique = CFDictionaryGetValue(info.0, kSecCodeInfoUnique);
+            if !unique.is_null() && CFDataGetLength(unique) > 0 {
+                let len = CFDataGetLength(unique) as usize;
+                let hash = std::slice::from_raw_parts(CFDataGetBytePtr(unique), len);
+                found.push(format!("cdhash:{}", crate::crypto::hex_encode(hash)));
+            }
+        }
+    }
+    if found.is_empty() {
+        found.push("unsigned:".into());
+    }
+    found
+}
+
+/// The generic passwords that earlier builds of this app saved in the login Keychain.
+pub(super) struct EarlierKeychainItems {
+    owns: Box<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+impl EarlierKeychainItems {
+    pub(super) fn new(owns: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            owns: Box::new(owns),
+        }
+    }
+}
+
+impl EarlierItems for EarlierKeychainItems {
+    fn list(&self) -> Result<Vec<EarlierItem>, KeyStoreError> {
+        // SAFETY: reading framework constants.
+        let query = unsafe {
+            Cf::dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecReturnAttributes, kCFBooleanTrue),
+                (kSecMatchLimit, kSecMatchLimitAll),
+            ])
+        };
+        let mut result: CFTypeRef = ptr::null_mut();
+        // SAFETY: valid query dictionary and out-pointer. Names need no permission.
+        let status = silently(|| unsafe { SecItemCopyMatching(query.0, &mut result) });
+        let found = Cf(result);
+        match status {
+            0 if !found.0.is_null() => {}
+            0 | ERR_SEC_ITEM_NOT_FOUND | ERR_SEC_NO_DEFAULT_KEYCHAIN => return Ok(Vec::new()),
+            other => return Err(error(other)),
+        }
+        let mut items = Vec::new();
+        // SAFETY: an array of dictionaries, alive in `found`; the strings are copied.
+        unsafe {
+            for index in 0..CFArrayGetCount(found.0) {
+                let item = CFArrayGetValueAtIndex(found.0, index);
+                let service = text(CFDictionaryGetValue(item, kSecAttrService));
+                let key = text(CFDictionaryGetValue(item, kSecAttrAccount));
+                if let (Some(service), Some(key)) = (service, key) {
+                    if !key.is_empty() && (self.owns)(&service) {
+                        items.push(EarlierItem { service, key });
+                    }
+                }
+            }
+        }
+        Ok(items)
+    }
+
+    fn read(&self, item: &EarlierItem) -> Result<Option<String>, KeyStoreError> {
+        if !(self.owns)(&item.service) {
+            return Ok(None);
+        }
+        match silently(|| MacKeychain::new(&item.service).get(&item.key)) {
+            Err(KeyStoreError::Denied(_)) if !is_locked() => Err(KeyStoreError::NeedsPermission),
+            other => other,
+        }
+    }
+
+    fn allow(&self, items: &[EarlierItem], password: &str) -> Result<(), KeyStoreError> {
+        let partitions = quoted(&own_partitions().join(","))?;
+        let password =
+            quoted(password).map_err(|_| KeyStoreError::Denied(WRONG_PASSWORD.into()))?;
+        for (index, item) in items.iter().enumerate() {
+            let (Ok(service), Ok(key)) = (quoted(&item.service), quoted(&item.key)) else {
+                continue;
+            };
+            let output = run_lines(&format!(
+                "set-generic-password-partition-list -s {service} -a {key} \
+                 -S {partitions} -k {password}\n"
+            ))?;
+            // The tool checks the password first and names that step when it fails.
+            let refused = String::from_utf8_lossy(&output.stderr).contains("SecKeychainUnlock");
+            if index == 0 && refused {
+                return Err(KeyStoreError::Denied(WRONG_PASSWORD.into()));
+            }
+        }
+        Ok(())
+    }
+
+    fn remove(&self, item: &EarlierItem) -> Result<(), KeyStoreError> {
+        if !(self.owns)(&item.service) || !MacKeychain::new(&item.service).has(&item.key)? {
+            return Ok(());
+        }
+        // This build may not remove what another one saved. The system's tool may.
+        security_tool::remove(&item.service, &item.key)
     }
 }

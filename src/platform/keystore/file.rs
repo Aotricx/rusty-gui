@@ -255,6 +255,12 @@ impl EncryptedFileStore {
         result.map_err(Into::into)
     }
 
+    /// Makes `value` the only secret in the file, whatever the file held before.
+    pub(super) fn replace(&self, key: &str, value: &str) -> Result<(), KeyStoreError> {
+        let _g = self.guard();
+        self.save(&BTreeMap::from([(key.to_string(), value.to_string())]))
+    }
+
     fn guard(&self) -> std::sync::MutexGuard<'_, ()> {
         self.lock.lock().unwrap_or_else(|p| p.into_inner())
     }
