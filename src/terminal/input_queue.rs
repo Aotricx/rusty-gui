@@ -4,7 +4,8 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
-/// Input accepted but not yet written may grow to this many bytes.
+/// Once this many accepted bytes wait to be written, nothing more is accepted. One write may
+/// pass it, so a paste of any size is taken whole; the queue then holds at most that write more.
 pub(super) const MAX_PENDING_INPUT: usize = 8 << 20;
 /// Bytes handed to one write.
 const CHUNK: usize = 4096;
@@ -40,7 +41,7 @@ impl InputQueue {
     /// transport that can only write by blocking returns `WouldBlock` from it.
     ///
     /// # Errors
-    /// `WouldBlock` when the queue would exceed [`MAX_PENDING_INPUT`], `BrokenPipe` once
+    /// `WouldBlock` while [`MAX_PENDING_INPUT`] bytes or more are waiting, `BrokenPipe` once
     /// closed, otherwise whatever `direct` reports.
     pub(super) fn push(
         &self,
@@ -51,7 +52,7 @@ impl InputQueue {
         if pending.closed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        if pending.bytes.len().saturating_add(bytes.len()) > MAX_PENDING_INPUT {
+        if pending.bytes.len() >= MAX_PENDING_INPUT {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "terminal input queue is full",
@@ -131,15 +132,27 @@ mod tests {
     }
 
     #[test]
-    fn a_write_that_would_overfill_the_queue_is_refused_whole() {
+    fn a_large_paste_is_taken_whole_and_then_nothing_more_until_the_child_reads() {
         let queue = InputQueue::default();
-        assert!(queue.push(&vec![0; MAX_PENDING_INPUT - 1], busy).is_ok());
+        // A key press the child has not read yet must not cost the person their paste.
+        assert!(queue.push(b"k", busy).is_ok());
+        let paste = vec![0; MAX_PENDING_INPUT * 2];
+        assert!(queue.push(&paste, busy).is_ok());
+        let queued = paste.len() + 1;
+        assert_eq!(queue.lock().bytes.len(), queued);
+        // Refused whole: nothing of it is queued.
         assert_eq!(
             kind(queue.push(b"ab", busy)),
             Some(io::ErrorKind::WouldBlock)
         );
-        assert_eq!(queue.lock().bytes.len(), MAX_PENDING_INPUT - 1);
-        assert!(queue.push(b"a", busy).is_ok());
+        assert_eq!(queue.lock().bytes.len(), queued);
+        // The child catches up, and input is accepted again.
+        queue.lock().bytes.truncate(MAX_PENDING_INPUT - 1);
+        assert!(queue.push(b"ab", busy).is_ok());
+        assert_eq!(
+            kind(queue.push(b"c", busy)),
+            Some(io::ErrorKind::WouldBlock)
+        );
     }
 
     #[test]

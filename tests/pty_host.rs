@@ -285,8 +285,17 @@ fn a_large_paste_is_queued_instead_of_blocking_or_truncating() {
     assert!(started.elapsed() < Duration::from_secs(2));
     let out = read_until(&mut pty, &TOTAL.to_string(), Duration::from_secs(20));
     assert!(out.contains(&TOTAL.to_string()), "{out}");
-    let refused = pty.write_all(&vec![b'x'; 9 << 20]);
-    assert!(refused.is_err(), "the queue is bounded");
+}
+
+#[test]
+fn a_child_that_never_reads_stops_further_input_after_one_large_paste() {
+    let mut pty =
+        PosixPty::spawn_command(&sh("stty raw -echo; echo ready; sleep 60"), None).expect("spawn");
+    read_until(&mut pty, "ready", Duration::from_secs(10));
+    pty.write_all(&vec![b'x'; 9 << 20])
+        .expect("one paste is taken whole");
+    let refused = pty.write_all(b"y").expect_err("the queue is bounded");
+    assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
 }
 
 #[test]
