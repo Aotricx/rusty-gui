@@ -70,11 +70,12 @@ print="$(/usr/bin/openssl x509 -in "$work/cert.pem" -noout -fingerprint -sha1 | 
 status=0
 echo "== a helper process of the bundle"
 "$app/Contents/MacOS/check" helper || status=1
-# Started by its path, as an updater does, and not yet known to LaunchServices.
+# macOS refuses to ask for an application that LaunchServices does not know yet.
+"$lsregister" "$app"
+# Started by its path, as an updater does.
 echo "== the application, started directly"
 "$app/Contents/MacOS/check" || status=1
 echo "== the application, opened"
-"$lsregister" "$app"
 /usr/bin/open -g -W -n --stdout "$work/out" --stderr "$work/err" "$app" || status=1
 cat "$work/out" "$work/err"
 grep -q '^RESULT ok$' "$work/out" || status=1

@@ -153,17 +153,12 @@ fn is_the_app() -> bool {
     !app.load(Ordering::Acquire).is_null()
 }
 
-/// The notification center, only where asking for it is safe and this process may use it.
+/// The notification center, only in a process where asking for it is safe.
 fn center() -> Result<Id, NotifyError> {
     if bundle_id().is_none() {
         return Err(NotifyError::Unavailable("not an application bundle".into()));
     }
-    if !is_the_app() {
-        return Err(NotifyError::Unavailable(
-            "only the running application shows notifications, not its helpers".into(),
-        ));
-    }
-    // SAFETY: the process has a bundle and is a running application.
+    // SAFETY: the process has a bundle.
     let center = unsafe {
         msg_id(
             cls("UNUserNotificationCenter"),
@@ -329,9 +324,10 @@ static ASKED: Mutex<bool> = Mutex::new(false);
 /// Asks for permission and returns the status afterwards. `again` repeats a question that was
 /// left unanswered earlier in this process.
 fn question(center: Id, options: usize, again: bool) -> Result<Status, NotifyError> {
+    // Never hold up the interface for an answer, and let no helper put the question.
     // SAFETY: plain libc query.
-    if unsafe { pthread_main_np() } != 0 {
-        return authorization(center); // Never hold up the interface for an answer.
+    if unsafe { pthread_main_np() } != 0 || !is_the_app() {
+        return authorization(center);
     }
     let mut asked = lock(&ASKED);
     let status = authorization(center)?;
@@ -552,6 +548,11 @@ fn delegate() -> Id {
 fn own_center() -> Result<Id, NotifyError> {
     static INSTALLED: Mutex<bool> = Mutex::new(false);
     let center = center()?;
+    if !is_the_app() {
+        return Err(NotifyError::Unavailable(
+            "only the running application shows notifications, not its helpers".into(),
+        ));
+    }
     let mut installed = lock(&INSTALLED);
     if !*installed {
         // SAFETY: a live center and an object that is never freed.

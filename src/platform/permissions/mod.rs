@@ -9,7 +9,7 @@
 //! | [`Permission::Microphone`] | `AVCaptureDevice` authorization status / `requestAccess` | the `CapabilityAccessManager` consent value (HKCU, then HKLM) | not applicable |
 //! | [`Permission::Automation`] | `AEDeterminePermissionToAutomateTarget` for a bundle id | not applicable | not applicable |
 //! | [`Permission::FullDiskAccess`] | reads the protected TCC database (the system has no prompt) | not applicable | not applicable |
-//! | [`Permission::Notifications`] | `UNUserNotificationCenter`, for a running app bundle | not applicable | not applicable |
+//! | [`Permission::Notifications`] | `UNUserNotificationCenter`, for an app bundle | not applicable | not applicable |
 //!
 //! "Not applicable" is reported as [`Status::NotApplicable`] so a caller can hide the row:
 //! those systems gate the capability differently (a Wayland portal dialog per capture, no
@@ -52,8 +52,9 @@ pub enum Permission {
     Automation(String),
     /// Reading protected folders such as other apps' data.
     FullDiskAccess,
-    /// Showing notifications ([`notify`](super::notify)). A bare macOS binary has none to give:
-    /// it reports [`Status::NotApplicable`], as do a bundle's helper processes.
+    /// Showing notifications ([`notify`](super::notify)). A bare macOS binary has none to give and
+    /// reports [`Status::NotApplicable`]. Every process of an app bundle can read the status; only
+    /// the running application can ask.
     Notifications,
 }
 

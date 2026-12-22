@@ -65,12 +65,11 @@ mod app {
             }
             Err(e) => checks.that("a helper gets a notifier", false, e),
         }
-        let status = permissions::status(&Permission::Notifications);
-        checks.that(
-            "a helper has no permission of its own",
-            status == Status::NotApplicable,
-            status,
-        );
+        // It can read the application's status. Asking must return at once, without a prompt.
+        let before = permissions::status(&Permission::Notifications);
+        let asked = permissions::request(&Permission::Notifications);
+        let same = asked == before && before != Status::NotApplicable;
+        checks.that("a helper reads but does not ask", same, (before, asked));
         checks.0
     }
 
