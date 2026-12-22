@@ -175,3 +175,45 @@ fn pictures_from_the_history_are_there_at_once() {
     h.step_tick(400.);
     assert_eq!(still, h.render().data);
 }
+
+#[test]
+fn a_screen_reader_hears_how_it_ended() {
+    let mut h = host(drawing(0.4));
+    let said = announced(&mut h, |h| h.widget.set_progress(0.6));
+    assert!(said.is_empty(), "{said:?}");
+    let said = announced(&mut h, |h| h.widget.finish(vec![picture(1, 8, 8); 2]));
+    assert_eq!(said, ["2 pictures are ready"]);
+    let failed = ImageGenerationState::Failed("Out of memory".into());
+    let said = announced(&mut h, |h| h.widget.set_state(failed));
+    assert_eq!(said, ["Out of memory"]);
+}
+
+#[test]
+fn done_without_a_picture_offers_nothing_to_use() {
+    let mut h = host(drawing(0.9));
+    h.widget.set_state(ImageGenerationState::Done);
+    fit(&mut h);
+    assert!(matches!(h.widget.state(), ImageGenerationState::Failed(_)));
+    assert!(find(&mut h, "Use this picture").is_none());
+}
+
+#[test]
+fn enter_on_stop_does_not_take_the_picture_that_just_came() {
+    let mut h = host(drawing(0.9));
+    click_on(&mut h, "Stop");
+    assert_eq!(h.widget.take_event(), Some(ImageGenerationEvent::Stop));
+    h.widget.finish(vec![picture(1, 8, 8)]);
+    fit(&mut h);
+    keys(&mut h, &[Key::Enter]);
+    assert_eq!(h.widget.take_event(), None);
+    // Also when the focus only came by, without a press.
+    let mut h = host(drawing(0.9));
+    focus(&mut h);
+    fit(&mut h);
+    h.widget.finish(vec![picture(1, 8, 8)]);
+    fit(&mut h);
+    keys(&mut h, &[Key::Enter]);
+    assert_eq!(h.widget.take_event(), None);
+    keys(&mut h, &[Key::Tab, Key::Enter]);
+    assert_eq!(h.widget.take_event(), Some(ImageGenerationEvent::Use(0)));
+}

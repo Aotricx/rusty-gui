@@ -291,7 +291,7 @@ impl Model for ControlBar {
         });
         let b = self.shell.bounds;
         let doc = self.build(Point::new(b.x, b.y), b.width, ctx);
-        self.shell.nav.sync(&doc, b);
+        self.shell.nav.sync(&doc, b, ctx.is_focused(self.shell.id));
         if a == Action::HandBack {
             self.shell.nav.focus_on(Action::TakeControl as u64);
         }

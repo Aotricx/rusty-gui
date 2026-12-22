@@ -141,3 +141,34 @@ fn the_limit_is_labelled_beside_the_spending_not_under_it() {
         "the line crosses the limit at once: on the right"
     );
 }
+
+#[test]
+fn new_amounts_keep_the_day_being_read() {
+    let mut h = host(meter(100.));
+    focus(&mut h);
+    keys(&mut h, &[Key::Tab]);
+    h.widget.set_days(vec![1.; 9], 30);
+    assert_eq!(h.widget.day(), Some(8), "nobody reads a day yet");
+    let mut m = CostMeter::new("Spend", 100.).with_days(vec![1.; 9], 30);
+    m = read_back(m, 3);
+    m.set_days(vec![1.; 10], 30);
+    assert_eq!(m.day(), Some(5));
+    m.set_days(vec![1.; 2], 3);
+    assert_eq!(m.day(), Some(2), "the last day there is");
+    m.set_days(vec![], 0);
+    assert_eq!(m.day(), None);
+}
+/// Walks back `n` days with the keyboard.
+fn read_back(m: CostMeter, n: usize) -> CostMeter {
+    let mut h = host(m);
+    let chart = h
+        .accessibility_tree()
+        .iter()
+        .find(|c| c.access_role == rusty_gui::AccessRole::Slider)
+        .map(|c| c.id);
+    if let Some(id) = chart {
+        h.perform_accessibility_action(id, &rusty_gui::AccessAction::Focus);
+    }
+    keys(&mut h, &vec![Key::ArrowLeft; n]);
+    h.widget
+}

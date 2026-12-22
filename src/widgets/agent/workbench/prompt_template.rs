@@ -3,8 +3,8 @@ use super::super::common::{
     Chrome, Doc, Field, Metrics, Model, Shell, Stop, metrics, model_widget,
 };
 use super::{
-    MAX_TEXT, bounded, button_row, button_width, dashed_frame, one_line, status_line, target_gap,
-    width_of,
+    MAX_TEXT, bounded, button_row, button_width, dashed_frame, flat, named, one_line, status_line,
+    target_gap, width_of,
 };
 use crate::{
     AccessActionKind, AccessRole, Event, EventResponse, FontWeight, IconName, Key, Point, Rect,
@@ -47,7 +47,7 @@ pub enum VariableKind {
 }
 
 /// A gap in a [`PromptTemplate`], written `{{name}}` in the text.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptVariable {
     name: String,
     label: String,
@@ -76,7 +76,7 @@ impl PromptVariable {
     /// What the person sees in the empty gap and what a screen reader calls it.
     #[must_use]
     pub fn with_label(mut self, label: impl AsRef<str>) -> Self {
-        self.label = one_line(label.as_ref());
+        self.label = named(label.as_ref(), &self.name);
         self
     }
     /// A sentence of help shown while the variable is being filled in.
@@ -85,10 +85,12 @@ impl PromptVariable {
         self.hint = one_line(hint.as_ref());
         self
     }
-    /// Offers a few options instead of free text.
+    /// Offers a few options instead of free text. Empty ones are left out.
     #[must_use]
     pub fn with_choices<S: AsRef<str>>(mut self, options: impl IntoIterator<Item = S>) -> Self {
-        let options = options.into_iter().take(24).map(|o| one_line(o.as_ref()));
+        let options = options.into_iter().map(|o| one_line(o.as_ref()));
+        // An option without a word cannot be told from the empty gap.
+        let options = options.filter(|o| !o.trim().is_empty()).take(24);
         self.kind = VariableKind::Choice(options.collect());
         self
     }
@@ -116,6 +118,14 @@ impl PromptVariable {
         self.value = value.into();
         self.initial.clone_from(&self.value);
         self
+    }
+    /// `value` as the gap shows it, so that what the person reads is what the prompt will say.
+    fn fitting(&self, value: &str) -> String {
+        if self.editable() {
+            flat(value)
+        } else {
+            one_line(value)
+        }
     }
 
     fn problem(&self) -> Option<String> {
@@ -156,8 +166,8 @@ enum Piece {
 /// Write a gap as `{{name}}` and describe it with a [`PromptVariable`]; a gap without a
 /// description takes any text. Tab and Enter move from gap to gap, options appear below the
 /// prompt, and the prompt is only handed over once every value is acceptable. A name used twice
-/// is edited once and repeated. Values are inserted as they are: braces in a value never become
-/// another gap.
+/// is edited once and repeated. Braces in a value never become another gap. A gap holds one line:
+/// line breaks in a value become spaces, and characters that would disguise it are spelled out.
 ///
 /// ```
 /// use rusty_gui::prelude::*;
@@ -262,6 +272,10 @@ impl PromptTemplate {
         self.variables.iter().find(|v| v.name == name)
     }
     fn make_fields(&mut self) {
+        for v in &mut self.variables {
+            v.value = v.fitting(&v.value);
+            v.initial = v.fitting(&v.initial);
+        }
         self.fields = self
             .variables
             .iter()
@@ -277,6 +291,7 @@ impl PromptTemplate {
             .collect();
     }
     fn write(&mut self, i: usize, value: String) {
+        let value = self.variables[i].fitting(&value);
         let key = SLOT + i as u64;
         if let Some(f) = self.fields.iter_mut().find(|f| f.key == key) {
             f.input.set_value(&value);

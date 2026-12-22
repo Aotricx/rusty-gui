@@ -3,17 +3,19 @@ use super::super::common::{
     Chrome, Doc, Field, Metrics, Model, Shell, Stop, metrics, model_widget,
 };
 use super::marked::{Mark, line_count, line_width, marked, matches_in};
-use super::{MAX_TEXT, bounded, button_row, count, one_line, status_line, target_gap, width_of};
+use super::{
+    MAX_TEXT, announce, bounded, button_row, count, distinct, flat, one_line, search_field,
+    status_line, target_gap, width_of,
+};
 use crate::{
-    AccessRole, Event, EventResponse, FontWeight, IconName, Key, Point, Rect, Semantics, UiContext,
-    font,
+    AccessRole, Event, EventResponse, FontWeight, Key, Point, Rect, Semantics, UiContext, font,
     widgets::{ButtonVariant, TextBox},
 };
 use std::collections::VecDeque;
 
 /// Memories shown before "Show more".
 const PAGE: usize = 40;
-/// Longest text the editor accepts, in bytes.
+/// Longest text the editor accepts, in bytes. A memory that is longer already may stay as long.
 const MAX_MEMORY: usize = 4000;
 /// How long a forgotten memory can be brought back.
 const UNDO_MS: f32 = 8000.;
@@ -27,14 +29,16 @@ const FORGET: u64 = 6;
 const MORE: u64 = 7;
 const SUMMARY: u64 = 8;
 const DETAIL: u64 = 9;
-const ROW: u64 = 1 << 20;
-const PIN: u64 = 2 << 20;
-const UNDO: u64 = 3 << 20;
-const GONE: u64 = 4 << 20;
-const HEAD: u64 = 5 << 20;
+/// Keys of a memory's parts, plus its serial number. A position would hand the focus and the held
+/// clock to a neighbor as soon as a memory above is gone.
+const ROW: u64 = 1 << 40;
+const PIN: u64 = 2 << 40;
+const UNDO: u64 = 3 << 40;
+const GONE: u64 = 4 << 40;
+const HEAD: u64 = 5 << 40;
 
 /// One thing an agent remembers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MemoryEntry {
     id: String,
     text: String,
@@ -44,6 +48,8 @@ pub struct MemoryEntry {
     pinned: bool,
     /// Milliseconds left to bring it back, once it was forgotten.
     undo_ms: Option<f32>,
+    /// Number of the memory in its list.
+    serial: u64,
 }
 
 impl MemoryEntry {
@@ -58,6 +64,7 @@ impl MemoryEntry {
             excerpt: String::new(),
             pinned: false,
             undo_ms: None,
+            serial: 0,
         }
     }
     /// Where it was learned.
@@ -83,6 +90,14 @@ impl MemoryEntry {
     pub fn with_pinned(mut self, pinned: bool) -> Self {
         self.pinned = pinned;
         self
+    }
+    /// What assistive technology calls it.
+    fn name(&self) -> &str {
+        if self.text.trim().is_empty() {
+            "Empty memory"
+        } else {
+            &self.text
+        }
     }
     fn about(&self) -> String {
         [&self.source, &self.age]
@@ -129,15 +144,26 @@ pub struct MemoryList {
     fields: Vec<Field>,
     open: Option<String>,
     editing: Option<String>,
+    /// What the editor held before the person typed.
+    initial: String,
+    /// The last serial number given out.
+    last: u64,
     shown: usize,
     events: VecDeque<MemoryEvent>,
 }
 
 impl MemoryList {
-    /// Lists `memories` in the order given, the pinned ones first.
+    /// Lists `memories` in the order given, the pinned ones first. An id counts once: the later
+    /// of two memories takes the place of the earlier one.
     #[must_use]
     pub fn new(memories: Vec<MemoryEntry>) -> Self {
+        let mut memories = distinct(memories, |m| &m.id);
+        for (m, serial) in memories.iter_mut().zip(1..) {
+            m.serial = serial;
+        }
         Self {
+            last: memories.len() as u64,
+            initial: String::new(),
             shell: Shell::new(),
             title: "Memory".into(),
             memories,
@@ -179,14 +205,23 @@ impl MemoryList {
         self.open = Some(id.to_owned());
         self
     }
-    /// Adds a memory at the end.
-    pub fn push(&mut self, memory: MemoryEntry) {
-        self.memories.push(memory);
+    /// Adds a memory at the end, or replaces the one with the same id.
+    pub fn push(&mut self, mut memory: MemoryEntry) {
+        if let Some(old) = self.memories.iter_mut().find(|m| m.id == memory.id) {
+            memory.serial = old.serial;
+            *old = memory;
+        } else {
+            self.last += 1;
+            memory.serial = self.last;
+            self.memories.push(memory);
+        }
     }
     /// Starts editing a memory's text.
     pub fn edit(&mut self, id: &str) {
         if let Some(m) = self.memories.iter().find(|m| m.id == id) {
-            self.fields[1].input.set_value(&m.text);
+            // The field has one line, and lines must not run together in it.
+            self.fields[1].input.set_value(flat(&m.text));
+            self.initial = self.fields[1].input.value().to_owned();
             let end = self.fields[1].input.value().chars().count();
             self.fields[1].input.set_caret(end);
             self.editing = Some(id.to_owned());
@@ -223,6 +258,13 @@ impl MemoryList {
         self.events.pop_front()
     }
 
+    fn find(&self, serial: u64) -> Option<usize> {
+        self.memories.iter().position(|m| m.serial == serial)
+    }
+    /// Longest text the open editor accepts.
+    fn room(&self) -> usize {
+        MAX_MEMORY.max(self.initial.len())
+    }
     fn query(&self) -> &str {
         self.fields[0].input.value().trim()
     }
@@ -250,22 +292,25 @@ impl MemoryList {
         });
     }
     fn save(&mut self) -> bool {
-        let text = self.fields[1].input.value().trim().to_owned();
+        let value = self.fields[1].input.value();
+        let untouched = value == self.initial;
+        let text = value.trim().to_owned();
         let Some(id) = self.editing.clone() else {
             return false;
         };
-        if text.is_empty() || text.len() > MAX_MEMORY {
+        if text.is_empty() || text.len() > self.room() {
             return false;
         }
         self.editing = None;
         if let Some(i) = self.memories.iter().position(|m| m.id == id) {
             let m = &mut self.memories[i];
             let text = bounded(&text, MAX_TEXT);
-            if m.text != text {
+            if !untouched && m.text != text {
                 m.text.clone_from(&text);
                 self.events.push_back(MemoryEvent::Edited(id, text));
             }
-            self.shell.nav.focus_on(ROW + i as u64);
+            let row = ROW + m.serial;
+            self.shell.nav.focus_on(row);
         }
         true
     }
@@ -275,7 +320,7 @@ impl MemoryList {
             .take()
             .and_then(|id| self.memories.iter().position(|m| m.id == id));
         if let Some(i) = row {
-            self.shell.nav.focus_on(ROW + i as u64);
+            self.shell.nav.focus_on(ROW + self.memories[i].serial);
         }
     }
     /// How many are remembered, without those that can still be brought back.
@@ -284,31 +329,10 @@ impl MemoryList {
     }
     /// Whether the clock of a forgotten memory stands still, because someone is about to undo it.
     /// A press moves focus there too, so focus only counts for someone using the keyboard.
-    fn held(&self, i: usize, ctx: &UiContext<'_>) -> bool {
-        let key = Some(UNDO + i as u64);
+    fn held(&self, serial: u64, ctx: &UiContext<'_>) -> bool {
+        let key = Some(UNDO + serial);
         let nav = &self.shell.nav;
         nav.hover == key || (ctx.is_focus_visible(self.shell.id) && nav.focus == key)
-    }
-
-    fn search(&self, d: &mut Doc, r: Rect, m: &Metrics, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let (s, p) = (t.spacing, &t.palette);
-        let active = self.shell.nav.focus_key(ctx, self.shell.id) == Some(SEARCH);
-        let hot = self.shell.nav.hover == Some(SEARCH);
-        let (line, edge) = if active {
-            (t.input_border_width(), p.focus)
-        } else {
-            (t.border_width(), p.field_border(hot))
-        };
-        d.rect(r, t.radii.control(), Some(p.surface), Some((line, edge)));
-        let icon = Rect::new(r.x + s.s3, r.center().y - m.icon * 0.5, m.icon, m.icon);
-        d.icon(icon, IconName::Search, p.muted);
-        let pad = s.s3 + m.icon + s.s2;
-        if self.query().is_empty() {
-            let hint = Rect::new(r.x + pad, r.y, (r.width - pad * 2.).max(0.), r.height);
-            d.text(hint, "Search memory", m.copy, p.muted);
-        }
-        d.stop(Stop::new(SEARCH, r, "Search memory").field(pad));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -325,9 +349,10 @@ impl MemoryList {
         let t = ctx.theme;
         let (s, p) = (t.spacing, &t.palette);
         let mem = &self.memories[i];
-        let k = i as u64;
+        let k = mem.serial;
+        let text = mem.name();
         if let Some(left) = mem.undo_ms {
-            return self.forgotten(d, k, left, Rect::new(x, y, w, m.row), m, ctx);
+            return self.forgotten(d, mem, left, Rect::new(x, y, w, m.row), m, ctx);
         }
         let open = self.open.as_deref() == Some(&mem.id);
         let editing = self.editing.as_deref() == Some(&mem.id);
@@ -340,7 +365,7 @@ impl MemoryList {
         }
         let about = mem.about();
         let label_h = font::line_height(m.label);
-        let lines = line_count(&mem.text, m.copy, text_w).min(if open { usize::MAX } else { 2 });
+        let lines = line_count(text, m.copy, text_w).min(if open { usize::MAX } else { 2 });
         let text_h = lines as f32 * font::line_height(m.copy);
         let about_h = if about.is_empty() {
             0.
@@ -349,7 +374,7 @@ impl MemoryList {
         };
         let h = (text_h + about_h + s.s2 * 2.).max(m.row);
         let r = Rect::new(x, y, w - gap - pin_w, h);
-        let folded = line_count(&mem.text, m.copy, text_w) > lines;
+        let folded = line_count(text, m.copy, text_w) > lines;
         let mut says = about.clone();
         if mem.pinned {
             says = if says.is_empty() {
@@ -358,7 +383,7 @@ impl MemoryList {
                 format!("Pinned, {says}")
             };
         }
-        let mut stop = Stop::new(ROW + k, r, &mem.text)
+        let mut stop = Stop::new(ROW + k, r, text)
             .chrome(Chrome::Row)
             .expanded(open)
             .arrow();
@@ -380,10 +405,10 @@ impl MemoryList {
         marked(
             d,
             (text_x, top, text_w),
-            &mem.text,
+            text,
             m.copy,
             p.text,
-            found(&mem.text),
+            found(text),
             lines,
         );
         if folded {
@@ -392,7 +417,7 @@ impl MemoryList {
             let dots = width_of("…", size, FontWeight::Medium);
             let line_h = font::line_height(size);
             // Right behind the words, or over the last of them where the line is full.
-            let end = line_width(&mem.text, size, text_w, lines - 1).min(text_w - dots);
+            let end = line_width(text, size, text_w, lines - 1).min(text_w - dots);
             let at = Rect::new(text_x + end, top + text_h - line_h, text_w - end, line_h);
             let hot = self.shell.nav.hover == Some(ROW + k);
             d.rect(at, 0., Some(if hot { p.hover } else { p.surface }), None);
@@ -424,7 +449,7 @@ impl MemoryList {
         let pin = Rect::new(x + w - pin_w, y + (h - m.row) * 0.5, pin_w, m.row);
         let pinned = mem.pinned;
         d.stop(
-            Stop::new(PIN + k, pin, format!("Pin: {}", mem.text))
+            Stop::new(PIN + k, pin, format!("Pin: {}", text))
                 .chrome(Chrome::Row)
                 .semantics(Semantics::new(AccessRole::Button).pressed(pinned)),
         );
@@ -454,7 +479,7 @@ impl MemoryList {
                 d.stop(
                     Stop::new(key, r, name)
                         .chrome(Chrome::Button(ButtonVariant::Secondary))
-                        .described(mem.text.clone()),
+                        .described(text),
                 );
             }
             used += bh + s.s2;
@@ -467,7 +492,7 @@ impl MemoryList {
         let (s, p) = (t.spacing, &t.palette);
         let r = Rect::new(x, y + s.s1, w, m.row);
         let value = self.fields[1].input.value();
-        let long = value.len() > MAX_MEMORY;
+        let long = value.len() > self.room();
         let ok = !value.trim().is_empty() && !long;
         let edge = if ok { p.focus } else { p.danger };
         let line = t.input_border_width();
@@ -503,7 +528,7 @@ impl MemoryList {
     fn forgotten(
         &self,
         d: &mut Doc,
-        k: u64,
+        mem: &MemoryEntry,
         left: f32,
         r: Rect,
         m: &Metrics,
@@ -514,7 +539,8 @@ impl MemoryList {
         d.rect(r, t.radii.control(), Some(p.surface_sunken), None);
         let undo_w = super::button_width("Undo", m, ctx);
         let secs = (left / 1000.).ceil().max(0.) as u32;
-        let held = self.held(k as usize, ctx);
+        let k = mem.serial;
+        let held = self.held(k, ctx);
         let text = if held {
             "Forgotten. Undo".to_owned()
         } else {
@@ -527,7 +553,7 @@ impl MemoryList {
             r.height,
         );
         d.text(label, &text, m.copy, p.muted);
-        // Announced once: the text changes every second, the live message does not.
+        // The seconds are not announced; the summary says once that there is something to undo.
         d.stop(Stop::new(GONE + k, label, &text).passive(AccessRole::StaticText));
         d.stop(
             Stop::new(
@@ -536,7 +562,7 @@ impl MemoryList {
                 "Undo",
             )
             .chrome(Chrome::Button(ButtonVariant::Secondary))
-            .described(format!("Brings back: {}", self.memories[k as usize].text)),
+            .described(format!("Brings back: {}", mem.name())),
         );
         if !t.motion.reduced {
             // How much time is left, along the bottom edge.
@@ -634,7 +660,15 @@ impl Model for MemoryList {
             y += head_h;
             Rect::new(x, y, sw.min(iw), font::line_height(m.label))
         };
-        status_line(&mut d, SUMMARY, line, &summary, p.muted, &m);
+        d.text(line, &summary, m.label, p.muted);
+        let undo = total - self.kept();
+        let says = if undo > 0 {
+            let undo = count(undo, "forgotten memory", "forgotten memories");
+            format!("{summary}. Undo brings back {undo}")
+        } else {
+            summary
+        };
+        announce(&mut d, SUMMARY, line, &says);
         y += line.height + s.s2;
         if total == 0 {
             let text = "Nothing is remembered yet. What the agent learns shows up here, and you \
@@ -643,7 +677,11 @@ impl Model for MemoryList {
             d.stop(Stop::new(DETAIL, Rect::new(x, y, iw, h), text).passive(AccessRole::StaticText));
             y += h;
         } else {
-            self.search(&mut d, Rect::new(x, y, iw, m.row), &m, ctx);
+            let active = self.shell.nav.focus_key(ctx, self.shell.id) == Some(SEARCH);
+            let state = (active, self.shell.nav.hover == Some(SEARCH));
+            let empty = self.query().is_empty();
+            let field = Rect::new(x, y, iw, m.row);
+            search_field(&mut d, SEARCH, field, "Search memory", empty, state, &m, t);
             y += m.row + s.s2;
         }
         if total > 0 && visible.is_empty() {
@@ -672,7 +710,7 @@ impl Model for MemoryList {
         }
         let hidden = visible.len().saturating_sub(self.shown);
         if hidden > 0 {
-            let name = format!("Show {hidden} more");
+            let name = format!("Show {} more", hidden.min(PAGE));
             let (rects, h) = button_row(x, y, iw, &[&name], &m, ctx);
             if let Some(r) = rects.first() {
                 let look = Chrome::Button(ButtonVariant::Ghost);
@@ -705,13 +743,13 @@ impl Model for MemoryList {
         Some(EventResponse::HANDLED_REPAINT)
     }
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
-        let at = (key & (ROW - 1)) as usize;
+        let at = self.find(key & (ROW - 1));
         match key {
             SAVE => {
                 self.save();
             }
             CANCEL => self.stop_editing(),
-            MORE => self.shown = usize::MAX,
+            MORE => self.shown += PAGE,
             EDIT | FORGET => {
                 if let Some(id) = self.open.clone() {
                     if key == EDIT {
@@ -719,30 +757,30 @@ impl Model for MemoryList {
                     } else {
                         self.forget(&id);
                         self.open = None;
-                        if let Some(i) = self.memories.iter().position(|m| m.id == id) {
-                            self.shell.nav.focus_on(UNDO + i as u64);
+                        if let Some(m) = self.memories.iter().find(|m| m.id == id) {
+                            self.shell.nav.focus_on(UNDO + m.serial);
                         }
                     }
                 }
             }
             ROW..PIN => {
-                if let Some(m) = self.memories.get(at) {
+                if let Some(m) = at.map(|i| &self.memories[i]) {
                     let same = self.open.as_deref() == Some(&m.id);
                     self.open = (!same).then(|| m.id.clone());
                     self.editing = None;
                 }
             }
             PIN..UNDO => {
-                if let Some(m) = self.memories.get_mut(at) {
+                if let Some(m) = at.map(|i| &mut self.memories[i]) {
                     m.pinned = !m.pinned;
                     self.events
                         .push_back(MemoryEvent::Pinned(m.id.clone(), m.pinned));
                 }
             }
             UNDO..GONE => {
-                if let Some(m) = self.memories.get_mut(at) {
+                if let Some(m) = at.map(|i| &mut self.memories[i]) {
                     m.undo_ms = None;
-                    self.shell.nav.focus_on(ROW + at as u64);
+                    self.shell.nav.focus_on(ROW + m.serial);
                 }
             }
             _ => {}
@@ -751,8 +789,10 @@ impl Model for MemoryList {
     }
     fn tick(&mut self, dt_ms: f32, ctx: &UiContext<'_>) -> EventResponse {
         let mut waiting = false;
-        let held: Vec<bool> = (0..self.memories.len())
-            .map(|i| self.held(i, ctx))
+        let held: Vec<bool> = self
+            .memories
+            .iter()
+            .map(|m| self.held(m.serial, ctx))
             .collect();
         let mut repaint = false;
         for (m, held) in self.memories.iter_mut().zip(held) {
@@ -775,8 +815,7 @@ impl Model for MemoryList {
     fn animating(&self, ctx: &UiContext<'_>) -> bool {
         self.memories
             .iter()
-            .enumerate()
-            .any(|(i, m)| m.undo_ms.is_some() && !self.held(i, ctx))
+            .any(|m| m.undo_ms.is_some() && !self.held(m.serial, ctx))
     }
 }
 model_widget!(MemoryList);

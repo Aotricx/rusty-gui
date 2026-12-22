@@ -149,3 +149,16 @@ fn results_that_nobody_used_yet_are_still_shown() {
     );
     assert!(find(&mut h, "Policy").is_some());
 }
+
+#[test]
+fn an_id_counts_once() {
+    let mut twice = passages();
+    let id = twice.len();
+    twice.push(Passage::new("a", "", "Newer text").with_use(PassageUse::Used(1)));
+    let mut view = RetrievalView::new("q", twice).with_open("a");
+    view.push(Passage::new("a", "", "Newest text").with_use(PassageUse::Used(1)));
+    let mut h = host(view.with_filter(PassageUse::Found));
+    assert_distinct(&mut h);
+    assert_eq!(h.widget.visible_ids().len(), id);
+    assert!(find(&mut h, "Unnamed source").is_some());
+}

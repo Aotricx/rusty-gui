@@ -3,14 +3,15 @@ use super::super::common::{
     Chrome, Doc, Field, Metrics, Model, Shell, Stop, metrics, model_widget,
 };
 use super::{
-    bounded, button_width, count, one_line, status_line, tag, tag_width, target_gap, width_of,
+    bounded, button_width, count, distinct, named, one_line, search_field, status_line, tag,
+    tag_width, target_gap, width_of,
 };
 use crate::{
     AccessRole, Color, Event, EventResponse, FontWeight, IconName, Key, Point, Rect, Semantics,
-    Theme, UiContext, font,
+    UiContext, font,
     widgets::{ButtonVariant, TextBox},
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Tools shown before "Show more".
 const PAGE: usize = 60;
@@ -21,8 +22,11 @@ const STATUS: u64 = 1;
 const SEARCH: u64 = 2;
 const MORE: u64 = 3;
 /// Group `g` has its header at `GROUP + g * STRIDE` and its three options after it.
-const GROUP: u64 = 1_000;
-const TOOL: u64 = 1_000_000;
+///
+/// Groups and tools are numbered once, by name and id, so a key means the same tool after a server
+/// announced another list. Otherwise the focus would slide onto the permission of its neighbor.
+const GROUP: u64 = 1 << 10;
+const TOOL: u64 = 1 << 40;
 const STRIDE: u64 = 8;
 
 /// What an agent may do with a tool.
@@ -74,7 +78,7 @@ impl ToolEffect {
 }
 
 /// A tool in a [`ToolCatalog`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogTool {
     id: String,
     group: String,
@@ -84,6 +88,8 @@ pub struct CatalogTool {
     permission: ToolPermission,
     locked: Option<String>,
     changed: bool,
+    /// Number of the tool in its catalog.
+    serial: u64,
 }
 
 impl CatalogTool {
@@ -93,12 +99,13 @@ impl CatalogTool {
         Self {
             id: id.into(),
             group: one_line(group.as_ref()),
-            name: one_line(name.as_ref()),
+            name: named(name.as_ref(), "Unnamed tool"),
             about: String::new(),
             effect: ToolEffect::default(),
             permission: ToolPermission::default(),
             locked: None,
             changed: false,
+            serial: 0,
         }
     }
     /// What it does. The text usually comes from the tool's maker and is shown as such.
@@ -138,7 +145,8 @@ impl CatalogTool {
 pub enum ToolCatalogEvent {
     /// A tool, by id, got another permission, or its present one was confirmed after a change.
     Changed(String, ToolPermission),
-    /// Every tool of this group that is not locked got this permission.
+    /// Every tool of this group that is not locked got this permission. While a search shows only
+    /// some of them, [`Changed`](Self::Changed) reports each of those instead.
     GroupChanged(String, ToolPermission),
 }
 
@@ -166,6 +174,10 @@ pub struct ToolCatalog {
     title: String,
     tools: Vec<CatalogTool>,
     groups: Vec<String>,
+    /// Number of each group, in the order of `groups`.
+    serials: Vec<u64>,
+    /// The last number given out.
+    last: u64,
     folded: HashSet<String>,
     fields: Vec<Field>,
     shown: usize,
@@ -181,6 +193,8 @@ impl ToolCatalog {
             title: "Tools".into(),
             tools: Vec::new(),
             groups: Vec::new(),
+            serials: Vec::new(),
+            last: 0,
             folded: HashSet::new(),
             fields: vec![Field {
                 key: SEARCH,
@@ -212,15 +226,29 @@ impl ToolCatalog {
         self.folded.insert(group.to_owned());
         self
     }
-    /// Replaces the tools, for example after a server announced others.
+    /// Replaces the tools, for example after a server announced others. An id counts once: the
+    /// later of two tools takes the place of the earlier one.
     pub fn set_tools(&mut self, tools: Vec<CatalogTool>) {
-        self.groups.clear();
-        for t in &tools {
-            if !self.groups.contains(&t.group) {
+        let known: HashMap<String, u64> = self.tools.drain(..).map(|t| (t.id, t.serial)).collect();
+        let groups: HashMap<String, u64> =
+            self.groups.drain(..).zip(self.serials.drain(..)).collect();
+        let mut last = self.last;
+        let mut number = |old: Option<&u64>| {
+            old.copied().unwrap_or_else(|| {
+                last += 1;
+                last
+            })
+        };
+        self.tools = distinct(tools, |t| &t.id);
+        let mut seen = HashSet::new();
+        for t in &mut self.tools {
+            t.serial = number(known.get(&t.id));
+            if seen.insert(t.group.clone()) {
+                self.serials.push(number(groups.get(&t.group)));
                 self.groups.push(t.group.clone());
             }
         }
-        self.tools = tools;
+        self.last = last;
     }
     /// The permission of a tool.
     #[must_use]
@@ -257,6 +285,11 @@ impl ToolCatalog {
         (0..self.tools.len())
             .filter(|&i| self.tools[i].group == self.groups[g] && hit(&self.tools[i]))
             .collect()
+    }
+    /// Number of tools in a group, with those the search leaves out.
+    fn size(&self, g: usize) -> usize {
+        let group = &self.groups[g];
+        self.tools.iter().filter(|t| t.group == *group).count()
     }
     fn summary(&self) -> String {
         if self.tools.is_empty() {
@@ -370,6 +403,7 @@ impl ToolCatalog {
         let t = ctx.theme;
         let (s, p) = (t.spacing, &t.palette);
         let item = &self.tools[i];
+        let key = TOOL + item.serial * STRIDE;
         let controls = options_width(m, ctx);
         let beside = w - controls - s.s4 >= s.s8 * 6.;
         let tw = if beside { w - controls - s.s4 } else { w };
@@ -387,13 +421,9 @@ impl ToolCatalog {
         yy += line;
         let name = Rect::new(x, y + s.s1_5, tw, line);
         d.stop(
-            Stop::new(
-                TOOL + i as u64 * STRIDE,
-                name,
-                format!("{}, {effect}", item.name),
-            )
-            .passive(AccessRole::ListItem)
-            .described(item.about.clone()),
+            Stop::new(key, name, format!("{}, {effect}", item.name))
+                .passive(AccessRole::ListItem)
+                .described(item.about.clone()),
         );
         if !item.about.is_empty() {
             yy += s.s0_5;
@@ -412,7 +442,6 @@ impl ToolCatalog {
             d.stop(Stop::new(key, r, text).passive(AccessRole::StaticText));
             *yy += h;
         };
-        let key = TOOL + i as u64 * STRIDE;
         if item.changed {
             let text = "Changed since you last decided";
             note(IconName::Warning, p.warning, text, key + 5, &mut yy);
@@ -449,6 +478,20 @@ impl ToolCatalog {
         open.all(|&i| self.tools[i].permission == first)
             .then_some(first)
     }
+    /// Which tool (`true`) or group a key belongs to, and which of its parts.
+    fn part(&self, key: u64) -> Option<(bool, usize, u64)> {
+        let (tool, rest) = match key.checked_sub(TOOL) {
+            Some(rest) => (true, rest),
+            None => (false, key.checked_sub(GROUP)?),
+        };
+        let serial = rest / STRIDE;
+        let i = if tool {
+            self.tools.iter().position(|t| t.serial == serial)
+        } else {
+            self.serials.iter().position(|s| *s == serial)
+        };
+        Some((tool, i?, rest % STRIDE))
+    }
     fn decide(&mut self, i: usize, permission: ToolPermission) {
         let t = &mut self.tools[i];
         if t.locked.is_none() && (t.permission != permission || t.changed) {
@@ -459,13 +502,22 @@ impl ToolCatalog {
         }
     }
     fn decide_group(&mut self, g: usize, permission: ToolPermission) {
-        let name = self.groups[g].clone();
-        for t in &mut self.tools {
-            if t.group == name && t.locked.is_none() {
+        let members = self.members(g);
+        if members.len() < self.size(g) {
+            // Nobody decides about tools they do not see.
+            for i in members {
+                self.decide(i, permission);
+            }
+            return;
+        }
+        for i in members {
+            let t = &mut self.tools[i];
+            if t.locked.is_none() {
                 t.permission = permission;
                 t.changed = false;
             }
         }
+        let name = self.groups[g].clone();
         self.events
             .push_back(ToolCatalogEvent::GroupChanged(name, permission));
     }
@@ -480,33 +532,6 @@ fn option_width(m: &Metrics, ctx: &UiContext<'_>) -> f32 {
 fn options_width(m: &Metrics, ctx: &UiContext<'_>) -> f32 {
     option_width(m, ctx) * 3. + target_gap(ctx) * 2.
 }
-/// Which group or tool a key belongs to, and which of its parts.
-fn part(key: u64) -> Option<(bool, usize, u64)> {
-    let (tool, rest) = match key.checked_sub(TOOL) {
-        Some(rest) => (true, rest),
-        None => (false, key.checked_sub(GROUP)?),
-    };
-    Some((tool, (rest / STRIDE) as usize, rest % STRIDE))
-}
-
-fn search_field(d: &mut Doc, r: Rect, empty: bool, on: bool, hot: bool, m: &Metrics, t: &Theme) {
-    let (s, p) = (t.spacing, &t.palette);
-    let (line, edge) = if on {
-        (t.input_border_width(), p.focus)
-    } else {
-        (t.border_width(), p.field_border(hot))
-    };
-    d.rect(r, t.radii.control(), Some(p.surface), Some((line, edge)));
-    let icon = Rect::new(r.x + s.s3, r.center().y - m.icon * 0.5, m.icon, m.icon);
-    d.icon(icon, IconName::Search, p.muted);
-    let pad = s.s3 + m.icon + s.s2;
-    if empty {
-        let hint = Rect::new(r.x + pad, r.y, (r.width - pad * 2.).max(0.), r.height);
-        d.text(hint, "Search tools", m.copy, p.muted);
-    }
-    d.stop(Stop::new(SEARCH, r, "Search tools").field(pad));
-}
-
 impl Model for ToolCatalog {
     fn shell(&self) -> &Shell {
         &self.shell
@@ -557,7 +582,17 @@ impl Model for ToolCatalog {
         let on = self.shell.nav.focus_key(ctx, self.shell.id) == Some(SEARCH);
         let hot = self.shell.nav.hover == Some(SEARCH);
         let field = Rect::new(x, y, iw, m.row);
-        search_field(&mut d, field, self.query().is_empty(), on, hot, &m, t);
+        let empty = self.query().is_empty();
+        search_field(
+            &mut d,
+            SEARCH,
+            field,
+            "Search tools",
+            empty,
+            (on, hot),
+            &m,
+            t,
+        );
         y += m.row + s.s3;
 
         let searching = !self.query().is_empty();
@@ -580,7 +615,7 @@ impl Model for ToolCatalog {
             }
             any = true;
             let open = searching || !self.folded.contains(group);
-            let key = GROUP + g as u64 * STRIDE;
+            let key = GROUP + self.serials[g] * STRIDE;
             let controls = options_width(&m, ctx);
             let beside = iw - controls - s.s4 >= s.s8 * 5.;
             let head_w = if beside { iw - controls - s.s4 } else { iw };
@@ -589,7 +624,13 @@ impl Model for ToolCatalog {
             } else {
                 group
             };
-            let total = count(members.len(), "tool", "tools");
+            let all = self.size(g);
+            let some = members.len() < all;
+            let total = if some {
+                format!("{} of {all} tools", members.len())
+            } else {
+                count(all, "tool", "tools")
+            };
             let row = Rect::new(x - s.s2, y, head_w + s.s2, m.row);
             d.stop(
                 Stop::new(key, row, format!("{shown}, {total}"))
@@ -621,7 +662,11 @@ impl Model for ToolCatalog {
             };
             let everyone = members.iter().all(|&i| self.tools[i].locked.is_some());
             let locked = everyone.then_some("Every tool here is locked");
-            let name = format!("All of {shown}");
+            let name = if some {
+                format!("Found in {shown}")
+            } else {
+                format!("All of {shown}")
+            };
             self.options(
                 &mut d,
                 key,
@@ -672,7 +717,7 @@ impl Model for ToolCatalog {
             }
             return None;
         }
-        let (tool, i, option) = part(at)?;
+        let (tool, i, option) = self.part(at)?;
         let base = at - option;
         let to = match (key, option) {
             // Left and Right on a group's name fold and unfold it.
@@ -701,16 +746,16 @@ impl Model for ToolCatalog {
             self.shown += PAGE;
             return EventResponse::HANDLED_REPAINT;
         }
-        let Some((tool, i, option)) = part(key) else {
+        let Some((tool, i, option)) = self.part(key) else {
             return EventResponse::IGNORED;
         };
         let picked = option
             .checked_sub(1)
             .and_then(|k| ToolPermission::ALL.get(k as usize).copied());
         match picked {
-            Some(p) if tool && i < self.tools.len() => self.decide(i, p),
-            Some(p) if !tool && i < self.groups.len() => self.decide_group(i, p),
-            None if !tool && i < self.groups.len() => {
+            Some(p) if tool => self.decide(i, p),
+            Some(p) => self.decide_group(i, p),
+            None if !tool => {
                 let name = self.groups[i].clone();
                 if !self.folded.remove(&name) {
                     self.folded.insert(name);

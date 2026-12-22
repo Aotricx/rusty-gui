@@ -234,3 +234,30 @@ pub fn drawn<W: Widget>(h: &mut HeadlessHost<W>) -> Vec<(String, Rect)> {
     };
     scene.commands.into_iter().filter_map(text).collect()
 }
+
+/// What a screen reader says after `change`.
+pub fn announced<W: Widget>(
+    h: &mut HeadlessHost<W>,
+    change: impl FnOnce(&mut HeadlessHost<W>),
+) -> Vec<String> {
+    fit(h);
+    let before = h.accessibility_tree();
+    change(h);
+    fit(h);
+    let after = h.accessibility_tree();
+    rusty_gui::diff_trees(&before, &after)
+        .into_iter()
+        .filter_map(|c| match c {
+            rusty_gui::AccessibilityChange::Announcement { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+/// Every id in the accessibility tree belongs to one node.
+pub fn assert_distinct<W: Widget>(h: &mut HeadlessHost<W>) {
+    let mut seen = std::collections::HashSet::new();
+    let layout = h.layout();
+    for c in &layout.children {
+        assert!(seen.insert(c.id), "{:?} appears twice", c.label);
+    }
+}

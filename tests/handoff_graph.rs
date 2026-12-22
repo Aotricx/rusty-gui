@@ -171,3 +171,38 @@ fn too_many_agents_say_what_is_missing() {
         names(&mut h)
     );
 }
+
+#[test]
+fn a_busy_agent_is_described_by_its_last_handoffs() {
+    let agents = vec![
+        HandoffAgent::new("a", "Hub"),
+        HandoffAgent::new("b", "Spoke"),
+    ];
+    let pass = |i| Handoff::new("a", "b", format!("part {i}."));
+    let mut h = host(HandoffGraph::new(agents, (0..300).map(pass).collect()));
+    let about = node(&mut h, "Hub").description.unwrap_or_default();
+    assert!(about.contains("294 earlier handoffs"), "{about}");
+    assert!(about.contains("part 299.") && about.contains("part 294."));
+    assert!(!about.contains("part 293."));
+}
+
+#[test]
+fn an_agent_without_room_is_counted_once() {
+    let agents = (0..48).map(|i| HandoffAgent::new(format!("{i}"), format!("Agent {i}")));
+    let mut graph = HandoffGraph::new(agents.collect(), vec![]);
+    for _ in 0..10 {
+        graph.push_agent(HandoffAgent::new("late", "Late"));
+    }
+    let mut h = host(graph);
+    assert!(find(&mut h, "1 more agent is not shown").is_some());
+}
+
+#[test]
+fn rests_at_once_when_the_last_parcel_arrives() {
+    let mut h = host(graph());
+    assert!(h.widget.wants_tick());
+    h.widget
+        .set_handoff_state("api", "review", HandoffState::Accepted);
+    h.dispatch(&Event::Tick { dt_ms: 16. });
+    assert!(!h.widget.wants_tick());
+}

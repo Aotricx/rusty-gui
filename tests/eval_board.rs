@@ -186,3 +186,38 @@ fn case_names_get_the_room_the_scores_do_not_need() {
     let name = "Stays polite with an angry guest";
     assert!(all.iter().any(|t| t.0 == name), "{all:?}");
 }
+
+#[test]
+fn a_score_that_is_not_a_number_is_no_score() {
+    let s = EvalScore::new(f32::NAN).with_baseline(0.8);
+    assert_eq!(s, EvalScore::running().with_baseline(0.8));
+    assert_eq!(s.change(), ScoreChange::Same);
+}
+
+#[test]
+fn answers_show_before_their_scores() {
+    let case = EvalCase::new("a", "Case")
+        .with_scores([EvalScore::running()])
+        .with_output(0, "First answer")
+        .with_output(1, "Second answer");
+    let board = EvalBoard::new(["One", "Two"]).with_cases(vec![case]);
+    let mut h = host(board.with_open("a"));
+    let all = names(&mut h).join("\n");
+    assert!(all.contains("One: First answer"), "{all}");
+    assert!(all.contains("Two: Second answer"), "{all}");
+}
+
+#[test]
+fn an_id_counts_once_and_a_long_board_unfolds_by_pages() {
+    let case = |id: &str, name: &str| EvalCase::new(id, name).with_scores([EvalScore::new(0.5)]);
+    let twice = vec![case("a", "First"), case("a", "")];
+    let mut h = host(EvalBoard::new([""]).with_cases(twice).with_open("a"));
+    assert_distinct(&mut h);
+    assert!(find(&mut h, "Unnamed case").is_some());
+    assert!(find(&mut h, "Model 1").is_some());
+    let many = (0..200).map(|i| case(&i.to_string(), &format!("case {i}.")));
+    let mut h = host(EvalBoard::new(["One"]).with_cases(many.collect()));
+    click_on(&mut h, "Show 50 more");
+    assert!(find(&mut h, "case 99.").is_some());
+    assert!(find(&mut h, "case 100.").is_none());
+}

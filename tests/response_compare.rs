@@ -186,3 +186,39 @@ fn stays_on_the_gpu_path() {
     assert_gpu(&mut host(two()));
     assert_gpu(&mut host(streaming()));
 }
+
+#[test]
+fn a_vote_does_not_survive_a_retry() {
+    let mut h = host(two().with_blind(true));
+    click_on(&mut h, "Prefer A");
+    while h.widget.take_event().is_some() {}
+    h.widget.set_state("a", AnswerState::Waiting);
+    assert_eq!(h.widget.vote(), None);
+    assert_eq!(h.widget.take_event(), Some(CompareEvent::Voted(None)));
+    assert!(!names(&mut h).join("\n").contains("Swift"));
+    h.widget.set_state("a", AnswerState::Waiting);
+    assert_eq!(h.widget.take_event(), None, "only once");
+    h.widget.push_text("a", "Better.");
+    assert_eq!(h.widget.text("a"), Some("Better."));
+    assert_eq!(h.widget.text("z"), None);
+}
+
+#[test]
+fn small_amounts_keep_the_digits_that_tell_them_apart() {
+    let shown = |cost| {
+        let a = ComparedAnswer::new("a", "A").with_text("x").with_cost(cost);
+        let b = ComparedAnswer::new("b", "B").with_text("x").with_cost(9.);
+        let mut h = host(ResponseCompare::new(vec![a, b]));
+        drawn(&mut h).into_iter().map(|d| d.0).collect::<Vec<_>>()
+    };
+    for (cost, text) in [
+        (0., "$0.00"),
+        (0.00001, "under $0.0001"),
+        (0.0042, "$0.0042"),
+        (0.021, "$0.021"),
+        (0.5, "$0.50"),
+    ] {
+        let all = shown(cost);
+        assert!(all.iter().any(|t| t.starts_with(text)), "{text}: {all:?}");
+    }
+}

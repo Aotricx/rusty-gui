@@ -1,7 +1,7 @@
 //! [`ComputerSteps`]: what an agent did on a screen, step by step.
 use super::super::common::{Chrome, Doc, Metrics, Model, Shell, Stop, metrics, model_widget};
 use super::{
-    MAX_TEXT, bounded, button_width, count, image_generation::shrink, one_line, status_line,
+    MAX_TEXT, announce, bounded, button_width, count, image_generation::shrink, one_line,
     target_gap,
 };
 use crate::{
@@ -87,7 +87,7 @@ impl StepAction {
 }
 
 /// One thing an agent did, with the screen as it was at that moment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComputerStep {
     action: StepAction,
     image: Option<Arc<ImageData>>,
@@ -184,8 +184,6 @@ impl ComputerSteps {
     /// Shows `steps`, starting at the newest.
     #[must_use]
     pub fn new(steps: Vec<ComputerStep>) -> Self {
-        let mut pointer = AgentPointer::new("");
-        pointer.set_style(PointerStyle::Arrow);
         let mut this = Self {
             shell: Shell::new(),
             title: "Screen steps".into(),
@@ -197,7 +195,7 @@ impl ComputerSteps {
             playing: false,
             dwell: 0.,
             pressed: true,
-            pointer: Rc::new(RefCell::new(pointer)),
+            pointer: Rc::new(RefCell::new(arrow())),
             events: VecDeque::new(),
         };
         for step in steps {
@@ -214,7 +212,7 @@ impl ComputerSteps {
     /// Says whether the agent is still working.
     #[must_use]
     pub fn with_running(mut self, running: bool) -> Self {
-        self.running = running;
+        self.set_running(running);
         self
     }
     /// Says whether the agent is still working. The stop button is there while it is.
@@ -263,6 +261,8 @@ impl ComputerSteps {
     pub fn pause(&mut self) {
         self.playing = false;
         self.follow = self.current + 1 == self.steps.len();
+        // Nothing moves from here on, so the pointer is where it was going.
+        self.show(self.current);
     }
     /// Whether the steps are being played.
     #[must_use]
@@ -282,6 +282,8 @@ impl ComputerSteps {
             self.steps.get(index).and_then(|s| s.at),
             self.pointer.try_borrow_mut(),
         ) {
+            // A new one, so that no half-finished click stays on the picture.
+            *p = arrow();
             p.set_position(at);
         }
     }
@@ -378,7 +380,8 @@ impl ComputerSteps {
             .min(n.saturating_sub(fit));
         for (k, step) in self.steps.iter().enumerate().skip(from).take(fit) {
             let on = k == self.current;
-            let key = STEP + k as u64;
+            // The number of the step, which stays when old ones are dropped.
+            let key = STEP + (k + self.dropped) as u64;
             let left = x + (k - from) as f32 * (tw + gap);
             let r = Rect::new(left, y, tw, th);
             let hot = self.shell.nav.hover == Some(key);
@@ -512,6 +515,13 @@ impl ComputerSteps {
     }
 }
 
+/// The pointer that shows where the agent acted.
+fn arrow() -> AgentPointer {
+    let mut pointer = AgentPointer::new("");
+    pointer.set_style(PointerStyle::Arrow);
+    pointer
+}
+
 /// `image` as large as fits in `r`, centered.
 fn contain(image: &ImageData, r: Rect) -> Rect {
     let (w, h) = (image.width().max(1) as f32, image.height().max(1) as f32);
@@ -605,7 +615,14 @@ impl Model for ComputerSteps {
             (false, _, n) => count(n, "step", "steps"),
         };
         let status = Rect::new(x, top + line, text_w, font::line_height(m.label));
-        status_line(&mut d, STATUS, status, &state, p.muted, &m);
+        d.text(status, &state, m.label, p.muted);
+        // The caption below announces every step, so this says only whether the agent works.
+        let says = match (self.running, self.playing) {
+            (true, _) => "Working",
+            (false, true) => "Playing",
+            (false, false) => "Not working",
+        };
+        announce(&mut d, STATUS, status, says);
         if self.running {
             let r = Rect::new(x + iw - bw, y + (head_h - m.row) * 0.5, bw, m.row);
             d.stop(
@@ -696,7 +713,10 @@ impl Model for ComputerSteps {
         if modifiers.alt || modifiers.ctrl || modifiers.meta || self.steps.is_empty() {
             return None;
         }
-        let at = self.shell.nav.focus_key(ctx, self.shell.id)?;
+        if !ctx.is_focused(self.shell.id) {
+            return None;
+        }
+        let at = self.shell.nav.focus_key(ctx, self.shell.id);
         let last = self.steps.len() - 1;
         let to = match key {
             Key::ArrowRight => (self.current + 1).min(last),
@@ -706,8 +726,8 @@ impl Model for ComputerSteps {
             _ => return None,
         };
         self.go(to);
-        if at >= STEP {
-            self.shell.nav.focus_on(STEP + to as u64);
+        if at.is_some_and(|k| k >= STEP) {
+            self.shell.nav.focus_on(STEP + (to + self.dropped) as u64);
         }
         Some(EventResponse::HANDLED_REPAINT)
     }
@@ -721,7 +741,7 @@ impl Model for ComputerSteps {
             PLAY => self.play(),
             _ => {
                 if let Some(i) = key.checked_sub(STEP) {
-                    self.go(i as usize);
+                    self.go((i as usize).saturating_sub(self.dropped));
                 }
             }
         }

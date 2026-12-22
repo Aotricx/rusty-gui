@@ -166,3 +166,53 @@ fn searching_and_folding() {
     assert_still(&mut h);
     assert_gpu(&mut h);
 }
+
+#[test]
+fn a_group_decision_under_a_search_leaves_hidden_tools_alone() {
+    let mut h = host(catalog().with_query("read"));
+    click_on(&mut h, "Found in Files: Block");
+    assert_eq!(
+        h.widget.take_event(),
+        Some(ToolCatalogEvent::Changed(
+            "read_file".into(),
+            ToolPermission::Block
+        ))
+    );
+    assert_eq!(h.widget.take_event(), None);
+    assert_eq!(h.widget.permission("write_file"), Some(ToolPermission::Ask));
+    assert!(find(&mut h, "Files, 1 of 3 tools").is_some());
+}
+
+#[test]
+fn another_list_does_not_move_the_focus_to_another_permission() {
+    let mut h = host(catalog());
+    click_on(&mut h, "Read file: Ask");
+    let id = node(&mut h, "Read file: Ask").id;
+    while h.widget.take_event().is_some() {}
+    let wipe = CatalogTool::new("wipe", "Files", "Wipe disk").with_effect(ToolEffect::Destroys);
+    let mut more = vec![wipe];
+    more.extend(tools());
+    h.widget.set_tools(more);
+    fit(&mut h);
+    assert_eq!(node(&mut h, "Read file: Ask").id, id);
+    keys(&mut h, &[Key::ArrowLeft, Key::Enter]);
+    assert_eq!(h.widget.permission("wipe"), Some(ToolPermission::Ask));
+    // The tool with the focus goes away: Enter belongs to nobody.
+    h.widget
+        .set_tools(vec![CatalogTool::new("wipe", "Files", "Wipe disk")]);
+    fit(&mut h);
+    while h.widget.take_event().is_some() {}
+    keys(&mut h, &[Key::Enter, Key::Character(' ')]);
+    assert_eq!(h.widget.take_event(), None);
+    assert_eq!(h.widget.permission("wipe"), Some(ToolPermission::Ask));
+}
+
+#[test]
+fn an_id_counts_once_and_nothing_is_nameless() {
+    let mut twice = tools();
+    twice.push(CatalogTool::new("read_file", "Files", ""));
+    let mut h = host(ToolCatalog::new(twice));
+    assert_distinct(&mut h);
+    assert_eq!(h.widget.visible_ids().len(), 5);
+    assert!(find(&mut h, "Unnamed tool: Allow").is_some());
+}

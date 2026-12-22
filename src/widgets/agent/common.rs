@@ -687,6 +687,9 @@ pub(crate) struct Nav {
     pub focus: Option<u64>,
     pub hover: Option<u64>,
     pub pressed: Option<u64>,
+    /// Where the focused stop was when it went away. Until the person moves on from there,
+    /// nothing has the focus, so a key meant for the old stop never reaches another one.
+    lost: Option<usize>,
 }
 
 impl Nav {
@@ -702,8 +705,10 @@ impl Nav {
     pub fn stops(&self) -> &[Stop] {
         &self.stops
     }
-    /// Adopts the document's stops that fit inside `within`.
-    pub fn sync(&mut self, doc: &Doc, within: Rect) {
+    /// Adopts the document's stops that fit inside `within`. `focused` says whether the widget
+    /// has the focus.
+    pub fn sync(&mut self, doc: &Doc, within: Rect, focused: bool) {
+        let was = self.focus.and_then(|k| self.place(k));
         self.stops = doc
             .stops()
             .filter(|s| {
@@ -717,12 +722,28 @@ impl Nav {
         for s in self.stops.clone() {
             self.id(s.key);
         }
-        if self.focus.is_some_and(|k| self.stop(k).is_none()) {
-            self.focus = None;
+        match self.focus.map(|k| self.stop(k).map(|s| s.disabled)) {
+            Some(None) => {
+                self.focus = None;
+                self.lost = focused.then_some(was.unwrap_or(0));
+            }
+            Some(Some(true)) if !focused => self.focus = None,
+            // The first stop had the focus without being asked for. It keeps it when another
+            // one takes its place at the front.
+            None if focused && self.lost.is_none() => {
+                self.focus = self.enabled(false).first().copied();
+            }
+            _ => {}
         }
         if self.hover.is_some_and(|k| self.stop(k).is_none()) {
             self.hover = None;
         }
+    }
+    /// How many stops come before `key`. Text that is only read aloud comes and goes too often to
+    /// count.
+    fn place(&self, key: u64) -> Option<usize> {
+        let mut stops = self.stops.iter().filter(|s| !s.passive);
+        stops.position(|s| s.key == key)
     }
     fn hit(&self, pos: Point) -> Option<u64> {
         self.stops
@@ -738,18 +759,22 @@ impl Nav {
             .map(|s| s.key)
             .collect()
     }
-    /// The stop that shows keyboard focus while the widget owns focus.
+    /// The stop that shows keyboard focus while the widget owns focus. A stop that got disabled
+    /// keeps it, and does nothing; one that went away leaves it to nobody.
     pub fn focus_key(&self, ctx: &UiContext<'_>, own: WidgetId) -> Option<u64> {
         if !ctx.is_focused(own) {
             return None;
         }
-        self.focus
-            .filter(|k| self.stop(*k).is_some_and(|s| !s.disabled))
-            .or_else(|| self.enabled(false).first().copied())
+        match (self.focus, self.lost) {
+            (Some(k), _) => self.stop(k).map(|s| s.key),
+            (None, Some(_)) => None,
+            (None, None) => self.enabled(false).first().copied(),
+        }
     }
     /// Moves focus to `key`.
     pub fn focus_on(&mut self, key: u64) {
         self.focus = Some(key);
+        self.lost = None;
     }
     /// Handles pointer and keyboard input; returns the response and an activated stop.
     pub fn handle(
@@ -783,7 +808,7 @@ impl Nav {
                 self.pressed = hit;
                 match hit {
                     Some(k) => {
-                        self.focus = Some(k);
+                        self.focus_on(k);
                         (
                             EventResponse {
                                 request_focus: true,
@@ -813,6 +838,7 @@ impl Nav {
             Event::FocusLost => {
                 self.pressed = None;
                 self.hover = None;
+                self.lost = None;
                 (
                     EventResponse {
                         needs_repaint: true,
@@ -839,13 +865,18 @@ impl Nav {
             return (EventResponse::IGNORED, None);
         }
         let current = self.focus_key(ctx, own);
+        // Where the focus is, or was, among all stops.
+        let from = current.and_then(|k| self.place(k)).or(self.lost);
+        let ahead = |order: &[u64], from: usize| {
+            let passed = |k: &&u64| self.place(**k) < Some(from);
+            order.iter().filter(passed).count()
+        };
         let step = |order: &[u64], delta: isize, wrap_out: bool| -> Option<Option<u64>> {
             let cur = current.and_then(|k| order.iter().position(|&x| x == k));
-            let next = match (cur, current) {
-                (None, Some(k)) => {
+            let next = match (cur, from) {
+                (None, Some(from)) => {
                     // From an option Tab skips: on to the stop after or before it.
-                    let place = |k: u64| self.stops.iter().position(|s| s.key == k);
-                    let before = order.iter().filter(|&&o| place(o) < place(k)).count() as isize;
+                    let before = ahead(order, from) as isize;
                     if delta > 0 { before } else { before - 1 }
                 }
                 _ => cur.unwrap_or(0) as isize + delta,
@@ -860,12 +891,13 @@ impl Nav {
                 let order = self.enabled(false);
                 match step(&order, if modifiers.shift { -1 } else { 1 }, true) {
                     Some(Some(k)) => {
-                        self.focus = Some(k);
+                        self.focus_on(k);
                         (repaint_focus(), None)
                     }
                     _ => {
                         // Leaving the widget: let the container advance focus.
                         self.focus = None;
+                        self.lost = None;
                         (
                             EventResponse {
                                 needs_repaint: true,
@@ -883,24 +915,29 @@ impl Nav {
                 }
                 let at = current.and_then(|k| order.iter().position(|&x| x == k));
                 // From a stop the arrows do not visit, they go to the nearest one they do.
-                let place = |k: u64| self.stops.iter().position(|s| s.key == k);
-                let before = current
-                    .and_then(place)
-                    .map_or(0, |c| order.iter().filter(|&&k| place(k) < Some(c)).count());
+                let before = from.map_or(0, |from| ahead(&order, from));
                 let to = match key {
                     Key::ArrowDown => at.map_or(before, |i| i + 1).min(order.len() - 1),
                     Key::ArrowUp => at.unwrap_or(before).saturating_sub(1),
                     Key::Home => 0,
                     _ => order.len() - 1,
                 };
-                self.focus = Some(order[to]);
+                self.focus_on(order[to]);
                 (repaint_focus(), None)
             }
             Key::Enter | Key::Character(' ') => match current {
                 Some(k) if self.stop(k).is_some_and(|s| !s.disabled) => {
-                    self.focus = Some(k);
+                    self.focus_on(k);
                     (EventResponse::HANDLED_REPAINT, Some(k))
                 }
+                // Meant for a stop that is disabled or gone; not for whatever is around us.
+                _ if self.focus.is_some() || self.lost.is_some() => (
+                    EventResponse {
+                        handled: true,
+                        ..EventResponse::IGNORED
+                    },
+                    None,
+                ),
                 _ => (EventResponse::IGNORED, None),
             },
             _ => (EventResponse::IGNORED, None),
@@ -1000,7 +1037,7 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
     let own = m.shell().id;
     let sh = m.shell_mut();
     sh.bounds = r;
-    sh.nav.sync(&doc, r);
+    sh.nav.sync(&doc, r, ctx.is_focused(own));
     let t = ctx.theme;
     let p = &t.palette;
     let mut children = Vec::new();
@@ -1015,7 +1052,10 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
             if let Some(f) = m.fields_mut().iter_mut().find(|f| f.key == s.key) {
                 let ctx = field_ctx(ctx, f, typing);
                 let r = s.rect.inset(crate::Insets::symmetric(s.pad, 0.));
-                children.push(f.input.layout(r, &ctx));
+                let mut node = f.input.layout(r, &ctx);
+                // The frame is what a person sees and presses, icon and padding included.
+                node.bounds = s.rect;
+                children.push(node);
                 continue;
             }
         }
@@ -1107,6 +1147,15 @@ fn typing_in<M: Model>(m: &M, ctx: &UiContext<'_>) -> Option<u64> {
     m.fields().iter().any(|f| f.key == key).then_some(key)
 }
 
+/// Whether an input method is composing in the hosted field with the caret. Until it is done,
+/// Enter and Escape belong to it.
+fn composing<M: Model>(m: &M, ctx: &UiContext<'_>) -> bool {
+    typing_in(m, ctx).is_some_and(|key| {
+        let mut fields = m.fields().iter();
+        fields.any(|f| f.key == key && f.input.composition().is_some())
+    })
+}
+
 /// Sends `e` to the hosted fields that are on screen. Keys and text reach only the one with the
 /// caret.
 fn fields_event<M: Model>(m: &mut M, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
@@ -1154,7 +1203,7 @@ pub(crate) fn model_event<M: Model>(m: &mut M, e: &Event, ctx: &UiContext<'_>) -
         } else {
             resp
         }
-    } else if let Some(r) = m.pre_event(e, ctx) {
+    } else if let Some(r) = (!composing(m, ctx)).then(|| m.pre_event(e, ctx)).flatten() {
         r
     } else {
         let first = if hosts_fields {
@@ -1183,7 +1232,10 @@ pub(crate) fn model_event<M: Model>(m: &mut M, e: &Event, ctx: &UiContext<'_>) -
             }
         }
     };
-    resp.request_tick |= m.animating(ctx);
+    // The event may have ended an animation without another layout.
+    let animating = m.animating(ctx);
+    m.shell_mut().animating = animating;
+    resp.request_tick |= animating;
     resp
 }
 
