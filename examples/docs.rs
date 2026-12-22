@@ -21,15 +21,16 @@ mod gallery;
 mod layout;
 #[path = "docs/markdown.rs"]
 mod markdown;
+#[path = "docs/shots.rs"]
+mod shots;
 #[path = "docs/site.rs"]
 mod site;
 #[path = "docs/tokens.rs"]
 mod tokens;
 
 use markdown::{Heading, Hooks, Passage, escaped};
+use rusty_gui::BUILTIN_PRESETS;
 use rusty_gui::ipc::{JsonValue, to_json_string};
-use rusty_gui::platform::headless::HeadlessHost;
-use rusty_gui::{BUILTIN_PRESETS, Insets, ThemeMode};
 use site::{Api, Manifest, Package, Page, Stats};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
@@ -385,29 +386,6 @@ fn read(repo: &Path, file: &str) -> Result<String, String> {
     fs::read_to_string(repo.join(file)).map_err(|error| format!("{file}: {error}"))
 }
 
-/// Renders every gallery section in both appearances, at desktop and compact widths.
-fn screenshots(out: &Path) -> Result<(), String> {
-    let folder = out.join("assets/shots");
-    fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    for (section, _, _) in gallery::SECTIONS {
-        for (mode, name) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
-            for compact in [false, true] {
-                let app = gallery::GalleryApp::new(section, mode);
-                let theme = app.active_theme.clone();
-                let width = if compact { 390 } else { 1200 };
-                let mut host = HeadlessHost::new(app, theme, width, 840, 2., compact)
-                    .with_padding(Insets::all(0.));
-                let suffix = if compact { "-compact" } else { "" };
-                let path = folder.join(format!("gallery-{section}-{name}{suffix}.png"));
-                host.render_to_png(&path)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
-            }
-        }
-        println!("docs: rendered {section}");
-    }
-    Ok(())
-}
-
 struct Options {
     out: PathBuf,
     base: String,
@@ -448,7 +426,7 @@ fn options() -> Result<Options, String> {
 fn build() -> Result<bool, String> {
     let options = options()?;
     if options.shots {
-        screenshots(&options.out)?;
+        shots::render(&options.out)?;
         return Ok(true);
     }
     let draft = options.draft;

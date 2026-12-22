@@ -1,0 +1,242 @@
+//! Pictures for the site: every gallery section, and single widgets for the guides.
+use crate::gallery::{self, characters, workbench};
+use rusty_gui::platform::headless::HeadlessHost;
+use rusty_gui::{
+    Canvas, Celebration, Companion, CompanionPeek, CompanionState, Constraints, Event,
+    EventResponse, Insets, LayoutNode, MoodMeter, MoodReason, MoodScale, Rect, SecureInput, Size,
+    Species, Theme, ThemeMode, UiContext, Widget, WidgetId, WidgetRole,
+};
+use std::fs;
+use std::path::Path;
+
+const MODES: [(ThemeMode, &str); 2] = [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")];
+/// Width of a widget's picture beside text, and on a phone.
+const WIDTHS: [(u32, &str); 2] = [(720, ""), (390, "-compact")];
+/// Long enough for every entrance and blend, short enough to catch what keeps moving.
+const PAUSE_MS: f32 = 600.;
+
+type Make = fn() -> Box<dyn Widget>;
+
+/// Several widgets in columns, for comparing states and kinds.
+struct Sheet {
+    id: WidgetId,
+    cells: Vec<Box<dyn Widget>>,
+    /// Least width of a column.
+    least: f32,
+}
+impl Sheet {
+    fn boxed(least: f32, cells: Vec<Box<dyn Widget>>) -> Box<dyn Widget> {
+        Box::new(Self {
+            id: WidgetId::next(),
+            cells,
+            least,
+        })
+    }
+    /// As many columns as fit and leave no gap in the last row, and the size of a cell.
+    fn grid(&self, width: f32, ctx: &UiContext<'_>) -> (usize, Size) {
+        let gap = ctx.theme.spacing.s6;
+        let n = self.cells.len().max(1);
+        let most = (((width + gap) / (self.least + gap)) as usize).clamp(1, n);
+        let columns = (1..=most).rev().find(|c| n % c == 0).unwrap_or(1);
+        let cell = (width + gap) / columns as f32 - gap;
+        let room = Constraints::loose(Size::new(cell, f32::INFINITY));
+        let heights = self.cells.iter().map(|w| w.measure(room, ctx).height);
+        (columns, Size::new(cell, heights.fold(0., f32::max)))
+    }
+}
+impl Widget for Sheet {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let (columns, cell) = self.grid(c.max_width, ctx);
+        let rows = self.cells.len().div_ceil(columns) as f32;
+        let gap = ctx.theme.spacing.s6;
+        c.constrain(Size::new(c.max_width, rows * (cell.height + gap) - gap))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let (columns, cell) = self.grid(r.width, ctx);
+        let gap = ctx.theme.spacing.s6;
+        let nodes = self.cells.iter_mut().enumerate().map(|(i, w)| {
+            let x = r.x + (i % columns) as f32 * (cell.width + gap);
+            let y = r.y + (i / columns) as f32 * (cell.height + gap);
+            w.layout(Rect::new(x, y, cell.width, cell.height), ctx)
+        });
+        let nodes = nodes.collect();
+        LayoutNode::new(self.id, "Samples", WidgetRole::Container, r).with_children(nodes)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        for w in &self.cells {
+            w.paint(c, ctx);
+        }
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.cells.iter_mut().fold(EventResponse::IGNORED, |r, w| {
+            r.merge(w.handle_event(e, ctx))
+        })
+    }
+}
+
+/// Lets the host hold any sample.
+struct Any(Box<dyn Widget>);
+impl Widget for Any {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.measure(c, ctx)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(r, ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.handle_event(e, ctx)
+    }
+}
+
+fn states() -> Box<dyn Widget> {
+    let who = |state| -> Box<dyn Widget> {
+        let who = Companion::new("Juniper").with_species(Species::Sprout);
+        Box::new(who.with_state(state))
+    };
+    Sheet::boxed(104., CompanionState::ALL.map(who).into())
+}
+
+fn species() -> Box<dyn Widget> {
+    let names = ["Juniper", "Marlow", "Wisp", "Hazel", "Wren", "Flint"];
+    let who = |(species, name): (Species, &str)| -> Box<dyn Widget> {
+        let mut who = Companion::new(name).with_species(species);
+        who.set_status(Some(species.label()));
+        Box::new(who)
+    };
+    let all = Species::ALL.into_iter().zip(names);
+    Sheet::boxed(104., all.map(who).collect())
+}
+
+fn peeks() -> Box<dyn Widget> {
+    let secret = CompanionPeek::new(
+        "Wren",
+        SecureInput::new("Password").with_placeholder("Password"),
+    )
+    .with_eyes_covered(true);
+    Sheet::boxed(
+        280.,
+        vec![Box::new(characters::field().top), Box::new(secret)],
+    )
+}
+
+fn celebrations() -> Box<dyn Widget> {
+    let plain = Celebration::new("Release is out")
+        .with_detail("All 214 checks passed")
+        .with_action("Open the notes")
+        .settled();
+    Sheet::boxed(
+        280.,
+        vec![Box::new(characters::celebration().top), Box::new(plain)],
+    )
+}
+
+fn moods() -> Box<dyn Widget> {
+    let load = MoodMeter::new(MoodScale::Load, 0.85).with_reasons([
+        MoodReason::up("Seven open tasks"),
+        MoodReason::up("Two reviews are waiting"),
+    ]);
+    let sure = characters::mood().top;
+    Sheet::boxed(
+        280.,
+        vec![
+            Box::new(sure.with_open(true)),
+            Box::new(load.with_open(true)),
+        ],
+    )
+}
+
+/// Every widget picture by name. Most samples are the ones the gallery runs.
+fn widgets() -> Vec<(&'static str, Make)> {
+    let mut all: Vec<(&'static str, Make)> = vec![
+        ("companion-states", states),
+        ("companion-species", species),
+        ("companion-bubble", || {
+            Box::new(characters::conversation().top)
+        }),
+        ("companion-crew", || Box::new(characters::crew().top)),
+        ("companion-peek", peeks),
+        ("reactions", || Box::new(characters::reactions())),
+        ("celebration", celebrations),
+        ("mood-meter", moods),
+    ];
+    all.extend(workbench::SAMPLES);
+    all
+}
+
+fn save<W: Widget>(host: &mut HeadlessHost<W>, path: &Path) -> Result<(), String> {
+    host.render_to_png(path)
+        .map(|_| ())
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Renders everything in both appearances, at desktop and compact widths.
+pub fn render(out: &Path) -> Result<(), String> {
+    let folder = out.join("assets/shots");
+    fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    for (section, _, _) in gallery::SECTIONS {
+        for (mode, name) in MODES {
+            for (width, suffix) in [(1200, ""), (390, "-compact")] {
+                let app = gallery::GalleryApp::new(section, mode);
+                let theme = app.active_theme.clone();
+                let mut host = HeadlessHost::new(app, theme, width, 840, 2., !suffix.is_empty())
+                    .with_padding(Insets::all(0.));
+                save(
+                    &mut host,
+                    &folder.join(format!("gallery-{section}-{name}{suffix}.png")),
+                )?;
+            }
+        }
+        println!("docs: rendered {section}");
+    }
+    for (widget, make) in widgets() {
+        for (mode, name) in MODES {
+            for (width, suffix) in WIDTHS {
+                let theme = match mode {
+                    ThemeMode::Dark => Theme::default_dark(),
+                    ThemeMode::Light => Theme::default_light(),
+                };
+                let mut host =
+                    HeadlessHost::new(Any(make()), theme, width, 200, 2., !suffix.is_empty());
+                let edge = if suffix.is_empty() { 24. } else { 16. };
+                let room = width as f32 - 2. * edge;
+                let size = host.widget.measure(
+                    Constraints::loose(Size::new(room, f32::INFINITY)),
+                    &host.context(),
+                );
+                // A widget that needs less stands in the middle.
+                let side = (edge + (room - size.width) * 0.5).floor().max(edge);
+                host.padding = Insets {
+                    top: edge,
+                    right: side,
+                    bottom: edge,
+                    left: side,
+                };
+                host.height = (size.height + 2. * edge).ceil() as u32;
+                let mut left = PAUSE_MS;
+                while left > 0. {
+                    host.dispatch(&Event::Tick { dt_ms: 20. });
+                    left -= 20.;
+                }
+                let findings = host.audit();
+                if !findings.is_empty() {
+                    return Err(format!("{widget}, {name}{suffix}: {findings:?}"));
+                }
+                save(
+                    &mut host,
+                    &folder.join(format!("widget-{widget}-{name}{suffix}.png")),
+                )?;
+            }
+        }
+        println!("docs: rendered {widget}");
+    }
+    Ok(())
+}

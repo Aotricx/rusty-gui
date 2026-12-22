@@ -63,6 +63,37 @@ Every single demo below is recorded live through `HeadlessHost` at 20 fps — ze
   </tr>
 </table>
 
+### Characters & AI Models
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/demos/companion.gif" alt="One character acting out ten states of an agent"></td>
+    <td width="50%"><img src="docs/assets/demos/companion-crew.gif" alt="Three characters handing work to each other"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Companion</b><br><code>cargo run --release --example companions</code><br><sub>Six original species act out ten agent states, follow the pointer and like to be petted</sub></td>
+    <td align="center"><b>Companion Crew</b><br><code>cargo run --release --example gallery -- --section characters</code><br><sub><code>CompanionCrew</code>: agents side by side who hand work to each other</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/demos/image-generation.gif" alt="A picture being generated, then its variants"></td>
+    <td><img src="docs/assets/demos/handoff-graph.gif" alt="Work moving between agents in a graph"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Image Generation</b><br><code>cargo run --release --example ai_workbench -- --widget image-generation</code><br><sub>Progress as tiles, then coarse to sharp, then variants to choose from</sub></td>
+    <td align="center"><b>Handoff Graph</b><br><code>cargo run --release --example ai_workbench -- --widget handoff-graph</code><br><sub><code>HandoffGraph</code>: who gives work to whom, and what came back</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/demos/computer-steps.gif" alt="Replay of what an agent did on a screen"></td>
+    <td><img src="docs/assets/demos/response-compare.gif" alt="Two answers compared with their differences marked"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Computer Steps</b><br><code>cargo run --release --example ai_workbench -- --widget computer-steps</code><br><sub>Screenshots with the marked click and a strip to play through</sub></td>
+    <td align="center"><b>Response Compare</b><br><code>cargo run --release --example ai_workbench -- --widget response-compare</code><br><sub>Up to four answers with their differences, time, cost and a vote</sub></td>
+  </tr>
+</table>
+
+The guides to [characters and reactions](docs/site/characters.md) and to [widgets for AI models](docs/site/ai-widgets.md) cover all nineteen.
+
 ### Desktop Workspace, Markdown & Terminal
 
 <table>
@@ -158,7 +189,7 @@ Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 10-section component gallery with live theme switching
+# Launch the interactive 15-section component gallery with live theme switching
 cargo run --release --example gallery
 
 # Open a workspace page, optionally using --light, --compact, --circle or --lively
@@ -167,6 +198,8 @@ cargo run --release --example gallery -- --section files
 cargo run --release --example gallery -- --section calendar
 cargo run --release --example gallery -- --section email
 cargo run --release --example gallery -- --section runs
+cargo run --release --example gallery -- --section characters
+cargo run --release --example gallery -- --section workbench
 cargo run --release --example agent_runs -- --variant controls --compact
 
 # Explore the Motion Studio, beginner starter app, or System Monitor dashboard
@@ -195,6 +228,8 @@ The **Themes** page offers Circle for fully rounded single-line controls and thr
 | Desktop | `DesktopView` displays a frame and an animated `AgentPointer`. Try Bot, Arrow and Laser with Next target. Use `ControlBar` to pause, take control, hand back or end the local demonstration. |
 | Code | `ThreadSidebar` keeps the open conversation visible in a folded project. Select a thread to see its `ChangeReview`, expand a file and mark it reviewed. |
 | Runs | `AgentRuns` presents parallel work in Live status, Expand, Details, Controls, Progress and Merge views. Play advances the demo, Step pauses and advances one second, and Replay resets the runs. Try retrying Tests in Controls, then inspect Merge. |
+| Characters | Choose what the characters do and which species they are, let a crew hand work over, answer a bubble, react to a message and pet anyone. |
+| AI models | Eleven widgets with a script that stands in for the model: comparing answers, uncertain words, prompts with gaps, memories, pictures, scores, handoffs, screen steps, sources, spending and tool permissions. |
 
 Use [the interactive example](examples/agent_runs.rs) or open `?section=runs` in the browser gallery. Supply your own `AgentRun` snapshots with stable IDs via `set_runs`, consume `take_action()` to route commands to your task runner and publish its updated state. Use `set_summary` for combined output. The card keeps expansion and keyboard focus by run ID when rows change order.
 
@@ -211,10 +246,11 @@ cargo run --example dashboard -- --snapshot .private/evidence/dashboard-dark.png
 cargo run --example dashboard -- --snapshot .private/evidence/dashboard-light.png --light
 ```
 
-To regenerate all 16 interactive demo GIFs locally (requires macOS + `ffmpeg`):
+To regenerate the demo GIFs locally, all of them or only the ones you name (requires macOS + `ffmpeg`):
 
 ```sh
 ./scripts/record-demos.sh
+./scripts/record-demos.sh companion image-generation
 ```
 
 ---
@@ -243,6 +279,8 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Motion & Animation:** `Spring` (analytical critically damped), `Keyframe`, `AnimationTimeline`, `stagger_delay`, `Interpolate` (`f32`, `Point`, `Color`, `Size`, `Rect`, `CornerRadii`), `Animated`, `Easing`, `Pace`, `SpringlessTransition`, `Fade`, `Slide` (`SlideDirection`), `Collapse`, `Crossfade`, `Transition`, smooth `Dialog`/`Sheet`/`PromptCard` (`open_animated`), smooth `Scrollable`/`VirtualList` scrolling
 - **Content & Media:** `Text`, `RichText`, `MarkdownView`, `CodeBlock`, `Terminal`, `Card`, `Tile`, `TileStrip`, `List`, `Table`, `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState`, `Avatar`, `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details`, `Image` (PNG/JPEG/BMP/PPM/GIF), `AnimatedImage` (GIF), `QrCode`, `VectorCanvas`, `RichTextEditor`, `DiagramEditor`, `Icon`
 - **Data Viz & Agent Activity:** `Sparkline`, `StatTile`, `Bars`, `Meter`, `ProgressBar`, `RingGauge`, `DualRing`, `ProgressRing`, `Heatmap`, `UptimeStrip`, `Timeline`, `Skeleton`, `SkeletonText`, `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard`
+- **Characters & Reactions:** [`Companion`](docs/site/characters.md), `CompanionBubble`, `CompanionCrew`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter`
+- **Working with AI Models:** [`ResponseCompare`](docs/site/ai-widgets.md), `TokenView`, `PromptTemplate`, `MemoryList`, `ImageGeneration`, `EvalBoard`, `HandoffGraph`, `ComputerSteps`, `RetrievalView`, `CostMeter`, `ToolCatalog`
 - **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
 - **Pure-`std` Core Subsystems:** `color` (OKLCH), `theme` & `theme_presets`, `animation`, `font` & `ttf`, `paint` & `scene` & `renderer`, `graphics`, `image` & `png`, `layout_engine`, `text` & `clipboard`, `input` & `overlay`, `tree` & `runtime` (async executor + `FakeClock`), `markdown`, `terminal` (VT100 + POSIX PTY), `ipc` (JSON, HTTP/1.1, WebSocket RFC 6455, Unix JSON-RPC), `probe`
 

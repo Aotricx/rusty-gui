@@ -60,6 +60,34 @@ size: l
 Data Visualization & Agent Activity
 ```
 
+## Characters and reactions
+
+Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.
+
+```demo
+route: characters
+title: Characters and reactions
+size: l
+```
+
+```widgets
+Characters & Reactions
+```
+
+## Working with AI models
+
+Compare answers, see where a model was unsure, follow what agents hand to each other and decide which tools they may use. The guide to [widgets for AI models](ai-widgets.md) goes through all eleven.
+
+```demo
+route: workbench
+title: Widgets for AI models
+size: l
+```
+
+```widgets
+Working with AI Models
+```
+
 ## Overlays and the desktop
 
 Dialogs, sheets, popovers, tooltips and menus share one layer stack, so Escape and a press outside always dismiss the top layer first. Native file dialogs, menu bars and the system tray are available on the desktop.
@@ -76,7 +104,7 @@ Overlays & Native Desktop
 
 ## Every gallery section
 
-The gallery also assembles widgets into complete screens: a composer, a file manager, a calendar, an email reader, agent runs and a change review. Each opens in the [live gallery](/gallery/).
+The gallery also assembles widgets into complete screens: a composer, a file manager, a calendar, an email reader, agent runs, a change review, a crew of characters and a workbench for models. Each opens in the [live gallery](/gallery/).
 
 ```sections
 ```

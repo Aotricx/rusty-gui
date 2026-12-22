@@ -170,3 +170,12 @@ pub use widgets::{
     ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species,
 };
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};
+
+/// The examples of the guide pages, compiled and run with the documentation tests.
+#[cfg(doctest)]
+mod guide_pages {
+    #[doc = include_str!("../docs/site/characters.md")]
+    struct Characters;
+    #[doc = include_str!("../docs/site/ai-widgets.md")]
+    struct AiWidgets;
+}

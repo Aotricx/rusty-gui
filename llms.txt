@@ -6,6 +6,8 @@
 - [README.md](README.md): Overview, screenshots, quick start, complete widget & subsystem catalog, and platform matrix
 - [AGENTS.md](AGENTS.md): Core engineering rules (Rule 0 zero dependencies, MSRV 1.85, tokens-only, `:focus-visible`, TDD + probes + visual inspection)
 - [docs/AI-GUIDE.md](docs/AI-GUIDE.md): AI Builder's Handbook — 60+ widget picker table, design token cheatsheet, copy-paste app recipes, anti-patterns, and 4-step self-verification loop
+- [docs/site/characters.md](docs/site/characters.md): Characters and reactions: when to use each of the eight widgets, a tested example, states, events and keyboard
+- [docs/site/ai-widgets.md](docs/site/ai-widgets.md): Widgets for AI models: the same for all eleven
 - [docs/UI-DESIGN.md](docs/UI-DESIGN.md): OKLCH 12-step color scales, surfaces, nested radii, 4px spacing scale, typography, bounce-free motion, and `:focus-visible` rules
 - [docs/UI-CHECKLIST.md](docs/UI-CHECKLIST.md): Mandatory automated and visual verification checklist
 - [docs/UNTRUSTED-INPUT.md](docs/UNTRUSTED-INPUT.md): Rules for anything a website, peer, file or model supplies, and how to add a remote capability safely
@@ -22,7 +24,9 @@
 - [examples/animations.rs](examples/animations.rs): Motion Studio showcasing `Spring`, `AnimationTimeline`, `Fade`, `Slide`, `Collapse`, `Crossfade`, `Transition`, and reduced-motion handling
 - [examples/hello.rs](examples/hello.rs): Minimal interactive starter app with `--snapshot` and live window support
 - [examples/dashboard.rs](examples/dashboard.rs): Realistic multi-panel desktop dashboard combining KPIs, charts, agent activity, Markdown, and code blocks
-- [examples/gallery.rs](examples/gallery.rs): Live 5-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
+- [examples/gallery.rs](examples/gallery.rs): Live 15-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
+- [examples/companions.rs](examples/companions.rs): `Companion` characters in ten states and six species, `CompanionCrew`, `CompanionBubble`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter` (`--view <name>`)
+- [examples/ai_workbench.rs](examples/ai_workbench.rs): Eleven widgets for working with AI models, fed by a script (`--widget <name>`)
 - [examples/composable_workspace.rs](examples/composable_workspace.rs): 100k-row `VirtualList`, resizable `PaneGrid`, `Scrollable`, `ComboBox`, `Popover`, `Themer`, `VerticalSlider`
 - [examples/markdown.rs](examples/markdown.rs): Pure-Rust Markdown viewer + syntax-highlighted `CodeBlock`s + interactive task checklist
 - [examples/terminal.rs](examples/terminal.rs): Pure-Rust VT100/ANSI/TrueColor `Terminal` widget + POSIX PTY

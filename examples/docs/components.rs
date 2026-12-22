@@ -235,7 +235,8 @@ impl Cx<'_> {
             return String::new();
         };
         let frame = fields.get("frame").unwrap_or("window");
-        let pictures = self.shots(name, alt, false, false);
+        // A single widget is shown as it looks on a phone. A whole window would grow too tall.
+        let pictures = self.shots(name, alt, false, name.starts_with("widget-"));
         let caption = self.caption(&fields);
         format!("<figure class=\"figure figure--{frame}\">{pictures}{caption}</figure>\n")
     }
