@@ -67,7 +67,7 @@ Every single demo below is recorded live through `HeadlessHost` at 20 fps — ze
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/demos/companion.gif" alt="One character acting out ten states of an agent"></td>
+    <td width="50%"><img src="docs/assets/demos/companion.gif" alt="A character is petted, then thinks, works on a laptop and is happy"></td>
     <td width="50%"><img src="docs/assets/demos/companion-crew.gif" alt="Three characters handing work to each other"></td>
   </tr>
   <tr>

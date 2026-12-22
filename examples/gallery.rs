@@ -50,8 +50,9 @@ impl Navigation {
             .fold(0., f32::max);
         Self::Short(if narrow <= single {
             SECTIONS.len()
-        } else if narrow <= slot(7, s.s3) {
-            7
+        } else if narrow <= slot(8, s.s3) {
+            // Fifteen sections in two even rows, or three.
+            8
         } else if narrow <= slot(5, s.s3) {
             5
         } else {
