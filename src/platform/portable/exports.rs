@@ -17,7 +17,11 @@ macro_rules! export_portable {
                 static ROUTE:RefCell<Vec<u8>>=const{RefCell::new(Vec::new())};
             }
             fn with<R: Default>(f: impl FnOnce(&mut Host) -> R) -> R {
-                APP.with_borrow_mut(|slot| slot.as_mut().map(f).unwrap_or_default())
+                with_or(R::default(), f)
+            }
+            // Raw pointers have no `Default` on Rust 1.85, so their exports pass a null pointer.
+            fn with_or<R>(none: R, f: impl FnOnce(&mut Host) -> R) -> R {
+                APP.with_borrow_mut(|slot| slot.as_mut().map_or(none, f))
             }
             fn measure(text: &str, size: f32, weight: i32) -> f32 {
                 #[cfg_attr(target_arch = "wasm32", link(wasm_import_module = "env"))]
@@ -58,7 +62,7 @@ macro_rules! export_portable {
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_buffer(n: u32) -> *mut u8 {
-                with(|app| {
+                with_or(std::ptr::null_mut(), |app| {
                     let buf = app.buffer(n as usize);
                     if buf.is_empty() {
                         std::ptr::null_mut()
@@ -81,11 +85,11 @@ macro_rules! export_portable {
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_data() -> *const u8 {
-                with(|app| app.data().as_ptr())
+                with_or(std::ptr::null(), |app| app.data().as_ptr())
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_texture(id: u32) -> *const u8 {
-                with(|app| {
+                with_or(std::ptr::null(), |app| {
                     app.texture(id)
                         .map_or(std::ptr::null(), |bytes| bytes.as_ptr())
                 })
@@ -104,7 +108,7 @@ macro_rules! export_portable {
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_access() -> *const u8 {
-                with(|app| app.access().as_ptr())
+                with_or(std::ptr::null(), |app| app.access().as_ptr())
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_editor_id() -> u32 {
@@ -120,7 +124,9 @@ macro_rules! export_portable {
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_document() -> *const u8 {
-                with(|app| app.document().map_or(std::ptr::null(), |(s, _)| s.as_ptr()))
+                with_or(std::ptr::null(), |app| {
+                    app.document().map_or(std::ptr::null(), |(s, _)| s.as_ptr())
+                })
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_selection(edge: i32) -> i32 {
@@ -140,7 +146,7 @@ macro_rules! export_portable {
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_clip() -> *const u8 {
-                with(|app| app.copied().as_ptr())
+                with_or(std::ptr::null(), |app| app.copied().as_ptr())
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_caret(axis: i32) -> f32 {

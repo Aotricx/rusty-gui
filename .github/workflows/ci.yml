@@ -46,8 +46,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: wasm32-unknown-unknown
       - name: Verify MSRV compilation
         run: cargo check --all-targets
+      - name: Verify MSRV compilation of the portable exports
+        run: cargo check --target wasm32-unknown-unknown --lib --example portable --example web_runtime
 
   browser:
     name: Browser gallery, HTML and cooperative runtime
