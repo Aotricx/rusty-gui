@@ -299,7 +299,7 @@ impl TlsStream {
     pub(crate) fn arm_deadline(
         &mut self,
         deadline: Option<std::time::Instant>,
-    ) -> Option<super::Watchdog> {
+    ) -> io::Result<Option<super::Watchdog>> {
         self.inner.arm_deadline(deadline)
     }
 

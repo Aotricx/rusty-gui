@@ -23,6 +23,7 @@
 - **Diagrams.** `DiagramEditor` keeps its drawn tool buttons between frames, so a blinking caret or a moving pointer no longer draws them again, and shows text in a font that finished loading late.
 - **Smaller diagram pictures.** `diagram::export_png` compresses the file. `encode_png` still writes uncompressed pixels, which is faster.
 - **Opening terminals.** On macOS, a terminal opened while others close no longer fails with "Unknown error: -6". A terminal takes Ctrl+C and hangups also when the application was started ignoring them.
+- **Total time limits on Windows.** A slow server could hold some new connections past `with_total_timeout`. The clock now shares the socket, so `NetStream::Plain` holds an `Arc<TcpStream>` (`stream.into()`).
 - **Clipboard.** `Clipboard::write_secret` copies a password, key or code marked so clipboard managers do not keep it, on macOS, Windows (also its clipboard history and cloud sync) and X11.
 - **Tooling.** `scripts/dev.sh` runs local commands with a temporary home and no live app settings, and `-j N` also limits the remote build.
 - **Behaviour to check when updating.** File trees leave out entries whose names contain a separator or control character. `http_request_tcp` and `http_request_unix` fail after ten times their `timeout`. `single_instance` refuses a directory that others can write to. Posted events no longer force a repaint. `QrCode` is announced as "QR code", not by its content. The web host needs `rg_epoch_ms`, and `web/_headers` ships a content policy.

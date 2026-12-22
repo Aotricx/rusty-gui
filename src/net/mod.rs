@@ -20,7 +20,7 @@ pub mod ws;
 use crate::ipc::IpcError;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 pub use https::{HttpsClient, RedirectPolicy, Request, Response, StreamingResponse};
@@ -239,8 +239,10 @@ pub(crate) struct Watchdog {
 }
 
 impl Watchdog {
-    pub(crate) fn arm(tcp: &TcpStream, deadline: Instant) -> io::Result<Self> {
-        let tcp = tcp.try_clone()?;
+    /// Shares the socket itself: on Windows a duplicate of a new connection can take it for
+    /// unconnected, and then does not shut it down.
+    pub(crate) fn arm(tcp: &Arc<TcpStream>, deadline: Instant) -> io::Result<Self> {
+        let tcp = Arc::clone(tcp);
         let (done, wait) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
             .name("rusty-gui-deadline".into())
@@ -300,23 +302,29 @@ fn normalize_path(path: &str) -> String {
 /// A TCP connection, optionally wrapped in TLS.
 pub enum NetStream {
     /// Plaintext TCP.
-    Plain(TcpStream),
+    Plain(Arc<TcpStream>),
     /// TLS from the operating system.
     Tls(Box<TlsStream>),
 }
 
 impl NetStream {
     /// Bounds all I/O until [`Self::disarm_deadline`] by `deadline`.
-    pub(crate) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
+    ///
+    /// # Errors
+    /// When the clock cannot be started. The connection must not be used without it.
+    pub(crate) fn arm_deadline(
+        &mut self,
+        deadline: Option<Instant>,
+    ) -> io::Result<Option<Watchdog>> {
         match self {
-            Self::Plain(s) => deadline.and_then(|at| Watchdog::arm(s, at).ok()),
+            Self::Plain(s) => deadline.map(|at| Watchdog::arm(s, at)).transpose(),
             Self::Tls(s) => s.arm_deadline(deadline),
         }
     }
 
     /// Lifts the deadline; `true` when it passed and ended the connection.
     pub(crate) fn disarm_deadline(&mut self, watchdog: Option<Watchdog>) -> bool {
-        self.arm_deadline(None);
+        let _ = self.arm_deadline(None);
         watchdog.is_some_and(Watchdog::disarm)
     }
 
@@ -334,10 +342,8 @@ impl NetStream {
                 .map_err(|e| IpcError::Io(io::Error::from(e)))?;
             Ok(Self::Tls(Box::new(stream)))
         } else if allow_plain {
-            Ok(Self::Plain(crate::ipc::dial_tcp(
-                (url.host.as_str(), url.port),
-                timeout,
-            )?))
+            let tcp = crate::ipc::dial_tcp((url.host.as_str(), url.port), timeout)?;
+            Ok(Self::Plain(tcp.into()))
         } else {
             Err(IpcError::Protocol("plaintext connections are disabled"))
         }
@@ -363,7 +369,7 @@ impl NetStream {
 impl Read for NetStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
-            Self::Plain(s) => s.read(buf),
+            Self::Plain(s) => (&**s).read(buf),
             Self::Tls(s) => s.read(buf),
         }
     }
@@ -372,13 +378,13 @@ impl Read for NetStream {
 impl Write for NetStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
-            Self::Plain(s) => s.write(buf),
+            Self::Plain(s) => (&**s).write(buf),
             Self::Tls(s) => s.write(buf),
         }
     }
     fn flush(&mut self) -> io::Result<()> {
         match self {
-            Self::Plain(s) => s.flush(),
+            Self::Plain(s) => (&**s).flush(),
             Self::Tls(s) => s.flush(),
         }
     }

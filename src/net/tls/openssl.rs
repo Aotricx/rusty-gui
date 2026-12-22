@@ -15,7 +15,7 @@ use std::io;
 use std::net::{IpAddr, TcpStream};
 use std::os::fd::AsRawFd;
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 const RTLD_NOW: c_int = 2;
@@ -153,7 +153,7 @@ pub(super) struct Stream {
     api: &'static Api,
     ctx: *mut c_void,
     ssl: *mut c_void,
-    tcp: TcpStream,
+    tcp: Arc<TcpStream>,
     closed: bool,
 }
 
@@ -212,6 +212,7 @@ fn handshake_until(
     tcp.set_read_timeout(Some(config.connect_timeout()))?;
     tcp.set_write_timeout(Some(config.connect_timeout()))?;
     let _ = tcp.set_nodelay(true);
+    let tcp = Arc::new(tcp);
     let c_host = CString::new(host).map_err(|_| TlsError::InvalidInput("invalid host name"))?;
     let mut guard = Guard {
         api,
@@ -378,8 +379,11 @@ unsafe fn handshake_error(api: &Api, ssl: *mut c_void, rc: c_int) -> TlsError {
 }
 
 impl Stream {
-    pub(super) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
-        deadline.and_then(|at| Watchdog::arm(&self.tcp, at).ok())
+    pub(super) fn arm_deadline(
+        &mut self,
+        deadline: Option<Instant>,
+    ) -> io::Result<Option<Watchdog>> {
+        deadline.map(|at| Watchdog::arm(&self.tcp, at)).transpose()
     }
 
     pub(super) fn alpn_protocol(&self) -> Option<&str> {

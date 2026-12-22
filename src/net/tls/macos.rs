@@ -602,10 +602,13 @@ impl Stream {
         Ok(())
     }
 
-    pub(super) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
+    pub(super) fn arm_deadline(
+        &mut self,
+        deadline: Option<Instant>,
+    ) -> io::Result<Option<Watchdog>> {
         // There is no socket to watch: every wait is cut at the deadline instead.
         self.deadline = deadline;
-        None
+        Ok(None)
     }
 
     /// When a wait starting now with `timeout` must give up.

@@ -16,6 +16,7 @@ use std::ffi::c_void;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 type Status = i32;
@@ -234,7 +235,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub(super) struct Stream {
-    tcp: TcpStream,
+    tcp: Arc<TcpStream>,
     credential: SecHandle,
     context: SecHandle,
     sizes: StreamSizes,
@@ -262,7 +263,7 @@ fn status_error(status: Status, what: &str) -> TlsError {
     }
 }
 
-fn read_some(tcp: &mut TcpStream, into: &mut Vec<u8>) -> Result<usize, TlsError> {
+fn read_some(mut tcp: &TcpStream, into: &mut Vec<u8>) -> Result<usize, TlsError> {
     let mut buf = [0u8; 16 * 1024];
     match tcp.read(&mut buf) {
         Ok(0) => Err(TlsError::Handshake(
@@ -325,6 +326,7 @@ fn handshake_until(
     tcp.set_read_timeout(Some(config.connect_timeout()))?;
     tcp.set_write_timeout(Some(config.connect_timeout()))?;
     let _ = tcp.set_nodelay(true);
+    let tcp = Arc::new(tcp);
 
     // Credentials: TLS 1.2 and 1.3 only, strong crypto, automatic chain and name validation.
     let mut disabled =
@@ -502,7 +504,7 @@ impl Stream {
                 let token = unsafe {
                     std::slice::from_raw_parts(output[0].data.cast::<u8>(), output[0].size as usize)
                 };
-                let sent = self.tcp.write_all(token);
+                let sent = (&*self.tcp).write_all(token);
                 unsafe { FreeContextBuffer(output[0].data) };
                 sent.map_err(|e| {
                     if matches!(
@@ -536,11 +538,11 @@ impl Stream {
                     let keep = self.encrypted.len().saturating_sub(extra);
                     self.encrypted.drain(..keep);
                     if extra == 0 {
-                        read_some(&mut self.tcp, &mut self.encrypted)?;
+                        read_some(&self.tcp, &mut self.encrypted)?;
                     }
                 }
                 SEC_E_INCOMPLETE_MESSAGE => {
-                    read_some(&mut self.tcp, &mut self.encrypted)?;
+                    read_some(&self.tcp, &mut self.encrypted)?;
                 }
                 // Call again with the same input: SChannel then answers without a
                 // certificate. Once only, so a server cannot keep the loop spinning.
@@ -592,8 +594,11 @@ impl Stream {
         }
     }
 
-    pub(super) fn arm_deadline(&mut self, deadline: Option<Instant>) -> Option<Watchdog> {
-        deadline.and_then(|at| Watchdog::arm(&self.tcp, at).ok())
+    pub(super) fn arm_deadline(
+        &mut self,
+        deadline: Option<Instant>,
+    ) -> io::Result<Option<Watchdog>> {
+        deadline.map(|at| Watchdog::arm(&self.tcp, at)).transpose()
     }
 
     pub(super) fn alpn_protocol(&self) -> Option<&str> {
@@ -633,7 +638,7 @@ impl Stream {
                 continue;
             }
             let mut buf = [0u8; 16 * 1024];
-            let n = self.tcp.read(&mut buf)?;
+            let n = (&*self.tcp).read(&mut buf)?;
             if n == 0 {
                 // Poisoned, not `eof`: a retried read must not report a clean end.
                 self.poisoned = true;
@@ -747,7 +752,7 @@ impl Stream {
             ));
         }
         let total = (buffers[0].size + buffers[1].size + buffers[2].size) as usize;
-        if let Err(e) = self.tcp.write_all(&message[..total]) {
+        if let Err(e) = (&*self.tcp).write_all(&message[..total]) {
             self.poisoned = true;
             return Err(e);
         }
@@ -755,7 +760,7 @@ impl Stream {
     }
 
     pub(super) fn flush(&mut self) -> io::Result<()> {
-        self.tcp.flush()
+        (&*self.tcp).flush()
     }
 
     pub(super) fn shutdown(&mut self) -> io::Result<()> {
@@ -806,7 +811,7 @@ impl Stream {
                 let bytes = unsafe {
                     std::slice::from_raw_parts(output[0].data.cast::<u8>(), output[0].size as usize)
                 };
-                result = self.tcp.write_all(bytes);
+                result = (&*self.tcp).write_all(bytes);
                 unsafe { FreeContextBuffer(output[0].data) };
             }
         }
@@ -834,7 +839,7 @@ mod tests {
     #[test]
     fn an_abrupt_close_never_turns_into_a_clean_end() -> io::Result<()> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let tcp = TcpStream::connect(listener.local_addr()?)?;
+        let tcp = Arc::new(TcpStream::connect(listener.local_addr()?)?);
         drop(listener.accept()?);
         let mut stream = Stream {
             tcp,

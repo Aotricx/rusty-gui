@@ -392,7 +392,7 @@ impl HttpsClient {
         let deadline = Instant::now().checked_add(self.total_timeout);
         loop {
             let mut stream = self.connect(&req.url, deadline)?;
-            let watchdog = stream.arm_deadline(deadline);
+            let watchdog = stream.arm_deadline(deadline)?;
             let result = http_exchange(&mut stream, &self.wire(&req), &req.url.host_header());
             // A cut socket can look like the end of a body, so the clock has the last word.
             if stream.disarm_deadline(watchdog) || (result.is_err() && expired(deadline)) {
@@ -423,7 +423,7 @@ impl HttpsClient {
         let deadline = Instant::now().checked_add(self.total_timeout);
         loop {
             let mut stream = self.connect(&req.url, deadline)?;
-            let watchdog = stream.arm_deadline(deadline);
+            let watchdog = stream.arm_deadline(deadline)?;
             // The body reader owns the stream, so the deadline is lifted through it below.
             let result = http_request_stream(stream, &self.wire(&req), &req.url.host_header());
             let (head, mut body) = match result {

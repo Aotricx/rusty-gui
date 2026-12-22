@@ -76,7 +76,7 @@ pub fn connect_ws(url: &str, config: &WsClientConfig) -> Result<WsConnection<Net
     let mut handshake = WsHandshake::new(url.path.clone(), url.host_header());
     handshake.headers = config.headers.clone();
     handshake.protocols = config.protocols.clone();
-    let watchdog = stream.arm_deadline(deadline);
+    let watchdog = stream.arm_deadline(deadline)?;
     let result = WsConnection::connect_with_options(stream, &handshake, MaskSource);
     let mut connection = match result {
         Ok(connection) => connection,

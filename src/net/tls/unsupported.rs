@@ -25,8 +25,8 @@ impl Stream {
     pub(super) fn arm_deadline(
         &mut self,
         _: Option<std::time::Instant>,
-    ) -> Option<crate::net::Watchdog> {
-        None
+    ) -> io::Result<Option<crate::net::Watchdog>> {
+        Ok(None)
     }
     pub(super) fn alpn_protocol(&self) -> Option<&str> {
         None

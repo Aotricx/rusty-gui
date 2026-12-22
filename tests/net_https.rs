@@ -554,6 +554,32 @@ fn drip(head: &'static str) -> PlainFake {
 }
 
 #[test]
+fn every_new_connection_obeys_the_total_timeout() {
+    // On Windows, about one new connection in six could not be cut off.
+    let clients: Vec<_> = (0..24)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let fake = drip("HTTP/1.1 200 OK\r\nX-Slow: ");
+                let limit = std::time::Duration::from_millis(300);
+                let url = format!("http://127.0.0.1:{}/", fake.port);
+                let started = std::time::Instant::now();
+                let result = plain_client().with_total_timeout(limit).get(&url);
+                let took = started.elapsed();
+                fake.finish();
+                (result.is_err(), took)
+            })
+        })
+        .collect();
+    for client in clients {
+        let (failed, took) = client.join().expect("client");
+        assert!(
+            failed && took < std::time::Duration::from_secs(5),
+            "{took:?}"
+        );
+    }
+}
+
+#[test]
 fn a_dripping_server_cannot_outlast_the_total_timeout() {
     let client = plain_client().with_total_timeout(std::time::Duration::from_millis(500));
     for (head, streaming) in [
