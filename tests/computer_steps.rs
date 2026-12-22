@@ -110,6 +110,28 @@ fn playing_walks_to_the_end_and_stops() {
 }
 
 #[test]
+fn the_newest_button_never_covers_the_count() {
+    for compact in [false, true] {
+        for width in (300..=480).step_by(10) {
+            let mut v = view().with_running(true);
+            v.select(0);
+            let mut h = host_at(v, Theme::default_light(), width, compact);
+            fit(&mut h);
+            let button = find(&mut h, "Show the newest step")
+                .expect("a button")
+                .bounds;
+            let all = drawn(&mut h);
+            let count = all.iter().find(|t| t.0.starts_with("1 of "));
+            let count = count.unwrap_or_else(|| panic!("{width}: {all:?}")).1;
+            assert!(
+                !count.overlaps(&button, 0.),
+                "{width} compact={compact}: {count:?} under {button:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_running_agent_is_followed_until_the_person_looks_back() {
     let mut h = host(view().with_running(true));
     h.widget

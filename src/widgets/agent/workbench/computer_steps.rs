@@ -2,11 +2,11 @@
 use super::super::common::{Chrome, Doc, Metrics, Model, Shell, Stop, metrics, model_widget};
 use super::{
     MAX_TEXT, announce, bounded, button_width, count, image_generation::shrink, one_line,
-    target_gap,
+    target_gap, width_of,
 };
 use crate::{
-    AccessRole, Canvas, CornerRadii, Event, EventResponse, IconName, Key, Point, Rect, Semantics,
-    Theme, UiContext, Widget, font,
+    AccessRole, Canvas, CornerRadii, Event, EventResponse, FontWeight, IconName, Key, Point, Rect,
+    Semantics, Theme, UiContext, Widget, font,
     scene::ImageData,
     widgets::{AgentPointer, ButtonVariant, PointerStyle},
 };
@@ -451,7 +451,16 @@ impl ComputerSteps {
         th + s.s1_5 + label
     }
 
-    fn controls(&self, d: &mut Doc, x: f32, y: f32, w: f32, m: &Metrics, ctx: &UiContext<'_>) {
+    /// The buttons below the thumbnails. Returns the height used.
+    fn controls(
+        &self,
+        d: &mut Doc,
+        x: f32,
+        y: f32,
+        w: f32,
+        m: &Metrics,
+        ctx: &UiContext<'_>,
+    ) -> f32 {
         let t = ctx.theme;
         let p = &t.palette;
         let gap = target_gap(ctx);
@@ -500,18 +509,27 @@ impl ComputerSteps {
             n + self.dropped
         );
         let px = at(2).right() + t.spacing.s2;
-        let room = Rect::new(px, y, (x + w - px).max(0.), m.row);
-        d.text(room, &place, m.copy, p.muted);
+        let room = (x + w - px).max(0.);
+        let place_w = width_of(&place, m.copy, FontWeight::Medium).min(room);
+        d.text(Rect::new(px, y, place_w, m.row), &place, m.copy, p.muted);
+        let mut height = m.row;
         if self.running && !last {
             let text = "Newest";
             let bw = button_width(text, m, ctx);
-            let r = Rect::new(x + w - bw, y, bw, m.row);
+            // A narrow window has no room beside the count, so the button gets its own row.
+            let r = if place_w + gap.max(t.spacing.s2) + bw <= room {
+                Rect::new(x + w - bw, y, bw, m.row)
+            } else {
+                height += gap.max(t.spacing.s2) + m.row;
+                Rect::new(x, y + height - m.row, w, m.row)
+            };
             d.stop(
                 Stop::new(LIVE, r, "Show the newest step")
                     .labelled(text)
                     .chrome(Chrome::Button(ButtonVariant::Secondary)),
             );
         }
+        height
     }
 }
 
@@ -698,8 +716,7 @@ impl Model for ComputerSteps {
         if !self.steps.is_empty() {
             y += s.s3;
             y += self.strip(&mut d, x, y, iw, ctx) + s.s2;
-            self.controls(&mut d, x, y, iw, &m, ctx);
-            y += m.row;
+            y += self.controls(&mut d, x, y, iw, &m, ctx);
         }
         y += m.pad;
         d.height = y - o.y;

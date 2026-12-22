@@ -220,7 +220,9 @@ fn a_shortened_memory_ends_in_an_ellipsis_right_behind_its_words() {
             .map(|t| t.1.right())
             .fold(0., f32::max);
         assert!(words > 0., "{width}: {all:?}");
-        assert!((dots.1.x - words).abs() < 14., "{width}: {words} {dots:?}");
+        // Behind the words, or over the last of them where the line is full.
+        assert!(dots.1.x - words < 14., "{width}: {words} {dots:?}");
+        assert!(words <= dots.1.right() + 1., "{width}: {words} {dots:?}");
     }
 }
 
