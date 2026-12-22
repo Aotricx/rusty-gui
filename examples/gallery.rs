@@ -417,13 +417,13 @@ macro_rules! linked {
 #[path = "gallery/browser.rs"]
 mod browser;
 #[path = "gallery/characters.rs"]
-mod characters;
+pub(crate) mod characters;
 #[path = "gallery/workspace.rs"]
 mod workspace;
 // The whole file is shared with the `ai_workbench` example, which shows more states.
 #[path = "gallery/workbench.rs"]
 #[allow(dead_code)]
-mod workbench;
+pub(crate) mod workbench;
 
 fn sample(w: impl Widget + 'static) -> Item {
     Item::Owned(Box::new(w))

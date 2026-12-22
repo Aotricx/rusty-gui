@@ -4,10 +4,10 @@ use rusty_gui::input::RouteItem;
 
 /// A widget with one control beneath it. `react` carries what happened from one to the other and
 /// returns whether anything did.
-struct Pair<A, B> {
+pub(crate) struct Pair<A, B> {
     id: WidgetId,
-    top: A,
-    below: B,
+    pub(crate) top: A,
+    pub(crate) below: B,
     rects: [Rect; 2],
     router: Router<bool>,
     react: fn(&mut A, &mut B, &mut usize) -> bool,
@@ -110,16 +110,13 @@ impl<A: Widget, B: Widget> Widget for Pair<A, B> {
     }
 }
 
-/// Animated, so it only runs while it is on screen.
-fn live(w: impl Widget + 'static) -> Row {
-    full(Item::Ambient(Box::new(w), Rect::ZERO))
-}
 fn button(label: &str) -> Button {
     Button::new(label).with_variant(ButtonVariant::Secondary)
 }
 
-pub(super) fn page() -> Page {
-    let states = Pair::new(
+/// One character and a button that walks it through its states.
+pub(crate) fn companion() -> Pair<Companion, Button> {
+    Pair::new(
         Companion::new("Juniper")
             .with_species(Species::Sprout)
             .with_size(CompanionSize::Lg),
@@ -132,11 +129,15 @@ pub(super) fn page() -> Page {
             }
             go
         },
-    );
+    )
+}
+
+/// A question with quick answers.
+pub(crate) fn conversation() -> Pair<CompanionBubble, Button> {
     let talk = CompanionBubble::new(Companion::new("Wisp").with_species(Species::Puff))
         .with_text("All tests pass. Shall I open the pull request?")
         .with_answers(["Yes, open it", "Show me first"]);
-    let talk = Pair::new(talk, button("Ask again"), |talk, again, _| {
+    Pair::new(talk, button("Ask again"), |talk, again, _| {
         if let Some(answer) = talk.take_answer() {
             talk.say(if answer.starts_with("Yes") {
                 "Done! It is waiting for a review."
@@ -152,8 +153,12 @@ pub(super) fn page() -> Page {
             talk.say("All tests pass. Shall I open the pull request?");
         }
         go
-    });
-    let crew = Pair::new(
+    })
+}
+
+/// Three agents and a button that hands work on.
+pub(crate) fn crew() -> Pair<CompanionCrew, Button> {
+    Pair::new(
         CompanionCrew::new([
             CrewMember::new("plan", "Juniper")
                 .with_species(Species::Sprout)
@@ -180,8 +185,12 @@ pub(super) fn page() -> Page {
             }
             go
         },
-    );
-    let message = Pair::new(
+    )
+}
+
+/// A message, what people think of it and the burst when somebody reacts.
+pub(crate) fn reactions() -> Pair<ReactionBurst<Notice>, ReactionPicker> {
+    Pair::new(
         ReactionBurst::new(Notice::new(
             "Marlow",
             "The survey is finished and the map is online.",
@@ -197,8 +206,12 @@ pub(super) fn page() -> Page {
             }
             true
         },
-    );
-    let finish = Pair::new(
+    )
+}
+
+/// A goal that was reached earlier, to play again.
+pub(crate) fn celebration() -> Pair<Celebration, Button> {
+    Pair::new(
         Celebration::new("Survey finished")
             .with_detail("84 observations in the atlas")
             .with_agent("Hazel")
@@ -211,8 +224,12 @@ pub(super) fn page() -> Page {
             }
             go
         },
-    );
-    let field = Pair::new(
+    )
+}
+
+/// A character on the edge of a field, which covers its eyes on request.
+pub(crate) fn field() -> Pair<CompanionPeek<TextBox>, Switch> {
+    Pair::new(
         CompanionPeek::new(
             "Wren",
             TextBox::new()
@@ -225,8 +242,12 @@ pub(super) fn page() -> Page {
             peek.set_eyes_covered(cover.is_on());
             changed
         },
-    );
-    let mood = Pair::new(
+    )
+}
+
+/// How sure the agent is, moved by a slider.
+pub(crate) fn mood() -> Pair<MoodMeter, Slider> {
+    Pair::new(
         MoodMeter::new(MoodScale::Confidence, 0.7).with_reasons([
             MoodReason::up("Three sources agree"),
             MoodReason::down("The newest one is from last spring"),
@@ -241,18 +262,31 @@ pub(super) fn page() -> Page {
             }
             changed
         },
-    );
-    [
-        vec![
-            panel("Companion", vec![live(states)]),
-            panel("Conversation", vec![live(talk)]),
-            panel("Message field", vec![live(field)]),
-            panel("Confidence", vec![live(mood)]),
-        ],
-        vec![
-            panel("Crew", vec![live(crew)]),
-            panel("Reactions", vec![live(message)]),
-            panel("Goal reached", vec![live(finish)]),
-        ],
-    ]
+    )
+}
+
+/// A name for commands and files, the caption in the gallery and the sample.
+pub(crate) type Sample = (&'static str, &'static str, fn() -> Box<dyn Widget>);
+
+/// The left column of the gallery, then the right one.
+pub(crate) const SAMPLES: [Sample; 7] = [
+    ("companion", "Companion", || Box::new(companion())),
+    ("companion-bubble", "Conversation", || {
+        Box::new(conversation())
+    }),
+    ("companion-peek", "Message field", || Box::new(field())),
+    ("mood-meter", "Confidence", || Box::new(mood())),
+    ("companion-crew", "Crew", || Box::new(crew())),
+    ("reactions", "Reactions", || Box::new(reactions())),
+    ("celebration", "Goal reached", || Box::new(celebration())),
+];
+
+pub(super) fn page() -> Page {
+    let mut page = [vec![], vec![]];
+    for (i, (_, title, make)) in SAMPLES.into_iter().enumerate() {
+        // Animated, so it only runs while it is on screen.
+        let row = full(Item::Ambient(make(), Rect::ZERO));
+        page[usize::from(i > 3)].push(panel(title, vec![row]));
+    }
+    page
 }

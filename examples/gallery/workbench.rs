@@ -252,7 +252,10 @@ pub fn memory() -> MemoryList {
 
 /// Mixes a scene pixel by pixel: sky, sun, sea, rock and the lighthouse with its beam.
 fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
-    let (w, h) = (480_usize, 300_usize);
+    let (w, h) = (640_usize, 400_usize);
+    // How much of a pixel lies inside an edge, from the distance in picture heights.
+    let inside = |d: f32| (d * h as f32 + 0.5).clamp(0., 1.);
+    let wide = w as f32 / h as f32;
     let hex = |s: &str| Color::from_hex(s).unwrap_or(Color::WHITE);
     let [top, low, sea, rock] = [
         ["#27315f", "#f2a07b", "#33507f", "#1d2338"],
@@ -277,17 +280,14 @@ fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
             }
             let sun = ((x - 0.3) * 1.6).hypot(y - 0.56);
             c = c.mix(lamp, (0.5 - sun * 1.9).clamp(0., 0.5));
-            if sun < 0.055 {
-                c = lamp;
-            }
+            c = c.mix(lamp, inside(0.055 - sun));
             if y > 0.62 {
                 c = sea.mix(low, ((0.74 - y) * 4.).clamp(0., 0.6));
                 let wave = (y * y * 190. + (x * 22. + y * 40.).sin() * 0.8).sin();
-                if wave > 0.72 && (x - 0.3).abs() < 0.05 + (y - 0.62) * 0.7 {
-                    c = c.mix(lamp, 0.55);
-                } else if wave > 0.85 {
-                    c = c.mix(low, 0.25);
-                }
+                let soft = |from: f32| ((wave - from) * 9.).clamp(0., 1.);
+                let path = inside((0.05 + (y - 0.62) * 0.7 - (x - 0.3).abs()) * 0.2);
+                c = c.mix(low, 0.25 * soft(0.8) * (1. - path));
+                c = c.mix(lamp, 0.55 * soft(0.66) * path);
             }
             let lamp_at = (0.735, 0.235);
             let (dx, dy) = (lamp_at.0 - x, y - lamp_at.1);
@@ -296,28 +296,29 @@ fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
                 c = c.mix(lamp, edge * 0.55 * (1. - dx * 1.2).max(0.));
             }
             let shore = 0.72 - (x - 0.55).max(0.).powf(0.6) * 0.32 + (x * 70.).sin() * 0.006;
-            if x > 0.55 && y > shore {
-                c = rock.mix(sea, ((y - 0.8) * 1.2).clamp(0., 0.3));
-            }
+            let land = rock.mix(sea, ((y - 0.8) * 1.2).clamp(0., 0.3));
+            c = c.mix(land, inside((x - 0.55) * wide) * inside(y - shore));
             let across = (x - 0.735).abs();
             let half = 0.022 + (y - 0.28).max(0.) * 0.035;
-            if (0.28..0.6).contains(&y) && across < half {
-                let band = ((y - 0.28) / 0.064) as usize % 2 == 0;
-                let paint = if band { lamp } else { hex("#b8483f") };
-                c = paint.mix(
+            // A box of the tower: how far up, how far down and how wide.
+            let part = |from: f32, to: f32, half: f32| {
+                inside(y - from) * inside(to - y) * inside((half - across) * wide)
+            };
+            if (0.27..0.61).contains(&y) {
+                let band = (y - 0.28) / 0.064;
+                let turn = inside((band.fract() - 0.5).abs() * 0.064 - 0.032 + 0.5 / h as f32);
+                let even = band.max(0.) as usize % 2 == 0;
+                let red = if even { 1. - turn } else { turn };
+                let paint = lamp.mix(hex("#b8483f"), red);
+                let paint = paint.mix(
                     rock,
                     (0.1 + (x - 0.735 + half) / half * 0.22).clamp(0., 0.6),
                 );
+                c = c.mix(paint, part(0.28, 0.6, half));
             }
-            if (0.262..0.28).contains(&y) && across < 0.032 {
-                c = rock;
-            }
-            if (0.21..0.262).contains(&y) && across < 0.016 {
-                c = lamp;
-            }
-            if y < 0.21 && y > 0.17 && across < (y - 0.17) * 0.6 {
-                c = rock;
-            }
+            c = c.mix(rock, part(0.262, 0.28, 0.032));
+            c = c.mix(lamp, part(0.21, 0.262, 0.016));
+            c = c.mix(rock, part(0.17, 0.21, (y - 0.17) * 0.6));
             px.extend([c.r, c.g, c.b, 255]);
         }
     }
