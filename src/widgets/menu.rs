@@ -10,6 +10,7 @@ use crate::{
     Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton, Pace, Point, Rect, Semantics,
     Size, UiContext, Widget, WidgetId, WidgetRole, font,
     overlay::{AnchorPlacement, window_viewport, without_window},
+    untrusted::display_text,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -54,6 +55,10 @@ impl MenuItem {
         )
     }
 }
+/// The space from the start of a row's icon to the start of its label.
+pub(super) fn icon_column(ctx: &UiContext<'_>) -> f32 {
+    ctx.theme.spacing.s6
+}
 /// Popup action menu with its own trigger.
 pub type Menu = MenuButton;
 
@@ -64,6 +69,8 @@ pub struct MenuButton {
     layer: Layer,
     popup_id: WidgetId,
     items: Vec<(WidgetId, MenuItem)>,
+    /// Rows start with a column for icons, as [`icon_column`] measures it.
+    icons: bool,
     anchor: Rect,
     viewport: Option<Rect>,
     popup: Option<Rect>,
@@ -86,6 +93,7 @@ impl MenuButton {
             trigger,
             popup_id: WidgetId::next(),
             items: items.into_iter().map(|i| (WidgetId::next(), i)).collect(),
+            icons: false,
             entrance: Entrance::settled(),
             anchor: Rect::ZERO,
             viewport: None,
@@ -97,6 +105,10 @@ impl MenuButton {
             first: 0,
             rows: Vec::new(),
         }
+    }
+    /// Reserves room in front of every label for icons that the owner paints.
+    pub(super) fn reserve_icons(&mut self, icons: bool) {
+        self.icons = icons;
     }
     /// Connects this menu to the host stack.
     #[must_use]
@@ -199,6 +211,7 @@ impl MenuButton {
     fn position(&mut self, ctx: &UiContext<'_>, reveal: bool) {
         let s = ctx.theme.spacing;
         let pad = s.s1;
+        let column = if self.icons { icon_column(ctx) } else { 0. };
         let mut width = self.anchor.width.max(s.s8 * 5.);
         let mut height = pad * 2.;
         for (i, (_, item)) in self.items.iter().enumerate() {
@@ -213,11 +226,11 @@ impl MenuButton {
                     font::measure_text(text, ctx.theme.type_scale.label, FontWeight::Medium).width
                         + s.s4
                 });
-                width = width.max(
-                    font::measure_text(label, copy_size(ctx), FontWeight::Medium).width
-                        + hint
-                        + 2. * (pad + s.s3),
-                );
+                // Measured as it is painted. Whole pixels, so that rounding in the layout
+                // cannot leave a label a hair too little and cost it a word.
+                let name = display_text(label);
+                let name = font::measure_text(&name, copy_size(ctx), FontWeight::Medium).width;
+                width = width.max((column + name + hint + 2. * (pad + s.s3)).ceil());
             }
         }
         if let (None, Some(window)) = (self.viewport, window_viewport()) {

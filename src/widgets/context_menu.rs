@@ -1,5 +1,5 @@
 //! Anchored secondary-click commands and horizontal application menus.
-use super::{copy_size, dialog::surface, label};
+use super::{copy_size, dialog::surface, label, menu::icon_column};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Insets, Key, LayerStack, LayoutNode, MenuButton, MenuItem,
@@ -12,7 +12,8 @@ type Layers = Rc<RefCell<LayerStack>>;
 
 // MenuButton already owns the roving index, keyboard traversal, pressed
 // activation, wheel paging, placement, and LayerStack entry. Use a virtual
-// trigger and paint the resulting rows with an optional leading icon column.
+// trigger and paint the resulting rows with an optional leading icon column, for which
+// MenuButton reserves the width.
 struct Popup {
     menu: MenuButton,
     layers: Layers,
@@ -28,18 +29,8 @@ struct Popup {
 impl Popup {
     fn new(items: impl IntoIterator<Item = MenuItem>, layers: Layers) -> Self {
         let items: Vec<_> = items.into_iter().collect();
-        // Reserve one icon column in the existing menu width calculation.
-        let menu = MenuButton::new(
-            "",
-            items.iter().cloned().map(|mut item| {
-                if let MenuItem::Action { label, .. } = &mut item {
-                    label.insert_str(0, "      ");
-                }
-                item
-            }),
-        )
-        .with_layers(layers.clone());
-        Self {
+        let menu = MenuButton::new("", items.iter().cloned()).with_layers(layers.clone());
+        let mut popup = Self {
             menu,
             layers,
             items,
@@ -50,7 +41,23 @@ impl Popup {
             overlay: None,
             pressed: None,
             action: None,
-        }
+        };
+        popup.reserve_icons();
+        popup
+    }
+    /// One icon, or one mark for a disabled or destructive command, indents every label.
+    fn has_icons(&self) -> bool {
+        !self.icons.is_empty()
+            || self.items.iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItem::Action { disabled: true, .. } | MenuItem::Action { danger: true, .. }
+                )
+            })
+    }
+    fn reserve_icons(&mut self) {
+        let icons = self.has_icons();
+        self.menu.reserve_icons(icons);
     }
     fn top(&self) -> bool {
         self.layers.borrow().top_interactive() == Some(self.menu.id())
@@ -100,16 +107,6 @@ impl Popup {
             if let Some(overlay) = &mut self.overlay {
                 if let Some(sem) = overlay.semantics.as_mut() {
                     sem.name = Some("Context menu".to_owned());
-                }
-                for row in &mut overlay.children {
-                    if let Some(MenuItem::Action { label, .. }) =
-                        self.indices.get(&row.id).and_then(|i| self.items.get(*i))
-                    {
-                        row.label.clone_from(label);
-                        if let Some(sem) = row.semantics.as_mut() {
-                            sem.name = Some(label.clone());
-                        }
-                    }
                 }
             }
         } else {
@@ -206,13 +203,7 @@ impl Popup {
         let p = &t.palette;
         let radius = CornerRadii::all(t.radii.lg);
         surface(c, node.bounds, radius, 3, ctx);
-        let icon_column = !self.icons.is_empty()
-            || self.items.iter().any(|item| {
-                matches!(
-                    item,
-                    MenuItem::Action { disabled: true, .. } | MenuItem::Action { danger: true, .. }
-                )
-            });
+        let column = if self.has_icons() { icon_column(ctx) } else { 0. };
         // Match each visible row to the original item, even after wheel scrolling.
         for row in &node.children {
             let mut r = row.bounds.inset(Insets::symmetric(s.s3, 0.));
@@ -273,10 +264,8 @@ impl Popup {
                     sample.fg,
                 );
             }
-            if icon_column {
-                r.x += s.s6;
-                r.width = (r.width - s.s6).max(0.);
-            }
+            r.x += column;
+            r.width = (r.width - column).max(0.);
             if let Some(hint) = shortcut_hint {
                 let width = font::measure_text(hint, t.type_scale.label, FontWeight::Medium).width;
                 if width + s.s6 < r.width {
@@ -288,7 +277,7 @@ impl Popup {
                         p.muted,
                         false,
                     );
-                    r.width -= width + s.s3;
+                    r.width -= width + s.s4;
                 }
             }
             label(c, r, name, copy_size(ctx), sample.fg, false);
@@ -324,6 +313,7 @@ impl<W: Widget> ContextMenu<W> {
     #[must_use]
     pub fn with_icon(mut self, id: impl Into<String>, icon: IconName) -> Self {
         self.popup.icons.insert(id.into(), icon);
+        self.popup.reserve_icons();
         self
     }
     /// Limits the popup to the window rectangle.
