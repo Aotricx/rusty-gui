@@ -32,12 +32,7 @@ fn stand_in(values: &[(&str, Id)]) -> Id {
     let class = *CLASS.get_or_init(|| unsafe {
         let class = objc_allocateClassPair(cls("NSObject"), c"RustyGuiStandIn".as_ptr(), 0);
         for name in ["request", "notification", "actionIdentifier"] {
-            class_addMethod(
-                class,
-                sel(name),
-                property as *const c_void,
-                c"@@:".as_ptr(),
-            );
+            class_addMethod(class, sel(name), property as *const c_void, c"@@:".as_ptr());
         }
         objc_registerClassPair(class);
         class as usize

@@ -203,7 +203,11 @@ impl Popup {
         let p = &t.palette;
         let radius = CornerRadii::all(t.radii.lg);
         surface(c, node.bounds, radius, 3, ctx);
-        let column = if self.has_icons() { icon_column(ctx) } else { 0. };
+        let column = if self.has_icons() {
+            icon_column(ctx)
+        } else {
+            0.
+        };
         // Match each visible row to the original item, even after wheel scrolling.
         for row in &node.children {
             let mut r = row.bounds.inset(Insets::symmetric(s.s3, 0.));

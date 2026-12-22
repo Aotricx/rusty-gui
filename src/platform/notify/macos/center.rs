@@ -339,10 +339,14 @@ fn question(center: Id, options: usize, again: bool) -> Result<Status, NotifyErr
         return Ok(status);
     }
     *asked = true;
-    let error = ask_and_wait(on_permission as *const c_void, PROMPT_WAIT, |block| unsafe {
-        send!(center, "requestAuthorizationWithOptions:completionHandler:",
+    let error = ask_and_wait(
+        on_permission as *const c_void,
+        PROMPT_WAIT,
+        |block| unsafe {
+            send!(center, "requestAuthorizationWithOptions:completionHandler:",
             options => usize, block => *const Block<Option<String>>; ());
-    });
+        },
+    );
     match authorization(center)? {
         // The system refused to ask, as it does for an application without a signature.
         Status::NotDetermined => match error.flatten() {
@@ -504,8 +508,7 @@ unsafe extern "C" fn will_present(
     // SAFETY: as in `did_receive`.
     unsafe {
         let front = info(notification, FRONT).is_some();
-        let call: unsafe extern "C" fn(*const Handler, usize) =
-            std::mem::transmute((*done).invoke);
+        let call: unsafe extern "C" fn(*const Handler, usize) = std::mem::transmute((*done).invoke);
         call(done, presentation(front));
     }
 }
