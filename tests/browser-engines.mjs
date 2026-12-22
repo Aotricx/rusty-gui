@@ -47,7 +47,7 @@ async function checkLinks(page) {
     const sections = {
         controls: 'Input', themes: 'Style', surfaces: 'Cards', data: 'Data', overlays: 'Layers',
         composers: 'Chat', files: 'Files', calendar: 'Dates', email: 'Mail', runs: 'Runs',
-        desktop: 'Desk', code: 'Code', browser: 'Tree',
+        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI',
     };
     async function selected(label) {
         await page.waitForSelector('#gallery[data-ready="true"]');
