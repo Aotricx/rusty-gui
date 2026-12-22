@@ -180,10 +180,11 @@ fn plaintext_server_never_downgrades() {
 
 #[test]
 fn refused_connection_and_bad_input_are_errors() {
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
+    // The client end of an open connection holds its port and never listens on it, so the port
+    // stays refused. A listener that was closed can lose its port to another test.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let port = held.local_addr().unwrap().port();
     let cfg = TlsConfig::new().with_timeouts(Duration::from_secs(3), Duration::from_secs(3));
     // Windows retries a refused port for about two seconds, so compare with a plain connect.
     let started = Instant::now();
