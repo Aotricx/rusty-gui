@@ -1044,3 +1044,35 @@ fn using_a_long_field_brings_its_caret_into_view() {
     assert_eq!(h.widget.scroll_x(), 0.);
     assert!(h.widget.caret() < 10, "{}", h.widget.caret());
 }
+
+/// A long hint in a text area wraps like the text it stands for, so none of it is cut off.
+#[test]
+fn a_long_hint_wraps_in_a_text_area_that_has_room() {
+    let hint = "Write the prompt. Use a name in braces for something to fill in each time.";
+    let theme = Theme::default_dark();
+    let ink = |hint: &str, height: u32| {
+        let area = TextEditor::new().with_placeholder(hint);
+        let mut h = HeadlessHost::new(area, theme.clone(), 240, height, 2., false);
+        h.layout();
+        let r = h.widget.text_rect();
+        let plain = {
+            let mut empty =
+                HeadlessHost::new(TextEditor::new(), theme.clone(), 240, height, 2., false);
+            empty.layout();
+            empty.render()
+        };
+        let drawn = h.render();
+        // The rows of the text area that hold any ink, as lines of text.
+        let mut lines = 0;
+        let mut inside = false;
+        for y in (r.y * 2.) as u32..(r.bottom() * 2.) as u32 {
+            let row = ((r.x * 2.) as u32..(r.right() * 2.) as u32)
+                .any(|x| drawn.pixel(x, y) != plain.pixel(x, y));
+            lines += usize::from(row && !inside);
+            inside = row;
+        }
+        lines
+    };
+    assert_eq!(ink("Short", 160), 1);
+    assert!(ink(hint, 160) >= 3, "{}", ink(hint, 160));
+}

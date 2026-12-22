@@ -436,6 +436,18 @@ impl<const M: bool> TextField<M> {
             .update(&self.editor.buffer, size, FontWeight::Regular, wrap, limit);
     }
 
+    /// A text area's placeholder on as many lines as it needs, or `None` when one line does or
+    /// the area has room for only one.
+    fn wrapped_placeholder(&self, layout: &TextLayout) -> Option<TextLayout> {
+        if !M || self.text_rect.height < 2. * layout.size.height {
+            return None;
+        }
+        let limit = Some((self.text_rect.width - self.caret_width).max(0.));
+        let (size, weight) = (layout.font_size, layout.weight);
+        let hint = TextLayout::layout(&self.placeholder, size, weight, WrapMode::Word, limit);
+        (hint.lines.len() > 1).then_some(hint)
+    }
+
     fn reveal(&mut self) {
         let Some(layout) = &self.layout else { return };
         self.follows = true;
@@ -818,13 +830,18 @@ impl<const M: bool> Widget for TextField<M> {
             }
         }
         if self.value().is_empty() {
-            canvas.draw_text(
-                &self.placeholder,
-                origin,
-                layout.font_size,
-                layout.weight,
-                self.text_color(ctx),
-            );
+            let color = self.text_color(ctx);
+            let (size, weight) = (layout.font_size, layout.weight);
+            match self.wrapped_placeholder(layout) {
+                Some(hint) => {
+                    for line in &hint.lines {
+                        let at = Point::new(origin.x + line.bounds.x, origin.y + line.bounds.y);
+                        let text = &self.placeholder[line.range.clone()];
+                        canvas.draw_text(text, at, size, weight, color);
+                    }
+                }
+                None => canvas.draw_text(&self.placeholder, origin, size, weight, color),
+            }
         } else {
             for line in &layout.lines[visible.clone()] {
                 let rect = offset(line.bounds);
