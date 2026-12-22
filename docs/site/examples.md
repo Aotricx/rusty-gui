@@ -50,6 +50,26 @@ alt: The gallery's Overlays section opening a dialog, a side sheet and a menu
 caption: `gallery --section overlays` opens a dialog, a sheet, a menu and a permission prompt.
 ```
 
+## Characters and AI widgets
+
+```video
+name: companion
+alt: One character listens, thinks, works, asks, is happy, loses the thread, apologizes and falls asleep
+caption: `companions` shows six species of characters, a bubble, a crew, reactions and a celebration. [Guide to characters](characters.md).
+
+name: companion-crew
+alt: Four characters stand side by side. An envelope flies from one to the next and both turn to it
+caption: A crew hands work to each other in the gallery's Characters section.
+
+name: handoff-graph
+alt: A parcel travels between agents in a graph, goes back below and arrives again
+caption: `ai_workbench` has eleven widgets for working with models, each with a script that feeds it. [Guide to AI widgets](ai-widgets.md).
+
+name: image-generation
+alt: Tiles fill while a picture is drawn, a lighthouse appears coarse and becomes sharp
+caption: `ai_workbench --widget image-generation` draws a picture in thirty steps.
+```
+
 ## Workspace, documents and terminal
 
 ```video
@@ -104,6 +124,8 @@ caption: `reactive` is a message-driven `Application` with async tasks and smoot
 cargo run --release --example gallery
 cargo run --release --example animations
 cargo run --release --example dashboard
+cargo run --release --example companions
+cargo run --release --example ai_workbench
 cargo run --release --example composable_workspace
 cargo run --release --example terminal
 cargo run --release --example markdown

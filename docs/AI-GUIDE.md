@@ -124,7 +124,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 
 ### Characters & Reactions
 
-Little figures that act out what agents do, and the marks people leave on what they say. All are vector parts in theme colors, tinted from the agent's name like `AgentAvatar`. They tick only while something moves: an idle one rests after twelve seconds, and with reduced motion each state is one still picture. The state is always in words too. See `examples/companions.rs` and the gallery's `characters` section.
+Little figures that act out what agents do, and the marks people leave on what they say. All are vector parts in theme colors, tinted from the agent's name like `AgentAvatar`. Guide with tested examples: [characters.md](site/characters.md). They tick only while something moves: an idle one rests after twelve seconds, and with reduced motion each state is one still picture. The state is always in words too. See `examples/companions.rs` and the gallery's `characters` section.
 
 | Need | Use | Notes |
 | :--- | :--- | :--- |
@@ -138,7 +138,7 @@ Little figures that act out what agents do, and the marks people leave on what t
 | How sure or how busy the agent is | `MoodMeter` | `MoodScale::{Confidence, Load}`, `set_value(0.0..=1.0)`, optional `MoodReason`s |
 
 ### Working with AI Models
-All of them treat text from a model as untrusted, queue what the person did (`while let Some(event) = widget.take_event()`, or the method named below), and keep still under `motion.reduced`. See `examples/ai_workbench.rs` (`--widget <name>`).
+All of them treat text from a model as untrusted, queue what the person did (`while let Some(event) = widget.take_event()`, or the method named below), and keep still under `motion.reduced`. See `examples/ai_workbench.rs` (`--widget <name>`) and the guide with tested examples, [ai-widgets.md](site/ai-widgets.md).
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|

@@ -10,7 +10,7 @@ cd rusty-gui
 cargo run --release --example gallery
 ```
 
-The gallery opens in a native window with thirteen sections. Switch presets on the Themes tab, press Tab to move between controls, and resize the window to see the layout adapt. The same program runs [in your browser](/gallery/).
+The gallery opens in a native window with fifteen sections. Switch presets on the Themes tab, press Tab to move between controls, and resize the window to see the layout adapt. The same program runs [in your browser](/gallery/).
 
 Flags open a section directly and change the setup:
 
