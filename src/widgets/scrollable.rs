@@ -164,7 +164,9 @@ impl<W: Widget> Scrollable<W> {
         self.size = Some(size);
         self
     }
-    pub(super) fn focus_content(&mut self) {
+    /// Hands keyboard focus to the content, as a press on it does. Call it for a page that opens
+    /// with one of its controls focused; until then keys scroll the page and typing is lost.
+    pub fn focus_content(&mut self) {
         self.child_focus = true;
     }
     /// Current offset and clamped extents.

@@ -433,3 +433,22 @@ fn horizontal_rail_and_keyboard_paging() {
         assert_eq!(view.state().offset_y, y);
     }
 }
+
+/// A page can open with its first field focused. What is typed then goes to that field.
+#[test]
+fn focused_content_receives_typing_before_any_press() {
+    use rusty_gui::{Event, TextBox, platform::headless::HeadlessHost, widgets::Scrollable};
+    let theme = Theme::default_light();
+    for focused in [false, true] {
+        let mut view = Scrollable::new(TextBox::new());
+        if focused {
+            view.focus_content();
+        }
+        let mut h = HeadlessHost::new(view, theme.clone(), 240, 80, 1., false);
+        h.layout();
+        h.focused = Some(rusty_gui::Widget::id(&h.widget));
+        h.layout();
+        let typed = h.dispatch(&Event::TextInput("Mira".into())).handled;
+        assert_eq!(typed, focused);
+    }
+}
