@@ -389,3 +389,87 @@ fn terminal_and_code_blocks_use_the_monospace_role_only() {
     assert_eq!(button, button2, "buttons keep the UI family");
     let _ = code;
 }
+
+/// A document names families of its own. They change no other text.
+#[test]
+fn a_named_family_is_used_only_where_it_is_asked_for() {
+    let _i = Isolated::new();
+    let families = distinct_families(2);
+    let [first, second] = &families[..] else {
+        eprintln!("needs two installed TrueType families; skipping");
+        return;
+    };
+    let plain = width(SAMPLE);
+    let (a, b) = (
+        font::load_family_from(first).expect("loads"),
+        font::load_family_from(second).expect("loads"),
+    );
+    assert_ne!(a, b);
+    assert_eq!(font::load_family_from(first), Ok(a));
+    let wide = |id| font::with_family(id, FontStyle::Normal, || width(SAMPLE));
+    assert!((wide(a) - plain).abs() > 0.01);
+    assert!((wide(a) - wide(b)).abs() > 0.01);
+    // Its lines are shaped and kept apart from those of the interface.
+    assert_eq!(width(SAMPLE), plain);
+    font::with_family(a, FontStyle::Normal, || {
+        assert!((wide(b) - wide(a)).abs() > 0.01);
+        assert_eq!(width(SAMPLE), wide(a));
+        let inside = || width(SAMPLE);
+        let ui = font::with_text_style(FontRole::Ui, FontStyle::Normal, inside);
+        assert_eq!(ui, plain);
+    });
+    assert!(font::load_named_family("No Such Family 12345").is_err());
+}
+
+#[test]
+fn a_recorded_run_keeps_its_named_family() {
+    use rusty_gui::scene::Primitive;
+    let _i = Isolated::new();
+    let Some(family) = distinct_families(1).pop() else {
+        return;
+    };
+    let id = font::load_family_from(&family).expect("loads");
+    struct Sample(font::FamilyId);
+    impl Widget for Sample {
+        fn id(&self) -> WidgetId {
+            WidgetId::from_raw(7)
+        }
+        fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+            Size::new(c.max_width, c.max_height)
+        }
+        fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+            LayoutNode::new(self.id(), "Sample", WidgetRole::Container, r)
+        }
+        fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+            let ink = ctx.theme.palette.text;
+            let draw = |c: &mut Canvas<'_>, y| {
+                c.draw_text(SAMPLE, Point::new(8., y), 16., FontWeight::Regular, ink);
+            };
+            font::with_family(self.0, FontStyle::Normal, || draw(c, 8.));
+            draw(c, 40.);
+        }
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+            EventResponse::IGNORED
+        }
+    }
+    let mut host = HeadlessHost::new(Sample(id), Theme::default_light(), 320, 80, 1., false);
+    let scene = host.record_scene();
+    let runs: Vec<_> = scene
+        .commands
+        .iter()
+        .filter_map(|c| match &c.primitive {
+            Primitive::TextRun(t) => Some(t.family),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs, [Some(id), None]);
+}
+
+#[test]
+fn metrics_put_the_baseline_where_text_is_drawn() {
+    let _i = Isolated::new();
+    let m = font::metrics(20., FontWeight::Regular);
+    assert!(m.ascent > m.descent && m.descent > 0. && m.line_gap >= 0.);
+    let twice = font::metrics(40., FontWeight::Regular);
+    assert!((twice.ascent - m.ascent * 2.).abs() < 0.01);
+}

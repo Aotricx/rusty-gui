@@ -315,22 +315,37 @@ struct DynamicFace {
 static DYNAMIC: Mutex<Vec<DynamicFace>> = Mutex::new(Vec::new());
 static SELECTION: RwLock<[Option<Arc<LoadedFamily>>; 2]> = RwLock::new([None, None]);
 static CUSTOM: AtomicBool = AtomicBool::new(false);
-/// The role and slant [`with_text_style`] set on this thread.
-pub(crate) fn text_style() -> (FontRole, FontStyle) {
+/// The role, slant and own family [`with_text_style`] and [`with_family`] set on this thread.
+pub(crate) fn text_style() -> (FontRole, FontStyle, Option<FamilyId>) {
     CURRENT.get()
+}
+/// Runs `f` with everything [`text_style`] returned earlier.
+pub(crate) fn with_style<R>(
+    style: (FontRole, FontStyle, Option<FamilyId>),
+    f: impl FnOnce() -> R,
+) -> R {
+    let previous = CURRENT.replace(style);
+    let result = f();
+    CURRENT.set(previous);
+    result
 }
 
 /// A value that changes whenever the text system's output for the same string could change:
 /// font registration or the active role and style. Used by frame damage tracking.
 pub(crate) fn tracking_key() -> u64 {
-    let (role, style) = CURRENT.get();
-    (GENERATION.load(Ordering::Relaxed) << 8) ^ ((role as u64) << 4) ^ (style as u64)
+    let (role, style, family) = CURRENT.get();
+    let family = family.map_or(0, |f| u64::from(f.0) + 1);
+    (GENERATION.load(Ordering::Relaxed) << 24)
+        ^ (family << 8)
+        ^ ((role as u64) << 4)
+        ^ (style as u64)
 }
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    static CURRENT: Cell<(FontRole, FontStyle)> = const { Cell::new((FontRole::Ui, FontStyle::Normal)) };
+    static CURRENT: Cell<(FontRole, FontStyle, Option<FamilyId>)> =
+        const { Cell::new((FontRole::Ui, FontStyle::Normal, None)) };
 }
 
 fn dynamic_face(slot: usize) -> Option<&'static TrueTypeFont> {
@@ -386,7 +401,13 @@ impl Chain {
             head_weight: weight,
             weight,
         };
-        let (role, style) = CURRENT.get();
+        let (role, style, own) = CURRENT.get();
+        if let Some(chain) = own
+            .and_then(named)
+            .and_then(|f| Self::matched(&f, weight, style))
+        {
+            return chain;
+        }
         let selected = CUSTOM
             .load(Ordering::Relaxed)
             .then(|| SELECTION.read().unwrap_or_else(|e| e.into_inner())[role as usize].clone())
@@ -428,6 +449,26 @@ impl Chain {
             head_weight,
             weight,
         }
+    }
+
+    /// The face of a family a document names, chosen as CSS does: a medium weight prefers the
+    /// regular face and a semibold one the bold face, and only a missing bold is imitated.
+    fn matched(family: &LoadedFamily, weight: FontWeight, style: FontStyle) -> Option<Self> {
+        let want = i32::from(weight.class());
+        let italic = style == FontStyle::Italic;
+        let distance = |f: &&LoadedFace| {
+            let has = i32::from(f.weight);
+            // The direction to search first, then how far away the face is.
+            let wrong_way = if want >= 600 { has < want } else { has > 500 };
+            (f.italic != italic, wrong_way, (has - want).abs())
+        };
+        let face = family.faces.iter().min_by_key(distance)?;
+        let imitate = want >= 600 && face.weight < 600;
+        Some(Self {
+            head: Some(face.index),
+            head_weight: if imitate { weight } else { FontWeight::Regular },
+            weight,
+        })
     }
 
     fn weight_for(&self, face: usize) -> FontWeight {
@@ -557,10 +598,98 @@ pub fn apply_settings(settings: &FontSettings) -> Vec<(FontRole, FontError)> {
 /// Runs `f` with every measurement, shaping and drawing call on this thread using `role` and
 /// `style`. Widgets that show code or terminal text wrap their layout and paint in this.
 pub fn with_text_style<R>(role: FontRole, style: FontStyle, f: impl FnOnce() -> R) -> R {
-    let previous = CURRENT.replace((role, style));
-    let result = f();
-    CURRENT.set(previous);
-    result
+    with_style((role, style, None), f)
+}
+
+/// An installed family that single runs of text use beside the two [`FontRole`] families, such
+/// as one a document names. Selecting it changes no other text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FamilyId(u16);
+
+static NAMED: RwLock<Vec<Arc<LoadedFamily>>> = RwLock::new(Vec::new());
+
+fn named(id: FamilyId) -> Option<Arc<LoadedFamily>> {
+    NAMED
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(usize::from(id.0))
+        .cloned()
+}
+
+/// Loads an installed family by name for [`with_family`]. The first call scans the font
+/// folders, so a caller that must not wait does this on a worker.
+///
+/// # Errors
+/// The family is not installed or none of its files can be read.
+pub fn load_named_family(name: &str) -> Result<FamilyId, FontError> {
+    let family = find_family(name).ok_or_else(|| FontError::NotFound(name.to_owned()))?;
+    load_family_from(&family)
+}
+
+/// [`load_named_family`] for a family already obtained from [`installed_families`],
+/// [`scan_font_dirs`] or [`read_font_file`]. A family is kept once, for the life of the process.
+///
+/// # Errors
+/// None of its files can be read, or too many families are loaded.
+pub fn load_family_from(family: &FontFamily) -> Result<FamilyId, FontError> {
+    let loaded = load_family(family)?;
+    let same = |f: &LoadedFamily| {
+        f.name == loaded.name
+            && f.faces.len() == loaded.faces.len()
+            && f.faces
+                .iter()
+                .zip(&loaded.faces)
+                .all(|(a, b)| a.index == b.index)
+    };
+    let mut table = NAMED.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(at) = table.iter().position(|f| same(f)) {
+        return Ok(FamilyId(at as u16));
+    }
+    if table.len() >= 4096 {
+        return Err(FontError::Unreadable(family.name.clone()));
+    }
+    table.push(loaded);
+    Ok(FamilyId((table.len() - 1) as u16))
+}
+
+/// Runs `f` with every measurement, shaping and drawing call on this thread using `family` in
+/// `style`. Characters the family lacks come from the interface face, as in any other text.
+pub fn with_family<R>(family: FamilyId, style: FontStyle, f: impl FnOnce() -> R) -> R {
+    with_style((FontRole::Ui, style, Some(family)), f)
+}
+
+/// Vertical measures of a face in logical pixels, as its file states them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FontMetrics {
+    /// Above the baseline.
+    pub ascent: f32,
+    /// Below the baseline, positive.
+    pub descent: f32,
+    /// Extra space the face asks for between lines.
+    pub line_gap: f32,
+}
+
+/// Measures of the face that [`with_text_style`] or [`with_family`] selects. Without a system
+/// face they are those of a typical one.
+///
+/// [`Canvas::draw_text`](crate::Canvas::draw_text) centers `ascent + descent` in a line box of
+/// [`line_height`], so the baseline is `(line_height(size) + ascent - descent) / 2` below its
+/// origin.
+#[must_use]
+pub fn metrics(font_size: f32, weight: FontWeight) -> FontMetrics {
+    let head = Chain::current(weight).head.or_else(primary);
+    head.and_then(face).map_or(
+        FontMetrics {
+            ascent: font_size * 0.95,
+            descent: font_size * 0.25,
+            line_gap: 0.,
+        },
+        |f| FontMetrics {
+            ascent: f.ascent_px(font_size),
+            descent: -f.descent_px(font_size),
+            line_gap: f.line_gap_px(font_size),
+        },
+    )
 }
 
 /// [`shape_run`] for a specific role and slant.

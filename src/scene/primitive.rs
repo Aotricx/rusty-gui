@@ -339,6 +339,8 @@ pub struct TextRun {
     pub role: FontRole,
     /// Upright or italic slant.
     pub slant: FontStyle,
+    /// A family of its own, instead of that of the role.
+    pub family: Option<font::FamilyId>,
 }
 
 impl TextRun {
@@ -359,19 +361,20 @@ impl TextRun {
             color,
             role: FontRole::Ui,
             slant: FontStyle::Normal,
+            family: None,
         }
     }
 
     /// The run in the role and slant that [`font::with_text_style`] set on this thread.
     #[must_use]
     pub(crate) fn styled(mut self) -> Self {
-        (self.role, self.slant) = font::text_style();
+        (self.role, self.slant, self.family) = font::text_style();
         self
     }
 
     /// Runs `f` in the role and slant of this run.
     pub(crate) fn with_style<R>(&self, f: impl FnOnce() -> R) -> R {
-        font::with_text_style(self.role, self.slant, f)
+        font::with_style((self.role, self.slant, self.family), f)
     }
 
     /// Computes conservative logical visual bounds including glyph overhang padding.

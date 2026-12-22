@@ -146,6 +146,12 @@ impl TrueTypeFont {
         (f32::from(self.descent) / self.units_per_em()) * px_size
     }
 
+    /// Space the face asks for between lines, in pixels at `px_size`.
+    #[must_use]
+    pub fn line_gap_px(&self, px_size: f32) -> f32 {
+        (f32::from(self.line_gap) / self.units_per_em()) * px_size
+    }
+
     /// Natural line height in pixels at `px_size`.
     #[must_use]
     pub fn line_height_px(&self, px_size: f32) -> f32 {
