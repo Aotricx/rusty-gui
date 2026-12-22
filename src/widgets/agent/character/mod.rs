@@ -17,6 +17,42 @@ pub mod reaction;
 pub mod reaction_burst;
 pub mod reaction_picker;
 
+/// Longest name, status or label a character widget keeps, in bytes.
+const MAX_LINE: usize = 400;
+/// Longest sentence it keeps, in bytes.
+const MAX_SENTENCE: usize = 4_000;
+
+/// `text`, with whatever is beyond `max` bytes replaced by an ellipsis. Agents choose these
+/// words, so their length is theirs too.
+fn held(text: impl Into<String>, max: usize) -> String {
+    let mut text = text.into();
+    if text.len() > max {
+        text.truncate(crate::text::clamp_to_grapheme_boundary(&text, max));
+        text.push('…');
+    }
+    text
+}
+
+/// The name of an agent as shown and read out. One without a name is still "Agent".
+fn agent_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.trim().is_empty() {
+        "Agent".into()
+    } else {
+        one_line(name)
+    }
+}
+
+/// `text` as it may be shown and read out where there is one line for it.
+fn one_line(text: &str) -> std::borrow::Cow<'_, str> {
+    let shown = crate::untrusted::display_text(text);
+    if shown.contains(['\r', '\n', '\t', '\u{2028}', '\u{2029}']) {
+        let words: Vec<&str> = shown.split_whitespace().collect();
+        words.join(" ").into()
+    } else {
+        shown
+    }
+}
+
 pub use bubble::CompanionBubble;
 pub use celebration::Celebration;
 pub use companion::{Companion, CompanionSize};

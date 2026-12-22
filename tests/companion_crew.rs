@@ -178,3 +178,100 @@ fn hostile_input_is_bounded() {
     })));
     abuse(CompanionCrew::new([]));
 }
+
+fn focused_name(h: &mut rusty_gui::platform::headless::HeadlessHost<CompanionCrew>) -> String {
+    press(h, Key::Enter);
+    h.widget.selected().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn selection_from_the_app_moves_the_keyboard_and_its_ring() {
+    let start = |w: CompanionCrew| {
+        let mut h = host(w, 700, 200);
+        h.focused = Some(h.widget.id());
+        h.layout();
+        press(&mut h, Key::ArrowRight);
+        h
+    };
+    let mut h = start(crew());
+    h.widget.select(Some("lumen"));
+    h.layout();
+    let chosen = pixels(&mut h);
+    let mut fresh = start(crew().with_selected("wisp"));
+    assert!(chosen == pixels(&mut fresh), "the ring is on the selected");
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.widget.selected(), Some("hazel"));
+}
+
+#[test]
+fn a_new_order_keeps_keyboard_press_and_identity_with_the_member() {
+    let mut h = host(crew(), 900, 200);
+    h.focused = Some(h.widget.id());
+    h.layout();
+    let marlow = node(&mut h, "Marlow");
+    h.dispatch(&down(marlow.bounds.center()));
+    // Somebody joins in front while the button is down.
+    let more = |extra: &str| {
+        let mut all = vec![CrewMember::new(extra, extra)];
+        all.extend(NAMES.map(|n| CrewMember::new(n.to_lowercase(), n)));
+        all
+    };
+    h.widget.set_members(more("Zed"));
+    let moved = node(&mut h, "Marlow");
+    assert_eq!(moved.id, marlow.id);
+    assert_ne!(moved.bounds, marlow.bounds);
+    // The pointer is over another member now, so letting go chooses nobody.
+    h.dispatch(&up(marlow.bounds.center()));
+    assert_eq!(h.widget.selected(), None);
+    assert_eq!(focused_name(&mut h), "marlow");
+}
+
+#[test]
+fn a_hand_off_ends_when_somebody_leaves() {
+    let mut h = host(crew(), 900, 200);
+    h.layout();
+    h.widget.hand_off("juniper", "wisp", "Notes");
+    h.widget.hand_off("wisp", "marlow", "Draft");
+    run(&mut h, 100.);
+    h.widget
+        .set_members(["Juniper", "Marlow"].map(|n| CrewMember::new(n.to_lowercase(), n)));
+    assert!(!h.widget.is_handing_off());
+    run(&mut h, 2_000.);
+    assert_eq!(events(&mut h.widget), []);
+}
+
+#[test]
+fn the_same_hand_off_is_told_again_and_waiting_for_its_end_is_cheap() {
+    let mut h = host(crew(), 900, 200);
+    h.layout();
+    run(&mut h, 13_000.);
+    for _ in 0..2 {
+        h.widget.hand_off("juniper", "wisp", "Notes");
+        h.layout();
+        run(&mut h, 900.);
+        assert_eq!(
+            value(&node(&mut h, "Last hand-off")),
+            "Juniper gave Notes to Wisp"
+        );
+        run(&mut h, 20_000.);
+        let root = h.layout();
+        assert!(
+            named(&root, "Last hand-off").is_none_or(|n| value(&n).is_empty()),
+            "an old line would hide the next one"
+        );
+    }
+}
+
+#[test]
+fn one_identifier_is_one_member_and_long_words_are_cut() {
+    let twice = ["Ada", "Bo"].map(|n| CrewMember::new("same", n));
+    let mut w = CompanionCrew::new(twice.clone());
+    assert_eq!(w.members().count(), 1);
+    w.set_members(twice);
+    assert_eq!(w.members().next().map(|m| m.name.as_str()), Some("Ada"));
+    let long = CrewMember::new("x", "é".repeat(90_000)).with_status("é".repeat(90_000));
+    w.set_members([long, CrewMember::new("y", "")]);
+    assert!(w.members().all(|m| m.name.len() < 500));
+    let mut h = host(w, 400, 200);
+    node(&mut h, "Agent");
+}

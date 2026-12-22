@@ -121,3 +121,34 @@ fn hostile_input_is_bounded() {
             .with_open(true),
     );
 }
+
+#[test]
+fn reasons_without_room_are_counted_and_nothing_spills() {
+    let make = || {
+        MoodMeter::new(MoodScale::Load, 0.7)
+            .with_reasons((0..12).map(|n| MoodReason::up(format!("Reason number {n}"))))
+            .with_open(true)
+    };
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: false,
+    };
+    let room = Rect::new(0., 0., 300., 150.);
+    let mut w = make();
+    let root = w.layout(room, &ctx);
+    let shown = root.children.len() - 2;
+    assert!((1..12).contains(&shown));
+    assert!(named(&root, &format!("{} more reasons", 12 - shown)).is_some());
+    assert!(root.children.iter().all(|n| n.bounds.bottom() <= 150.5));
+    let mut p = Pixmap::new(300, 300, 1.);
+    w.paint(&mut p.canvas(), &ctx);
+    let row = 300 * 4;
+    assert!(p.data[151 * row..].iter().all(|b| *b == 0));
+    // With all the room it asks for, every reason is spelled out.
+    let mut h = host(make(), 300, 600);
+    assert!(named(&h.layout(), "Raises it: Reason number 11").is_some());
+}

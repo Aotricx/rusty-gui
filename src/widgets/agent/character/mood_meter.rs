@@ -1,5 +1,6 @@
 //! How sure or how busy an agent is, told by a small face and words.
 use super::{
+    MAX_SENTENCE, held,
     ink::{Digest, Inks, Pen, bow, leaf, lerp, oval, picture, pt},
     pose::FRAME_MS,
     reaction::{centered, head},
@@ -111,6 +112,17 @@ pub struct MoodMeter {
     motion: bool,
     cache: GeometryCache,
 }
+/// Most reasons spelled out. More than this explains nothing.
+const MOST_REASONS: usize = 40;
+
+/// Where the reasons stand.
+#[derive(Debug, Default)]
+struct Rows {
+    shown: Vec<Rect>,
+    rest: Option<Rect>,
+    height: f32,
+}
+
 impl MoodMeter {
     /// A reading in `0.0..=1.0`. Values outside are held to that range and NaN counts as zero.
     #[must_use]
@@ -144,9 +156,16 @@ impl MoodMeter {
         self.open = open;
         self
     }
-    /// Replaces the reasons.
+    /// Replaces the reasons. Where there is no room for all of them, a last line says how many
+    /// are missing.
     pub fn set_reasons(&mut self, reasons: impl IntoIterator<Item = MoodReason>) {
-        self.reasons = reasons.into_iter().collect();
+        self.reasons = reasons
+            .into_iter()
+            .map(|r| MoodReason {
+                text: held(r.text, MAX_SENTENCE),
+                ..r
+            })
+            .collect();
     }
     /// Changes the reading. The face eases to its new look.
     pub fn set_value(&mut self, value: f32) {
@@ -216,17 +235,37 @@ impl MoodMeter {
             )
         })
     }
-    fn reasons_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+    /// Rows of the reasons beneath a header that ends at `top`, down to `bottom`, and the row
+    /// that counts those without room.
+    fn rows(&self, x: f32, top: f32, width: f32, bottom: f32, ctx: &UiContext<'_>) -> Rows {
+        let mut out = Rows::default();
         if !self.is_open() {
-            return 0.;
+            return out;
         }
         let s = ctx.theme.spacing;
         let wide = Self::reason_width(width, ctx);
-        self.reasons
-            .iter()
-            .map(|r| Self::reason(&r.text, wide, ctx).size.height + s.s1)
-            .sum::<f32>()
-            + s.s1
+        let line = font::line_height(ctx.theme.type_scale.copy);
+        let x = x + s.s1 + Self::face(ctx) + s.s3;
+        let mut y = top + s.s1;
+        for (n, reason) in self.reasons.iter().enumerate() {
+            let h = Self::reason(&reason.text, wide, ctx).size.height;
+            let last = n + 1 == self.reasons.len();
+            // Every row but the last leaves room for the line that counts the rest.
+            let need = if last { h } else { h + s.s1 + line };
+            if n == MOST_REASONS || y + need > bottom + 0.5 {
+                out.rest = Some(Rect::new(x, y, wide, line));
+                y += line + s.s1;
+                break;
+            }
+            out.shown.push(Rect::new(x, y, wide, h));
+            y += h + s.s1;
+        }
+        out.height = y - top;
+        out
+    }
+    fn missing(&self, rows: &Rows) -> String {
+        let n = self.reasons.len() - rows.shown.len();
+        format!("{n} more {}", if n == 1 { "reason" } else { "reasons" })
     }
     fn natural_width(&self, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
@@ -360,7 +399,7 @@ impl Widget for MoodMeter {
         let width = width.min(c.max_width);
         c.constrain(Size::new(
             width,
-            Self::header_height(ctx) + self.reasons_height(width, ctx),
+            Self::header_height(ctx) + self.rows(0., 0., width, f32::INFINITY, ctx).height,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -396,12 +435,9 @@ impl Widget for MoodMeter {
         .with_semantics(s);
         let mut nodes = vec![header];
         if self.is_open() {
-            let s = t.spacing;
-            let width = Self::reason_width(r.width, ctx);
-            let mut y = self.header.bottom() + s.s1;
-            for (n, reason) in self.reasons.iter().enumerate() {
-                let h = Self::reason(&reason.text, width, ctx).size.height;
-                let row = Rect::new(r.x + s.s1 + Self::face(ctx) + s.s3, y, width, h);
+            let rows = self.rows(r.x, self.header.bottom(), r.width, r.bottom(), ctx);
+            let count = rows.rest.map(|row| (row, self.missing(&rows)));
+            for (n, (reason, row)) in self.reasons.iter().zip(rows.shown).enumerate() {
                 let sign = if reason.raises {
                     "Raises it"
                 } else {
@@ -420,7 +456,18 @@ impl Widget for MoodMeter {
                             .named(format!("{sign}: {}", display_text(&reason.text))),
                     ),
                 );
-                y += h + s.s1;
+            }
+            if let Some((row, words)) = count {
+                nodes.push(
+                    LayoutNode::new(
+                        self.id.derived(self.reasons.len() as u32 + 1),
+                        "More reasons",
+                        WidgetRole::Text,
+                        row.intersection(&r).unwrap_or(Rect::ZERO),
+                    )
+                    .with_contrast(p.muted, p.surface, false)
+                    .with_semantics(Semantics::new(AccessRole::StaticText).named(words)),
+                );
             }
         }
         LayoutNode::new(self.id.derived(0), "Mood", WidgetRole::Container, r).with_children(nodes)
@@ -507,9 +554,27 @@ impl Widget for MoodMeter {
         if self.is_open() {
             let width = Self::reason_width(self.bounds.width, ctx);
             let row = font::line_height(t.type_scale.copy);
-            let mut y = h.bottom() + s.s1;
-            let x = self.bounds.x + s.s1 + Self::face(ctx) + s.s3;
-            for reason in &self.reasons {
+            let rows = self.rows(
+                self.bounds.x,
+                h.bottom(),
+                self.bounds.width,
+                self.bounds.bottom(),
+                ctx,
+            );
+            c.push_clip(self.bounds);
+            if let Some(at) = rows.rest {
+                line_label(
+                    c,
+                    at,
+                    &self.missing(&rows),
+                    t.type_scale.copy,
+                    FontWeight::Regular,
+                    p.muted,
+                    false,
+                );
+            }
+            for (reason, at) in self.reasons.iter().zip(&rows.shown) {
+                let (x, y) = (at.x, at.y);
                 let layout = Self::reason(&reason.text, width, ctx);
                 let sign = Point::new(face.center().x + s.s2, y + row * 0.5);
                 let arm = s.s1;
@@ -536,8 +601,8 @@ impl Widget for MoodMeter {
                         p.text,
                     );
                 }
-                y += layout.size.height + s.s1;
             }
+            c.pop_clip();
         }
         if self.can_open() && ctx.is_focus_visible(self.id) {
             c.draw_focus_ring(h, radii, t.focus_width, t.focus_offset, p.focus);

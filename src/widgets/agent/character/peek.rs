@@ -1,7 +1,10 @@
 //! A character that looks over the edge of another widget.
 use super::{
-    actor::Actor,
+    MAX_LINE,
+    actor::{Actor, is_inside_window},
+    agent_name,
     figure::{self, Species},
+    held,
     ink::{Digest, picture},
     pose::{CompanionState, FRAME_MS},
 };
@@ -12,7 +15,6 @@ use crate::{
     animation::{Animated, Easing, Pace},
     graphics::GeometryCache,
     theme::Motion,
-    untrusted::display_text,
 };
 
 /// Part of the figure above the edge, from the top of its box down to the chin.
@@ -63,7 +65,7 @@ impl<W> CompanionPeek<W> {
     /// The character of agent `name` behind `child`.
     #[must_use]
     pub fn new(name: impl Into<String>, child: W) -> Self {
-        let name = name.into();
+        let name = held(name, MAX_LINE);
         let mut actor = Actor::new(&name);
         actor.arms = false;
         Self {
@@ -278,13 +280,13 @@ impl<W: Widget> Widget for CompanionPeek<W> {
         let shown = Rect::new(self.figure.x, r.y, side, band);
         let figure = LayoutNode::new(
             self.figure_id,
-            self.name.clone(),
+            agent_name(&self.name).into_owned(),
             WidgetRole::Surface,
             shown,
         )
         .with_semantics(
             Semantics::new(AccessRole::Image)
-                .named(display_text(&self.name).into_owned())
+                .named(agent_name(&self.name).into_owned())
                 .with_text_value(self.status())
                 .with_role_description("agent character")
                 .live(LivePoliteness::Polite),
@@ -357,8 +359,7 @@ impl<W: Widget> Widget for CompanionPeek<W> {
                 }
             }
             Event::PointerMove(p) => {
-                let near = p.x.is_finite() && p.y.is_finite();
-                self.pointer = near.then_some(p);
+                self.pointer = is_inside_window(p).then_some(p);
                 if self.up.value() > 0. {
                     self.actor.stir();
                 }

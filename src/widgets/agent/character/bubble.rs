@@ -1,7 +1,10 @@
 //! A character that speaks: a bubble of streaming words and quick answers.
 use super::{
+    MAX_LINE, agent_name,
     companion::{Companion, CompanionSize},
+    held,
     ink::{Digest, Pen, picture, pt},
+    one_line,
     pose::{CompanionState, FRAME_MS},
 };
 use crate::{
@@ -158,7 +161,12 @@ impl Widget for Speech {
         self.bounds = r;
         let layout = self.lines(r.width, ctx);
         let row = font::line_height(Self::size(ctx));
-        self.limit = (self.started(&layout) as f32 * row - r.height).max(0.);
+        let limit = (self.started(&layout) as f32 * row - r.height).max(0.);
+        // Somebody who reads back keeps the line in view while more words arrive below.
+        if self.back > 0. && limit > self.limit {
+            self.back += limit - self.limit;
+        }
+        self.limit = limit;
         self.back = self.back.min(self.limit);
         let p = &ctx.theme.palette;
         let quiet = self.streaming || self.revealing();
@@ -287,8 +295,7 @@ impl Answers {
             h,
             Self::gap(ctx),
             self.items.iter().map(|a| {
-                (text_w(&display_text(a), t.type_scale.label, FontWeight::Medium)
-                    + 2. * t.spacing.s3)
+                (text_w(&one_line(a), t.type_scale.label, FontWeight::Medium) + 2. * t.spacing.s3)
                     .ceil()
                     .max(h)
             }),
@@ -325,12 +332,12 @@ impl Widget for Answers {
             .map(|(i, text)| {
                 LayoutNode::new(
                     self.targets.ids[i],
-                    text.clone(),
+                    one_line(text).into_owned(),
                     WidgetRole::Control,
                     self.targets.rects[i],
                 )
                 .with_semantics(
-                    Semantics::new(AccessRole::Button).named(display_text(text).into_owned()),
+                    Semantics::new(AccessRole::Button).named(one_line(text).into_owned()),
                 )
                 .with_contrast(p.text, p.surface_control, false)
             })
@@ -364,7 +371,7 @@ impl Widget for Answers {
             text_in(
                 c,
                 inner,
-                text,
+                &one_line(text),
                 t.type_scale.label,
                 FontWeight::Medium,
                 p.text,
@@ -491,10 +498,19 @@ impl CompanionBubble {
         self.set_answers(answers);
         self
     }
-    /// Replaces the quick answers.
+    /// Replaces the quick answers. Empty ones are left out, and the same answers again change
+    /// nothing.
     pub fn set_answers(&mut self, answers: impl IntoIterator<Item = impl Into<String>>) {
-        self.answers.items = answers.into_iter().map(Into::into).collect();
-        self.answers.targets.clear_focus();
+        let items: Vec<String> = answers
+            .into_iter()
+            .map(|a| held(a, MAX_LINE))
+            .filter(|a| !a.trim().is_empty())
+            .collect();
+        if items != self.answers.items {
+            self.answers.items = items;
+            // Other answers are other buttons, also to assistive technology.
+            self.answers.targets = Targets::default();
+        }
     }
     /// Says a whole text, replacing what was said before.
     pub fn say(&mut self, text: &str) {
@@ -545,6 +561,25 @@ impl CompanionBubble {
         self.answer.take()
     }
 
+    /// Takes the answer just chosen. The buttons go, so the keyboard moves to what stays.
+    fn settle_answer(&mut self, r: &mut EventResponse, ctx: &UiContext<'_>) {
+        let Some(i) = self.answers.picked.take() else {
+            return;
+        };
+        self.answer = self.answers.items.get(i).cloned();
+        self.set_answers(Vec::<String>::new());
+        let next = if self.companion.is_interactive() {
+            Some(Part::Companion)
+        } else {
+            (self.speech.limit > 0.).then_some(Part::Speech)
+        };
+        if next.is_none() && ctx.is_focused(self.id) {
+            r.release_focus = true;
+            r.request_focus = false;
+        }
+        self.router.set_focused(next);
+        r.needs_repaint = true;
+    }
     fn answers_shown(&self) -> bool {
         !self.answers.items.is_empty() && !self.is_speaking()
     }
@@ -826,7 +861,7 @@ impl Widget for CompanionBubble {
         LayoutNode::new(self.id, "Companion bubble", WidgetRole::Container, r)
             .with_semantics(
                 Semantics::new(AccessRole::Group)
-                    .named(display_text(self.companion.name()).into_owned()),
+                    .named(agent_name(self.companion.name()).into_owned()),
             )
             .with_children(nodes)
     }
@@ -852,11 +887,11 @@ impl Widget for CompanionBubble {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let answers = self.answers_shown();
-        let mut items = vec![RouteItem::leaf(
-            Part::Companion,
-            self.rects.companion,
-            &mut self.companion,
-        )];
+        let pettable = self.companion.is_interactive();
+        let mut items = vec![
+            RouteItem::leaf(Part::Companion, self.rects.companion, &mut self.companion)
+                .with_focusable(pettable),
+        ];
         if !self.speech.text.is_empty() {
             let scrolls = self.speech.limit > 0.;
             items.push(
@@ -877,11 +912,7 @@ impl Widget for CompanionBubble {
             r.needs_repaint |= self.speech.advance(dt) | self.entrance.active();
             self.entrance.advance(dt, &ctx.theme.motion);
         }
-        if let Some(i) = self.answers.picked.take() {
-            self.answer = self.answers.items.get(i).cloned();
-            self.set_answers(Vec::<String>::new());
-            r.needs_repaint = true;
-        }
+        self.settle_answer(&mut r, ctx);
         let before = self.companion.state();
         self.act();
         r.needs_repaint |= before != self.companion.state();
@@ -900,6 +931,10 @@ impl Widget for CompanionBubble {
             .companion
             .handle_accessibility_action(target, action, &fc);
         let mut part = Part::Companion;
+        if !crate::widgets::claimed(&r) && self.speech.limit > 0. {
+            r = self.speech.handle_accessibility_action(target, action, &fc);
+            part = Part::Speech;
+        }
         if !crate::widgets::claimed(&r) && answers {
             r = self
                 .answers
@@ -909,10 +944,7 @@ impl Widget for CompanionBubble {
         if r.request_focus {
             self.router.set_focused(Some(part));
         }
-        if let Some(i) = self.answers.picked.take() {
-            self.answer = self.answers.items.get(i).cloned();
-            self.set_answers(Vec::<String>::new());
-        }
+        self.settle_answer(&mut r, ctx);
         r.request_tick |= self.wants_tick();
         r
     }

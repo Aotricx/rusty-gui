@@ -1,5 +1,6 @@
 //! The short flourish when somebody reacts.
 use super::{
+    MAX_LINE, agent_name, held,
     ink::{Digest, Pen, chance, heart, leaf, lerp, oval, picture, pt, slab, star},
     reaction::{self, Reaction},
 };
@@ -9,7 +10,6 @@ use crate::{
     WidgetId, WidgetRole,
     graphics::{GeometryCache, Transform2D},
     theme::Motion,
-    untrusted::display_text,
 };
 use std::f32::consts::{PI, TAU};
 
@@ -23,7 +23,8 @@ const PIECES: usize = 9;
 #[derive(Debug)]
 struct Flight {
     reaction: Reaction,
-    /// From the top left corner of the child, so it stays with a message that scrolls.
+    /// From the top left corner of the child, so it stays with a message that scrolls. Before
+    /// the first layout, where the app said.
     from: Point,
     seed: u64,
     ms: f32,
@@ -55,6 +56,8 @@ pub struct ReactionBurst<W> {
     bounds: Rect,
     announced: String,
     reduced: bool,
+    /// The place of the child is known.
+    placed: bool,
 }
 impl<W: Widget> ReactionBurst<W> {
     /// Wraps `child`.
@@ -68,6 +71,7 @@ impl<W: Widget> ReactionBurst<W> {
             bounds: Rect::ZERO,
             announced: String::new(),
             reduced: false,
+            placed: false,
         }
     }
     /// The wrapped widget.
@@ -82,18 +86,13 @@ impl<W: Widget> ReactionBurst<W> {
     /// Plays `reaction` from `at`, in window coordinates. A position that is not finite starts
     /// at the middle of the child.
     pub fn burst(&mut self, reaction: Reaction, at: Point, seed: u64) {
-        let at = if at.x.is_finite() && at.y.is_finite() {
-            at
-        } else {
-            self.bounds.center()
-        };
         if self.flights.len() == MOST {
             self.flights.remove(0);
         }
         self.announced = reaction.label().to_owned();
         self.flights.push(Flight {
             reaction,
-            from: Point::new(at.x - self.bounds.x, at.y - self.bounds.y),
+            from: if self.placed { self.local(at) } else { at },
             seed,
             ms: 0.,
             mark: GeometryCache::new(),
@@ -103,8 +102,15 @@ impl<W: Widget> ReactionBurst<W> {
     /// Plays the reaction of somebody else, named for assistive technology.
     pub fn burst_from(&mut self, who: &str, reaction: Reaction, at: Point, seed: u64) {
         self.burst(reaction, at, seed);
-        let who: String = who.chars().take(80).collect();
-        self.announced = format!("{}: {}", display_text(&who), reaction.label());
+        let who = held(who, MAX_LINE);
+        self.announced = format!("{}: {}", agent_name(&who), reaction.label());
+    }
+    fn local(&self, at: Point) -> Point {
+        if at.x.is_finite() && at.y.is_finite() {
+            Point::new(at.x - self.bounds.x, at.y - self.bounds.y)
+        } else {
+            Point::new(self.bounds.width * 0.5, self.bounds.height * 0.5)
+        }
     }
     /// Whether a flourish is still on screen.
     #[must_use]
@@ -224,6 +230,11 @@ impl<W: Widget> Widget for ReactionBurst<W> {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        if !std::mem::replace(&mut self.placed, true) {
+            for n in 0..self.flights.len() {
+                self.flights[n].from = self.local(self.flights[n].from);
+            }
+        }
         self.reduced = ctx.theme.motion.reduced;
         let child = self.child.layout(r, ctx);
         let said = Rect::new(r.x, r.y, r.width.min(1.), r.height.min(1.));
@@ -256,6 +267,11 @@ impl<W: Widget> Widget for ReactionBurst<W> {
                 }
                 let before = self.flights.len();
                 self.flights.retain(|f| f.ms < LIFE_MS);
+                if self.flights.is_empty() {
+                    // So that the same reaction is news the next time.
+                    self.announced.clear();
+                    r.needs_repaint = true;
+                }
                 r.needs_repaint |= !ctx.theme.motion.reduced || before != self.flights.len();
             }
         }

@@ -8,7 +8,7 @@ use crate::{
     graphics::GeometryCache,
     widget::keyboard_action,
     widgets::agent::{
-        chat_kit::{Targets, part_action, text_in, text_w},
+        chat_kit::{Targets, fmt_tokens, part_action, text_in, text_w},
         kit::flow,
     },
 };
@@ -172,11 +172,10 @@ impl ReactionPicker {
         }
     }
     fn count_text(count: u32) -> String {
-        match count {
-            0 => String::new(),
-            1..=999 => count.to_string(),
-            1_000..=999_999 => format!("{}k", count / 1_000),
-            _ => format!("{}M", count / 1_000_000),
+        if count == 0 {
+            String::new()
+        } else {
+            fmt_tokens(u64::from(count))
         }
     }
     fn weight(mine: bool) -> FontWeight {

@@ -161,3 +161,89 @@ fn hostile_input_is_bounded() {
     assert!(root.bounds.height <= 400.);
     h.render();
 }
+
+#[test]
+fn reading_back_holds_its_place_while_words_arrive() {
+    let mut h = host(CompanionBubble::new(Companion::new("Juniper")), 420, 400);
+    let line = "One more line of a long reply that goes on.\n";
+    h.widget.push(&line.repeat(30));
+    h.layout();
+    run(&mut h, 8_000.);
+    let words = node(&mut h, "Says").bounds;
+    h.dispatch(&Event::PointerMove(words.center()));
+    h.dispatch(&Event::Scroll {
+        pos: words.center(),
+        delta_x: 0.,
+        delta_y: -200.,
+        modifiers: Modifiers::default(),
+    });
+    h.layout();
+    let text = |h: &mut rusty_gui::platform::headless::HeadlessHost<CompanionBubble>| {
+        let image = h.render();
+        let row = image.width as usize * 4;
+        // Only the words: the thumb moves, and so may the character.
+        let (x0, x1) = (words.x as usize * 2, words.right() as usize * 2);
+        (words.y as usize * 2..words.bottom() as usize * 2)
+            .flat_map(|y| image.data[y * row + x0 * 4..y * row + x1 * 4].to_vec())
+            .collect::<Vec<u8>>()
+    };
+    let before = text(&mut h);
+    h.widget.push(&line.repeat(6));
+    run(&mut h, 3_000.);
+    assert!(before == text(&mut h), "the lines being read moved");
+}
+
+#[test]
+fn the_keyboard_goes_on_after_an_answer() {
+    let make = |interactive| {
+        let who = Companion::new("Juniper").with_interactive(interactive);
+        let talk = CompanionBubble::new(who).with_text("Shall I?");
+        let mut h = host(talk.with_answers(["Yes", "", "No"]), 420, 240);
+        h.layout();
+        h
+    };
+    let mut h = make(true);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.widget.take_answer().as_deref(), Some("Yes"));
+    press(&mut h, Key::Enter);
+    assert!(h.widget.companion_mut().take_petted());
+    // A picture is no stop: the first Tab reaches the answers, and with them goes the focus.
+    let mut h = make(false);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.widget.take_answer().as_deref(), Some("No"));
+    assert_eq!(h.focused, None);
+}
+
+#[test]
+fn the_same_answers_again_do_not_break_a_press() {
+    let talk = bubble().with_text("Shall I?").with_answers(ANSWERS);
+    let mut h = host(talk, 420, 240);
+    let at = node(&mut h, ANSWERS[0]).bounds.center();
+    h.dispatch(&down(at));
+    h.widget.set_answers(ANSWERS);
+    h.layout();
+    h.dispatch(&up(at));
+    assert_eq!(h.widget.take_answer().as_deref(), Some(ANSWERS[0]));
+}
+
+#[test]
+fn assistive_technology_can_focus_words_that_scroll() {
+    let who = Companion::new("Juniper").with_interactive(false);
+    let mut h = host(
+        CompanionBubble::new(who).with_text(&"A line.\n".repeat(40)),
+        420,
+        400,
+    );
+    let id = node(&mut h, "Says").id;
+    assert!(
+        h.perform_accessibility_action(id, &AccessAction::Focus)
+            .handled
+    );
+    let before = pixels(&mut h);
+    press(&mut h, Key::Home);
+    assert_ne!(before, pixels(&mut h));
+}

@@ -3,7 +3,9 @@
 use super::{
     figure::{self, Species},
     ink::{Digest, Inks, picture, seed_of},
-    pose::{CompanionState, FRAME_MS, Pose, is_moving, petted, pose_at, still_moment},
+    pose::{
+        CompanionState, FRAME_MS, Pose, REST_AFTER_MS, is_moving, petted, pose_at, still_moment,
+    },
 };
 use crate::{
     Canvas, Point, Rect, Theme, UiContext,
@@ -57,6 +59,11 @@ pub(crate) struct Actor {
     pub sparkles: bool,
     cache: GeometryCache,
 }
+/// Whether a pointer position is one: a pointer that left is reported at negative coordinates.
+pub(crate) fn is_inside_window(p: Point) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.x >= 0. && p.y >= 0.
+}
+
 impl Actor {
     pub fn new(name: &str) -> Self {
         Self {
@@ -141,8 +148,22 @@ impl Actor {
             pet.held = false;
         }
     }
-    pub fn is_petted(&self) -> bool {
-        self.pet.is_some()
+    /// Whether a press still holds it.
+    pub fn is_held(&self) -> bool {
+        self.pet.is_some_and(|p| p.held)
+    }
+    /// Stands in the present state as if it had long been there.
+    pub fn finish(&mut self) {
+        self.ms = REST_AFTER_MS;
+        self.blend.snap_to(1.);
+    }
+    /// Comes to rest in the present state before its time.
+    pub fn rest(&mut self) {
+        if is_moving(self.state, self.ms) {
+            self.from = self.pose();
+            self.ms = REST_AFTER_MS;
+            self.restart_blend();
+        }
     }
     /// Whether another frame can look different.
     pub fn is_active(&self) -> bool {

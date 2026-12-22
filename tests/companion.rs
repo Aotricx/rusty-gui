@@ -344,3 +344,56 @@ fn no_pose_is_cut_off_at_the_edge_of_its_box() {
     }
     assert!(cut.is_empty(), "{cut:#?}");
 }
+
+#[test]
+fn eyes_stay_on_a_resting_pointer_through_every_layout() {
+    let look = |x: f32| {
+        let mut h = host(Companion::new("Juniper").with_state(CompanionState::Waiting));
+        h.layout();
+        h.dispatch(&Event::PointerMove(Point::new(x, 60.)));
+        // A window lays out again for every frame it paints.
+        run(&mut h, 1_000.);
+        pixels(&mut h)
+    };
+    let (left, right) = (look(1.), look(199.));
+    assert_ne!(left, right);
+    // Out of the window it is not looked at any more.
+    let mut h = host(Companion::new("Juniper").with_state(CompanionState::Waiting));
+    h.layout();
+    h.dispatch(&Event::PointerMove(Point::new(1., 60.)));
+    run(&mut h, 500.);
+    h.dispatch(&Event::PointerMove(Point::new(-1., -1.)));
+    run(&mut h, 500.);
+    let away = pixels(&mut h);
+    assert_ne!(away, left);
+    let mut never = host(Companion::new("Juniper").with_state(CompanionState::Waiting));
+    never.layout();
+    run(&mut never, 1_000.);
+    assert_eq!(away, pixels(&mut never));
+}
+
+#[test]
+fn only_the_press_that_pets_it_is_claimed() {
+    let mut h = host(Companion::new("Juniper"));
+    h.layout();
+    let at = h.widget.figure_bounds().center();
+    h.dispatch(&down(at));
+    let other = Event::PointerUp {
+        pos: at,
+        button: MouseButton::Right,
+        modifiers: Modifiers::default(),
+    };
+    assert!(!h.dispatch(&other).handled);
+    assert!(h.dispatch(&up(at)).handled);
+    // Still smiling, but a release elsewhere belongs to somebody else.
+    assert!(!h.dispatch(&up(Point::new(1., 1.))).handled);
+}
+
+#[test]
+fn a_character_without_a_name_is_still_an_agent() {
+    let mut h = host(Companion::new("  "));
+    let shown = character_kit::node(&mut h, "Agent");
+    assert_eq!(character_kit::value(&shown), "Idle");
+    let long = Companion::new("e\u{301}".repeat(9_000));
+    assert!(long.name().len() < 500 && long.name().ends_with("e\u{301}…"));
+}

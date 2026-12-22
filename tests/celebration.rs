@@ -108,3 +108,30 @@ fn hostile_input_is_bounded() {
             .with_action("x".repeat(20_000)),
     );
 }
+
+#[test]
+fn the_character_rests_with_the_picture() {
+    let made = || Celebration::new("Done").with_agent("Juniper");
+    let mut h = host(made(), 400, 400);
+    h.layout();
+    assert!(h.is_tick_armed());
+    run(&mut h, 2_200.);
+    assert!(!h.is_tick_armed(), "two seconds are enough");
+    let end = pixels(&mut h);
+    // Starting at the end is the same picture, whichever way it is built, and never moves.
+    for w in [
+        made().settled(),
+        Celebration::new("Done").settled().with_agent("Juniper"),
+    ] {
+        let mut done = host(w, 400, 400);
+        done.layout();
+        assert!(!done.is_tick_armed());
+        assert!(end == pixels(&mut done));
+    }
+}
+
+#[test]
+fn a_button_without_a_word_is_left_out() {
+    let mut h = host(Celebration::new("Done").with_action(" "), 400, 400);
+    assert_eq!(h.layout().children.len(), 1);
+}

@@ -109,6 +109,35 @@ impl Targets {
             }
         }
     }
+    /// Follows a list whose items moved: `before[i]` is where item `i` used to stand, if it was
+    /// there. Identity, geometry, hover, press and focus stay with their item.
+    pub fn reorder(&mut self, before: &[Option<usize>]) {
+        let was = std::mem::take(self);
+        self.ids = before
+            .iter()
+            .map(|b| {
+                b.and_then(|b| was.ids.get(b).copied())
+                    .unwrap_or_else(WidgetId::next)
+            })
+            .collect();
+        self.rects = before
+            .iter()
+            .map(|b| {
+                b.and_then(|b| was.rects.get(b).copied())
+                    .unwrap_or(Rect::ZERO)
+            })
+            .collect();
+        self.enabled = before
+            .iter()
+            .map(|b| b.and_then(|b| was.enabled.get(b).copied()).unwrap_or(true))
+            .collect();
+        let moved = |slot: Option<usize>| {
+            slot.and_then(|slot| before.iter().position(|b| *b == Some(slot)))
+        };
+        self.hover = moved(was.hover);
+        self.pressed = moved(was.pressed);
+        self.active = moved(was.active);
+    }
     pub fn len(&self) -> usize {
         self.rects.len()
     }
@@ -405,18 +434,39 @@ pub(super) fn clip_host(host: &str, width: f32, size: f32, weight: FontWeight) -
         .unwrap_or_else(|| "…".to_owned())
 }
 
-/// Compact token count (`1234` → `1.2k`).
+/// Compact count (`1234` → `1.2k`), used for tokens and for reactions.
 pub(super) fn fmt_tokens(n: u64) -> String {
     let trim = |v: f64, unit: &str| {
         let s = format!("{v:.1}");
         let s = s.strip_suffix(".0").unwrap_or(&s);
         format!("{s}{unit}")
     };
-    if n >= 1_000_000 {
+    // What would round to 1000k is a million already.
+    if n >= 999_950 {
         trim(n as f64 / 1_000_000., "M")
     } else if n >= 1_000 {
         trim(n as f64 / 1_000., "k")
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_are_short_and_never_a_thousand_of_a_unit() {
+        for (n, short) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1k"),
+            (1_550, "1.6k"),
+            (999_949, "999.9k"),
+            (999_999, "1M"),
+            (4_294_967_295, "4295M"),
+        ] {
+            assert_eq!(fmt_tokens(n), short);
+        }
     }
 }

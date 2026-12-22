@@ -108,3 +108,45 @@ fn audits_pass_everywhere_while_it_plays() {
         w
     });
 }
+
+#[test]
+fn a_reaction_before_the_first_layout_appears_where_it_was_put() {
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: false,
+    };
+    let inset = |early: bool| {
+        let mut w = message();
+        if early {
+            w.burst(Reaction::Love, AT, 3);
+        }
+        w.layout(Rect::new(40., 30., 160., 160.), &ctx);
+        if !early {
+            w.burst(Reaction::Love, AT, 3);
+        }
+        w.handle_event(&Event::Tick { dt_ms: 300. }, &ctx);
+        let mut p = Pixmap::new(240, 240, 1.);
+        w.paint(&mut p.canvas(), &ctx);
+        p.data
+    };
+    assert!(inset(true) == inset(false));
+}
+
+#[test]
+fn the_same_reaction_twice_is_heard_twice() {
+    let mut h = host(message(), 200, 200);
+    h.layout();
+    for _ in 0..2 {
+        h.widget.burst_from("", Reaction::Love, AT, 1);
+        assert_eq!(
+            value(&node(&mut h, "Reaction")),
+            format!("Agent: {}", Reaction::Love.label())
+        );
+        run(&mut h, 1_000.);
+        assert_eq!(value(&node(&mut h, "Reaction")), "");
+    }
+}

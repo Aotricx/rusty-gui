@@ -1,14 +1,16 @@
 //! A little character that shows what an agent is doing.
 use super::{
-    actor::Actor,
+    MAX_LINE,
+    actor::{Actor, is_inside_window},
+    agent_name,
     figure::Species,
+    held, one_line,
     pose::{CompanionState, FRAME_MS},
 };
 use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key,
     LayoutNode, LivePoliteness, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext,
-    Widget, WidgetId, WidgetRole, font, input::CursorIcon, untrusted::display_text,
-    widgets::line_label,
+    Widget, WidgetId, WidgetRole, font, input::CursorIcon, widgets::line_label,
 };
 
 /// Edge length of the character's box.
@@ -66,6 +68,9 @@ pub struct Companion {
     interactive: bool,
     follow: bool,
     target: Option<Point>,
+    /// The pointer, while it is near enough to be looked at.
+    pointer: Option<Point>,
+    /// The character with its caption: what can be touched, however wide the place is.
     bounds: Rect,
     figure: Rect,
     petted: bool,
@@ -74,7 +79,7 @@ impl Companion {
     /// An idle character for the agent `name`.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
-        let name = name.into();
+        let name = held(name, MAX_LINE);
         Self {
             id: WidgetId::next(),
             actor: Actor::new(&name),
@@ -85,6 +90,7 @@ impl Companion {
             interactive: true,
             follow: true,
             target: None,
+            pointer: None,
             bounds: Rect::ZERO,
             figure: Rect::ZERO,
             petted: false,
@@ -151,7 +157,7 @@ impl Companion {
     }
     /// Replaces the words of the state with your own, such as "Reading the survey".
     pub fn set_status(&mut self, status: Option<impl Into<String>>) {
-        self.status = status.map(Into::into);
+        self.status = status.map(|s| held(s, MAX_LINE));
     }
     /// Words shown beneath the character and read out as its value.
     #[must_use]
@@ -174,6 +180,9 @@ impl Companion {
     pub fn take_petted(&mut self) -> bool {
         std::mem::take(&mut self.petted)
     }
+    pub(crate) fn is_interactive(&self) -> bool {
+        self.interactive
+    }
     /// Box of the character itself, without the caption.
     #[must_use]
     pub fn figure_bounds(&self) -> Rect {
@@ -185,6 +194,15 @@ impl Companion {
         } else {
             0.
         }
+    }
+    fn caption_width(&self, t: &Theme) -> f32 {
+        if !self.caption {
+            return 0.;
+        }
+        let words = one_line(self.status());
+        font::measure_text(&words, t.type_scale.label, FontWeight::Medium)
+            .width
+            .ceil()
     }
     fn respond(&self, mut r: EventResponse) -> EventResponse {
         // The host replaces the pending frame on every event, so ask again each time.
@@ -212,22 +230,13 @@ impl Widget for Companion {
         if self.interactive && ctx.compact {
             side = side.max(t.control_heights.touch);
         }
-        let words = if self.caption {
-            font::measure_text(
-                &display_text(self.status()),
-                t.type_scale.label,
-                FontWeight::Medium,
-            )
-            .width
-            .ceil()
-        } else {
-            0.
-        };
-        c.constrain(Size::new(side.max(words), side + self.caption_height(t)))
+        c.constrain(Size::new(
+            side.max(self.caption_width(t)),
+            side + self.caption_height(t),
+        ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
-        self.bounds = r;
         self.actor.sync(&t.motion);
         let side = self
             .size
@@ -241,15 +250,26 @@ impl Widget for Companion {
             side,
             side,
         );
-        self.actor.look(self.figure, self.target, &t.motion);
+        let least = if ctx.compact {
+            t.control_heights.touch
+        } else {
+            t.control_heights.xs
+        };
+        let wide = side.max(self.caption_width(t)).max(least).min(r.width);
+        self.bounds = Rect::new(r.center().x - wide * 0.5, r.y, wide, r.height);
+        if t.motion.reduced {
+            self.pointer = None;
+        }
+        self.actor
+            .look(self.figure, self.target.or(self.pointer), &t.motion);
         let state = self.actor.state();
         let mut s = Semantics::new(if self.interactive {
             AccessRole::Button
         } else {
             AccessRole::Image
         })
-        .named(display_text(&self.name).into_owned())
-        .with_text_value(display_text(self.status()).into_owned())
+        .named(agent_name(&self.name).into_owned())
+        .with_text_value(one_line(self.status()).into_owned())
         .with_role_description("agent character");
         if self.interactive {
             s = s.described("Press to pet");
@@ -265,13 +285,13 @@ impl Widget for Companion {
         }
         LayoutNode::new(
             self.id,
-            self.name.clone(),
+            agent_name(&self.name).into_owned(),
             if self.interactive {
                 WidgetRole::Control
             } else {
                 WidgetRole::Surface
             },
-            r,
+            self.bounds,
         )
         .with_contrast(self.actor.inks(t).mark, t.palette.surface, true)
         .with_semantics(s)
@@ -290,7 +310,7 @@ impl Widget for Companion {
             line_label(
                 c,
                 r,
-                self.status(),
+                &one_line(self.status()),
                 t.type_scale.label,
                 FontWeight::Medium,
                 t.palette.muted,
@@ -299,7 +319,7 @@ impl Widget for Companion {
         }
         if self.interactive && ctx.is_focus_visible(self.id) {
             c.draw_focus_ring(
-                self.figure,
+                self.bounds,
                 CornerRadii::all(t.radii.lg),
                 t.focus_width,
                 t.focus_offset,
@@ -321,10 +341,13 @@ impl Widget for Companion {
                     r.cursor = Some(CursorIcon::Pointer);
                 }
                 // Following the pointer is movement too, so it stops with the rest.
-                if self.follow && self.target.is_none() && !motion.reduced {
+                if self.follow && !motion.reduced {
                     let d = self.figure.center();
-                    let near = (p.x - d.x).hypot(p.y - d.y) < self.figure.width * 6.;
-                    self.actor.look(self.figure, near.then_some(p), motion);
+                    let near = is_inside_window(p)
+                        && (p.x - d.x).hypot(p.y - d.y) < self.figure.width * 6.;
+                    self.pointer = near.then_some(p);
+                    self.actor
+                        .look(self.figure, self.target.or(self.pointer), motion);
                     if over {
                         self.actor.stir();
                     }
@@ -341,7 +364,10 @@ impl Widget for Companion {
                     ..EventResponse::HANDLED_REPAINT
                 };
             }
-            Event::PointerUp { .. } if self.actor.is_petted() => {
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } if self.actor.is_held() => {
                 self.actor.release();
                 r = EventResponse::HANDLED_REPAINT;
             }

@@ -123,3 +123,20 @@ fn hostile_input_is_bounded() {
         .with_position(f32::NAN),
     );
 }
+
+#[test]
+fn it_stops_looking_when_the_pointer_leaves() {
+    let play = |steps: &[Point]| {
+        let mut h = host(field().with_position(0.5), 360, 120);
+        h.layout();
+        for at in steps {
+            h.dispatch(&Event::PointerMove(*at));
+            run(&mut h, 400.);
+        }
+        run(&mut h, 800. - 400. * steps.len() as f32);
+        pixels(&mut h)
+    };
+    let near = Point::new(2., 60.);
+    assert_ne!(play(&[near, near]), play(&[]));
+    assert!(play(&[near, Point::new(-1., -1.)]) == play(&[]));
+}

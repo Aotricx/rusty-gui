@@ -1,9 +1,13 @@
 //! Several characters side by side, passing work to each other.
 use super::{
+    MAX_LINE,
     actor::Actor,
+    agent_name,
     companion::CompanionSize,
     figure::Species,
+    held,
     ink::{Digest, Inks, picture, pt, slab},
+    one_line,
     pose::{CompanionState, FRAME_MS},
 };
 use crate::{
@@ -12,7 +16,6 @@ use crate::{
     WidgetRole, font,
     graphics::GeometryCache,
     theme::Motion,
-    untrusted::display_text,
     widget::keyboard_action,
     widgets::{
         agent::chat_kit::{Targets, part_action, text_in},
@@ -27,6 +30,8 @@ const FLIGHT_MS: f32 = 720.;
 const PLEASED_MS: f32 = 1_700.;
 /// How long the line about the last hand-off stays when nothing moves.
 const NOTE_MS: f32 = 4_000.;
+/// How often its end is looked for while nothing else happens.
+const NOTE_CHECK_MS: f32 = 250.;
 /// Hand-offs waiting for their turn. Further ones arrive at once, without a flight.
 const MOST_WAITING: usize = 8;
 
@@ -45,7 +50,7 @@ pub struct CrewMember {
     pub species: Option<Species>,
 }
 impl CrewMember {
-    /// An idle agent.
+    /// An idle agent. Of a name, status or gift longer than 400 bytes the crew shows the start.
     #[must_use]
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
@@ -110,6 +115,7 @@ struct Place {
 }
 impl Place {
     fn new(member: CrewMember) -> Self {
+        let member = shortened(member);
         let mut actor = Actor::new(&member.name);
         if let Some(species) = member.species {
             actor.species = species;
@@ -121,6 +127,23 @@ impl Place {
             pleased: 0.,
         }
     }
+}
+
+/// `member` with names and words of a length that can be shown.
+fn shortened(member: CrewMember) -> CrewMember {
+    CrewMember {
+        name: held(member.name, MAX_LINE),
+        status: member.status.map(|s| held(s, MAX_LINE)),
+        ..member
+    }
+}
+
+/// Of members with the same identifier only the first counts: events could not tell them apart.
+fn distinct(members: impl IntoIterator<Item = CrewMember>) -> impl Iterator<Item = CrewMember> {
+    let mut seen = std::collections::HashSet::new();
+    members
+        .into_iter()
+        .filter(move |m| seen.insert(m.id.clone()))
 }
 
 /// Several agents' characters on one floor, each busy with its own work.
@@ -165,13 +188,13 @@ pub struct CompanionCrew {
     folder: GeometryCache,
 }
 impl CompanionCrew {
-    /// A crew in this order.
+    /// A crew in this order. Of members with the same identifier the first is taken.
     #[must_use]
     pub fn new(members: impl IntoIterator<Item = CrewMember>) -> Self {
         Self {
             id: WidgetId::next(),
             note_id: WidgetId::next(),
-            places: members.into_iter().map(Place::new).collect(),
+            places: distinct(members).map(Place::new).collect(),
             targets: Targets::default(),
             selected: None,
             waiting: VecDeque::new(),
@@ -191,15 +214,18 @@ impl CompanionCrew {
         self.select(Some(id));
         self
     }
-    /// Replaces the crew. Members that stay keep their pose, and a new state blends in.
+    /// Replaces the crew. Members that stay keep their pose, their selection and the keyboard,
+    /// wherever they stand now, and a new state blends in. A hand-off from or to somebody who
+    /// left is dropped without an event.
     pub fn set_members(&mut self, members: impl IntoIterator<Item = CrewMember>) {
+        let before: Vec<String> = self.places.iter().map(|p| p.member.id.clone()).collect();
         let mut old: Vec<Option<Place>> = std::mem::take(&mut self.places)
             .into_iter()
             .map(Some)
             .collect();
-        self.places = members
-            .into_iter()
+        self.places = distinct(members)
             .map(|member| {
+                let member = shortened(member);
                 let kept = old
                     .iter_mut()
                     .find(|p| {
@@ -222,15 +248,29 @@ impl CompanionCrew {
                 }
             })
             .collect();
-        if let Some(id) = self.selected.take() {
-            self.select(Some(&id));
+        let moved: Vec<Option<usize>> = self
+            .places
+            .iter()
+            .map(|p| before.iter().position(|id| *id == p.member.id))
+            .collect();
+        self.targets.reorder(&moved);
+        if self
+            .selected
+            .as_deref()
+            .is_some_and(|id| self.position(id).is_none())
+        {
+            self.selected = None;
         }
+        let places = &self.places;
+        let here = |id: &str| places.iter().any(|p| p.member.id == id);
+        self.waiting.retain(|h| here(&h.from) && here(&h.to));
+        self.flying.take_if(|(h, _)| !here(&h.from) || !here(&h.to));
     }
     /// Changes what one member does. Unknown identifiers are ignored.
     pub fn set_state(&mut self, id: &str, state: CompanionState, status: Option<&str>) {
         if let Some(place) = self.places.iter_mut().find(|p| p.member.id == id) {
             place.member.state = state;
-            place.member.status = status.map(str::to_owned);
+            place.member.status = status.map(|s| held(s, MAX_LINE));
             if place.pleased <= 0. {
                 place.actor.set_state(state);
             }
@@ -245,6 +285,8 @@ impl CompanionCrew {
         self.selected = id
             .filter(|id| self.position(id).is_some())
             .map(str::to_owned);
+        // The keyboard goes on from the selected member.
+        self.targets.active = None;
     }
     /// Identifier of the selected member.
     #[must_use]
@@ -260,7 +302,7 @@ impl CompanionCrew {
         let item = HandOff {
             from: from.to_owned(),
             to: to.to_owned(),
-            what: what.into(),
+            what: held(what, MAX_LINE),
         };
         if self.waiting.len() >= MOST_WAITING {
             if let Some(first) = self.waiting.pop_front() {
@@ -280,6 +322,13 @@ impl CompanionCrew {
         self.events.pop_front()
     }
 
+    /// Member the keyboard is on.
+    fn current(&self) -> usize {
+        self.targets
+            .active
+            .or_else(|| self.selected.as_deref().and_then(|id| self.position(id)))
+            .unwrap_or(0)
+    }
     fn position(&self, id: &str) -> Option<usize> {
         self.places.iter().position(|p| p.member.id == id)
     }
@@ -297,9 +346,9 @@ impl CompanionCrew {
     fn arrive(&mut self, item: HandOff) {
         self.note = format!(
             "{} gave {} to {}",
-            display_text(self.name(&item.from)),
-            display_text(&item.what),
-            display_text(self.name(&item.to)),
+            agent_name(self.name(&item.from)),
+            one_line(&item.what),
+            agent_name(self.name(&item.to)),
         );
         self.note_left = NOTE_MS;
         if let Some(i) = self.position(&item.to) {
@@ -487,7 +536,15 @@ impl Widget for CompanionCrew {
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         let quick = self.flying.is_some() || self.places.iter().any(|p| p.actor.is_blending());
-        (self.wants_tick() && !quick).then_some(FRAME_MS)
+        let moving = self.is_handing_off() || self.places.iter().any(|p| p.actor.is_active());
+        if quick || !self.wants_tick() {
+            None
+        } else if moving {
+            Some(FRAME_MS)
+        } else {
+            // Only the end of the line about the last hand-off is awaited.
+            Some(NOTE_CHECK_MS)
+        }
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         c.constrain(self.plan(Point::ZERO, c.max_width, ctx).1)
@@ -501,6 +558,7 @@ impl Widget for CompanionCrew {
         let (rects, size) = self.plan(Point::new(r.x, r.y), r.width, ctx);
         let n = rects.len();
         self.targets.set(rects, vec![true; n]);
+        self.targets.active = (n > 0).then(|| self.current().min(n - 1));
         let line = font::line_height(t.type_scale.label);
         self.note_rect = Rect::new(
             r.x + t.spacing.s2,
@@ -524,15 +582,15 @@ impl Widget for CompanionCrew {
                 let m = &place.member;
                 LayoutNode::new(
                     self.targets.ids[i],
-                    m.name.clone(),
+                    agent_name(&m.name).into_owned(),
                     WidgetRole::Control,
                     self.targets.rects[i],
                 )
                 .with_contrast(p.muted, p.surface, false)
                 .with_semantics(
                     Semantics::new(AccessRole::ListBoxOption)
-                        .named(display_text(&m.name).into_owned())
-                        .described(display_text(m.words()).into_owned())
+                        .named(agent_name(&m.name).into_owned())
+                        .described(one_line(m.words()).into_owned())
                         .selected(self.selected.as_deref() == Some(&m.id)),
                 )
             })
@@ -609,7 +667,7 @@ impl Widget for CompanionCrew {
             line_label(
                 c,
                 text(0.),
-                &place.member.name,
+                &agent_name(&place.member.name),
                 t.type_scale.label,
                 if selected {
                     FontWeight::SemiBold
@@ -622,7 +680,7 @@ impl Widget for CompanionCrew {
             line_label(
                 c,
                 text(1.),
-                place.member.words(),
+                &one_line(place.member.words()),
                 t.type_scale.label,
                 FontWeight::Regular,
                 p.muted,
@@ -661,7 +719,11 @@ impl Widget for CompanionCrew {
                     }
                 } else if self.note_left > 0. {
                     self.note_left -= dt;
-                    r.needs_repaint |= self.note_left <= 0.;
+                    if self.note_left <= 0. {
+                        // So that the same hand-off is news the next time.
+                        self.note.clear();
+                        r.needs_repaint = true;
+                    }
                 }
                 self.watch(ctx);
                 for place in &mut self.places {
@@ -679,11 +741,7 @@ impl Widget for CompanionCrew {
                 if ctx.is_focused(self.id) && !self.places.is_empty() =>
             {
                 let n = self.places.len();
-                let here = self
-                    .targets
-                    .active
-                    .or_else(|| self.selected.as_deref().and_then(|id| self.position(id)))
-                    .unwrap_or(0);
+                let here = self.current();
                 // Cells of one row share their top.
                 let top = self.targets.rects.first().map_or(0., |r| r.y);
                 let columns = self

@@ -1,7 +1,10 @@
 //! A brief finish for a goal that is reached.
 use super::{
+    MAX_LINE, MAX_SENTENCE,
     actor::Actor,
+    agent_name, held,
     ink::{Digest, Inks, Pen, chance, leaf, lerp, oval, picture, polyline, pt, slab, star},
+    one_line,
     pose::CompanionState,
 };
 use crate::{
@@ -19,6 +22,8 @@ use std::f32::consts::{PI, TAU};
 
 /// From the first piece to the last one at rest.
 const LIFE_MS: f32 = 1_500.;
+/// The character lands from its third hop.
+const LANDED_MS: f32 = 1_560.;
 /// Leaves on each side of the wreath.
 const LEAVES: usize = 7;
 /// Loose pieces of confetti.
@@ -27,7 +32,7 @@ const PIECES: usize = 26;
 /// Marks a completed goal: a wreath closes leaf by leaf around a check mark or around the agent
 /// that did the work, while confetti flies out and comes to rest as an even garland.
 ///
-/// It plays once for a second and a half, then stays as the picture it ended with and asks for
+/// It plays once for about a second and a half, then stays as the picture it ended with and asks for
 /// no more frames. With reduced motion that picture is there from the start, so nothing is lost.
 /// The seed decides where each piece lands. A button is optional; [`Self::take_action`] reports
 /// it.
@@ -68,7 +73,7 @@ impl Celebration {
     /// Celebrates `title`, such as "Survey finished".
     #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
-        let title = title.into();
+        let title = held(title, MAX_SENTENCE);
         Self {
             id: WidgetId::next(),
             seed: super::ink::seed_of(&title),
@@ -87,24 +92,29 @@ impl Celebration {
     /// Adds a sentence beneath the title.
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = detail.into();
+        self.detail = held(detail, MAX_SENTENCE);
         self
     }
     /// Puts the character of the agent `name` inside the wreath instead of the check mark.
     #[must_use]
     pub fn with_agent(mut self, name: impl Into<String>) -> Self {
-        let name = name.into();
+        let name = held(name, MAX_LINE);
         let mut actor = Actor::new(&name);
         actor.begin(CompanionState::Happy);
         // The confetti says it already.
         actor.sparkles = false;
+        if self.ms >= LANDED_MS {
+            actor.finish();
+        }
         self.actor = Some((name, actor));
         self
     }
-    /// Adds one button.
+    /// Adds one button. Without a word on it there is none.
     #[must_use]
     pub fn with_action(mut self, label: impl Into<String>) -> Self {
-        self.action = Some(Button::new(label).with_variant(ButtonVariant::Secondary));
+        let label = held(label, MAX_LINE);
+        self.action = (!label.trim().is_empty())
+            .then(|| Button::new(one_line(&label)).with_variant(ButtonVariant::Secondary));
         self
     }
     /// Chooses the arrangement of the confetti. By default it follows from the title.
@@ -116,7 +126,10 @@ impl Celebration {
     /// Starts at the finished picture, for a goal that was reached earlier.
     #[must_use]
     pub fn settled(mut self) -> Self {
-        self.ms = LIFE_MS;
+        self.ms = LANDED_MS;
+        if let Some((_, actor)) = &mut self.actor {
+            actor.finish();
+        }
         self
     }
     /// Plays once more.
@@ -322,7 +335,12 @@ impl Widget for Celebration {
         self.id
     }
     fn wants_tick(&self) -> bool {
-        self.motion && self.ms < LIFE_MS || self.actor.as_ref().is_some_and(|a| a.1.is_active())
+        let picture = if self.actor.is_some() {
+            LANDED_MS
+        } else {
+            LIFE_MS
+        };
+        self.motion && (self.ms < picture || self.actor.as_ref().is_some_and(|a| a.1.is_active()))
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         c.constrain(self.plan(Point::ZERO, c.max_width, ctx).size)
@@ -370,12 +388,10 @@ impl Widget for Celebration {
         }
         let name = self.actor.as_ref().map_or_else(
             || "Celebration".to_owned(),
-            |a| format!("{} celebrates", a.0),
+            |a| format!("{} celebrates", agent_name(&a.0)),
         );
         LayoutNode::new(self.id, "Goal reached", WidgetRole::Container, r)
-            .with_semantics(
-                Semantics::new(AccessRole::Group).named(display_text(&name).into_owned()),
-            )
+            .with_semantics(Semantics::new(AccessRole::Group).named(name))
             .with_children(nodes)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -446,11 +462,14 @@ impl Widget for Celebration {
         }
         if let Event::Tick { dt_ms } = *e {
             let dt = if dt_ms.is_finite() { dt_ms.max(0.) } else { 0. };
-            if !self.is_settled() {
-                self.ms += dt;
-                r.needs_repaint = true;
+            r.needs_repaint |= !self.is_settled();
+            if self.ms < LANDED_MS {
+                self.ms = (self.ms + dt).min(LANDED_MS);
             }
             if let Some((_, actor)) = &mut self.actor {
+                if self.ms >= LANDED_MS {
+                    actor.rest();
+                }
                 r.needs_repaint |= actor.advance(dt, &ctx.theme.motion);
             }
         }
