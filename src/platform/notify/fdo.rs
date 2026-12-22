@@ -28,8 +28,18 @@ struct Live {
 /// notification before the `Notify` reply that names it has been handled.
 const MAX_EARLY: usize = 32;
 
+/// How many shown notifications are remembered so that they can be replaced or withdrawn.
+const MAX_SHOWN: usize = 64;
+
+struct Shown {
+    id: u32,
+    token: String,
+    tag: Option<String>,
+}
+
 #[derive(Default)]
 struct State {
+    shown: VecDeque<Shown>,
     live: HashMap<u32, Live>,
     early: VecDeque<(u32, Outcome)>,
     /// Tracked `Notify` calls still waiting for their id.
@@ -102,6 +112,7 @@ fn create_with_clock(
         };
         let token = {
             let mut state = lock(&handler_state);
+            state.shown.retain(|shown| shown.id != id);
             match state.live.remove(&id) {
                 Some(live) => live.token,
                 None => {
@@ -166,9 +177,14 @@ impl Backend for Fdo {
         let timeout = n
             .timeout
             .map_or(-1, |t| i32::try_from(t.as_millis()).unwrap_or(i32::MAX));
+        let replaces = n.tag.as_ref().and_then(|tag| {
+            let state = lock(&self.state);
+            let same = |shown: &&Shown| shown.tag.as_ref() == Some(tag);
+            state.shown.iter().rev().find(same).map(|shown| shown.id)
+        });
         let call = Message::method_call(DEST, PATH, DEST, "Notify").with_body(vec![
             Value::str(self.app.clone()),
-            Value::U32(0),
+            Value::U32(replaces.unwrap_or(0)),
             Value::str(n.icon.clone().unwrap_or_default()),
             Value::str(n.title.clone()),
             Value::str(escape_markup(&n.body)),
@@ -194,13 +210,13 @@ impl Backend for Fdo {
                     NotifyError::Failed("the notification server returned no id".into())
                 })
             });
-        let Some(slot) = slot else {
-            return id.map(drop);
-        };
         let early = {
             let mut state = lock(&self.state);
-            state.pending -= 1;
-            let early = id.as_ref().ok().and_then(|&id| {
+            let tracked = slot.is_some();
+            if tracked {
+                state.pending -= 1;
+            }
+            let early = id.as_ref().ok().filter(|_| tracked).and_then(|&id| {
                 let at = state.early.iter().position(|(seen, _)| *seen == id)?;
                 state.early.remove(at)
             });
@@ -208,14 +224,27 @@ impl Backend for Fdo {
                 state.early.clear();
             }
             if let (Ok(id), None) = (&id, &early) {
-                state.live.insert(
-                    *id,
-                    Live {
-                        token: n.token.clone(),
-                        since: (self.clock)(),
-                        _slot: slot,
-                    },
-                );
+                // A replaced notification keeps its id, which now answers for this one.
+                state.live.remove(id);
+                state.shown.retain(|shown| shown.id != *id);
+                if state.shown.len() == MAX_SHOWN {
+                    state.shown.pop_front();
+                }
+                state.shown.push_back(Shown {
+                    id: *id,
+                    token: n.token.clone(),
+                    tag: n.tag.clone(),
+                });
+                if let Some(slot) = slot {
+                    state.live.insert(
+                        *id,
+                        Live {
+                            token: n.token.clone(),
+                            since: (self.clock)(),
+                            _slot: slot,
+                        },
+                    );
+                }
             }
             early
         };
@@ -224,6 +253,31 @@ impl Backend for Fdo {
             (self.sink)(outcome.event(n.token.clone()));
         }
         Ok(())
+    }
+
+    fn withdraw(&self, token: &str) -> Result<bool, NotifyError> {
+        let ids: Vec<u32> = {
+            let mut state = lock(&self.state);
+            let (gone, kept) = std::mem::take(&mut state.shown)
+                .into_iter()
+                .partition(|shown| shown.token == token);
+            state.shown = kept;
+            let gone: VecDeque<Shown> = gone;
+            gone.iter().map(|shown| shown.id).collect()
+        };
+        let mut any = false;
+        for id in ids {
+            // The `NotificationClosed` signal that follows reports it and frees its slot.
+            let call = Message::method_call(DEST, PATH, DEST, "CloseNotification")
+                .with_body(vec![Value::U32(id)]);
+            match self.conn.call(call, Duration::from_secs(5)) {
+                Ok(_) => any = true,
+                // Servers answer so for a notification that is no longer there.
+                Err(DbusError::Remote { .. }) => {}
+                Err(e) => return Err(NotifyError::Failed(format!("the notification server: {e}"))),
+            }
+        }
+        Ok(any)
     }
 
     fn name(&self) -> &'static str {

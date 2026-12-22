@@ -29,14 +29,14 @@ unsafe fn object(receiver: Id, name: &str, arg: Id) -> Id {
         unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
     unsafe { f(receiver, sel(name), arg) }
 }
-unsafe fn objects(array: Id) -> impl Iterator<Item = Id> {
+pub(super) unsafe fn objects(array: Id) -> impl Iterator<Item = Id> {
     let count = unsafe { msg_usize(array, sel("count")) };
     let get: unsafe extern "C" fn(Id, Sel, usize) -> Id =
         unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
     let index = sel("objectAtIndex:");
     (0..count).map(move |i| unsafe { get(array, index, i) })
 }
-unsafe fn string(value: Id) -> Option<String> {
+pub(super) unsafe fn string(value: Id) -> Option<String> {
     let bytes = unsafe { msg_id(value, sel("UTF8String")) }.cast::<c_char>();
     if bytes.is_null() {
         return None;

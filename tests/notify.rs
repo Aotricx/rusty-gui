@@ -102,6 +102,62 @@ fn closing_reports_the_reason_and_frees_the_slot() {
 }
 
 #[test]
+fn withdrawing_takes_a_notification_away_and_says_so_once() {
+    let (sink, rx) = channel_sink();
+    let (notifier, fake) = Notifier::fake("App", sink);
+    for token in ["a", "b"] {
+        notifier
+            .notify(&Notification::new("t", "b").with_token(token))
+            .expect("notify");
+    }
+    assert!(notifier.withdraw("a").expect("withdraw"));
+    assert_eq!(
+        rx.recv_timeout(T).expect("event"),
+        NotificationEvent::Closed {
+            token: "a".into(),
+            reason: CloseReason::Programmatic
+        }
+    );
+    assert_eq!(notifier.in_flight(), 1, "the other one stays");
+    assert!(!notifier.withdraw("a").expect("already gone"));
+    assert!(!notifier.withdraw("never shown").expect("unknown"));
+    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+    assert_eq!(fake.withdrawn(), ["a"]);
+}
+
+#[test]
+fn a_tag_replaces_the_notification_that_carries_it() {
+    let (sink, rx) = channel_sink();
+    let (notifier, fake) = Notifier::fake("App", sink);
+    let tagged = |token: &str| {
+        Notification::new("Build", token)
+            .with_token(token)
+            .with_tag("build")
+    };
+    notifier.notify(&tagged("one")).expect("notify");
+    notifier.notify(&tagged("two")).expect("notify");
+    assert_eq!(notifier.in_flight(), 1);
+    assert!(!fake.activate("one", "default"), "replaced");
+    assert!(fake.activate("two", "default"));
+    assert_eq!(
+        rx.recv_timeout(T).expect("event"),
+        NotificationEvent::Activated {
+            token: "two".into(),
+            action: "default".into()
+        }
+    );
+}
+
+#[test]
+fn a_banner_in_front_of_the_app_has_to_be_asked_for() {
+    let n = Notification::new("t", "b");
+    assert!(!n.banner_in_front && n.thread.is_none() && n.tag.is_none());
+    let n = n.with_banner_in_front(true).with_thread("chat-1");
+    assert!(n.banner_in_front);
+    assert_eq!(n.thread.as_deref(), Some("chat-1"));
+}
+
+#[test]
 fn only_a_bounded_number_of_notifications_are_tracked() {
     let (sink, rx) = channel_sink();
     let (notifier, fake) = Notifier::fake("App", sink);
@@ -194,6 +250,8 @@ mod fdo {
                     next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 };
                 FakeReply::Return(vec![Value::U32(id)])
+            } else if m.member.as_deref() == Some("CloseNotification") {
+                FakeReply::Return(vec![])
             } else {
                 FakeReply::Ignore
             }
@@ -344,6 +402,93 @@ mod fdo {
             "{err}"
         );
         assert_eq!(notifier.in_flight(), 0, "a failed notify frees its slot");
+    }
+
+    fn notify_calls(bus: &FakeBus) -> Vec<Message> {
+        let all = bus.received();
+        all.into_iter()
+            .filter(|m| m.member.as_deref() == Some("Notify"))
+            .collect()
+    }
+
+    #[test]
+    fn a_tag_replaces_by_id_and_events_carry_the_new_token() {
+        let bus = server_bus();
+        let conn = Connection::connect_address(&bus.address()).expect("conn");
+        let (sink, rx) = channel_sink();
+        let notifier = Notifier::on_bus("App", sink, conn)
+            .expect("notifier")
+            .with_max_in_flight(1);
+        let tagged = |token: &str| {
+            Notification::new("a", "b")
+                .with_token(token)
+                .with_tag("build")
+        };
+        assert_eq!(
+            notifier.notify(&tagged("one")).expect("n1"), // id 40
+            Delivery::Tracked
+        );
+        // Over the cap: shown in the place of the first, whose token must not answer for it.
+        assert_eq!(
+            notifier.notify(&tagged("two")).expect("n2"),
+            Delivery::Untracked
+        );
+        assert_eq!(notifier.in_flight(), 0);
+        notifier.notify(&tagged("three")).expect("n3");
+        let ids: Vec<_> = notify_calls(&bus)
+            .iter()
+            .map(|m| m.body[1].as_u32())
+            .collect();
+        assert_eq!(ids, [Some(0), Some(40), Some(40)]);
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(40), Value::str("default")],
+        ));
+        assert_eq!(
+            rx.recv_timeout(T).expect("activated"),
+            NotificationEvent::Activated {
+                token: "three".into(),
+                action: "default".into()
+            }
+        );
+        // It is gone, so the next one with its tag is a new notification.
+        notifier.notify(&tagged("four")).expect("n4");
+        assert_eq!(notify_calls(&bus)[3].body[1], Value::U32(0));
+    }
+
+    #[test]
+    fn withdrawing_closes_every_notification_with_the_token() {
+        let bus = server_bus();
+        let conn = Connection::connect_address(&bus.address()).expect("conn");
+        let (sink, rx) = channel_sink();
+        let notifier = Notifier::on_bus("App", sink, conn).expect("notifier");
+        for token in ["one", "two"] {
+            notifier
+                .notify(&Notification::new("a", "b").with_token(token))
+                .expect("notify");
+        }
+        let closing = std::thread::scope(|scope| {
+            let call = scope.spawn(|| notifier.withdraw("two"));
+            let m = bus
+                .wait_for(|m| m.member.as_deref() == Some("CloseNotification"), T)
+                .expect("CloseNotification");
+            bus.emit(signal(
+                "NotificationClosed",
+                vec![Value::U32(41), Value::U32(3)],
+            ));
+            assert!(call.join().expect("thread").expect("withdraw"));
+            m
+        });
+        assert_eq!(closing.body, [Value::U32(41)]);
+        assert_eq!(
+            rx.recv_timeout(T).expect("closed"),
+            NotificationEvent::Closed {
+                token: "two".into(),
+                reason: CloseReason::Programmatic
+            }
+        );
+        assert_eq!(notifier.in_flight(), 1);
+        assert!(!notifier.withdraw("two").expect("already gone"));
     }
 
     #[test]

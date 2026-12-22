@@ -109,6 +109,17 @@ fn permission_probes_do_not_prompt_and_settings_links_are_well_formed() {
     }
 }
 
+#[test]
+fn notifications_have_no_permission_outside_an_app_bundle() {
+    let p = Permission::Notifications;
+    assert_eq!(permissions::status(&p), Status::NotApplicable);
+    // Nothing to ask, so this returns at once instead of prompting.
+    assert_eq!(permissions::request(&p), Status::NotApplicable);
+    let url = permissions::settings_url(&p);
+    assert_eq!(url.is_some(), cfg!(target_os = "macos"));
+    assert!(url.is_none_or(|url| url.contains("com.apple.Notifications-Settings.extension")));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn automation_probe_for_a_missing_target_does_not_prompt() {

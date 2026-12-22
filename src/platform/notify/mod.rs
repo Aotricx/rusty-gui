@@ -9,7 +9,8 @@
 //! | Platform | Backend | Click events |
 //! |---|---|---|
 //! | Linux, BSD | `org.freedesktop.Notifications` `Notify` + `ActionInvoked` / `NotificationClosed` over one shared D-Bus connection | yes, including action buttons |
-//! | macOS | `osascript` `display notification` (no sound, icon or action buttons) | no |
+//! | macOS app bundle | `UNUserNotificationCenter`, under the app's own name and icon | yes, including action buttons and dismissal |
+//! | macOS bare binary | `osascript` `display notification` (no sound, icon or action buttons) | no |
 //! | Windows | `Shell_NotifyIcon` balloon (shown as a toast on Windows 10/11) | body click |
 //!
 //! # Bounded tracking, no thread per notification
@@ -19,10 +20,28 @@
 //! time (see [`Notifier::with_max_in_flight`]); one reader thread per notifier serves all of
 //! them, and any beyond the cap are still shown but deliver no events
 //! ([`Delivery::Untracked`]). A slot frees when a notification is activated, closed, or
-//! after a safety expiry of ten minutes.
+//! after a safety expiry of ten minutes. In a macOS app bundle the system keeps the token with
+//! the notification, so nothing is tracked here, the cap does not apply and every notification
+//! reports back however long it waits in Notification Center.
 //!
 //! [`Notifier::notify`] blocks briefly (a D-Bus round trip or spawning a process): call it
 //! off the UI thread.
+//!
+//! # Permission in a macOS app bundle
+//!
+//! The first [`Notifier::notify`] asks the person once and waits up to a minute for the
+//! answer. Creating a notifier asks nothing. To ask at a better moment, or to show the state in
+//! settings, use [`Permission::Notifications`](super::permissions::Permission::Notifications)
+//! with [`permissions::request`](super::permissions::request),
+//! [`status`](super::permissions::status) and
+//! [`open_settings`](super::permissions::open_settings). A refusal is final here:
+//! [`NotifyError::Denied`], and nothing is shown another way. The system asks only for a signed
+//! app, and only the running app can show notifications: a daemon or another helper started
+//! from the same bundle gets [`NotifyError::Unavailable`].
+//!
+//! While the app is in front, macOS leaves a notification to Notification Center unless it was
+//! built [`with_banner_in_front`](Notification::with_banner_in_front). A click on the body
+//! brings the app forward; an action button does not.
 
 use super::events::{EventSink, ServiceEvent, json_parse, json_string};
 use super::tray::TrayIcon;
@@ -36,7 +55,7 @@ use std::time::Duration;
 #[cfg(unix)]
 mod fdo;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(super) mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -53,6 +72,10 @@ pub enum NotifyError {
     Empty,
     /// No notification service is available (no D-Bus server, unsupported platform).
     Unavailable(String),
+    /// The person turned this app's notifications off. Only the system settings change that.
+    Denied,
+    /// The person has not answered the question whether this app may notify.
+    Unanswered,
     /// The service refused or failed.
     Failed(String),
 }
@@ -62,6 +85,8 @@ impl fmt::Display for NotifyError {
         match self {
             Self::Empty => f.write_str("notification has no title or body"),
             Self::Unavailable(why) => write!(f, "no notification service: {why}"),
+            Self::Denied => f.write_str("notifications are turned off for this app"),
+            Self::Unanswered => f.write_str("notifications are not allowed yet"),
             Self::Failed(why) => write!(f, "notification failed: {why}"),
         }
     }
@@ -115,6 +140,14 @@ pub struct Notification {
     pub timeout: Option<Duration>,
     /// Play the default sound.
     pub sound: bool,
+    /// Conversation or topic. macOS stacks the notifications of one thread.
+    pub thread: Option<String>,
+    /// A newer notification with the same tag takes the place of this one (freedesktop, macOS
+    /// app bundle). A Windows balloon always replaces the last.
+    pub tag: Option<String>,
+    /// Show a banner also while the application is in front (macOS app bundle). Other desktops
+    /// always show one.
+    pub banner_in_front: bool,
 }
 
 impl Notification {
@@ -132,6 +165,9 @@ impl Notification {
             urgency: Urgency::Normal,
             timeout: None,
             sound: true,
+            thread: None,
+            tag: None,
+            banner_in_front: false,
         }
     }
     /// Sets the token echoed in events.
@@ -189,6 +225,24 @@ impl Notification {
     #[must_use]
     pub fn with_sound(mut self, sound: bool) -> Self {
         self.sound = sound;
+        self
+    }
+    /// Sets the conversation or topic to group by.
+    #[must_use]
+    pub fn with_thread(mut self, thread: &str) -> Self {
+        self.thread = Some(thread.into());
+        self
+    }
+    /// Sets the tag by which a newer notification replaces this one.
+    #[must_use]
+    pub fn with_tag(mut self, tag: &str) -> Self {
+        self.tag = Some(tag.into());
+        self
+    }
+    /// Asks for a banner also while the application is in front.
+    #[must_use]
+    pub fn with_banner_in_front(mut self, banner: bool) -> Self {
+        self.banner_in_front = banner;
         self
     }
 }
@@ -354,10 +408,27 @@ pub(crate) trait Backend: Send + Sync {
     fn expire(&self) {}
     /// Short name for diagnostics.
     fn name(&self) -> &'static str;
-    /// Whether this backend can ever deliver events.
-    fn can_track(&self) -> bool {
-        true
+    /// Takes away what is still shown with `token`; whether there was anything.
+    fn withdraw(&self, _token: &str) -> Result<bool, NotifyError> {
+        Ok(false)
     }
+    /// How this backend knows which notification an event belongs to.
+    fn tracking(&self) -> Tracking {
+        Tracking::Slots
+    }
+}
+
+/// How events find their way back to a notification.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tracking {
+    /// Never.
+    #[cfg(target_os = "macos")]
+    None,
+    /// Through a table here, bounded by slots.
+    Slots,
+    /// The system hands the token back.
+    #[cfg(target_os = "macos")]
+    System,
 }
 
 /// Shows notifications and reports clicks.
@@ -417,6 +488,7 @@ impl Notifier {
     pub fn fake(_app_name: &str, sink: EventSink<NotificationEvent>) -> (Self, FakeNotifications) {
         let inner = Arc::new(FakeInner {
             shown: Mutex::new(Vec::new()),
+            withdrawn: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
             sink,
         });
@@ -439,13 +511,14 @@ impl Notifier {
         self.limiter.used.load(Ordering::SeqCst)
     }
 
-    /// Which backend is in use (`"freedesktop"`, `"osascript"`,
-    /// `"windows-balloon"`, `"fake"`).
+    /// Which backend is in use (`"freedesktop"`, `"user-notifications"` in a macOS app bundle,
+    /// `"osascript"`, `"windows-balloon"`, `"fake"`).
     pub fn backend_name(&self) -> &'static str {
         self.backend.name()
     }
 
-    /// Shows `n`. Blocks briefly; call off the UI thread.
+    /// Shows `n`. Blocks briefly, and up to a minute while the person is asked for permission
+    /// ([module docs](self)); call off the UI thread.
     ///
     /// # Errors
     /// [`NotifyError`] when it is empty or the service fails; a failed notification does
@@ -454,19 +527,52 @@ impl Notifier {
         if n.title.is_empty() && n.body.is_empty() {
             return Err(NotifyError::Empty);
         }
-        let slot = if self.backend.can_track() {
+        let tracking = self.backend.tracking();
+        let slot = if tracking == Tracking::Slots {
             self.backend.expire();
             self.limiter.try_acquire()
         } else {
             None
         };
-        let delivery = if slot.is_some() {
-            Delivery::Tracked
-        } else {
-            Delivery::Untracked
+        let delivery = match tracking {
+            #[cfg(target_os = "macos")]
+            Tracking::System => Delivery::Tracked,
+            _ if slot.is_some() => Delivery::Tracked,
+            _ => Delivery::Untracked,
         };
         self.backend.show(n, slot)?;
         Ok(delivery)
+    }
+
+    /// Takes the notifications with `token` off the screen and out of the notification list, for
+    /// example once the person has read the message in the app. Each reports
+    /// [`CloseReason::Programmatic`]. Returns whether any was still there; always `false` on
+    /// Windows and for a bare macOS binary, which cannot take one back. Blocks briefly; call
+    /// off the UI thread.
+    ///
+    /// # Errors
+    /// [`NotifyError`] when the service fails.
+    pub fn withdraw(&self, token: &str) -> Result<bool, NotifyError> {
+        if token.is_empty() {
+            return Ok(false);
+        }
+        self.backend.withdraw(token)
+    }
+}
+
+/// Allows this app to notify without asking the person, on macOS in an app bundle: its
+/// notifications then arrive in Notification Center only, without banner or sound, and the
+/// person keeps or refuses them there. Does nothing once they have decided. Returns the
+/// resulting status, [`Status::NotApplicable`](super::permissions::Status::NotApplicable)
+/// elsewhere. Blocks briefly; call off the UI thread.
+pub fn allow_quietly() -> super::permissions::Status {
+    #[cfg(target_os = "macos")]
+    {
+        macos::allow_quietly()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        super::permissions::Status::NotApplicable
     }
 }
 
@@ -483,6 +589,7 @@ pub struct Shown {
 
 struct FakeInner {
     shown: Mutex<Vec<Shown>>,
+    withdrawn: Mutex<Vec<String>>,
     live: Mutex<HashMap<String, Slot>>,
     sink: EventSink<NotificationEvent>,
 }
@@ -492,22 +599,32 @@ struct FakeBackend(Arc<FakeInner>);
 impl Backend for FakeBackend {
     fn show(&self, n: &Notification, slot: Option<Slot>) -> Result<(), NotifyError> {
         let tracked = slot.is_some();
+        let mut shown = self.0.shown.lock().unwrap_or_else(|p| p.into_inner());
+        let mut live = self.0.live.lock().unwrap_or_else(|p| p.into_inner());
+        if n.tag.is_some() {
+            for old in shown.iter().filter(|old| old.notification.tag == n.tag) {
+                live.remove(&old.notification.token);
+            }
+        }
         if let Some(slot) = slot {
+            live.insert(n.token.clone(), slot);
+        }
+        shown.push(Shown {
+            notification: n.clone(),
+            tracked,
+        });
+        Ok(())
+    }
+    fn withdraw(&self, token: &str) -> Result<bool, NotifyError> {
+        let there = FakeNotifications(self.0.clone()).close(token, CloseReason::Programmatic);
+        if there {
             self.0
-                .live
+                .withdrawn
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .insert(n.token.clone(), slot);
+                .push(token.into());
         }
-        self.0
-            .shown
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(Shown {
-                notification: n.clone(),
-                tracked,
-            });
-        Ok(())
+        Ok(there)
     }
     fn name(&self) -> &'static str {
         "fake"
@@ -523,6 +640,15 @@ impl FakeNotifications {
     pub fn shown(&self) -> Vec<Shown> {
         self.0
             .shown
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// Tokens of the tracked notifications the application took back, oldest first.
+    pub fn withdrawn(&self) -> Vec<String> {
+        self.0
+            .withdrawn
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()

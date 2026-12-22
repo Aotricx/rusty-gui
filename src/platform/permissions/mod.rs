@@ -9,6 +9,7 @@
 //! | [`Permission::Microphone`] | `AVCaptureDevice` authorization status / `requestAccess` | the `CapabilityAccessManager` consent value (HKCU, then HKLM) | not applicable |
 //! | [`Permission::Automation`] | `AEDeterminePermissionToAutomateTarget` for a bundle id | not applicable | not applicable |
 //! | [`Permission::FullDiskAccess`] | reads the protected TCC database (the system has no prompt) | not applicable | not applicable |
+//! | [`Permission::Notifications`] | `UNUserNotificationCenter`, for a running app bundle | not applicable | not applicable |
 //!
 //! "Not applicable" is reported as [`Status::NotApplicable`] so a caller can hide the row:
 //! those systems gate the capability differently (a Wayland portal dialog per capture, no
@@ -51,6 +52,9 @@ pub enum Permission {
     Automation(String),
     /// Reading protected folders such as other apps' data.
     FullDiskAccess,
+    /// Showing notifications ([`notify`](super::notify)). A bare macOS binary has none to give:
+    /// it reports [`Status::NotApplicable`], as do a bundle's helper processes.
+    Notifications,
 }
 
 /// What the system says about a permission.
@@ -80,7 +84,8 @@ pub fn status(permission: &Permission) -> Status {
 /// Recording) it is shown once; later calls on a denied permission return
 /// [`Status::Denied`] without prompting, and the caller should [`open_settings`]. Where it
 /// has none (Full Disk Access) this only reports the status. The call **blocks until the
-/// user answers** a Microphone or Automation prompt: run it on a worker thread.
+/// user answers** a Microphone, Automation or Notifications prompt: run it on a worker thread.
+/// On the main thread the Notifications prompt is not shown and only the status returns.
 pub fn request(permission: &Permission) -> Status {
     imp::request(permission)
 }
@@ -112,6 +117,7 @@ impl fmt::Display for Permission {
             Self::Microphone => f.write_str("Microphone"),
             Self::Automation(target) => write!(f, "Automation ({target})"),
             Self::FullDiskAccess => f.write_str("Full Disk Access"),
+            Self::Notifications => f.write_str("Notifications"),
         }
     }
 }

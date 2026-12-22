@@ -186,6 +186,7 @@ pub(super) fn status(permission: &Permission) -> Status {
         Permission::Microphone => av_to_status(av_status()),
         Permission::Automation(bundle) => automation(bundle, false),
         Permission::FullDiskAccess => grant(full_disk_access()),
+        Permission::Notifications => crate::platform::notify::macos::status(),
     }
 }
 
@@ -214,6 +215,7 @@ pub(super) fn request(permission: &Permission) -> Status {
         }
         Permission::Automation(bundle) => automation(bundle, true),
         Permission::FullDiskAccess => status(permission),
+        Permission::Notifications => crate::platform::notify::macos::request(),
     }
 }
 
@@ -234,6 +236,7 @@ pub(super) fn settings_url(permission: &Permission) -> Option<&'static str> {
         Permission::FullDiskAccess => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
         }
+        Permission::Notifications => crate::platform::notify::macos::settings_url(),
     })
 }
 

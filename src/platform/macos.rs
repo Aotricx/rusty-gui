@@ -265,19 +265,33 @@ extern "C" fn app_should_terminate(_delegate: Id, _cmd: Sel, _app: Id) -> usize 
 }
 
 extern "C" fn app_reopen(_delegate: Id, _cmd: Sel, _app: Id, _visible: Bool) -> Bool {
-    // An overlay panel can remain visible when the primary window is hidden.
+    if show_hidden_window() { NO } else { YES }
+}
+
+/// Shows the first window that closing only hid. An overlay panel can remain visible when the
+/// primary window is hidden.
+fn show_hidden_window() -> bool {
     let hidden = HOST.with_borrow(|h| {
         h.hide_on_close
             .iter()
             .filter_map(|(&id, &hidden)| hidden.then_some(id))
             .min()
     });
-    if let Some(id) = hidden {
-        if MacWindowExecutor.apply(id, WindowAction::Focus).is_ok() {
-            return NO;
+    hidden.is_some_and(|id| MacWindowExecutor.apply(id, WindowAction::Focus).is_ok())
+}
+
+/// Makes this the active application with its window showing, as a click on its Dock icon does.
+/// Callable from any thread.
+pub(super) fn bring_forward() {
+    MacWindowExecutor::defer(|_| {
+        show_hidden_window();
+        // The main queue runs on the main thread, where AppKit may be used.
+        unsafe {
+            let app = msg_id(cls("NSApplication"), sel("sharedApplication"));
+            msg_void_id(app, sel("unhide:"), ptr::null_mut());
+            msg_void_bool(app, sel("activateIgnoringOtherApps:"), YES);
         }
-    }
-    YES
+    });
 }
 
 extern "C" fn window_will_close(view: Id, _cmd: Sel, _notice: Id) {

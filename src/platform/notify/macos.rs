@@ -1,21 +1,26 @@
-//! macOS notifications through `osascript`'s `display notification`.
+//! macOS notifications.
 //!
-//! `UNUserNotificationCenter` refuses to work without an app bundle identifier and the
-//! legacy `NSUserNotification` is removed from current systems, so this backend uses the
-//! one path that works for any process. The title and body are passed as `argv` items to a
-//! fixed script, never spliced into its source, so text cannot inject script code.
-//! Notifications are shown by the system's script host: clicking one cannot be observed,
-//! so this backend is untracked and delivers no events. [`Notification::sound`], icons and
-//! action buttons are not supported.
+//! An application in a bundle sends through `UNUserNotificationCenter` ([`center`]), so its own
+//! name and icon appear and clicks come back. That framework raises an exception in a process
+//! without a bundle, so a bare binary uses `osascript`'s `display notification` instead: the
+//! system's script host shows those, clicking one cannot be observed, and sound, icons, action
+//! buttons, replacing and withdrawing are not supported. The title and body are passed as `argv`
+//! items to a fixed script, never spliced into its source, so text cannot inject script code.
+//!
+//! A bundle never falls back to `osascript`. That would go around the person's refusal.
 
-use super::{Backend, Notification, NotificationEvent, NotifyError, Slot};
+use super::{Backend, Notification, NotificationEvent, NotifyError, Slot, Tracking};
 use crate::platform::events::EventSink;
 use crate::untrusted::display_text;
 use std::io::Write;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// Longest title and body handed to the script host, in characters.
+mod center;
+pub(super) use center::allow_quietly;
+pub(in crate::platform) use center::{request, settings_url, status};
+
+/// Longest title and body handed to the system, in characters.
 const MAX_TITLE: usize = 256;
 const MAX_BODY: usize = 2048;
 /// How long `osascript` may run before it is killed.
@@ -66,8 +71,11 @@ struct Osascript {
 
 pub(super) fn create(
     app_name: &str,
-    _sink: EventSink<NotificationEvent>,
+    sink: EventSink<NotificationEvent>,
 ) -> Result<Box<dyn Backend>, NotifyError> {
+    if center::bundle_id().is_some() {
+        return Ok(Box::new(center::Center::new(sink)));
+    }
     Ok(Box::new(Osascript {
         app: app_name.to_string(),
     }))
@@ -104,8 +112,8 @@ impl Backend for Osascript {
         "osascript"
     }
 
-    fn can_track(&self) -> bool {
-        false
+    fn tracking(&self) -> Tracking {
+        Tracking::None
     }
 }
 
