@@ -56,7 +56,7 @@ impl GeometryCache {
         let key = key.into();
         self.draw_at(key, key.scale_factor_tenths as f32 / 10., build)
     }
-    pub(super) fn draw_at(
+    pub(crate) fn draw_at(
         &self,
         key: CacheKey,
         scale: f32,

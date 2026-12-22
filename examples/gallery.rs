@@ -1,4 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -416,6 +416,8 @@ macro_rules! linked {
 }
 #[path = "gallery/browser.rs"]
 mod browser;
+#[path = "gallery/characters.rs"]
+mod characters;
 #[path = "gallery/workspace.rs"]
 mod workspace;
 
@@ -1263,6 +1265,7 @@ impl GalleryApp {
                     )],
                 ],
                 [vec![], vec![]],
+                characters::page(),
             ],
             active_theme,
             header: PageHeader::new("rusty-gui Gallery"),

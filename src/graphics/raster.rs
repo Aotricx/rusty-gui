@@ -65,14 +65,29 @@ fn disk(out: &mut Vec<Vec<Point>>, p: Point, r: f32, tol: f32) {
     );
 }
 
-// All parts wind clockwise. Their nonzero union includes the interior of
-// tight bends even when offsets intersect or a segment doubles back.
+/// The points of an arc strictly between its ends, `steps` pieces turning `angle` from `ray`.
+fn between(out: &mut Vec<Point>, center: Point, ray: Point, angle: f32, step: f32) {
+    let steps = ((angle.abs() / step).ceil() as usize).clamp(1, 512);
+    for i in 1..steps {
+        let (s, c) = (angle * i as f32 / steps as f32).sin_cos();
+        let d = Point::new(ray.x * c - ray.y * s, ray.x * s + ray.y * c);
+        out.push(offset(center, d, 1.));
+    }
+}
+
+// The outline runs along one side and back along the other. Its winding equals that of one
+// clockwise rectangle for each segment and one wedge outside each corner: the edges they
+// share cancel. What a round pen covers is nearest to a segment, a corner or an end, so it
+// lies in one of them, tight bends and segments that double back included.
 fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
+    use std::f32::consts::PI;
     let mut out = Vec::new();
     let r = style.width * 0.5;
     if r <= 0. || !r.is_finite() {
         return out;
     }
+    // The widest turn whose chord stays within the tolerance.
+    let step = (2. * (1. - tol / r).clamp(0., 1.).acos()).max(1e-3);
     for Polyline { mut points, closed } in lines {
         let has_segment = points.len() > 1;
         points.dedup();
@@ -104,60 +119,76 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
             let len = x.hypot(y);
             Point::new(x / len, y / len)
         };
+        // Offsets against the normal and along it.
+        let mut sides = [Vec::with_capacity(n + 8), Vec::with_capacity(n + 8)];
+        let push = |sides: &mut [Vec<Point>; 2], p: Point, normal: Point| {
+            sides[0].push(offset(p, normal, -r));
+            sides[1].push(offset(p, normal, r));
+        };
         for i in 0..count {
             let d = direction(i);
             let side = normal(d);
             let mut a = points[i];
             let mut b = points[(i + 1) % n];
-            if !closed {
-                for (p, end, sign) in [(&mut a, i == 0, -1.), (&mut b, i + 1 == count, 1.)] {
-                    if end {
-                        match style.cap {
-                            LineCap::Round => disk(&mut out, *p, r, tol),
-                            LineCap::Square => *p = offset(*p, d, sign * r),
-                            LineCap::Butt => {}
-                        }
+            if !closed && i == 0 {
+                match style.cap {
+                    LineCap::Round => {
+                        let ray = Point::new(side.x * r, side.y * r);
+                        between(&mut sides[0], a, ray, PI, step);
                     }
+                    LineCap::Square => a = offset(a, d, -r),
+                    LineCap::Butt => {}
                 }
+                push(&mut sides, a, side);
             }
-            out.push(vec![
-                offset(a, side, -r),
-                offset(b, side, -r),
-                offset(b, side, r),
-                offset(a, side, r),
-            ]);
             if !closed && i + 1 == count {
+                if style.cap == LineCap::Square {
+                    b = offset(b, d, r);
+                }
+                push(&mut sides, b, side);
+                if style.cap == LineCap::Round {
+                    let ray = Point::new(-side.x * r, -side.y * r);
+                    between(&mut sides[0], b, ray, PI, step);
+                }
                 continue;
             }
             let next = direction((i + 1) % count);
-            if style.join == LineJoin::Round {
-                disk(&mut out, b, r, tol);
-                continue;
-            }
-            let turn = cross(d, next);
-            if turn == 0. {
-                continue;
-            }
-            let sign = -turn.signum();
             let other = normal(next);
-            let mut wedge = vec![b, offset(b, side, sign * r)];
-            if style.join == LineJoin::Miter {
-                let denom = 1. + d.x * next.x + d.y * next.y;
-                // Squared miter ratio = 2 / (1 + cos(turn)).
-                if denom >= 2. / 16. {
-                    wedge.push(offset(
-                        b,
-                        Point::new(side.x + other.x, side.y + other.y),
-                        sign * r / denom,
-                    ));
+            let along = d.x * next.x + d.y * next.y;
+            let angle = cross(d, next).atan2(along);
+            if angle.abs() <= step.min(0.5) {
+                // Part of a curve: one point at half the turn is as near as the flattening.
+                let m = Point::new(side.x + other.x, side.y + other.y);
+                let len = m.x.hypot(m.y);
+                push(&mut sides, b, Point::new(m.x / len, m.y / len));
+                continue;
+            }
+            push(&mut sides, b, side);
+            let (outer, sign) = if angle > 0. { (0, -r) } else { (1, r) };
+            match style.join {
+                LineJoin::Round => {
+                    let ray = Point::new(side.x * sign, side.y * sign);
+                    between(&mut sides[outer], b, ray, angle, step);
                 }
+                // Squared miter ratio = 2 / (1 + cos(turn)).
+                LineJoin::Miter if 1. + along >= 2. / 16. => sides[outer].push(offset(
+                    b,
+                    Point::new(side.x + other.x, side.y + other.y),
+                    sign / (1. + along),
+                )),
+                LineJoin::Miter | LineJoin::Bevel => {}
             }
-            wedge.push(offset(b, other, sign * r));
-            if turn < 0. {
-                wedge.reverse();
-            }
-            out.push(wedge);
+            sides[1 - outer].push(b);
+            push(&mut sides, b, other);
         }
+        let [mut contour, mut back] = sides;
+        back.reverse();
+        if closed {
+            out.push(back);
+        } else {
+            contour.append(&mut back);
+        }
+        out.push(contour);
     }
     out
 }
@@ -222,7 +253,14 @@ fn span(row: &mut [f64], left: Edge, right: Edge, y: f64, end: f64) {
     let (r0, r1) = (right.at(y), right.at(end));
     let start = l0.min(l1).floor() as usize;
     let stop = (r0.max(r1).ceil() as usize).min(row.len());
+    // Pixels between both edges take the whole slab, so only the ends need the integral.
+    let solid = (l0.max(l1).ceil() as usize).clamp(start, stop.max(start));
+    let after = (r0.min(r1).floor().max(0.) as usize).clamp(solid, stop.max(solid));
     for (i, pixel) in row.iter_mut().enumerate().take(stop).skip(start) {
+        if i >= solid && i < after {
+            *pixel += end - y;
+            continue;
+        }
         let x = i as f64;
         *pixel += (end - y) * (integral(r0 - x, r1 - x) - integral(l0 - x, l1 - x));
     }
@@ -421,6 +459,59 @@ mod tests {
         // Below the limit every crossing still gets its own slab.
         assert!(!cuts(&mut all[..16], 0., &mut ys));
         assert!(ys.len() > 2);
+    }
+
+    #[test]
+    fn round_joints_cover_what_a_disk_at_every_point_would() {
+        let mut path = super::super::PathBuilder::new();
+        // A loop tighter than the pen, a sharp corner and a line that doubles back.
+        path.move_to(Point::new(14., 40.))
+            .cubic_to(
+                Point::new(20., 8.),
+                Point::new(26., 8.),
+                Point::new(22., 40.),
+            )
+            .line_to(Point::new(50., 14.))
+            .line_to(Point::new(44., 46.))
+            .line_to(Point::new(44., 30.));
+        let path = path.build();
+        let stroke = Stroke {
+            width: 9.,
+            color: Color::WHITE,
+            join: LineJoin::Round,
+            cap: LineCap::Round,
+        };
+        let mut wedges = Pixmap::new(64, 60, 1.);
+        stroke_path(&mut wedges, &path, stroke);
+
+        let mut disks = Pixmap::new(64, 60, 1.);
+        let tol = 0.01;
+        let lines = path.flatten(tol);
+        let mut contours = expand(
+            lines.clone(),
+            Stroke {
+                join: LineJoin::Bevel,
+                ..stroke
+            },
+            tol,
+        );
+        for p in lines.iter().flat_map(|l| &l.points) {
+            disk(&mut contours, *p, 4.5, tol);
+        }
+        scan(
+            &mut disks,
+            contours,
+            Transform2D::IDENTITY,
+            &[],
+            FillRule::NonZero,
+            |_| Color::WHITE,
+        );
+        for y in 0..60 {
+            for x in 0..64 {
+                let (a, b) = (wedges.pixel(x, y).a, disks.pixel(x, y).a);
+                assert!(a.abs_diff(b) <= 40, "{x},{y}: {a} instead of {b}");
+            }
+        }
     }
 
     #[test]
