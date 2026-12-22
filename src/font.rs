@@ -1576,7 +1576,6 @@ pub(crate) fn fallback_pieces(
         return None;
     }
     let px = font_size * scale;
-    let spacing = CURRENT.get().3;
     let mut spans = Vec::new();
     let mut start = 0;
     // Keep joined emoji and regional indicator pairs intact. Adjacent joining
@@ -1606,19 +1605,19 @@ pub(crate) fn fallback_pieces(
         } else {
             None
         };
-        spans.push((span, glyph, joined));
+        spans.push((span, glyph));
         start = end;
     }
     let mut pieces = Vec::new();
     let mut x = origin.x;
-    for (span, glyph, joined) in spans {
+    for (span, glyph) in spans {
         if let Some(GlyphBitmap::Color {
             width,
             height,
             bearing_x,
             bearing_y,
-            advance,
             rgba,
+            ..
         }) = glyph
         {
             let baseline = (origin.y + line_height(font_size) * 0.5) * scale
@@ -1634,11 +1633,12 @@ pub(crate) fn fallback_pieces(
                 height as f32 / scale,
             );
             pieces.push(FallbackPiece::Bitmap { rect, data: rgba });
-            x += advance / scale + if joined { 0. } else { spacing };
         } else {
             pieces.push(FallbackPiece::Text { span, x });
-            x += measure_text(span, font_size, weight).width;
         }
+        // Colour glyphs take relatively more room at small sizes, so the advance at the size of
+        // the bitmap is not the one the text was laid out with.
+        x += measure_text(span, font_size, weight).width;
     }
     Some(pieces)
 }
@@ -1669,6 +1669,34 @@ pub(crate) fn draw_fallback_line(
         }
     }
     true
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn text_after_an_emoji_is_drawn_where_it_was_measured() {
+    for text in [
+        "\u{2b07}\u{fe0f} After",
+        "\u{1f600} After",
+        "\u{5d0}\u{5d1} After",
+    ] {
+        for size in [11., 14., 16., 30.] {
+            for scale in [1., 2.] {
+                let ink = crate::Color::rgb(0, 0, 0);
+                let pieces =
+                    fallback_pieces(text, Point::ZERO, size, FontWeight::Regular, ink, scale)
+                        .expect("pieces");
+                let Some(FallbackPiece::Text { span, x }) = pieces.last() else {
+                    panic!("text stands last");
+                };
+                let before = &text[..text.len() - span.len()];
+                let measured = measure_text(before, size, FontWeight::Regular).width;
+                assert!(
+                    (x - measured).abs() < 0.05,
+                    "{text} {size} {scale}: {x} {measured}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
