@@ -7,7 +7,7 @@ use super::render::{parse_color, themed};
 use super::scene::{Element, ElementKind, Scene};
 use crate::event::{DialogOutcome, DialogRequestId};
 use crate::graphics::{
-    Fill, Frame, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform2D, VectorCanvas,
+    Fill, Frame, Geometry, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform2D, VectorCanvas,
 };
 use crate::platform::WindowHandle;
 use crate::platform::dialogs::{FileDialog, FileFilter};
@@ -86,7 +86,7 @@ enum Glyph {
     Swatch(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Item {
     rect: Rect,
     action: Action,
@@ -823,30 +823,36 @@ impl Widget for DiagramEditor {
         }
         let panels = self.chrome(ctx);
         let focused = self.focused(&panels).map(|i| &i.action);
+        // Buttons still looking the same are not drawn again. Whatever is left here goes.
+        let mut before = std::mem::take(&mut self.layers.borrow_mut().buttons);
         for p in &panels {
             let r = p.rect;
             let radius = CornerRadii::all(t.radii.lg);
             canvas.draw_elevation_shadow(r, radius, 1, t.mode);
             canvas.fill_rounded_rect(r, radius, t.palette.surface_overlay);
             canvas.stroke_rounded_rect(r, radius, 1., t.palette.border);
-            let mut frame = Frame::new(r.size(), ctx.scale_factor);
-            for it in p.items.iter().filter(|i| i.shown) {
-                let local = Rect::new(
-                    it.rect.x - r.x,
-                    it.rect.y - r.y,
-                    it.rect.width,
-                    it.rect.height,
-                );
-                draw_item(
-                    &mut frame,
-                    it,
-                    local,
-                    t,
-                    self.hover.as_ref() == Some(&it.action),
-                    self.pressed.as_ref() == Some(&it.action),
-                );
-            }
-            frame.into_geometry().paint(canvas, Point::new(r.x, r.y));
+            let has = |a: &Option<Action>| {
+                let shown = |i: &&Item| i.shown && Some(&i.action) == a.as_ref();
+                p.items.iter().find(shown).map(|i| i.action.clone())
+            };
+            let key = ButtonsKey {
+                rect: r,
+                items: p.items.clone(),
+                hover: has(&self.hover),
+                pressed: has(&self.pressed),
+                theme: t.clone(),
+                scale: ctx.scale_factor,
+                fonts: crate::font::generation(),
+            };
+            let layers = &mut *self.layers.borrow_mut();
+            let kept = before.iter().position(|(k, _)| *k == key);
+            let (key, geometry) = kept.map(|i| before.swap_remove(i)).unwrap_or_else(|| {
+                layers.chrome_builds += 1;
+                let geometry = draw_buttons(&key, t);
+                (key, geometry)
+            });
+            geometry.paint(canvas, Point::new(r.x, r.y));
+            layers.buttons.push((key, geometry));
             if p.max_scroll > 0. {
                 // Scroll position, in the panel's right padding.
                 let track = r.height - 2. * t.spacing.s1_5;
@@ -1119,6 +1125,35 @@ fn line_path(pts: &[(f32, f32)], r: Rect, close: bool) -> Path {
         b.close();
     }
     b.build()
+}
+
+/// What the buttons of one panel look like.
+#[derive(Clone, PartialEq)]
+pub(super) struct ButtonsKey {
+    rect: Rect,
+    items: Vec<Item>,
+    hover: Option<Action>,
+    pressed: Option<Action>,
+    theme: crate::Theme,
+    scale: f32,
+    fonts: u64,
+}
+
+fn draw_buttons(key: &ButtonsKey, t: &crate::Theme) -> Geometry {
+    let r = key.rect;
+    let mut frame = Frame::new(r.size(), key.scale);
+    for it in key.items.iter().filter(|i| i.shown) {
+        let local = Rect::new(
+            it.rect.x - r.x,
+            it.rect.y - r.y,
+            it.rect.width,
+            it.rect.height,
+        );
+        let hover = key.hover.as_ref() == Some(&it.action);
+        let pressed = key.pressed.as_ref() == Some(&it.action);
+        draw_item(&mut frame, it, local, t, hover, pressed);
+    }
+    frame.into_geometry()
 }
 
 fn draw_item(f: &mut Frame, it: &Item, r: Rect, t: &crate::Theme, hover: bool, pressed: bool) {
@@ -1629,6 +1664,46 @@ mod tests {
         host.widget.state_mut().pan_by(10., 0.);
         host.render();
         assert_eq!(host.widget.layers.borrow().scene_builds, builds + 1);
+    }
+
+    #[test]
+    fn a_blinking_caret_does_not_draw_the_tool_buttons_again() {
+        let mut host = HeadlessHost::new(
+            DiagramEditor::new(),
+            Theme::default_dark(),
+            1000,
+            640,
+            1.,
+            false,
+        );
+        host.layout();
+        host.widget.state_mut().set_tool(Tool::Text);
+        let pos = Point::new(500., 320.);
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            host.dispatch(&event);
+        }
+        let solid = host.render();
+        let builds = host.widget.layers.borrow().chrome_builds;
+        assert!(builds > 0);
+        host.step_tick(600.);
+        assert_ne!(solid.data, host.render().data, "the caret blinks");
+        assert_eq!(host.widget.layers.borrow().chrome_builds, builds);
+        // A button that looks different is drawn again, and only its own panel.
+        let tools = host.widget.chrome(&host.context());
+        host.dispatch(&Event::PointerMove(tools[0].items[1].rect.center()));
+        host.render();
+        assert_eq!(host.widget.layers.borrow().chrome_builds, builds + 1);
     }
 
     #[test]

@@ -3053,6 +3053,7 @@ impl DiagramState {
             grid: self.grid(),
             grid_color: theme.palette.border_subtle,
             images: self.images_revision,
+            fonts: crate::font::generation(),
         };
         let fresh = layers.scene.as_ref().is_some_and(|(k, drawn, _)| {
             *k == key
@@ -3293,6 +3294,8 @@ struct SceneKey {
     grid: Option<f64>,
     grid_color: Color,
     images: u64,
+    /// Text drawn before a font finished loading is drawn again.
+    fonts: u64,
 }
 
 #[derive(PartialEq)]
@@ -3312,8 +3315,12 @@ struct OverlayKey {
 pub(super) struct Layers {
     scene: Option<(SceneKey, Vec<Element>, Geometry)>,
     overlay: Option<(OverlayKey, Geometry)>,
+    /// The buttons of each panel on screen, drawn by the widget.
+    pub(super) buttons: Vec<(super::widget::ButtonsKey, Geometry)>,
     /// How often the scene layer has been rasterized.
     pub(super) scene_builds: u64,
+    /// How often the buttons of a panel have been rasterized.
+    pub(super) chrome_builds: u64,
 }
 
 /// The [`CanvasProgram`] of the diagram editor.
