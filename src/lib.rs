@@ -118,6 +118,15 @@ pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
+pub use widgets::agent::workbench::{
+    AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
+    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
+    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
+    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
+    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
+    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
+    ToolEffect, ToolPermission, VariableKind,
+};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,

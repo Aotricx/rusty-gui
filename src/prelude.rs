@@ -96,6 +96,15 @@ pub use crate::tree::{
     DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree, WidgetOperation,
 };
 pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
+pub use crate::widgets::agent::workbench::{
+    AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
+    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
+    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
+    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
+    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
+    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
+    ToolEffect, ToolPermission, VariableKind,
+};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,

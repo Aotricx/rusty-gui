@@ -1,4 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -420,6 +420,10 @@ mod browser;
 mod characters;
 #[path = "gallery/workspace.rs"]
 mod workspace;
+// The whole file is shared with the `ai_workbench` example, which shows more states.
+#[path = "gallery/workbench.rs"]
+#[allow(dead_code)]
+mod workbench;
 
 fn sample(w: impl Widget + 'static) -> Item {
     Item::Owned(Box::new(w))
@@ -1266,6 +1270,7 @@ impl GalleryApp {
                 ],
                 [vec![], vec![]],
                 characters::page(),
+                [vec![], vec![]],
             ],
             active_theme,
             header: PageHeader::new("rusty-gui Gallery"),
@@ -1690,6 +1695,12 @@ impl Widget for GalleryApp {
                 "",
                 vec![full(Item::Browser(Box::new(browser::sample(t))))],
             ));
+        }
+        if page == 14 && self.pages[page][0].is_empty() {
+            for (i, (_, make)) in workbench::SAMPLES.into_iter().enumerate() {
+                let sample = Item::Ambient(make(), Rect::ZERO);
+                self.pages[page][usize::from(i > 5)].push(panel("", vec![full(sample)]));
+            }
         }
         let centered = matches!(page, 5 | 8 | 9 | 10);
         let single = single || centered || page == 12;

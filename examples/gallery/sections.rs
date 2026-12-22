@@ -1,5 +1,5 @@
 // Stable route, full caption and narrow caption.
-pub(crate) const SECTIONS: [(&str, &str, &str); 14] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 15] = [
     ("themes", "Themes", "Style"),
     ("controls", "Controls", "Input"),
     ("surfaces", "Surfaces", "Cards"),
@@ -14,4 +14,5 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 14] = [
     ("code", "Code", "Code"),
     ("browser", "Browser", "Tree"),
     ("characters", "Characters", "Pals"),
+    ("workbench", "AI", "AI"),
 ];

@@ -35,6 +35,7 @@ pub mod suggestions;
 pub mod test_results;
 pub mod tool_call;
 pub mod voice_session;
+pub mod workbench;
 
 pub use activity_indicator::{ActivityIndicator, IndicatorSize, IndicatorStyle};
 pub use agent_avatar::{AgentAvatar, PATTERN_CELLS, agent_avatar_hues, agent_avatar_pattern};

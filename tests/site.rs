@@ -170,7 +170,7 @@ fn example_links_to_all_gallery_sections_without_a_script() {
         .render_external("./site.css")
         .unwrap();
     assert!(markup.contains(r#"<form method="get" action="./index.html">"#));
-    assert_eq!(markup.matches("<option ").count(), 14);
+    assert_eq!(markup.matches("<option ").count(), 15);
     for key in [
         "themes",
         "controls",
@@ -186,6 +186,7 @@ fn example_links_to_all_gallery_sections_without_a_script() {
         "code",
         "browser",
         "characters",
+        "workbench",
     ] {
         assert!(markup.contains(&format!(r#"<option value="{key}">"#)));
     }

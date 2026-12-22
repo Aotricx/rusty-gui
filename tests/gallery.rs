@@ -113,6 +113,8 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("desktop", "DesktopView"),
                 ("code", "ThreadSidebar"),
                 ("browser", "FileBrowser"),
+                ("characters", "Companion"),
+                ("workbench", "ResponseCompare"),
             ] {
                 let mut host = mount(section, mode, compact);
                 if compact && matches!(section, "runs" | "desktop" | "browser") {
@@ -653,6 +655,8 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
                     "code",
                     "desktop",
                     "browser",
+                    "characters",
+                    "workbench",
                 ] {
                     let mut host = mount(section, mode, compact);
                     host.width = width;
