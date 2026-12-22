@@ -122,11 +122,13 @@ impl CostMeter {
         self.set_days(spent, period);
         self
     }
-    /// Replaces the daily amounts.
+    /// Replaces the daily amounts. The day being read stays.
     pub fn set_days(&mut self, spent: Vec<f64>, period: usize) {
         self.days = spent.into_iter().take(MAX_DAYS).map(money).collect();
         self.period = period.clamp(self.days.len(), MAX_DAYS);
-        self.day = None;
+        // Someone who reads a day keeps it while new amounts come in.
+        let last = self.period.checked_sub(1);
+        self.day = self.day.and_then(|d| Some(d.min(last?)));
     }
     /// Names of the days in the period. Without them days are counted.
     #[must_use]
@@ -231,16 +233,7 @@ impl CostMeter {
         }
     }
     fn amount(&self, v: f64) -> String {
-        let c = &self.currency;
-        if v >= 1e6 {
-            format!("{c}{:.1}M", v / 1e6)
-        } else if v >= 1e4 {
-            format!("{c}{v:.0}")
-        } else if v > 0. && v < 0.01 {
-            format!("under {c}0.01")
-        } else {
-            format!("{c}{v:.2}")
-        }
+        super::money(&self.currency, v)
     }
     fn verdict(&self) -> String {
         match self.outlook() {

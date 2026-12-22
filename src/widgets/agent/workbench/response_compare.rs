@@ -4,8 +4,8 @@ use super::super::common::{
 };
 use super::marked::{Mark, line_count, marked};
 use super::{
-    MAX_TEXT, bar, bounded, button_row, button_width, count, duration, one_line, status_line,
-    target_gap, width_of,
+    MAX_TEXT, bar, bounded, button_row, button_width, count, distinct, duration, money, one_line,
+    status_line, target_gap, width_of,
 };
 use crate::{
     AccessRole, Event, EventResponse, FontWeight, IconName, Key, Point, Rect, Semantics, UiContext,
@@ -76,7 +76,7 @@ impl AnswerState {
 }
 
 /// One model's answer in a [`ResponseCompare`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComparedAnswer {
     id: String,
     model: String,
@@ -185,9 +185,11 @@ pub struct ResponseCompare {
 }
 
 impl ResponseCompare {
-    /// Compares up to four answers; more are left out.
+    /// Compares up to four answers; more are left out. An id counts once: the later of two
+    /// answers takes the place of the earlier one.
     #[must_use]
-    pub fn new(mut answers: Vec<ComparedAnswer>) -> Self {
+    pub fn new(answers: Vec<ComparedAnswer>) -> Self {
+        let mut answers = distinct(answers, |a| &a.id);
         answers.truncate(MAX_ANSWERS);
         let mut this = Self {
             shell: Shell::new(),
@@ -238,16 +240,27 @@ impl ResponseCompare {
         }
         self.compare();
     }
-    /// Changes how far an answer is. Back to `Waiting` clears its text, time and cost.
+    /// Changes how far an answer is. Back to `Waiting` clears its text, time and cost, and takes
+    /// back a vote: it was about the answer that is gone.
     pub fn set_state(&mut self, id: &str, state: AnswerState) {
         if let Some(a) = self.answers.iter_mut().find(|a| a.id == id) {
             if state == AnswerState::Waiting {
+                let gone = a.state != AnswerState::Waiting || !a.text.is_empty();
                 a.text.clear();
                 (a.duration_ms, a.cost) = (None, None);
+                if gone && self.vote.take().is_some() {
+                    self.events.push_back(CompareEvent::Voted(None));
+                }
             }
             a.state = state;
         }
         self.compare();
+    }
+    /// The text of an answer as it is shown, `None` when there is no such answer.
+    #[must_use]
+    pub fn text(&self, id: &str) -> Option<&str> {
+        let answer = self.answers.iter().find(|a| a.id == id);
+        answer.map(|a| a.text.as_str())
     }
     /// Sets time and cost once they are known.
     pub fn set_usage(&mut self, id: &str, duration_ms: u64, dollars: f64) {
@@ -576,7 +589,7 @@ impl ResponseCompare {
             row("Time", &time, show, "fastest");
         }
         if self.answers.iter().any(|a| a.cost.is_some()) {
-            let show = self.answers[i].cost.map_or("–".into(), dollars);
+            let show = self.answers[i].cost.map_or("–".into(), |c| money("$", c));
             row("Cost", &cost, show, "cheapest");
         }
         if y > r.y {
@@ -625,19 +638,6 @@ impl ResponseCompare {
 /// `A` for the first answer.
 fn letter(i: usize) -> &'static str {
     ["A", "B", "C", "D"].get(i).copied().unwrap_or("?")
-}
-
-/// `$0.0042`, with more digits for less money.
-fn dollars(v: f64) -> String {
-    if v == 0. {
-        "$0".into()
-    } else if v < 0.01 {
-        format!("${v:.4}")
-    } else if v < 1. {
-        format!("${v:.3}")
-    } else {
-        format!("${v:.2}")
-    }
 }
 
 /// A check mark in front of a centered label.

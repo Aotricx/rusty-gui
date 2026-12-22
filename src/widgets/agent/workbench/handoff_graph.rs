@@ -1,17 +1,19 @@
 //! [`HandoffGraph`]: agents and the work passing between them.
 use super::super::common::{Chrome, Cmd, Doc, Metrics, Model, Shell, Stop, metrics, model_widget};
-use super::{MAX_TEXT, bounded, count, one_line, status_line, target_gap, width_of};
+use super::{MAX_TEXT, bounded, count, named, one_line, status_line, target_gap, width_of};
 use crate::{
     AccessRole, Canvas, Color, CornerRadii, Event, EventResponse, FontWeight, Insets, Key, Point,
     Rect, Semantics, Theme, UiContext, font,
     widgets::{ActivityState, ButtonVariant},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Most agents drawn. The widget says how many it leaves out.
 const MAX_AGENTS: usize = 48;
 /// Most handoffs kept; the oldest go first.
 const MAX_HANDOFFS: usize = 400;
+/// Most exchanges of one agent that are written out.
+const EXCHANGES: usize = 6;
 /// Time a parcel takes from one agent to the next.
 const TRAVEL_MS: f32 = 2000.;
 
@@ -35,7 +37,7 @@ pub enum HandoffState {
 }
 
 /// One agent of a [`HandoffGraph`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandoffAgent {
     id: String,
     name: String,
@@ -49,7 +51,7 @@ impl HandoffAgent {
     pub fn new(id: impl Into<String>, name: impl AsRef<str>) -> Self {
         Self {
             id: id.into(),
-            name: one_line(name.as_ref()),
+            name: named(name.as_ref(), "Unnamed agent"),
             task: String::new(),
             state: ActivityState::Idle,
         }
@@ -69,7 +71,7 @@ impl HandoffAgent {
 }
 
 /// A piece of work one agent gives to another.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handoff {
     from: String,
     to: String,
@@ -122,7 +124,8 @@ pub struct HandoffGraph {
     shell: Shell,
     title: String,
     agents: Vec<HandoffAgent>,
-    left_out: usize,
+    /// Ids of the agents there is no room for.
+    left_out: HashSet<String>,
     handoffs: Vec<Handoff>,
     selected: Option<String>,
     opened: Option<String>,
@@ -161,7 +164,7 @@ impl HandoffGraph {
             shell: Shell::new(),
             title: "Handoffs".into(),
             agents: Vec::new(),
-            left_out: 0,
+            left_out: HashSet::new(),
             handoffs: Vec::new(),
             selected: None,
             opened: None,
@@ -203,7 +206,7 @@ impl HandoffGraph {
         } else if self.agents.len() < MAX_AGENTS {
             self.agents.push(agent);
         } else {
-            self.left_out += 1;
+            self.left_out.insert(agent.id);
         }
     }
     /// Updates what an agent does.
@@ -526,16 +529,23 @@ impl HandoffGraph {
         if !a.task.is_empty() {
             out.push(a.task.clone());
         }
-        out.extend(self.exchanges(i).into_iter().map(|(_, text)| text));
+        let (skipped, last) = self.exchanges(i);
+        if skipped > 0 {
+            out.push(earlier(skipped));
+        }
+        out.extend(last.into_iter().map(|(_, text)| text));
         out.join(". ")
     }
-    /// What agent `i` got and gave, newest last, as sentences.
-    fn exchanges(&self, i: usize) -> Vec<(HandoffState, String)> {
+    /// What agent `i` got and gave most recently, newest last, as sentences, and how many
+    /// exchanges came before. This runs for every agent and frame, so it writes only what fits.
+    fn exchanges(&self, i: usize) -> (usize, Vec<(HandoffState, String)>) {
         let id = &self.agents[i].id;
         let name = |id: &str| self.agent(id).map_or("an agent", |k| &self.agents[k].name);
-        self.handoffs
-            .iter()
-            .filter(|h| h.from != h.to && (h.from == *id || h.to == *id))
+        let mine = |h: &&Handoff| h.from != h.to && (h.from == *id || h.to == *id);
+        let skipped = self.handoffs.iter().filter(mine).count();
+        let skipped = skipped.saturating_sub(EXCHANGES);
+        let last = self.handoffs.iter().filter(mine).skip(skipped);
+        let last = last
             .map(|h| {
                 let what = &h.what;
                 let text = if h.from == *id {
@@ -557,7 +567,8 @@ impl HandoffGraph {
                 };
                 (h.state, text)
             })
-            .collect()
+            .collect();
+        (skipped, last)
     }
     fn summary(&self) -> String {
         if self.agents.is_empty() {
@@ -664,19 +675,13 @@ impl HandoffGraph {
         if !a.task.is_empty() {
             yy += d.para(ix, yy, iw, &a.task, m.copy, p.muted) + s.s2;
         }
-        let all = self.exchanges(i);
-        let skipped = all.len().saturating_sub(6);
+        let (skipped, all) = self.exchanges(i);
         if skipped > 0 {
             let line = Rect::new(ix, yy, iw, font::line_height(m.label));
-            d.text(
-                line,
-                &format!("{skipped} earlier handoffs"),
-                m.label,
-                p.muted,
-            );
+            d.text(line, &earlier(skipped), m.label, p.muted);
             yy += line.height + s.s1_5;
         }
-        for (k, (state, text)) in all.iter().skip(skipped).enumerate() {
+        for (k, (state, text)) in all.iter().enumerate() {
             let glyph = match state {
                 HandoffState::Waiting => ActivityState::Queued,
                 HandoffState::Passing => ActivityState::Working,
@@ -707,6 +712,10 @@ impl HandoffGraph {
         d.cmds.insert(from, back);
         r.height
     }
+}
+
+fn earlier(n: usize) -> String {
+    count(n, "earlier handoff", "earlier handoffs")
 }
 
 /// Points along a cubic curve, as many as its bend needs to look round.
@@ -973,8 +982,11 @@ impl Model for HandoffGraph {
             y += line;
         }
         y += plan.height;
-        if self.left_out > 0 {
-            let text = format!("{} more agents are not shown", self.left_out);
+        if !self.left_out.is_empty() {
+            let text = match self.left_out.len() {
+                1 => "1 more agent is not shown".to_owned(),
+                n => format!("{n} more agents are not shown"),
+            };
             let r = Rect::new(x, y + s.s2, iw, font::line_height(m.label));
             d.text(r, &text, m.label, p.muted);
             d.stop(Stop::new(NOTE, r, &text).passive(AccessRole::StaticText));

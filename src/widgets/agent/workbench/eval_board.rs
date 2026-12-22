@@ -1,6 +1,9 @@
 //! [`EvalBoard`]: test cases by models, with scores, their uncertainty and what got worse.
 use super::super::common::{Chrome, Doc, Metrics, Model, Shell, Stop, metrics, model_widget};
-use super::{MAX_TEXT, bounded, button_row, count, one_line, percent, status_line, unit, width_of};
+use super::{
+    MAX_TEXT, bounded, button_row, count, distinct, named, one_line, percent, status_line, unit,
+    width_of,
+};
 use crate::{
     AccessRole, AccessSort, Canvas, CornerRadii, EventResponse, FontWeight, IconName, Point, Rect,
     Semantics, Theme, UiContext, font, widgets::ButtonVariant,
@@ -44,11 +47,11 @@ pub struct EvalScore {
 }
 
 impl EvalScore {
-    /// A finished score.
+    /// A finished score. A value that is not a number is no score, like [`running`](Self::running).
     #[must_use]
     pub fn new(value: f32) -> Self {
         Self {
-            value: Some(unit(value)),
+            value: (!value.is_nan()).then(|| unit(value)),
             interval: None,
             baseline: None,
         }
@@ -120,7 +123,7 @@ impl EvalScore {
 }
 
 /// One test case of an [`EvalBoard`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EvalCase {
     id: String,
     name: String,
@@ -136,7 +139,7 @@ impl EvalCase {
     pub fn new(id: impl Into<String>, name: impl AsRef<str>) -> Self {
         Self {
             id: id.into(),
-            name: one_line(name.as_ref()),
+            name: named(name.as_ref(), "Unnamed case"),
             group: String::new(),
             question: String::new(),
             scores: Vec::new(),
@@ -235,7 +238,8 @@ impl EvalBoard {
             models: models
                 .into_iter()
                 .take(MAX_MODELS)
-                .map(|m| one_line(m.as_ref()))
+                .zip(1..)
+                .map(|(m, n)| named(m.as_ref(), &format!("Model {n}")))
                 .collect(),
             cases: Vec::new(),
             only_worse: false,
@@ -251,10 +255,10 @@ impl EvalBoard {
         self.title = one_line(title.as_ref());
         self
     }
-    /// Sets the cases.
+    /// Sets the cases. An id counts once: the later of two cases takes the place of the earlier.
     #[must_use]
     pub fn with_cases(mut self, cases: Vec<EvalCase>) -> Self {
-        self.cases = cases;
+        self.cases = distinct(cases, |c| &c.id);
         self
     }
     /// Opens a case.
@@ -446,14 +450,19 @@ impl EvalBoard {
         }
         let mut any = false;
         for (k, name) in self.models.iter().enumerate() {
-            let Some(score) = case.score(k).filter(|s| s.value.is_some()) else {
+            let output = case.outputs.get(k).map_or("", String::as_str);
+            let score = case.score(k).and_then(|s| s.value);
+            if score.is_none() && output.is_empty() {
                 continue;
-            };
+            }
             any = true;
             let button = "Open run";
             let bw = super::button_width(button, m, ctx);
             let head = Rect::new(ix, yy, (iw - bw - s.s2).max(1.), m.row);
-            let title = format!("{name}, {}", percent(score.value.unwrap_or(0.)));
+            let title = match score {
+                Some(v) => format!("{name}, {}", percent(v)),
+                None => format!("{name}, no score yet"),
+            };
             d.strong(head, &title, m.copy, p.text);
             d.stop(
                 Stop::new(
@@ -465,7 +474,6 @@ impl EvalBoard {
                 .chrome(Chrome::Button(ButtonVariant::Ghost)),
             );
             yy += m.row;
-            let output = case.outputs.get(k).map_or("", String::as_str);
             let (text, ink) = if output.is_empty() {
                 ("The answer was not kept.", p.muted)
             } else {
@@ -810,7 +818,7 @@ impl Model for EvalBoard {
         }
         let hidden = visible.len().saturating_sub(self.shown);
         if hidden > 0 {
-            let name = format!("Show {hidden} more");
+            let name = format!("Show {} more", hidden.min(PAGE));
             let (rects, used) = button_row(x, y, iw, &[&name], &m, ctx);
             if let Some(r) = rects.first() {
                 let look = Chrome::Button(ButtonVariant::Ghost);
@@ -829,7 +837,7 @@ impl Model for EvalBoard {
                 self.only_worse = !self.only_worse;
                 self.shown = PAGE;
             }
-            MORE => self.shown = usize::MAX,
+            MORE => self.shown += PAGE,
             COLUMN..RUN => {
                 let k = (key - COLUMN) as usize;
                 self.sort = match self.sort {

@@ -238,3 +238,41 @@ fn its_height_stays_right_while_a_gap_has_the_keyboard() {
     assert_eq!(at_once, height(&mut h));
     assert!(at_once < with_options, "a text has no row of options");
 }
+
+#[test]
+fn the_prompt_says_exactly_what_the_gaps_show() {
+    let start = PromptVariable::new("b").with_value("one\r\ntwo");
+    let mut t = PromptTemplate::new("{{a}} and {{b}}").with_variable(start);
+    t.set_value("a", "x\ny\u{202e}z");
+    let shown = "x y<U+202E>z and one two";
+    assert_eq!(t.rendered().as_deref(), Some(shown));
+    assert_eq!(t.value("a"), Some("x y<U+202E>z"));
+    let mut h = host(t);
+    assert!(drawn(&mut h).iter().all(|(t, _)| !t.contains('\u{202e}')));
+}
+
+#[test]
+fn a_gap_without_words_still_has_a_name() {
+    let empty = PromptVariable::new("tone")
+        .with_label(" ")
+        .with_choices(["", "formal"]);
+    let mut h = host(PromptTemplate::new("Be {{tone}}").with_variable(empty));
+    assert!(find(&mut h, "tone").is_some());
+    assert!(h.audit().is_empty());
+    assert!(find(&mut h, "formal").is_some());
+}
+
+#[test]
+fn enter_while_composing_stays_in_the_gap() {
+    let mut h = host(template());
+    click_on(&mut h, "Guest");
+    h.dispatch(&Event::Ime(rusty_gui::ImeEvent::Preedit {
+        text: "に".into(),
+        selection: None,
+        replacement: None,
+    }));
+    keys(&mut h, &[Key::Enter]);
+    type_text(&mut h, "Ada");
+    assert!(h.widget.value("name").is_some_and(|v| v.contains("Ada")));
+    assert_eq!(h.widget.value("topic"), Some(""));
+}

@@ -3,9 +3,9 @@ use super::super::common::{
     Chrome, Doc, Metrics, Model, Shell, Stop, metrics, model_widget, tick_phase,
 };
 use super::{
-    MAX_TEXT, bounded, button_row, button_width, count,
+    MAX_TEXT, bounded, button_row, button_width, count, distinct,
     marked::{Mark, line_count, marked, matches_in},
-    one_line, percent, status_line, tag, tag_width, target_gap, unit, width_of,
+    named, one_line, percent, status_line, tag, tag_width, target_gap, unit, width_of,
 };
 use crate::{
     AccessRole, CornerRadii, EventResponse, FontWeight, IconName, Point, Rect, Semantics,
@@ -51,7 +51,7 @@ impl PassageUse {
 }
 
 /// A piece of a document a search returned.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Passage {
     id: String,
     source: String,
@@ -69,7 +69,7 @@ impl Passage {
     pub fn new(id: impl Into<String>, source: impl AsRef<str>, text: impl AsRef<str>) -> Self {
         Self {
             id: id.into(),
-            source: one_line(source.as_ref()),
+            source: named(source.as_ref(), "Unnamed source"),
             place: String::new(),
             text: bounded(text.as_ref(), MAX_TEXT),
             reason: String::new(),
@@ -149,13 +149,14 @@ pub struct RetrievalView {
 }
 
 impl RetrievalView {
-    /// Shows the passages a search for `query` returned.
+    /// Shows the passages a search for `query` returned. An id counts once: the later of two
+    /// passages takes the place of the earlier one.
     #[must_use]
     pub fn new(query: impl AsRef<str>, passages: Vec<Passage>) -> Self {
         Self {
             shell: Shell::new(),
             query: one_line(query.as_ref()),
-            passages,
+            passages: distinct(passages, |p| &p.id),
             filter: None,
             open: None,
             searching: false,
@@ -186,9 +187,12 @@ impl RetrievalView {
     pub fn set_searching(&mut self, searching: bool) {
         self.searching = searching;
     }
-    /// Adds a passage while results arrive.
+    /// Adds a passage while results arrive, or replaces the one with the same id.
     pub fn push(&mut self, passage: Passage) {
-        self.passages.push(passage);
+        match self.passages.iter_mut().find(|p| p.id == passage.id) {
+            Some(old) => *old = passage,
+            None => self.passages.push(passage),
+        }
     }
     /// Updates how far a passage got.
     pub fn set_use(&mut self, id: &str, usage: PassageUse) {

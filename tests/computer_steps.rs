@@ -167,3 +167,82 @@ fn reduced_motion_steps_without_gliding() {
 fn pictures_stay_on_the_gpu() {
     assert_gpu(&mut host(view()));
 }
+
+#[test]
+fn enter_on_a_button_that_ends_never_stops_the_agent() {
+    let mut h = host(view().with_running(true));
+    h.widget.select(3);
+    fit(&mut h);
+    click_on(&mut h, "Next step");
+    keys(&mut h, &[Key::Enter; 6]);
+    let mut got = Vec::new();
+    while let Some(e) = h.widget.take_event() {
+        got.push(e);
+    }
+    assert_eq!(
+        got,
+        [
+            ComputerStepsEvent::Selected(4),
+            ComputerStepsEvent::Selected(5)
+        ]
+    );
+    // The same for a button that disappears; Tab goes on from its place.
+    h.widget.select(1);
+    fit(&mut h);
+    click_on(&mut h, "Show the newest step");
+    assert_eq!(h.widget.take_event(), Some(ComputerStepsEvent::Selected(5)));
+    keys(&mut h, &[Key::Enter, Key::Character(' ')]);
+    assert_eq!(h.widget.take_event(), None);
+    keys(&mut h, &[Key::ArrowLeft]);
+    assert_eq!(h.widget.take_event(), Some(ComputerStepsEvent::Selected(4)));
+}
+
+#[test]
+fn a_pause_in_the_middle_of_a_glide_leaves_the_picture_of_the_step() {
+    for ms in [100., 400.] {
+        let mut h = host(view());
+        h.widget.select(4);
+        h.widget.play();
+        fit(&mut h);
+        run(&mut h, 1600. + ms);
+        h.widget.pause();
+        fit(&mut h);
+        run(&mut h, 100.);
+        let paused = h.render();
+        let mut still = host(view());
+        still.widget.select(5);
+        fit(&mut still);
+        assert!(same_pixels(&paused, &still.render()), "after {ms} ms");
+        assert_still(&mut h);
+    }
+}
+
+#[test]
+fn a_new_step_is_announced_once() {
+    let mut h = host(view().with_running(true));
+    let said = announced(&mut h, |h| {
+        h.widget
+            .push(ComputerStep::new(StepAction::Click("Save".into())));
+    });
+    assert_eq!(said, ["Step 7 of 7, clicked “Save”"]);
+    let said = announced(&mut h, |h| h.widget.set_running(false));
+    assert_eq!(said, ["Not working"]);
+}
+
+#[test]
+fn dropping_old_steps_keeps_the_focus_on_its_step() {
+    let many = |n: usize| {
+        let step = |i| ComputerStep::new(StepAction::Click(format!("Button {i}")));
+        (0..n).map(step).collect::<Vec<_>>()
+    };
+    let mut h = host(ComputerSteps::new(many(500)));
+    h.widget.select(250);
+    fit(&mut h);
+    let id = node(&mut h, "Step 252, clicked").id;
+    h.widget
+        .push(ComputerStep::new(StepAction::Click("Last".into())));
+    fit(&mut h);
+    assert_eq!(node(&mut h, "Step 252, clicked").id, id);
+    click_on(&mut h, "Step 252, clicked");
+    assert_eq!(h.widget.current(), Some(251));
+}

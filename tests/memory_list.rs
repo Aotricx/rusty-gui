@@ -245,3 +245,113 @@ fn a_forgotten_memory_is_not_counted_until_it_is_brought_back() {
     click_on(&mut h, "Undo");
     assert!(says(&mut h, "3 memories"), "{:?}", drawn(&mut h));
 }
+
+#[test]
+fn an_expiry_above_leaves_focus_and_clock_with_their_memory() {
+    let mut h = host(list());
+    h.widget.forget("m1");
+    fit(&mut h);
+    run(&mut h, 4_000.);
+    h.widget.forget("m2");
+    fit(&mut h);
+    let undo = |h: &mut HeadlessHost<MemoryList>| {
+        let tree = h.accessibility_tree();
+        let about = "Brings back: Works in the Lisbon";
+        let of = |d: &Option<String>| d.as_ref().is_some_and(|d| d.starts_with(about));
+        tree.iter().find(|n| of(&n.description)).cloned()
+    };
+    let at = undo(&mut h).map(|n| n.bounds.center());
+    h.dispatch(&Event::PointerMove(at.unwrap_or(Point::ZERO)));
+    run(&mut h, 4_100.);
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Forgotten("m1".into()))
+    );
+    // The pointer is still on the second one, whose clock stands however long it takes.
+    h.layout();
+    assert!(undo(&mut h).is_some());
+    h.widget.push(MemoryEntry::new("m4", "New"));
+    run(&mut h, 9_000.);
+    assert_eq!(h.widget.take_event(), None);
+}
+
+#[test]
+fn an_untouched_edit_changes_nothing_and_lines_stay_apart() {
+    let text = "likes tea\nhates coffee";
+    let mut h = host(MemoryList::new(vec![MemoryEntry::new("a", text)]).with_open("a"));
+    click_on(&mut h, "Edit");
+    keys(&mut h, &[Key::Enter]);
+    assert_eq!(h.widget.take_event(), None);
+    assert!(find(&mut h, text).is_some());
+    click_on(&mut h, "Edit");
+    type_text(&mut h, "!");
+    keys(&mut h, &[Key::Enter]);
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Edited(
+            "a".into(),
+            "likes tea hates coffee!".into()
+        ))
+    );
+}
+
+#[test]
+fn a_memory_longer_than_the_editor_allows_can_be_shortened() {
+    let long = "a".repeat(6_000);
+    let mut h = host(MemoryList::new(vec![MemoryEntry::new("a", &long)]).with_open("a"));
+    click_on(&mut h, "Edit");
+    assert!(find(&mut h, "This text is too long.").is_none());
+    keys(&mut h, &[Key::Backspace, Key::Enter]);
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Edited("a".into(), long[1..].into()))
+    );
+}
+
+#[test]
+fn escape_and_enter_belong_to_an_input_method_while_it_composes() {
+    let mut h = host(list().with_open("m2"));
+    click_on(&mut h, "Edit");
+    let compose = |h: &mut HeadlessHost<MemoryList>| {
+        h.dispatch(&Event::Ime(rusty_gui::ImeEvent::Preedit {
+            text: "に".into(),
+            selection: None,
+            replacement: None,
+        }));
+        h.layout();
+    };
+    compose(&mut h);
+    keys(&mut h, &[Key::Escape]);
+    assert!(find(&mut h, "Save").is_some(), "the edit goes on");
+    compose(&mut h);
+    keys(&mut h, &[Key::Enter]);
+    assert!(find(&mut h, "Save").is_some(), "the edit goes on");
+    assert_eq!(h.widget.take_event(), None);
+}
+
+#[test]
+fn forgetting_is_announced_once() {
+    let mut h = host(list());
+    let said = announced(&mut h, |h| h.widget.forget("m1"));
+    assert_eq!(said, ["2 memories. Undo brings back 1 forgotten memory"]);
+    h.dispatch(&Event::PointerMove(Point::new(-5., -5.)));
+    let said = announced(&mut h, |h| {
+        run(h, 3_000.);
+    });
+    assert!(said.is_empty(), "{said:?}");
+}
+
+#[test]
+fn an_id_counts_once_and_a_long_list_unfolds_by_pages() {
+    let mut twice = memories();
+    twice.push(MemoryEntry::new("m2", ""));
+    let mut h = host(MemoryList::new(twice).with_open("m2"));
+    assert_distinct(&mut h);
+    assert_eq!(h.widget.visible_ids().len(), 3);
+    assert!(find(&mut h, "Empty memory").is_some());
+    let many = (0..200).map(|i| MemoryEntry::new(format!("{i}"), format!("fact {i}.")));
+    let mut h = host(MemoryList::new(many.collect()));
+    click_on(&mut h, "Show 40 more");
+    assert!(find(&mut h, "fact 79.").is_some());
+    assert!(find(&mut h, "fact 80.").is_none());
+}

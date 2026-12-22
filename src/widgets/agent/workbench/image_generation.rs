@@ -1,6 +1,9 @@
 //! [`ImageGeneration`]: a picture that comes into being, from a rough field to its variants.
 use super::super::common::{Chrome, Doc, Metrics, Model, Shell, Stop, metrics, model_widget};
-use super::{MAX_TEXT, bar, bounded, button_row, one_line, percent, target_gap, unit, width_of};
+use super::{
+    MAX_TEXT, announce, bar, bounded, button_row, count, one_line, percent, target_gap, unit,
+    width_of,
+};
 use crate::{
     AccessRole, AccessValue, Canvas, CornerRadii, Event, EventResponse, FontWeight, IconName, Key,
     Point, Rect, Semantics, Theme, UiContext, font, scene::ImageData, theme_presets::data_color,
@@ -26,6 +29,7 @@ const USE: u64 = 4;
 const MORE: u64 = 5;
 const PROMPT: u64 = 6;
 const PROGRESS: u64 = 7;
+const NEWS: u64 = 8;
 const VARIANT: u64 = 100;
 
 /// How far a generated picture is.
@@ -166,7 +170,8 @@ impl ImageGeneration {
         self.reveal = REVEAL_MS;
         self
     }
-    /// Changes the state. Drawing again forgets the earlier pictures.
+    /// Changes the state. Drawing again forgets the earlier pictures. `Done` without a picture is
+    /// a failure; [`finish`](Self::finish) hands the pictures over.
     pub fn set_state(&mut self, state: ImageGenerationState) {
         self.state = match state {
             ImageGenerationState::Drawing(f) => {
@@ -178,6 +183,8 @@ impl ImageGeneration {
             ImageGenerationState::Failed(why) => {
                 ImageGenerationState::Failed(bounded(&why, MAX_TEXT))
             }
+            // There is nothing to use, whatever the state says.
+            ImageGenerationState::Done if self.pictures.is_empty() => nothing_came(),
             other => other,
         };
     }
@@ -209,7 +216,7 @@ impl ImageGeneration {
         self.selected = 0;
         self.reveal = 0.;
         self.state = if self.pictures.is_empty() {
-            ImageGenerationState::Failed("No picture came back.".into())
+            nothing_came()
         } else {
             ImageGenerationState::Done
         };
@@ -257,6 +264,19 @@ impl ImageGeneration {
             ImageGenerationState::Done => "Done".into(),
             ImageGenerationState::Stopped => "Stopped".into(),
             ImageGenerationState::Failed(_) => "Failed".into(),
+        }
+    }
+    /// What changed, for someone who does not see the picture. A stop and a failure have their
+    /// own line.
+    fn news(&self) -> Option<String> {
+        match self.state {
+            ImageGenerationState::Waiting => Some("Waiting to draw the picture".into()),
+            ImageGenerationState::Drawing(_) => Some("The picture is being drawn".into()),
+            ImageGenerationState::Done => {
+                let n = self.pictures.len();
+                Some(count(n, "picture is ready", "pictures are ready"))
+            }
+            _ => None,
         }
     }
     fn revealing(&self) -> bool {
@@ -309,6 +329,10 @@ impl ImageGeneration {
             Some((t.border_width(), t.palette.border_subtle)),
         );
     }
+}
+
+fn nothing_came() -> ImageGenerationState {
+    ImageGenerationState::Failed("No picture came back.".into())
 }
 
 /// The layers of a picture that is getting sharper: the rough version it comes from and the finer
@@ -491,6 +515,9 @@ impl Model for ImageGeneration {
             _ => format!("Picture in progress: {}", self.prompt),
         };
         d.stop(Stop::new(STAGE, stage, about).passive(AccessRole::Image));
+        if let Some(says) = self.news() {
+            announce(&mut d, NEWS, stage, &says);
+        }
         y += sh + s.s3;
 
         // Variants.
@@ -584,7 +611,7 @@ impl Model for ImageGeneration {
             d.icon(Rect::new(x, y + s.s0_5, m.icon, m.icon), icon, ink);
             let tx = x + m.icon + s.s2;
             let h = d.para(tx, y, (x + iw - tx).max(1.), text, m.copy, p.text);
-            d.stop(Stop::new(PROGRESS, Rect::new(x, y, iw, h), text).passive(AccessRole::Status));
+            announce(&mut d, NEWS, Rect::new(x, y, iw, h), text);
             y += h + s.s3;
         }
 
