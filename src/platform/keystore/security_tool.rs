@@ -5,6 +5,7 @@
 //! the last stays the same for every build of an app without a team. Secrets go through pipes,
 //! never through arguments, which every user of the computer can list.
 
+use super::file::wipe;
 use super::{KeyStore, KeyStoreError, check_key};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
@@ -15,6 +16,15 @@ const LINE_MAX: usize = 4000;
 // Exit statuses: the low byte of the OSStatus.
 const NOT_FOUND: i32 = 44;
 const NO_KEYCHAIN: i32 = 37;
+
+/// Text with a secret in it, overwritten when it is dropped.
+pub(super) struct Wiped(pub(super) String);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        wipe(&mut std::mem::take(&mut self.0).into_bytes());
+    }
+}
 
 /// Quotes `text` for the tool's command reader.
 pub(super) fn quoted(text: &str) -> Result<String, KeyStoreError> {
@@ -115,13 +125,13 @@ impl KeyStore for SecurityTool {
     /// Saves `value` unless there is an item already, which then stays.
     fn set(&self, key: &str, value: &str) -> Result<(), KeyStoreError> {
         check_key(key)?;
-        let line = format!(
+        let line = Wiped(format!(
             "add-generic-password -s {} -a {} -w {}\n",
             quoted(&self.service)?,
             quoted(key)?,
             quoted(value)?
-        );
-        run_lines(&line)?;
+        ));
+        run_lines(&line.0)?;
         // The status of a command line is not reported reliably, so look.
         match self.get(key)? {
             Some(_) => Ok(()),

@@ -47,7 +47,7 @@ fn random32() -> Result<[u8; 32], KeyStoreError> {
         .map_err(|e| KeyStoreError::Unavailable(e.to_string()))
 }
 
-fn wipe(bytes: &mut [u8]) {
+pub(super) fn wipe(bytes: &mut [u8]) {
     for b in bytes.iter_mut() {
         // SAFETY: valid exclusive reference; volatile so the store is not elided.
         unsafe { std::ptr::write_volatile(b, 0) };

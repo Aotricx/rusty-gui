@@ -571,7 +571,9 @@ fn app_secrets_hold_what_any_store_holds_and_keep_services_apart() {
         (&*read("mail"), &*read("vault")),
         ("of mail", "of the vault")
     );
-    for file in std::fs::read_dir(&dir).unwrap() {
+    let folder = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "one key");
+    for file in std::fs::read_dir(folder.path()).unwrap() {
         let path = file.unwrap().path();
         assert_eq!(path.extension().unwrap(), "secret", "no scratch file stays");
         let raw = std::fs::read(&path).unwrap();
@@ -680,6 +682,166 @@ fn a_lost_key_is_reported_and_the_secret_can_be_entered_again() {
     assert!(matches!(reset.get("a"), Err(KeyStoreError::Corrupt(_))));
     reset.set("a", "again").unwrap();
     assert_eq!(reset.get("a").unwrap().as_deref(), Some("again"));
+}
+
+/// The login Keychain can be missing for a while: another one is the default, or it was reset and
+/// is put back. The security tool answers "not found" in each case.
+#[test]
+fn a_second_key_never_costs_what_the_first_one_sealed() {
+    let dir = scratch("app-second-key");
+    let first = Arc::<Holder>::default();
+    let open = |holder: &Arc<Holder>| {
+        AppSecrets::with_parts(&dir, holder.clone(), Arc::<Earlier>::default()).store("mail")
+    };
+    open(&first).set("a", "one").unwrap();
+    open(&first).set("b", "two").unwrap();
+    let second = Arc::<Holder>::default();
+    let away = open(&second);
+    away.set("a", "while away").unwrap();
+    assert_eq!(away.get("a").unwrap().as_deref(), Some("while away"));
+    assert!(
+        matches!(away.get("b"), Err(KeyStoreError::Corrupt(_))),
+        "unreadable is not the same as never saved"
+    );
+    let back = open(&first);
+    assert_eq!(back.get("a").unwrap().as_deref(), Some("one"));
+    assert_eq!(back.get("b").unwrap().as_deref(), Some("two"));
+    // Deleting leaves no copy under any key.
+    back.delete("a").unwrap();
+    assert_eq!(back.get("a").unwrap(), None);
+    assert_eq!(open(&second).get("a").unwrap(), None);
+}
+
+#[test]
+fn the_original_still_helps_when_the_key_is_lost() {
+    let dir = scratch("app-lost-original");
+    let earlier = Earlier::with(&[("mail", "a", "one", true)]);
+    let open = || AppSecrets::with_parts(&dir, Arc::<Holder>::default(), earlier.clone());
+    assert_eq!(open().move_earlier(None).unwrap().moved.len(), 1);
+    let reset = open();
+    assert_eq!(
+        reset.store("mail").get("a").unwrap().as_deref(),
+        Some("one")
+    );
+}
+
+#[test]
+fn a_file_in_the_place_of_another_is_refused() {
+    let dir = scratch("app-swap");
+    let app = AppSecrets::with_parts(&dir, Arc::<Holder>::default(), Arc::<Earlier>::default());
+    let files = || {
+        let mut found = Vec::new();
+        let mut folders = vec![dir.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    found.push(path);
+                }
+            }
+        }
+        found
+    };
+    app.store("mail").set("a", "of mail").unwrap();
+    let mail = files().pop().unwrap();
+    app.store("vault").set("a", "of the vault").unwrap();
+    let vault = files().into_iter().find(|p| *p != mail).unwrap();
+    std::fs::copy(&mail, &vault).unwrap();
+    let read = app.store("vault").get("a");
+    assert!(matches!(read, Err(KeyStoreError::Corrupt(_))), "{read:?}");
+}
+
+/// An update that is taken back lets the earlier build save again. The next update has to notice.
+#[test]
+fn what_an_earlier_build_saved_after_the_copy_counts() {
+    struct Dated(Arc<Earlier>, Mutex<std::time::SystemTime>);
+    impl EarlierItems for Dated {
+        fn list(&self) -> Result<Vec<EarlierItem>, KeyStoreError> {
+            self.0.list()
+        }
+        fn read(&self, item: &EarlierItem) -> Result<Option<String>, KeyStoreError> {
+            self.0.read(item)
+        }
+        fn saved_at(&self, _: &EarlierItem) -> Option<std::time::SystemTime> {
+            Some(*self.1.lock().unwrap())
+        }
+        fn allow(&self, items: &[EarlierItem], password: &str) -> Result<(), KeyStoreError> {
+            self.0.allow(items, password)
+        }
+        fn remove(&self, item: &EarlierItem) -> Result<(), KeyStoreError> {
+            self.0.remove(item)
+        }
+    }
+    let hour = std::time::Duration::from_secs(3600);
+    let now = std::time::SystemTime::now();
+    let earlier = Earlier::with(&[("mail", "a", "old", true)]);
+    let dated = Arc::new(Dated(earlier.clone(), Mutex::new(now - hour)));
+    let app = AppSecrets::with_parts(scratch("app-back"), Arc::<Holder>::default(), dated.clone());
+    let mail = app.store("mail");
+    assert_eq!(mail.get("a").unwrap().as_deref(), Some("old"));
+    assert!(app.waiting().unwrap().is_empty());
+    {
+        let mut rows = earlier.0.lock().unwrap();
+        (rows[0].1, rows[0].2) = ("newest".into(), false);
+        *dated.1.lock().unwrap() = now + hour;
+    }
+    assert!(matches!(mail.get("a"), Err(KeyStoreError::NeedsPermission)));
+    assert_eq!(app.waiting().unwrap().len(), 1);
+    assert_eq!(app.move_earlier(Some("right")).unwrap().moved.len(), 1);
+    *dated.1.lock().unwrap() = now;
+    assert_eq!(mail.get("a").unwrap().as_deref(), Some("newest"));
+    assert!(app.waiting().unwrap().is_empty());
+}
+
+/// Answers a read slowly enough for a sign-out on another thread to overtake it.
+struct Slow {
+    items: Arc<Earlier>,
+    reading: AtomicBool,
+    gone: AtomicBool,
+}
+
+impl EarlierItems for Slow {
+    fn list(&self) -> Result<Vec<EarlierItem>, KeyStoreError> {
+        self.items.list()
+    }
+    fn read(&self, item: &EarlierItem) -> Result<Option<String>, KeyStoreError> {
+        let value = self.items.read(item);
+        self.reading.store(true, Ordering::SeqCst);
+        for _ in 0..60 {
+            if self.gone.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        value
+    }
+    fn allow(&self, items: &[EarlierItem], password: &str) -> Result<(), KeyStoreError> {
+        self.items.allow(items, password)
+    }
+    fn remove(&self, item: &EarlierItem) -> Result<(), KeyStoreError> {
+        self.items.remove(item)
+    }
+}
+
+#[test]
+fn a_secret_deleted_while_it_is_copied_does_not_come_back() {
+    let slow = Arc::new(Slow {
+        items: Earlier::with(&[("mail", "a", "one", true)]),
+        reading: AtomicBool::new(false),
+        gone: AtomicBool::new(false),
+    });
+    let app = AppSecrets::with_parts(scratch("app-race"), Arc::<Holder>::default(), slow.clone());
+    let reader = app.store("mail");
+    let reading = std::thread::spawn(move || reader.get("a").map(|_| ()));
+    while !slow.reading.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    app.store("mail").delete("a").unwrap();
+    slow.gone.store(true, Ordering::SeqCst);
+    reading.join().unwrap().unwrap();
+    assert_eq!(app.store("mail").get("a").unwrap(), None);
 }
 
 /// Touches the real OS credential store with a throw-away service name and removes

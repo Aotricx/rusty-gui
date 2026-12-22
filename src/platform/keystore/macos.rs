@@ -1,10 +1,11 @@
 //! Keychain generic passwords through Security.framework.
 
-use super::security_tool::{self, quoted, run_lines};
+use super::security_tool::{self, Wiped, quoted, run_lines};
 use super::{EarlierItem, EarlierItems, KeyStore, KeyStoreError, WRONG_PASSWORD, check_key};
 use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 type CFTypeRef = *mut c_void;
 type OSStatus = i32;
@@ -50,6 +51,8 @@ unsafe extern "C" {
     fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     fn CFGetTypeID(value: CFTypeRef) -> usize;
     fn CFStringGetTypeID() -> usize;
+    fn CFDateGetTypeID() -> usize;
+    fn CFDateGetAbsoluteTime(date: CFTypeRef) -> f64;
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -63,6 +66,7 @@ unsafe extern "C" {
     static kSecMatchLimit: CFTypeRef;
     static kSecMatchLimitOne: CFTypeRef;
     static kSecReturnAttributes: CFTypeRef;
+    static kSecAttrModificationDate: CFTypeRef;
     static kSecMatchLimitAll: CFTypeRef;
     static kSecCodeInfoUnique: CFTypeRef;
     static kSecCodeInfoTeamIdentifier: CFTypeRef;
@@ -196,6 +200,39 @@ impl MacKeychain {
         }
     }
 
+    /// When the item for `key` was last saved. Reads no secret, so it asks nothing.
+    fn saved_at(&self, key: &str) -> Option<SystemTime> {
+        /// From 1970 to 2001, where the dates of CoreFoundation start.
+        const START: f64 = 978_307_200.;
+        // SAFETY: reading framework constants.
+        let (query, _keep) = unsafe {
+            self.query(
+                key,
+                &[
+                    (kSecReturnAttributes, kCFBooleanTrue),
+                    (kSecMatchLimit, kSecMatchLimitOne),
+                ],
+            )
+        };
+        let mut result: CFTypeRef = ptr::null_mut();
+        // SAFETY: valid query dictionary and out-pointer.
+        let status = silently(|| unsafe { SecItemCopyMatching(query.0, &mut result) });
+        let found = Cf(result);
+        if status != 0 || found.0.is_null() {
+            return None;
+        }
+        // SAFETY: a borrowed value of a live dictionary, read only when it is a date.
+        let seconds = unsafe {
+            let date = CFDictionaryGetValue(found.0, kSecAttrModificationDate);
+            if date.is_null() || CFGetTypeID(date) != CFDateGetTypeID() {
+                return None;
+            }
+            CFDateGetAbsoluteTime(date) + START
+        };
+        let since = Duration::try_from_secs_f64(seconds).ok()?;
+        SystemTime::UNIX_EPOCH.checked_add(since)
+    }
+
     fn query(&self, key: &str, extra: &[(CFTypeRef, CFTypeRef)]) -> (Cf, Vec<Cf>) {
         let service = Cf::string(&self.service);
         let account = Cf::string(key);
@@ -313,7 +350,7 @@ fn silently<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-fn is_locked() -> bool {
+pub(super) fn is_locked() -> bool {
     const UNLOCKED: u32 = 1;
     let mut status = 0u32;
     // SAFETY: null selects the default keychain; valid out-pointer.
@@ -414,21 +451,30 @@ impl EarlierItems for EarlierKeychainItems {
         }
     }
 
+    fn saved_at(&self, item: &EarlierItem) -> Option<SystemTime> {
+        if !(self.owns)(&item.service) {
+            return None;
+        }
+        MacKeychain::new(&item.service).saved_at(&item.key)
+    }
+
     fn allow(&self, items: &[EarlierItem], password: &str) -> Result<(), KeyStoreError> {
         let partitions = quoted(&own_partitions().join(","))?;
         let password =
-            quoted(password).map_err(|_| KeyStoreError::Denied(WRONG_PASSWORD.into()))?;
-        for (index, item) in items.iter().enumerate() {
+            Wiped(quoted(password).map_err(|_| KeyStoreError::Denied(WRONG_PASSWORD.into()))?);
+        for item in items {
             let (Ok(service), Ok(key)) = (quoted(&item.service), quoted(&item.key)) else {
                 continue;
             };
-            let output = run_lines(&format!(
+            let line = Wiped(format!(
                 "set-generic-password-partition-list -s {service} -a {key} \
-                 -S {partitions} -k {password}\n"
-            ))?;
+                 -S {partitions} -k {}\n",
+                password.0
+            ));
+            let output = run_lines(&line.0)?;
             // The tool checks the password first and names that step when it fails.
             let refused = String::from_utf8_lossy(&output.stderr).contains("SecKeychainUnlock");
-            if index == 0 && refused {
+            if refused {
                 return Err(KeyStoreError::Denied(WRONG_PASSWORD.into()));
             }
         }

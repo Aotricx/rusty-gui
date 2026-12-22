@@ -110,10 +110,26 @@ expect "so does any other build" "first secret" old "$dir" read example.mail one
 expect "a deleted secret does not come back" deleted new "$dir" delete example.mail one
 expect "a deleted secret stays away" "(none)" new "$dir" read example.mail one
 expect "the other app's item is untouched" "not ours" old item read other.app one
+echo "-- an update that is taken back, then made again"
+sleep 2 # The keychain counts whole seconds.
+expect "the old build saves again" saved old item save example.vault "two words" "saved since"
+expect "the newer item is waiting" 1 new "$dir" waiting
+step "and moves with the password" "new: moved 1 left 0" "$(move 'pass "word\' new)"
+expect "the newest one counts" "saved since" new "$dir" read example.vault "two words"
+expect "nothing is waiting again" 0 new "$dir" waiting
+echo "-- another default keychain for a while"
+apart security create-keychain -p other "$home/Library/Keychains/other.keychain-db"
+use() { apart security list-keychains -d user -s "$1"; apart security default-keychain -d user -s "$1"; }
+use "$home/Library/Keychains/other.keychain-db"
+expect "what is not readable is not called missing" "REFUSED" new "$dir" read example.vault "two words"
+expect "saving works" saved new "$dir" save example.vault "two words" "while away"
+apart security delete-keychain "$home/Library/Keychains/other.keychain-db"
+use "$keychain"
+expect "the first key still opens its secret" "saved since" new "$dir" read example.vault "two words"
 if grep -rqa "first secret\|sec\"ond" "$dir"; then
   echo "FAIL  a secret is in a file in clear text"; failures=$((failures + 1))
 fi
-[[ -z "$(find "$dir" -type f ! -perm 600)" && "$(stat -f %Lp "$dir")" == 700 ]] ||
+[[ -z "$(find "$dir" -type f ! -perm 600)" && "$(stat -f %Lp "$dir"/* "$dir" | sort -u)" == 700 ]] ||
   { echo "FAIL  other users can open the files"; failures=$((failures + 1)); }
 (( failures == 0 )) && echo "All steps passed without a prompt."
 exit "$failures"
