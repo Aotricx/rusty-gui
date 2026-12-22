@@ -359,6 +359,12 @@ pub use agent::{
     TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState,
     ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
+// Characters and reactions.
+pub use agent::{
+    Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,
+    CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction,
+    ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species,
+};
 pub use agent_pointer::{AgentPointer, DesktopView, PointerStyle};
 pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};

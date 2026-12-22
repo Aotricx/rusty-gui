@@ -154,4 +154,10 @@ pub use widgets::{
     TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition, UptimeStatus,
     UptimeStrip, UsageLevel, VerticalSlider, VirtualList, VoiceCaption, VoiceEvent, VoiceSession,
 };
+// Characters and reactions.
+pub use widgets::{
+    Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,
+    CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction,
+    ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species,
+};
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

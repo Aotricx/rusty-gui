@@ -7,6 +7,7 @@ pub mod activity_indicator;
 pub mod agent_avatar;
 pub mod artifact_card;
 pub mod chain;
+pub mod character;
 pub(crate) mod chat_kit;
 pub mod checkpoint;
 pub mod citation;
@@ -39,6 +40,12 @@ pub use activity_indicator::{ActivityIndicator, IndicatorSize, IndicatorStyle};
 pub use agent_avatar::{AgentAvatar, PATTERN_CELLS, agent_avatar_hues, agent_avatar_pattern};
 pub use artifact_card::{ArtifactAction, ArtifactCard, ArtifactKind};
 pub use chain::{ChainOfThought, ChainStep};
+// Characters and reactions.
+pub use character::{
+    Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,
+    CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction,
+    ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species,
+};
 pub use checkpoint::Checkpoint;
 pub use citation::{Citation, InlineCitation, Sources};
 pub use confirmation::{Confirmation, ConfirmationState, Decision, RiskLevel};

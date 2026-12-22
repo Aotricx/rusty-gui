@@ -122,6 +122,21 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
 
+### Characters & Reactions
+
+Little figures that act out what agents do, and the marks people leave on what they say. All are vector parts in theme colors, tinted from the agent's name like `AgentAvatar`. They tick only while something moves: an idle one rests after twelve seconds, and with reduced motion each state is one still picture. The state is always in words too. See `examples/companions.rs` and the gallery's `characters` section.
+
+| Need | Use | Notes |
+| :--- | :--- | :--- |
+| One agent's character | `Companion` | `set_state(CompanionState::{Idle, Listening, Thinking, Working, Speaking, Waiting, Happy, Confused, Sorry, Asleep})`, `look_at`, `set_level` for the voice, `take_petted`; six `Species` by name or `with_species` |
+| It says something and offers answers | `CompanionBubble` | `say` for whole text, `with_text` for words already said, `begin`/`push`/`finish` for a stream; `with_answers`, `take_answer`. Plain text, not Markdown |
+| Several agents and who gives what to whom | `CompanionCrew` | `CrewMember`, `set_state`, `hand_off(from, to, what)`; `take_event` gives `CrewEvent::{Selected, Opened, Arrived}` |
+| A character on the edge of a composer or field | `CompanionPeek::new(name, child)` | `set_state`, `set_ducked`, `set_eyes_covered` for secrets. Takes no Tab stop; the child keeps its events and id |
+| Put a reaction on a message | `ReactionPicker` | `with_count`, `set_counts`, `take_change` (reaction, added, where) |
+| Show that somebody reacted | `ReactionBurst::new(child)` | `burst(reaction, at, seed)` with `ReactionChange::at`; `burst_from` also announces the person |
+| A goal is reached | `Celebration` | Plays once and ends in its still form; `settled()` for an earlier goal, `with_agent`, `with_action` |
+| How sure or how busy the agent is | `MoodMeter` | `MoodScale::{Confidence, Load}`, `set_value(0.0..=1.0)`, optional `MoodReason`s |
+
 ### Canvas layers, blur, civil time and routing
 
 | Need | API |

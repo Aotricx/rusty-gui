@@ -134,6 +134,12 @@ pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
     AgentRunsVariant,
 };
+// Characters and reactions.
+pub use crate::widgets::{
+    Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,
+    CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction,
+    ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species,
+};
 pub use crate::window::{
     AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor,
     WindowRegistry, WindowSettings, WindowState,
