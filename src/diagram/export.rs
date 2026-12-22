@@ -117,7 +117,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
         }
     });
     let image = frame.into_geometry().rasterize(scale);
-    let png = crate::png::encode_png(image.width(), image.height(), image.rgba());
+    let png = crate::png::encode_png_compressed(image.width(), image.height(), image.rgba());
     (image.width() > 0 && !png.is_empty()).then_some(png)
 }
 

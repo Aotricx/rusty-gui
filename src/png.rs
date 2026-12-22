@@ -9,6 +9,42 @@ use crate::paint::Pixmap;
 /// Encodes an RGBA8 buffer into valid PNG bytes using stored DEFLATE blocks, IEEE CRC32, and Adler-32.
 #[must_use]
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    encode_with(width, height, rgba, stored)
+}
+
+/// Like [`encode_png`], but compressed: a much smaller file that takes longer to write. For images
+/// a person keeps, not for every frame.
+pub(crate) fn encode_png_compressed(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    encode_with(width, height, rgba, crate::crypto::zlib_encode)
+}
+
+/// Wraps `raw` in a zlib stream with stored DEFLATE blocks.
+fn stored(raw: &[u8]) -> Vec<u8> {
+    let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65535 + 1) * 5 + 6);
+    zlib.push(0x78); // CMF: 32K window, deflate
+    zlib.push(0x01); // FLG: no preset dict, FCHECK valid for 0x7801 % 31 == 0
+
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let chunk_len = (raw.len() - offset).min(65535);
+        let is_final = offset + chunk_len == raw.len();
+        zlib.push(if is_final { 0x01 } else { 0x00 });
+        let len = chunk_len as u16;
+        let nlen = !len;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&nlen.to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
+        offset += chunk_len;
+    }
+    if raw.is_empty() {
+        zlib.extend_from_slice(&[0x01, 0x00, 0x00, 0xFF, 0xFF]);
+    }
+    let adler = adler32(raw);
+    zlib.extend_from_slice(&adler.to_be_bytes());
+    zlib
+}
+
+fn encode_with(width: u32, height: u32, rgba: &[u8], pack: fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let Some(len) = crate::scene::ImageData::byte_len(width, height) else {
         return Vec::new();
     };
@@ -46,30 +82,7 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         }
     }
 
-    // Wrap raw scanlines in a valid zlib stream with stored DEFLATE blocks (no external zlib needed).
-    let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65535 + 1) * 5 + 6);
-    zlib.push(0x78); // CMF: 32K window, deflate
-    zlib.push(0x01); // FLG: no preset dict, FCHECK valid for 0x7801 % 31 == 0
-
-    let mut offset = 0usize;
-    while offset < raw.len() {
-        let chunk_len = (raw.len() - offset).min(65535);
-        let is_final = offset + chunk_len == raw.len();
-        zlib.push(if is_final { 0x01 } else { 0x00 });
-        let len = chunk_len as u16;
-        let nlen = !len;
-        zlib.extend_from_slice(&len.to_le_bytes());
-        zlib.extend_from_slice(&nlen.to_le_bytes());
-        zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
-        offset += chunk_len;
-    }
-    if raw.is_empty() {
-        zlib.extend_from_slice(&[0x01, 0x00, 0x00, 0xFF, 0xFF]);
-    }
-    let adler = adler32(&raw);
-    zlib.extend_from_slice(&adler.to_be_bytes());
-
-    write_chunk(&mut out, b"IDAT", &zlib);
+    write_chunk(&mut out, b"IDAT", &pack(&raw));
     write_chunk(&mut out, b"IEND", &[]);
     out
 }
