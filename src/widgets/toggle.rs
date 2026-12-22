@@ -48,8 +48,10 @@ macro_rules! choice {
             }
             fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
                 let text = font::measure_text(&self.label, copy_size(ctx), FontWeight::Medium);
-                let width =
-                    indicator_size(Kind::$kind, ctx).width + ctx.theme.spacing.s2 * 3. + text.width;
+                let mut width = indicator_size(Kind::$kind, ctx).width;
+                if !self.label.is_empty() {
+                    width += ctx.theme.spacing.s2 * 3. + text.width;
+                }
                 c.constrain(Size::new(
                     width.max(ctx.control_height()),
                     ctx.control_height(),

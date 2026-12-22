@@ -13,14 +13,11 @@ const WIDTH: u32 = 280;
 const HEIGHT: u32 = 300;
 
 fn form(layers: &Rc<RefCell<LayerStack>>) -> impl Widget + use<> {
-    let window = Rect::new(0., 0., WIDTH as f32, HEIGHT as f32);
-    let mut role = PickList::new(["Designer", "Engineer", "Product manager", "Researcher"])
+    let role = PickList::new(["Designer", "Engineer", "Product manager", "Researcher"])
         .with_placeholder("Choose a role")
         .with_layers(layers.clone());
-    role.set_viewport(window);
-    let mut team = PickList::new(["Platform", "Growth", "Design systems", "Security"])
+    let team = PickList::new(["Platform", "Growth", "Design systems", "Security"])
         .with_layers(layers.clone());
-    team.set_viewport(window);
     let mut column = Column::new()
         .with_gap(12.)
         .push(role)

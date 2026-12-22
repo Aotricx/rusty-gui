@@ -380,6 +380,29 @@ impl Model {
         Some(obj)
     }
 
+    /// The links between a control and its visible label, as `a(ua(so))`.
+    fn relations(&self, node: Option<&AccessibilityNode>) -> Value {
+        const LABEL_FOR: u32 = 1;
+        const LABELLED_BY: u32 = 2;
+        let target = Type::Struct(vec![Type::String, Type::ObjectPath]);
+        let mut sets = Vec::new();
+        let mut add = |kind, ids: Vec<WidgetId>| {
+            if !ids.is_empty() {
+                let refs = ids.into_iter().map(|id| self.obj_ref(Obj::Node(id)));
+                let refs = Value::Array(target.clone(), refs.collect());
+                sets.push(Value::Struct(vec![Value::UInt32(kind), refs]));
+            }
+        };
+        if let (Some(node), Some(tree)) = (node, &self.tree) {
+            let label = node.labelled_by.filter(|id| tree.find(*id).is_some());
+            add(LABELLED_BY, label.into_iter().collect());
+            let named = tree.iter().filter(|n| n.labelled_by == Some(node.id));
+            add(LABEL_FOR, named.map(|n| n.id).collect());
+        }
+        let set = Type::Struct(vec![Type::UInt32, Type::Array(Box::new(target))]);
+        Value::Array(set, sets)
+    }
+
     fn attributes(&self, info: &Info<'_>) -> Value {
         let mut e = vec![(Value::string("toolkit"), Value::string("rusty-gui"))];
         if let Some(n) = info.node {
@@ -536,13 +559,7 @@ impl Model {
                 ok(vec![Value::string_array(info.interfaces.iter().copied())])
             }
             (ACCESSIBLE, "GetApplication") => ok(vec![self.obj_ref(Obj::Root)]),
-            (ACCESSIBLE, "GetRelationSet") => ok(vec![Value::Array(
-                Type::Struct(vec![
-                    Type::UInt32,
-                    Type::Array(Box::new(Type::Struct(vec![Type::String, Type::ObjectPath]))),
-                ]),
-                vec![],
-            )]),
+            (ACCESSIBLE, "GetRelationSet") => ok(vec![self.relations(node)]),
             (APPLICATION, "GetLocale") => ok(vec![Value::string("C")]),
             (APPLICATION, "GetApplicationBusAddress") => ok(vec![Value::string("")]),
             (COMPONENT, "Contains") => {

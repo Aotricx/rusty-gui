@@ -130,7 +130,7 @@ pub use widgets::{
     DiffPosition, DiffView, DocumentTab, DocumentTabs, Dot, DragItem, DragList, DropZone, DualRing,
     EffortLevel, EmailAction, EmailView, EmptyState, ErrorCorrection, Eyebrow, Fade, FileBrowser,
     FileChange, FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree,
-    Grid, Heatmap, Highlight, HighlightKind, Hover, Icon, IconButton, IconButtonSize,
+    FormRow, Grid, Heatmap, Highlight, HighlightKind, Hover, Icon, IconButton, IconButtonSize,
     IconButtonVariant, IconName, Image, IndicatorSize, IndicatorStyle, InlineCitation, KeyValue,
     KeyValueItem, Lazy, List, ListRow, ListRowItem, ListVariant, MarkdownView, Meeting, Menu,
     MenuBar, MenuButton, MenuItem, Message, MessageAction, MessageActionEvent, MessageActions,

@@ -337,6 +337,9 @@ pub struct Semantics {
     /// Selected UTF-8 bytes of a text value, empty at the caret. Setting it lets assistive
     /// technology move the selection and type over it. Leave it out for secrets.
     pub text_selection: Option<std::ops::Range<usize>>,
+    /// Element whose text names this one, as a visible label does. It has to be in the tree.
+    /// Give the same text as [`Self::name`]; [`LayoutNode::labelled_by`](crate::LayoutNode::labelled_by) does both.
+    pub labelled_by: Option<crate::WidgetId>,
     /// States.
     pub states: AccessStates,
     /// Live-region politeness.
@@ -370,6 +373,12 @@ impl Semantics {
     #[must_use]
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+    /// Names the element that labels this one, see [`Self::labelled_by`].
+    #[must_use]
+    pub fn with_labelled_by(mut self, label: crate::WidgetId) -> Self {
+        self.labelled_by = Some(label);
         self
     }
     /// Sets the description.

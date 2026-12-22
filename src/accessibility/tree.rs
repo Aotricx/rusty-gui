@@ -35,6 +35,8 @@ pub struct AccessibilityNode {
     pub value: Option<AccessValue>,
     /// Selected UTF-8 bytes of a text value, empty at the caret.
     pub text_selection: Option<std::ops::Range<usize>>,
+    /// Element whose text names this one.
+    pub labelled_by: Option<WidgetId>,
     /// States.
     pub states: AccessStates,
     /// Live-region politeness.
@@ -103,6 +105,7 @@ impl AccessibilityNode {
             shortcut: sem.shortcut.clone(),
             value: sem.value.clone(),
             text_selection: sem.text_selection.clone(),
+            labelled_by: sem.labelled_by,
             states,
             live: sem.live,
             actions,

@@ -966,3 +966,34 @@ fn a_nul_in_remote_text_does_not_end_accessibility() {
         vec![Value::variant(Value::string("a<U+0000>b"))]
     );
 }
+
+#[test]
+fn a_visible_label_and_its_control_point_at_each_other() {
+    let mut h = Harness::new();
+    let mut layout = sample_layout(false);
+    let label = LayoutNode::new(
+        WidgetId::from_raw(20),
+        "Output volume",
+        WidgetRole::Text,
+        Rect::new(120., 40., 80., 20.),
+    );
+    let slider = layout.children.remove(1).labelled_by(&label);
+    layout.children.extend([label, slider]);
+    h.adapter.update(&layout, None).expect("update");
+    h.inbox();
+    let link = |kind, to: Obj| {
+        let target = Type::Struct(vec![Type::String, Type::ObjectPath]);
+        let refs = Value::Array(target.clone(), vec![Value::object_ref(":1.0", to.path())]);
+        Value::Array(
+            Type::Struct(vec![Type::UInt32, Type::Array(Box::new(target))]),
+            vec![Value::Struct(vec![Value::UInt32(kind), refs])],
+        )
+    };
+    let slider = h.call(Harness::n(3), A, "GetRelationSet", vec![]);
+    assert_eq!(slider.body_signature(), "a(ua(so))");
+    assert_eq!(slider.body, vec![link(2, Harness::n(20))]);
+    let label = h.call(Harness::n(20), A, "GetRelationSet", vec![]);
+    assert_eq!(label.body, vec![link(1, Harness::n(3))]);
+    let other = h.call(Harness::n(2), A, "GetRelationSet", vec![]);
+    assert_eq!(other.body[0].as_array().map(<[Value]>::len), Some(0));
+}

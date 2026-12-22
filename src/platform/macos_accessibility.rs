@@ -583,6 +583,17 @@ extern "C" fn el_label(this: Id, _: Sel) -> Id {
     let label = with_node(this, |_, n, _| n.label.clone()).unwrap_or_default();
     unsafe { nsstring(&label.replace('\0', "")) }
 }
+/// The element showing the visible label, when it is in the tree.
+extern "C" fn el_title_element(this: Id, _: Sel) -> Id {
+    let label = with_node(this, |view, n, tree| {
+        let label = n.labelled_by.filter(|id| tree.find(*id).is_some());
+        label.map(|id| (view, id))
+    });
+    match label.flatten() {
+        Some((view, id)) => element_for(view, id),
+        None => std::ptr::null_mut(),
+    }
+}
 extern "C" fn el_help(this: Id, _: Sel) -> Id {
     match with_node(this, |_, n, _| n.description.clone()).flatten() {
         Some(text) => unsafe { nsstring(&text.replace('\0', "")) },
@@ -872,6 +883,11 @@ fn register_element_class() {
             ("accessibilityRole", el_role as *const c_void, c"@@:"),
             ("accessibilitySubrole", el_subrole as *const c_void, c"@@:"),
             ("accessibilityLabel", el_label as *const c_void, c"@@:"),
+            (
+                "accessibilityTitleUIElement",
+                el_title_element as *const c_void,
+                c"@@:",
+            ),
             ("accessibilityHelp", el_help as *const c_void, c"@@:"),
             ("accessibilityLevel", el_level as *const c_void, c"@@:"),
             (
