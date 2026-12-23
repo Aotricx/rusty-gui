@@ -69,7 +69,7 @@ frame: window
 alt: The six species: Sprout, Moth, Puff, Glimmer, Tuft and Pebble
 ```
 
-- **States.** `CompanionState` is `Idle`, `Listening`, `Thinking`, `Working`, `Speaking`, `Waiting`, `Happy`, `Confused`, `Sorry` or `Asleep`. Listening, thinking, working and talking keep moving while they last, at no more than thirty frames a second. The others rest after twelve seconds and then ask for no frames. `set_level` moves the mouth with a voice.
+- **States.** `CompanionState` is `Idle`, `Listening`, `Thinking`, `Working`, `Speaking`, `Waiting`, `Happy`, `Confused`, `Sorry` or `Asleep`. Listening, thinking, working and talking keep moving while they last, at no more than thirty frames a second. The others rest after twelve seconds and then ask for no frames. `set_level` moves the mouth with a voice. After `set_state` the caption and the value read out keep the old words until the new pose is complete; with reduced motion both change at once. This holds for `CompanionCrew` and `CompanionPeek` too.
 - **Sizes.** `CompanionSize` is `Xs` (32 px, beside a line of text), `Sm` (48), `Md` (96) or `Lg` (160).
 - **Events.** `take_petted()` is `true` once after a press. `with_interactive(false)` makes the character a picture outside the tab order.
 - **Keyboard.** One tab stop. Enter or Space pets.

@@ -397,3 +397,141 @@ fn a_character_without_a_name_is_still_an_agent() {
     let long = Companion::new("e\u{301}".repeat(9_000));
     assert!(long.name().len() < 500 && long.name().ends_with("e\u{301}…"));
 }
+
+/// What the layout tree reads out, and the caption's strip of the picture.
+fn said(h: &mut HeadlessHost<Companion>) -> String {
+    character_kit::value(&character_kit::node(h, "Juniper"))
+}
+fn caption_pixels(h: &mut HeadlessHost<Companion>) -> Vec<u8> {
+    let figure = h.widget.figure_bounds();
+    let scale = 2.;
+    let top = ((figure.bottom() + 1.) * scale).round() as usize;
+    let image = h.render();
+    image.data[top * image.data.len() / image.height as usize..].to_vec()
+}
+/// A character that stands idle and has been on screen.
+fn shown() -> HeadlessHost<Companion> {
+    let mut h = host(Companion::new("Juniper"));
+    h.layout();
+    h
+}
+
+#[test]
+fn the_caption_changes_only_when_the_new_pose_is_complete() {
+    let mut h = shown();
+    let before = caption_pixels(&mut h);
+    h.widget.set_state(CompanionState::Thinking);
+    h.layout();
+    assert_eq!(said(&mut h), "Idle");
+    assert_eq!(caption_pixels(&mut h), before);
+    run(&mut h, 120.);
+    assert_eq!(said(&mut h), "Idle", "half way");
+    assert_eq!(caption_pixels(&mut h), before, "half way");
+    run(&mut h, 200.);
+    assert_eq!(said(&mut h), "Thinking");
+    assert_ne!(caption_pixels(&mut h), before);
+}
+
+#[test]
+fn own_words_for_the_new_state_arrive_with_its_pose_in_either_order() {
+    for words_first in [false, true] {
+        let mut h = shown();
+        if words_first {
+            h.widget.set_status(Some("Reading the survey"));
+            h.widget.set_state(CompanionState::Working);
+        } else {
+            h.widget.set_state(CompanionState::Working);
+            h.widget.set_status(Some("Reading the survey"));
+        }
+        h.layout();
+        assert_eq!(said(&mut h), "Idle", "words first: {words_first}");
+        run(&mut h, 320.);
+        assert_eq!(said(&mut h), "Reading the survey");
+        // Words without a new pose are news at once.
+        h.widget.set_status(Some("Reading the plan"));
+        h.layout();
+        assert_eq!(said(&mut h), "Reading the plan");
+    }
+}
+
+#[test]
+fn several_changes_in_a_row_show_only_where_they_end() {
+    let mut h = shown();
+    for state in [
+        CompanionState::Thinking,
+        CompanionState::Working,
+        CompanionState::Happy,
+    ] {
+        h.widget.set_state(state);
+        h.layout();
+        run(&mut h, 50.);
+        assert_eq!(said(&mut h), "Idle", "{state:?}");
+    }
+    run(&mut h, 320.);
+    assert_eq!(said(&mut h), "Happy");
+}
+
+#[test]
+fn a_change_cut_off_near_its_end_keeps_the_words_of_the_pose_it_nearly_reached() {
+    let mut h = shown();
+    h.widget.set_state(CompanionState::Thinking);
+    h.layout();
+    run(&mut h, 200.);
+    assert_eq!(said(&mut h), "Idle");
+    h.widget.set_state(CompanionState::Working);
+    h.layout();
+    assert_eq!(said(&mut h), "Thinking");
+    run(&mut h, 320.);
+    assert_eq!(said(&mut h), "Working");
+}
+
+#[test]
+fn going_back_before_the_change_is_done_brings_nothing_new() {
+    let mut h = shown();
+    h.widget.set_state(CompanionState::Thinking);
+    h.layout();
+    run(&mut h, 50.);
+    h.widget.set_state(CompanionState::Idle);
+    h.widget.set_status(Some("Back again"));
+    h.layout();
+    assert_eq!(said(&mut h), "Back again");
+}
+
+#[test]
+fn without_motion_pose_and_caption_change_together_at_once() {
+    let mut h = character_kit::still(Companion::new("Juniper"), 200, 200);
+    h.layout();
+    h.widget.set_state(CompanionState::Thinking);
+    h.layout();
+    assert_eq!(said(&mut h), "Thinking");
+}
+
+#[test]
+fn a_state_set_before_it_was_ever_shown_is_complete_at_once() {
+    let mut late = host(Companion::new("Juniper"));
+    late.widget.set_state(CompanionState::Thinking);
+    late.layout();
+    assert_eq!(said(&mut late), "Thinking");
+    let mut early = host(Companion::new("Juniper").with_state(CompanionState::Thinking));
+    early.layout();
+    assert_eq!(pixels(&mut late), pixels(&mut early));
+}
+
+#[test]
+fn its_own_ticks_bring_the_caption_and_repaint_it() {
+    let mut h = shown();
+    h.widget.set_state(CompanionState::Happy);
+    h.layout();
+    assert!(h.is_tick_armed());
+    let mut waited = 0.;
+    while said(&mut h) == "Idle" {
+        let r = h.step_tick(16.).expect("another frame was asked for");
+        waited += 16.;
+        if said(&mut h) != "Idle" {
+            assert!(r.needs_repaint, "the new caption must be painted");
+        }
+        assert!(waited < 500.);
+    }
+    assert_eq!(said(&mut h), "Happy");
+    assert!(waited >= 240., "{waited}");
+}

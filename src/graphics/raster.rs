@@ -88,6 +88,8 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
     }
     // The widest turn whose chord stays within the tolerance, and no coarser than an octagon.
     let step = (2. * (1. - tol / r).clamp(0., 1.).acos()).clamp(1e-3, FRAC_PI_4);
+    // The way back along each outline, kept between contours.
+    let mut back = Vec::new();
     for Polyline { mut points, closed } in lines {
         let has_segment = points.len() > 1;
         points.dedup();
@@ -111,6 +113,25 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
         if n < 2 {
             continue;
         }
+        // A single straight line with flat ends is its four corners, in the order the outline
+        // below would give them. Hatching and tick marks are thousands of these.
+        if !closed && n == 2 && style.cap != LineCap::Round {
+            let (mut a, mut b) = (points[0], points[1]);
+            let (x, y) = (b.x - a.x, b.y - a.y);
+            let len = x.hypot(y);
+            let d = Point::new(x / len, y / len);
+            if style.cap == LineCap::Square {
+                (a, b) = (offset(a, d, -r), offset(b, d, r));
+            }
+            let side = normal(d);
+            out.push(vec![
+                offset(a, side, -r),
+                offset(b, side, -r),
+                offset(b, side, r),
+                offset(a, side, r),
+            ]);
+            continue;
+        }
         let count = if closed { n } else { n - 1 };
         let direction = |i: usize| {
             let a = points[i];
@@ -120,7 +141,9 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
             (Point::new(x / len, y / len), len)
         };
         // Offsets against the normal and along it.
-        let mut sides = [Vec::with_capacity(n + 8), Vec::with_capacity(n + 8)];
+        let both = if closed { n + 8 } else { 2 * n + 8 };
+        back.reserve(n + 8);
+        let mut sides = [Vec::with_capacity(both), std::mem::take(&mut back)];
         let push = |sides: &mut [Vec<Point>; 2], p: Point, normal: Point| {
             sides[0].push(offset(p, normal, -r));
             sides[1].push(offset(p, normal, r));
@@ -184,12 +207,13 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
             sides[1 - outer].push(b);
             push(&mut sides, b, other);
         }
-        let [mut contour, mut back] = sides;
-        back.reverse();
+        let [mut contour, mut returning] = sides;
+        returning.reverse();
         if closed {
-            out.push(back);
+            out.push(returning);
         } else {
-            contour.append(&mut back);
+            contour.append(&mut returning);
+            back = returning;
         }
         out.push(contour);
     }
@@ -251,27 +275,49 @@ fn integral(a: f64, b: f64) -> f64 {
     ((h - l) * (l + h) * 0.5 + (hi - 1.).max(0.)) / (hi - lo)
 }
 
-fn span(row: &mut [f64], left: Edge, right: Edge, y: f64, end: f64) {
-    let (l0, l1) = (left.at(y), left.at(end));
-    let (r0, r1) = (right.at(y), right.at(end));
-    let start = l0.min(l1).floor() as usize;
-    let stop = (r0.max(r1).ceil() as usize).min(row.len());
-    // Pixels between both edges take the whole slab, so only the ends need the integral.
-    let (solid, after) = if stop > start + 3 {
-        let solid = (l0.max(l1).ceil() as usize).clamp(start, stop);
-        let after = (r0.min(r1).floor().max(0.) as usize).clamp(solid, stop);
-        (solid, after)
-    } else {
-        (stop, stop)
-    };
-    for (i, pixel) in row.iter_mut().enumerate().take(stop).skip(start) {
-        if i >= solid && i < after {
-            *pixel += end - y;
-            continue;
-        }
-        let x = i as f64;
-        *pixel += (end - y) * (integral(r0 - x, r1 - x) - integral(l0 - x, l1 - x));
+// Adds the part of a slab that its two edges cross. `left` and `right` say where each edge
+// stands at the top and bottom of the slab; `first` is the column of the first pixel.
+#[inline(always)]
+fn crossed(pixels: &mut [f64], first: usize, height: f64, left: (f64, f64), right: (f64, f64)) {
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let x = (first + i) as f64;
+        *pixel += height * (integral(right.0 - x, right.1 - x) - integral(left.0 - x, left.1 - x));
     }
+}
+
+// Pixels between both edges take the whole slab, so in a wide span only the ends need the
+// integral. Kept out of line: every row of a thin line goes past it.
+#[inline(never)]
+fn wide(pixels: &mut [f64], first: usize, height: f64, left: (f64, f64), right: (f64, f64)) {
+    let stop = first + pixels.len();
+    let solid = (left.0.max(left.1).ceil() as usize).clamp(first, stop);
+    let after = (right.0.min(right.1).floor().max(0.) as usize).clamp(solid, stop);
+    let (ramp, rest) = pixels.split_at_mut(solid - first);
+    let (inner, fall) = rest.split_at_mut(after - solid);
+    crossed(ramp, first, height, left, right);
+    for pixel in inner {
+        *pixel += height;
+    }
+    crossed(fall, after, height, left, right);
+}
+
+// Adds the slab between two edges to the row's coverage and returns the columns it wrote.
+// This runs for every row of every shape, and most spans of a thin line are a few pixels
+// wide, so it has to stay small enough to be built into the scan, with no test in its loop.
+#[inline]
+fn span(row: &mut [f64], left: Edge, right: Edge, y: f64, end: f64) -> (usize, usize) {
+    let l = (left.at(y), left.at(end));
+    let r = (right.at(y), right.at(end));
+    let start = l.0.min(l.1).floor() as usize;
+    let stop = (r.0.max(r.1).ceil() as usize).min(row.len());
+    let pixels = row.get_mut(start..stop).unwrap_or_default();
+    // Finding the solid middle costs about as much as working out a few pixels.
+    if pixels.len() > 8 {
+        wide(pixels, start, end - y, l, r);
+    } else {
+        crossed(pixels, start, end - y, l, r);
+    }
+    (start, stop)
 }
 
 /// Most edges or slabs one scanline resolves exactly. Past it the work grows with the cube of
@@ -353,7 +399,15 @@ pub(super) fn scan(
         edges(&mut all, clip, device, true);
     }
     all.sort_unstable_by(|a, b| a.top.total_cmp(&b.top));
-    let mut row = vec![0.; target.width as usize];
+    // Coverage is gathered only as far as the shape reaches: clearing the whole width of a
+    // window for every tick mark would cost more than drawing it.
+    let reach = all
+        .iter()
+        .filter(|e| !e.clip)
+        .fold(0f64, |m, e| m.max(e.at(e.top)).max(e.at(e.bottom)));
+    // The cast holds an enormous reach at the largest number, so the addition must too.
+    let reach = (reach.ceil() as usize).saturating_add(1);
+    let mut row = vec![0.; reach.min(target.width as usize)];
     let mut active = Vec::<Edge>::new();
     let mut sorted = Vec::new();
     let mut ys = Vec::new();
@@ -406,9 +460,7 @@ pub(super) fn scan(
                 if inside {
                     left.get_or_insert(e);
                 } else if let Some(l) = left.take() {
-                    start = start.min(l.at(top).min(l.at(bottom)).floor() as usize);
-                    stop = stop.max(e.at(top).max(e.at(bottom)).ceil() as usize);
-                    if sampled {
+                    let (from, to) = if sampled {
                         // Edges cross inside a sub-scanline, and a shallow one extended to
                         // the slab's ends would leave its own segment: hold both upright.
                         let upright = |edge: Edge| Edge {
@@ -416,10 +468,12 @@ pub(super) fn scan(
                             slope: 0.,
                             ..edge
                         };
-                        span(&mut row, upright(l), upright(e), top, bottom);
+                        span(&mut row, upright(l), upright(e), top, bottom)
                     } else {
-                        span(&mut row, l, e, top, bottom);
-                    }
+                        span(&mut row, l, e, top, bottom)
+                    };
+                    start = start.min(from);
+                    stop = stop.max(to);
                 }
             }
         }
@@ -576,6 +630,72 @@ mod tests {
                 assert!(target.pixel(60, 66).a > 250, "{join:?} {cap:?}");
             }
         }
+    }
+
+    // What `span` leaves out for speed must be what the integral would have said anyway.
+    #[test]
+    fn a_span_of_any_width_covers_what_the_integral_of_every_pixel_would() {
+        let mut seed = 1u64;
+        let mut next = move |from: f64, to: f64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            from + (to - from) * ((seed >> 11) as f64 / (1u64 << 53) as f64)
+        };
+        let edge = |x: f64, slope: f64| Edge {
+            top: 0.,
+            bottom: 1.,
+            x,
+            slope,
+            delta: 1,
+            clip: false,
+        };
+        for n in 0..20_000 {
+            // Narrow and wide spans, upright and slanting edges, partly and wholly outside.
+            let widest = [0.5, 3., 6., 40.][n % 4];
+            let lean = [0., 0.3, 5., 30.][n / 4 % 4];
+            let at = next(-8., 40.);
+            let left = edge(at, next(-lean, lean));
+            let right = edge(at + next(0., widest), next(-lean, lean));
+            let (y, end) = (next(0., 0.5), next(0.5, 1.));
+            let mut row = [0.; 32];
+            let written = span(&mut row, left, right, y, end);
+            let (l0, l1) = (left.at(y), left.at(end));
+            let (r0, r1) = (right.at(y), right.at(end));
+            let start = l0.min(l1).floor() as usize;
+            let stop = r0.max(r1).ceil() as usize;
+            // The scan reads back and clears only these columns.
+            assert_eq!(written, (start, stop.min(row.len())), "case {n}");
+            for (i, got) in row.iter().enumerate() {
+                let x = i as f64;
+                let want = if i >= start && i < stop {
+                    (end - y) * (integral(r0 - x, r1 - x) - integral(l0 - x, l1 - x))
+                } else {
+                    0.
+                };
+                assert_eq!(*got, want, "case {n}, pixel {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shape_reaching_past_every_number_is_cut_at_the_edge() {
+        let mut target = Pixmap::new(8, 4, 1.);
+        let far = 1e30;
+        let square = vec![
+            Point::new(2., 0.),
+            Point::new(far, 0.),
+            Point::new(far, 4.),
+            Point::new(2., 4.),
+        ];
+        scan(
+            &mut target,
+            vec![square],
+            Transform2D::IDENTITY,
+            &[],
+            FillRule::NonZero,
+            |_| Color::WHITE,
+        );
+        assert_eq!(target.pixel(7, 2), Color::WHITE);
+        assert_eq!(target.pixel(1, 2), Color::TRANSPARENT);
     }
 
     #[test]

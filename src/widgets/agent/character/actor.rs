@@ -27,6 +27,13 @@ const PET_MS: f32 = 1_000.;
 /// How fast a character enters and leaves that reaction.
 const PET_EDGE_MS: f32 = 160.;
 
+/// Words and the state they describe.
+#[derive(Debug, Default)]
+struct Words {
+    state: CompanionState,
+    text: String,
+}
+
 /// The reaction to a press.
 #[derive(Clone, Copy, Debug)]
 struct Pet {
@@ -58,6 +65,10 @@ pub(crate) struct Actor {
     /// Whether good news sparkles around it.
     pub sparkles: bool,
     cache: GeometryCache,
+    /// The words that belong to the pose on screen. `None` before anything was shown.
+    said: Option<Words>,
+    /// The words last given to [`Self::say`], on screen or still waiting for their pose.
+    asked: Words,
 }
 /// Whether a pointer position is one: a pointer that left is reported at negative coordinates.
 pub(crate) fn is_inside_window(p: Point) -> bool {
@@ -83,6 +94,8 @@ impl Actor {
             arms: true,
             sparkles: true,
             cache: GeometryCache::new(),
+            said: None,
+            asked: Words::default(),
         }
     }
     pub fn state(&self) -> CompanionState {
@@ -94,16 +107,57 @@ impl Actor {
         self.ms = 0.;
         self.blend.snap_to(1.);
     }
-    /// Blends into `state` from whatever is on screen.
+    /// Blends into `state` from whatever is on screen. Before anything was shown there is
+    /// nothing to blend from, so it starts there.
     pub fn set_state(&mut self, state: CompanionState) -> bool {
         if self.state == state {
             return false;
+        }
+        if self.said.is_none() {
+            self.begin(state);
+            return true;
+        }
+        // A blend cut off past its middle leaves a picture nearer to where it was going.
+        if self.blend.value() >= 0.5 && self.asked.state == self.state {
+            self.said = Some(Words {
+                state: self.state,
+                text: self.asked.text.clone(),
+            });
         }
         self.from = self.pose();
         self.state = state;
         self.ms = 0.;
         self.restart_blend();
         true
+    }
+    /// Takes the words for `state`, which the character shows or is about to. They are kept for
+    /// later only once its pose is complete, so call this at every layout.
+    pub fn say(&mut self, state: CompanionState, text: &str) {
+        let waits = self.is_waiting_for(state);
+        if self.asked.state != state || self.asked.text != text {
+            self.asked.state = state;
+            text.clone_into(&mut self.asked.text);
+        }
+        if !waits {
+            let said = self.said.get_or_insert_with(Words::default);
+            if said.state != state || said.text != text {
+                said.state = state;
+                text.clone_into(&mut said.text);
+            }
+        }
+    }
+    /// The words and state to show now, when `text` describes `state`: those of the pose left
+    /// behind until the pose of `state` is complete.
+    pub fn words<'a>(&'a self, state: CompanionState, text: &'a str) -> (CompanionState, &'a str) {
+        match &self.said {
+            Some(said) if self.is_waiting_for(state) => (said.state, &said.text),
+            _ => (state, text),
+        }
+    }
+    fn is_waiting_for(&self, state: CompanionState) -> bool {
+        self.motion
+            && self.said.as_ref().is_some_and(|said| said.state != state)
+            && (self.state != state || self.blend.active())
     }
     fn restart_blend(&mut self) {
         self.blend.snap_to(0.);
@@ -203,6 +257,7 @@ impl Actor {
             }
             self.ms = self.ms.min(3_700_000.);
         }
+        let blending = self.blend.active();
         self.blend.advance(dt, motion);
         self.gaze.advance(dt, motion);
         self.attention.advance(dt, motion);
@@ -215,7 +270,9 @@ impl Actor {
                 }
             }
         }
-        self.look_changed()
+        // The end of a blend brings its words, even where the picture barely moved.
+        let arrived = blending && !self.blend.active();
+        self.look_changed() || arrived
     }
     /// Whether the picture differs from the one last asked about.
     pub fn look_changed(&mut self) -> bool {

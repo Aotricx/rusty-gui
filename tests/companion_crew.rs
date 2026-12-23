@@ -275,3 +275,40 @@ fn one_identifier_is_one_member_and_long_words_are_cut() {
     let mut h = host(w, 400, 200);
     node(&mut h, "Agent");
 }
+
+fn doing(h: &mut rusty_gui::platform::headless::HeadlessHost<CompanionCrew>, name: &str) -> String {
+    node(h, name)
+        .semantics
+        .and_then(|s| s.description)
+        .expect("what the member does")
+}
+
+#[test]
+fn a_members_words_change_only_when_its_new_pose_is_complete() {
+    let mut h = host(crew(), 700, 200);
+    h.layout();
+    h.widget
+        .set_state("wisp", CompanionState::Working, Some("Counting"));
+    h.layout();
+    assert_eq!(doing(&mut h, "Wisp"), "Idle");
+    run(&mut h, 120.);
+    assert_eq!(doing(&mut h, "Wisp"), "Idle");
+    run(&mut h, 200.);
+    assert_eq!(doing(&mut h, "Wisp"), "Counting");
+}
+
+#[test]
+fn a_pleased_member_says_its_next_work_when_it_takes_up_the_pose() {
+    let mut h = host(crew(), 700, 200);
+    h.layout();
+    assert!(h.widget.hand_off("juniper", "wisp", "Notes"));
+    // The folder has landed and the receiver is pleased.
+    run(&mut h, 1_000.);
+    assert!(!h.widget.is_handing_off());
+    h.widget
+        .set_state("wisp", CompanionState::Working, Some("Counting"));
+    h.layout();
+    assert_eq!(doing(&mut h, "Wisp"), "Idle");
+    run(&mut h, 3_000.);
+    assert_eq!(doing(&mut h, "Wisp"), "Counting");
+}

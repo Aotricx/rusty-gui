@@ -1434,7 +1434,9 @@ impl CodeEditor {
                         ..repaint
                     };
                 }
-                let over_code = v.contains_half_open(*pos) && pos.x >= v.x + self.gutter;
+                let over_code = v.contains_half_open(*pos)
+                    && pos.x >= v.x + self.gutter
+                    && !self.pane.on_bar(*pos, ctx);
                 EventResponse {
                     cursor: over_code.then_some(CursorIcon::Text),
                     ..EventResponse::IGNORED

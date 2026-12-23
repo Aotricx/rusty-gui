@@ -120,6 +120,18 @@ fn grip(bars: &Bars, pos: Point) -> Option<(Drag, Rect)> {
     None
 }
 
+/// Whether a mouse at `pos` is on the painted line of the bar it holds. No such spot in a
+/// compact layout, where every press waits to become a tap or a drag.
+fn painted((drag, track): (Drag, Rect), pos: Point, c: &UiContext<'_>) -> bool {
+    !c.compact && line(track, drag.vertical, c.theme.spacing.s2).contains_half_open(pos)
+}
+
+/// Whether a mouse at `pos` would work a bar at once, so that nothing below it is under the
+/// pointer.
+pub(super) fn covers(bars: &Bars, pos: Point, c: &UiContext<'_>) -> bool {
+    grip(bars, pos).is_some_and(|held| painted(held, pos, c))
+}
+
 impl Rail {
     /// Forgets a press or drag.
     pub(super) fn reset(&mut self) {
@@ -150,8 +162,7 @@ impl Rail {
                 let Some((drag, track)) = grip(bars, pos) else {
                     return Step::Pass;
                 };
-                let painted = line(track, drag.vertical, c.theme.spacing.s2);
-                if !direct && !c.compact && painted.contains_half_open(pos) {
+                if !direct && painted((drag, track), pos, c) {
                     self.drag = Some(drag);
                     return Step::Move {
                         drag,
