@@ -1,6 +1,6 @@
 //! Packed, pointer-free draw stream. See mobile/ABI.md.
 use crate::{
-    Color, CornerRadii, Point, Rect, font,
+    Color, CornerRadii, Point, Rect, Transform2D, font,
     scene::{Primitive, Scene},
 };
 
@@ -14,10 +14,53 @@ fn radii(r: CornerRadii) -> [f32; 4] {
     [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
 }
 
+/// Where the commands of a group land: a scale and an offset, and what fades and cuts them.
+struct Place {
+    scale: (f32, f32),
+    offset: Point,
+    opacity: f32,
+    clip: Rect,
+}
+impl Place {
+    fn point(&self, x: f32, y: f32) -> [f32; 2] {
+        let (a, d) = self.scale;
+        [x * a + self.offset.x, y * d + self.offset.y]
+    }
+    fn rect(&self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        let [x, y] = self.point(x, y);
+        [x, y, width * self.scale.0, height * self.scale.1]
+    }
+    /// A length without a direction, such as a font size or a line width.
+    fn length(&self, length: f32) -> f32 {
+        length * (self.scale.0 * self.scale.1).sqrt()
+    }
+    fn color(&self, color: Color) -> Color {
+        let a = (f32::from(color.a) * self.opacity).round() as u8;
+        Color { a, ..color }
+    }
+}
+
 pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mut super::Textures) {
     textures.clear();
     out.clear();
     out.extend_from_slice(&argb(scene.background).to_le_bytes());
+    let place = Place {
+        scale: (1., 1.),
+        offset: Point::ZERO,
+        opacity: 1.,
+        clip: view,
+    };
+    write(out, scene, view, &place, textures);
+}
+
+/// Writes the commands of `scene` that show in `view`, both in the coordinates of the scene.
+fn write(
+    out: &mut Vec<u8>,
+    scene: &Scene,
+    view: Rect,
+    place: &Place,
+    textures: &mut super::Textures,
+) {
     for cmd in &scene.commands {
         let Some(clip) = scene
             .clip_rect(cmd.clip)
@@ -29,6 +72,10 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
         if cmd.bounds.intersection(&clip).is_none() {
             continue;
         }
+        let [x, y, width, height] = place.rect(rect(clip, Point::ZERO));
+        let Some(clip) = Rect::new(x, y, width, height).intersection(&place.clip) else {
+            continue;
+        };
         let p = scene.transform_offset(cmd.transform);
         let mut h = [0u32; 24];
         h[2..6].copy_from_slice(&rect(clip, Point::ZERO).map(f32::to_bits));
@@ -36,51 +83,48 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
         let layer;
         let (kind, bounds, corners, color) = match &cmd.primitive {
             Primitive::Quad(q) => {
-                h[15] = argb(q.border);
-                h[16] = q.border_width.to_bits();
-                (1, rect(q.bounds, p), radii(q.radii), q.fill)
+                h[15] = argb(place.color(q.border));
+                h[16] = place.length(q.border_width).to_bits();
+                (1, place.rect(rect(q.bounds, p)), radii(q.radii), q.fill)
             }
             Primitive::Shadow(s) => {
+                let (a, d) = place.scale;
+                let [blur, spread] = [s.blur_radius, s.spread].map(|n| place.length(n));
                 h[16..20].copy_from_slice(
-                    &[s.offset.x, s.offset.y, s.blur_radius, s.spread].map(f32::to_bits),
+                    &[s.offset.x * a, s.offset.y * d, blur, spread].map(f32::to_bits),
                 );
-                (2, rect(s.bounds, p), radii(s.radii), s.color)
+                (2, place.rect(rect(s.bounds, p)), radii(s.radii), s.color)
             }
             Primitive::TextRun(t) => {
-                h[16] = t.font_size.to_bits();
+                h[16] = place.length(t.font_size).to_bits();
                 h[17] = (super::face(t.weight, t.role, t.slant) as f32).to_bits();
                 payload = t.text.as_bytes();
                 h[22] = payload.len() as u32;
                 (
                     3,
-                    [
+                    place.rect([
                         t.origin.x + p.x,
                         t.origin.y + p.y,
                         cmd.bounds.width,
                         font::line_height(t.font_size),
-                    ],
+                    ]),
                     [0.; 4],
                     t.color,
                 )
             }
             Primitive::Line(l) => {
-                h[16] = l.width.to_bits();
-                (
-                    4,
-                    [l.a.x + p.x, l.a.y + p.y, l.b.x + p.x, l.b.y + p.y],
-                    [0.; 4],
-                    l.color,
-                )
+                h[16] = place.length(l.width).to_bits();
+                let [ax, ay] = place.point(l.a.x + p.x, l.a.y + p.y);
+                let [bx, by] = place.point(l.b.x + p.x, l.b.y + p.y);
+                (4, [ax, ay, bx, by], [0.; 4], l.color)
             }
-            Primitive::Circle(c) => (
-                5,
-                [c.center.x + p.x, c.center.y + p.y, c.radius, 0.],
-                [0.; 4],
-                c.color,
-            ),
+            Primitive::Circle(c) => {
+                let [x, y] = place.point(c.center.x + p.x, c.center.y + p.y);
+                (5, [x, y, place.length(c.radius), 0.], [0.; 4], c.color)
+            }
             Primitive::Image(i) => {
-                h[16..20].copy_from_slice(&rect(i.mapped_rect(), p).map(f32::to_bits));
-                h[20] = i.opacity.to_bits();
+                h[16..20].copy_from_slice(&place.rect(rect(i.mapped_rect(), p)).map(f32::to_bits));
+                h[20] = (i.opacity * place.opacity).to_bits();
                 let id = i.data.texture_id().0;
                 // Integer texture tokens stay exact through a float32 scene slot.
                 // After the exact range is exhausted, fall back to inline data.
@@ -93,10 +137,28 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
                 h[22] = i.data.width();
                 h[23] = i.data.height();
 
-                (6, rect(i.bounds, p), radii(i.radii), Color::TRANSPARENT)
+                (
+                    6,
+                    place.rect(rect(i.bounds, p)),
+                    radii(i.radii),
+                    Color::TRANSPARENT,
+                )
             }
-            // The draw stream has no groups. Only a scene built by hand can hold one, because this
-            // host's canvases record a layer as its pixels.
+            // The draw stream has no groups, and only the host has a font. So a group with words is
+            // sent as the commands it is made of, each fading by itself.
+            Primitive::Composite(g) if g.has_text() && g.blur() <= 0. => {
+                let Transform2D([a, _, _, d, e, f]) = g.transform();
+                let [x, y] = place.point(e + p.x, f + p.y);
+                let inner = Place {
+                    scale: (a * place.scale.0, d * place.scale.1),
+                    offset: Point::new(x, y),
+                    opacity: g.opacity() * place.opacity,
+                    clip,
+                };
+                write(out, g.scene(), g.source(), &inner, textures);
+                continue;
+            }
+            // One without words becomes its pixels, whose parts do not show through each other.
             Primitive::Composite(g) => {
                 let paint = |c: &mut crate::Canvas<'_>| {
                     crate::renderer::cpu::replay_group(g, c);
@@ -106,19 +168,20 @@ pub(super) fn encode(out: &mut Vec<u8>, scene: &Scene, view: Rect, textures: &mu
                 };
                 layer = pixels;
                 let (group, area) = &layer;
-                h[16..20].copy_from_slice(&rect(g.map(*area), p).map(f32::to_bits));
-                h[20] = g.opacity().to_bits();
+                let area = place.rect(rect(g.map(*area), p));
+                h[16..20].copy_from_slice(&area.map(f32::to_bits));
+                h[20] = (g.opacity() * place.opacity).to_bits();
                 h[22] = group.width;
                 h[23] = group.height;
                 payload = &group.data;
-                (6, rect(g.map(*area), p), [0.; 4], Color::TRANSPARENT)
+                (6, area, [0.; 4], Color::TRANSPARENT)
             }
         };
         h[0] = kind;
         h[1] = (96 + payload.len().next_multiple_of(4)) as u32;
         h[6..10].copy_from_slice(&bounds.map(f32::to_bits));
-        h[10..14].copy_from_slice(&corners.map(f32::to_bits));
-        h[14] = argb(color);
+        h[10..14].copy_from_slice(&corners.map(|r| place.length(r).to_bits()));
+        h[14] = argb(place.color(color));
         for n in h {
             out.extend_from_slice(&n.to_le_bytes());
         }

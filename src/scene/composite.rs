@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::geometry::{CornerRadii, Point, Rect};
 use crate::graphics::Transform2D;
-use crate::scene::primitive::rect_is_finite;
+use crate::scene::primitive::{Primitive, rect_is_finite};
 use crate::scene::recorder::Scene;
 
 /// A group of commands drawn offscreen and composited as one unit, so its overlapping parts never
@@ -121,6 +121,15 @@ impl CompositePrim {
         let [a, _, _, d, ..] = self.transform.0;
         let at = self.transform.transform_point(Point::new(rect.x, rect.y));
         Rect::new(at.x, at.y, rect.width * a, rect.height * d)
+    }
+
+    /// Whether text is drawn anywhere in the group.
+    pub(crate) fn has_text(&self) -> bool {
+        self.scene.commands.iter().any(|c| match &c.primitive {
+            Primitive::TextRun(_) => true,
+            Primitive::Composite(group) => group.has_text(),
+            _ => false,
+        })
     }
 
     /// The group moved by `delta`. With `exact`, `None` when rounding would shift it.

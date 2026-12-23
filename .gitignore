@@ -3,4 +3,6 @@
 /.private/
 /.remote-dev.env
 *.png
+# Pictures the gallery shows, built into it.
+!/examples/gallery/shop/*.png
 .DS_Store
