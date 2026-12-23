@@ -336,6 +336,8 @@ mod win32 {
         ) -> i32;
         fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
         fn IsZoomed(hwnd: Handle) -> i32;
+        fn IsIconic(hwnd: Handle) -> i32;
+        fn IsWindowVisible(hwnd: Handle) -> i32;
         fn SendMessageW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
         fn GetWindowLongPtrW(hwnd: Handle, index: i32) -> isize;
         fn SetForegroundWindow(hwnd: Handle) -> i32;
@@ -788,12 +790,16 @@ mod win32 {
         layered: Option<Surface>,
         /// Style and rectangle to restore when leaving fullscreen.
         windowed: Option<(isize, Rect)>,
+        /// See [`Win32WindowExecutor::set_hide_on_close`].
+        hide_on_close: bool,
         /// Calls that dispatch messages, performed once the registry borrow has ended.
         actions: Vec<NativeAction>,
     }
 
     /// A Win32 request that re-enters the window procedure.
     enum NativeAction {
+        /// Takes the window off the screen and the task bar without closing it.
+        Hide,
         /// Runs the system's modal window move.
         MoveWindow,
         /// Title, chrome and control requests from the window handle.
@@ -1128,6 +1134,10 @@ mod win32 {
                         self.actions.push(NativeAction::Apply(updates));
                     }
                 }
+                WM_CLOSE if self.hide_on_close => {
+                    self.actions.push(NativeAction::Hide);
+                    return Some(0);
+                }
                 WM_NCCALCSIZE if w != 0 && self.host.chrome().is_custom() => {
                     // The client area is the whole window: no system caption or border.
                     return Some(0);
@@ -1335,6 +1345,9 @@ mod win32 {
         }
         for action in actions {
             match action {
+                NativeAction::Hide => unsafe {
+                    ShowWindow(hwnd, 0); // SW_HIDE
+                },
                 NativeAction::MoveWindow => unsafe {
                     ReleaseCapture();
                     SendMessageW(hwnd, WM_NCLBUTTONDOWN, 2, 0);
@@ -1414,7 +1427,8 @@ mod win32 {
         s.encode_utf16().filter(|u| *u != 0).chain([0]).collect()
     }
 
-    /// Picks any live window for `defer` to post to, or 0 when none is left.
+    /// Picks any live window for `defer` to post to, or 0 when none is left. Commands that found
+    /// no window, or one that has closed since, are announced to the new one.
     fn refresh_notify() {
         let any = WINDOWS.with_borrow(|windows| {
             windows
@@ -1423,6 +1437,9 @@ mod win32 {
                 .map_or(0, |w| w.hwnd as usize)
         });
         NOTIFY.store(any, std::sync::atomic::Ordering::SeqCst);
+        if any != 0 && DEFERRED.lock().is_ok_and(|queue| !queue.is_empty()) {
+            unsafe { PostMessageW(any as Handle, WM_DEFER, 0, 0) };
+        }
     }
 
     fn is_ours(hwnd: Handle) -> bool {
@@ -1592,6 +1609,7 @@ mod win32 {
                 error: None,
                 layered: None,
                 windowed: None,
+                hide_on_close: false,
                 actions: Vec::new(),
             };
             if let Some(handle) = window.host.handle() {
@@ -1669,6 +1687,24 @@ mod win32 {
             open_window(settings, content)
         }
 
+        /// Keeps a window alive when the person closes it: it leaves the screen and the task bar
+        /// and still receives wakes. [`WindowAction::Focus`] brings it back, and so does turning
+        /// this off. An explicit [`WindowAction::Close`] still closes.
+        pub fn set_hide_on_close(
+            &mut self,
+            id: WindowId,
+            enabled: bool,
+        ) -> Result<(), WindowError> {
+            let hwnd = Self::hwnd(id)?;
+            let before = Self::with(id, |window| {
+                std::mem::replace(&mut window.hide_on_close, enabled)
+            })?;
+            if before && !enabled && unsafe { IsWindowVisible(hwnd) } == 0 {
+                self.apply(id, WindowAction::Focus)?;
+            }
+            Ok(())
+        }
+
         fn hwnd(id: WindowId) -> Result<Handle, WindowError> {
             WINDOWS
                 .with_borrow(|windows| windows.iter().find(|w| w.id == id).map(|w| w.hwnd))
@@ -1704,6 +1740,7 @@ mod win32 {
             unsafe {
                 match action {
                     WindowAction::Close => {
+                        Self::with(id, |window| window.hide_on_close = false)?;
                         PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     }
                     WindowAction::Resize(size) => {
@@ -1728,7 +1765,8 @@ mod win32 {
                         SetWindowTextW(hwnd, wide(&title).as_ptr());
                     }
                     WindowAction::Focus => {
-                        ShowWindow(hwnd, 9); // SW_RESTORE
+                        // SW_RESTORE would also make a maximized window small again.
+                        ShowWindow(hwnd, if IsIconic(hwnd) != 0 { 9 } else { 5 }); // SW_SHOW
                         SetForegroundWindow(hwnd);
                     }
                     WindowAction::RequestRedraw => {
@@ -1911,54 +1949,76 @@ mod win32 {
             WindowContent::Widget(Box::new(widget)),
         )])
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Only the changed parts of a frame are sent. They once landed upside down in the window:
+        /// a second toolbar stood below the first.
+        #[test]
+        fn a_changed_part_lands_where_it_belongs() {
+            let (w, h) = (5_u32, 7_u32);
+            let frame: Vec<u8> = (0..w * h).flat_map(|i| [i as u8 + 1, 0, 0, 0]).collect();
+            let surface = Surface::new(w, h).expect("a picture in memory");
+            let parts = [(1, 1, 3, 2), (0, 5, 5, 2)];
+            unsafe { blit(surface.dc, w, h, &frame, &parts) };
+            let shown = unsafe { std::slice::from_raw_parts(surface.bits, (w * h * 4) as usize) };
+            for y in 0..h {
+                for x in 0..w {
+                    let sent = parts
+                        .iter()
+                        .any(|p| (p.0..p.0 + p.2).contains(&x) && (p.1..p.1 + p.3).contains(&y));
+                    let at = (y * w + x) as usize;
+                    assert_eq!(
+                        shown[at * 4],
+                        if sent { frame[at * 4] } else { 0 },
+                        "{x},{y}"
+                    );
+                }
+            }
+        }
+
+        /// Closing the window ended the app's own part and left its panel on the screen, because
+        /// the command that makes closing hide it had been given before there was a window.
+        #[test]
+        fn a_command_given_before_the_first_window_runs_with_it() {
+            static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            Win32WindowExecutor::defer(|ex| {
+                SEEN.store(ex.ids().len(), std::sync::atomic::Ordering::SeqCst);
+                for id in ex.ids() {
+                    let _ = ex.apply(id, WindowAction::Close);
+                }
+            });
+            let empty = crate::widgets::Text::new("");
+            let window = WindowSettings::default();
+            run_windows([(window, WindowContent::Widget(Box::new(empty)))]).expect("a window");
+            assert_eq!(SEEN.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+
+        #[test]
+        fn a_window_without_a_place_opens_in_the_middle_and_fits() {
+            let area = || Rect {
+                left: 0,
+                top: 40,
+                right: 1000,
+                bottom: 740,
+            };
+            let size = |right, bottom| Rect {
+                right,
+                bottom,
+                ..Default::default()
+            };
+            let sides = |r: Rect| (r.left, r.top, r.right, r.bottom);
+            assert_eq!(sides(middle(size(600, 500), area())), (200, 140, 800, 640));
+            assert_eq!(sides(middle(size(1280, 800), area())), (0, 40, 1000, 740));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Only the changed parts of a frame are sent. They once landed upside down in the window:
-    /// a second toolbar stood below the first.
-    #[test]
-    fn a_changed_part_lands_where_it_belongs() {
-        let (w, h) = (5_u32, 7_u32);
-        let frame: Vec<u8> = (0..w * h).flat_map(|i| [i as u8 + 1, 0, 0, 0]).collect();
-        let surface = Surface::new(w, h).expect("a picture in memory");
-        let parts = [(1, 1, 3, 2), (0, 5, 5, 2)];
-        unsafe { blit(surface.dc, w, h, &frame, &parts) };
-        let shown = unsafe { std::slice::from_raw_parts(surface.bits, (w * h * 4) as usize) };
-        for y in 0..h {
-            for x in 0..w {
-                let sent = parts
-                    .iter()
-                    .any(|p| (p.0..p.0 + p.2).contains(&x) && (p.1..p.1 + p.3).contains(&y));
-                let at = (y * w + x) as usize;
-                assert_eq!(
-                    shown[at * 4],
-                    if sent { frame[at * 4] } else { 0 },
-                    "{x},{y}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_window_without_a_place_opens_in_the_middle_and_fits() {
-        let area = Rect {
-            left: 0,
-            top: 40,
-            right: 1000,
-            bottom: 740,
-        };
-        let size = |right, bottom| Rect {
-            right,
-            bottom,
-            ..Default::default()
-        };
-        let sides = |r: Rect| (r.left, r.top, r.right, r.bottom);
-        assert_eq!(sides(middle(size(600, 500), area)), (200, 140, 800, 640));
-        assert_eq!(sides(middle(size(1280, 800), area)), (0, 40, 1000, 740));
-    }
 
     #[test]
     fn punctuation_keys_take_the_layout_character() {

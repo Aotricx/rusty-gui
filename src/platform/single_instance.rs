@@ -509,8 +509,23 @@ impl Stream for std::os::unix::net::UnixStream {
     }
 }
 
+/// Windows lets only the program a person just started come to the front, and that is this one.
+/// It hands the right over, or the window of the first instance would only blink in the task bar.
+#[cfg(windows)]
+fn let_it_come_forward() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn AllowSetForegroundWindow(process: u32) -> i32;
+    }
+    const ANY_PROCESS: u32 = u32::MAX;
+    // SAFETY: a plain value crosses, and a refusal changes nothing.
+    unsafe { AllowSetForegroundWindow(ANY_PROCESS) };
+}
+
 /// Sends the request; `false` when the instance answered that it will not take it.
 fn forward(paths: &Paths, argv: &[String]) -> io::Result<bool> {
+    #[cfg(windows)]
+    let_it_come_forward();
     let (mut stream, token): (Box<dyn Stream>, Option<String>) = if paths.loopback {
         let text = std::fs::read_to_string(&paths.endpoint)?;
         let mut lines = text.lines();
