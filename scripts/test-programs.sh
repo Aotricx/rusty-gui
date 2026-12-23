@@ -4,7 +4,8 @@
 #
 #   test-programs.sh all [cargo test arguments]   what the full check calls
 #   test-programs.sh note PROGRAM [ARGS]          Cargo's runner: writes down the program to run
-#   test-programs.sh one FILE                     runs one noted program
+#   test-programs.sh one FILE                     runs one noted program, for ten minutes at most
+#   test-programs.sh go FILE                      becomes that program
 #
 # Cargo still builds everything and decides what runs, with which arguments, folder and
 # variables. Documentation tests run in Cargo as usual. A program that fails beside others runs
@@ -29,6 +30,17 @@ if [[ "$action" == note ]]; then
   exit 0
 fi
 
+if [[ "$action" == go ]]; then
+  own="$TMPDIR" threads="${GATE_THREADS:-}"
+  # shellcheck disable=SC1090,SC1091
+  source "$1.env"
+  export TMPDIR="$own"
+  if [[ -n "$threads" ]]; then export RUST_TEST_THREADS="$threads"; fi
+  unset GATE_THREADS GATE_LIMIT own threads
+  # shellcheck disable=SC1090,SC1091
+  source "$1.run"
+fi
+
 if [[ "$action" == one ]]; then
   base="${1%.run}"
   began="$(date +%s)"
@@ -36,15 +48,13 @@ if [[ "$action" == one ]]; then
   own="$(mktemp -d "${TMPDIR:-/tmp}/XXXXXX")"
   trap 'rm -rf -- "$own"' EXIT
   rc=0
-  (
-    # shellcheck disable=SC1090,SC1091
-    source "$base.env"
-    export TMPDIR="$own"
-    if [[ -n "${GATE_THREADS:-}" ]]; then export RUST_TEST_THREADS="$GATE_THREADS"; fi
-    unset GATE_THREADS
-    # shellcheck disable=SC1090
-    source "$base.run"
-  ) > "$base.log" 2>&1 || rc=$?
+  # A program that hangs would hold up the whole check. The slowest takes about a minute.
+  limit=()
+  if command -v timeout >/dev/null; then limit=(timeout -k 10 "${GATE_LIMIT:-600}"); fi
+  TMPDIR="$own" ${limit[@]+"${limit[@]}"} bash "$self" go "$base" > "$base.log" 2>&1 || rc=$?
+  if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+    echo "test-programs: stopped after ${GATE_LIMIT:-600} s without an end" >> "$base.log"
+  fi
   echo "$rc" > "$base.rc"
   echo "$(($(date +%s) - began)) $(basename "$base" | cut -c6-)" > "$base.time"
   exit 0
