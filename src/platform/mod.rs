@@ -48,6 +48,8 @@ pub mod linux;
 pub mod windows;
 #[cfg(target_os = "windows")]
 mod windows_accessibility;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_scale;
 
 use crate::theme::Theme;
 use crate::widget::Widget;

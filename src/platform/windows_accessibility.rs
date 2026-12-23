@@ -962,7 +962,11 @@ unsafe extern "system" fn fragment_bounds(this: *mut c_void, out: *mut UiaRect) 
     let bounds = with_node(provider.hwnd, provider.id, |node, _| node.bounds);
     match bounds {
         Ok(bounds) => {
-            let r = uia::bounds_to_screen(bounds, client_origin(provider.hwnd), 1.);
+            let r = uia::bounds_to_screen(
+                bounds,
+                client_origin(provider.hwnd),
+                super::windows_scale::scale(),
+            );
             put(
                 out,
                 UiaRect {
@@ -1023,7 +1027,12 @@ unsafe extern "system" fn root_from_point(
     unsafe { write_provider(out, null_mut()) };
     // Safety: COM contract; `this` is a live slot-2 interface pointer.
     let provider = unsafe { obj::<SLOT_ROOT>(this) };
-    let point = uia::screen_to_logical(x, y, client_origin(provider.hwnd), 1.);
+    let point = uia::screen_to_logical(
+        x,
+        y,
+        client_origin(provider.hwnd),
+        super::windows_scale::scale(),
+    );
     match with_node(provider.hwnd, provider.id, |_, tree| {
         uia::hit_test(tree, point)
     }) {

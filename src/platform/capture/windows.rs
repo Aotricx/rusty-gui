@@ -2,14 +2,15 @@
 //! `PrintWindow` with `PW_RENDERFULLCONTENT` for single windows (covered or composited ones
 //! included), `EnumWindows` and `EnumDisplayMonitors` for the lists.
 //!
-//! Coordinates are in the pixel space of the process's DPI awareness, so [`DisplayInfo::scale`]
-//! is `1.0`; mark the application per-monitor DPI aware to capture physical pixels.
+//! Places are in points of the main screen, and [`DisplayInfo::scale`] is its number of pixels per
+//! point. Pictures have all pixels.
 
 #![allow(clashing_extern_declarations)]
 
 use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 use crate::geometry::Rect;
 use crate::paint::Pixmap;
+use crate::platform::windows_scale;
 use std::ffi::c_void;
 
 type Handle = isize;
@@ -121,12 +122,9 @@ const MONITORINFOF_PRIMARY: u32 = 1;
 const BITMAP_ERROR: &str = "GDI could not create the capture bitmap";
 
 fn rect_of(r: RectI) -> Rect {
-    Rect::new(
-        r.left as f32,
-        r.top as f32,
-        (r.right - r.left) as f32,
-        (r.bottom - r.top) as f32,
-    )
+    let at = windows_scale::point(r.left, r.top);
+    let end = windows_scale::point(r.right, r.bottom);
+    Rect::new(at.x, at.y, end.x - at.x, end.y - at.y)
 }
 
 pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
@@ -150,6 +148,8 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
         }
         1
     }
+    // Before the first question about a place.
+    windows_scale::scale();
     let mut list: Vec<(RectI, bool)> = Vec::new();
     unsafe {
         EnumDisplayMonitors(0, std::ptr::null(), collect, (&raw mut list) as isize);
@@ -164,7 +164,7 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
             id: n as u32 + 1,
             name: format!("Display {}", n + 1),
             bounds: rect_of(r),
-            scale: 1.0,
+            scale: windows_scale::scale(),
             primary,
         })
         .collect();
@@ -217,6 +217,7 @@ pub(super) fn windows() -> Result<Vec<WindowInfo>, CaptureError> {
         });
         1
     }
+    windows_scale::scale();
     let mut list: Vec<WindowInfo> = Vec::new();
     // EnumWindows walks the top-level windows in z-order, front first.
     unsafe { EnumWindows(collect, (&raw mut list) as isize) };
@@ -274,7 +275,7 @@ fn render(w: i32, h: i32, draw: impl FnOnce(Handle) -> bool) -> Result<Pixmap, C
         if !drew || lines == 0 {
             return Err(CaptureError::Failed("GDI capture failed".into()));
         }
-        let mut pixmap = Pixmap::with_physical_size(w as u32, h as u32, 1.0);
+        let mut pixmap = Pixmap::with_physical_size(w as u32, h as u32, windows_scale::scale());
         for (dst, src) in pixmap.data.chunks_exact_mut(4).zip(bgra.chunks_exact(4)) {
             dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
         }
@@ -289,20 +290,11 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
                 .into_iter()
                 .find(|d| d.id == *id)
                 .ok_or(CaptureError::NotFound)?;
-            let (x, y) = (d.bounds.x as i32, d.bounds.y as i32);
-            render(d.bounds.width as i32, d.bounds.height as i32, |dc| unsafe {
+            let [x, y, w, h] = [d.bounds.x, d.bounds.y, d.bounds.width, d.bounds.height]
+                .map(windows_scale::pixels);
+            render(w, h, |dc| unsafe {
                 let screen = GetDC(0);
-                let ok = BitBlt(
-                    dc,
-                    0,
-                    0,
-                    d.bounds.width as i32,
-                    d.bounds.height as i32,
-                    screen,
-                    x,
-                    y,
-                    SRCCOPY_CAPTUREBLT,
-                );
+                let ok = BitBlt(dc, 0, 0, w, h, screen, x, y, SRCCOPY_CAPTUREBLT);
                 ReleaseDC(0, screen);
                 ok != 0
             })
@@ -310,6 +302,7 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
         CaptureTarget::Window(id) => {
             let hwnd = *id as Handle;
             let mut rect = RectI::default();
+            windows_scale::scale();
             if unsafe { GetWindowRect(hwnd, &raw mut rect) } == 0 {
                 return Err(CaptureError::NotFound);
             }

@@ -147,7 +147,7 @@ mod win32 {
         DragPhase, DropPayload, Event, Modifiers, MouseButton, Pixmap, Point, TouchPhase, Widget,
         WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
-        platform::{WindowChrome, WindowContent, WindowControl, WindowUpdates},
+        platform::{WindowChrome, WindowContent, WindowControl, WindowUpdates, windows_scale},
         scene::Scene,
         window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
@@ -502,7 +502,7 @@ mod win32 {
     /// snappable and minimizable.
     const STYLE_CUSTOM: u32 = 0x800f0000;
     /// Width of the invisible resize border of a frameless window, in pixels.
-    const RESIZE_BORDER: i32 = 6;
+    const RESIZE_BORDER: f32 = 6.;
 
     fn style_for(chrome: &WindowChrome) -> u32 {
         if chrome.is_custom() {
@@ -612,7 +612,7 @@ mod win32 {
     }
 
     fn point(l: isize) -> Point {
-        Point::new(l as i16 as f32, (l >> 16) as i16 as f32)
+        windows_scale::point(l as i16 as i32, (l >> 16) as i16 as i32)
     }
 
     fn cursor(icon: CursorIcon) {
@@ -649,7 +649,7 @@ mod win32 {
         }
         Event::FileDrop {
             phase: DragPhase::Drop,
-            pos: Point::new(pos.x as f32, pos.y as f32),
+            pos: windows_scale::point(pos.x, pos.y),
             payload: Some(DropPayload::Files(paths)),
         }
     }
@@ -944,10 +944,11 @@ mod win32 {
                     return HTCLIENT;
                 }
                 let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
-                let left = x < r.left + RESIZE_BORDER;
-                let right = x >= r.right - RESIZE_BORDER;
-                let top = y < r.top + RESIZE_BORDER;
-                let bottom = y >= r.bottom - RESIZE_BORDER;
+                let border = windows_scale::pixels(RESIZE_BORDER);
+                let left = x < r.left + border;
+                let right = x >= r.right - border;
+                let top = y < r.top + border;
+                let bottom = y >= r.bottom - border;
                 match (left, right, top, bottom) {
                     (true, _, true, _) => 13,
                     (_, true, true, _) => 14,
@@ -1091,7 +1092,7 @@ mod win32 {
             Some(Event::Touch {
                 id: pointer,
                 phase,
-                pos: Point::new(p.x as f32, p.y as f32),
+                pos: windows_scale::point(p.x, p.y),
             })
         }
 
@@ -1207,7 +1208,7 @@ mod win32 {
                         (step, 0.)
                     };
                     self.host.dispatch(Event::Scroll {
-                        pos: Point::new(p.x as f32, p.y as f32),
+                        pos: windows_scale::point(p.x, p.y),
                         delta_x,
                         delta_y,
                         modifiers: modifiers(),
@@ -1487,7 +1488,8 @@ mod win32 {
         let _ = ex_style;
         let mut rect = Rect::default();
         unsafe { AdjustWindowRect(&mut rect, style, 0) };
-        (at.x as i32 + rect.left, at.y as i32 + rect.top)
+        let (x, y) = (windows_scale::pixels(at.x), windows_scale::pixels(at.y));
+        (x + rect.left, y + rect.top)
     }
 
     fn register_class(name: &[u16], instance: Handle) -> Result<(), String> {
@@ -1525,7 +1527,10 @@ mod win32 {
         let chrome = settings.chrome;
         let kind = settings.kind;
         let position = settings.position;
-        let (width, height) = (settings.width as i32, settings.height as i32);
+        let (width, height) = (
+            windows_scale::pixels(settings.width as f32),
+            windows_scale::pixels(settings.height as f32),
+        );
         let title = wide(&settings.title);
         let name = wide("RustyGuiWindow");
         let (style, ex_style) = match kind {
@@ -1549,6 +1554,7 @@ mod win32 {
             ..Default::default()
         };
         let mut host = Host::with_content(settings, content).map_err(&fail)?;
+        host.set_scale(windows_scale::scale()).map_err(&fail)?;
         host.update_motion(reduced_motion().unwrap_or(false));
         unsafe {
             let instance = GetModuleHandleW(null());
@@ -1746,8 +1752,8 @@ mod win32 {
                     WindowAction::Resize(size) => {
                         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
                         let mut rect = Rect {
-                            right: size.width as i32,
-                            bottom: size.height as i32,
+                            right: windows_scale::pixels(size.width),
+                            bottom: windows_scale::pixels(size.height),
                             ..Default::default()
                         };
                         AdjustWindowRect(&mut rect, style, 0);

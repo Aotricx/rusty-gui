@@ -81,21 +81,24 @@ pub(in crate::platform) mod desktop {
         }
     }
 
-    fn surface(width: u32, height: u32) -> Result<CpuSurface, String> {
-        CpuSurface::from_physical(PhysicalSize::new(width, height), 1.).map_err(|e| e.to_string())
+    /// A surface of `width` by `height` pixels.
+    fn surface(width: u32, height: u32, scale: f32) -> Result<CpuSurface, String> {
+        CpuSurface::from_physical(PhysicalSize::new(width, height), scale)
+            .map_err(|e| e.to_string())
     }
 
     fn context(
         config: &WindowConfig,
         focused: Option<WidgetId>,
         focus_visible: bool,
+        scale_factor: f32,
     ) -> UiContext<'_> {
         UiContext {
             focused,
             theme: &config.theme,
             compact: config.compact,
             focus_visible,
-            scale_factor: 1.,
+            scale_factor,
         }
     }
 
@@ -115,7 +118,7 @@ pub(in crate::platform) mod desktop {
             config: WindowConfig,
             widget: impl Widget + 'static,
         ) -> Result<Self, String> {
-            let surface = surface(config.width, config.height)?;
+            let surface = surface(config.width, config.height, 1.)?;
             // Every window has one, so a late fallback font can repaint it.
             let handle = Some(config.handle.clone().unwrap_or_default());
             let preference = MotionPreference::new(&config.theme);
@@ -228,15 +231,34 @@ pub(in crate::platform) mod desktop {
         }
 
         fn size(&self) -> Size {
+            let scale = self.scale();
             Size::new(
-                self.surface.pixmap.width as f32,
-                self.surface.pixmap.height as f32,
+                self.surface.pixmap.width as f32 / scale,
+                self.surface.pixmap.height as f32 / scale,
             )
+        }
+
+        /// Pixels per point.
+        fn scale(&self) -> f32 {
+            self.surface.pixmap.scale_factor
+        }
+
+        /// Draws the same points with `scale` pixels each. A new window calls it before its first
+        /// frame.
+        #[cfg(any(test, windows))]
+        pub(in crate::platform) fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+            let pixels = |points: f32| (points * scale).round().max(1.) as u32;
+            let size = self.size();
+            self.surface = surface(pixels(size.width), pixels(size.height), scale)?;
+            self.painter.invalidate();
+            self.tracker.reset();
+            self.invalidate();
+            Ok(())
         }
 
         pub(in crate::platform) fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
             if w > 0 && h > 0 && (w, h) != (self.surface.pixmap.width, self.surface.pixmap.height) {
-                self.surface = surface(w, h)?;
+                self.surface = surface(w, h, self.scale())?;
                 self.painter.invalidate();
                 self.tracker.reset();
                 self.dirty = true;
@@ -255,7 +277,12 @@ pub(in crate::platform) mod desktop {
             if event.is_pointer() {
                 self.input.pointer = self.native_pointer;
             }
-            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let ctx = context(
+                &self.config,
+                self.focus,
+                self.input.focus_visible,
+                self.scale(),
+            );
             let (response, focus) = self.input.dispatch(self.widget.as_mut(), &event, ctx);
             self.dirty |= response.needs_repaint || self.focus != focus;
             self.focus = focus;
@@ -309,9 +336,7 @@ pub(in crate::platform) mod desktop {
 
         /// Whether an unhandled press at `pos` should start a window move.
         pub(in crate::platform) fn is_title_bar(&self, pos: Point) -> bool {
-            self.config
-                .chrome
-                .in_title_bar(pos, self.surface.pixmap.width as f32)
+            self.config.chrome.in_title_bar(pos, self.size().width)
         }
 
         /// The time between ticks while frames are armed.
@@ -346,8 +371,14 @@ pub(in crate::platform) mod desktop {
         /// the last paint (the whole window after an exposure) and the BGRA pixels.
         pub(in crate::platform) fn paint_damage(&mut self) -> Painted<'_> {
             let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
-            let ctx = context(&self.config, self.focus, self.input.focus_visible);
-            let bounds = Rect::new(0., 0., w as f32, h as f32);
+            let ctx = context(
+                &self.config,
+                self.focus,
+                self.input.focus_visible,
+                self.scale(),
+            );
+            let size = self.size();
+            let bounds = Rect::new(0., 0., size.width, size.height);
             // A custom title bar owns the window edge, so the app lays out the full surface.
             let content = if self.config.chrome.is_custom() {
                 bounds
@@ -383,10 +414,14 @@ pub(in crate::platform) mod desktop {
                     .is_ok()
                 {
                     scene_rects = Some(
-                        damage_pixel_rects(&change, 1., self.surface.physical_size())
-                            .into_iter()
-                            .map(|r| (r.x, r.y, r.width, r.height))
-                            .collect::<Vec<_>>(),
+                        damage_pixel_rects(
+                            &change,
+                            self.surface.pixmap.scale_factor,
+                            self.surface.physical_size(),
+                        )
+                        .into_iter()
+                        .map(|r| (r.x, r.y, r.width, r.height))
+                        .collect::<Vec<_>>(),
                     );
                 } else {
                     self.tracker.reset();
@@ -502,7 +537,12 @@ pub(in crate::platform) mod desktop {
             &mut self,
         ) -> (crate::LayoutNode, Option<WidgetId>) {
             let bounds = self.content_bounds();
-            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let ctx = context(
+                &self.config,
+                self.focus,
+                self.input.focus_visible,
+                self.scale(),
+            );
             let Size { width, height } = self.size();
             let window = Rect::new(0., 0., width, height);
             let root = self
@@ -520,7 +560,12 @@ pub(in crate::platform) mod desktop {
             action: &crate::AccessAction,
         ) {
             let bounds = self.content_bounds();
-            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let ctx = context(
+                &self.config,
+                self.focus,
+                self.input.focus_visible,
+                self.scale(),
+            );
             let (response, focus) =
                 self.input
                     .perform_action(self.widget.as_mut(), target, action, bounds, ctx);
@@ -559,7 +604,12 @@ pub(in crate::platform) mod desktop {
             if acted {
                 let bounds = self.content_bounds();
                 for (target, action) in actions {
-                    let ctx = context(&self.config, self.focus, self.input.focus_visible);
+                    let ctx = context(
+                        &self.config,
+                        self.focus,
+                        self.input.focus_visible,
+                        self.scale(),
+                    );
                     let (resp, focus) = self.input.perform_action(
                         self.widget.as_mut(),
                         target,
@@ -578,7 +628,12 @@ pub(in crate::platform) mod desktop {
             }
             if self.dirty {
                 let layout = self.accessibility_layout();
-                let ctx = context(&self.config, self.focus, self.input.focus_visible);
+                let ctx = context(
+                    &self.config,
+                    self.focus,
+                    self.input.focus_visible,
+                    self.scale(),
+                );
                 let focused = HostInput::reading_focus(self.widget.as_ref(), &layout, &ctx);
                 adapter.update(&layout, focused)?;
             }
@@ -587,7 +642,12 @@ pub(in crate::platform) mod desktop {
 
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
             let bounds = self.content_bounds();
-            let ctx = context(&self.config, self.focus, self.input.focus_visible);
+            let ctx = context(
+                &self.config,
+                self.focus,
+                self.input.focus_visible,
+                self.scale(),
+            );
             let Size { width, height } = self.size();
             let window = Rect::new(0., 0., width, height);
             self.input
@@ -646,6 +706,28 @@ pub(in crate::platform) mod desktop {
         fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> crate::EventResponse {
             crate::EventResponse::IGNORED
         }
+    }
+
+    /// A screen with twice the pixels shows the same window, only sharper.
+    #[test]
+    fn a_scaled_host_keeps_its_points_and_has_all_pixels() -> Result<(), String> {
+        let widget = Layered {
+            id: WidgetId::next(),
+            shade: Default::default(),
+            hover: Default::default(),
+            picture: Default::default(),
+        };
+        let config = WindowConfig::desktop("Sharp", 200, 100, crate::Theme::default_dark());
+        let mut host = Host::new(config, widget)?;
+        host.set_scale(1.5)?;
+        assert_eq!(host.size(), Size::new(200., 100.));
+        let (w, h, rects, pixels) = host.paint_damage();
+        assert_eq!((w, h, pixels.len()), (300, 150, 300 * 150 * 4));
+        assert_eq!(rects, vec![(0, 0, 300, 150)]);
+        // The system counts a window in pixels.
+        host.resize(600, 300)?;
+        assert_eq!(host.size(), Size::new(400., 200.));
+        Ok(())
     }
 
     #[test]
@@ -770,7 +852,7 @@ pub(in crate::platform) mod desktop {
                 let mut host = Host::new(config, field)?;
                 assert_eq!(host.focus, Some(id));
                 assert!(!host.input.focus_visible);
-                let ctx = context(&host.config, host.focus, false);
+                let ctx = context(&host.config, host.focus, false, 1.);
                 let viewport = Rect::new(0., 0., 320., 120.);
                 let node = host
                     .widget

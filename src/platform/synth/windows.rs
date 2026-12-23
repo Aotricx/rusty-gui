@@ -3,6 +3,7 @@
 use super::{InputBackend, KeyCode, Modifier, NamedKey, SynthError};
 use crate::event::MouseButton;
 use crate::geometry::Point;
+use crate::platform::windows_scale;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -203,6 +204,8 @@ fn button_flags(b: MouseButton, down: bool) -> u32 {
 
 impl InputBackend for Backend {
     fn pointer_move(&mut self, to: Point, _held: Option<MouseButton>) -> Result<(), SynthError> {
+        // The size of the screens counts in pixels only after this.
+        windows_scale::scale();
         let (x, y, w, h) = unsafe {
             (
                 GetSystemMetrics(76),
@@ -212,8 +215,8 @@ impl InputBackend for Backend {
             )
         };
         send(&[mouse(
-            absolute(to.x.round() as i32, x, w),
-            absolute(to.y.round() as i32, y, h),
+            absolute(windows_scale::pixels(to.x), x, w),
+            absolute(windows_scale::pixels(to.y), y, h),
             0,
             MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
         )])
