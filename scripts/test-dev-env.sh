@@ -7,12 +7,17 @@ trap 'rm -rf -- "$scratch"' EXIT
 root="$scratch/test workspace"
 real="$scratch/real home"
 mkdir -p "$root/scripts" "$scratch/bin" "$real"
-cp "$(dirname "$0")/dev.sh" "$root/scripts/"
+cp "$(dirname "$0")"/{dev,check-all,check-steps,test-programs}.sh "$root/scripts/"
+printf 'rust-version = "1.85"\n' > "$root/Cargo.toml"
 cat > "$scratch/bin/cargo" <<'SH2'
 #!/usr/bin/env bash
 env > env
 printf '%s\n' "$*" >> args
 touch "$HOME/written" "$TMPDIR/written"
+if [[ "$*" == "test --no-fail-fast" ]]; then
+  cp /usr/bin/true "$CARGO_TARGET_DIR/true-0"
+  "$(env | sed -n 's/^CARGO_TARGET_.*_RUNNER=//p')" "$CARGO_TARGET_DIR/true-0"
+fi
 exit "${FAIL_WITH:-0}"
 SH2
 cat > "$scratch/bin/ssh" <<'SH2'
@@ -74,7 +79,7 @@ for form in "-j 3" -j3 "--jobs 3" --jobs=3; do
   # shellcheck disable=SC2086
   ./scripts/dev.sh clippy $form >/dev/null
   has env CARGO_BUILD_JOBS=3
-  has args 'clippy --all-targets -- -D warnings'
+  has args 'clippy --all-targets --keep-going -- -D warnings'
 done
 : > args
 ./scripts/dev.sh test --test one -- -j 9 >/dev/null

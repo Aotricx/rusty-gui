@@ -3244,7 +3244,7 @@ All future build work uses:
 ./scripts/dev.sh check-all
 ```
 
-The wrapper implements `check-all` as formatting, Clippy with warnings denied, and tests in sequence. See `scripts/dev.sh:127–145`.
+The wrapper runs formatting, Clippy with warnings denied, a build with Rust 1.85 and the tests side by side, and names every fault in one run. See `scripts/check-all.sh`. Test programs run several at a time (`scripts/test-programs.sh`). One that fails runs again alone, and the summary names it if it then passes.
 
 Every visual demo supports headless rendering and native interactive preview.
 

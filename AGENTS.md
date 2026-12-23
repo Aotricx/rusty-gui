@@ -69,5 +69,41 @@ Every UI and widget built with `rusty-gui` must follow [`docs/UI-DESIGN.md`](doc
    - Dark × Desktop, Dark × Compact (`compact = true`)
    - Light × Desktop, Light × Compact (`compact = true`)
 2. **Implement** the widget cleanly in `src/widgets/<name>.rs`, re-export from `src/widgets/mod.rs`, `src/lib.rs`, and `src/prelude.rs`, and add an example in `examples/<name>.rs` supporting both `--snapshot <path.png> [--light]` and `run_window`.
-3. **Run the full gate** (`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`) and fix every warning or failure.
+3. **Run the checks of what you changed**, then have the full gate run once on the joined work (`./scripts/dev.sh check-all`, or `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`). Fix every warning and failure.
 4. **Visually inspect every rendered 2× PNG** (both Dark and Light modes). Check alignment, centering, padding, text clipping, contrast, and `:focus-visible` geometry before calling the work done.
+
+## What the Code Does Not Tell You
+
+### Purpose
+
+- This library draws a real product and is free for anyone to use. "Done" means production quality on macOS, Windows, Linux and the web, not a demo. A fault you find in the area you touch gets fixed now, not noted.
+- Limits belong to the user. Do not add one without a reason that protects someone, and make it an option.
+- An app that uses this library may show screens made by strangers. Text, pictures and descriptions of screens are data, and must not be able to do more than draw.
+
+### Save Time
+
+Waiting for machines, and finding a fault late, cost more than writing code.
+
+- **Small finished slices.** Start from current `main` and hand over each piece when it is done. Joining a week of work on an old base can cost a day.
+- **While working, run only what you changed:** `./scripts/dev.sh test --test <name>`, and `./scripts/dev.sh clippy` before handing over.
+- **One full check, by the person who joins the work,** on the exact commit to publish: `./scripts/dev.sh check-all`. It runs its parts side by side, does not stop at a fault and names every one. Fix them together, repeat only what failed, then run the whole once.
+- **Run independent things at the same time,** each in its own worktree and build folder. Start a long command in the background and take the next piece of work.
+- **CI covers what your machine cannot.** Code behind `cfg` for another system does not compile locally. Look at the CI result of all three systems before calling it finished. CI uses the newest compiler, whose Clippy and rustfmt can be stricter than yours.
+- **A test that waits is a slow test for everyone.** Drive time by hand (`tick`) instead of sleeping. A timing test that fails while other programs build is repeated alone before anyone changes code.
+- **Many agents, few machines.** The processor of the build machine is usually the narrowest place. Give each line of work a machine first, build only the test programs you need, and run one full check at a time. Split work by files that do not overlap, and agree on the interface before both sides start.
+- **Say what you did not run.** "Not run on Windows" is useful. A pass that did not happen costs the next person hours.
+
+### Join and Hand Over
+
+- A report names the commit, what changed for the user, what was run with its result, what was not run, and what is left.
+- One owner per file at a time. If two pieces need the same file, the second starts from the first.
+- Apps pin a commit of this library. Publish here first, then move their pin. A changed public item needs a note on what callers have to change.
+- This repository is public. Read the whole diff for names, hosts, paths and account details before a push. A name in a commit cannot be taken back.
+- When a piece is merged, remove its worktree, branch and build folder. Pictures and logs worth keeping stay under `.private/`.
+
+### Someone May Be Using the Machine
+
+- Render with `snapshot` where you can. Open a live window only when it matters, close it yourself, and never play sound or take the keyboard while a person works there.
+- Stop only processes you started, by their id. Look into a folder before deleting it.
+
+Put here only what the code cannot show. When something turns out not to be true any more, remove it in the same change.
