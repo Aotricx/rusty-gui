@@ -24,19 +24,25 @@ fn other_formats_never_reach_the_system() {
         );
     }
     assert!(pictures::is_system_picture(WEBP) && pictures::is_system_picture(AVIF));
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn a_system_without_a_decoder_says_so() {
+    let own = rusty_gui::png::encode_png(1, 1, &[9, 8, 7, 255]);
     assert_eq!(
-        pictures::decode(WEBP, MANY).err(),
-        Some(ImageError::Unsupported)
+        pictures::decode_any(&own, MANY).expect("png").rgba(),
+        [9, 8, 7, 255]
+    );
+    assert_eq!(
+        pictures::decode_any(WEBP, MANY).is_ok(),
+        pictures::decode(WEBP, MANY).is_ok()
     );
 }
 
-#[cfg(target_os = "macos")]
-mod macos {
+/// Whether this system can decode the format. macOS always can. Elsewhere it depends on what is
+/// installed, and without a decoder the answer has to be `Unsupported` so that the app can say it.
+fn readable(bytes: &[u8]) -> bool {
+    cfg!(target_os = "macos")
+        || pictures::decode(bytes, MANY).err() != Some(ImageError::Unsupported)
+}
+
+mod decoded {
     use super::*;
 
     const LOSSY: &[u8] = include_bytes!("fixtures/corners-lossy-24x16.webp");
@@ -51,6 +57,9 @@ mod macos {
     #[test]
     fn pictures_have_their_colors_the_right_way_up_and_clear_parts() {
         for (bytes, by, name) in [(WEBP, 2, "webp"), (AVIF, 6, "avif")] {
+            if !readable(bytes) {
+                continue;
+            }
             let image = pictures::decode(bytes, MANY).expect(name);
             assert_eq!((image.width(), image.height()), (24, 16), "{name}");
             let at = |x: usize, y: usize| &image.rgba()[(y * 24 + x) * 4..][..4];
@@ -70,12 +79,18 @@ mod macos {
                 at(9, 13)
             );
         }
+        if !readable(WEBP) {
+            return;
+        }
         let lossy = pictures::decode(LOSSY, MANY).expect("lossy");
         assert!(lossy.rgba().iter().skip(3).step_by(4).all(|a| *a == 255));
     }
 
     #[test]
     fn a_moving_picture_shows_its_first_frame() {
+        if !readable(WEBP) {
+            return;
+        }
         let image = pictures::decode(MOVING, MANY).expect("frame");
         assert!(near(&image.rgba()[..4], [200, 0, 0, 255], 2));
     }
@@ -95,7 +110,7 @@ mod macos {
             pictures::decode(WEBP, 24 * 16 - 1).err(),
             Some(ImageError::TooLarge)
         );
-        assert!(pictures::decode(WEBP, 24 * 16).is_ok());
+        assert!(!readable(WEBP) || pictures::decode(WEBP, 24 * 16).is_ok());
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 

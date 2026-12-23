@@ -161,7 +161,7 @@ The guides to [characters and reactions](docs/site/characters.md) and to [widget
 
 - **Rule 0 — Strictly Zero Third-Party Dependencies:** Enforced automatically by [`tests/zero_deps.rs`](tests/zero_deps.rs) on every `cargo test` run. No 300-crate dependency trees, no supply-chain surprises, instant clean builds.
 - **Full Pure-`std` Engine Included:**
-  - `.ttf`/`.ttc` TrueType parser & analytical scanline rasterizer (+ macOS CoreText color emoji & CJK fallback)
+  - `.ttf`/`.ttc`/`.otf`/`.otc` parser for TrueType and PostScript outlines & analytical scanline rasterizer (+ macOS CoreText color emoji & CJK fallback)
   - 64×64 tiled dirty-region CPU SDF renderer **and** zero-dep macOS Metal GPU backend
   - Pure-Rust PNG/BMP/PPM codecs, JPEG decoding, [streaming GIF playback](examples/gif.rs), Reed-Solomon QR code encoder, retained 2D vector canvas
   - Pure-`std` async `Task`/`Subscription`/`RuntimeDriver` with deterministic `FakeClock` testing

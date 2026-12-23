@@ -2,8 +2,8 @@
 //! folders) and reads each face's family, style, weight, slant and pitch from its `name`,
 //! `OS/2`, `head` and `post` tables, without loading glyph data.
 //!
-//! Only TrueType-outline faces (`glyf` tables, `.ttf`/`.ttc`) are listed because those are the
-//! faces the built-in rasterizer can draw; CFF `.otf` files are skipped.
+//! Only faces with outlines the built-in rasterizer can draw are listed: TrueType (`glyf`) and
+//! PostScript (`CFF`, `CFF2`).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -266,8 +266,8 @@ fn read_face(
     sfnt_offset: u64,
 ) -> Option<FontFace> {
     let header = read_at(file, sfnt_offset, 12)?;
-    // 0x00010000 (TrueType) or "true"; CFF ("OTTO") outlines are not supported.
-    if !matches!(be32(&header, 0)?, 0x0001_0000 | 0x7472_7565) {
+    // 0x00010000 (TrueType), "true", or "OTTO" with PostScript outlines.
+    if !matches!(be32(&header, 0)?, 0x0001_0000 | 0x7472_7565 | 0x4f54_544f) {
         return None;
     }
     let count = usize::from(be16(&header, 4)?);
@@ -277,7 +277,9 @@ fn read_face(
             (&r[0..4] == tag).then(|| Some((u64::from(be32(r, 8)?), be32(r, 12)? as usize)))?
         })
     };
-    table(b"glyf")?;
+    table(b"glyf")
+        .or_else(|| table(b"CFF "))
+        .or_else(|| table(b"CFF2"))?;
     let (name_off, name_len) = table(b"name")?;
     let name = read_at(file, name_off, name_len.min(MAX_NAME_TABLE))?;
     let count = usize::from(be16(&name, 2)?);

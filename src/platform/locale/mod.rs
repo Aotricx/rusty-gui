@@ -16,7 +16,7 @@ pub(crate) use macos::{observe, read};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{observe, read};
+pub(crate) use windows::{language, observe, read};
 
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn observe() {}
@@ -24,6 +24,16 @@ pub(crate) fn observe() {}
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn read() -> Option<crate::locale::Formats> {
     Some(from_variables(|name| std::env::var(name).ok()))
+}
+
+/// The language the user reads, such as `zh_TW.UTF-8`. macOS picks faces for it by itself.
+#[cfg(not(windows))]
+pub(crate) fn language() -> Option<String> {
+    let of = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let mut names = ["LC_ALL", "LC_CTYPE", "LANG"].into_iter();
+    names
+        .find_map(of)
+        .filter(|_| cfg!(not(target_os = "macos")))
 }
 
 /// The formats that a POSIX environment asks for. `C` is the American order with a 24-hour clock.

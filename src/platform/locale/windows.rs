@@ -26,6 +26,11 @@ fn info(kind: u32) -> Option<String> {
     String::from_utf16(buf.get(..len)?).ok()
 }
 
+/// The language the user reads, such as `zh-TW`.
+pub(crate) fn language() -> Option<String> {
+    info(LOCALE_SNAME)
+}
+
 pub(crate) fn read() -> Option<Formats> {
     let mut formats = Formats::for_tag(&info(LOCALE_SNAME)?);
     if let Some(date) = info(LOCALE_SSHORTDATE) {

@@ -1,12 +1,14 @@
 //! Pure-Rust, zero-dependency TrueType (`.ttf` / `.ttc`) font parser and analytical
 //! anti-aliased scanline rasterizer.
 //!
-//! Supports `head`, `hhea`, `hmtx`, `maxp`, `loca` (16-bit & 32-bit), `glyf` (simple &
+//! Files with PostScript outlines (`.otf`, and most Chinese, Japanese and Korean fonts) are drawn from
+//! their `CFF ` or `CFF2` table. Supports `head`, `hhea`, `hmtx`, `maxp`, `loca` (16-bit & 32-bit), `glyf` (simple &
 //! compound glyphs), `cmap` (formats 4 & 12), and `kern` (pairs, in both layouts). `GPOS` pairs and
 //! the designs of variable fonts are read on request. Outlines are flattened
 //! adaptively from quadratic Bézier curves and rasterized using exact signed scanline area
 //! coverage for crisp, FreeType-grade anti-aliasing at any logical size and HiDPI scale.
 
+use crate::cff::{Outlines, Step};
 use crate::pairs::Pairs;
 use crate::variation::Variation;
 use std::collections::HashMap;
@@ -59,6 +61,8 @@ pub struct TrueTypeFont {
     sfnt_off: usize,
     /// The design of a variable font that is drawn, when it is not the default one.
     variation: Option<Variation>,
+    /// PostScript outlines, which a file has instead of `glyf` and `loca`.
+    outlines: Option<Arc<Outlines>>,
     /// Pairs of the `GPOS` table, once [`Self::with_pairs`] has looked for them.
     pairs: Option<Pairs>,
 }
@@ -101,8 +105,14 @@ impl TrueTypeFont {
         let (hhea_off, _) = *tables.get(b"hhea")?;
         let (hmtx_off, _) = *tables.get(b"hmtx")?;
         let (maxp_off, _) = *tables.get(b"maxp")?;
-        let (loca_off, _) = *tables.get(b"loca")?;
-        let (glyf_off, _) = *tables.get(b"glyf")?;
+        let place = |tag: &[u8; 4]| tables.get(tag).map(|(at, _)| *at);
+        let (loca_off, glyf_off, outlines) = match (place(b"loca"), place(b"glyf")) {
+            (Some(loca), Some(glyf)) => (loca, glyf, None),
+            _ => {
+                let table = place(b"CFF ").or_else(|| place(b"CFF2"))?;
+                (0, 0, Some(Arc::new(Outlines::new(&data, table)?)))
+            }
+        };
         let (cmap_off, _) = *tables.get(b"cmap")?;
 
         let units_per_em = read_u16(&data, head_off + 18)?;
@@ -143,6 +153,7 @@ impl TrueTypeFont {
             kern_pairs,
             sfnt_off,
             variation: None,
+            outlines,
             pairs: None,
             data,
         })
@@ -234,9 +245,17 @@ impl TrueTypeFont {
             data: Arc::clone(data),
             kern_pairs: self.kern_pairs.clone(),
             variation: Some(variation),
+            outlines: self.outlines.clone(),
             pairs: self.pairs.clone(),
             ..*self
         })
+    }
+
+    /// The design of a variable font with letters of the usual weight. Some begin with a thin one.
+    pub(crate) fn regular(self) -> Self {
+        let usual = self.varied(&[(*b"wght", 400.)]);
+        let moved = usual.filter(|f| f.variation.as_ref().is_some_and(|v| !v.is_default()));
+        moved.unwrap_or(self)
     }
 
     /// Units per em from the `head` table.
@@ -367,17 +386,26 @@ impl TrueTypeFont {
     #[must_use]
     pub fn rasterize(&self, glyph_id: u16, px_size: f32, extra_weight_px: f32) -> RasterGlyph {
         let advance = self.advance_px(glyph_id, px_size);
+        let scale = px_size / self.units_per_em();
         let mut contours = Vec::new();
-        let mut components = MAX_COMPONENTS;
-        self.collect_contours(
-            glyph_id,
-            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-            0,
-            &mut components,
-            &mut contours,
-        );
+        if let Some(outlines) = &self.outlines {
+            let steps = outlines.draw(&self.data, glyph_id, self.variation.as_ref());
+            contours.push(flatten_steps(&steps, scale));
+        } else {
+            let mut components = MAX_COMPONENTS;
+            let mut points = Vec::new();
+            self.collect_contours(
+                glyph_id,
+                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                0,
+                &mut components,
+                &mut points,
+            );
+            let drawn = points.iter().filter(|c| !c.is_empty());
+            contours.extend(drawn.map(|c| flatten_contour(c, scale)));
+        }
 
-        if contours.is_empty() {
+        if contours.iter().all(Vec::is_empty) {
             return RasterGlyph {
                 width: 0,
                 height: 0,
@@ -388,7 +416,6 @@ impl TrueTypeFont {
             };
         }
 
-        let scale = px_size / self.units_per_em();
         // Convert contours into pixel coordinates with Y pointing downward from baseline (y = 0).
         let mut edges: Vec<(f32, f32, f32, f32)> = Vec::new();
         let mut min_x = f32::INFINITY;
@@ -396,11 +423,7 @@ impl TrueTypeFont {
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
 
-        for contour in &contours {
-            if contour.is_empty() {
-                continue;
-            }
-            let segs = flatten_contour(contour, scale);
+        for segs in contours {
             for (x0, y0, x1, y1) in segs {
                 min_x = min_x.min(x0).min(x1);
                 max_x = max_x.max(x0).max(x1);
@@ -454,10 +477,13 @@ impl TrueTypeFont {
         }
     }
 
-    /// `true` when `glyph_id` has `glyf` outline data (empty glyphs such as spaces,
+    /// `true` when `glyph_id` has outline data (empty glyphs such as spaces,
     /// and bitmap-only emoji glyphs, have none).
     #[must_use]
     pub fn has_outline(&self, glyph_id: u16) -> bool {
+        if let Some(outlines) = &self.outlines {
+            return outlines.has(&self.data, glyph_id);
+        }
         self.glyph_data_range(glyph_id).is_some()
     }
 
@@ -826,6 +852,50 @@ fn flatten_contour(contour: &[OutlinePoint], scale: f32) -> Vec<(f32, f32, f32, 
     if (cur.0 - start_pt.0).abs() > 1e-4 || (cur.1 - start_pt.1).abs() > 1e-4 {
         segs.push((cur.0, cur.1, start_pt.0, start_pt.1));
     }
+    segs
+}
+
+/// The straight pieces of a PostScript outline in pixels, with `y` pointing down.
+fn flatten_steps(steps: &[Step], scale: f32) -> Vec<(f32, f32, f32, f32)> {
+    let px = |x: f32, y: f32| (x * scale, -y * scale);
+    let mut segs = Vec::with_capacity(steps.len() * 4);
+    let (mut start, mut at) = ((0., 0.), (0., 0.));
+    let mut line = |from: &mut (f32, f32), to: (f32, f32)| {
+        if *from != to {
+            segs.push((from.0, from.1, to.0, to.1));
+        }
+        *from = to;
+    };
+    for step in steps {
+        match *step {
+            Step::Move(x, y) => {
+                line(&mut at, start);
+                start = px(x, y);
+                at = start;
+            }
+            Step::Line(x, y) => line(&mut at, px(x, y)),
+            Step::Curve([ax, ay, bx, by, x, y]) => {
+                let (p, a, b, end) = (at, px(ax, ay), px(bx, by), px(x, y));
+                // How far the curve bends away from a line decides into how many it is cut.
+                let bend = |p: f32, a: f32, b: f32, e: f32| {
+                    (p - 2. * a + b).abs().max((a - 2. * b + e).abs())
+                };
+                let far = bend(p.0, a.0, b.0, end.0).max(bend(p.1, a.1, b.1, end.1));
+                let parts = (far * 6.).sqrt().ceil().clamp(1., 64.);
+                for n in 1..parts as usize {
+                    let t = n as f32 / parts;
+                    let u = 1. - t;
+                    let mix = |p: f32, a: f32, b: f32, e: f32| {
+                        u * u * u * p + 3. * u * u * t * a + 3. * u * t * t * b + t * t * t * e
+                    };
+                    let to = (mix(p.0, a.0, b.0, end.0), mix(p.1, a.1, b.1, end.1));
+                    line(&mut at, to);
+                }
+                line(&mut at, end);
+            }
+        }
+    }
+    line(&mut at, start);
     segs
 }
 

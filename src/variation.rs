@@ -130,7 +130,6 @@ impl Variation {
         let words = usize::from(words & 0x7fff).min(used);
         let row = words * wide + (used - words) * narrow;
         let mut pos = set + 6 + used * 2 + inner * row;
-        let axes = usize::from(u16_at(data, regions)?);
         let mut sum = 0.;
         for n in 0..used {
             let size = if n < words { wide } else { narrow };
@@ -144,21 +143,51 @@ impl Variation {
                 continue;
             }
             let region = usize::from(u16_at(data, set + 6 + n * 2)?);
-            let mut region = regions + 4 + region * axes * 6;
-            let mut much = 1f32;
-            for a in 0..axes {
-                let of = |n: usize| part_at(data, region + n * 2);
-                much *= reach(
-                    self.at.get(a).copied().unwrap_or(0.),
-                    of(0)?,
-                    of(1)?,
-                    of(2)?,
-                );
-                region += 6;
-            }
-            sum += much * delta;
+            sum += self.share(data, regions, region)? * delta;
         }
         Some(sum)
+    }
+
+    /// How much one region of the list at `regions` counts in this design.
+    fn share(&self, data: &[u8], regions: usize, region: usize) -> Option<f32> {
+        let axes = usize::from(u16_at(data, regions)?);
+        let mut region = regions + 4 + region * axes * 6;
+        let mut much = 1f32;
+        for a in 0..axes {
+            let of = |n: usize| part_at(data, region + n * 2);
+            let at = self.at.get(a).copied().unwrap_or(0.);
+            much *= reach(at, of(0)?, of(1)?, of(2)?);
+            region += 6;
+        }
+        Some(much)
+    }
+
+    /// How much each region of set `outer` counts in this design.
+    pub fn shares(&self, data: &[u8], store: usize, outer: usize) -> Option<Vec<f32>> {
+        let regions = store + u32_at(data, store + 2)? as usize;
+        let (set, used) = Self::set(data, store, outer)?;
+        (0..used)
+            .map(|n| self.share(data, regions, usize::from(u16_at(data, set + 6 + n * 2)?)))
+            .collect()
+    }
+
+    /// How many regions set `outer` of a store has.
+    pub fn regions(data: &[u8], store: usize, outer: usize) -> Option<usize> {
+        Self::set(data, store, outer).map(|(_, used)| used)
+    }
+
+    /// Where set `outer` of a store is, and how many regions it has.
+    fn set(data: &[u8], store: usize, outer: usize) -> Option<(usize, usize)> {
+        if outer >= usize::from(u16_at(data, store + 6)?) {
+            return None;
+        }
+        let set = store + u32_at(data, store + 8 + outer * 4)? as usize;
+        Some((set, usize::from(u16_at(data, set + 4)?)))
+    }
+
+    /// Whether this is the design the file has without any differences.
+    pub fn is_default(&self) -> bool {
+        self.at.iter().all(|v| *v == 0.)
     }
 
     /// Moves the points of a glyph to this design. `ends` names the last point of each contour,

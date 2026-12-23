@@ -7,13 +7,22 @@
 //! | Platform | Decoder |
 //! |---|---|
 //! | macOS | ImageIO |
-//! | Others | None, so [`decode`] answers [`ImageError::Unsupported`]: show the alternative text |
+//! | Windows | The Windows Imaging Component, AVIF with the extension of the Microsoft Store |
+//! | Linux | WebP with an installed libwebp |
+//! | Others | None |
+//!
+//! Without a decoder [`decode`] answers [`ImageError::Unsupported`]: say so and offer to open the
+//! file with another program.
 //!
 //! Only files with a WebP or AVIF signature reach the system, and it has to find the same format.
 //! The size in the header is checked before a pixel is decoded or allocated. Decoding blocks:
 //! call it from a worker thread.
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 use crate::image::{ImageData, ImageError, MAX_IMAGE_BYTES};
 
 /// Whether the file says that it is a WebP or AVIF picture. Says nothing about its content.
@@ -61,6 +70,62 @@ fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
         _ => None,
     }
 }
+/// The first picture of a moving WebP file as a file of its own, and where it stands.
+#[cfg(target_os = "linux")]
+struct Frame {
+    file: Vec<u8>,
+    x: usize,
+    y: usize,
+}
+#[cfg(target_os = "linux")]
+fn first_frame(bytes: &[u8]) -> Option<Frame> {
+    let four = |at: usize| {
+        let b = bytes.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    let mut at = 12;
+    loop {
+        let (kind, size) = (bytes.get(at..at + 4)?, four(at + 4)?);
+        let body = bytes.get(at + 8..(at + 8).checked_add(size)?)?;
+        if kind != b"ANMF" {
+            // Every part has an even length.
+            at += 8 + size + size % 2;
+            continue;
+        }
+        let place = |n: usize| {
+            let b = body.get(n..n + 3)?;
+            Some(u32::from_le_bytes([b[0], b[1], b[2], 0]) as usize * 2)
+        };
+        let picture = body.get(16..)?;
+        let mut file = b"RIFF\0\0\0\0WEBP".to_vec();
+        if picture.starts_with(b"ALPH") {
+            // Transparency beside a picture needs the long header, with the size of the frame.
+            file.extend(b"VP8X\x0a\0\0\0\x10\0\0\0");
+            file.extend(body.get(6..12)?);
+        }
+        file.extend(picture);
+        let length = u32::try_from(file.len() - 8).ok()?;
+        file[4..8].copy_from_slice(&length.to_le_bytes());
+        return Some(Frame {
+            file,
+            x: place(0)?,
+            y: place(3)?,
+        });
+    }
+}
+/// Decodes any picture that can be shown here: with [`decode_image`](crate::decode_image) what the
+/// crate reads by itself, and with [`decode`] what only the system can. `max_pixels` limits the
+/// second kind, the first has limits of its own.
+///
+/// # Errors
+/// What [`decode`] or [`decode_image`](crate::decode_image) reports.
+pub fn decode_any(bytes: &[u8], max_pixels: usize) -> Result<ImageData, ImageError> {
+    if is_system_picture(bytes) {
+        decode(bytes, max_pixels)
+    } else {
+        crate::image::decode(bytes)
+    }
+}
 /// Decodes a WebP or AVIF picture, or the first frame of a moving one, in sRGB.
 ///
 /// # Errors
@@ -82,8 +147,14 @@ pub fn decode(bytes: &[u8], max_pixels: usize) -> Result<ImageData, ImageError> 
     #[cfg(target_os = "macos")]
     return macos::decode(bytes, format, max_pixels);
     #[cfg(not(target_os = "macos"))]
+    let _ = format;
+    #[cfg(windows)]
+    return windows::decode(bytes, max_pixels);
+    #[cfg(target_os = "linux")]
+    return linux::decode(bytes, max_pixels);
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
-        let _ = (format, max_pixels);
+        let _ = max_pixels;
         Err(ImageError::Unsupported)
     }
 }
@@ -109,8 +180,10 @@ mod tests {
         ] {
             let bytes = file(name);
             assert_eq!(webp_size(&bytes), Some(size), "{name}");
-            for end in 0..30.min(bytes.len()) {
+            for end in 0..bytes.len() {
                 let _ = webp_size(&bytes[..end]);
+                #[cfg(target_os = "linux")]
+                let _ = super::first_frame(&bytes[..end]);
             }
         }
         assert_eq!(webp_size(&file("corners-24x16.avif")), None);

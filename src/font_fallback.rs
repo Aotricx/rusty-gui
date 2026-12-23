@@ -8,9 +8,12 @@
 //! every answer, including a miss, is remembered. A thread running a native
 //! window never waits: it draws the built-in glyph and its windows are repainted
 //! once the face is ready. Every other thread waits, so headless rendering is
-//! deterministic. Only monochrome `glyf` outlines
+//! deterministic. Only monochrome outlines
 //! are used, so color bitmap faces (`CBDT` / `sbix` emoji) that carry no
 //! outlines are skipped and the built-in vector glyph remains the last resort.
+//!
+//! Chinese characters are drawn in the shapes of the reader's own country when a face says whose
+//! shapes it has, see [`Han`].
 //!
 //! Candidate files per platform:
 //! * macOS: the font CoreText cascades to for the character
@@ -35,7 +38,7 @@ pub(crate) const MAX_FACES: usize = 16;
 /// Largest font file read, in bytes.
 const MAX_FILE: u64 = 48 * 1024 * 1024;
 /// Faces tried per `.ttc` collection.
-const MAX_COLLECTION: usize = 4;
+const MAX_COLLECTION: usize = 5;
 /// Largest `cmap` table and table directory read.
 const MAX_CMAP: usize = 4 * 1024 * 1024;
 const MAX_TABLES: usize = 512;
@@ -44,12 +47,75 @@ const MAX_RANGES: usize = 1 << 20;
 /// Most characters queued for the worker by callers that do not wait.
 const MAX_PENDING: usize = 4096;
 
+/// Whose shapes of Chinese characters a face draws. One character often has several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Han {
+    Japanese,
+    Korean,
+    Simplified,
+    Traditional,
+    HongKong,
+}
+impl Han {
+    /// What somebody with this language setting reads, such as `zh_TW.UTF-8` or `ja-JP`.
+    pub(crate) fn of_tag(tag: &str) -> Option<Self> {
+        let tag = tag.to_ascii_lowercase();
+        let mut parts = tag.split(['-', '_', '.', '@']);
+        let language = parts.next()?;
+        let rest: Vec<&str> = parts.collect();
+        match language {
+            "ja" => Some(Self::Japanese),
+            "ko" => Some(Self::Korean),
+            "zh" if rest.contains(&"hk") || rest.contains(&"mo") => Some(Self::HongKong),
+            "zh" if rest.contains(&"tw") || rest.contains(&"hant") => Some(Self::Traditional),
+            "zh" => Some(Self::Simplified),
+            _ => None,
+        }
+    }
+    /// What the family name of a face says, such as `Noto Sans CJK SC`, or its Windows file name.
+    pub(crate) fn of_face(family: &str, file: &str) -> Option<Self> {
+        let word = |names: &[&str]| family.split(' ').any(|w| names.contains(&w));
+        let file = file.to_ascii_lowercase();
+        let starts = |names: &[&str]| names.iter().any(|n| file.starts_with(n));
+        if word(&["KR"]) || starts(&["malgun"]) {
+            Some(Self::Korean)
+        } else if word(&["JP", "Gothic", "Mincho"]) || starts(&["yugoth", "meiryo", "msgothic"]) {
+            Some(Self::Japanese)
+        } else if word(&["SC", "CN", "WenQuanYi"]) || starts(&["msyh", "simsun"]) {
+            Some(Self::Simplified)
+        } else if word(&["TC", "TW"]) || starts(&["msjh", "mingliu"]) {
+            Some(Self::Traditional)
+        } else {
+            word(&["HK"]).then_some(Self::HongKong)
+        }
+    }
+    /// How far the shapes of `other` are from these, the nearest first.
+    fn distance(self, other: Self) -> usize {
+        use Han::{HongKong, Japanese, Korean, Simplified, Traditional};
+        let order = match self {
+            Japanese => [Japanese, Korean, Traditional, HongKong, Simplified],
+            Korean => [Korean, Japanese, Traditional, HongKong, Simplified],
+            Simplified => [Simplified, Japanese, Traditional, HongKong, Korean],
+            Traditional => [Traditional, HongKong, Japanese, Korean, Simplified],
+            HongKong => [HongKong, Traditional, Japanese, Korean, Simplified],
+        };
+        order.iter().position(|h| *h == other).unwrap_or(5)
+    }
+}
+
+/// Whether `ch` is Chinese, Japanese or Korean writing or its punctuation.
+fn is_cjk(ch: char) -> bool {
+    matches!(ch as u32, 0x1100..=0x11ff | 0x2e80..=0xa4cf | 0xac00..=0xd7ff | 0xf900..=0xfaff
+        | 0xfe30..=0xfe4f | 0xff00..=0xffef | 0x20000..=0x3ffff)
+}
+
 /// One indexed face: where it is and which characters its `cmap` names.
 struct Entry {
     path: PathBuf,
     index: usize,
     /// Sorted, disjoint ranges.
     covers: Vec<(u32, u32)>,
+    han: Option<Han>,
 }
 
 impl Entry {
@@ -59,7 +125,7 @@ impl Entry {
         if !meta.is_file() || meta.len() > MAX_FILE {
             return None;
         }
-        TrueTypeFont::from_bytes(fs::read(&self.path).ok()?, self.index)
+        TrueTypeFont::from_bytes(fs::read(&self.path).ok()?, self.index).map(TrueTypeFont::regular)
     }
 }
 
@@ -125,9 +191,13 @@ fn read_cmap(file: &mut File, offset: u64) -> Option<Vec<u8>> {
     }
     let directory = read_at(file, offset + 12, count * 16)?;
     let table = |tag: &[u8; 4]| directory.chunks_exact(16).find(|r| r.starts_with(tag));
-    for tag in [b"glyf", b"loca", b"head", b"hhea", b"hmtx", b"maxp"] {
+    for tag in [b"head", b"hhea", b"hmtx", b"maxp"] {
         table(tag)?;
     }
+    table(b"glyf")
+        .and(table(b"loca"))
+        .or_else(|| table(b"CFF "))
+        .or_else(|| table(b"CFF2"))?;
     let record = table(b"cmap")?;
     let len = be32(record, 12)? as usize;
     if !(4..=MAX_CMAP).contains(&len) {
@@ -141,15 +211,25 @@ fn build_index(paths: &[PathBuf]) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut ranges = 0;
     for path in paths {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let mut faces = None;
         for (index, covers) in file_coverage(path, MAX_FILE) {
             ranges += covers.len();
             if ranges > MAX_RANGES {
                 return out;
             }
+            let mut whose = || {
+                let faces = faces.get_or_insert_with(|| crate::font::read_font_file(path));
+                let face = faces.iter().find(|f| f.collection_index == index);
+                Han::of_face(face.map_or("", |f| &f.family), name)
+            };
+            // Only faces with Chinese characters say whose shapes they have.
+            let han = self::covers(&covers, '\u{4e00}').then(&mut whose).flatten();
             out.push(Entry {
                 path: path.clone(),
                 index,
                 covers,
+                han,
             });
         }
     }
@@ -158,7 +238,13 @@ fn build_index(paths: &[PathBuf]) -> Vec<Entry> {
 
 /// The first face that draws `ch`: those of the `hint` file, then the index in order.
 /// Reads only files whose `cmap` names `ch`.
-fn find(index: &[Entry], hint: Option<&Path>, ch: char) -> Option<TrueTypeFont> {
+/// Writing of East Asia comes from the face nearest to what `reader` reads, if one says so.
+fn find(
+    index: &[Entry],
+    hint: Option<&Path>,
+    reader: Option<Han>,
+    ch: char,
+) -> Option<TrueTypeFont> {
     let draws = |entry: &Entry| {
         if !covers(&entry.covers, ch) {
             return None;
@@ -174,8 +260,11 @@ fn find(index: &[Entry], hint: Option<&Path>, ch: char) -> Option<TrueTypeFont> 
             }
         }
     }
-    let (first, rest): (Vec<&Entry>, Vec<&Entry>) =
+    let (first, mut rest): (Vec<&Entry>, Vec<&Entry>) =
         index.iter().partition(|e| Some(e.path.as_path()) == hint);
+    if let Some(reader) = reader.filter(|_| is_cjk(ch)) {
+        rest.sort_by_key(|e| e.han.map_or(6, |han| reader.distance(han)));
+    }
     first.into_iter().chain(rest).find_map(draws)
 }
 
@@ -245,6 +334,7 @@ struct Fallback {
     files: Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
     /// The file the platform suggests for a character.
     hint: fn(char) -> Option<PathBuf>,
+    reader: Option<Han>,
     /// Called when a character answered as missing has since been found.
     ready: Box<dyn Fn() + Send + Sync>,
 }
@@ -253,6 +343,7 @@ impl Fallback {
     fn new(
         files: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static,
         hint: fn(char) -> Option<PathBuf>,
+        reader: Option<Han>,
         ready: impl Fn() + Send + Sync + 'static,
         limit: usize,
     ) -> Arc<Self> {
@@ -267,6 +358,7 @@ impl Fallback {
             done: Condvar::new(),
             files: Box::new(files),
             hint,
+            reader,
             ready: Box::new(ready),
         })
     }
@@ -351,7 +443,7 @@ impl Fallback {
                 let index = state.index.clone();
                 drop(state);
                 let index = index.unwrap_or_else(|| Arc::new(build_index(&(self.files)())));
-                let face = find(&index, (self.hint)(ch).as_deref(), ch);
+                let face = find(&index, (self.hint)(ch).as_deref(), self.reader, ch);
                 state = self.lock();
                 state.index = Some(index);
                 state.chain.settle(ch, face);
@@ -411,7 +503,7 @@ pub(crate) fn rank(name: &str) -> i32 {
     score
 }
 
-/// Recursively lists `.ttf` / `.ttc` files under `dirs` (depth ≤ 4, ≤ 4000 files),
+/// Recursively lists font files under `dirs` (depth ≤ 4, ≤ 4000 files),
 /// ordered by [`rank`] then path so the order is deterministic.
 pub(crate) fn scan_font_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -428,11 +520,11 @@ pub(crate) fn scan_font_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
                 if depth < 4 {
                     walk(&path, depth + 1, out);
                 }
-            } else if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("ttc"))
-            {
+            } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                ["ttf", "ttc", "otf", "otc"]
+                    .iter()
+                    .any(|known| e.eq_ignore_ascii_case(known))
+            }) {
                 out.push(path);
             }
         }
@@ -463,6 +555,7 @@ pub(crate) fn windows_fallback_files(fonts_dir: &Path) -> Vec<PathBuf> {
         "malgun.ttf",
         "simsun.ttc",
         "meiryo.ttc",
+        "msjh.ttc",
         "mingliu.ttc",
         "tahoma.ttf",
         "cambria.ttc",
@@ -525,6 +618,9 @@ fn system() -> &'static Arc<Fallback> {
         Fallback::new(
             system_font_files,
             system_hint,
+            crate::platform::locale::language()
+                .as_deref()
+                .and_then(Han::of_tag),
             || {
                 crate::font::invalidate_shaping();
                 crate::platform::wake::redraw_native_windows();
@@ -670,7 +766,7 @@ mod tests {
     }
 
     fn over(paths: Vec<PathBuf>, limit: usize) -> Arc<Fallback> {
-        Fallback::new(move || paths.clone(), no_hint, || {}, limit)
+        Fallback::new(move || paths.clone(), no_hint, None, || {}, limit)
     }
 
     fn faces(fallback: &Fallback) -> usize {
@@ -722,6 +818,7 @@ mod tests {
         let fallback = Fallback::new(
             move || paths.clone(),
             no_hint,
+            None,
             move || {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             },
@@ -742,8 +839,48 @@ mod tests {
     #[test]
     fn a_hinted_file_is_tried_first_even_when_unscanned() {
         let (root, paths) = letter_fonts("hint", 1);
-        assert!(find(&[], Some(&paths[0]), 'A').is_some());
-        assert!(find(&[], None, 'A').is_none());
+        assert!(find(&[], Some(&paths[0]), None, 'A').is_some());
+        assert!(find(&[], None, None, 'A').is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The same character looks different in Tokyo and in Shanghai.
+    #[test]
+    fn a_reader_gets_the_shapes_of_their_own_country() {
+        for (tag, family, file) in [
+            ("ja_JP.UTF-8", "Noto Sans CJK JP", "NotoSansCJK-Regular.ttc"),
+            ("ko-KR", "Malgun Gothic", "malgun.ttf"),
+            ("zh_CN.UTF-8", "Noto Sans CJK SC", "NotoSansCJK-Regular.ttc"),
+            ("zh-Hant-TW", "Microsoft JhengHei", "msjh.ttc"),
+            ("zh_HK", "Noto Sans CJK HK", "NotoSansCJK-Regular.ttc"),
+        ] {
+            let reader = Han::of_tag(tag);
+            assert!(reader.is_some());
+            assert_eq!(reader, Han::of_face(family, file), "{tag}");
+        }
+        assert_eq!(Han::of_tag("en_US.UTF-8"), None);
+
+        let (root, paths) = letter_fonts("han", 2);
+        let entry = |n: usize, han| {
+            let font = crate::ttf::testfont::build(
+                &['\u{76f4}'],
+                1000 + n as u16,
+                &[crate::ttf::testfont::square()],
+                None,
+            );
+            assert!(fs::write(&paths[n], font).is_ok());
+            Entry {
+                path: paths[n].clone(),
+                index: 0,
+                covers: vec![(0x76f4, 0x76f4)],
+                han: Some(han),
+            }
+        };
+        let index = [entry(0, Han::Japanese), entry(1, Han::Simplified)];
+        let units = |reader| find(&index, None, reader, '\u{76f4}').map(|f| f.units_per_em());
+        assert_eq!(units(Some(Han::Simplified)), Some(1001.));
+        assert_eq!(units(Some(Han::Traditional)), Some(1000.));
+        assert_eq!(units(None), Some(1000.));
         let _ = fs::remove_dir_all(&root);
     }
 
