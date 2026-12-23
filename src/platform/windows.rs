@@ -174,6 +174,16 @@ mod win32 {
         bottom: i32,
     }
 
+    /// `MINMAXINFO`
+    #[repr(C)]
+    struct MinMaxInfo {
+        reserved: WinPoint,
+        max_size: WinPoint,
+        max_place: WinPoint,
+        min_track: WinPoint,
+        max_track: WinPoint,
+    }
+
     #[repr(C)]
     // RGNDATAHEADER followed by a bounded buffer of RECT records.
     // Fall back to rcPaint when an unusually complex region does not fit.
@@ -441,6 +451,7 @@ mod win32 {
     const WM_PAINT: u32 = 0x0f;
     const WM_NCCALCSIZE: u32 = 0x83;
     const WM_NCHITTEST: u32 = 0x84;
+    const WM_GETMINMAXINFO: u32 = 0x24;
     const WM_NCPAINT: u32 = 0x85;
     const WM_NCACTIVATE: u32 = 0x86;
     const WM_NCLBUTTONDOWN: u32 = 0xa1;
@@ -652,6 +663,27 @@ mod win32 {
             pos: windows_scale::point(pos.x, pos.y),
             payload: Some(DropPayload::Files(paths)),
         }
+    }
+
+    /// The largest size of a window is its screen without the task bar.
+    fn maximize_into_work_area(hwnd: Handle, info: &mut MinMaxInfo) {
+        let mut screen = MonitorInfo {
+            size: size_of::<MonitorInfo>() as u32,
+            ..unsafe { std::mem::zeroed() }
+        };
+        // SAFETY: the call writes one record of the size it is told. 2 is the nearest screen.
+        if unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut screen) } == 0 {
+            return;
+        }
+        let (all, work) = (&screen.monitor, &screen.work);
+        info.max_place = WinPoint {
+            x: work.left - all.left,
+            y: work.top - all.top,
+        };
+        info.max_size = WinPoint {
+            x: work.right - work.left,
+            y: work.bottom - work.top,
+        };
     }
 
     /// `size` in the middle of the main screen without its task bar, and no larger than that.
@@ -1141,6 +1173,13 @@ mod win32 {
                 }
                 WM_CLOSE if self.hide_on_close => {
                     self.actions.push(NativeAction::Hide);
+                    return Some(0);
+                }
+                WM_GETMINMAXINFO if self.host.chrome().is_custom() => {
+                    // Without a frame Windows would cover the task bar and push the edges out.
+                    if let Some(info) = unsafe { (l as *mut MinMaxInfo).as_mut() } {
+                        maximize_into_work_area(self.hwnd, info);
+                    }
                     return Some(0);
                 }
                 WM_NCCALCSIZE if w != 0 && self.host.chrome().is_custom() => {
@@ -2017,6 +2056,26 @@ mod win32 {
         #[test]
         fn a_command_given_before_the_first_window_runs_with_it() {
             in_a_window(|ex, id| ex.set_hide_on_close(id, true).is_ok());
+        }
+
+        /// A maximized window covered the task bar, and its edges were outside of the screen.
+        #[test]
+        fn a_maximized_window_without_a_frame_leaves_the_task_bar_free() {
+            in_a_window(|ex, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                let chrome = WindowChrome::custom(40.);
+                ex.apply(id, WindowAction::SetChrome(chrome))
+                    .expect("no frame");
+                ex.apply(id, WindowAction::Maximize).expect("large");
+                let (mut is, mut free) = (Rect::default(), Rect::default());
+                unsafe {
+                    GetWindowRect(hwnd, &mut is);
+                    SystemParametersInfoW(0x30, 0, (&raw mut free).cast(), 0);
+                }
+                let sides = |r: &Rect| (r.left, r.top, r.right, r.bottom);
+                assert_eq!(sides(&is), sides(&free));
+                true
+            });
         }
 
         /// Dragging an edge did nothing: the system holds the pointer while it does that, and
