@@ -293,7 +293,7 @@ mod unix {
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt};
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt, net::UnixStream, process::CommandExt};
     use std::process::{Child, Command};
     use std::sync::{
         Condvar, Mutex,
@@ -373,16 +373,18 @@ mod unix {
             Ok(())
         }
     }
-    fn ready(fd: c_int, events: i16, timeout: c_int) -> io::Result<bool> {
-        let mut p = PollFd {
+    /// Waits until `fd` has one of `events`, without waking up in between. False when `stop` ended
+    /// first: its other half was closed.
+    fn ready(fd: c_int, events: i16, stop: &UnixStream) -> io::Result<bool> {
+        let entry = |fd, events| PollFd {
             fd,
             events,
             revents: 0,
         };
-        // SAFETY: poll may update one valid descriptor record.
-        let rc = unsafe { poll((&mut p as *mut PollFd).cast::<c_void>(), 1, timeout) };
-        check(rc)?;
-        Ok(rc != 0)
+        let mut p = [entry(fd, events), entry(stop.as_raw_fd(), 1)];
+        // SAFETY: poll may update the two valid descriptor records.
+        check(unsafe { poll(p.as_mut_ptr().cast::<c_void>(), 2, -1) })?;
+        Ok(p[0].revents != 0)
     }
     fn size(master: &File, cols: usize, rows: usize) -> io::Result<()> {
         let cells = |n: usize| n.clamp(1, u16::MAX as usize) as u16;
@@ -450,10 +452,10 @@ mod unix {
     }
 
     /// Writes queued input whenever the terminal can take it, until the queue is stopped.
-    fn write_queued(queue: &InputQueue, mut master: File) {
+    fn write_queued(queue: &InputQueue, mut master: File, stop: &UnixStream) {
         queue.drain(|chunk| {
-            // Wake now and then, so that stopping never waits on a child that does not read.
-            if !ready(master.as_raw_fd(), 4, 50)? {
+            // Stopping ends this wait too, so it never depends on a child that does not read.
+            if !ready(master.as_raw_fd(), 4, stop)? {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             let written = master.write(chunk);
@@ -483,6 +485,8 @@ mod unix {
         input: Arc<InputQueue>,
         watcher: Option<(JoinHandle<()>, ExitInterrupt)>,
         stop: Arc<AtomicBool>,
+        /// Closing it ends whatever the reader and the writer wait for.
+        stopper: Option<UnixStream>,
         shared: Arc<Shared>,
         exit: Option<PtyExit>,
         drained: bool,
@@ -558,6 +562,8 @@ mod unix {
             let pid = child.id();
             let (send, recv) = sync_channel::<Vec<u8>>(QUEUE_CHUNKS);
             let stop = Arc::new(AtomicBool::new(false));
+            let (stopper, stopped) = UnixStream::pair()?;
+            let writer_stopped = stopped.try_clone()?;
             let shared = Arc::new(Shared {
                 wake_pending: AtomicBool::new(false),
                 waker,
@@ -573,6 +579,7 @@ mod unix {
                 watcher: None,
                 output: Some(recv),
                 stop: stop.clone(),
+                stopper: Some(stopper),
                 shared: shared.clone(),
                 exit: None,
                 drained: false,
@@ -582,7 +589,7 @@ mod unix {
                 move || {
                     let mut buf = vec![0u8; READ_CHUNK];
                     while !stop.load(Ordering::Acquire) {
-                        match ready(input.as_raw_fd(), 1, 50) {
+                        match ready(input.as_raw_fd(), 1, &stopped) {
                             Ok(false) => continue,
                             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                             Err(_) => break,
@@ -623,7 +630,7 @@ mod unix {
             pty.writer = Some(
                 thread::Builder::new()
                     .name("pty-writer".into())
-                    .spawn(move || write_queued(&queue, writer_master))?,
+                    .spawn(move || write_queued(&queue, writer_master, &writer_stopped))?,
             );
             let (watch, interrupt) = match ExitWatch::new(pid) {
                 Ok(pair) => pair,
@@ -793,6 +800,7 @@ mod unix {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
             self.input.stop();
+            self.stopper.take();
             // Signal first, so the grace period covers the joins below. An exited leader can
             // leave members behind: its id stays theirs while no new process has it.
             let running = self.exit_status().is_none();
@@ -809,7 +817,7 @@ mod unix {
                 .into_iter()
                 .flatten()
             {
-                // Both poll with a 50 ms timeout and use nonblocking descriptors.
+                // The closed stopper ends both waits, and the descriptors do not block.
                 let _ = thread.join();
             }
             // Close the master before waiting. A child blocked on terminal output may
