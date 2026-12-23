@@ -35,13 +35,19 @@ pub struct ImageData {
     rgba: Vec<u8>,
     /// Every pixel has full alpha. Found once: the pixels never change.
     opaque: bool,
+    /// The host's number of a painting that has the pixels, when they are not here.
+    hosted: Option<u32>,
 }
 
 impl PartialEq for ImageData {
     fn eq(&self, other: &Self) -> bool {
         // Equal ids are clones of one immutable buffer.
         self.id == other.id
-            || (self.width == other.width && self.height == other.height && self.rgba == other.rgba)
+            || (self.width == other.width
+                && self.height == other.height
+                && self.hosted.is_none()
+                && other.hosted.is_none()
+                && self.rgba == other.rgba)
     }
 }
 
@@ -74,6 +80,7 @@ impl ImageData {
             height,
             rgba,
             opaque,
+            hosted: None,
         })
     }
     /// Returns a solid image or an empty no-op image if allocation is unsafe or fails.
@@ -92,6 +99,7 @@ impl ImageData {
                 height,
                 rgba,
                 opaque: color.a == 255,
+                hosted: None,
             }
         } else {
             Self {
@@ -100,8 +108,30 @@ impl ImageData {
                 height: 0,
                 rgba,
                 opaque: true,
+                hosted: None,
             }
         }
+    }
+    /// A picture whose pixels only the host has.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn hosted(width: u32, height: u32, painting: u32) -> Self {
+        Self {
+            id: TextureId::next(),
+            width,
+            height,
+            rgba: Vec::new(),
+            opaque: true,
+            hosted: Some(painting),
+        }
+    }
+    /// The number of the host's painting that has the pixels.
+    pub(crate) const fn painting(&self) -> Option<u32> {
+        self.hosted
+    }
+    /// Its pixels, to paint on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn into_rgba(self) -> Vec<u8> {
+        self.rgba
     }
     /// Source width in pixels.
     pub const fn width(&self) -> u32 {
@@ -117,7 +147,7 @@ impl ImageData {
     }
     /// Whether either dimension is zero. Empty images never draw.
     pub fn is_empty(&self) -> bool {
-        self.rgba.is_empty()
+        self.rgba.is_empty() && self.hosted.is_none()
     }
     /// Whether every pixel has full alpha.
     pub(crate) const fn is_opaque(&self) -> bool {

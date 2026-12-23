@@ -21,7 +21,15 @@ The browser supplies two `env` imports for runtime scheduling.
 
 Code that asks for the date or time of day also imports `rg_epoch_days() -> f64` (whole days since the Unix epoch) or `rg_epoch_ms() -> f64` (milliseconds since it).
 
-Code that calls `offscreen::render_small` also imports `rg_copy(ptr, len, w, h, scale, out) -> i32`. The host paints the command stream at `ptr` into a canvas of `w` by `h` pixels, with `scale` pixels for each logical one, and writes the RGBA pixels to `out`. It returns 1, or 0 when the browser does not let it read what it painted. `web/host.mjs` does this on the processor, because reading pixels back from the graphics card holds up the page.
+Code that uses `offscreen::Painting` also imports these three. The host keeps a canvas for each `id`.
+
+| Import | Contract |
+| --- | --- |
+| `rg_painting_paint(id, w, h, scale, start, ptr, len)` | Play the command stream at `ptr` into the canvas of `w` by `h` pixels, with `scale` pixels for each logical one. Fill it with the background of the stream when `start` is 1, otherwise paint over what is there. Return when the pixels are finished, so that a clock around the call says what it cost |
+| `rg_painting_light(id, part, wide, high, out) -> i32` | Write the mean light of parts of `part` pixels as `wide * high` RGBA values, linear and not as color numbers. Return 0 when the browser does not give back what was painted |
+| `rg_painting_drop(id)` | Give the canvas back |
+
+Draw command 8 puts the canvas on the screen, pixel on pixel.
 
 The supplied host sends event 28 for a runtime wake, including when animation is idle. The driver rechecks deadlines so an early wake cannot fire a timer early. When a turn finishes with nothing ready, it requests only the next deadline. With no remaining deadlines it stops requesting work. Presentation uses the browser's frame clock and only runs for invalidated surfaces.
 

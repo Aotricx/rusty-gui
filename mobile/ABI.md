@@ -54,5 +54,6 @@ The stream starts with a little-endian ARGB background word. Each command has 24
 | 5 | Circle | Center 6–7, radius 8, color 14 |
 | 6 | Image | Rounded clip, mapped rectangle 16–19, opacity 20, texture ID 21, pixel width and height 22–23 |
 | 7 | Filled area | Box around it 6–9, color 14, corner count 22, corners as inline float pairs (x, y). It closes itself. Where it crosses itself, the winding number decides (nonzero) |
+| 8 | Painting of a browser host | Clip and corners as for an image, place 16–19, opacity 20, number of the painting 22. Put it on whole pixels. Only WebAssembly sends it |
 
 For nonzero texture IDs, look up pixels only on cache misses. Check `rg_texture_size(id)` against width × height × 4 before reading `rg_texture(id)`. Cache a platform-owned copy with bounded eviction. ID zero indicates inline pixels starting at byte 96. Pixel format is straight-alpha RGBA8.

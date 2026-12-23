@@ -65,11 +65,6 @@ impl Pixmap {
         Self::allocate(width.max(1), height.max(1), scale_factor.clamp(1.0, 4.0))
     }
 
-    /// A pixmap with fewer pixels than logical ones, for a small copy of a drawing.
-    pub(crate) fn small(width: u32, height: u32, scale_factor: f32) -> Self {
-        Self::allocate(width.max(1), height.max(1), scale_factor)
-    }
-
     fn allocate(width: u32, height: u32, scale_factor: f32) -> Self {
         let data = ImageData::byte_len(width, height).and_then(|len| {
             let mut data = Vec::new();
@@ -614,63 +609,6 @@ impl<'a> Raster<'a> {
         self.draw_image_local(data, mapping, rect, radii, opacity);
     }
 
-    /// An image on a small copy: each pixel is the mean of all it covers, not a sample of it.
-    fn draw_small_image(
-        &mut self,
-        data: &ImageData,
-        mapping: Rect,
-        rect: Rect,
-        vis: PixelBounds,
-        opacity: f32,
-    ) {
-        let scale = self.pixmap.scale_factor;
-        let (wide, high) = (data.width() as usize, data.height() as usize);
-        // Pixels of the image for each of the copy, and where the copy's first one starts in it.
-        let step = [
-            wide as f32 / (mapping.width * scale),
-            high as f32 / (mapping.height * scale),
-        ];
-        // The part of the image each pixel covers, with the share of the first and the last one.
-        let part = |at: u32, axis: usize| {
-            let (from, first, last, most) = if axis == 0 {
-                (mapping.x, rect.x, rect.right(), wide)
-            } else {
-                (mapping.y, rect.y, rect.bottom(), high)
-            };
-            let on = |v: f32| ((v - from * scale) * step[axis]).clamp(0.0, most as f32);
-            let a = on((at as f32).max(first * scale));
-            (a, on((at as f32 + 1.0).min(last * scale)).max(a))
-        };
-        let share =
-            |i: usize, (a, b): (f32, f32)| (b.min(i as f32 + 1.0) - a.max(i as f32)).max(0.0);
-        for y in vis.y0..vis.y1 {
-            let rows = part(y, 1);
-            for x in vis.x0..vis.x1 {
-                let columns = part(x, 0);
-                let mut sum = [0.0f32; 4];
-                for row in rows.0 as usize..(rows.1.ceil() as usize).min(high) {
-                    let part = share(row, rows);
-                    for column in columns.0 as usize..(columns.1.ceil() as usize).min(wide) {
-                        let i = (row * wide + column) * 4;
-                        let Some([r, g, b, a]) = data.rgba().get(i..i + 4) else {
-                            continue;
-                        };
-                        let ink = part * share(column, columns) * f32::from(*a);
-                        for (sum, v) in sum.iter_mut().zip([*r, *g, *b]) {
-                            *sum += ink * f32::from(v);
-                        }
-                        sum[3] += ink;
-                    }
-                }
-                if sum[3] > 0.0 {
-                    let [r, g, b] = [sum[0], sum[1], sum[2]].map(|v| (v / sum[3]).round() as u8);
-                    let covered = sum[3] / 255.0 / (step[0] * step[1]) * opacity;
-                    self.blend_pixel(x, y, Color::rgb(r, g, b), covered.min(1.0));
-                }
-            }
-        }
-    }
-
     fn draw_image_local(
         &mut self,
         data: &ImageData,
@@ -679,7 +617,8 @@ impl<'a> Raster<'a> {
         radii: CornerRadii,
         opacity: f32,
     ) {
-        if data.is_empty() || mapping.is_empty() || !opacity.is_finite() || opacity <= 0. {
+        let nothing = data.is_empty() || data.painting().is_some() || mapping.is_empty();
+        if nothing || !opacity.is_finite() || opacity <= 0. {
             return;
         }
         let Some(rect) = mapping.intersection(&rect) else {
@@ -689,10 +628,6 @@ impl<'a> Raster<'a> {
             return;
         };
         let scale = self.pixmap.scale_factor;
-        if scale < 1.0 && radii == CornerRadii::ZERO {
-            self.draw_small_image(data, mapping, rect, vis, opacity.clamp(0.0, 1.0));
-            return;
-        }
         let dst_x0 = mapping.x * scale;
         let dst_y0 = mapping.y * scale;
         let dst_w = mapping.width * scale;
@@ -851,7 +786,6 @@ impl<'a> Raster<'a> {
         let hx = rect.width * 0.5 * scale;
         let hy = rect.height * 0.5 * scale;
         let max_r = hx.min(hy);
-        let color = thinned(color, scale, 2.0 * hx, 2.0 * hy);
         let r_tl = (radii.top_left * scale).min(max_r);
         let r_tr = (radii.top_right * scale).min(max_r);
         let r_br = (radii.bottom_right * scale).min(max_r);
@@ -964,7 +898,6 @@ impl<'a> Raster<'a> {
         let hy = rect.height * 0.5 * scale;
         let sw = (stroke_width * scale).max(1.0);
         let max_r = hx.min(hy);
-        let color = faded(color, stroke_width * scale, scale);
         let r_tl = (radii.top_left * scale).min(max_r);
         let r_tr = (radii.top_right * scale).min(max_r);
         let r_br = (radii.bottom_right * scale).min(max_r);
@@ -1170,7 +1103,6 @@ impl<'a> Raster<'a> {
         let bx = b.x * scale;
         let by = b.y * scale;
         let half_w = (width * scale * 0.5).max(0.5);
-        let color = faded(color, width * scale, scale);
 
         for py in y0..y1 {
             let y = py as f32 + 0.5;
@@ -1224,7 +1156,6 @@ impl<'a> Raster<'a> {
         let cx = center.x * scale;
         let cy = center.y * scale;
         let r = radius * scale;
-        let color = thinned(color, scale, 2.0 * r, 2.0 * r);
 
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
@@ -1294,64 +1225,6 @@ impl<'a> Raster<'a> {
         });
     }
 
-    /// Text of a small copy. A letter that starts on a whole pixel would be moved by up to half of a
-    /// pixel, which is a lot where it is only two or three wide, so it is placed four times as
-    /// exactly and then averaged.
-    fn draw_small_text(
-        &mut self,
-        text: &str,
-        origin: Point,
-        font_size: f32,
-        weight: FontWeight,
-        color: Color,
-        clip: Rect,
-    ) -> bool {
-        let scale = self.pixmap.scale_factor;
-        let fine = scale * FINE as f32;
-        let margin = font_size * fine * 2.0;
-        let visible =
-            (clip.x - origin.x) * fine - margin..(clip.right() - origin.x) * fine + margin;
-        let Some(glyphs) = font::shape_truetype_span(text, font_size, fine, weight, visible) else {
-            return false;
-        };
-        let along = |from: f32, to: f32, most: u32| {
-            let from = (from * scale).round().clamp(0.0, most as f32);
-            from as i32..(to * scale).round().clamp(from, most as f32) as i32
-        };
-        let columns = along(clip.x, clip.right(), self.pixmap.width);
-        let rows = along(clip.y, clip.bottom(), self.pixmap.height);
-        let mut covered: Vec<u32> = Vec::new();
-        for glyph in glyphs {
-            let g = &glyph.raster;
-            if g.width == 0 || g.height == 0 {
-                continue;
-            }
-            let x0 = (origin.x * fine + glyph.x_px).round() as i32 + g.offset_x;
-            let y0 = (origin.y * fine + glyph.baseline_y_px).round() as i32 + g.offset_y;
-            let (left, top) = (x0.div_euclid(FINE), y0.div_euclid(FINE));
-            let right = (x0 + g.width as i32 - 1).div_euclid(FINE);
-            let bottom = (y0 + g.height as i32 - 1).div_euclid(FINE);
-            let wide = (right - left + 1) as usize;
-            covered.clear();
-            covered.resize(wide * (bottom - top + 1) as usize, 0);
-            for (y, row) in g.coverage.chunks_exact(g.width as usize).enumerate() {
-                let to = ((y0 + y as i32).div_euclid(FINE) - top) as usize * wide;
-                for (x, v) in row.iter().enumerate() {
-                    let at = to + ((x0 + x as i32).div_euclid(FINE) - left) as usize;
-                    covered[at] += u32::from(*v);
-                }
-            }
-            for (i, v) in covered.iter().enumerate().filter(|(_, v)| **v > 0) {
-                let (x, y) = (left + (i % wide) as i32, top + (i / wide) as i32);
-                if columns.contains(&x) && rows.contains(&y) {
-                    let share = *v as f32 / (255 * FINE * FINE) as f32;
-                    self.blend_pixel(x as u32, y as u32, color, share.min(1.0));
-                }
-            }
-        }
-        true
-    }
-
     /// Renders a single line of anti-aliased text starting at top-left `origin`.
     pub fn draw_text(
         &mut self,
@@ -1401,24 +1274,12 @@ impl<'a> Raster<'a> {
         let scale = self.pixmap.scale_factor;
 
         // The mixed-font path re-enters the public drawing methods (user coordinates).
-        // On a small copy their pictures are as exact as other letters, and averaged below.
         #[cfg(target_os = "macos")]
-        {
-            let exact = if scale < 1.0 {
-                scale * FINE as f32
-            } else {
-                scale
-            };
-            if font::draw_fallback_line(self, text, origin, font_size, weight, color, exact) {
-                return;
-            }
+        if font::draw_fallback_line(self, text, origin, font_size, weight, color, scale) {
+            return;
         }
         let origin = self.rel_pt(origin);
         let clip = self.local_clip();
-
-        if scale < 1.0 && self.draw_small_text(text, origin, font_size, weight, color, clip) {
-            return;
-        }
 
         // Primary path: cached analytical TrueType glyph bitmaps. No glyph reaches two ems
         // beyond its advance, so others are not rasterized.
@@ -1669,37 +1530,6 @@ impl<'a> Raster<'a> {
         let i = ((y as usize) * (self.pixmap.width as usize) + (x as usize)) * 4;
         blend_rgba(&mut self.pixmap.data[i..i + 4], color, coverage);
     }
-}
-
-/// How many times as exactly as its pixels a small copy places letters.
-const FINE: i32 = 4;
-
-/// `color` for a stroke `thick` physical pixels wide. On a small copy one thinner than a pixel is
-/// drawn a pixel wide and fainter. On a surface it keeps its color, so that hairlines stay sharp.
-fn faded(color: Color, thick: f32, scale: f32) -> Color {
-    if scale < 1.0 {
-        color.with_alpha(thick)
-    } else {
-        color
-    }
-}
-
-/// `color` for a shape of `width` by `height` physical pixels on a small copy. A distance field
-/// spreads what is thinner than a pixel over more than it covers, so its ink is taken back.
-fn thinned(color: Color, scale: f32, width: f32, height: f32) -> Color {
-    if scale >= 1.0 {
-        return color;
-    }
-    let (thin, wide) = (width.min(height), width.max(height));
-    // How high the field is in the middle. Its foot lies as far away.
-    let high = (1.0 + thin.min(1.0)) / 2.0;
-    color.with_alpha(if wide >= 1.0 {
-        // A ridge.
-        thin.min(1.0) / (high * high)
-    } else {
-        // A cone.
-        0.78 * thin * wide / (high * high * high)
-    })
 }
 
 /// Pixels per block of [`Canvas::fill_span`] that are tested for opacity together.

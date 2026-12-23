@@ -148,35 +148,13 @@ pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
     Some(n)
 }
 
-/// The small copy of a drawing as the browser itself paints it. `None` when it cannot be read.
+/// The stream of a scene of this size, without images of the caller's.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn small_copy(scene: &crate::scene::Scene, target: &mut Pixmap) -> Option<()> {
-    #[link(wasm_import_module = "env")]
-    unsafe extern "C" {
-        fn rg_copy(ptr: *const u8, len: u32, w: u32, h: u32, scale: f32, out: *mut u8) -> i32;
-    }
-    let scale = target.scale_factor;
-    let view = Rect::new(
-        0.0,
-        0.0,
-        target.width as f32 / scale,
-        target.height as f32 / scale,
-    );
+pub(crate) fn stream(scene: &crate::scene::Scene, size: Size) -> Vec<u8> {
     let mut stream = Vec::new();
+    let view = Rect::new(0.0, 0.0, size.width, size.height);
     scene::encode(&mut stream, scene, view, None);
-    // SAFETY: a synchronous import that never calls back. It reads `len` bytes at `ptr` and writes
-    // `w * h * 4` bytes at `out`, which is how long the pixels of a pixmap are.
-    let done = unsafe {
-        rg_copy(
-            stream.as_ptr(),
-            stream.len() as u32,
-            target.width,
-            target.height,
-            scale,
-            target.data.as_mut_ptr(),
-        )
-    };
-    (done != 0).then_some(())
+    stream
 }
 
 /// Whether a host measures text, whose fonts this side does not have.

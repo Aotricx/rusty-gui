@@ -20,7 +20,7 @@ function light(argb) {
     return y+0.05>=Math.sqrt(1.05*0.05);
 }
 
-export function renderer(ctx,decode) {
+export function renderer(ctx,decode,paintings) {
     const colors = new Map(), images = new Map();
     let bytes = 0, palette, lightPaper, large;
     function css(argb) {
@@ -62,11 +62,12 @@ export function renderer(ctx,decode) {
         bytes+=rgba.byteLength;
         return canvas;
     }
-    return function paint(buffer,ptr,len,scale,api,systemPalette) {
+    // With `keep` it paints over what is there, without the background of the stream.
+    return function paint(buffer,ptr,len,scale,api,systemPalette,keep=false) {
         const view=new DataView(buffer,ptr,len);
         // A root widget may paint over the recorded background after an
         // in-app theme toggle. Follow its first opaque full-surface fill.
-        if (systemPalette) {
+        if (systemPalette && !keep) {
             const firstQuad=len>=100 && view.getUint32(4,true)===1
                 && view.getFloat32(28,true)<=0 && view.getFloat32(32,true)<=0
                 && view.getFloat32(36,true)*scale>=ctx.canvas.width-1
@@ -79,8 +80,10 @@ export function renderer(ctx,decode) {
         if(palette!==systemPalette)colors.clear();
         palette=systemPalette;
         ctx.setTransform(1,0,0,1,0,0);
-        ctx.fillStyle=css(view.getUint32(0,true));
-        ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
+        if (!keep) {
+            ctx.fillStyle=css(view.getUint32(0,true));
+            ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
+        }
         ctx.setTransform(scale,0,0,scale,0,0);
         ctx.lineCap='round';
         ctx.textBaseline='middle';
@@ -150,6 +153,14 @@ export function renderer(ctx,decode) {
                     ctx.drawImage(bitmap,f(16),f(17),f(18),f(19));ctx.restore();
                     break;
                 }
+                case 8: {
+                    // Pixel on pixel, or it would no longer be what was looked at.
+                    const picture=paintings?.get(u(22));
+                    if(!picture)break;
+                    ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=f(20);
+                    ctx.drawImage(picture,Math.round(f(16)*scale),Math.round(f(17)*scale));ctx.restore();
+                    break;
+                }
                 case 7: {
                     const n=u(22);
                     if (n<3 || u(1)<96+8*n) throw Error('Invalid area');
@@ -162,5 +173,106 @@ export function renderer(ctx,decode) {
                 }
             }
         } finally { ctx.restore(); }
+    };
+}
+
+// Pictures a module paints in parts, looks at and then shows as they are. Each has a canvas with a
+// pixel for each one of the screen.
+export function paintings(decode) {
+    const all=new Map();
+    let chain, known;
+    const pen=(w,h)=>{
+        const canvas=document.createElement('canvas');
+        canvas.width=w;canvas.height=h;
+        return canvas.getContext('2d',{alpha:false});
+    };
+    const free=context=>{context.canvas.width=context.canvas.height=0;};
+    // Grows and never shrinks, so that paintings of different sizes do not take turns with it.
+    const grow=(context,w,h)=>{
+        const {canvas}=context;
+        if(canvas.width<w)canvas.width=w;
+        if(canvas.height<h)canvas.height=h;
+        return context;
+    };
+    // Lines of one pixel beside a grey. Their light is known, so they tell whether the browser mixes
+    // and gives back what is there. Some browsers give wrong pixels to protect a person.
+    function lines(w,h) {
+        if(known?.canvas.width===w&&known.canvas.height===h)return known.canvas;
+        const line=pen(2,1);
+        known??=pen(w,h);
+        known.canvas.width=w;known.canvas.height=h;
+        line.fillStyle='#000';line.fillRect(0,0,1,1);
+        line.fillStyle='#fff';line.fillRect(1,0,1,1);
+        known.fillStyle=known.createPattern(line.canvas,'repeat');known.fillRect(0,0,w,h);
+        known.fillStyle='#808080';known.fillRect(w>>1,0,w,h);
+        return known.canvas;
+    }
+    const LINES=127, GREY=56, NEAR=12;
+    return {
+        get:id=>all.get(id)?.context.canvas,
+        paint(id,w,h,scale,start,buffer,ptr,len,api,palette) {
+            let one=all.get(id);
+            if(!one) {
+                const context=pen(w,h);
+                if(!context)return;
+                all.set(id,one={context,paint:renderer(context,decode)});
+            }
+            one.paint(buffer,ptr,len,scale,api,palette,!start);
+            // A browser puts off what it is told to paint. Asking for a pixel makes it finish, so the
+            // module learns what this part cost and can leave the rest for another frame.
+            one.context.getImageData(0,0,1,1);
+        },
+        // The mean light of parts `part` pixels wide. The numbers of colors are made light by multiplying
+        // the picture with itself: v*v*(3/4+v/4). Then it is halved, and each half is an exact mean.
+        light(id,part,wide,high,out) {
+            const from=all.get(id)?.context.canvas;
+            if(!from)return false;
+            chain??=[pen(1,1)];
+            if(!chain[0])return false;
+            const halves=Math.floor(Math.log2(part)), step=2**halves;
+            const even=v=>Math.ceil(v/step)*step;
+            const below=even(from.height+2*part), extra=even(4*part), columns=Math.max(wide,8);
+            let w=even(columns*part), h=below+extra;
+            const test=lines(w,extra);
+            const mix=grow(chain[0],w,h);
+            mix.globalAlpha=1;mix.globalCompositeOperation='source-over';
+            mix.fillStyle='#000';mix.fillRect(0,0,w,h);
+            for(const [how,much] of [['source-over',1],['multiply',1],['multiply',0.25]]) {
+                mix.globalCompositeOperation=how;mix.globalAlpha=much;
+                mix.drawImage(from,0,0);mix.drawImage(test,0,below);
+            }
+            let last=mix.canvas;
+            const smaller=(i,tw,th,cw,ch)=>{
+                const next=grow(chain[i]??=pen(1,1),cw,ch);
+                next.globalCompositeOperation='source-over';
+                next.fillStyle='#000';next.fillRect(0,0,cw,ch);
+                next.imageSmoothingEnabled=true;next.imageSmoothingQuality='low';
+                next.drawImage(last,0,0,w,h,0,0,tw,th);
+                last=next.canvas;w=tw;h=th;
+                return next;
+            };
+            for(let i=1;i<=halves;i++)smaller(i,w/2,h/2,w/2,h/2);
+            const rest=part/step, rows=Math.ceil(h/rest);
+            // The last one gets a place of its own, since only this one is read.
+            const end=smaller(16,w/rest,h/rest,Math.ceil(w/rest),rows);
+            const row=Math.floor((below+extra/2)/part);
+            const seen=end.getImageData(0,0,columns,row+1).data;
+            for(const [at,light] of [[0.15,LINES],[0.35,LINES],[0.65,GREY],[0.85,GREY]]) {
+                const i=(row*columns+Math.floor(columns*at))*4;
+                for(let c=0;c<3;c++)if(Math.abs(seen[i+c]-light)>NEAR)return false;
+            }
+            for(let y=0;y<high;y++)out.set(seen.subarray(y*columns*4,(y*columns+wide)*4),y*wide*4);
+            return true;
+        },
+        drop(id) {
+            const one=all.get(id);
+            if(one)free(one.context);
+            all.delete(id);
+        },
+        clear() {
+            for(const id of [...all.keys()])this.drop(id);
+            for(const context of [...chain??[],known])if(context)free(context);
+            chain=known=undefined;
+        }
     };
 }

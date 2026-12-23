@@ -108,16 +108,22 @@ pub(super) fn encode(
                 let id = i.data.texture_id().0;
                 // Integer texture tokens stay exact through a float32 scene slot.
                 // After the exact range is exhausted, fall back to inline data.
-                if let Some(textures) = textures.as_mut().filter(|_| id <= 0xff_ffff) {
+                if i.data.painting().is_some() {
+                    // The host has the pixels.
+                } else if let Some(textures) = textures.as_mut().filter(|_| id <= 0xff_ffff) {
                     h[21] = (id as f32).to_bits();
                     textures.entry(id as u32).or_insert_with(|| i.data.clone());
                 } else {
                     payload = i.data.rgba();
                 }
-                h[22] = i.data.width();
-                h[23] = i.data.height();
-
-                (6, rect(i.bounds, p), radii(i.radii), Color::TRANSPARENT)
+                let kind = if let Some(painting) = i.data.painting() {
+                    h[22] = painting;
+                    8
+                } else {
+                    (h[22], h[23]) = (i.data.width(), i.data.height());
+                    6
+                };
+                (kind, rect(i.bounds, p), radii(i.radii), Color::TRANSPARENT)
             }
             // The draw stream has no groups. Only a scene built by hand can hold one, because this
             // host's canvases record a layer as its pixels.

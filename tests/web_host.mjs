@@ -338,31 +338,49 @@ test('an area is one filled path through its corners', () => {
     }
 });
 
-test('a small copy is read back, and refused where the browser gives wrong pixels', async t => {
-    const f=await fixture(t);
-    const stream=area();
-    new Uint8Array(f.memory.buffer,64,stream.byteLength).set(new Uint8Array(stream));
-    let honest=true, options;
+test('a painting is painted in parts, looked at and shown pixel on pixel', async t => {
+    const f=await fixture(t), made=[];
+    let honest=true;
     document.createElement=()=>{
-        const canvas={width:0,height:0,getContext(_,given){options=given;return context;}};
-        const row=[];
+        const calls=[], canvas={width:0,height:0,calls,getContext:()=>context};
         const context=new Proxy({canvas,
-            fillRect(x,y){if(y===canvas.height-1&&y>0)row[x]=this.fillStyle==='#fff'?255:0;},
-            getImageData(x,y,w,h){
+            getImageData(x,y,w,h) {
+                calls.push('read '+w+'x'+h);
                 const data=new Uint8ClampedArray(w*h*4).fill(7);
-                for(let i=0;i<w;i++)data[(h-1)*w*4+i*4]=honest?row[i]:255;
+                // Lines of black and white are half of the light, and the grey a fifth.
+                if(honest)for(let i=0;i<w;i++)data.fill(i<w/2?127:56,((h-1)*w+i)*4,((h-1)*w+i)*4+4);
                 return {data};
-            }},{get:(target,name)=>name in target?target[name]:()=>{}});
+            }},{get:(target,name)=>name in target?target[name]:(...a)=>{calls.push([name,...a]);}});
+        made.push(canvas);
         return canvas;
     };
-    const copy=()=>f.imports.env.rg_copy(64,stream.byteLength,5,4,0.25,4096);
-    const seen=()=>new Uint8Array(f.memory.buffer,4096,5*4*4+4);
-    assert.equal(copy(),1);
-    assert.equal(options.willReadFrequently,true);
-    assert.ok(seen().subarray(0,80).every(v=>v===7));
-    assert.ok(seen().subarray(80).every(v=>v===0),'the row for the check stays outside');
+    const {env}=f.imports, stream=area();
+    new Uint8Array(f.memory.buffer,64,stream.byteLength).set(new Uint8Array(stream));
+    env.rg_painting_paint(9,20,16,2,1,64,stream.byteLength);
+    const canvas=made[0], fills=()=>canvas.calls.filter(c=>c[0]==='fillRect').length;
+    assert.deepEqual([canvas.width,canvas.height,fills()],[20,16,1]);
+    assert.equal(canvas.calls.at(-1),'read 1x1','the browser finishes each part');
+    env.rg_painting_paint(9,20,16,2,0,64,stream.byteLength);
+    assert.equal(fills(),1,'a second part keeps the first');
+    const seen=()=>new Uint8Array(f.memory.buffer,4096,3*3*4+4);
+    seen().fill(0);
+    assert.equal(env.rg_painting_light(9,7.3,3,3,4096),1);
+    assert.ok(seen().subarray(0,36).every(v=>v===7));
+    assert.ok(seen().subarray(36).every(v=>v===0),'the lines with a known light stay outside');
     seen().fill(0);
     honest=false;
-    assert.equal(copy(),0);
+    assert.equal(env.rg_painting_light(9,7.3,3,3,4096),0,'the browser gives wrong pixels');
     assert.ok(seen().every(v=>v===0));
+    assert.equal(env.rg_painting_light(8,7.3,3,3,4096),0);
+    // On the screen it lands on whole pixels.
+    const drawn=[], ctx=new Proxy({canvas:{width:9,height:9}},
+        {get:(o,name)=>name in o?o[name]:(...a)=>{if(name==='drawImage')drawn.push(a);}});
+    const scene=area(), view=new DataView(scene), known={get:id=>id===9?canvas:undefined};
+    view.setUint32(4,8,true);
+    view.setFloat32(4+16*4,1.3,true);view.setFloat32(4+17*4,2.1,true);view.setUint32(4+22*4,9,true);
+    renderer(ctx,()=>'',known)(scene,0,scene.byteLength,2,{});
+    assert.deepEqual(drawn,[[canvas,3,4]]);
+    env.rg_painting_drop(9);
+    assert.equal(canvas.width,0,'its memory is given back');
+    assert.equal(env.rg_painting_light(9,7.3,3,3,4096),0);
 });
