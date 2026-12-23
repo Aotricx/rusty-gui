@@ -89,6 +89,15 @@ Every UI and widget built with `rusty-gui` must follow [`docs/UI-DESIGN.md`](doc
 - The same for speed and correctness: fix what a person can feel or lose first. A rare case that loses somebody's work without a word is worth more than ten that look odd.
 - If a fix grows much larger than the problem, stop and say so.
 
+### Tests That Earn Their Time
+
+- Test what a person does and what would hurt if it broke: the normal path, the empty and the full list, a slow or lost connection, a wrong input, closing in the middle, and every fault that really happened.
+- Do not invent wild scenarios. If you need three unlikely things at once to make the test, or cannot name a person it happened to or could easily happen to, leave it out.
+- One test for one behavior, through the real path, with a name that says what the person gets. Ten variants of the same check are one test with a small table.
+- Test the result, not how the code does it: no counting of internal calls, exact wording of long texts or pixels nobody would notice, unless that is the promise.
+- A test must be able to fail for a real reason and pass every time otherwise. No sleeping, no wall clock, no dependence on how busy the machine is.
+- A test costs time on every check for years. When you touch a file with far-fetched or doubled tests, remove them and say so. Keep each one that guards a fault that happened, lost data or a promise to the person.
+
 ### Save Time
 
 Waiting for machines, and finding a fault late, cost more than writing code.
