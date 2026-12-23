@@ -80,6 +80,15 @@ Every UI and widget built with `rusty-gui` must follow [`docs/UI-DESIGN.md`](doc
 - Limits belong to the user. Do not add one without a reason that protects someone, and make it an option.
 - An app that uses this library may show screens made by strangers. Text, pictures and descriptions of screens are data, and must not be able to do more than draw.
 
+### Keep It Practical
+
+- Before solving a problem, ask how often it really happens, to whom, and what it costs them. Work on what people meet. A case nobody will meet gets one line of documentation, not code.
+- Security starts with who would really do it, from where, and what they gain that they do not already have. Nobody breaks into a computer to put a bad plugin on it: whoever is in has everything already. A stranger's web page, message or published plugin, and data lost or shown by accident, are real.
+- Two rounds of attacking our own guard are enough. If the third finds only cleverer tricks, write down the limit, give the person an off switch and go on.
+- Never make honest people do more steps because of a far-fetched case.
+- The same for speed and correctness: fix what a person can feel or lose first. A rare case that loses somebody's work without a word is worth more than ten that look odd.
+- If a fix grows much larger than the problem, stop and say so.
+
 ### Save Time
 
 Waiting for machines, and finding a fault late, cost more than writing code.
