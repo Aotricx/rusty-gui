@@ -439,6 +439,8 @@ mod win32 {
     const WM_PAINT: u32 = 0x0f;
     const WM_NCCALCSIZE: u32 = 0x83;
     const WM_NCHITTEST: u32 = 0x84;
+    const WM_NCPAINT: u32 = 0x85;
+    const WM_NCACTIVATE: u32 = 0x86;
     const WM_NCLBUTTONDOWN: u32 = 0xa1;
     const WM_SETCURSOR: u32 = 0x20;
     const WM_KEYDOWN: u32 = 0x100;
@@ -650,6 +652,29 @@ mod win32 {
         }
     }
 
+    /// `size` in the middle of the main screen without its task bar, and no larger than that.
+    fn centered(size: Rect) -> Rect {
+        const SPI_GETWORKAREA: u32 = 0x30;
+        let mut area = Rect::default();
+        // SAFETY: the call writes one rectangle.
+        let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
+        if ok == 0 { size } else { middle(size, area) }
+    }
+
+    fn middle(size: Rect, area: Rect) -> Rect {
+        let (wide, high) = (area.right - area.left, area.bottom - area.top);
+        let width = (size.right - size.left).min(wide);
+        let height = (size.bottom - size.top).min(high);
+        let left = area.left + (wide - width) / 2;
+        let top = area.top + (high - height) / 2;
+        Rect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
     /// A 32-bit top-down DIB section selected into a memory DC: the source of a layered
     /// window's per-pixel-alpha update.
     struct Surface {
@@ -713,20 +738,24 @@ mod win32 {
         if data.len() != w as usize * h as usize * 4 {
             return;
         }
-        let info = BitmapInfoHeader {
-            size: size_of::<BitmapInfoHeader>() as u32,
-            width: w as i32,
-            height: -(h as i32),
-            planes: 1,
-            bits: 32,
-            ..Default::default()
-        };
         for &(x, y, rw, rh) in rects {
-            if rw == 0 || rh == 0 {
+            // GDI counts the source rows of a part from the bottom, also when the picture is
+            // stored from the top. So the rows of the part are handed over as a picture of their
+            // own: BI_RGB, DIB_RGB_COLORS, SRCCOPY.
+            let Some(rows) = data.get(y as usize * w as usize * 4..) else {
+                continue;
+            };
+            if rw == 0 || rh == 0 || y + rh > h {
                 continue;
             }
-            // BI_RGB, DIB_RGB_COLORS, SRCCOPY. The DIB is top-down, so source rows count from the
-            // top like the destination's.
+            let info = BitmapInfoHeader {
+                size: size_of::<BitmapInfoHeader>() as u32,
+                width: w as i32,
+                height: -(rh as i32),
+                planes: 1,
+                bits: 32,
+                ..Default::default()
+            };
             unsafe {
                 StretchDIBits(
                     dc,
@@ -735,10 +764,10 @@ mod win32 {
                     rw as i32,
                     rh as i32,
                     x as i32,
-                    y as i32,
+                    0,
                     rw as i32,
                     rh as i32,
-                    data.as_ptr().cast(),
+                    rows.as_ptr().cast(),
                     &info,
                     0,
                     0x00cc0020,
@@ -1103,6 +1132,10 @@ mod win32 {
                     // The client area is the whole window: no system caption or border.
                     return Some(0);
                 }
+                // The system draws its old frame over the client area here, which is the whole
+                // window.
+                WM_NCPAINT if self.host.chrome().is_custom() => return Some(0),
+                WM_NCACTIVATE if self.host.chrome().is_custom() => return Some(1),
                 WM_NCHITTEST if self.host.chrome().is_custom() => {
                     return Some(self.border_hit(l));
                 }
@@ -1510,7 +1543,16 @@ mod win32 {
             {
                 return Err(fail(std::io::Error::last_os_error().to_string()));
             }
-            let (x, y) = position.map_or((i32::MIN, i32::MIN), |at| {
+            // The system places only windows with its own frame. Others land in the corner.
+            if kind == WindowKind::Normal && chrome.is_custom() && position.is_none() {
+                rect = centered(rect);
+            }
+            let placed = if kind == WindowKind::Normal && chrome.is_custom() {
+                (rect.left, rect.top)
+            } else {
+                (i32::MIN, i32::MIN)
+            };
+            let (x, y) = position.map_or(placed, |at| {
                 frame_origin(
                     if kind == WindowKind::Normal && !chrome.is_custom() {
                         style
@@ -1874,6 +1916,49 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the changed parts of a frame are sent. They once landed upside down in the window:
+    /// a second toolbar stood below the first.
+    #[test]
+    fn a_changed_part_lands_where_it_belongs() {
+        let (w, h) = (5_u32, 7_u32);
+        let frame: Vec<u8> = (0..w * h).flat_map(|i| [i as u8 + 1, 0, 0, 0]).collect();
+        let surface = Surface::new(w, h).expect("a picture in memory");
+        let parts = [(1, 1, 3, 2), (0, 5, 5, 2)];
+        unsafe { blit(surface.dc, w, h, &frame, &parts) };
+        let shown = unsafe { std::slice::from_raw_parts(surface.bits, (w * h * 4) as usize) };
+        for y in 0..h {
+            for x in 0..w {
+                let sent = parts
+                    .iter()
+                    .any(|p| (p.0..p.0 + p.2).contains(&x) && (p.1..p.1 + p.3).contains(&y));
+                let at = (y * w + x) as usize;
+                assert_eq!(
+                    shown[at * 4],
+                    if sent { frame[at * 4] } else { 0 },
+                    "{x},{y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_without_a_place_opens_in_the_middle_and_fits() {
+        let area = Rect {
+            left: 0,
+            top: 40,
+            right: 1000,
+            bottom: 740,
+        };
+        let size = |right, bottom| Rect {
+            right,
+            bottom,
+            ..Default::default()
+        };
+        let sides = |r: Rect| (r.left, r.top, r.right, r.bottom);
+        assert_eq!(sides(middle(size(600, 500), area)), (200, 140, 800, 640));
+        assert_eq!(sides(middle(size(1280, 800), area)), (0, 40, 1000, 740));
+    }
 
     #[test]
     fn punctuation_keys_take_the_layout_character() {
