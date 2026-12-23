@@ -977,6 +977,8 @@ mod windows_pty {
 
     const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x0002_0016;
     const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+    const STARTF_USESTDHANDLES: u32 = 0x100;
+    const INVALID_HANDLE: Handle = -1_isize as Handle;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
     const WAIT_OBJECT_0: u32 = 0;
@@ -1287,6 +1289,11 @@ mod windows_pty {
             // SAFETY: all-zero is a valid StartupInfoW (null pointers, zero numbers).
             let mut startup: StartupInfoExW = unsafe { std::mem::zeroed() };
             startup.info.cb = std::mem::size_of::<StartupInfoExW>() as u32;
+            // Without this the child takes over where our own input and output lead, a file or
+            // another console, instead of its terminal.
+            startup.info.flags = STARTF_USESTDHANDLES;
+            (startup.info.std_input, startup.info.std_output) = (INVALID_HANDLE, INVALID_HANDLE);
+            startup.info.std_error = INVALID_HANDLE;
             startup.attributes = list_ptr;
             // SAFETY: all-zero is a valid ProcessInformation.
             let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
