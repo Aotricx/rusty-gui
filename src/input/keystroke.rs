@@ -9,7 +9,7 @@
 //! `cmd`/`command`/`super`/`win`/`meta`, and `secondary` — an OS-relative alias resolving to
 //! `cmd` on macOS and `ctrl` elsewhere (so `secondary-s` is the platform "Save" chord). Keys: a single character (`a`, `1`, `/`), or a name:
 //! `enter`/`return`, `escape`/`esc`, `tab`, `space`, `backspace`, `delete`/`del`, `home`, `end`,
-//! `pageup`, `pagedown`, `up`, `down`, `left`, `right`.
+//! `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `insert`/`ins`, `menu`, `f1` to `f24`.
 
 use super::Os;
 use crate::error::KeyBindingError;
@@ -97,6 +97,9 @@ impl Keystroke {
             "down" => Key::ArrowDown,
             "left" => Key::ArrowLeft,
             "right" => Key::ArrowRight,
+            "insert" | "ins" => Key::INSERT,
+            "menu" => Key::MENU,
+            name if function_key(name) != Key::Unknown => function_key(name),
             _ => {
                 let mut chars = rest.chars();
                 match (chars.next(), chars.next()) {
@@ -141,11 +144,23 @@ impl Keystroke {
     }
 }
 
+/// `f5` as a key; [`Key::Unknown`] for any other name.
+fn function_key(name: &str) -> Key {
+    name.strip_prefix('f')
+        .and_then(|n| n.parse().ok())
+        .map_or(Key::Unknown, Key::function)
+}
+
 fn key_label(key: Key, os: Os) -> String {
+    if let Some(n) = key.function_number() {
+        return format!("F{n}");
+    }
     let mac = os == Os::MacOs;
     let pick = |glyph: &str, name: &str| (if mac { glyph } else { name }).to_owned();
     match key {
         Key::Character(' ') => "Space".to_owned(),
+        Key::INSERT => "Insert".to_owned(),
+        Key::MENU => "Menu".to_owned(),
         Key::Character(c) => c.to_uppercase().collect(),
         Key::Enter => pick("↩", "Enter"),
         Key::Escape => "Esc".to_owned(),

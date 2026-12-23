@@ -202,6 +202,11 @@ fn key(s: &str) -> Key {
         "End" => Key::End,
         "PageUp" => Key::PageUp,
         "PageDown" => Key::PageDown,
+        "Insert" => Key::INSERT,
+        "ContextMenu" => Key::MENU,
+        _ if s.len() > 1 && s.starts_with('F') && s[1..].bytes().all(|b| b.is_ascii_digit()) => {
+            s[1..].parse().map_or(Key::Unknown, Key::function)
+        }
         _ => s
             .chars()
             .next()

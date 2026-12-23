@@ -796,6 +796,7 @@ impl RichTextEditor {
     }
 
     fn key(&mut self, key: Key, m: crate::Modifiers, ctx: &UiContext<'_>) -> bool {
+        let (key, m) = super::text_editor::older_key(key, m, crate::input::Os::current());
         let primary = crate::event::is_shortcut(m);
         let e = &mut self.editor;
         let mut keep_goal = false;
@@ -898,7 +899,7 @@ impl RichTextEditor {
             Key::ArrowLeft if m.alt || (m.ctrl && !m.meta) => e.step_word(false, m.shift),
             Key::ArrowRight if m.alt || (m.ctrl && !m.meta) => e.step_word(true, m.shift),
             Key::ArrowLeft | Key::Home if m.meta || key == Key::Home => {
-                let p = if m.meta && key == Key::Home {
+                let p = if primary && key == Key::Home {
                     Pos::default()
                 } else {
                     self.line_edge(true)
@@ -906,7 +907,7 @@ impl RichTextEditor {
                 self.editor.move_to(p, m.shift);
             }
             Key::ArrowRight | Key::End if m.meta || key == Key::End => {
-                let p = if m.meta && key == Key::End {
+                let p = if primary && key == Key::End {
                     self.editor.doc().end()
                 } else {
                     self.line_edge(false)

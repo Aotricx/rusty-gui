@@ -10,6 +10,7 @@ mod hit_test;
 mod key_context;
 mod keymap;
 mod keystroke;
+pub(crate) mod physical;
 mod pointer;
 mod router;
 mod swipe;
@@ -32,6 +33,7 @@ pub use router::{RouteItem, Router};
 pub use swipe::{Swipe, SwipeDirection, SwipeEvent};
 
 mod text;
+pub use physical::{shortcut_character, us_character, us_character_mac};
 #[cfg(target_os = "macos")]
 pub(crate) use text::query_document;
 pub use text::{

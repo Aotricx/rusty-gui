@@ -1,5 +1,5 @@
 //! Streaming terminal, PTY lifecycle, painting and host integration.
-use rusty_gui::clipboard::MemoryClipboard;
+use rusty_gui::clipboard::{Clipboard, MemoryClipboard};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::terminal::{CursorStyle, MemoryPty, Pty, TermColor, TerminalState, encode_key};
 use rusty_gui::widgets::terminal::{Terminal, cell_colors};
@@ -304,7 +304,7 @@ fn interaction_and_contrast_matrix() {
             });
             assert_eq!(h.widget.selected_text(), "hello");
             assert!(!h.widget.is_pressed());
-            h.dispatch(&key('c', false));
+            h.dispatch(&key('c', cfg!(target_os = "macos")));
             h.dispatch(&key('v', true));
             h.dispatch(&key('c', false));
             h.dispatch(&Event::TextInput("é".into()));
@@ -427,7 +427,7 @@ fn keyboard_selection_history_and_loopback() {
     }
     assert_eq!(h.widget.selected_text(), "abc");
     h.dispatch(&key('c', true));
-    h.dispatch(&key('v', false));
+    h.dispatch(&key('v', cfg!(target_os = "macos")));
     assert_eq!(h.widget.state().line_text(0), "abcabc");
     h.widget.feed_bytes(&b"\r\nxyz".repeat(35));
     h.dispatch(&shifted(Key::Home));
@@ -513,4 +513,47 @@ fn attaching_a_transport_matches_the_current_grid_even_without_a_resize() {
         size.get(),
         (h.widget.state().cols(), h.widget.state().rows())
     );
+}
+
+/// Each system has one key that copies and pastes, and the program gets the other one.
+#[test]
+fn control_belongs_to_the_program_where_command_copies_and_pastes() {
+    let mac = cfg!(target_os = "macos");
+    let mut clipboard = MemoryClipboard::new();
+    clipboard.write_text("pasted").unwrap();
+    let widget = Terminal::new().with_clipboard(clipboard);
+    let mut h = HeadlessHost::new(widget, Theme::default_dark(), 640, 240, 2., false);
+    h.layout();
+    let a = h.widget.cell_rect(0, 0).center();
+    h.dispatch(&down(a));
+    h.dispatch(&Event::PointerUp {
+        pos: a,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    let mut sent = |key, ctrl, shift, meta| {
+        h.dispatch(&Event::KeyDown {
+            key,
+            modifiers: Modifiers {
+                ctrl,
+                shift,
+                meta,
+                ..Default::default()
+            },
+            keypad: false,
+        });
+        String::from_utf8(h.widget.take_input()).unwrap()
+    };
+    let v = Key::Character('v');
+    assert_eq!(
+        sent(v, true, false, false),
+        if mac { "\x16" } else { "pasted" }
+    );
+    assert_eq!(sent(v, false, false, true), "pasted");
+    if !mac {
+        assert_eq!(sent(Key::INSERT, false, true, false), "pasted");
+        // Nothing is selected, and a copy must not end the program.
+        assert_eq!(sent(Key::Character('C'), true, true, false), "");
+    }
+    assert_eq!(sent(Key::Character('c'), true, false, false), "\x03");
 }

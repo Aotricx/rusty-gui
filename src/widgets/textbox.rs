@@ -12,7 +12,7 @@ use crate::{AccessAction, AccessRole, Semantics};
 use crate::Modifiers;
 use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
-use crate::input::CursorIcon;
+use crate::input::{CursorIcon, Os};
 use crate::text::{
     Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
 };
@@ -621,6 +621,7 @@ impl<const M: bool> TextField<M> {
     }
 
     fn key(&mut self, key: Key, m: Modifiers) -> bool {
+        let (key, m) = super::text_editor::older_key(key, m, Os::current());
         if is_shortcut(m) {
             if let Key::Character(c) = key {
                 let mut clipboard = self.clipboard.0.borrow_mut();

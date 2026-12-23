@@ -603,8 +603,21 @@ impl Terminal {
     }
 
     fn key(&mut self, key: Key, m: Modifiers, keypad: bool) -> bool {
+        // A browser sends these two as clipboard events of its own.
+        let native = !cfg!(target_os = "macos") && input_source() == InputSource::Other;
+        if native && key == Key::INSERT && m.shift != m.ctrl && !m.alt && !m.meta {
+            let c = if m.shift { 'v' } else { 'c' };
+            let held = Modifiers {
+                shift: true,
+                ctrl: true,
+                ..Modifiers::default()
+            };
+            return self.key(Key::Character(c), held, false);
+        }
         if let Key::Character(c) = key {
-            if m.meta || m.ctrl {
+            // On macOS Command copies and pastes. Control belongs to the program, which may do
+            // something of its own with Ctrl+V.
+            if m.meta || (m.ctrl && !cfg!(target_os = "macos")) {
                 match c.to_ascii_lowercase() {
                     'c' if self.selection.is_some() => {
                         let text = self.selected_text();
@@ -613,6 +626,9 @@ impl Terminal {
                     }
                     // A menu or Cmd copy with nothing to copy must not interrupt the program.
                     'c' | 'x' if input_source() == InputSource::Command => return false,
+                    // Ctrl+Shift+C only ever copies. It must not end the program when there is
+                    // nothing to copy.
+                    'c' if m.shift && !m.meta => return true,
                     // Portable hosts send paste as its own event, so a typed Ctrl+V is ^V.
                     'v' if !m.meta && input_source() == InputSource::Key => (),
                     'v' => {

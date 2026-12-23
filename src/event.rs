@@ -81,10 +81,53 @@ pub enum Key {
     ArrowUp,
     /// Down arrow.
     ArrowDown,
-    /// A printable character key (used for shortcuts like Cmd+A / Cmd+C).
+    /// A printable character key (used for shortcuts like Cmd+A / Cmd+C), or a function key:
+    /// see [`Key::function`].
     Character(char),
     /// Any other unmapped key.
     Unknown,
+}
+
+impl Key {
+    /// The Insert key (Help on older Apple keyboards).
+    pub const INSERT: Self = Self::Character('\u{f727}');
+    /// The key that opens the context menu, next to the right Control key.
+    pub const MENU: Self = Self::Character('\u{f735}');
+
+    /// Function key `F1` to `F24`. Every platform layer reports these, like [`Self::INSERT`] and
+    /// [`Self::MENU`], as the private-use character macOS gives them.
+    #[must_use]
+    pub const fn function(number: u8) -> Self {
+        if number == 0 || number > 24 {
+            return Self::Unknown;
+        }
+        match char::from_u32(0xf703 + number as u32) {
+            Some(c) => Self::Character(c),
+            None => Self::Unknown,
+        }
+    }
+
+    /// The number of a function key: 5 for `F5`.
+    #[must_use]
+    pub const fn function_number(self) -> Option<u8> {
+        match self {
+            Self::Character(c) if c as u32 >= 0xf704 && c as u32 <= 0xf71b => {
+                Some((c as u32 - 0xf703) as u8)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether this press opens the context menu of what has focus: the menu key, or `Shift+F10`.
+    #[must_use]
+    pub const fn opens_context_menu(self, modifiers: Modifiers) -> bool {
+        let shift_only = !modifiers.ctrl && !modifiers.alt && !modifiers.meta;
+        match self {
+            Self::Character('\u{f735}') => shift_only,
+            Self::Character('\u{f70d}') => shift_only && modifiers.shift,
+            _ => false,
+        }
+    }
 }
 
 /// Lifecycle phase of one touch contact.

@@ -1579,6 +1579,7 @@ impl CodeEditor {
     }
 
     fn key(&mut self, key: Key, m: Modifiers) -> bool {
+        let (key, m) = super::text_editor::older_key(key, m, crate::input::Os::current());
         let page = ((self.pane.viewport.height / self.m.row) as isize).max(1);
         let ext = m.shift;
         if m.primary() {

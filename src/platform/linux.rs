@@ -828,12 +828,6 @@ pub fn is_keypad_keysym(keysym: u32) -> bool {
     (0xff80..=0xffbd).contains(&keysym)
 }
 
-/// Private-use character for function key `index` (0 is F1), matching macOS `NSFunctionKey`.
-#[cfg(not(target_os = "windows"))]
-fn function_key_char(index: u32) -> char {
-    char::from_u32(0xf704 + index).unwrap_or('\u{f704}')
-}
-
 /// Converts navigation, editing, keypad, Latin-1 and Unicode X11 key symbols.
 #[cfg(not(target_os = "windows"))]
 #[must_use]
@@ -852,9 +846,11 @@ pub fn translate_keysym(keysym: u32) -> Key {
         0xff52 | 0xff97 => Key::ArrowUp,
         0xff53 | 0xff98 => Key::ArrowRight,
         0xff54 | 0xff99 => Key::ArrowDown,
-        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
-        0xffbe..=0xffc9 => Key::Character(function_key_char(keysym - 0xffbe)),
-        0xff63 => Key::Character('\u{f727}'),
+        0xffbe..=0xffd5 => Key::function((keysym - 0xffbd) as u8),
+        // The keypad's PF1 to PF4 and its Insert with Num Lock off.
+        0xff91..=0xff94 => Key::function((keysym - 0xff90) as u8),
+        0xff63 | 0xff9e => Key::INSERT,
+        0xff67 => Key::MENU,
         0xff80 => Key::Character(' '),
         0xffbd => Key::Character('='),
         0xffaa..=0xffb9 => Key::Character((keysym as u8 - 0x80) as char),
@@ -864,6 +860,32 @@ pub fn translate_keysym(keysym: u32) -> Key {
             .map_or(Key::Unknown, Key::Character),
         _ => Key::Unknown,
     }
+}
+
+/// The key an X11 key press reports. `symbol` has Shift and the locks applied, `code` is the X11 key
+/// code and `unicode` knows the letters of the older symbol sets (Cyrillic, Greek, Polish and
+/// others), which most layouts still send.
+#[cfg(not(target_os = "windows"))]
+#[must_use]
+pub fn x11_key(
+    symbol: u32,
+    code: u32,
+    modifiers: Modifiers,
+    unicode: impl Fn(u32) -> Option<char>,
+) -> Key {
+    let key = translate_keysym(symbol);
+    let typed = match key {
+        Key::Character(c) => Some(c),
+        Key::Unknown => unicode(symbol).filter(|c| !c.is_control()),
+        _ => return key,
+    };
+    // An X11 key code is eight higher than the input code.
+    let us = crate::input::us_character(code.saturating_sub(8));
+    // A key without any character, such as Shift itself, is not the letter on it.
+    if typed.is_none() && us.is_none() {
+        return Key::Unknown;
+    }
+    crate::input::shortcut_character(typed, us, modifiers).map_or(Key::Unknown, Key::Character)
 }
 
 /// Maps Shift, Control, Mod1 (Alt) and Mod4 (Super) independently of lock/button masks.
@@ -918,7 +940,7 @@ mod x11 {
     use super::{
         clamp_surface,
         desktop::{Host, WHEEL_STEP},
-        detect_multiclick, is_keypad_keysym, translate_keysym, translate_modifiers,
+        detect_multiclick, is_keypad_keysym, translate_modifiers, x11_key,
     };
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
@@ -1163,6 +1185,29 @@ mod x11 {
         XSetErrorHandler(Option<unsafe extern "C" fn(Handle, *mut c_void) -> c_int>) -> *mut c_void;
     }
 
+    /// What `libxkbcommon` knows about key symbols. Every Linux desktop has it. Without it the
+    /// letters of older symbol sets stay unknown.
+    pub(super) struct KeySymbols {
+        _library: Library,
+        to_utf32: unsafe extern "C" fn(u32) -> u32,
+    }
+
+    impl KeySymbols {
+        pub(super) fn load() -> Option<Self> {
+            let library = Library::open(&[c"libxkbcommon.so.0", c"libxkbcommon.so"])?;
+            Some(Self {
+                to_utf32: library.symbol(c"xkb_keysym_to_utf32")?,
+                _library: library,
+            })
+        }
+
+        pub(super) fn character(&self, symbol: u32) -> Option<char> {
+            // Safety: a pure function of one number. Zero means that there is no character.
+            let c = unsafe { (self.to_utf32)(symbol) };
+            char::from_u32(c).filter(|c| *c != '\0')
+        }
+    }
+
     /// Xlib's default handler exits the process on any protocol error, such as a request for a
     /// window that was just destroyed.
     unsafe extern "C" fn ignore_error(_: Handle, _: *mut c_void) -> c_int {
@@ -1241,6 +1286,7 @@ mod x11 {
     struct Conn {
         x: Xlib,
         xext: Option<Xext>,
+        symbols: Option<KeySymbols>,
         display: Handle,
         screen: i32,
         root: Xid,
@@ -1332,6 +1378,7 @@ mod x11 {
                 (x.XSelectInput)(display, (x.XRootWindow)(display, screen), 1 << 17);
                 Ok(Rc::new(Self {
                     xext: Xext::load(),
+                    symbols: KeySymbols::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
                     root: (x.XRootWindow)(display, screen),
@@ -1800,9 +1847,11 @@ mod x11 {
                     null_mut(),
                 )
             };
-            let key = translate_keysym(symbol as u32);
-            let keypad = is_keypad_keysym(symbol as u32);
             let modifiers = translate_modifiers(input.state);
+            let symbols = self.c.symbols.as_ref();
+            let unicode = |symbol| symbols.and_then(|s| s.character(symbol));
+            let key = x11_key(symbol as u32, input.detail, modifiers, unicode);
+            let keypad = is_keypad_keysym(symbol as u32);
             if input.header.kind == KEY_RELEASE {
                 host.dispatch(Event::KeyUp { key, modifiers });
             } else if !host.dispatch(Event::KeyDown {
@@ -2406,6 +2455,23 @@ mod x11 {
             for fd in [pipe.read, pipe.write] {
                 // F_GETFD = 1, FD_CLOEXEC = 1.
                 assert_eq!(unsafe { fcntl(fd, 1) } & 1, 1);
+            }
+        }
+
+        #[test]
+        fn letters_of_older_symbol_sets_are_known() {
+            // Only a computer without a desktop has no such library.
+            let Some(symbols) = KeySymbols::load() else {
+                return;
+            };
+            // Cyrillic, Greek, Polish, and Shift, which types nothing.
+            for (symbol, c) in [
+                (0x6d3, Some('с')),
+                (0x7e1, Some('α')),
+                (0x1b1, Some('ą')),
+                (0xffe1, None),
+            ] {
+                assert_eq!(symbols.character(symbol), c, "{symbol:x}");
             }
         }
 

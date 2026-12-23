@@ -1,6 +1,8 @@
 //! Native Win32 window backend and platform-independent keyboard translation.
 
 use crate::Key;
+use crate::Modifiers;
+use crate::input::{shortcut_character, us_character};
 
 /// Converts a Win32 virtual key to a logical key. WM_CHAR supplies actual text.
 #[must_use]
@@ -19,9 +21,9 @@ pub fn translate_virtual_key(vk: u32) -> Key {
         0x27 => Key::ArrowRight,
         0x28 => Key::ArrowDown,
         0x2e => Key::Delete,
-        // F1-F12 and Insert as the same private-use characters the macOS layer produces.
-        0x2d => Key::Character('\u{f727}'),
-        0x70..=0x7b => Key::Character(char::from_u32(0xf704 + (vk - 0x70)).unwrap_or('\u{f704}')),
+        0x2d => Key::INSERT,
+        0x5d => Key::MENU,
+        0x70..=0x87 => Key::function((vk - 0x6f) as u8),
         0x20 | 0x30..=0x39 | 0x41..=0x5a => Key::Character((vk as u8 as char).to_ascii_lowercase()),
         0x60..=0x69 => Key::Character((vk as u8 - 0x30) as char),
         0x6a => Key::Character('*'),
@@ -46,12 +48,36 @@ fn is_oem_key(vk: u32) -> bool {
     matches!(vk, 0xba..=0xc0 | 0xdb..=0xdf | 0xe2)
 }
 
-/// The logical key of a punctuation key, given the layout's unshifted character for a virtual
+/// The character of a punctuation key, given the layout's unshifted character for a virtual
 /// key (`MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR)`, whose top bit marks a dead key).
-fn oem_key(vk: u32, unshifted: impl Fn(u32) -> u32) -> Key {
+fn oem_character(vk: u32, unshifted: impl Fn(u32) -> u32) -> Option<char> {
     char::from_u32(unshifted(vk) & 0x7fff_ffff)
         .filter(|c| !c.is_control())
-        .map_or(Key::Unknown, |c| Key::Character(c.to_ascii_lowercase()))
+        .map(|c| c.to_ascii_lowercase())
+}
+
+/// Whether a virtual key has a character of its own that Shift changes: letters, digits and
+/// punctuation, but not the numeric keypad.
+fn is_character_key(vk: u32) -> bool {
+    matches!(vk, 0x30..=0x39 | 0x41..=0x5a) || is_oem_key(vk)
+}
+
+/// The logical key of a character key. `plain` is its unshifted character and `shifted` what
+/// the layout gives with Shift held or Caps Lock on, asked for only then. `scan` is the
+/// scan code.
+fn character_key(
+    plain: Option<char>,
+    shifted: impl FnOnce() -> Option<char>,
+    scan: u32,
+    capital: bool,
+    modifiers: Modifiers,
+) -> Key {
+    let typed = if modifiers.shift || capital {
+        shifted().or(plain)
+    } else {
+        plain
+    };
+    shortcut_character(typed, us_character(scan), modifiers).map_or(Key::Unknown, Key::Character)
 }
 
 /// Whether a key press with Ctrl and the right Alt key is AltGr typing text rather than a
@@ -111,7 +137,8 @@ pub(in crate::platform) use dialogs_impl::blocking_dialog;
 #[allow(clashing_extern_declarations)] // the shared `platform::win32` helpers declare some of these with integer handles
 mod win32 {
     use super::{
-        Utf16Input, is_altgr_text, is_keypad_virtual_key, is_oem_key, oem_key, run_isolated,
+        Utf16Input, character_key, is_altgr_text, is_character_key, is_keypad_virtual_key,
+        is_oem_key, oem_character, run_isolated,
         shared::desktop::{Host, WHEEL_STEP},
         translate_virtual_key,
     };
@@ -549,6 +576,35 @@ mod win32 {
             )
         };
         is_altgr_text(ctrl, right_alt, produced, units[0])
+    }
+
+    /// The character the layout gives a key with Shift and Caps Lock as they are, whatever
+    /// Control and Alt say.
+    fn shifted(vk: u32, scan: u32) -> Option<char> {
+        let mut state = [0u8; 256];
+        let mut units = [0u16; 8];
+        let produced = unsafe {
+            if GetKeyboardState(state.as_mut_ptr()) == 0 {
+                return None;
+            }
+            // VK_CONTROL, VK_MENU and their left and right keys.
+            for key in [0x11, 0x12, 0xa2, 0xa3, 0xa4, 0xa5] {
+                state[key] = 0;
+            }
+            ToUnicodeEx(
+                vk,
+                scan,
+                state.as_ptr(),
+                units.as_mut_ptr(),
+                units.len() as i32,
+                4,
+                GetKeyboardLayout(0),
+            )
+        };
+        if produced == 0 {
+            return None;
+        }
+        char::from_u32(units[0].into()).filter(|c| !c.is_control())
     }
 
     fn point(l: isize) -> Point {
@@ -1122,14 +1178,22 @@ mod win32 {
                 }
                 WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
                     let vk = w as u32;
-                    let key = if is_oem_key(vk) {
-                        // MAPVK_VK_TO_CHAR = 2.
-                        oem_key(vk, |vk| unsafe { MapVirtualKeyW(vk, 2) })
+                    let modifiers = modifiers();
+                    let key = if is_character_key(vk) {
+                        let plain = if is_oem_key(vk) {
+                            // MAPVK_VK_TO_CHAR = 2.
+                            oem_character(vk, |vk| unsafe { MapVirtualKeyW(vk, 2) })
+                        } else {
+                            Some((vk as u8 as char).to_ascii_lowercase())
+                        };
+                        let scan = (l >> 16) as u32 & 0xff;
+                        // VK_CAPITAL: the low bit says whether it is on.
+                        let capital = unsafe { GetKeyState(0x14) } & 1 != 0;
+                        character_key(plain, || shifted(vk, scan), scan, capital, modifiers)
                     } else {
                         translate_virtual_key(vk)
                     };
                     let keypad = is_keypad_virtual_key(w as u32, l & (1 << 24) != 0);
-                    let modifiers = modifiers();
                     let event = if matches!(id, WM_KEYDOWN | WM_SYSKEYDOWN) {
                         Event::KeyDown {
                             key,
@@ -1821,15 +1885,47 @@ mod tests {
             _ => 0,
         };
         for (vk, key) in [
-            (0xdb, Key::Character('[')),
-            (0xbd, Key::Character('-')),
-            (0xdc, Key::Character('^')),
-            (0xbe, Key::Unknown),
+            (0xdb, Some('[')),
+            (0xbd, Some('-')),
+            (0xdc, Some('^')),
+            (0xbe, None),
         ] {
-            assert!(is_oem_key(vk));
-            assert_eq!(oem_key(vk, layout), key);
+            assert!(is_oem_key(vk) && is_character_key(vk));
+            assert_eq!(oem_character(vk, layout), key);
         }
         assert!(!is_oem_key(0x41));
+        assert!(!is_character_key(0x60), "keypad");
+    }
+
+    #[test]
+    fn a_character_key_reports_what_the_other_systems_report() {
+        let none = Modifiers::default();
+        let shift = Modifiers {
+            shift: true,
+            ..none
+        };
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let both = Modifiers {
+            ctrl: true,
+            ..shift
+        };
+        for (plain, shifted, scan, capital, held, want) in [
+            ('/', '?', 53, false, none, '/'),
+            ('/', '?', 53, false, shift, '?'),
+            ('/', '?', 53, false, both, '?'),
+            ('r', 'R', 19, false, shift, 'R'),
+            ('r', 'R', 19, false, both, 'r'),
+            ('r', 'R', 19, true, none, 'R'),
+            ('r', 'R', 19, true, ctrl, 'r'),
+            // The key right of P on a Russian layout.
+            ('х', 'Х', 26, false, ctrl, '['),
+        ] {
+            assert_eq!(
+                character_key(Some(plain), || Some(shifted), scan, capital, held),
+                Key::Character(want),
+                "{plain} {held:?} capital {capital}"
+            );
+        }
     }
 
     #[test]

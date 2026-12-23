@@ -421,11 +421,11 @@ impl<W: Widget> Widget for ContextMenu<W> {
         }
         let pos = match e {
             Event::ContextMenu { pos } if self.bounds.contains_half_open(*pos) => Some(*pos),
-            Event::KeyDown {
-                key: Key::Character('\u{f70d}'),
-                modifiers,
-                ..
-            } if modifiers.shift && ctx.is_focused(self.id()) => Some(self.bounds.center()),
+            Event::KeyDown { key, modifiers, .. }
+                if key.opens_context_menu(*modifiers) && ctx.is_focused(self.id()) =>
+            {
+                Some(self.bounds.center())
+            }
             _ => None,
         };
         if let Some(p) = pos {

@@ -1,11 +1,36 @@
 //! Wrapped multi-line editor and keyboard commands shared with single-line fields.
 
+use crate::input::Os;
 use crate::text::{Edit, Movement};
 use crate::{Key, Modifiers};
 
 /// Word-wrapped editor with vertical scrolling, selection and undo history.
 /// Use Tab to insert a tab, or Shift+Tab to move focus in a containing form.
 pub type TextEditor = super::textbox::TextField<true>;
+
+/// The older editing keys of Windows and Linux as the shortcut that does the same: `Shift+Insert`
+/// pastes, `Ctrl+Insert` copies, `Shift+Delete` cuts and `Ctrl+Y` does again. Any other press, and
+/// every press on macOS, stays what it is.
+pub(super) fn older_key(key: Key, m: Modifiers, os: Os) -> (Key, Modifiers) {
+    if os == Os::MacOs || m.alt || m.meta || m.shift == m.ctrl {
+        return (key, m);
+    }
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    let shifted = Modifiers {
+        shift: true,
+        ..ctrl
+    };
+    match key {
+        Key::INSERT if m.shift => (Key::Character('v'), ctrl),
+        Key::INSERT => (Key::Character('c'), ctrl),
+        Key::Delete if m.shift => (Key::Character('x'), ctrl),
+        Key::Character('y' | 'Y') if m.ctrl => (Key::Character('z'), shifted),
+        _ => (key, m),
+    }
+}
 
 pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> Option<Edit> {
     use Movement::*;
@@ -54,6 +79,33 @@ pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_older_editing_keys_work_outside_macos() {
+        let of = |shift, ctrl| Modifiers {
+            shift,
+            ctrl,
+            ..Modifiers::default()
+        };
+        let (shift, ctrl) = (of(true, false), of(false, true));
+        for (key, m, want) in [
+            (Key::INSERT, shift, (Key::Character('v'), ctrl)),
+            (Key::INSERT, ctrl, (Key::Character('c'), ctrl)),
+            (Key::Delete, shift, (Key::Character('x'), ctrl)),
+            (
+                Key::Character('y'),
+                ctrl,
+                (Key::Character('z'), of(true, true)),
+            ),
+            (Key::Delete, ctrl, (Key::Delete, ctrl)),
+            (Key::Character('Y'), shift, (Key::Character('Y'), shift)),
+        ] {
+            for os in [Os::Windows, Os::Linux] {
+                assert_eq!(older_key(key, m, os), want, "{key:?} {m:?}");
+            }
+            assert_eq!(older_key(key, m, Os::MacOs), (key, m));
+        }
+    }
 
     #[test]
     fn arrows_move_by_the_platforms_units() {

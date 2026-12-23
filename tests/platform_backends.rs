@@ -1,8 +1,9 @@
 //! Native window translation tests, including Win32 text input on non-Windows hosts.
 
-use rusty_gui::Key;
+#[allow(unused_imports)] // the files below name these from the root of their crate
+use rusty_gui::{Key, Modifiers, input};
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use rusty_gui::{Modifiers, MouseButton, Point};
+use rusty_gui::{MouseButton, Point};
 
 #[cfg(target_os = "linux")]
 use rusty_gui::platform::linux;
@@ -64,6 +65,23 @@ fn x11_keys_and_modifiers() {
     ] {
         assert_eq!(translate_keysym(symbol), key);
     }
+    let cyrillic = |symbol| (symbol == 0x6d3).then_some('с');
+    let held = |ctrl, shift| Modifiers {
+        ctrl,
+        shift,
+        ..Modifiers::default()
+    };
+    // The key with C on it (code 54) on a US and a Russian layout, and Caps Lock.
+    for (symbol, code, modifiers, key) in [
+        (0x43, 54, held(true, false), Key::Character('c')),
+        (0x43, 54, held(false, true), Key::Character('C')),
+        (0x6d3, 54, held(false, false), Key::Character('с')),
+        (0x6d3, 54, held(true, false), Key::Character('c')),
+        (0xffc2, 71, held(false, false), Key::Character('\u{f708}')),
+        (0xffe1, 50, held(true, true), Key::Unknown),
+    ] {
+        assert_eq!(linux::x11_key(symbol, code, modifiers, cyrillic), key);
+    }
     for c in b' '..=b'~' {
         assert_eq!(translate_keysym(c.into()), Key::Character(c as char));
     }
@@ -121,10 +139,12 @@ fn win32_virtual_keys_are_logical_keys() {
         (65, Key::Character('a')),
         (90, Key::Character('z')),
         (55, Key::Character('7')),
-        (0x70, Key::Character('\u{f704}')),
-        (0x7b, Key::Character('\u{f70f}')),
-        (0x2d, Key::Character('\u{f727}')),
-        (0x7c, Key::Unknown),
+        (0x70, Key::function(1)),
+        (0x7b, Key::function(12)),
+        (0x87, Key::function(24)),
+        (0x2d, Key::INSERT),
+        (0x5d, Key::MENU),
+        (0x88, Key::Unknown),
     ] {
         assert_eq!(windows::translate_virtual_key(vk), key);
     }
