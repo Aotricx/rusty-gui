@@ -165,13 +165,14 @@ impl<W> CompanionPeek<W> {
         self.target = target;
     }
 
-    fn status(&self) -> &'static str {
+    fn status(&self) -> &str {
         if self.is_ducked() {
             "Out of sight"
         } else if self.covered {
             "Not looking"
         } else {
-            self.actor.state().label()
+            let state = self.actor.state();
+            self.actor.words(state, state.label()).1
         }
     }
     fn side(ctx: &UiContext<'_>) -> f32 {
@@ -276,6 +277,8 @@ impl<W: Widget> Widget for CompanionPeek<W> {
             ctx,
         );
         self.actor.sync(&t.motion);
+        let state = self.actor.state();
+        self.actor.say(state, state.label());
         self.watch(ctx);
         let shown = Rect::new(self.figure.x, r.y, side, band);
         let figure = LayoutNode::new(

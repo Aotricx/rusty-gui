@@ -829,7 +829,7 @@ impl Widget for CommitGraph {
         }
         match e {
             Event::PointerMove(p) => {
-                let row = self.row_at(*p);
+                let row = self.row_at(*p).filter(|_| !self.pane.on_bar(*p, ctx));
                 let moved = row != self.hovered;
                 self.hovered = row;
                 EventResponse {

@@ -140,3 +140,13 @@ fn it_stops_looking_when_the_pointer_leaves() {
     assert_ne!(play(&[near, near]), play(&[]));
     assert!(play(&[near, Point::new(-1., -1.)]) == play(&[]));
 }
+
+#[test]
+fn a_new_state_is_read_out_only_when_its_pose_is_complete() {
+    let mut h = host(field(), 360, 120);
+    h.layout();
+    h.widget.set_state(CompanionState::Thinking);
+    assert_eq!(value(&node(&mut h, "Juniper")), "Idle");
+    run(&mut h, 400.);
+    assert_eq!(value(&node(&mut h, "Juniper")), "Thinking");
+}

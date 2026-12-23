@@ -4,7 +4,7 @@
 use super::{
     card::ink,
     copy_size,
-    rail::{Bars, Drag, HANDLED, Press, Rail, Step},
+    rail::{self, Bars, Drag, HANDLED, Press, Rail, Step},
 };
 use crate::{
     Canvas, Color, Event, EventResponse, FontWeight, Point, Rect, Size, UiContext,
@@ -98,12 +98,12 @@ impl ScrollPane {
         old != self.offset()
     }
 
-    pub(super) fn vbar(&self) -> Option<ScrollbarGeometry> {
+    fn vbar(&self) -> Option<ScrollbarGeometry> {
         self.state
             .vertical_scrollbar(self.viewport, self.spec, self.state.can_scroll_x())
     }
 
-    pub(super) fn hbar(&self) -> Option<ScrollbarGeometry> {
+    fn hbar(&self) -> Option<ScrollbarGeometry> {
         self.state
             .horizontal_scrollbar(self.viewport, self.spec, self.state.can_scroll_y())
     }
@@ -170,6 +170,11 @@ impl ScrollPane {
                 Some(HANDLED)
             }
         }
+    }
+
+    /// Whether a mouse at `pos` is on the painted line of a bar and not on the code below.
+    pub(super) fn on_bar(&self, pos: Point, ctx: &UiContext<'_>) -> bool {
+        rail::covers(&self.bars(), pos, ctx)
     }
 
     /// A tap on a bar that belongs to the code below. Replay it between [`Self::replaying`]
