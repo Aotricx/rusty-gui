@@ -792,6 +792,9 @@ mod win32 {
         windowed: Option<(isize, Rect)>,
         /// See [`Win32WindowExecutor::set_hide_on_close`].
         hide_on_close: bool,
+        /// A widget took the pointer. The system takes it too, while a person drags an edge of
+        /// the window, and that is not ours to give back.
+        holds_pointer: bool,
         /// Calls that dispatch messages, performed once the registry borrow has ended.
         actions: Vec<NativeAction>,
     }
@@ -1008,12 +1011,13 @@ mod win32 {
                         }
                     }
                 }
-                let captured = GetCapture() == self.hwnd;
+                let held = GetCapture() == self.hwnd;
                 if self.host.input.capture.captured().is_some() {
-                    if !captured {
+                    if !held {
                         SetCapture(self.hwnd);
                     }
-                } else if captured {
+                    self.holds_pointer = true;
+                } else if std::mem::take(&mut self.holds_pointer) && held {
                     ReleaseCapture();
                 }
             }
@@ -1616,6 +1620,7 @@ mod win32 {
                 layered: None,
                 windowed: None,
                 hide_on_close: false,
+                holds_pointer: false,
                 actions: Vec::new(),
             };
             if let Some(handle) = window.host.handle() {
@@ -1985,21 +1990,46 @@ mod win32 {
             }
         }
 
-        /// Closing the window ended the app's own part and left its panel on the screen, because
-        /// the command that makes closing hide it had been given before there was a window.
-        #[test]
-        fn a_command_given_before_the_first_window_runs_with_it() {
-            static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            Win32WindowExecutor::defer(|ex| {
-                SEEN.store(ex.ids().len(), std::sync::atomic::Ordering::SeqCst);
-                for id in ex.ids() {
+        /// Opens a window, runs `ask` with it before the first message and closes it again.
+        /// `defer` belongs to the whole program, so only one test does this at a time.
+        fn in_a_window(
+            ask: impl FnOnce(&mut Win32WindowExecutor, WindowId) -> bool + Send + 'static,
+        ) {
+            static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _one = ONE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (send, answer) = std::sync::mpsc::channel();
+            Win32WindowExecutor::defer(move |ex| {
+                if let Some(id) = ex.ids().first().copied() {
+                    let _ = send.send(ask(ex, id));
                     let _ = ex.apply(id, WindowAction::Close);
                 }
             });
             let empty = crate::widgets::Text::new("");
             let window = WindowSettings::default();
             run_windows([(window, WindowContent::Widget(Box::new(empty)))]).expect("a window");
-            assert_eq!(SEEN.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(answer.try_recv(), Ok(true));
+        }
+
+        /// Closing the window ended the app's own part and left its panel on the screen, because
+        /// the command that makes closing hide it had been given before there was a window.
+        #[test]
+        fn a_command_given_before_the_first_window_runs_with_it() {
+            in_a_window(|ex, id| ex.set_hide_on_close(id, true).is_ok());
+        }
+
+        /// Dragging an edge did nothing: the system holds the pointer while it does that, and
+        /// the first new size let go of it.
+        #[test]
+        fn a_new_size_leaves_the_pointer_to_who_holds_it() {
+            in_a_window(|ex, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                unsafe { SetCapture(hwnd) };
+                let size = crate::Size::new(500., 400.);
+                ex.apply(id, WindowAction::Resize(size)).expect("a size");
+                unsafe { GetCapture() == hwnd }
+            });
         }
 
         #[test]
