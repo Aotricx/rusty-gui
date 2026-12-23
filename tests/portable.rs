@@ -507,3 +507,108 @@ fn a_filled_area_carries_its_corners_and_no_pixels() {
     }
     assert_eq!(found, 1);
 }
+
+/// A chip with a word and a plain one, fading in at half size.
+struct Fading {
+    id: WidgetId,
+}
+impl Widget for Fading {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, constraints: Constraints, _: &UiContext<'_>) -> Size {
+        constraints.constrain(Size::new(200., 100.))
+    }
+    fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
+        LayoutNode::new(self.id, "Fading", WidgetRole::Text, bounds)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, _: &UiContext<'_>) {
+        let chip = Rect::new(20., 20., 80., 40.);
+        let half = Transform2D([0.5, 0., 0., 0.5, 30., 10.]);
+        let ink = Color::rgb(10, 20, 30);
+        canvas.draw_layer(chip, half, 0.5, |c| {
+            c.fill_rounded_rect(chip, CornerRadii::all(8.), ink);
+            // One layer in another multiplies with it.
+            c.draw_with_opacity(chip, 0.5, |c| {
+                c.draw_text("Word", Point::new(28., 30.), 16., FontWeight::Bold, ink);
+            });
+        });
+        canvas.draw_layer(chip, half, 0.5, |c| c.fill_rect(chip, ink));
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::default()
+    }
+}
+
+/// Every command of a draw stream: its kind, its words and its payload.
+fn commands(bytes: &[u8]) -> Vec<(u32, [u32; 24], Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut i = 4;
+    while i < bytes.len() {
+        let word =
+            |n: usize| u32::from_le_bytes(bytes[i + n * 4..i + n * 4 + 4].try_into().unwrap());
+        let words = std::array::from_fn(word);
+        let end = i + word(1) as usize;
+        found.push((word(0), words, bytes[i + 96..end].to_vec()));
+        i = end;
+    }
+    found
+}
+
+// A browser draws and measures text itself, and has no font to paint one into pixels with.
+#[test]
+fn words_that_fade_reach_the_host_as_words_and_not_as_boxes() {
+    use rusty_gui::platform::portable::set_measure;
+    set_measure(Some(|text, size, _| text.len() as f32 * size * 0.5));
+    let mut app = PortableHost::new(
+        Fading {
+            id: WidgetId::from_raw(1),
+        },
+        Theme::default_light(),
+    );
+    app.resize(200., 100., 2., false);
+    app.frame();
+    set_measure(None);
+    let sent = commands(app.data());
+    let floats = |w: &[u32]| w.iter().map(|w| f32::from_bits(*w)).collect::<Vec<_>>();
+    let kinds: Vec<_> = sent.iter().map(|c| c.0).collect();
+    // The chip, its word, and the layer without words as the pixels it always was.
+    assert_eq!(kinds, [1, 3, 6]);
+    let (_, chip, _) = &sent[0];
+    assert_eq!(floats(&chip[6..14]), [40., 20., 40., 20., 4., 4., 4., 4.]);
+    assert_eq!(chip[14], 0x800a_141e);
+    let (_, word, text) = &sent[1];
+    assert_eq!(&text[..4], b"Word");
+    assert_eq!(floats(&word[2..6]), [40., 20., 40., 20.], "its clip");
+    assert_eq!(floats(&word[6..8]), [44., 25.]);
+    assert_eq!(f32::from_bits(word[16]), 8.);
+    assert_eq!(word[14], 0x400a_141e);
+}
+
+#[test]
+fn the_words_of_a_bubble_are_words_from_its_first_frame() {
+    use rusty_gui::platform::portable::set_measure;
+    set_measure(Some(|text, size, _| text.len() as f32 * size * 0.5));
+    let mut bubble = CompanionBubble::new(Companion::new("Ada"));
+    bubble.push("Good morning");
+    let mut app = PortableHost::new(bubble, Theme::default_light());
+    app.resize(400., 200., 2., false);
+    app.frame();
+    // Past the first words, still inside the fade.
+    app.host.dispatch(&Event::Tick { dt_ms: 60. });
+    app.event(28, 0., 0., 0., 0., 0);
+    app.frame();
+    let fading = commands(app.data());
+    set_measure(None);
+    // It appears letter by letter, and half seen while it fades.
+    let said = |(kind, words, text): &&(u32, [u32; 24], Vec<u8>)| {
+        let alpha = words[14] >> 24;
+        *kind == 3 && text.starts_with(b"G") && alpha > 0 && alpha < 255
+    };
+    let word = fading.iter().find(said);
+    assert!(
+        word.is_some(),
+        "{:?}",
+        fading.iter().map(|c| c.0).collect::<Vec<_>>()
+    );
+}

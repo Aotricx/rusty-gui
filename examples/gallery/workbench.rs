@@ -1,6 +1,6 @@
 //! Working samples of the widgets for people who work with models. `ai_workbench.rs` shows the
 //! same ones. A script stands in for the model behind each of them.
-use rusty_gui::{render_to_pixmap, scene::ImageData, *};
+use rusty_gui::{scene::ImageData, *};
 use std::sync::Arc;
 
 /// Time since the last thing the person asked for, while the script has something left to do.
@@ -453,97 +453,17 @@ pub fn handoffs() -> Live<HandoffGraph> {
     .running()
 }
 
-/// A small order page, drawn the way the agent saw it.
+/// Pictures of a small order page, as a tool that works on a screen returns them. Their text is
+/// part of the picture: a browser build has no font to paint one with.
+const SHOP: [&[u8]; 5] = [
+    include_bytes!("shop/start.png"),
+    include_bytes!("shop/orders.png"),
+    include_bytes!("shop/typed.png"),
+    include_bytes!("shop/found.png"),
+    include_bytes!("shop/refunded.png"),
+];
 fn order_page(step: usize) -> Option<Arc<ImageData>> {
-    let hex = |s: &str| Color::from_hex(s).unwrap_or(Color::WHITE);
-    let (bg, card, line) = (hex("#f3f4f7"), Color::WHITE, hex("#d7dae2"));
-    let (ink, soft, main) = (hex("#1d2433"), hex("#667085"), hex("#2f5bd8"));
-    let page = Rect::new(0., 0., 640., 400.);
-    let picture = render_to_pixmap(page, 1.5, |c| {
-        let text = |c: &mut Canvas<'_>, s: &str, x: f32, y: f32, size: f32, ink: Color| {
-            c.draw_text(s, Point::new(x, y), size, FontWeight::Medium, ink);
-        };
-        let r = CornerRadii::all(8.);
-        c.fill_rect(page, bg);
-        c.fill_rect(Rect::new(0., 0., 640., 44.), card);
-        c.fill_rect(Rect::new(0., 43., 640., 1.), line);
-        text(c, "Harbor Shop", 20., 12., 16., ink);
-        for (i, name) in ["Orders", "Guests", "Reports"].into_iter().enumerate() {
-            let x = 380. + i as f32 * 84.;
-            let on = i == 0 && step > 0;
-            text(c, name, x, 13., 14., if on { main } else { soft });
-            if on {
-                c.fill_rect(Rect::new(x, 41., 48., 3.), main);
-            }
-        }
-        if step == 0 {
-            text(c, "Good morning", 20., 66., 22., ink);
-            for i in 0..3 {
-                let x = 20. + i as f32 * 204.;
-                let b = Rect::new(x, 110., 192., 110.);
-                c.fill_rounded_rect(b, r, card);
-                c.stroke_rounded_rect(b, r, 1., line);
-                text(
-                    c,
-                    ["Open orders", "Arrivals", "Reviews"][i],
-                    x + 16.,
-                    124.,
-                    13.,
-                    soft,
-                );
-                text(c, ["12", "4", "3"][i], x + 16., 150., 28., ink);
-            }
-            return;
-        }
-        text(c, "Orders", 20., 60., 22., ink);
-        let field = Rect::new(20., 98., 300., 36.);
-        c.fill_rounded_rect(field, r, card);
-        c.stroke_rounded_rect(field, r, 1., if step == 2 { main } else { line });
-        let typed = step >= 2;
-        text(
-            c,
-            if typed { "A-1042" } else { "Search orders" },
-            32.,
-            107.,
-            14.,
-            if typed { ink } else { soft },
-        );
-        let rows: &[(&str, &str, &str)] = if step >= 3 {
-            &[("A-1042", "Ada Lovelace", "$48.00")]
-        } else {
-            &[
-                ("A-1047", "Grace Hopper", "$112.00"),
-                ("A-1044", "Alan Turing", "$26.50"),
-                ("A-1042", "Ada Lovelace", "$48.00"),
-                ("A-1039", "Mary Somerville", "$75.00"),
-            ]
-        };
-        for (i, (id, who, sum)) in rows.iter().enumerate() {
-            let y = 150. + i as f32 * 56.;
-            let b = Rect::new(20., y, 600., 46.);
-            c.fill_rounded_rect(b, r, card);
-            c.stroke_rounded_rect(b, r, 1., line);
-            text(c, id, 36., y + 14., 14., ink);
-            text(c, who, 130., y + 14., 14., soft);
-            text(c, sum, 400., y + 14., 14., ink);
-            if step >= 3 {
-                let b = Rect::new(520., y + 8., 84., 30.);
-                let (fill, on) = if step >= 4 { (bg, soft) } else { (main, card) };
-                c.fill_rounded_rect(b, CornerRadii::all(6.), fill);
-                text(
-                    c,
-                    if step >= 4 { "Refunded" } else { "Refund" },
-                    534.,
-                    y + 14.,
-                    13.,
-                    on,
-                );
-            }
-        }
-    });
-    picture
-        .and_then(|p| ImageData::new(p.width, p.height, p.data))
-        .map(Arc::new)
+    decode_image(SHOP.get(step)?).ok().map(Arc::new)
 }
 
 pub fn steps() -> Live<ComputerSteps> {

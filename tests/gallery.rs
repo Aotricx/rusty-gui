@@ -901,3 +901,22 @@ fn browser_keeps_its_footer_above_the_fold() {
         }
     }
 }
+
+// In a browser the gallery has no font of its own: the screenshots of its computer steps were
+// full of empty boxes there, while every test on a desktop passed.
+#[test]
+fn the_ai_section_paints_no_words_into_a_picture() {
+    let source = include_str!("../examples/gallery/workbench.rs");
+    assert!(!source.contains("draw_text"));
+    for name in ["start", "orders", "typed", "found", "refunded"] {
+        let path = format!(
+            "{}/examples/gallery/shop/{name}.png",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let picture = std::fs::read(&path)
+            .ok()
+            .map(|bytes| rusty_gui::decode_image(&bytes));
+        let size = picture.map(|p| p.map(|p| (p.width(), p.height())));
+        assert_eq!(size, Some(Ok((960, 600))), "{path}");
+    }
+}

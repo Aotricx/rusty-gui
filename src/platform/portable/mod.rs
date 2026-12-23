@@ -101,6 +101,10 @@ pub fn set_measure(callback: Option<Measure>) {
     MEASURE.set(callback);
     CACHE.with_borrow_mut(|cache| *cache = (0, HashMap::new()));
 }
+/// Whether the host draws text itself. Pixels made here then have no font for it.
+pub(crate) fn draws_text() -> bool {
+    MEASURE.get().is_some()
+}
 fn weight(w: FontWeight) -> i32 {
     match w {
         FontWeight::Regular => 400,

@@ -1,11 +1,13 @@
 //! Scrollable viewport widget with clipped painting, translated hit testing, and scrollbars.
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Animated, Canvas, ClipPolicy, Constraints,
-    CornerRadii, Easing, Event, EventResponse, Insets, Key, LayoutNode, MouseButton, Pace, Point,
-    Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    CornerRadii, Easing, Event, EventResponse, Key, LayoutNode, MouseButton, Pace, Point, Rect,
+    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec, WheelOutcome},
 };
 use std::cell::Cell;
+
+use super::rail::{Bars, Drag, HANDLED, Rail, Step};
 
 // EventResponse has no numeric remainder. Scope the return slot to the synchronous
 // child dispatch so a nested viewport can bubble both axes through plain Widgets.
@@ -83,14 +85,12 @@ impl SmoothScroll {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Drag {
-    vertical: bool,
-    grab: f32,
-}
-
 /// A clipped child viewport. Layout and input both use window coordinates:
 /// the child is laid out at the translated content origin, even during drags.
+///
+/// A scroll bar takes presses in a wider area than it paints, over the edge of the child. A tap
+/// there belongs to the control below, and moves the view only if nothing below takes it; a
+/// press that travels drags the thumb. A mouse on the painted line works the bar at once.
 pub struct Scrollable<W> {
     id: WidgetId,
     /// Retained content.
@@ -101,8 +101,10 @@ pub struct Scrollable<W> {
     state: ScrollState,
     smooth: SmoothScroll,
     bar: ScrollbarSpec,
-    drag: Option<Drag>,
+    rail: Rail,
     captured: bool,
+    /// The child took the latest press.
+    pressed: bool,
     /// The pressed child is following the pointer, so it needs the real release position.
     child_drag: bool,
     inside: bool,
@@ -144,8 +146,9 @@ impl<W: Widget> Scrollable<W> {
             state: ScrollState::default(),
             smooth: SmoothScroll::default(),
             bar: ScrollbarSpec::default(),
-            drag: None,
+            rail: Rail::default(),
             captured: false,
+            pressed: false,
             child_drag: false,
             inside: false,
             child_focus: false,
@@ -186,7 +189,7 @@ impl<W: Widget> Scrollable<W> {
     /// Animates to a clamped content offset in logical pixels after layout.
     /// Merge the returned response into the host event to schedule frames.
     pub fn scroll_to_smooth(&mut self, offset: Point, c: &UiContext<'_>) -> EventResponse {
-        if self.drag.is_some() {
+        if self.rail.dragging() {
             return EventResponse::IGNORED;
         }
         let mut target = self.state;
@@ -343,33 +346,7 @@ impl<W: Widget> Widget for Scrollable<W> {
         }
         canvas.push_clip(self.bounds);
         self.child.paint(canvas, &self.context(c));
-        for (vertical, bar) in [
-            (true, self.vertical_scrollbar()),
-            (false, self.horizontal_scrollbar()),
-        ] {
-            if let Some(b) = bar {
-                let thin = t.spacing.s2;
-                let trim = |r: Rect| {
-                    if vertical {
-                        Rect::new(r.right() - thin, r.y, thin, r.height)
-                    } else {
-                        Rect::new(r.x, r.bottom() - thin, r.width, thin)
-                    }
-                };
-                let radius = CornerRadii::all(thin * 0.5);
-                canvas.fill_rounded_rect(trim(b.track), radius, t.palette.surface_sunken);
-                let pad = t.focus_width * 0.5;
-                canvas.fill_rounded_rect(
-                    trim(b.thumb).inset(Insets::all(pad)),
-                    radius.inner(pad),
-                    if self.drag.is_some_and(|d| d.vertical == vertical) {
-                        t.palette.text
-                    } else {
-                        t.palette.muted
-                    },
-                );
-            }
-        }
+        self.rail.paint(canvas, &self.bars(), c);
         canvas.pop_clip();
         // Open overlays sit above the scrollbars and are not clipped to the viewport: repaint
         // the child where the overlay crosses a scrollbar or leaves the viewport. What is
@@ -392,8 +369,7 @@ impl<W: Widget> Widget for Scrollable<W> {
                     o.height,
                 ),
             ];
-            let bars = [self.vertical_scrollbar(), self.horizontal_scrollbar()];
-            let bars = bars.into_iter().flatten();
+            let bars = self.bars().into_iter().flatten();
             let covered = bars.filter_map(|bar| bar.track.intersection(&o)?.intersection(&v));
             for region in covered.chain(strips) {
                 if region.width > 0. && region.height > 0. {
@@ -465,7 +441,51 @@ impl<W: Widget> Widget for Scrollable<W> {
     }
 }
 impl<W: Widget> Scrollable<W> {
+    fn bars(&self) -> Bars {
+        [self.vertical_scrollbar(), self.horizontal_scrollbar()]
+    }
     fn input(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        // An open layer covers the bars, so a press on it is never theirs.
+        let covered = matches!(*e, Event::PointerDown { pos, .. } if self.in_overlay(pos));
+        let step = if covered {
+            self.rail.reset();
+            Step::Pass
+        } else {
+            self.rail.feed(e, &self.bars(), c)
+        };
+        match step {
+            Step::Pass => self.route(e, c),
+            Step::Hold => {
+                // The view stands still under a press, so the tap meets what it aimed at.
+                self.smooth.cancel();
+                HANDLED
+            }
+            Step::Move { drag, to, start } => self.drag_to(drag, to, start, c),
+            Step::Tap(press) => {
+                let response = press.replay(|e| self.route(e, c));
+                if self.pressed {
+                    return response;
+                }
+                // Nothing lies below: the view moves to that place.
+                let (drag, at) = press.target();
+                response.merge(self.drag_to(drag, at, true, c))
+            }
+        }
+    }
+    /// Moves the thumb of `d` to the pointer. A drag that starts takes the focus.
+    fn drag_to(&mut self, d: Drag, to: Point, start: bool, c: &UiContext<'_>) -> EventResponse {
+        if start {
+            self.smooth.cancel();
+            self.child_focus = false;
+        }
+        self.move_thumb(d, to, c);
+        EventResponse {
+            request_focus: start,
+            ..EventResponse::HANDLED_REPAINT
+        }
+    }
+    /// Handles whatever is not the scroll bars'.
+    fn route(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let child_ctx = self.context(c);
         match *e {
             Event::Scroll {
@@ -522,43 +542,10 @@ impl<W: Widget> Scrollable<W> {
                 if !self.bounds.contains_half_open(pos) {
                     return EventResponse::IGNORED;
                 }
-                if button == MouseButton::Left {
-                    for (vertical, bar) in [
-                        (true, self.vertical_scrollbar()),
-                        (false, self.horizontal_scrollbar()),
-                    ] {
-                        if let Some(b) = bar.filter(|b| b.track.contains_half_open(pos)) {
-                            let grab = if b.thumb.contains_half_open(pos) {
-                                if vertical {
-                                    pos.y - b.thumb.y
-                                } else {
-                                    pos.x - b.thumb.x
-                                }
-                            } else if vertical {
-                                b.thumb.height * 0.5
-                            } else {
-                                b.thumb.width * 0.5
-                            };
-                            let d = Drag { vertical, grab };
-                            self.smooth.cancel();
-                            self.drag = Some(d);
-                            self.child_focus = false;
-                            self.move_thumb(d, pos, c);
-                            return EventResponse {
-                                request_focus: true,
-                                ..EventResponse::HANDLED_REPAINT
-                            };
-                        }
-                    }
-                }
                 self.captured = true;
                 self.child_drag = false;
             }
             Event::PointerMove(pos) => {
-                if let Some(d) = self.drag {
-                    self.move_thumb(d, pos, c);
-                    return EventResponse::HANDLED_REPAINT;
-                }
                 let was = self.inside;
                 self.inside = self.bounds.contains_half_open(pos);
                 if !self.inside && self.in_overlay(pos) {
@@ -579,12 +566,6 @@ impl<W: Widget> Scrollable<W> {
                 button,
                 modifiers,
             } => {
-                if button == MouseButton::Left {
-                    if let Some(d) = self.drag.take() {
-                        self.move_thumb(d, pos, c);
-                        return EventResponse::HANDLED_REPAINT;
-                    }
-                }
                 let dragged = std::mem::take(&mut self.child_drag);
                 if !std::mem::take(&mut self.captured) {
                     return EventResponse::IGNORED;
@@ -606,7 +587,6 @@ impl<W: Widget> Scrollable<W> {
                 return EventResponse::IGNORED;
             }
             Event::FocusLost => {
-                self.drag = None;
                 self.captured = false;
                 self.child_drag = false;
                 self.inside = false;
@@ -622,6 +602,9 @@ impl<W: Widget> Scrollable<W> {
         }
         if response.release_focus {
             self.child_focus = false
+        }
+        if matches!(e, Event::PointerDown { .. }) {
+            self.pressed = response.handled;
         }
         if matches!(
             e,

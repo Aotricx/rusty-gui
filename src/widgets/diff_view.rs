@@ -1291,18 +1291,14 @@ impl Widget for DiffView {
             horizontal: !self.wrap,
             vertical: true,
         };
-        if let Some(changed) = self.pane.handle(e, axes) {
-            if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse {
-                    request_focus: true,
-                    ..repaint
-                };
-            }
-            return EventResponse {
-                handled: true,
-                needs_repaint: changed,
-                ..EventResponse::IGNORED
+        if let Some(response) = self.pane.handle(e, axes, ctx) {
+            let Some(tap) = self.pane.take_tap() else {
+                return response;
             };
+            self.pane.replaying(true);
+            let response = tap.replay(|e| self.handle_event(e, ctx));
+            self.pane.replaying(false);
+            return response;
         }
         match *e {
             Event::PointerMove(pos) => {
@@ -1332,23 +1328,16 @@ impl Widget for DiffView {
                         ..repaint
                     };
                 }
-                let hover = v
-                    .contains_half_open(pos)
+                let over = v.contains_half_open(pos) && !self.pane.on_bar(pos, ctx);
+                let hover = over
                     .then(|| self.row_at(pos.y - v.y + self.pane.offset().y))
                     .filter(|&i| self.fold_key_at(i).is_some());
                 let changed = hover != self.hovered_fold;
                 self.hovered_fold = hover;
                 let cursor = if hover.is_some() {
                     Some(CursorIcon::Pointer)
-                } else if v.contains_half_open(pos)
-                    && !self
-                        .pane
-                        .vbar()
-                        .is_some_and(|b| b.track.contains_half_open(pos))
-                {
-                    Some(CursorIcon::Text)
                 } else {
-                    None
+                    over.then_some(CursorIcon::Text)
                 };
                 EventResponse {
                     needs_repaint: changed,

@@ -1394,24 +1394,21 @@ impl CodeEditor {
         if let Some(r) = self.bar_event(e, ctx, focused) {
             return r;
         }
-        if let Some(changed) = self.pane.handle(
+        if let Some(response) = self.pane.handle(
             e,
             ScrollAxes {
                 horizontal: !self.wrap,
                 vertical: true,
             },
+            ctx,
         ) {
-            if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse {
-                    request_focus: true,
-                    ..repaint
-                };
-            }
-            return EventResponse {
-                handled: true,
-                needs_repaint: changed,
-                ..EventResponse::IGNORED
+            let Some(tap) = self.pane.take_tap() else {
+                return response;
             };
+            self.pane.replaying(true);
+            let response = tap.replay(|e| self.dispatch(e, ctx, focused));
+            self.pane.replaying(false);
+            return response;
         }
         let v = self.pane.viewport;
         match e {
@@ -1437,7 +1434,9 @@ impl CodeEditor {
                         ..repaint
                     };
                 }
-                let over_code = v.contains_half_open(*pos) && pos.x >= v.x + self.gutter;
+                let over_code = v.contains_half_open(*pos)
+                    && pos.x >= v.x + self.gutter
+                    && !self.pane.on_bar(*pos, ctx);
                 EventResponse {
                     cursor: over_code.then_some(CursorIcon::Text),
                     ..EventResponse::IGNORED

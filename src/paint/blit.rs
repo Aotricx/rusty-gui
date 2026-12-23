@@ -147,13 +147,18 @@ impl Canvas<'_> {
         let super::Target::Record(r) = &mut self.target else {
             return Some(draw);
         };
-        let Some(needs_pixels) = r.needs_pixels else {
+        let needs_pixels = r.needs_pixels;
+        // A portable host has no groups, but words in one must reach it as words.
+        if needs_pixels.is_none() && !crate::platform::portable::draws_text() {
             return Some(draw);
-        };
+        }
         if bounds.is_empty() || !opacity.is_finite() || opacity <= 0.0 {
             return None;
         }
         if !CompositePrim::takes(bounds, transform) {
+            if needs_pixels.is_none() {
+                return Some(draw);
+            }
             self.require_pixels();
             return None;
         }
@@ -162,14 +167,23 @@ impl Canvas<'_> {
         draw(&mut Canvas {
             target: super::Target::Record(super::Recorder {
                 scene: &mut group,
-                needs_pixels: Some(needs_pixels),
+                needs_pixels,
                 clip_stack: vec![bounds],
                 scale,
             }),
         });
         let group = CompositePrim::new(bounds, transform, opacity, Arc::new(group.finish()));
-        if let Some(group) = group {
-            r.scene.composite(group);
+        match group {
+            Some(group) if needs_pixels.is_some() || group.has_text() => {
+                r.scene.composite(group);
+            }
+            Some(group) => {
+                let replay = |c: &mut Canvas<'_>| crate::renderer::cpu::replay_group(&group, c);
+                if let Some((layer, area)) = render_layer(bounds, scale, replay) {
+                    self.draw_pixmap_transformed(&layer, area, transform, opacity);
+                }
+            }
+            None => {}
         }
         None
     }

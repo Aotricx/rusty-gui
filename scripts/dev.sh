@@ -151,10 +151,10 @@ Commands:
   cargo <args...>           Run Cargo with explicit arguments on the active build host
   check [cargo args...]     Run `cargo check --all-targets`
   test [cargo args...]      Run `cargo test`
-  clippy [cargo args...]    Run `cargo clippy --all-targets -- -D warnings`
+  clippy [cargo args...]    Run Clippy on all targets, naming the faults of every one
   fmt [cargo args...]       Run `cargo fmt --check`
   build [cargo args...]     Run `cargo build --all-targets`
-  check-all                 Run fmt, clippy, and test in order (stop at first failure)
+  check-all                 Run fmt, clippy, Rust 1.85 and all tests side by side
   snapshot <example> [...]  Compile & render headless PNGs (syncing `.private/evidence/` locally)
   preview <example> [...]   Compile & launch a live native interactive window locally
 
@@ -199,10 +199,10 @@ case "$CMD" in
       cargo)     CARGO_CMD="cargo $(quote_args "$@")" ;;
       check)     CARGO_CMD="cargo check --all-targets $(quote_args "$@")" ;;
       test)      CARGO_CMD="cargo test $(quote_args "$@")" ;;
-      clippy)    CARGO_CMD="cargo clippy --all-targets -- -D warnings $(quote_args "$@")" ;;
+      clippy)    CARGO_CMD="cargo clippy --all-targets --keep-going -- -D warnings $(quote_args "$@")" ;;
       fmt)       CARGO_CMD="cargo fmt --check $(quote_args "$@")" ;;
       build)     CARGO_CMD="cargo build --all-targets $(quote_args "$@")" ;;
-      check-all) CARGO_CMD="cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test" ;;
+      check-all) CARGO_CMD="bash ./scripts/check-all.sh" ;;
     esac
 
     if [[ -n "$REMOTE_HOST" ]]; then

@@ -364,6 +364,8 @@ fn nested_widgets_scroll_and_translate_pointer() {
             assert_eq!(outer.state().offset_y, 120.);
             outer.handle_event(&Event::FocusLost, c);
             outer.handle_event(&press(Point::new(bar.track.x, bar.track.y)), c);
+            assert_eq!(outer.state().offset_y, 120., "it may still be a tap");
+            outer.handle_event(&Event::PointerMove(Point::new(bar.track.x, -20.)), c);
             assert_eq!(outer.state().offset_y, 0.);
             outer.handle_event(&Event::FocusLost, c);
             assert!(outer.scroll_to_rect(Rect::new(470., 290., 10., 10.), 0., c));

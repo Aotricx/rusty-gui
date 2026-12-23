@@ -132,7 +132,9 @@ impl Companion {
         self.follow = follow;
         self
     }
-    /// Changes the state, blending from the present pose.
+    /// Changes the state, blending from the present pose. The caption and the value read out
+    /// follow when the new pose is complete, at once with reduced motion. Before the character
+    /// was first laid out it takes the state without a blend.
     pub fn set_state(&mut self, state: CompanionState) {
         self.actor.set_state(state);
     }
@@ -159,7 +161,8 @@ impl Companion {
     pub fn set_status(&mut self, status: Option<impl Into<String>>) {
         self.status = status.map(|s| held(s, MAX_LINE));
     }
-    /// Words shown beneath the character and read out as its value.
+    /// Words for the present state, shown beneath the character and read out as its value once
+    /// its pose is complete.
     #[must_use]
     pub fn status(&self) -> &str {
         self.status
@@ -199,10 +202,15 @@ impl Companion {
         if !self.caption {
             return 0.;
         }
-        let words = one_line(self.status());
+        let (_, words) = self.shown();
+        let words = one_line(words);
         font::measure_text(&words, t.type_scale.label, FontWeight::Medium)
             .width
             .ceil()
+    }
+    /// The state and words on screen, which wait for the pose they describe.
+    fn shown(&self) -> (CompanionState, &str) {
+        self.actor.words(self.actor.state(), self.status())
     }
     fn respond(&self, mut r: EventResponse) -> EventResponse {
         // The host replaces the pending frame on every event, so ask again each time.
@@ -238,6 +246,10 @@ impl Widget for Companion {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
         self.actor.sync(&t.motion);
+        let status = self.status.as_deref();
+        let state = self.actor.state();
+        self.actor
+            .say(state, status.unwrap_or_else(|| state.label()));
         let side = self
             .size
             .side(t)
@@ -262,14 +274,14 @@ impl Widget for Companion {
         }
         self.actor
             .look(self.figure, self.target.or(self.pointer), &t.motion);
-        let state = self.actor.state();
+        let (state, words) = self.shown();
         let mut s = Semantics::new(if self.interactive {
             AccessRole::Button
         } else {
             AccessRole::Image
         })
         .named(agent_name(&self.name).into_owned())
-        .with_text_value(one_line(self.status()).into_owned())
+        .with_text_value(one_line(words).into_owned())
         .with_role_description("agent character");
         if self.interactive {
             s = s.described("Press to pet");
@@ -310,7 +322,7 @@ impl Widget for Companion {
             line_label(
                 c,
                 r,
-                &one_line(self.status()),
+                &one_line(self.shown().1),
                 t.type_scale.label,
                 FontWeight::Medium,
                 t.palette.muted,

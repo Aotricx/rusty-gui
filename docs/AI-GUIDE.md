@@ -72,7 +72,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Application menu bar | `MenuBar` | `MenuBar::new(vec![("File", items), ...])`, `take_action()` |
 | Right-click context menu | `ContextMenu<W>` | `ContextMenu::new(child, items)`, `take_action()` |
 | Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_action()` |
-| Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars, nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
+| Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars (a tap in their wide hit area goes to the control below, a drag scrolls), nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
 | 100k+ row virtual list | `VirtualList` | `VirtualList::new(count, row_height, renderer)`, O(visible + overscan), `scroll_to_row_smooth` |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
 | Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |

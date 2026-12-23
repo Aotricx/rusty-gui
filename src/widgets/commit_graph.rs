@@ -811,28 +811,25 @@ impl Widget for CommitGraph {
 
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let repaint = EventResponse::HANDLED_REPAINT;
-        if let Some(changed) = self.pane.handle(
+        if let Some(response) = self.pane.handle(
             e,
             ScrollAxes {
                 horizontal: false,
                 vertical: true,
             },
+            ctx,
         ) {
-            if matches!(e, Event::PointerDown { .. }) {
-                return EventResponse {
-                    request_focus: true,
-                    ..repaint
-                };
-            }
-            return EventResponse {
-                handled: true,
-                needs_repaint: changed,
-                ..EventResponse::IGNORED
+            let Some(tap) = self.pane.take_tap() else {
+                return response;
             };
+            self.pane.replaying(true);
+            let response = tap.replay(|e| self.handle_event(e, ctx));
+            self.pane.replaying(false);
+            return response;
         }
         match e {
             Event::PointerMove(p) => {
-                let row = self.row_at(*p);
+                let row = self.row_at(*p).filter(|_| !self.pane.on_bar(*p, ctx));
                 let moved = row != self.hovered;
                 self.hovered = row;
                 EventResponse {

@@ -84,6 +84,13 @@ impl CrewMember {
     }
 }
 
+impl Place {
+    /// The words on screen, which wait for the pose they describe.
+    fn shown(&self) -> &str {
+        self.actor.words(self.member.state, self.member.words()).1
+    }
+}
+
 /// Something one agent gives to another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandOff {
@@ -572,6 +579,7 @@ impl Widget for CompanionCrew {
                 place.pleased = 0.;
                 place.actor.set_state(place.member.state);
             }
+            place.actor.say(place.member.state, place.member.words());
         }
         self.watch(ctx);
         let mut nodes: Vec<LayoutNode> = self
@@ -590,7 +598,7 @@ impl Widget for CompanionCrew {
                 .with_semantics(
                     Semantics::new(AccessRole::ListBoxOption)
                         .named(agent_name(&m.name).into_owned())
-                        .described(one_line(m.words()).into_owned())
+                        .described(one_line(place.shown()).into_owned())
                         .selected(self.selected.as_deref() == Some(&m.id)),
                 )
             })
@@ -680,7 +688,7 @@ impl Widget for CompanionCrew {
             line_label(
                 c,
                 text(1.),
-                &one_line(place.member.words()),
+                &one_line(place.shown()),
                 t.type_scale.label,
                 FontWeight::Regular,
                 p.muted,

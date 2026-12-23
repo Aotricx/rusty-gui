@@ -153,6 +153,9 @@ owns its own bundle identity, launcher assets and release credentials.
   [Canvas performance guidance](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas)
   informed the opaque canvas and image caching. A second GPU shader renderer
   is unnecessary for the v1 command set.
+- Only the host has a font. Words in a layer that moves, scales or fades reach it
+  as text. A rotated layer with words and `render_to_pixmap` are painted in Rust,
+  where every letter would be an empty box. Ship such a picture as a file.
 - Frame invalidation is distinct from a request for a later animation tick.
   Use [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame),
   [CADisplayLink](https://developer.apple.com/documentation/quartzcore/cadisplaylink)
