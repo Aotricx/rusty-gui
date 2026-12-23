@@ -1,5 +1,6 @@
 //! The Windows Imaging Component. Windows 11 and most Windows 10 come with its WebP decoder. The
-//! one for AVIF is a free extension of the Microsoft Store.
+//! one for AVIF is a free extension of the Microsoft Store. Windows Server knows both formats by
+//! name, but has nothing behind the names that could decode them.
 use crate::image::{
     ImageData,
     ImageError::{self, Invalid, TooLarge, Unsupported},
@@ -50,6 +51,9 @@ const CLSCTX_INPROC_SERVER: u32 = 1;
 const DECODE_ON_DEMAND: u32 = 0;
 const COMPONENT_NOT_FOUND: u32 = 0x8898_2f50;
 const UNKNOWN_FORMAT: u32 = 0x8898_2f07;
+/// The decoder is registered and cannot start. Windows Server 2022 and 2025 answer this for every
+/// WebP and AVIF file, good or broken.
+const COMPONENT_CANNOT_START: u32 = 0x8898_2f8b;
 
 #[link(name = "ole32")]
 unsafe extern "system" {
@@ -126,9 +130,10 @@ impl Drop for Com {
     }
 }
 
+/// `Unsupported` when this computer has no working decoder, `Invalid` when the file is at fault.
 fn ok(answer: Hresult) -> Result<(), ImageError> {
     match answer as u32 {
-        COMPONENT_NOT_FOUND | UNKNOWN_FORMAT => Err(Unsupported),
+        COMPONENT_NOT_FOUND | UNKNOWN_FORMAT | COMPONENT_CANNOT_START => Err(Unsupported),
         _ if answer < 0 => Err(Invalid),
         _ => Ok(()),
     }
@@ -198,5 +203,30 @@ pub(super) fn decode(bytes: &[u8], max_pixels: usize) -> Result<ImageData, Image
         let copy: Copy = source.method(7);
         ok(copy(source.0, null(), width * 4, size, pixels.as_mut_ptr()))?;
         ImageData::new(width, height, pixels).ok_or(Invalid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_decoder_is_told_apart_from_a_broken_file() {
+        for (answer, want) in [
+            (0u32, Ok(())),
+            (0x8898_2f50, Err(Unsupported)),
+            (0x8898_2f07, Err(Unsupported)),
+            // Windows Server 2022 and 2025, for good files too.
+            (0x8898_2f8b, Err(Unsupported)),
+            // Windows 11 with both decoders, for files that were cut or changed.
+            (0xc00d_36be, Err(Invalid)),
+            (0xc00d_36b4, Err(Invalid)),
+            (0x8000_ffff, Err(Invalid)),
+            (0x8007_0057, Err(Invalid)),
+            (0x8000_4003, Err(Invalid)),
+            (0x8898_2f81, Err(Invalid)),
+        ] {
+            assert_eq!(ok(answer as Hresult), want, "{answer:#010x}");
+        }
     }
 }
