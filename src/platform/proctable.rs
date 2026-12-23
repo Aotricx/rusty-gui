@@ -171,6 +171,110 @@ pub fn listening_ports_of(pid: u32) -> io::Result<Vec<u16>> {
     Ok(ports)
 }
 
+/// What the system says about where one process comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Origin {
+    /// Grows with every process that starts, so a smaller number is an older process. Two
+    /// processes may share one where the system counts in clock ticks.
+    order: u64,
+    /// The `order` of the process that really started this one, where the system keeps it after
+    /// that process has ended. `order` is then unique.
+    parent: Option<u64>,
+    /// How many programs the system had started when the parent started this one, as far as it
+    /// tells. The count starts again from the beginning after 2^32 programs.
+    asked_at: Option<u32>,
+    /// The leader of its session, itself included.
+    session: Option<u32>,
+    /// The control group it runs in.
+    group: Option<String>,
+    /// Nothing of it runs any more: only its exit code waits to be read.
+    ended: bool,
+}
+
+/// Where every process comes from, read once. See [`origins`].
+#[derive(Debug, Clone, Default)]
+pub struct Origins {
+    rows: std::collections::HashMap<u32, Origin>,
+}
+
+/// Reads where every process comes from. A process that hides its environment
+/// ([`Marker::Unreadable`]) cannot be told by its marker; [`Origins::unrelated`] still rules out
+/// the ones that cannot have been started by a given process.
+///
+/// # Errors
+/// When the process list cannot be read, and always where the system keeps no such record
+/// (Windows): then nothing can be ruled out.
+pub fn origins() -> io::Result<Origins> {
+    Ok(Origins {
+        rows: sys::origins()?,
+    })
+}
+
+impl Origins {
+    /// Whether `pid` certainly was not started by `ancestor` or by anything that `ancestor`
+    /// started, even if it has left its parent, its group and its session since. `false` means
+    /// only that there is no proof.
+    ///
+    /// The proof is one of these: it has ended; it is older than `ancestor`; its real parent is
+    /// (macOS keeps that after the parent has gone); it is in another session, whose leader is
+    /// unrelated; it runs in another control group (Linux: a program has to ask the system to leave the group
+    /// of its parent, as container and service managers do for what they start).
+    #[must_use]
+    pub fn unrelated(&self, pid: u32, ancestor: u32) -> bool {
+        let Some(root) = self.rows.get(&ancestor) else {
+            return false;
+        };
+        if pid != ancestor && !self.rows.contains_key(&pid) {
+            return sys::has_ended(pid);
+        }
+        let mut at = pid;
+        // Every step goes to a process that started earlier, or to the leader of a session.
+        for _ in 0..=self.rows.len() {
+            let Some(row) = self.rows.get(&at) else {
+                return false;
+            };
+            if at == ancestor {
+                return false;
+            }
+            if (row.ended && at == pid) || row.order < root.order {
+                return true;
+            }
+            if matches!((&row.group, &root.group), (Some(a), Some(b)) if a != b) {
+                return true;
+            }
+            // Whatever `ancestor` started has a parent that is younger than its own.
+            if matches!((root.asked_at, row.asked_at), (Some(a), Some(b))
+                if a.wrapping_sub(b) < 1 << 31)
+            {
+                return true;
+            }
+            if let Some(parent) = row.parent {
+                if parent < root.order {
+                    return true;
+                }
+                let found = self.rows.iter().find(|(_, r)| r.order == parent);
+                if let Some((&next, _)) = found {
+                    at = next;
+                    continue;
+                }
+            }
+            // A session is only ever inherited. In any other than that of `ancestor`, a helper
+            // of it would have a leader that is one too.
+            match row.session {
+                Some(leader)
+                    if leader != at
+                        && root.session.is_some_and(|own| own != leader)
+                        && self.rows.contains_key(&leader) =>
+                {
+                    at = leader;
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+}
+
 /// Finds `name=value` in a NUL-separated `KEY=VALUE` block.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn marker_in_env<'a>(entries: impl Iterator<Item = &'a [u8]>, name: &str) -> Marker {
@@ -214,6 +318,12 @@ mod sys {
     }
     pub fn listening_ports_of(_: u32) -> io::Result<Vec<u16>> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn origins() -> io::Result<std::collections::HashMap<u32, Origin>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn has_ended(_: u32) -> bool {
+        false
     }
 }
 
@@ -320,6 +430,40 @@ mod linux {
             });
         }
         Ok(out)
+    }
+
+    pub fn origins() -> io::Result<HashMap<u32, Origin>> {
+        Ok(pids()?
+            .into_iter()
+            .filter_map(|pid| {
+                let text = fs::read(format!("/proc/{pid}/stat")).ok()?;
+                let mut row = origin(&String::from_utf8_lossy(&text))?;
+                row.group = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok();
+                Some((pid, row))
+            })
+            .collect())
+    }
+
+    pub fn has_ended(pid: u32) -> bool {
+        matches!(fs::metadata(format!("/proc/{pid}")), Err(e) if e.kind() == io::ErrorKind::NotFound)
+    }
+
+    /// Reads state, session, number of threads and start time of `/proc/<pid>/stat`.
+    pub(super) fn origin(stat: &str) -> Option<Origin> {
+        let mut rest = stat[stat.rfind(')')? + 1..].split_whitespace();
+        let state = rest.next()?;
+        let session = rest.nth(2)?.parse().ok()?;
+        let threads: u32 = rest.nth(13)?.parse().ok()?;
+        let order = rest.nth(1)?.parse().ok()?;
+        Some(Origin {
+            order,
+            parent: None,
+            asked_at: None,
+            session: (session != 0).then_some(session),
+            group: None,
+            // The first thread of a program can end while others go on.
+            ended: matches!(state, "Z" | "X" | "x") && threads <= 1,
+        })
     }
 
     fn hex_u32_le(s: &str) -> Option<[u8; 4]> {
@@ -438,12 +582,20 @@ mod macos {
             new: *const c_void,
             new_len: usize,
         ) -> c_int;
+        fn getsid(pid: c_int) -> c_int;
     }
 
     const PROC_ALL_PIDS: u32 = 1;
     const PROC_PIDLISTFDS: c_int = 1;
     const PROC_PIDTBSDINFO: c_int = 3;
     const PROC_PIDVNODEPATHINFO: c_int = 9;
+    const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
+    /// `struct proc_uniqidentifierinfo`: a uuid, then the number of the process, the number of
+    /// its parent, its own version (a new one each time it runs another program) and the version
+    /// its first parent had. A process that has lost its parent gets the number of the first
+    /// process, `launchd`, when it runs another program; the version stays.
+    const UNIQIDENTIFIER_SIZE: usize = 56;
+    const ESRCH: i32 = 3;
     const PROC_PIDFDSOCKETINFO: c_int = 3;
     const PROX_FDTYPE_SOCKET: u32 = 2;
     const BSDINFO_SIZE: usize = 136;
@@ -540,6 +692,67 @@ mod macos {
         };
         let start = u64_at(120) * 1000 + u64_at(128) / 1000;
         Some((name, u32_at(&buf, 16), u32_at(&buf, 100), start))
+    }
+
+    /// What the system numbers in a process.
+    struct Numbers {
+        own: u64,
+        parent: u64,
+        version: u32,
+        first_parent_version: u32,
+    }
+
+    fn numbers(pid: i32) -> io::Result<Numbers> {
+        let mut buf = [0u8; UNIQIDENTIFIER_SIZE];
+        // SAFETY: buf is writable for UNIQIDENTIFIER_SIZE bytes.
+        let n = unsafe {
+            proc_pidinfo(
+                pid,
+                PROC_PIDUNIQIDENTIFIERINFO,
+                0,
+                buf.as_mut_ptr().cast(),
+                UNIQIDENTIFIER_SIZE as c_int,
+            )
+        };
+        if n < UNIQIDENTIFIER_SIZE as c_int {
+            return Err(io::Error::last_os_error());
+        }
+        let at = |at: usize| buf[at..at + 8].try_into().map_or(0, u64::from_ne_bytes);
+        Ok(Numbers {
+            own: at(16),
+            parent: at(24),
+            version: u32_at(&buf, 32),
+            first_parent_version: u32_at(&buf, 36),
+        })
+    }
+
+    pub fn origins() -> io::Result<std::collections::HashMap<u32, Origin>> {
+        let first = numbers(1)?;
+        Ok(pids()?
+            .into_iter()
+            .filter_map(|pid| {
+                let n = numbers(pid).ok()?;
+                // SAFETY: `getsid` takes a number and touches no memory of ours.
+                let session = unsafe { getsid(pid) };
+                let adopted = n.parent == first.own && n.first_parent_version != first.version;
+                Some((
+                    pid as u32,
+                    Origin {
+                        order: n.own,
+                        parent: (!adopted).then_some(n.parent),
+                        asked_at: (n.first_parent_version != 0).then_some(n.first_parent_version),
+                        session: u32::try_from(session).ok().filter(|s| *s != 0),
+                        group: None,
+                        ended: false,
+                    },
+                ))
+            })
+            .collect())
+    }
+
+    pub fn has_ended(pid: u32) -> bool {
+        i32::try_from(pid)
+            .is_ok_and(|pid| matches!(numbers(pid), Err(e) if e.raw_os_error() == Some(ESRCH)))
     }
 
     fn cwd(pid: i32) -> Option<PathBuf> {
@@ -782,6 +995,16 @@ mod windows_impl {
     const AF_INET6: u32 = 23;
     const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
+    /// Windows hides the environment of every process, the wanted one included, so there is no
+    /// marker to complete with proofs.
+    pub fn origins() -> io::Result<std::collections::HashMap<u32, Origin>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn has_ended(_: u32) -> bool {
+        false
+    }
+
     pub fn capabilities() -> Capabilities {
         Capabilities {
             pid: Support::Full,
@@ -938,5 +1161,116 @@ mod debug_tests {
         };
         let text = format!("{info:?}");
         assert!(text.contains("tool") && !text.contains("s3cret"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    fn row(order: u64, parent: Option<u64>, session: u32, group: Option<&str>) -> Origin {
+        Origin {
+            order,
+            parent,
+            asked_at: None,
+            session: Some(session),
+            group: group.map(str::to_owned),
+            ended: false,
+        }
+    }
+
+    fn table(rows: &[(u32, Origin)]) -> Origins {
+        Origins {
+            rows: rows.iter().cloned().collect(),
+        }
+    }
+
+    #[test]
+    fn a_kept_parent_tells_a_stranger_from_a_worker_that_left() {
+        let of = |order, parent, session| row(order, Some(parent), session, None);
+        let t = table(&[
+            (1, of(1, 0, 1)),
+            (50, of(20, 1, 50)),
+            (10, of(30, 20, 10)),
+            // Started by 10 through a shell (31) that has gone, in a session of its own.
+            (11, of(32, 31, 11)),
+            (12, of(33, 32, 12)),
+            // Started by the system, by an older program, and through a living stranger.
+            (13, of(34, 1, 13)),
+            (14, of(35, 20, 14)),
+            (15, of(36, 35, 14)),
+            // Its parent has gone, but it still is in the session of a stranger.
+            (16, of(38, 37, 14)),
+            // The same without any trace of where it comes from.
+            (17, of(40, 39, 17)),
+        ]);
+        // A program in the middle of a session: a helper without a parent may be its own.
+        let within = table(&[
+            (50, of(20, 1, 50)),
+            (10, of(30, 20, 50)),
+            (11, of(32, 31, 50)),
+        ]);
+        assert!(!within.unrelated(11, 10));
+        for ours in [10, 11, 12] {
+            assert!(!t.unrelated(ours, 10), "{ours}");
+        }
+        for stranger in [1, 50, 13, 14, 15, 16] {
+            assert!(t.unrelated(stranger, 10), "{stranger}");
+        }
+        assert!(!t.unrelated(17, 10), "no proof is no proof");
+        assert!(!t.unrelated(13, 99), "nothing is known about the ancestor");
+    }
+
+    #[test]
+    fn a_first_parent_older_than_the_ancestor_rules_an_orphan_out() {
+        let of = |order, asked_at| Origin {
+            asked_at: Some(asked_at),
+            ..row(order, None, order as u32, None)
+        };
+        let t = table(&[
+            (10, of(30, 500)),
+            (11, of(31, 501)),
+            (12, of(32, 500)),
+            (13, of(33, 7)),
+        ]);
+        assert!(!t.unrelated(11, 10) && t.unrelated(12, 10) && t.unrelated(13, 10));
+        // The count starts again while the ancestor runs.
+        let t = table(&[(10, of(30, u32::MAX)), (11, of(31, 3))]);
+        assert!(!t.unrelated(11, 10));
+    }
+
+    #[test]
+    fn a_control_group_a_session_or_an_end_rules_a_process_out() {
+        let here = |order, session| row(order, None, session, Some("0::/a"));
+        let mut over = here(60, 10);
+        over.ended = true;
+        let t = table(&[
+            (10, here(50, 10)),
+            (11, here(50, 10)),
+            (12, here(70, 12)),
+            (13, here(49, 13)),
+            (14, here(71, 13)),
+            (15, row(72, None, 15, Some("0::/b"))),
+            (16, over),
+            (17, row(73, None, 17, None)),
+        ]);
+        // Started within the same tick, detached, or in a group that cannot be read.
+        for unknown in [10, 11, 12, 17] {
+            assert!(!t.unrelated(unknown, 10), "{unknown}");
+        }
+        for stranger in [13, 14, 15, 16] {
+            assert!(t.unrelated(stranger, 10), "{stranger}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_whose_first_thread_ended_has_not_ended() {
+        let line = |state: &str, threads: u32| {
+            format!("7 (a) b) {state} 1 7 9 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 {threads} 0 1234 9 9")
+        };
+        let read = |state, threads| linux::origin(&line(state, threads)).unwrap_or_default();
+        assert!(read("Z", 1).ended && !read("Z", 2).ended && !read("S", 1).ended);
+        assert_eq!((read("S", 1).order, read("S", 1).session), (1234, Some(9)));
     }
 }

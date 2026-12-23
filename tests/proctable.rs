@@ -245,3 +245,66 @@ fn start_time_places_a_fresh_child_at_its_spawn_instant() {
     assert!(start + 1100 >= before, "{start} vs spawn at {before}");
     assert!(start <= after + 1100, "{start} vs spawn done at {after}");
 }
+
+/// A helper that leaves its parent, its group and its session is still a helper; programs of
+/// other origin are not, whether or not they show their environment.
+#[test]
+fn origins_keep_a_detached_helper_and_rule_out_strangers() {
+    let ours = spawn_fixture("ours");
+    let theirs = spawn_fixture("theirs");
+    let child = |fx: &Fixture| {
+        proctable::find_by_marker(MARKER, &fx.value)
+            .expect("table")
+            .iter()
+            .find(|p| p.pid != fx.shell.id())
+            .expect("child")
+            .pid
+    };
+    let (mine, other) = (child(&ours), child(&theirs));
+    let origins = proctable::origins().expect("origins");
+    let root = ours.shell.id();
+    assert!(!origins.unrelated(root, root));
+    assert!(!origins.unrelated(mine, root));
+    assert!(origins.unrelated(1, root), "the first process is older");
+    if cfg!(target_os = "macos") {
+        // Linux keeps start times in steps of 10 ms, too coarse for programs started together.
+        let parent = std::process::id();
+        assert!(origins.unrelated(parent, root), "its own parent");
+        assert!(origins.unrelated(other, root), "started by somebody else");
+    }
+
+    // A helper whose own parent has gone still belongs to the program above it.
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg("(sleep 300 >/dev/null & echo $!); read line")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let mut shell = rusty_gui::platform::process::spawn_group_leader(&mut cmd).expect("spawn");
+    let mut line = String::new();
+    BufReader::new(shell.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("read");
+    let orphan: u32 = line.trim().parse().expect("pid");
+    let left = || {
+        let all = proctable::list(None).expect("table");
+        all.iter().any(|p| p.pid == orphan && p.ppid != shell.id())
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while !left() {
+        assert!(Instant::now() < end, "the helper never lost its parent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let origins = proctable::origins().expect("origins");
+    assert!(!origins.unrelated(orphan, shell.id()));
+    // One that ended is out, even before anybody has read its exit code.
+    let _ = rusty_gui::platform::process::kill_process_group(shell.id());
+    let end = Instant::now() + Duration::from_secs(60);
+    while !proctable::origins()
+        .expect("origins")
+        .unrelated(shell.id(), std::process::id())
+    {
+        assert!(Instant::now() < end, "a program that ended still counts");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = shell.wait();
+}

@@ -46,6 +46,85 @@ mod unsupported;
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 use unsupported as imp;
 
+/// The processor time the calling thread has used. Unlike a clock it stands still while other
+/// programs have the processor, so a limit on it holds on a busy machine too. `None` where the
+/// system does not tell.
+#[must_use]
+pub fn thread_cpu_time() -> Option<std::time::Duration> {
+    thread_clock::now()
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod thread_clock {
+    use std::ffi::{c_int, c_long};
+
+    #[repr(C)]
+    struct Timespec {
+        seconds: c_long,
+        nanos: c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, out: *mut Timespec) -> c_int;
+    }
+    /// `CLOCK_THREAD_CPUTIME_ID`
+    const CLOCK: c_int = if cfg!(target_os = "macos") { 16 } else { 3 };
+
+    pub fn now() -> Option<std::time::Duration> {
+        let mut out = Timespec {
+            seconds: 0,
+            nanos: 0,
+        };
+        // SAFETY: `out` is writable and has the layout of `struct timespec`.
+        if unsafe { clock_gettime(CLOCK, &raw mut out) } != 0 {
+            return None;
+        }
+        Some(std::time::Duration::new(
+            out.seconds.try_into().ok()?,
+            out.nanos.try_into().ok()?,
+        ))
+    }
+}
+
+#[cfg(windows)]
+mod thread_clock {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+        fn GetThreadTimes(
+            thread: *mut c_void,
+            created: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+
+    pub fn now() -> Option<std::time::Duration> {
+        let (mut created, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
+        // SAFETY: every pointer is a writable FILETIME-sized value; the handle is the pseudo
+        // handle of this thread.
+        let ok = unsafe {
+            GetThreadTimes(
+                GetCurrentThread(),
+                &raw mut created,
+                &raw mut exit,
+                &raw mut kernel,
+                &raw mut user,
+            )
+        };
+        (ok != 0).then(|| std::time::Duration::from_nanos((kernel + user) * 100))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+mod thread_clock {
+    pub fn now() -> Option<std::time::Duration> {
+        None
+    }
+}
+
 /// CPU utilisation. Percentages are `0.0..=100.0` of the whole machine (per core for
 /// [`Self::cores`]).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -371,5 +450,24 @@ impl Counter {
         let dt = self.at.duration_since(prev.at);
         (dt >= Duration::from_millis(1) && self.value >= prev.value)
             .then(|| (self.value - prev.value) as f64 / dt.as_secs_f64())
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod thread_clock_tests {
+    use super::thread_cpu_time;
+    use std::time::Duration;
+
+    #[test]
+    fn the_clock_of_a_thread_stands_still_while_it_waits() {
+        let read = || thread_cpu_time().unwrap_or_default();
+        let start = read();
+        std::thread::sleep(Duration::from_millis(200));
+        let waited = read();
+        assert!(waited - start < Duration::from_millis(100));
+        // It goes on with work, and only with that of this thread.
+        while read() - waited < Duration::from_millis(5) {
+            std::hint::black_box(read());
+        }
     }
 }

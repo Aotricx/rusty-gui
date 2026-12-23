@@ -383,3 +383,61 @@ fn a_terminal_takes_ctrl_c_when_the_application_ignores_it() {
     pty.write_all(b"\x03").expect("ctrl c");
     assert_eq!(wait_exit(&mut pty).signal, Some(2));
 }
+
+/// The threads of a terminal sleep while its program is silent: an idle terminal must not cost
+/// battery. Counted by the system, so it does not depend on how busy the computer is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_silent_terminal_never_wakes() {
+    let wakes = || -> u64 {
+        let tasks = std::fs::read_dir("/proc/self/task").unwrap();
+        tasks
+            .filter_map(|t| std::fs::read_to_string(t.ok()?.path().join("status")).ok())
+            .filter(|s| s.starts_with("Name:\tpty-reader") || s.starts_with("Name:\tpty-writer"))
+            .filter_map(|s| {
+                let line = s.lines().find(|l| l.starts_with("voluntary_ctxt"))?;
+                line.split_whitespace().last()?.parse::<u64>().ok()
+            })
+            .sum()
+    };
+    // Alone in a process of its own, so no other test's terminal is counted.
+    if std::env::var_os("PTY_HOST_ALONE").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_silent_terminal_never_wakes", "--nocapture"])
+            .env("PTY_HOST_ALONE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let mut pty = PosixPty::spawn_command(&sh("echo on; read line"), None).unwrap();
+    read_until(&mut pty, "on", Duration::from_secs(60));
+    std::thread::sleep(Duration::from_millis(200));
+    let before = wakes();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(wakes() - before <= 1, "woke {} times", wakes() - before);
+}
+
+/// Nothing wakes the waiting threads now and then any more, so closing has to do it.
+#[test]
+fn closing_ends_a_silent_terminal_and_one_that_never_reads() {
+    for script in [
+        "trap '' HUP; sleep 300",
+        "stty raw -echo; echo on; sleep 300",
+    ] {
+        let mut pty = PosixPty::spawn_command(&sh(script), None).unwrap();
+        if script.contains("echo on") {
+            read_until(&mut pty, "on", Duration::from_secs(60));
+            let _ = pty.write_all(&vec![b'x'; 256 * 1024]);
+        }
+        let (done, closed) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(pty);
+            let _ = done.send(());
+        });
+        assert!(
+            closed.recv_timeout(Duration::from_secs(60)).is_ok(),
+            "{script}"
+        );
+    }
+}
