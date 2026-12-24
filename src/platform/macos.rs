@@ -1377,6 +1377,29 @@ extern "C" fn view_draw_rect(this: Id, _cmd: Sel, dirty: NSRect) {
     render_frame(this, Some(dirty), ptr::null_mut());
 }
 
+/// While Metal shows the window, AppKit must not make a picture of its own for `drawRect:`. It
+/// takes twice the memory of the window's pixels and nobody sees it.
+extern "C" fn view_wants_update_layer(this: Id, _cmd: Sel) -> Bool {
+    let metal = live(this).is_some_and(|s| {
+        s.try_borrow()
+            .is_ok_and(|s| s.metal.is_some() && !s.present.quartz)
+    });
+    if metal { YES } else { NO }
+}
+
+extern "C" fn view_update_layer(this: Id, _cmd: Sel) {
+    start_drive(this);
+    let bounds = unsafe {
+        msg_void_id(
+            msg_id(this, sel("layer")),
+            sel("setContents:"),
+            ptr::null_mut(),
+        );
+        msg_rect(this, sel("bounds"))
+    };
+    render_frame(this, Some(bounds), ptr::null_mut());
+}
+
 fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let start = TRACE.get_or_init(frame_stats::enabled).then(Instant::now);
@@ -1635,6 +1658,13 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
             record(Presenter::Metal);
             present.shown = true;
             present.pixmap_current = false;
+            if let Some(delay) = renderer.plan_rest(Instant::now()) {
+                rest_after(delay, this);
+            }
+            if was_quartz {
+                // Drops the picture AppKit kept for the window.
+                unsafe { msg_void_bool(this, sel("setNeedsDisplay:"), YES) };
+            }
             report("metal", 0, &damage, renderer.times);
             return;
         }
@@ -1672,6 +1702,9 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
             if renderer.present(None, pixmap, update, &rects, None) {
                 record(Presenter::Metal);
                 present.shown = true;
+                if let Some(delay) = renderer.plan_rest(Instant::now()) {
+                    rest_after(delay, this);
+                }
                 report("upload", raster_us, &damage, renderer.times);
                 return;
             }
@@ -2193,6 +2226,18 @@ pub(super) fn register_objc_classes() {
             );
             class_addMethod(
                 view,
+                sel("wantsUpdateLayer"),
+                view_wants_update_layer as *const c_void,
+                bool_getter.as_ptr(),
+            );
+            class_addMethod(
+                view,
+                sel("updateLayer"),
+                view_update_layer as *const c_void,
+                c"v@:".as_ptr(),
+            );
+            class_addMethod(
+                view,
                 sel("acceptsFirstMouse:"),
                 view_accepts_first_mouse as *const c_void,
                 bool_arg.as_ptr(),
@@ -2376,6 +2421,10 @@ fn bind_wake(handle: &crate::platform::WindowHandle, id: WindowId) {
 
 /// Runs `callback` on the main queue a frame from now, for work that found its window busy.
 fn retry_when_idle<F: FnOnce() + 'static>(callback: F) {
+    run_after(std::time::Duration::from_millis(16), callback);
+}
+
+fn run_after<F: FnOnce() + 'static>(delay: std::time::Duration, callback: F) {
     unsafe extern "C" {
         static _dispatch_main_q: u8;
         fn dispatch_time(when: u64, delta: i64) -> u64;
@@ -2386,15 +2435,30 @@ fn retry_when_idle<F: FnOnce() + 'static>(callback: F) {
         let f = unsafe { Box::from_raw(context.cast::<F>()) };
         f();
     }
-    const RETRY_NS: i64 = 16_000_000;
+    let delay = i64::try_from(delay.as_nanos()).unwrap_or(i64::MAX);
     unsafe {
         dispatch_after_f(
-            dispatch_time(0, RETRY_NS),
+            dispatch_time(0, delay),
             ptr::addr_of!(_dispatch_main_q).cast_mut().cast(),
             Box::into_raw(Box::new(callback)).cast(),
             invoke::<F>,
         );
     }
+}
+
+/// Lets a window that shows the same picture for a while give back its spare graphics memory.
+fn rest_after(delay: std::time::Duration, view: Id) {
+    run_after(delay, move || {
+        let Some(state) = live(view) else { return };
+        let Ok(mut state) = state.try_borrow_mut() else {
+            rest_after(delay, view);
+            return;
+        };
+        let again = state.metal.as_mut().and_then(|m| m.rest(Instant::now()));
+        if let Some(again) = again {
+            rest_after(again, view);
+        }
+    });
 }
 
 fn drain_wake(id: WindowId) {

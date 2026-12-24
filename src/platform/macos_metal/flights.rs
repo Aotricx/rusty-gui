@@ -18,6 +18,11 @@ impl Flights {
         self.busy.iter().position(|b| !b.load(Ordering::Acquire))
     }
 
+    /// The GPU has finished every frame.
+    pub(super) fn landed(&self) -> bool {
+        self.busy.iter().all(|b| !b.load(Ordering::Acquire))
+    }
+
     pub(super) fn take_error(&self) -> bool {
         self.failed.swap(false, Ordering::AcqRel)
     }
