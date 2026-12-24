@@ -349,6 +349,32 @@ fn a_live_widget_picks_up_the_new_family_without_being_rebuilt() {
     let _ = (width_before, width_after);
 }
 
+/// A face for Chinese, Japanese or Korean finishes loading after the first characters are drawn.
+#[test]
+fn the_caret_follows_the_text_when_a_font_arrives_later() {
+    let _i = Isolated::new();
+    let families = distinct_families(1);
+    let Some(family) = families.first() else {
+        eprintln!("no distinct family installed; skipping");
+        return;
+    };
+    let field = || {
+        let field = TextBox::new().with_value(SAMPLE);
+        let mut host = HeadlessHost::new(field, Theme::default_dark(), 360, 120, 1., false);
+        host.layout();
+        host.focused = Some(host.widget.id());
+        host
+    };
+    let mut host = field();
+    let before = host.widget.ime_cursor_rect(&host.context());
+    font::set_family_from(FontRole::Ui, Some(family)).expect("loads");
+    host.layout();
+    let after = host.widget.ime_cursor_rect(&host.context());
+    let fresh = field();
+    assert_ne!(after, before);
+    assert_eq!(after, fresh.widget.ime_cursor_rect(&fresh.context()));
+}
+
 #[test]
 fn terminal_and_code_blocks_use_the_monospace_role_only() {
     let _i = Isolated::new();

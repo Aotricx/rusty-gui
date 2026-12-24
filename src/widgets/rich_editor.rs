@@ -6,6 +6,7 @@
 use crate::accessibility::text_edit::{self, TextEdit};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -320,13 +321,15 @@ impl RichTextEditor {
 
     /// What the block geometry was built from.
     fn geo_stamp(&self, ctx: &UiContext<'_>) -> (u64, u32, u32, bool, u64, u64) {
+        let mut composed = DefaultHasher::new();
+        self.preedit.as_ref().map(|p| &p.0).hash(&mut composed);
         (
             self.editor.revision(),
             self.content.width.round() as u32,
             ctx.theme.type_scale.copy.to_bits(),
             ctx.compact,
             font::generation(),
-            self.layout_rev ^ self.preedit.as_ref().map_or(0, |p| p.0.len() as u64 + 1) << 32,
+            self.layout_rev ^ composed.finish(),
         )
     }
 

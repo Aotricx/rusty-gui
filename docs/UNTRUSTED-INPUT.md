@@ -27,6 +27,7 @@ Outside means a network peer, a website, terminal output, a pasted or loaded fil
 | `terminal` | Bounded sequences, clusters, replies and scrollback. Programs cannot read the clipboard, or write it unless `ClipboardAccess` says so. Pasted control characters are removed. Snapshots are validated on restore. |
 | `markdown`, `richtext`, `svg`, `diagram`, `image` | Bounded parsers that never fetch, run or open anything |
 | `platform::pictures` | WebP and AVIF go to the system's decoder (ImageIO, WIC, libwebp), which is not ours: opt-in, only these two formats, and the pixel size in the header is checked first |
+| Input methods on Linux | IBus and Fcitx run as the same person and see every key, as in any other program. Password fields leave them out. One that hangs is dropped after three seconds, and its keys are typed plainly. |
 | `widgets` | Links and file requests are reported to the host, never followed. An assistive or automated press reaches the named control or nothing. |
 | `web`, `mobile` hosts | Text and attributes only, never markup. Input is validated by length and kind. See the page policy in [PORTABLE.md](PORTABLE.md). |
 | `platform::synth`, `platform::capture` | Desktop control and screenshots with bounded input and the system's own consent. **No authorization of their own.** |

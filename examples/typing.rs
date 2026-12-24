@@ -149,7 +149,7 @@ impl Widget for Typing {
         // A composer has rows of buttons under its text.
         let share = rest / ((rows - small) as f32 + 1.2);
         let mut y = b.y;
-        for i in 0..10 {
+        for (i, at) in self.at.iter_mut().enumerate() {
             let height = match i {
                 0..4 => line,
                 8 => share * if ctx.compact { 2.2 } else { 1.8 } - label,
@@ -157,7 +157,7 @@ impl Widget for Typing {
                 _ => share - label,
             };
             let x = b.x + (width + gap) * (i % columns) as f32;
-            self.at[i] = (
+            *at = (
                 Rect::new(x, y, width, label),
                 Rect::new(x, y + label, width, height),
             );

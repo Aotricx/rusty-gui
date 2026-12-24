@@ -5,7 +5,7 @@ One codebase runs on three desktop systems, in browsers, on iOS and Android, and
 | Target | Windowing and graphics | Verified by |
 | --- | --- | --- |
 | **macOS** | AppKit windows, Metal with a CPU fallback, CoreText emoji and CJK fallback, IME through `NSTextInputClient`, native menus, open and save panels, drag and drop, an accessibility bridge | Native CI and off-screen Metal rendering |
-| **Linux** | X11, loaded with `dlopen("libX11.so.6")` when a window opens, plus a POSIX pseudo-terminal | Headless CI. Reports from live X11 sessions are welcome |
+| **Linux** | X11, loaded with `dlopen("libX11.so.6")` when a window opens, input methods through IBus and Fcitx, dead keys and Compose, plus a POSIX pseudo-terminal | Headless CI. Reports from live X11 sessions are welcome |
 | **Windows** | Win32 windows drawn through GDI, with file drops from the shell | Native Windows CI. Reports from live windows are welcome |
 | **Web** | WebAssembly drawing to a canvas, with an accessibility tree mirrored into the page | Node and Chrome checks in CI |
 | **iOS** | UIKit, Core Graphics and Core Text | A simulator smoke test and an unsigned arm64 device build |
@@ -21,6 +21,16 @@ cargo run --release --example gallery
 ```
 
 Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
+
+### Typing on Linux
+
+Chinese, Japanese and Korean input works in every text widget with IBus or Fcitx, versions 4 and 5. The text being composed stands in the line, and the candidate window opens at the caret. Nothing has to be set up in the app: it takes the framework that `XMODIFIERS`, `GTK_IM_MODULE` or `QT_IM_MODULE` names, or else the one that is running. When neither runs, dead keys and Compose sequences follow the table of the current language, and the person's own `~/.XCompose`. Older programs that speak only XIM, such as `uim` or `scim`, are not supported.
+
+A field for secrets should call `rusty_gui::input::set_ime_secret()` from `ime_cursor_rect`, as `SecureInput` does. Its keys then never leave the app.
+
+```sh
+cargo run --release --example typing
+```
 
 ## Browsers
 

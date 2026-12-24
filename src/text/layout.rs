@@ -94,6 +94,8 @@ pub struct TextLayout {
     wrap: WrapMode,
     limit: Option<f32>,
     version: Option<u64>,
+    /// The [`font::generation`] measured with.
+    fonts: u64,
 }
 
 /// A contiguous grapheme-aligned span of the source text with its own typography.
@@ -188,9 +190,16 @@ impl TextLayout {
             wrap,
             limit,
             version: None,
+            fonts: font::generation(),
         };
         l.splice(0..0, 0..text.len(), 0, styles);
         l
+    }
+
+    /// Whether the fonts changed since the text was measured: another family was selected, or a
+    /// face for characters the first one lacks finished loading.
+    pub(crate) fn is_outdated(&self) -> bool {
+        self.fonts != font::generation()
     }
 
     /// Refreshes this layout from a buffer and returns the number of paragraphs shaped.
@@ -204,7 +213,9 @@ impl TextLayout {
         wrap: WrapMode,
         limit: Option<f32>,
     ) -> usize {
-        if (self.font_size, self.weight, self.wrap, self.limit) == (size, weight, wrap, limit) {
+        if !self.is_outdated()
+            && (self.font_size, self.weight, self.wrap, self.limit) == (size, weight, wrap, limit)
+        {
             if self.version == Some(buffer.version) {
                 return 0;
             }

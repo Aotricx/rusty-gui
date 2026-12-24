@@ -425,6 +425,10 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 
 4. **Inspect every image and exercise the interaction.** Check focus rings, scroll edges, spacing, centering, text wrapping and contrast. Verify the actual host for browser or device behavior. Run `./scripts/dev.sh check-all` before integration for formatting, lint and tests.
 
+## Input methods
+
+A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.
+
 ## Desktop services (`rusty_gui::platform`)
 
 `tray::Tray`, `notify::Notifier`, `keystore::KeyStore`, `single_instance::acquire`, `safe_open::open_or_reveal`, `process::{kill_process_group, ExitWatch}` and the in-crate `dbus` client are std-only. Services report through an `events::EventSink<T>`; use `events::window_sink(&handle)` to receive them as `Event::User` and decode with `T::from_event(&event)` (tags `0x5247_0001` tray, `0x5247_0002` notifications, `0x5247_0003` launch requests). Keystore and notification calls block: run them off the UI thread. On macOS keep an app's secrets in `keystore::AppSecrets`: a plain Keychain item belongs to one exact build when the app has no Apple team identifier, so every update would ask for the password again for each item (`./scripts/check-keystore-update.sh` shows it). `Tray::spawn` on macOS must run on the main thread. Tests use `Tray::fake`, `Notifier::fake`, `MemoryKeyStore` and `dbus::fake::FakeBus`; tests that touch the real desktop are `#[ignore]`.

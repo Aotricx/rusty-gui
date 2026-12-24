@@ -2396,7 +2396,9 @@ mod x11 {
         }
 
         /// Runs per-window work after the events: wakes, updates, ticks, cursor and painting.
-        fn service(&mut self) -> Result<(), String> {
+        /// Returns whether a window was painted.
+        fn service(&mut self) -> Result<bool, String> {
+            let mut painted = false;
             for slot in &mut self.slots {
                 slot.host.pump_wakes();
                 slot.adopt_accessibility();
@@ -2425,10 +2427,11 @@ mod x11 {
                 }
                 if (slot.host.dirty || !slot.exposed.is_empty()) && !slot.closing {
                     slot.window.present(&mut slot.host, &mut slot.exposed)?;
+                    painted = true;
                 }
             }
             self.close_finished();
-            Ok(())
+            Ok(painted)
         }
 
         fn close_finished(&mut self) {
@@ -2476,7 +2479,8 @@ mod x11 {
                     stirred = true;
                 }
                 stirred |= self.hear();
-                self.service()?;
+                // A new frame can move the caret too, as when a font finishes loading.
+                stirred |= self.service()?;
                 // The caret is where this layout put it.
                 if stirred && self.typing.wants_target() {
                     self.aim();

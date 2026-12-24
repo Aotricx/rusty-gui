@@ -341,6 +341,17 @@ fn input_method_preedit_stays_out_of_the_document_until_commit() {
     assert_eq!(h.widget.doc().plain_text(), "ab");
     let rect = h.widget.ime_cursor_rect(&h.context()).unwrap();
     assert!(rect.height > 0.);
+    // Text of the same length in bytes can be narrower.
+    let mut caret_after = |text: &str| {
+        h.dispatch(&Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            selection: None,
+            replacement: None,
+        }));
+        h.layout();
+        h.widget.ime_cursor_rect(&h.context()).unwrap().x
+    };
+    assert!(caret_after("www") > caret_after("iii"));
     h.render();
     h.dispatch(&Event::Ime(ImeEvent::Commit {
         text: "日本".into(),

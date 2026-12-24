@@ -3,7 +3,7 @@
 
 use super::Press;
 use crate::platform::atspi_bus::{
-    Connection, Error, Message, MessageType, Result, Type, Value, session_bus_address,
+    Connection, Error, Message, MessageType, Result, Type, Value, flags, session_bus_address,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -36,6 +36,8 @@ pub(super) enum Heard {
     },
     /// A key it wants the field to get.
     Key(Press),
+    /// It ended, or no longer knows this input context.
+    Gone,
 }
 
 /// An input context.
@@ -144,6 +146,17 @@ impl Client {
             name: name.into(),
             path,
         };
+        // The bus stays when the framework ends, so ask to be told.
+        let watch = Message::method_call(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "AddMatch",
+        )
+        .with_body(vec![Value::string(format!(
+            "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{name}'"
+        ))]);
+        client.conn.send(watch)?;
         // Preedit, with formatting, and this side commits it when the field is left.
         let abilities = 1 << 1 | 1 << 4 | 1 << 5;
         client.call("SetCapability", vec![Value::UInt64(abilities)])?;
@@ -158,9 +171,11 @@ impl Client {
     }
 
     fn call(&mut self, method: &str, body: Vec<Value>) -> Result<u32> {
-        let call =
+        let mut call =
             Message::method_call(Some(&self.name), &self.path, Some(self.interface()), method)
                 .with_body(body);
+        // A person who ended the framework does not want it started by the next key.
+        call.flags |= flags::NO_AUTO_START;
         self.conn.send(call)
     }
 
@@ -222,7 +237,9 @@ impl Client {
 
     fn read(&self, m: &Message) -> Option<Heard> {
         match m.kind {
-            MessageType::MethodReturn | MessageType::Error => {
+            // Only a key waits for its answer, but no call fails while the framework is well.
+            MessageType::Error => return Some(Heard::Gone),
+            MessageType::MethodReturn => {
                 return Some(Heard::Answer {
                     serial: m.reply_serial?,
                     used: matches!(m.body.first(), Some(Value::Bool(true))),
@@ -230,6 +247,10 @@ impl Client {
             }
             MessageType::Signal => {}
             MessageType::MethodCall => return None,
+        }
+        if m.is_signal("org.freedesktop.DBus", "NameOwnerChanged") {
+            let whose = m.body.first().and_then(Value::as_str);
+            return (whose == Some(&self.name)).then_some(Heard::Gone);
         }
         if m.path.as_deref() != Some(&self.path) || m.interface.as_deref() != Some(self.interface())
         {

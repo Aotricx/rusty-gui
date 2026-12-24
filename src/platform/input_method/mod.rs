@@ -205,6 +205,9 @@ impl Typing {
         };
         for heard in heard {
             self.heard(heard, acts);
+            if self.client.is_none() {
+                return;
+            }
         }
         if self.deadline().is_some_and(|left| left.is_zero()) {
             self.lose(acts);
@@ -220,7 +223,7 @@ impl Typing {
     /// The framework ended or hung. Nothing typed is lost, and it is looked for again.
     fn lose(&mut self, acts: &mut Vec<Act>) {
         self.client = None;
-        self.cancel(acts);
+        acts.extend(self.composition.unmark().into_iter().map(Act::Event));
         for waiting in std::mem::take(&mut self.queue) {
             self.plain(waiting.press, acts);
         }
@@ -258,6 +261,7 @@ impl Typing {
             }
             Heard::Commit(text) => self.commit(text, acts),
             Heard::Key(press) => acts.push(Act::Key(press)),
+            Heard::Gone => self.lose(acts),
             Heard::Answer { serial, used } => {
                 let Some(at) = self.queue.iter().position(|w| w.serial == Some(serial)) else {
                     return;
@@ -389,7 +393,7 @@ mod tests {
     use super::*;
     use crate::{
         ImeEvent,
-        platform::atspi_bus::{Connection, Message, Value},
+        platform::atspi_bus::{Connection, Message, Type, Value},
     };
 
     const FIELD: Target = Target::Field([10, 20, 1, 16]);
@@ -523,7 +527,7 @@ mod tests {
 
     #[test]
     fn no_key_is_lost_when_the_input_method_ends() {
-        let (client, far) = pair(Framework::Fcitx);
+        let (client, mut far) = pair(Framework::Fcitx);
         let mut typing = typing();
         typing.client = Some(client);
         // Looking for another one would leave the test.
@@ -532,9 +536,16 @@ mod tests {
         typing.aim(FIELD, &mut acts);
         typing.key(press(0x61, 38), &mut acts);
         assert_eq!(told(&mut acts), [""; 0]);
+        let client = typing.client.as_ref().expect("client");
+        let parts = Type::Struct(vec![Type::String, Type::Int32]);
+        let half = Value::Struct(vec![Value::string("녕"), Value::Int32(0)]);
+        let half = vec![Value::Array(parts, vec![half]), Value::Int32(3)];
+        say(&mut far, client, "UpdateFormattedPreedit", half);
+        typing.pump(&mut acts);
+        assert_eq!(told(&mut acts), ["Start", "show 녕"]);
         drop(far);
         typing.pump(&mut acts);
-        assert_eq!(told(&mut acts), ["key 97"]);
+        assert_eq!(told(&mut acts), ["commit 녕", "End", "key 97"]);
         typing.key(press(0x62, 56), &mut acts);
         assert_eq!(told(&mut acts), ["key 98"]);
     }

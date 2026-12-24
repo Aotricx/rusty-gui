@@ -523,6 +523,42 @@ fn ime_commit_inserts_and_preedit_does_not() {
 }
 
 #[test]
+fn composed_text_stands_in_the_line_with_the_caret_inside_it() {
+    let (mut e, theme) = setup("", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    typed(&mut e, &c, "ab");
+    e.handle_event(&key(Key::ArrowLeft), &c);
+    let caret = |e: &CodeEditor| e.ime_cursor_rect(&c).unwrap().x;
+    let start = caret(&e);
+    let compose = |e: &mut CodeEditor, selection| {
+        e.handle_event(
+            &Event::Ime(ImeEvent::Preedit {
+                text: "nihao".into(),
+                selection,
+                replacement: None,
+            }),
+            &c,
+        );
+    };
+    compose(&mut e, Some(2..2));
+    let inside = caret(&e);
+    compose(&mut e, None);
+    let end = caret(&e);
+    assert!(start < inside && inside < end, "{start} {inside} {end}");
+    // The candidates stand where the text will end.
+    e.handle_event(
+        &Event::Ime(ImeEvent::Commit {
+            text: "nihao".into(),
+            replacement: None,
+        }),
+        &c,
+    );
+    assert_eq!(e.text(), "anihaob");
+    assert!((caret(&e) - end).abs() < 0.5);
+}
+
+#[test]
 fn goto_line_and_set_text_reset() {
     let text: String = (0..1000).map(|i| format!("{i}\n")).collect();
     let (mut e, theme) = setup(&text, Lang::Plain);

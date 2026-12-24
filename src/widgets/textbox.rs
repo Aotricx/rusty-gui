@@ -789,7 +789,7 @@ impl<const M: bool> Widget for TextField<M> {
             || self
                 .layout
                 .as_ref()
-                .is_none_or(|l| l.font_size != super::copy_size(ctx));
+                .is_none_or(|l| l.is_outdated() || l.font_size != super::copy_size(ctx));
         self.text_rect = rect;
         self.caret_width = caret_width;
         if changed {
