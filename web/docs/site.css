@@ -137,7 +137,6 @@ button { font: inherit; color: inherit; }
   border-radius: 2px 2px 0 0;
   background: var(--accent);
 }
-.top__repo { display: none; }
 
 .top__tools { display: flex; align-items: center; gap: var(--s2); }
 
@@ -186,7 +185,6 @@ kbd {
 }
 .tool:hover { color: var(--text); background: var(--hover); }
 .tool:active, .tool[aria-expanded="true"] { color: var(--text); background: var(--press); }
-.tool--text { padding: 0 var(--s3); font-size: var(--t-copy); font-weight: 500; }
 .tool--menu { display: none; }
 
 /* Theme chooser */
@@ -1320,7 +1318,6 @@ td code { overflow-wrap: break-word; }
 
 @media (max-width: 54rem) {
   .tool--menu { display: grid; }
-  .tool--text { display: none; }
   .top__nav {
     position: absolute;
     top: var(--top);
@@ -1339,7 +1336,6 @@ td code { overflow-wrap: break-word; }
   .top__nav a { height: var(--h-touch); font-size: var(--t-copy-lg); }
   .top__nav a[aria-current] { background: var(--selected); }
   .top__nav a[aria-current]::after { display: none; }
-  .top__repo { display: block; }
   .top__tools { margin-left: auto; }
   .tool, .find { min-width: var(--h-touch); height: var(--h-touch); justify-content: center; }
   .shell--docs { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -1386,6 +1382,11 @@ td code { overflow-wrap: break-word; }
   .pager { grid-template-columns: minmax(0, 1fr); }
   .rhythm__row, .types__row, .motion__row { grid-template-columns: 4rem 3.5rem 1fr; }
   .figures { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Four tools share the bar of a phone. */
+@media (max-width: 30rem) {
+  .top__tools { gap: 0; }
 }
 
 @media (min-width: 54.01rem) { .side__toggle { display: none; } }
