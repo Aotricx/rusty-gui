@@ -24,6 +24,7 @@ pub mod diagram;
 pub mod diff;
 pub mod error;
 pub mod event;
+pub mod files;
 pub mod font;
 mod font_fallback;
 pub mod geometry;

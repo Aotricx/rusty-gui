@@ -179,6 +179,9 @@ pub enum DropPayload {
     Png(Vec<u8>),
     /// One or more filesystem paths dropped from the OS.
     Files(Vec<PathBuf>),
+    /// Files dropped on a browser page, which have no paths.
+    /// [`Self::into_files`] takes the files of any system.
+    Picked(Vec<crate::files::PickedFile>),
     /// Plain UTF-8 text dropped from another application.
     Text(String),
 }

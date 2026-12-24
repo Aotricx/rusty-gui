@@ -1,5 +1,6 @@
 //! Portable scene and input bridge for browser, Android, and UIKit hosts.
 //! The application and its drawing surfaces belong to the platform UI thread.
+pub(crate) mod calls;
 mod exports;
 mod scene;
 use super::headless::HeadlessHost;
@@ -7,6 +8,7 @@ use crate::{
     ipc::{JsonValue, to_json_string},
     *,
 };
+pub use calls::{Request, set_requests};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -214,6 +216,33 @@ fn key(s: &str) -> Key {
             .map_or(Key::Unknown, Key::Character),
     }
 }
+/// A drag over the page. Browsers say what it holds only when it is dropped.
+fn dropped(phase: f32, pos: Point, data: &[u8]) -> Event {
+    let phase = match phase as i32 {
+        0 => DragPhase::Enter,
+        1 => DragPhase::Hover,
+        2 => DragPhase::Leave,
+        _ => DragPhase::Drop,
+    };
+    let payload = (phase == DragPhase::Drop).then(|| {
+        let files = crate::files::picked(data, Some("files"));
+        let all = crate::ipc::parse_json(&String::from_utf8_lossy(data)).ok();
+        let text = all
+            .as_ref()
+            .and_then(|all| all.get("text")?.as_str())
+            .filter(|text| !text.is_empty());
+        match text {
+            Some(text) if files.is_empty() => DropPayload::Text(text.into()),
+            _ => DropPayload::Picked(files),
+        }
+    });
+    let payload = payload.filter(|p| *p != DropPayload::Picked(vec![]));
+    Event::FileDrop {
+        phase,
+        pos,
+        payload,
+    }
+}
 /// A widget surface driven by the operating system's display clock.
 pub struct PortableHost<W: Widget> {
     /// Shared focus, layout, and event machinery.
@@ -355,6 +384,15 @@ impl<W: Widget> PortableHost<W> {
             }
             self.text.clear();
             return self.flags();
+        }
+        // An answer may hold any bytes, and a drop names files beside the pointer.
+        if kind == 30 {
+            calls::answer(a.max(0.) as u32, x > 0., std::mem::take(&mut self.text));
+            return self.deliver(&Event::Wake);
+        }
+        if kind == 31 {
+            let data = std::mem::take(&mut self.text);
+            return self.deliver(&dropped(a, Point::new(x, y), &data));
         }
         let mut pieces = std::mem::take(&mut self.paste);
         if std::mem::take(&mut self.paste_refused) && kind == 23 {
@@ -526,6 +564,11 @@ impl<W: Widget> PortableHost<W> {
         self.dirty |=
             r.needs_repaint || r.request_focus || r.release_focus || kind == 14 || kind == 15;
         self.flags() | i32::from(r.handled) | (i32::from(wrote) * 16)
+    }
+    fn deliver(&mut self, event: &Event) -> i32 {
+        let r = self.host.dispatch(event);
+        self.dirty |= r.needs_repaint || r.request_focus || r.release_focus;
+        self.flags() | i32::from(r.handled)
     }
     /// Produces at most one frame per call and skips idle work entirely.
     pub fn frame(&mut self) -> i32 {

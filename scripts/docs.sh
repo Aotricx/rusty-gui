@@ -22,7 +22,7 @@ jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 echo "docs.sh: building the WebAssembly gallery"
 ./scripts/web.sh "$stage/web"
-cp "$stage/web/portable.wasm" web/host.mjs web/scene.mjs web/access.mjs "$out/assets/rt/"
+cp "$stage/web/portable.wasm" web/host.mjs web/scene.mjs web/access.mjs web/files.mjs "$out/assets/rt/"
 
 echo "docs.sh: rendering screenshots"
 ./scripts/dev.sh cargo run --release --example docs -- --out "$stage" --shots
