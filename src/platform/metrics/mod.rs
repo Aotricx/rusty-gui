@@ -418,13 +418,11 @@ impl CpuTicks {
         let system = self.system.saturating_sub(prev.system) as f64;
         let idle = self.idle.saturating_sub(prev.idle) as f64;
         let total = user + system + idle;
-        (total > 0.0).then(|| {
-            (
-                (user + system) / total * 100.0,
-                user / total * 100.0,
-                system / total * 100.0,
-            )
-        })
+        (total > 0.0).then_some((
+            (user + system) / total * 100.0,
+            user / total * 100.0,
+            system / total * 100.0,
+        ))
     }
 }
 

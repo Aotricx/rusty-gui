@@ -1596,12 +1596,12 @@ mod win32 {
             bottom: height,
             ..Default::default()
         };
-        let mut host = Host::with_content(settings, content).map_err(&fail)?;
-        host.set_scale(windows_scale::scale()).map_err(&fail)?;
+        let mut host = Host::with_content(settings, content).map_err(fail)?;
+        host.set_scale(windows_scale::scale()).map_err(fail)?;
         host.update_motion(reduced_motion().unwrap_or(false));
         unsafe {
             let instance = GetModuleHandleW(null());
-            register_class(&name, instance).map_err(&fail)?;
+            register_class(&name, instance).map_err(fail)?;
             // A frameless window's client area is the whole window.
             if kind == WindowKind::Normal
                 && !chrome.is_custom()

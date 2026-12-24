@@ -1329,7 +1329,7 @@ impl CodeEditor {
                     Key::Character(ch)
                         if modifiers.primary()
                             && is_shortcut(*modifiers)
-                            && matches!(ch.to_ascii_lowercase(), 'f' | 'h' | 'g') =>
+                            && matches!(ch.to_ascii_lowercase(), 'f'..='h') =>
                     {
                         return None;
                     }

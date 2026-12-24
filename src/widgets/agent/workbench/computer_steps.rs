@@ -327,7 +327,7 @@ impl ComputerSteps {
         let image = step.and_then(|s| s.image.clone());
         let place = step.and_then(|s| s.at);
         let radius = t.radii.md;
-        let screen = image.as_ref().map_or_else(|| r, |i| contain(i, r));
+        let screen = image.as_ref().map_or(r, |i| contain(i, r));
         if screen.width < r.width - 1. {
             d.rect(r, radius, Some(t.palette.surface_sunken), None);
         }
