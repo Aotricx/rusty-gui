@@ -108,7 +108,8 @@ pub struct CodeEditor {
     origin: Option<Range<usize>>,
     auto: Option<f32>,
     last_pointer: Point,
-    preedit: Option<String>,
+    /// The text being composed and its caret in bytes.
+    preedit: Option<(String, usize)>,
     /// Selections from before a composition selected the range it replaces.
     preedit_prior: Option<Vec<Selection>>,
     clipboard: Rc<RefCell<dyn Clipboard>>,
@@ -446,7 +447,12 @@ impl CodeEditor {
 
     /// Shows `text` as the composition. A replacement range is selected rather than removed,
     /// so committing overwrites it and cancelling leaves the document as it was.
-    fn compose(&mut self, text: &str, replacement: Option<&Range<usize>>) {
+    fn compose(
+        &mut self,
+        text: &str,
+        selection: Option<&Range<usize>>,
+        replacement: Option<&Range<usize>>,
+    ) {
         if text.is_empty() {
             self.end_composition();
             return;
@@ -460,7 +466,16 @@ impl CodeEditor {
             self.model.select(r.start..r.end.max(r.start));
             self.reveal = true;
         }
-        self.preedit = Some(text.to_owned());
+        let caret = selection
+            .map(|r| r.end)
+            .filter(|&at| text.is_char_boundary(at))
+            .unwrap_or(text.len());
+        self.preedit = Some((text.to_owned(), caret));
+        self.blink_ms = 0.;
+    }
+
+    fn composed_width(&self, text: &str) -> f32 {
+        mono(|| font::measure_text(text, self.m.size, FontWeight::Regular).width)
     }
 
     /// Drops an uncommitted composition.
@@ -1040,14 +1055,28 @@ impl Widget for CodeEditor {
                     }
                 }
             }
-            if let Some(pre) = &self.preedit {
-                let at = primary.range().start;
-                if at >= shown.start && at <= shown.end {
-                    let x = x_of(at - line_start);
-                    let w = pre.chars().count() as f32 * self.m.cw;
-                    // Cover the whole of a longer range that the composition replaces.
-                    let covered = x_of(primary.range().end.min(shown.end) - line_start) - x;
-                    c.fill_rect(Rect::new(x, y, w.max(covered), self.m.row), base);
+            // The composed text stands in the line, and what follows moves along.
+            if let Some((pre, caret)) = &self.preedit {
+                let r = primary.range();
+                if r.start >= shown.start && r.start <= shown.end {
+                    let x = x_of(r.start - line_start);
+                    let rest = r.end.min(shown.end) - line_start;
+                    let w = self.composed_width(pre);
+                    c.fill_rect(Rect::new(x, y, band.right() - x, self.m.row), bg);
+                    paint_runs(
+                        c,
+                        ctx,
+                        &self.m,
+                        text,
+                        rest..vis.end,
+                        cols_after(&text[vis.start..rest], vis_col, tab),
+                        &tokens,
+                        x + w,
+                        y,
+                        tab,
+                        bg,
+                        cache_ref,
+                    );
                     mono(|| {
                         c.draw_text(
                             pre,
@@ -1058,6 +1087,13 @@ impl Widget for CodeEditor {
                         )
                     });
                     c.fill_rect(Rect::new(x, y + self.m.row - 1.5, w, 1.5), p.text);
+                    if self.caret_visible(ctx) {
+                        let x = x + self.composed_width(&pre[..*caret]);
+                        c.fill_rect(
+                            Rect::new(x, y, (t.focus_width * 0.75).max(1.), self.m.row),
+                            p.text,
+                        );
+                    }
                 }
             }
             c.pop_clip();
@@ -1132,7 +1168,14 @@ impl Widget for CodeEditor {
             }
             FindFocus::None => {
                 let primary = self.model.primary();
-                let p = self.point_of(primary.head)?;
+                let p = match &self.preedit {
+                    Some((pre, caret)) => {
+                        let p = self.point_of(primary.range().start)?;
+                        let x = p.x + self.composed_width(&pre[..*caret]);
+                        Point::new(x.min(self.pane.viewport.right()), p.y)
+                    }
+                    None => self.point_of(primary.head)?,
+                };
                 crate::input::set_editor_document(self.id, self.text(), primary.range());
                 return Some(Rect::new(p.x, p.y, ctx.theme.border_width(), self.m.row));
             }
@@ -1551,8 +1594,10 @@ impl CodeEditor {
             Event::Ime(ime) if focused => {
                 match ime {
                     ImeEvent::Preedit {
-                        text, replacement, ..
-                    } => self.compose(text, replacement.as_ref()),
+                        text,
+                        selection,
+                        replacement,
+                    } => self.compose(text, selection.as_ref(), replacement.as_ref()),
                     ImeEvent::Commit { text, replacement } => {
                         self.preedit = None;
                         self.preedit_prior = None;

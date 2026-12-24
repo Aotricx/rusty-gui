@@ -34,9 +34,12 @@ pub use swipe::{Swipe, SwipeDirection, SwipeEvent};
 
 mod text;
 pub use physical::{shortcut_character, us_character, us_character_mac};
+#[cfg(target_os = "linux")]
+pub(crate) use text::query_caret;
 #[cfg(target_os = "macos")]
 pub(crate) use text::query_document;
 pub use text::{
-    Composition, committed_text, editing_shortcut, set_ime_document, utf8_to_utf16, utf16_to_utf8,
+    Composition, committed_text, editing_shortcut, set_ime_document, set_ime_secret, utf8_to_utf16,
+    utf16_to_utf8,
 };
 pub(crate) use text::{focused_editor, note_editor, query_editor, set_editor_document};

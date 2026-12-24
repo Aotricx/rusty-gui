@@ -411,6 +411,7 @@ impl Widget for SecureInput {
             return None;
         }
         crate::input::note_editor(self.id);
+        crate::input::set_ime_secret();
         // Only publish the anchor. Never export a surrounding-text document,
         // even when Show is active. Blinking affects paint alone.
         let area = self.text_area(ctx);

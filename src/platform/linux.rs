@@ -640,6 +640,19 @@ pub(in crate::platform) mod desktop {
             Ok(())
         }
 
+        /// The caret of the focused text field in physical pixels, and whether the field holds a
+        /// secret.
+        pub(in crate::platform) fn caret(&self) -> Option<(Rect, bool)> {
+            if self.input.blurred {
+                return None;
+            }
+            let scale = self.scale();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
+            let (r, secret) = crate::input::query_caret(|| self.widget.ime_cursor_rect(&ctx))?;
+            let r = Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
+            Some((r, secret))
+        }
+
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
             let bounds = self.content_bounds();
             let ctx = context(
@@ -1027,7 +1040,11 @@ mod x11 {
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
-        platform::{WindowContent, WindowControl, synth::dl::Library},
+        platform::{
+            WindowContent, WindowControl,
+            input_method::{Act, Press, Target, Typing},
+            synth::dl::Library,
+        },
         scene::Scene,
         window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
@@ -1917,7 +1934,8 @@ mod x11 {
             }
         }
 
-        fn key(&self, host: &mut Host, mut input: Input) {
+        /// What the layout makes of a key event.
+        fn press(&self, mut input: Input) -> Press {
             let mut bytes = [0u8; 64];
             let mut symbol = 0;
             let n = unsafe {
@@ -1929,29 +1947,58 @@ mod x11 {
                     null_mut(),
                 )
             };
-            let modifiers = translate_modifiers(input.state);
-            let symbols = self.c.symbols.as_ref();
-            let unicode = |symbol| symbols.and_then(|s| s.character(symbol));
-            let key = x11_key(symbol as u32, input.detail, modifiers, unicode);
-            let keypad = is_keypad_keysym(symbol as u32);
-            if input.header.kind == KEY_RELEASE {
+            // Core XLookupString can return Latin-1 or no bytes for a Unicode keysym.
+            let text = usize::try_from(n)
+                .ok()
+                .and_then(|n| std::str::from_utf8(bytes.get(..n)?).ok())
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+                .or_else(|| self.character(symbol as u32).map(String::from));
+            Press {
+                symbol: symbol as u32,
+                code: input.detail,
+                state: input.state,
+                release: input.header.kind == KEY_RELEASE,
+                time: input.time as u32,
+                text,
+            }
+        }
+
+        fn character(&self, symbol: u32) -> Option<char> {
+            self.c.symbols.as_ref()?.character(symbol)
+        }
+
+        fn key(&self, host: &mut Host, press: &Press) {
+            let modifiers = translate_modifiers(press.state);
+            let unicode = |symbol| self.character(symbol);
+            let key = x11_key(press.symbol, press.code, modifiers, unicode);
+            let keypad = is_keypad_keysym(press.symbol);
+            if press.release {
                 host.dispatch(Event::KeyUp { key, modifiers });
             } else if !host.dispatch(Event::KeyDown {
                 key,
                 modifiers,
                 keypad,
             }) {
-                // Core XLookupString can return Latin-1 or no bytes for a Unicode keysym.
                 let mut scalar = [0; 4];
-                let text = match std::str::from_utf8(&bytes[..n as usize]) {
-                    Ok(s) if !s.is_empty() => s,
-                    _ => match key {
-                        Key::Character(c) => c.encode_utf8(&mut scalar),
-                        _ => return,
-                    },
+                let text = match (&press.text, key) {
+                    (Some(text), _) => text,
+                    (None, Key::Character(c)) => &*c.encode_utf8(&mut scalar),
+                    _ => return,
                 };
                 if let Some(text) = committed_text(modifiers, text) {
                     host.dispatch(Event::TextInput(text));
+                }
+            }
+        }
+
+        fn perform(&self, host: &mut Host, acts: Vec<Act>) {
+            for act in acts {
+                match act {
+                    Act::Event(event) => {
+                        host.dispatch(event);
+                    }
+                    Act::Key(press) => self.key(host, &press),
                 }
             }
         }
@@ -2050,9 +2097,29 @@ mod x11 {
         cursor: CursorIcon,
         closing: bool,
         exposed: Vec<Expose>,
+        /// Where the window stands on the screen, until it moves.
+        origin: Option<Point>,
     }
 
     impl Slot {
+        /// Where typing goes, with the caret on the screen.
+        fn target(&mut self) -> Target {
+            match self.host.caret() {
+                None => Target::Nowhere,
+                Some((_, true)) => Target::Secret,
+                Some((caret, false)) => {
+                    let window = &self.window;
+                    let origin = *self.origin.get_or_insert_with(|| window.origin());
+                    Target::Field([
+                        (origin.x + caret.x) as i32,
+                        (origin.y + caret.y) as i32,
+                        caret.width.max(1.) as i32,
+                        caret.height.max(1.) as i32,
+                    ])
+                }
+            }
+        }
+
         /// Takes over the accessibility adapter once its connection is up.
         fn adopt_accessibility(&mut self) {
             let Some(pending) = self.a11y_pending.as_ref() else {
@@ -2086,6 +2153,9 @@ mod x11 {
         conn: Rc<Conn>,
         slots: Vec<Slot>,
         wake: Arc<WakePipe>,
+        typing: Typing,
+        /// The X window that typing goes to.
+        typist: Xid,
     }
 
     impl X11WindowExecutor {
@@ -2095,10 +2165,15 @@ mod x11 {
             if let Ok(mut published) = WAKE.lock() {
                 *published = Some(Arc::clone(&wake));
             }
+            let poke = Arc::clone(&wake);
+            let mut typing = Typing::new(Arc::new(move || poke.poke()));
+            typing.connect(0);
             Ok(Self {
                 conn,
                 slots: Vec::new(),
                 wake,
+                typing,
+                typist: 0,
             })
         }
 
@@ -2160,6 +2235,7 @@ mod x11 {
                 cursor: CursorIcon::Default,
                 closing: false,
                 exposed: Vec::new(),
+                origin: None,
             });
             Ok(id)
         }
@@ -2178,6 +2254,32 @@ mod x11 {
             };
             for callback in callbacks {
                 callback(self);
+            }
+        }
+
+        /// Handles what the input method said. Returns whether it changed anything.
+        fn hear(&mut self) -> bool {
+            let mut acts = Vec::new();
+            self.typing.pump(&mut acts);
+            let heard = !acts.is_empty();
+            self.perform(acts);
+            heard
+        }
+
+        /// Tells the input method where the caret is.
+        fn aim(&mut self) {
+            let typist = self.typist;
+            let slot = self.slots.iter_mut().find(|s| s.window.id == typist);
+            let target = slot.map_or(Target::Nowhere, Slot::target);
+            let mut acts = Vec::new();
+            self.typing.aim(target, &mut acts);
+            self.perform(acts);
+        }
+
+        fn perform(&mut self, acts: Vec<Act>) {
+            let typist = self.typist;
+            if let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == typist) {
+                slot.window.perform(&mut slot.host, acts);
             }
         }
 
@@ -2211,6 +2313,31 @@ mod x11 {
             let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
                 return Ok(());
             };
+            // The text being composed belongs to the field it was typed in, so it is settled before
+            // a click or another window takes the focus.
+            let mut acts = Vec::new();
+            let kind = unsafe { event.kind };
+            match kind {
+                KEY_PRESS | KEY_RELEASE => {
+                    self.typist = target;
+                    self.typing.aim(slot.target(), &mut acts);
+                    let press = slot.window.press(unsafe { event.input });
+                    self.typing.key(press, &mut acts);
+                }
+                FOCUS_IN => {
+                    self.typist = target;
+                    // The input method may have been started since.
+                    self.typing.connect(0);
+                }
+                FOCUS_OUT => {
+                    self.typing.leave(&mut acts);
+                    self.typing.aim(Target::Nowhere, &mut acts);
+                }
+                BUTTON_PRESS if unsafe { event.input.detail } <= 3 => self.typing.leave(&mut acts),
+                CONFIGURE => slot.origin = None,
+                _ => {}
+            }
+            slot.window.perform(&mut slot.host, acts);
             let Slot {
                 window,
                 host,
@@ -2251,7 +2378,6 @@ mod x11 {
                             window.begin_move(x, y);
                         }
                     }
-                    KEY_PRESS | KEY_RELEASE => window.key(host, event.input),
                     CLIENT_MESSAGE
                         if event.client.message_type == window.c.protocols
                             && event.client.format == 32
@@ -2335,6 +2461,7 @@ mod x11 {
             ];
             while !self.slots.is_empty() {
                 self.run_deferred();
+                let mut stirred = false;
                 // Bound batches so sustained pointer traffic cannot starve frames.
                 for _ in 0..64 {
                     let mut event = XEvent { pad: [0; 24] };
@@ -2346,8 +2473,17 @@ mod x11 {
                         (self.conn.x.XNextEvent)(self.conn.display, &mut event);
                     }
                     self.route(&event)?;
+                    stirred = true;
                 }
+                stirred |= self.hear();
                 self.service()?;
+                // The caret is where this layout put it.
+                if stirred && self.typing.wants_target() {
+                    self.aim();
+                }
+                if self.slots.iter().any(|slot| slot.host.dirty) {
+                    continue;
+                }
 
                 // Drawing can enqueue events in Xlib's userspace queue.
                 if unsafe { (self.conn.x.XPending)(self.conn.display) } > 0 {
@@ -2363,12 +2499,22 @@ mod x11 {
                             .as_nanos()
                             .div_ceil(1_000_000) as i32
                     })
+                    .chain(
+                        self.typing
+                            .deadline()
+                            .map(|left| left.as_nanos().div_ceil(1_000_000) as i32),
+                    )
                     .min()
                     .unwrap_or(-1);
                 if self.slots.is_empty() {
                     break;
                 }
                 fds.truncate(2);
+                fds.extend(self.typing.poll_fd().map(|(fd, write)| PollFd {
+                    fd,
+                    events: if write { 5 } else { 1 },
+                    revents: 0,
+                }));
                 fds.extend(
                     self.slots
                         .iter()

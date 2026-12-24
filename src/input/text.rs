@@ -124,6 +124,7 @@ thread_local! {
     static PORTABLE: std::cell::RefCell<Option<Option<(crate::WidgetId, Document)>>> = const { std::cell::RefCell::new(None) };
     static EDITOR: std::cell::Cell<Option<Option<crate::WidgetId>>> = const { std::cell::Cell::new(None) };
     static DOCUMENT: std::cell::RefCell<Option<Option<Document>>> = const { std::cell::RefCell::new(None) };
+    static SECRET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Supply committed text and a UTF-8 selection while answering Widget::ime_cursor_rect.
@@ -143,6 +144,22 @@ pub(crate) fn query_document(query: impl FnOnce()) -> Option<Document> {
     let prev = DOCUMENT.replace(Some(None));
     query();
     DOCUMENT.replace(prev).flatten()
+}
+
+/// Say while answering `Widget::ime_cursor_rect` that the field holds a secret. Input methods,
+/// which remember words and show them beside the caret, are then kept out of it.
+pub fn set_ime_secret() {
+    SECRET.set(true);
+}
+
+/// The caret `query` answers with, and whether it stands in a field with a secret.
+#[cfg(target_os = "linux")]
+pub(crate) fn query_caret(
+    query: impl FnOnce() -> Option<crate::Rect>,
+) -> Option<(crate::Rect, bool)> {
+    SECRET.set(false);
+    let caret = query();
+    caret.map(|caret| (caret, SECRET.take()))
 }
 
 /// The text editor that would receive typing. `query` calls Widget::ime_cursor_rect.

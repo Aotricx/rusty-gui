@@ -11,6 +11,8 @@ pub mod events;
 mod frame_stats;
 pub mod headless;
 pub mod idle;
+#[cfg(target_os = "linux")]
+mod input_method;
 pub mod keystore;
 pub(crate) mod locale;
 pub mod metrics;
