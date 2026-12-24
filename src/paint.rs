@@ -42,6 +42,22 @@ pub struct Pixmap {
     pub data: Vec<u8>,
 }
 
+/// `len` zero bytes, or `None` when the system has no room for them.
+///
+/// Fresh pages of the system are zero already. Asking for them, instead of writing zeros, leaves a
+/// large buffer without memory until something is drawn into it. A window the GPU draws never does.
+fn zeroed(len: usize) -> Option<Vec<u8>> {
+    let layout = std::alloc::Layout::array::<u8>(len)
+        .ok()
+        .filter(|l| l.size() > 0)?;
+    // SAFETY: the layout is not empty, and the vector takes over exactly this allocation, whose
+    // bytes are all initialised.
+    unsafe {
+        let at = std::alloc::alloc_zeroed(layout);
+        (!at.is_null()).then(|| Vec::from_raw_parts(at, len, len))
+    }
+}
+
 impl Pixmap {
     /// Allocates a new transparent pixmap sized for logical dimensions at `scale_factor`.
     ///
@@ -66,12 +82,7 @@ impl Pixmap {
     }
 
     fn allocate(width: u32, height: u32, scale_factor: f32) -> Self {
-        let data = ImageData::byte_len(width, height).and_then(|len| {
-            let mut data = Vec::new();
-            data.try_reserve_exact(len).ok()?;
-            data.resize(len, 0);
-            Some(data)
-        });
+        let data = ImageData::byte_len(width, height).and_then(zeroed);
         match data {
             Some(data) => Self {
                 width,
