@@ -175,6 +175,26 @@ fn tracks_of_mp4(file: &[u8]) -> String {
     String::from_utf8_lossy(&boxes(vec![file], &path)[0][12..16]).into()
 }
 
+/// A recording that lost some sound: what follows would play too early.
+#[test]
+fn sound_after_a_hole_stays_with_its_picture() {
+    let (made, _) = convert(file!("hole.mkv"), Decoders::ALL).unwrap();
+    let path = [b"moov", b"trak", b"edts", b"elst"];
+    let edits = boxes(vec![&made], &path)[1];
+    // Milliseconds, and where in the sound they start.
+    let edits: Vec<(usize, usize)> = (0..four(edits, 4))
+        .map(|i| (four(edits, 8 + i * 12), four(edits, 12 + i * 12)))
+        .collect();
+    let nothing = u32::MAX as usize;
+    let [(before, _), (hole, at), (after, from)] = edits[..] else {
+        panic!("{edits:?}");
+    };
+    assert!(at == nothing && from != nothing, "{edits:?}");
+    assert!((250..350).contains(&before), "{edits:?}");
+    assert!((250..350).contains(&hole), "{edits:?}");
+    assert!((350..500).contains(&after), "{edits:?}");
+}
+
 #[test]
 fn a_person_is_told_which_codec_is_missing() {
     let none = Decoders::default();

@@ -73,6 +73,9 @@ struct Track {
     last: Option<u32>,
     lengths: Runs,
     total: u64,
+    /// Where sound is missing: after how many ticks, and for how many.
+    holes: Vec<(u64, u64)>,
+    missing: u64,
     start: Option<i64>,
     keys: Vec<u32>,
     chunks: Vec<(u64, u32)>,
@@ -114,6 +117,8 @@ impl<'a> Writer<'a> {
             last: None,
             lengths: Runs::default(),
             total: 0,
+            holes: Vec::new(),
+            missing: 0,
             start: None,
             keys: Vec::new(),
             chunks: Vec::new(),
@@ -181,21 +186,10 @@ impl<'a> Writer<'a> {
         if let Some(at) = at {
             let start = *t.start.get_or_insert(at);
             // Times are rounded to milliseconds, so only a real hole counts.
-            let gap = at.saturating_sub(start).saturating_sub(t.total as i64);
+            let gap = at.saturating_sub(start).saturating_sub(t.played() as i64);
             if gap > i64::from(t.look.scale) / 10 {
-                if let (Some((n, last)), Ok(gap)) =
-                    (t.lengths.0.last().copied(), u32::try_from(gap))
-                {
-                    if t.fixed.is_none() {
-                        if n == 1 {
-                            t.lengths.0.pop();
-                        } else if let Some(run) = t.lengths.0.last_mut() {
-                            run.0 -= 1;
-                        }
-                        t.lengths.push(1, last.saturating_add(gap));
-                        t.total += u64::from(gap);
-                    }
-                }
+                t.holes.push((t.total, gap as u64));
+                t.missing = t.missing.saturating_add(gap as u64);
             }
         }
         match t.fixed {
@@ -251,6 +245,9 @@ impl<'a> Writer<'a> {
     }
 }
 
+fn tick(v: u64) -> u32 {
+    u32::try_from(v).unwrap_or(u32::MAX)
+}
 fn matrix([a, b, c, d]: [i32; 4], (x, y): (u32, u32)) -> Vec<u8> {
     let one = |v: i32| (v << 16) as u32;
     numbers([
@@ -279,6 +276,10 @@ struct Table<'a> {
     length_ms: u32,
 }
 impl Track {
+    /// Ticks from the first sound to the end of the last, with the holes.
+    fn played(&self) -> u64 {
+        self.total.saturating_add(self.missing)
+    }
     fn table(&self, on: bool) -> Table<'_> {
         let scale = i64::from(self.look.scale.max(1));
         let ms = |ticks: i64| (i128::from(ticks) * i128::from(MOVIE) / i128::from(scale)) as i64;
@@ -295,7 +296,8 @@ impl Track {
         if self.look.picture {
             table.pictures(self);
         }
-        let shown = table.total.saturating_sub(u64::from(table.lead));
+        let shown = table.total.saturating_add(self.missing);
+        let shown = shown.saturating_sub(table.lead.into());
         table.length_ms = u32::try_from(ms(shown as i64)).unwrap_or(u32::MAX);
         table
     }
@@ -315,13 +317,12 @@ impl Table<'_> {
         let away = |(own, decoded): (&i64, &i64)| decoded - own;
         let pairs = || track.times.iter().zip(&sorted);
         let delay = pairs().map(away).max().unwrap_or(0).max(0);
-        let tick = |v: i64| u32::try_from(v).unwrap_or(u32::MAX);
         self.lengths = Runs::default();
         self.total = 0;
         let mut before = 1;
         for i in 0..sorted.len() {
             let ticks = match sorted.get(i + 1) {
-                Some(next) => tick(next - sorted[i]),
+                Some(next) => tick((next - sorted[i]) as u64),
                 None => track.last.filter(|v| *v > 0).unwrap_or(before),
             };
             before = ticks;
@@ -331,10 +332,10 @@ impl Table<'_> {
         if delay > 0 {
             let mut shifts = Runs::default();
             for pair in pairs() {
-                shifts.push(1, tick(delay - away(pair)));
+                shifts.push(1, tick((delay - away(pair)) as u64));
             }
             self.shifts = Some(shifts);
-            self.lead = tick(delay);
+            self.lead = tick(delay as u64);
             self.total += delay as u64;
         }
     }
@@ -359,7 +360,29 @@ impl Table<'_> {
         if wait > 0 {
             edits.extend(numbers([wait, u32::MAX, 0x10000]));
         }
-        edits.extend(numbers([self.length_ms, self.lead, 0x10000]));
+        // The player closes a hole in the sound unless it is told to wait there.
+        let lead = u64::from(self.lead);
+        let ms = |ticks: u64| {
+            let ms = u128::from(ticks) * u128::from(MOVIE) / u128::from(look.scale.max(1));
+            u32::try_from(ms).unwrap_or(u32::MAX)
+        };
+        let (mut from, mut missing, mut at) = (lead, 0u64, 0);
+        for (hole, ticks) in &t.holes {
+            let hole = (*hole).max(lead);
+            let stop = ms((hole - lead).saturating_add(missing));
+            missing = missing.saturating_add(*ticks);
+            let on = ms((hole - lead).saturating_add(missing));
+            if stop > at {
+                edits.extend(numbers([stop - at, tick(from), 0x10000]));
+            }
+            edits.extend(numbers([on - stop, u32::MAX, 0x10000]));
+            (from, at) = (hole, on);
+        }
+        edits.extend(numbers([
+            self.length_ms.saturating_sub(at),
+            tick(from),
+            0x10000,
+        ]));
         let count = numbers([0, edits.len() as u32 / 12]);
         let edits = atom(b"edts", &[&atom(b"elst", &[&count, &edits])]);
 
