@@ -2540,3 +2540,40 @@ mod shaping_tests {
         assert!(replayed.data == direct.data);
     }
 }
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod memory_tests {
+    use super::*;
+
+    /// Pages of `bytes` that have memory.
+    fn pages_in_memory(bytes: &[u8]) -> usize {
+        #[cfg(target_os = "macos")]
+        type Flag = std::ffi::c_char;
+        #[cfg(target_os = "linux")]
+        type Flag = std::ffi::c_uchar;
+        unsafe extern "C" {
+            fn mincore(at: *const std::ffi::c_void, len: usize, out: *mut Flag) -> std::ffi::c_int;
+            fn getpagesize() -> std::ffi::c_int;
+        }
+        // SAFETY: takes nothing and only answers a constant.
+        let page = unsafe { getpagesize() } as usize;
+        let start = (bytes.as_ptr() as usize).next_multiple_of(page);
+        let len = (bytes.as_ptr() as usize + bytes.len() - start) / page * page;
+        let mut flags = vec![0 as Flag; len / page];
+        // SAFETY: the pages lie inside `bytes`, and there is one flag for each of them.
+        let answer = unsafe { mincore(start as *const _, len, flags.as_mut_ptr()) };
+        assert_eq!(answer, 0);
+        flags.iter().filter(|f| **f & 1 != 0).count()
+    }
+
+    #[test]
+    fn a_pixmap_takes_memory_only_where_something_is_drawn() {
+        let mut pixmap = Pixmap::new(2000, 1000, 2.);
+        assert_eq!(pages_in_memory(&pixmap.data), 0);
+        pixmap
+            .canvas()
+            .fill_rect(Rect::new(0., 0., 2000., 10.), Color::WHITE);
+        let drawn = pages_in_memory(&pixmap.data);
+        assert!(drawn > 0 && drawn < 200, "{drawn}");
+    }
+}
