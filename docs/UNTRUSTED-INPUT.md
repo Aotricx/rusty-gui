@@ -26,6 +26,7 @@ Outside means a network peer, a website, terminal output, a pasted or loaded fil
 | `ipc` (HTTP, WebSocket, JSON-RPC) | Framing, size, depth and handshake time limits. Plaintext: local use only. A server a browser can reach must accept with `WsConnection::accept_tcp` and an `OriginPolicy`, which refuses unlisted `Origin` and `Host` values. |
 | `terminal` | Bounded sequences, clusters, replies and scrollback. Programs cannot read the clipboard, or write it unless `ClipboardAccess` says so. Pasted control characters are removed. Snapshots are validated on restore. |
 | `markdown`, `richtext`, `svg`, `diagram`, `image` | Bounded parsers that never fetch, run or open anything |
+| `media` | Reads MKV, WebM, AVI, FLV and MP4 without decoding them. Sizes are checked against the file, memory follows the number of packets, and nothing named inside is opened. The copy it writes still goes to the system's decoders, which are not ours |
 | `platform::pictures` | WebP and AVIF go to the system's decoder (ImageIO, WIC, libwebp), which is not ours: opt-in, only these two formats, and the pixel size in the header is checked first |
 | Input methods on Linux | IBus and Fcitx run as the same person and see every key, as in any other program. Password fields leave them out. One that hangs is dropped after three seconds, and its keys are typed plainly. |
 | `widgets` | Links and file requests are reported to the host, never followed. An assistive or automated press reaches the named control or nothing. |

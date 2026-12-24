@@ -36,6 +36,7 @@ pub mod layout;
 pub mod layout_engine;
 pub mod locale;
 pub mod markdown;
+pub mod media;
 pub mod net;
 pub mod offscreen;
 pub mod overlay;
