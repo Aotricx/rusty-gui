@@ -9,6 +9,7 @@
 //! coverage for crisp, FreeType-grade anti-aliasing at any logical size and HiDPI scale.
 
 use crate::cff::{Outlines, Step};
+use crate::font::file::FontFile;
 use crate::pairs::Pairs;
 use crate::variation::Variation;
 use std::collections::HashMap;
@@ -42,7 +43,7 @@ pub struct RasterGlyph {
 /// Parsed TrueType face referencing owned font file bytes.
 pub struct TrueTypeFont {
     /// Shared by the faces of one collection file.
-    data: Arc<Vec<u8>>,
+    data: Arc<FontFile>,
     units_per_em: u16,
     ascent: i16,
     descent: i16,
@@ -71,11 +72,12 @@ impl TrueTypeFont {
     /// Parses a `.ttf` file or the specified face index (`face_index`) inside a `.ttc` collection.
     #[must_use]
     pub fn from_bytes(data: Vec<u8>, face_index: usize) -> Option<Self> {
-        Self::from_shared(Arc::new(data), face_index)
+        Self::from_file(data.into(), face_index)
     }
 
-    /// [`Self::from_bytes`] without copying a file several faces come from.
-    pub(crate) fn from_shared(data: Arc<Vec<u8>>, face_index: usize) -> Option<Self> {
+    /// Parses the face `face_index` of a font file.
+    pub(crate) fn from_file(data: FontFile, face_index: usize) -> Option<Self> {
+        let data = Arc::new(data);
         let sfnt_off = if data.len() >= 12 && &data[0..4] == b"ttcf" {
             let num_fonts = read_u32(&data, 8)? as usize;
             if face_index >= num_fonts {
