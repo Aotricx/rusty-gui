@@ -361,8 +361,18 @@ impl Orb {
     }
     /// The color behind the sign, and the color of the sign.
     fn ground(&self, t: &Theme) -> (Color, Color) {
-        let goal = colors(self.tint, self.state, t);
-        let ground = Color::from_linear_rgb(goal[1].map(|v| v * 0.94));
+        // The ball around its sign as this state shows it, whatever it shows at the moment.
+        let ball = Ball {
+            phase: Default::default(),
+            spin: 0.,
+            stir: 0.,
+            flat: Look::of(self.state, false, false).flat,
+            sound: [0.; 3],
+            ..self.ball(&colors(self.tint, self.state, t), t)
+        };
+        let [a, b, c, d] =
+            [(-0.3, -0.3), (0.3, 0.3), (0.3, -0.3), (-0.3, 0.3)].map(|(x, y)| ball.color_at(x, y));
+        let ground = a.mix(b, 0.5).mix(c.mix(d, 0.5), 0.5);
         let hollow = if self.state == OrbState::Offline {
             HOLLOW
         } else {

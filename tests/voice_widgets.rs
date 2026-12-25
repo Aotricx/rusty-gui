@@ -38,6 +38,33 @@ fn every_orb_passes_the_probe_in_every_setting() {
 }
 
 #[test]
+fn the_sign_of_an_orb_stands_out_on_the_ball_as_it_is_painted() {
+    for state in [OrbState::Offline, OrbState::Muted, OrbState::Error] {
+        for dark in [true, false] {
+            let mut look = theme(dark);
+            look.motion.reduced = true;
+            let orb = Orb::new().with_state(state).with_size(OrbSize::Xl);
+            let mut h = Host::new(orb.with_caption(false), look, 240, 240, 2., false);
+            let picture = h.render();
+            // The middle of the ball holds the sign, and more ground than sign.
+            let mut middle = Vec::new();
+            for y in 190..290 {
+                for x in 190..290 {
+                    let i = (y * picture.width as usize + x) * 4;
+                    let px = &picture.data[i..i + 3];
+                    middle.push(Color::rgb(px[0], px[1], px[2]));
+                }
+            }
+            middle.sort_by(|a, b| a.to_oklch().l.total_cmp(&b.to_oklch().l));
+            let ground = middle[middle.len() / 2];
+            let best = middle.iter().map(|c| c.contrast_ratio(ground));
+            let best = best.fold(0., f32::max);
+            assert!(best >= 4., "{state:?} dark={dark}: {best}");
+        }
+    }
+}
+
+#[test]
 fn an_idle_orb_breathes_and_then_costs_nothing() {
     let mut h = host(Orb::new(), 200, 200);
     h.dispatch(&nudge());
