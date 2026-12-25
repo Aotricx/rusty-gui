@@ -7,6 +7,7 @@ use crate::ImeEvent;
 use crate::clipboard::Clipboard;
 use crate::error::ClipboardError;
 use crate::geometry::Point;
+use crate::text::bidi;
 use crate::text::buffer::TextBuffer;
 use crate::text::history::{EditKind, History, Transaction};
 use crate::text::layout::{Affinity, TextLayout, TextPosition};
@@ -118,22 +119,30 @@ pub struct Composition {
 /// Caret and selection navigation movements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Movement {
-    /// Move one grapheme cluster left.
+    /// Move one grapheme cluster to the left as the eyes see it: onward in text that runs from
+    /// right to left.
     Left,
-    /// Move one grapheme cluster right.
+    /// Move one grapheme cluster to the right as the eyes see it.
     Right,
     /// Move one line up, preserving [`EditorState::preferred_x`].
     Up,
     /// Move one line down, preserving [`EditorState::preferred_x`].
     Down,
-    /// Move to the start of the previous word.
+    /// Move to the start of the previous word, or to the end of the next one in a paragraph that
+    /// runs from right to left.
     WordLeft,
-    /// Move to the end of the next word.
+    /// Move to the end of the next word, or to the start of the previous one in a paragraph that
+    /// runs from right to left.
     WordRight,
     /// Move to the start of the current visual (or logical) line.
     LineStart,
     /// Move to the end of the current visual (or logical) line.
     LineEnd,
+    /// Move to the left edge of the current line, which is its end in a paragraph that runs from
+    /// right to left.
+    LineLeft,
+    /// Move to the right edge of the current line.
+    LineRight,
     /// Move to the beginning of the document (`0`).
     DocStart,
     /// Move to the end of the document (`buffer.len()`).
@@ -151,7 +160,8 @@ pub enum Edit {
     Insert(String),
     /// Replace an explicit byte range with new text.
     Replace(Range<usize>, String),
-    /// Delete the active selection or the previous grapheme cluster.
+    /// Delete the active selection or the previous grapheme cluster. Of a Hebrew or Arabic letter
+    /// with marks only the last mark goes.
     DeleteBackward,
     /// Delete the active selection or the next grapheme cluster.
     DeleteForward,
@@ -338,12 +348,18 @@ impl EditorState {
         match edit {
             Edit::Insert(text) => self.apply_insert(&text, None),
             Edit::Replace(range, text) => self.apply_replace(range, &text, EditKind::Replace),
-            Edit::DeleteBackward => self.delete_to(Movement::Left, layout),
-            Edit::DeleteForward => self.delete_to(Movement::Right, layout),
-            Edit::DeleteWordBackward => self.delete_to(Movement::WordLeft, layout),
-            Edit::DeleteWordForward => self.delete_to(Movement::WordRight, layout),
-            Edit::DeleteToLineStart => self.delete_to(Movement::LineStart, layout),
-            Edit::DeleteToLineEnd => self.delete_to(Movement::LineEnd, layout),
+            Edit::DeleteBackward => self.delete_backward(),
+            Edit::DeleteForward => self.delete_to(|e, at| e.local_point(at, next_grapheme)),
+            Edit::DeleteWordBackward => self.delete_to(|e, at| e.local_point(at, prev_word)),
+            Edit::DeleteWordForward => self.delete_to(|e, at| e.local_point(at, next_word)),
+            Edit::DeleteToLineStart => self.delete_to(|e, at| {
+                e.compute_movement_target(at, Movement::LineStart, layout)
+                    .byte
+            }),
+            Edit::DeleteToLineEnd => self.delete_to(|e, at| {
+                e.compute_movement_target(at, Movement::LineEnd, layout)
+                    .byte
+            }),
             Edit::Move(movement) => self.apply_move(movement, false, layout),
             Edit::Extend(movement) => self.apply_move(movement, true, layout),
             Edit::SelectAll => {
@@ -663,6 +679,7 @@ impl EditorState {
             selection,
         });
         self.affinity = Affinity::Downstream;
+        self.stay_with_letter_before();
         self.preferred_x = None;
     }
 
@@ -695,6 +712,7 @@ impl EditorState {
             }
             self.selection = sel_after;
             self.affinity = Affinity::Downstream;
+            self.stay_with_letter_before();
             self.preferred_x = None;
         } else {
             let _ = self.paste_text(&sanitized);
@@ -765,15 +783,48 @@ impl EditorState {
         });
         self.selection = sel_after;
         self.affinity = Affinity::Downstream;
+        if sel_after.head > start || sel_before.head > start {
+            self.stay_with_letter_before();
+        }
         self.preferred_x = None;
         true
     }
 
-    fn delete_to(&mut self, movement: Movement, layout: Option<&TextLayout>) -> bool {
+    /// Whether the paragraph at `offset` runs from right to left.
+    fn runs_left(&self, offset: usize) -> bool {
+        let line = self.local_range(offset, line_range_at);
+        bidi::direction(&self.buffer.slice(line)).is_rtl()
+    }
+
+    /// Where two directions meet, the caret belongs to the letter that was typed or that is left
+    /// before a deleted one. Elsewhere there is only one place for it.
+    fn stay_with_letter_before(&mut self) {
+        let line = self.local_range(self.selection.head, line_range_at);
+        if bidi::has_rtl(&self.buffer.slice(line)) {
+            self.affinity = Affinity::Upstream;
+        }
+    }
+
+    fn delete_backward(&mut self) -> bool {
+        let head = self.selection.head;
+        if self.selection.is_collapsed() {
+            let start = self.local_point(head, prev_grapheme);
+            let letter = self.buffer.slice(start..head).into_owned();
+            // Vowel marks are typed one by one, and corrected one by one.
+            if let Some((last, _)) = letter.char_indices().next_back() {
+                if last > 0 && bidi::has_rtl(&letter) {
+                    return self.apply_replace(start..head, &letter[..last], EditKind::Delete);
+                }
+            }
+        }
+        self.delete_to(|e, at| e.local_point(at, prev_grapheme))
+    }
+
+    fn delete_to(&mut self, target: impl FnOnce(&mut Self, usize) -> usize) -> bool {
         let mut range = self.selection.range();
         if range.is_empty() {
             let head = self.selection.head;
-            let target = self.compute_movement_target(head, movement, layout).byte;
+            let target = target(self, head);
             if target == head {
                 return false;
             }
@@ -794,20 +845,12 @@ impl EditorState {
 
         // Unshifted Left/Right collapse a non-empty selection to its start/end without stepping further.
         if !extend && !self.selection.is_collapsed() {
-            match movement {
-                Movement::Left => {
-                    self.selection = self.selection.collapse_to_start();
-                    self.affinity = Affinity::Downstream;
-                    self.preferred_x = None;
-                    return self.selection != old_sel || self.affinity != old_aff;
-                }
-                Movement::Right => {
-                    self.selection = self.selection.collapse_to_end();
-                    self.affinity = Affinity::Downstream;
-                    self.preferred_x = None;
-                    return self.selection != old_sel || self.affinity != old_aff;
-                }
-                _ => {}
+            if let Movement::Left | Movement::Right = movement {
+                let pos = self.selection_edge(movement == Movement::Right, layout);
+                self.selection = Selection::caret(pos.byte);
+                self.affinity = pos.affinity;
+                self.preferred_x = None;
+                return self.selection != old_sel || self.affinity != old_aff;
             }
         }
 
@@ -841,6 +884,23 @@ impl EditorState {
         self.selection != old_sel || self.affinity != old_aff
     }
 
+    /// The left or right end of the selection as the eyes see it.
+    fn selection_edge(&self, right: bool, layout: Option<&TextLayout>) -> TextPosition {
+        let range = self.selection.range();
+        let line = self.local_range(range.start, line_range_at);
+        if !bidi::has_rtl(&self.buffer.slice(line.start..line.end.max(range.end))) {
+            return TextPosition::at(if right { range.end } else { range.start });
+        }
+        let start = TextPosition::at(range.start);
+        let end = TextPosition::new(range.end, Affinity::Upstream);
+        let places = layout.map(|l| [l.caret_rect(start, 0.), l.caret_rect(end, 0.)]);
+        let end_is_right = match places {
+            Some([a, b]) if a.y == b.y => b.x >= a.x,
+            _ => !self.runs_left(range.start),
+        };
+        if right == end_is_right { end } else { start }
+    }
+
     fn compute_movement_target(
         &mut self,
         origin: usize,
@@ -849,10 +909,41 @@ impl EditorState {
     ) -> TextPosition {
         let len = self.buffer.len();
         match movement {
-            Movement::Left => TextPosition::at(self.local_point(origin, prev_grapheme)),
-            Movement::Right => TextPosition::at(self.local_point(origin, next_grapheme)),
-            Movement::WordLeft => TextPosition::at(self.local_point(origin, prev_word)),
-            Movement::WordRight => TextPosition::at(self.local_point(origin, next_word)),
+            Movement::Left | Movement::Right => {
+                let right = movement == Movement::Right;
+                let from = TextPosition::new(origin, self.affinity);
+                if let Some(target) = layout.and_then(|l| l.step(from, right)) {
+                    return target;
+                }
+                let onward = right != (layout.is_none() && self.runs_left(origin));
+                let step = if onward { next_grapheme } else { prev_grapheme };
+                TextPosition::at(self.local_point(origin, step))
+            }
+            Movement::WordLeft | Movement::WordRight => {
+                let rtl = self.runs_left(origin);
+                if (movement == Movement::WordRight) == rtl {
+                    TextPosition::at(self.local_point(origin, prev_word))
+                } else {
+                    let end = self.local_point(origin, next_word);
+                    TextPosition::new(
+                        end,
+                        if rtl {
+                            Affinity::Upstream
+                        } else {
+                            Affinity::Downstream
+                        },
+                    )
+                }
+            }
+            Movement::LineLeft | Movement::LineRight => {
+                let onward = (movement == Movement::LineRight) != self.runs_left(origin);
+                let edge = if onward {
+                    Movement::LineEnd
+                } else {
+                    Movement::LineStart
+                };
+                self.compute_movement_target(origin, edge, layout)
+            }
             Movement::DocStart => TextPosition::at(0),
             Movement::DocEnd => TextPosition::at(len),
             Movement::LineStart => {

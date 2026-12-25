@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use crate::text::bidi;
+
 /// Clamps `byte_offset` to `0..=text.len()` and walks back to a valid UTF-8
 /// character boundary.
 #[must_use]
@@ -440,7 +442,8 @@ fn consume_trailing_extend_and_zwj(text: &str, mut end: usize) -> usize {
             // Consume ZWJ and the joined character following it (if not a line break).
             end += next.len_utf8();
             if let Some(joined) = text[end..].chars().next() {
-                if joined != '\r' && joined != '\n' {
+                // Beside an Arabic letter it only asks for the joined form.
+                if !joined.is_ascii() && !is_rtl_script(joined) {
                     end += joined.len_utf8();
                     continue;
                 }
@@ -484,20 +487,6 @@ fn is_extend(c: char) -> bool {
         // Combining Diacritical Marks & script nonspacing marks
         0x0300..=0x036F
             | 0x0483..=0x0489
-            | 0x0591..=0x05BD
-            | 0x05BF
-            | 0x05C1..=0x05C2
-            | 0x05C4..=0x05C5
-            | 0x05C7
-            | 0x0610..=0x061A
-            | 0x064B..=0x065F
-            | 0x0670
-            | 0x06D6..=0x06DC
-            | 0x06DF..=0x06E4
-            | 0x06E7..=0x06E8
-            | 0x06EA..=0x06ED
-            | 0x0711
-            | 0x0730..=0x074A
             | 0x0900..=0x0903
             | 0x093A..=0x094F
             | 0x0951..=0x0957
@@ -533,5 +522,9 @@ fn is_extend(c: char) -> bool {
             | 0xE0020..=0xE007F
             // Variation Selectors Supplement
             | 0xE0100..=0xE01EF
-    )
+    ) || is_rtl_script(c) && bidi::is_nonspacing(c)
+}
+
+fn is_rtl_script(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFEFC | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
 }

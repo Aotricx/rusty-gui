@@ -87,6 +87,15 @@ def presentation_forms():
     )
 
 
+def pointed():
+    out = []
+    for row in rows("UnicodeData.txt"):
+        code, parts = int(row[0], 16), row[5].split()
+        if 0xFB1D <= code <= 0xFB4E and len(parts) == 2 and parts[0][0] != "<":
+            out.append((int(parts[0], 16), int(parts[1], 16), code))
+    return sorted(out)
+
+
 def table(doc, name, kind, items):
     print(f"\n/// {doc}\n#[rustfmt::skip]\npub(super) static {name}: [{kind}; {len(items)}] = [")
     line = "   "
@@ -115,3 +124,5 @@ table("Arabic letters with their isolated, final, initial and medial forms, 0 fo
       "FORMS", "(u16, u16, u16, u16, u16)", letters)
 table("Alefs with the isolated and final ligature they form after a lam.",
       "LAM_ALEF", "(u16, u16, u16)", ligatures)
+table("Hebrew letters with a point and the character that is both.",
+      "POINTED", "(u16, u16, u16)", pointed())

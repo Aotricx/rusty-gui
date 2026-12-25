@@ -9,6 +9,8 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use super::arabic::joined_at;
+use super::segmentation::grapheme_cluster_end;
 use super::unicode_tables::{BIDI, BRACKETS, MIRRORED};
 
 /// The side a paragraph starts from.
@@ -233,6 +235,26 @@ impl Paragraph {
     pub fn level_at(&self, byte: usize) -> u8 {
         let base = self.direction.level();
         self.levels.get(byte).copied().unwrap_or(base)
+    }
+
+    /// The parts of the paragraph `text` that run in one direction, in the order they are read,
+    /// each of whole letters with their marks.
+    pub(crate) fn parts(&self, text: &str) -> Vec<LevelRun> {
+        let mut parts: Vec<LevelRun> = Vec::new();
+        let mut at = 0;
+        while at < text.len() {
+            let end = grapheme_cluster_end(text, at);
+            let level = self.level_at(at);
+            match parts.last_mut() {
+                Some(part) if part.level == level => part.range.end = end,
+                _ => parts.push(LevelRun {
+                    range: at..end,
+                    level,
+                }),
+            }
+            at = end;
+        }
+        parts
     }
 
     /// The parts of `line`, a range of the paragraph `text` that is shown on one line, from the
@@ -666,7 +688,64 @@ pub fn mirrored(c: char) -> char {
 
 /// Whether `c` only steers the order or the joining of the letters around it.
 pub(crate) fn is_control(c: char) -> bool {
-    class_of(c).opens_isolate()
-        || matches!(class_of(c), LRE | LRO | RLE | RLO | PDF | PDI)
-        || matches!(c, '\u{200C}'..='\u{200F}' | '\u{61C}')
+    is_direction(c) || matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Whether `c` sits on the character before it.
+pub(crate) fn is_nonspacing(c: char) -> bool {
+    class_of(c) == NSM
+}
+
+/// `range` of `text`, which runs in one direction there, as a text that reads the same on its
+/// own: it keeps the direction, and letters at its ends keep the form their neighbours gave them.
+pub(crate) fn alone(text: &str, range: Range<usize>, rtl: bool) -> Cow<'_, str> {
+    let part = &text[range.clone()];
+    if !rtl && !has_rtl(part) {
+        return Cow::Borrowed(part);
+    }
+    let (mut same, mut other, mut controls) = (false, false, false);
+    for c in part.chars() {
+        match class_of(c) {
+            L => (same, other) = (same | !rtl, other | rtl),
+            R | AL => (same, other) = (same | rtl, other | !rtl),
+            // Numbers run from left to right, whatever is around them.
+            EN | AN => other |= rtl,
+            _ => controls |= is_direction(c),
+        }
+    }
+    let [before, after] = [range.start, range.end].map(|at| joined_at(text, at));
+    if same && !other && !controls && !before && !after {
+        return Cow::Borrowed(part);
+    }
+    let (mark, force) = if rtl {
+        ('\u{200F}', "\u{202E}")
+    } else {
+        ('\u{200E}', "\u{202D}")
+    };
+    let mut out = String::with_capacity(part.len() + 16);
+    out.push(mark);
+    if other {
+        out.push_str(force);
+    }
+    if before {
+        out.push('\u{200D}');
+    }
+    out.extend(part.chars().filter(|&c| !is_direction(c)));
+    if after {
+        out.push('\u{200D}');
+    }
+    if other {
+        out.push('\u{202C}');
+        // White space at the end stays inside.
+        out.push(mark);
+    }
+    Cow::Owned(out)
+}
+
+/// Whether `c` only changes the direction of the text around it.
+fn is_direction(c: char) -> bool {
+    let class = class_of(c);
+    class.opens_isolate()
+        || matches!(class, LRE | LRO | RLE | RLO | PDF | PDI)
+        || matches!(c, '\u{200E}' | '\u{200F}' | '\u{61C}')
 }

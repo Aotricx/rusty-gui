@@ -11,9 +11,11 @@
 use crate::cff::{Outlines, Step};
 use crate::font::file::FontFile;
 use crate::pairs::Pairs;
+use crate::shaping::{Glyph, Letter, Plan, Tables};
+use crate::text::arabic::Script;
 use crate::variation::Variation;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Components one compound glyph may expand to, over all nesting levels.
 const MAX_COMPONENTS: usize = 256;
@@ -22,6 +24,9 @@ const MAX_RASTER_SIDE: f32 = 8192.;
 const MAX_RASTER_AREA: f32 = (1 << 24) as f32;
 /// Kerning pairs read from one font.
 const MAX_KERN_PAIRS: usize = 1 << 18;
+
+/// A straight piece of an outline, from one point to another.
+type Line = (f32, f32, f32, f32);
 
 /// A single rasterized anti-aliased glyph bitmap in physical pixels.
 #[derive(Debug, Clone)]
@@ -66,6 +71,8 @@ pub struct TrueTypeFont {
     outlines: Option<Arc<Outlines>>,
     /// Pairs of the `GPOS` table, once [`Self::with_pairs`] has looked for them.
     pairs: Option<Pairs>,
+    /// The lookups of each script, once a word of it was shaped.
+    plans: [OnceLock<Plan>; Script::COUNT],
 }
 
 impl TrueTypeFont {
@@ -168,6 +175,7 @@ impl TrueTypeFont {
             variation: None,
             outlines,
             pairs: None,
+            plans: Default::default(),
             data,
         })
     }
@@ -328,6 +336,7 @@ impl TrueTypeFont {
             variation: Some(variation),
             outlines: self.outlines.clone(),
             pairs: self.pairs.clone(),
+            plans: self.plans.clone(),
             ..*self
         })
     }
@@ -467,7 +476,32 @@ impl TrueTypeFont {
     #[must_use]
     pub fn rasterize(&self, glyph_id: u16, px_size: f32, extra_weight_px: f32) -> RasterGlyph {
         let advance = self.advance_px(glyph_id, px_size);
+        let contours = self.contours(glyph_id, px_size / self.units_per_em());
+        rasterize_contours(contours, advance, extra_weight_px)
+    }
+
+    /// Several glyphs at their distances from the pen, in pixels with up positive, as one
+    /// picture: letters that join have no seams between them.
+    pub(crate) fn rasterize_word(
+        &self,
+        glyphs: &[(u16, f32, f32)],
+        px_size: f32,
+        extra_weight_px: f32,
+    ) -> RasterGlyph {
         let scale = px_size / self.units_per_em();
+        let mut contours = Vec::new();
+        for &(id, x, y) in glyphs {
+            for mut contour in self.contours(id, scale) {
+                for line in &mut contour {
+                    *line = (line.0 + x, line.1 - y, line.2 + x, line.3 - y);
+                }
+                contours.push(contour);
+            }
+        }
+        rasterize_contours(contours, 0., extra_weight_px)
+    }
+
+    fn contours(&self, glyph_id: u16, scale: f32) -> Vec<Vec<Line>> {
         let mut contours = Vec::new();
         if let Some(outlines) = &self.outlines {
             let steps = outlines.draw(&self.data, glyph_id, self.variation.as_ref());
@@ -485,77 +519,33 @@ impl TrueTypeFont {
             let drawn = points.iter().filter(|c| !c.is_empty());
             contours.extend(drawn.map(|c| flatten_contour(c, scale)));
         }
+        contours
+    }
 
-        if contours.iter().all(Vec::is_empty) {
-            return RasterGlyph {
-                width: 0,
-                height: 0,
-                offset_x: 0,
-                offset_y: 0,
-                advance,
-                coverage: Vec::new(),
-            };
-        }
-
-        // Convert contours into pixel coordinates with Y pointing downward from baseline (y = 0).
-        let mut edges: Vec<(f32, f32, f32, f32)> = Vec::new();
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-
-        for segs in contours {
-            for (x0, y0, x1, y1) in segs {
-                min_x = min_x.min(x0).min(x1);
-                max_x = max_x.max(x0).max(x1);
-                min_y = min_y.min(y0).min(y1);
-                max_y = max_y.max(y0).max(y1);
-                if (y0 - y1).abs() > 1e-6 {
-                    edges.push((x0, y0, x1, y1));
-                }
-            }
-        }
-
-        let (w, h) = (max_x - min_x, max_y - min_y);
-        // False for NaN and infinities too.
-        let fits = w <= MAX_RASTER_SIDE
-            && h <= MAX_RASTER_SIDE
-            && w * h <= MAX_RASTER_AREA
-            && min_x.abs() <= 1e6
-            && min_y.abs() <= 1e6;
-        if edges.is_empty() || !fits {
-            return RasterGlyph {
-                width: 0,
-                height: 0,
-                offset_x: 0,
-                offset_y: 0,
-                advance,
-                coverage: Vec::new(),
-            };
-        }
-
-        let pad_right = extra_weight_px.ceil().max(0.0) as i32 + 1;
-        let ix0 = min_x.floor() as i32 - 1;
-        let iy0 = min_y.floor() as i32 - 1;
-        let ix1 = max_x.ceil() as i32 + pad_right;
-        let iy1 = max_y.ceil() as i32 + 1;
-
-        let width = (ix1 - ix0).max(1) as usize;
-        let height = (iy1 - iy0).max(1) as usize;
-        let mut coverage = rasterize_edges_analytical(&edges, ix0, iy0, width, height);
-
-        if extra_weight_px > 0.05 {
-            embolden_horizontal(&mut coverage, width, height, extra_weight_px);
-        }
-
-        RasterGlyph {
-            width: width as u32,
-            height: height as u32,
-            offset_x: ix0,
-            offset_y: iy0,
-            advance: advance + extra_weight_px * 0.45,
-            coverage,
-        }
+    /// The letters of a word as glyphs in the order they are read, in font units.
+    pub(crate) fn shape(&self, letters: &[Letter], script: Script, rtl: bool) -> Vec<Glyph> {
+        let tables = Tables {
+            data: &self.data,
+            gsub: self.table(b"GSUB"),
+            gpos: self.table(b"GPOS"),
+            gdef: self.table(b"GDEF"),
+            design: self.variation.as_ref(),
+        };
+        let plan = self.plans[script as usize].get_or_init(|| tables.plan(script));
+        tables.shape(
+            plan,
+            letters,
+            rtl,
+            |c| self.glyph_index(c),
+            |id| self.advance_px(id, self.units_per_em()),
+            |id| {
+                let (at, _) = self
+                    .glyph_data_range(id)
+                    .filter(|_| self.outlines.is_none())?;
+                let edge = |field| read_i16(&self.data, at + field).map(f32::from);
+                Some((edge(2)? + edge(6)?) * 0.5)
+            },
+        )
     }
 
     /// `true` when `glyph_id` has outline data (empty glyphs such as spaces,
@@ -1002,6 +992,80 @@ fn flatten_quad(
     let r = ((q0.0 + q1.0) * 0.5, (q0.1 + q1.1) * 0.5);
     flatten_quad(p0, q0, r, depth + 1, out);
     flatten_quad(r, q1, p2, depth + 1, out);
+}
+
+/// Paints closed outlines in pixels, with y pointing down from the baseline.
+fn rasterize_contours(contours: Vec<Vec<Line>>, advance: f32, extra_weight_px: f32) -> RasterGlyph {
+    if contours.iter().all(Vec::is_empty) {
+        return RasterGlyph {
+            width: 0,
+            height: 0,
+            offset_x: 0,
+            offset_y: 0,
+            advance,
+            coverage: Vec::new(),
+        };
+    }
+
+    // Convert contours into pixel coordinates with Y pointing downward from baseline (y = 0).
+    let mut edges: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+
+    for segs in contours {
+        for (x0, y0, x1, y1) in segs {
+            min_x = min_x.min(x0).min(x1);
+            max_x = max_x.max(x0).max(x1);
+            min_y = min_y.min(y0).min(y1);
+            max_y = max_y.max(y0).max(y1);
+            if (y0 - y1).abs() > 1e-6 {
+                edges.push((x0, y0, x1, y1));
+            }
+        }
+    }
+
+    let (w, h) = (max_x - min_x, max_y - min_y);
+    // False for NaN and infinities too.
+    let fits = w <= MAX_RASTER_SIDE
+        && h <= MAX_RASTER_SIDE
+        && w * h <= MAX_RASTER_AREA
+        && min_x.abs() <= 1e6
+        && min_y.abs() <= 1e6;
+    if edges.is_empty() || !fits {
+        return RasterGlyph {
+            width: 0,
+            height: 0,
+            offset_x: 0,
+            offset_y: 0,
+            advance,
+            coverage: Vec::new(),
+        };
+    }
+
+    let pad_right = extra_weight_px.ceil().max(0.0) as i32 + 1;
+    let ix0 = min_x.floor() as i32 - 1;
+    let iy0 = min_y.floor() as i32 - 1;
+    let ix1 = max_x.ceil() as i32 + pad_right;
+    let iy1 = max_y.ceil() as i32 + 1;
+
+    let width = (ix1 - ix0).max(1) as usize;
+    let height = (iy1 - iy0).max(1) as usize;
+    let mut coverage = rasterize_edges_analytical(&edges, ix0, iy0, width, height);
+
+    if extra_weight_px > 0.05 {
+        embolden_horizontal(&mut coverage, width, height, extra_weight_px);
+    }
+
+    RasterGlyph {
+        width: width as u32,
+        height: height as u32,
+        offset_x: ix0,
+        offset_y: iy0,
+        advance: advance + extra_weight_px * 0.45,
+        coverage,
+    }
 }
 
 /// Analytical scanline non-zero winding area coverage rasterizer (FreeType / stb_truetype method).
