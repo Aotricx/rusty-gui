@@ -334,3 +334,22 @@ fn files_are_listed_as_people_count_and_going_back_returns_to_the_folder() {
     h.widget.supply_folder("Home/Week 250", vec![]);
     assert!(shown(&mut h).contains(&("Week 250".into(), true)));
 }
+#[test]
+fn the_back_gesture_of_a_phone_walks_out_of_folders_before_it_leaves() {
+    use rusty_gui::platform::portable::PortableHost;
+    let mut h = PortableHost::new(browser(), Theme::default_dark());
+    h.resize(390., 844., 3., true);
+    h.frame();
+    assert!(!h.can_go_back(), "nothing was opened yet");
+    assert!(h.host.widget.open("Workspace/Projects"));
+    assert!(h.host.widget.open("Workspace/Projects/Map.md"));
+    h.host.layout();
+    for (path, file) in [("Workspace/Projects", true), ("Workspace", false)] {
+        assert_eq!(h.host.widget.previewing().is_some(), file);
+        assert!(h.can_go_back());
+        assert!(h.go_back(BackPhase::Done).handled);
+        h.host.layout();
+        assert_eq!(h.host.widget.current_path(), path);
+    }
+    assert!(!h.can_go_back(), "the app itself is next");
+}

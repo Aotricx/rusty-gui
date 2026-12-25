@@ -6,8 +6,8 @@ use super::{
     label,
 };
 use crate::{
-    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
-    LayoutNode, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessActionKind, AccessRole, BackPhase, Canvas, Constraints, CornerRadii, Event,
+    EventResponse, Key, LayoutNode, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     untrusted::{is_path_component, safe_file_name},
 };
 pub use model::{BrowserEntry, BrowserRequest};
@@ -362,6 +362,11 @@ impl FileBrowser {
         self.visit(path);
         true
     }
+    /// Whether the gesture that goes back has something to leave here: the folders, a preview or
+    /// the folder that is shown.
+    fn leaves(&self) -> bool {
+        self.panel || self.preview.is_some() || !self.previous.is_empty()
+    }
     /// Returns to the next directory in browsing history.
     pub fn forward(&mut self) -> bool {
         let Some(path) = self.future.pop() else {
@@ -665,8 +670,12 @@ impl Widget for FileBrowser {
             WidgetRole::Text,
             self.status,
         ));
+        let mut group = Semantics::new(AccessRole::Group).named(&self.path);
+        if self.leaves() {
+            group = group.with_actions(&[AccessActionKind::Back]);
+        }
         LayoutNode::new(self.id, "FileBrowser", WidgetRole::Surface, b)
-            .with_semantics(Semantics::new(AccessRole::Group).named(&self.path))
+            .with_semantics(group)
             .with_children(nodes)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -718,6 +727,16 @@ impl Widget for FileBrowser {
         a: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if let (AccessAction::Back(phase), true) = (a, id == self.id) {
+            if *phase == BackPhase::Done {
+                if std::mem::take(&mut self.panel) {
+                    self.focus = Files;
+                } else {
+                    self.back();
+                }
+            }
+            return EventResponse::HANDLED_REPAINT;
+        }
         let child = self.context(ctx);
         for i in 0..self.parts.len() {
             let part = self.parts[i].0;
