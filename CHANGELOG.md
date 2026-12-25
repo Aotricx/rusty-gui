@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Text size of a phone on the web.** An application in a browser grows with the text size set in iOS, and with the one Chrome tells on Android, as far as the smallest screen allows. The size stays the same while the keyboard is open. Pages with their own style sheet take the rule for `.rg-unit` from `web/gallery.css`.
 - **Choosing files on an iPhone.** The menu of the system opens at the finger. It came at the top of the screen. The store of `web/files.mjs` has `pick`, which gives the chosen files themselves and can take a picture with the camera.
 - **New Folder in the folder dialog on macOS.** `FileDialog::pick_folder` and its variants let a person make the folder on the spot, as on Windows.
 - **macOS in a virtual machine** shows every frame. After a click the old picture could stay until something else on the screen changed.

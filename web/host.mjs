@@ -266,13 +266,16 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         flags=api.rg_insets(0,0,0,0,now);
         draw();
     }
-    let previousSize;
+    let previousSize, wide=0, tall=0;
     function resize() {
         const width=surface.clientWidth, height=surface.clientHeight;
         if(!width || !height || disposed)return;
         // Scale all geometry with the root text preference, keeping at least
         // one compact viewport. Browser page zoom and pinch remain available.
-        const zoom=Math.max(1,Math.min(unit.getBoundingClientRect().width/16,width/320,height/320));
+        // The keyboard of a phone takes height, and letters must not change size with it.
+        if(width!==wide||!coarse.matches)tall=0;
+        wide=width;tall=Math.max(tall,height);
+        const zoom=Math.max(1,Math.min(unit.getBoundingClientRect().width/16,width/320,tall/320));
         const w=Math.round(width/zoom), h=Math.round(height/zoom);
         zoomX=width/w;zoomY=height/h;
         scale=Math.max(1,Math.min(4,(devicePixelRatio||1)*zoom,Math.sqrt(16000000/(w*h))));
