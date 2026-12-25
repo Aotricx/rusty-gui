@@ -324,9 +324,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         return d.held??=!!(send(32,d.x,d.y)&1);
     }
     const under=(x,y)=>nodes.filter(n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
-    const fingers=!touchDrag&&api.rg_touch?touches({api,surface,canvas,apple,labels,point,
-        zoom:()=>[zoomX,zoomY],
-        accept:result=>settle(result,0),
+    const clipboard={
         copy:()=>{if((send(24)&17)===1)keep();},
         cut:()=>{if((send(25)&17)===1)keep();},
         paste:words=>send(23,0,0,0,0,0,words),
@@ -336,7 +334,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         shell:(x,y)=>under(x,y).some(n=>n.role==='Terminal'),
         empty:(x,y)=>under(x,y).some(n=>/TextBox$|SearchBox$/.test(n.role)&&!n.value),
         all:()=>{send(7,0,0,0,0,mac?8:2,'a');send(8,0,0,0,0,mac?8:2,'a');}
+    };
+    const fingers=!touchDrag&&api.rg_touch?touches({api,surface,canvas,apple,labels,point,...clipboard,
+        zoom:()=>[zoomX,zoomY],
+        accept:result=>settle(result,0)
     }):null;
+    const typable=(x,y)=>under(x,y).some(n=>/TextBox$|SearchBox$|^Terminal$/.test(n.role));
+    const clicks=textMenu({surface,canvas,labels,mac,...clipboard,typable,
+        some:()=>(send(24)&17)===1&&api.rg_clip_size()>0,
+        back:()=>(editing?editor:canvas).focus({preventScroll:true})});
     // A pen scrolls on a phone or tablet like a finger. Beside a mouse it draws and selects.
     const finger=e=>fingers&&(e.pointerType==='touch'||e.pointerType==='pen'&&coarse.matches&&
         (e.type==='pointerdown'||fingers.has(e)));
@@ -453,7 +459,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(canvas,'contextmenu',e=>{
         if(fingers&&(fingers.down()||finger(e)))return void e.preventDefault();
         if(drag?.wait){if(hold(drag))e.preventDefault();return;}
-        if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
+        if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1)||clicks.open(e,...point(e)))e.preventDefault();
     });
     on(canvas,'wheel',e=>{
         if(e.ctrlKey)return; // preserve browser zoom
@@ -585,7 +591,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     root.replaceChildren(surface);
     function destroy(){
         if(disposed)return;
-        disposed=true;clearTimeout(wake);fingers?.clear();events.abort();observer.disconnect();clearTimeout(wheelEnd);
+        disposed=true;clearTimeout(wake);fingers?.clear();clicks.close();events.abort();observer.disconnect();clearTimeout(wheelEnd);
         cancelAnimationFrame(scheduled);rest();cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
         finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
@@ -593,6 +599,81 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     try {resize();observer.observe(surface);observer.observe(unit);}
     catch(error){try{destroy();}catch{}throw error;}
     return {destroy};
+}
+
+// The menu a mouse gets for text. What the application draws is a picture to the browser, whose own
+// menu would offer to save that.
+function textMenu({surface,canvas,labels,mac,copy,cut,paste,read,writable,shell,empty,all,typable,some,back}){
+    let menu, off;
+    function close(){
+        if(!menu)return;
+        off.abort();
+        const held=menu.contains(document.activeElement);
+        menu.remove();menu=null;
+        if(held)back();
+    }
+    function open(e,x,y){
+        close();
+        const typed=typable(x,y), marked=writable&&some(), rows=[];
+        const row=(name,key,act)=>rows.push([name,mac?'\u2318'+key:'Ctrl+'+key,act]);
+        if(typed&&marked&&!shell(x,y))row(labels.cut??'Cut','X',cut);
+        if(marked)row(labels.copy??'Copy','C',copy);
+        if(typed&&read)row(labels.paste??'Paste','V',async()=>{
+            try{const words=await read();if(words)paste(words);}
+            catch(error){console.warn('Clipboard read refused',error);}
+        });
+        if(typed&&!shell(x,y)&&!empty(x,y))row(labels.selectAll??'Select all','A',all);
+        if(!rows.length)return false;
+        menu=document.createElement('div');
+        menu.setAttribute('role','menu');
+        menu.setAttribute('aria-label',labels.menu??'Selected text');
+        const [red,green,blue]=canvas.getContext('2d').getImageData(0,0,1,1).data;
+        const dark=red*.3+green*.6+blue*.1<128;
+        Object.assign(menu.style,{position:'absolute',display:'grid',zIndex:'1',minWidth:'168px',padding:'4px',
+            colorScheme:dark?'dark':'light',background:'Canvas',color:'CanvasText',border:'1px solid GrayText',
+            borderRadius:'8px',boxShadow:'0 4px 16px rgb(0 0 0 / .3)',userSelect:'none'});
+        for(const [name,key,act] of rows){
+            const item=document.createElement('button'), hint=document.createElement('span');
+            item.type='button';item.textContent=name;hint.textContent=key;
+            item.setAttribute('role','menuitem');
+            hint.setAttribute('aria-hidden','true');
+            hint.style.opacity='.65';
+            Object.assign(item.style,{font:'13px system-ui',color:'inherit',background:'none',border:'none',borderRadius:'4px',
+                display:'flex',justifyContent:'space-between',gap:'24px',padding:'6px 10px',textAlign:'start',cursor:'default',outline:'none'});
+            // One row is lit, whether a mouse or a key led there.
+            item.addEventListener('focus',()=>Object.assign(item.style,{background:'Highlight',color:'HighlightText'}));
+            item.addEventListener('blur',()=>Object.assign(item.style,{background:'none',color:'inherit'}));
+            item.addEventListener('pointermove',()=>item.focus({preventScroll:true}));
+            item.addEventListener('click',()=>{close();act();});
+            item.append(hint);
+            menu.append(item);
+        }
+        surface.append(menu);
+        const box=surface.getBoundingClientRect();
+        const fit=(at,size,room)=>Math.max(4,at+size+4>room?Math.min(at-size,room-size-4):at)+'px';
+        Object.assign(menu.style,{left:fit(e.clientX-box.left,menu.offsetWidth,surface.clientWidth),
+            top:fit(e.clientY-box.top,menu.offsetHeight,surface.clientHeight)});
+        off=new AbortController();
+        const {signal}=off;
+        // Nothing of this is for the application behind the menu.
+        for(const kind of ['keydown','keyup'])menu.addEventListener(kind,e=>e.stopPropagation(),{signal});
+        menu.addEventListener('contextmenu',e=>e.preventDefault(),{signal});
+        menu.addEventListener('keydown',e=>{
+            const items=[...menu.childNodes], at=items.indexOf(document.activeElement);
+            const to={ArrowDown:at+1,ArrowUp:at-1,Home:0,End:-1}[e.key];
+            if(to!==undefined)items.at(to%items.length).focus();
+            else if(e.key==='Escape'||e.key==='Tab')close();
+            else return;
+            e.preventDefault();
+        },{signal});
+        for(const kind of ['pointerdown','wheel','blur','resize'])globalThis.window?.addEventListener(kind,e=>{
+            // The field behind it loses the keyboard to the menu, which is no reason to close.
+            if(kind==='blur'?e.target===globalThis.window:!menu.contains(e.target))close();
+        },{signal,capture:true,passive:true});
+        menu.childNodes[0].focus({preventScroll:true});
+        return true;
+    }
+    return {open,close};
 }
 
 // Fingers go to Rust as they are, which knows what is under them, and scrolls, holds and selects as
