@@ -256,6 +256,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const from=api.rg_selection(0), to=api.rg_selection(1);
         if(from>=0&&(editor.selectionStart!==from||editor.selectionEnd!==to))editor.setSelectionRange(from,to);
     }
+    // A page and the field in it both have the keyboard. The field comes later.
+    const here=()=>nodes.findLast(n=>n.focused);
     function draw(){
         flags=api.rg_frame();
         const mine=surface.contains(document.activeElement);
@@ -265,14 +267,14 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             const current=api.rg_access_revision();
             if(current!==revision){
                 nodes=JSON.parse(string(api.rg_access(),api.rg_access_size()));
-                const at=nodes.find(n=>n.focused), place=at&&sync.element(at.id);
+                const at=here(), place=at&&sync.element(at.id);
                 giveBack(lent&&lent===place?place:null);
                 sync.focused=at?.id;
                 sync(nodes);revision=current;
             }
             editing=!!(flags&8);
             fingers?.follow();
-            const at=nodes.find(n=>n.focused);
+            const at=here();
             if(editing) {
                 keys(api.rg_editor_kind?.()??0);
                 editor.style.left=api.rg_caret(0)*zoomX+'px';editor.style.top=api.rg_caret(1)*zoomY+'px';
@@ -420,7 +422,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         canvas.setPointerCapture(e.pointerId);
         press(e);
     });
-    on(tree,'pointermove',e=>{if(e.pointerType==='mouse'&&!reading)reachable(false);});
+    // Safari ends a short tap where it began, before the picture has the finger.
+    on(tree,'pointermove',e=>{if(e.pointerType==='mouse'&&!reading)reachable(false);move(e);});
+    on(tree,'pointerup',release);on(tree,'pointercancel',release);
     on(canvas,'pointerdown',press);
     function press(e){
         if(finger(e)){
@@ -453,7 +457,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             if(click.count>1)send(19,x,y,e.button,click.count,mods(e));
         }
     }
-    on(canvas,'pointermove',e=>{
+    on(canvas,'pointermove',move);
+    function move(e){
         if(finger(e))return void fingers.pass(e,1);
         if(!e.isPrimary)return;
         const [x,y]=point(e);
@@ -473,7 +478,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             else send(4,d.x,d.y,dx,dy);
             d.vx=dx/dt;d.vy=dy/dt;d.px=x;d.py=y;d.time=e.timeStamp;
         }else send(1,x,y);
-    });
+    }
     function release(e){
         if(finger(e)){
             fingers.pass(e,e.type==='pointerup'?2:3);

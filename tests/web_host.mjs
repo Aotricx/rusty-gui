@@ -333,6 +333,17 @@ test('the page has a place for news before there is any', async t => {
     assert.ok(places.every(n=>!n.childNodes.length));
 });
 
+test('the field somebody writes in goes by its own name', async t => {
+    const nodes=[item(1,{role:'Group',label:'Page',interactive:false,focused:true}),
+        item(2,{role:'TextBox',label:'City',focused:true,in:1})];
+    const snapshot=new TextEncoder().encode(JSON.stringify(nodes));
+    const f=await fixture(t,()=>0,{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length
+    },snapshot);
+    assert.equal(f.editor.getAttribute('aria-label'),'City');
+});
+
 test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
     const f=await fixture(t,()=>0,{trustedInput:true},undefined,{
@@ -635,7 +646,10 @@ test('the elements are out of the way from the first ordinary touch on', async t
     const target={getBoundingClientRect:()=>({left:0,top:0,right:80,bottom:40})};
     f.tree.handlers.pointerdown({type:'pointerdown',isTrusted:true,target,pointerType:'touch',pointerId:4,
         clientX:12,clientY:9,timeStamp:1000,preventDefault(){}});
-    assert.deepEqual(f.touched,[[5,0,12,9]]);
+    // Safari ends a short tap on the element, though the picture asked for the finger.
+    f.tree.handlers.pointerup({type:'pointerup',isTrusted:true,target,pointerType:'touch',pointerId:4,
+        clientX:12,clientY:9,timeStamp:1060,preventDefault(){}});
+    assert.deepEqual(f.touched,[[5,0,12,9],[5,2,12,9]]);
     assert.equal(f.tree.style.pointerEvents,'');
 });
 
