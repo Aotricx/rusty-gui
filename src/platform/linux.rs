@@ -226,7 +226,7 @@ pub(in crate::platform) mod desktop {
         }
 
         /// Whether the window is a transparent overlay panel.
-        fn is_panel(&self) -> bool {
+        pub(in crate::platform) fn is_panel(&self) -> bool {
             matches!(self.kind, crate::window::WindowKind::Panel(_))
         }
 
@@ -238,8 +238,14 @@ pub(in crate::platform) mod desktop {
             )
         }
 
+        /// How many pixels it is wide and high.
+        pub(in crate::platform) fn size_in_pixels(&self) -> (u32, u32) {
+            let pixmap = &self.surface.pixmap;
+            (pixmap.width, pixmap.height)
+        }
+
         /// Pixels per point.
-        fn scale(&self) -> f32 {
+        pub(in crate::platform) fn scale(&self) -> f32 {
             self.surface.pixmap.scale_factor
         }
 
@@ -253,6 +259,13 @@ pub(in crate::platform) mod desktop {
             self.tracker.reset();
             self.invalidate();
             Ok(())
+        }
+
+        /// Draws with `scale` pixels for a point in the window as large as it is.
+        pub(in crate::platform) fn set_scale_in_place(&mut self, scale: f32) -> Result<(), String> {
+            let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
+            self.set_scale(scale)?;
+            self.resize(w, h)
         }
 
         pub(in crate::platform) fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
@@ -738,6 +751,10 @@ pub(in crate::platform) mod desktop {
         // The system counts a window in pixels.
         host.resize(600, 300)?;
         assert_eq!(host.size(), Size::new(400., 200.));
+        // GNOME and Plasma resize a window themselves, before they tell the new scale.
+        host.set_scale_in_place(3.)?;
+        assert_eq!(host.size(), Size::new(200., 100.));
+        assert_eq!(host.paint_damage().0, 600);
         Ok(())
     }
 
@@ -1026,7 +1043,9 @@ pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
 }
 
 #[cfg(target_os = "linux")]
-pub use x11::{X11WindowExecutor, run_window, run_windows};
+pub(in crate::platform) use x11::parent_window;
+#[cfg(target_os = "linux")]
+pub use x11::{X11WindowExecutor, finish_startup, run_window, run_windows};
 
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -1035,10 +1054,16 @@ mod frame;
 
 #[cfg(target_os = "linux")]
 mod x11 {
+    use std::time::{Duration, Instant};
     // `tests/platform_backends.rs` reads this file from another folder, where rustfmt misses the
     // module: format it by its name.
     #[rustfmt::skip]
     mod drop;
+    #[rustfmt::skip]
+    mod shadow;
+    #[rustfmt::skip]
+    mod startup;
+    pub use startup::finish_startup;
 
     use super::{
         clamp_surface,
@@ -1061,10 +1086,12 @@ mod x11 {
         scene::Scene,
         window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
+    use std::cell::RefCell;
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
     use std::rc::Rc;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::mpsc::{Receiver, TryRecvError};
 
     type Handle = *mut c_void;
@@ -1171,6 +1198,15 @@ mod x11 {
         same_screen: i32,
     }
 
+    /// `XFocusChangeEvent`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Focus {
+        header: Header,
+        mode: i32,
+        detail: i32,
+    }
+
     /// `XCrossingEvent`. Unlike the other input events it has its state at the end.
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -1245,6 +1281,7 @@ mod x11 {
         header: Header,
         input: Input,
         crossing: Crossing,
+        focus: Focus,
         expose: Expose,
         configure: Configure,
         client: Client,
@@ -1304,6 +1341,8 @@ mod x11 {
         XMapWindow(Handle, Xid) -> i32;
         XCreateGC(Handle, Xid, c_ulong, Handle) -> Handle;
         XFreeGC(Handle, Handle) -> i32;
+        XCreatePixmap(Handle, Xid, u32, u32, u32) -> Xid;
+        XFreePixmap(Handle, Xid) -> i32;
         XCreateImage(Handle, Handle, u32, i32, i32, *mut c_char, u32, u32, i32, i32) -> *mut Image;
         XPutImage(Handle, Xid, Handle, *mut Image, i32, i32, i32, i32, u32, u32) -> i32;
         XDestroyImage(*mut Image) -> i32;
@@ -1329,6 +1368,7 @@ mod x11 {
         XMoveWindow(Handle, Xid, i32, i32) -> i32;
         XResizeWindow(Handle, Xid, u32, u32) -> i32;
         XRaiseWindow(Handle, Xid) -> i32;
+        XGetGeometry(Handle, Xid, *mut Xid, *mut i32, *mut i32, *mut u32, *mut u32, *mut u32, *mut u32) -> i32;
         XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
         XTranslateCoordinates(Handle, Xid, Xid, i32, i32, *mut i32, *mut i32, *mut Xid) -> i32;
         XSetErrorHandler(Option<unsafe extern "C" fn(Handle, *mut c_void) -> c_int>) -> *mut c_void;
@@ -1451,10 +1491,55 @@ mod x11 {
         }
     }
 
+    /// News about the monitors (libXrandr). A desktop writes its work area before the server has
+    /// the monitor that came or went, so the work area alone leads to half of the new layout.
+    struct Monitors {
+        _library: Library,
+        update: unsafe extern "C" fn(*mut XEvent) -> i32,
+        /// The number of its first event, `RRScreenChangeNotify`.
+        changed: i32,
+    }
+
+    impl Monitors {
+        fn watch(display: Handle, root: Xid) -> Option<Self> {
+            type Query = unsafe extern "C" fn(Handle, *mut i32, *mut i32) -> i32;
+            type Select = unsafe extern "C" fn(Handle, Xid, i32);
+            let library = Library::open(&[c"libXrandr.so.2", c"libXrandr.so"])?;
+            let query: Query = library.symbol(c"XRRQueryExtension")?;
+            let select: Select = library.symbol(c"XRRSelectInput")?;
+            let (mut changed, mut error) = (0, 0);
+            // SAFETY: the signatures of libXrandr, on a live connection.
+            unsafe {
+                if query(display, &mut changed, &mut error) == 0 {
+                    return None;
+                }
+                select(display, root, 1); // RRScreenChangeNotifyMask
+            }
+            Some(Self {
+                update: library.symbol(c"XRRUpdateConfiguration")?,
+                changed,
+                _library: library,
+            })
+        }
+
+        /// Whether `event` says that the monitors are different. Xlib then knows the new size.
+        fn heard(&self, event: &XEvent) -> bool {
+            // SAFETY: every event starts with its kind, and the call only reads the event.
+            unsafe {
+                let mine = event.kind == self.changed;
+                if mine {
+                    (self.update)(std::ptr::from_ref(event).cast_mut());
+                }
+                mine
+            }
+        }
+    }
+
     /// One connection to the X server, shared by every window of the application.
     struct Conn {
         x: Xlib,
         xext: Option<Xext>,
+        monitors: Option<Monitors>,
         symbols: Option<KeySymbols>,
         display: Handle,
         screen: i32,
@@ -1470,6 +1555,7 @@ mod x11 {
         ping: Xid,
         /// Settings of the whole screen, the scale among them.
         resources: Xid,
+        work_area: Xid,
         state: Xid,
         maximized: [Xid; 2],
         fullscreen: Xid,
@@ -1567,10 +1653,10 @@ mod x11 {
                     (1 << 17) | (1 << 22),
                 );
                 let atom = |name: &std::ffi::CStr| (x.XInternAtom)(display, name.as_ptr(), 0);
-                x11_scale::refresh();
-                Ok(Rc::new(Self {
+                let conn = Self {
                     ping: atom(c"_NET_WM_PING"),
                     resources: atom(c"RESOURCE_MANAGER"),
+                    work_area: atom(c"_NET_WORKAREA"),
                     state: atom(c"_NET_WM_STATE"),
                     maximized: [
                         atom(c"_NET_WM_STATE_MAXIMIZED_VERT"),
@@ -1579,6 +1665,7 @@ mod x11 {
                     fullscreen: atom(c"_NET_WM_STATE_FULLSCREEN"),
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
+                    monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
                     symbols: KeySymbols::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
@@ -1591,7 +1678,10 @@ mod x11 {
                     manager: std::cell::Cell::new(0),
                     display,
                     x,
-                }))
+                };
+                conn.wait_for_desktop();
+                x11_scale::refresh();
+                Ok(Rc::new(conn))
             }
         }
     }
@@ -1606,18 +1696,75 @@ mod x11 {
                 // SAFETY: plain calls on a live connection.
                 let area = unsafe {
                     let name = (self.x.XInternAtom)(self.display, c"_NET_WORKAREA".as_ptr(), 0);
+                    let screen = (
+                        (self.x.XDisplayWidth)(self.display, self.screen),
+                        (self.x.XDisplayHeight)(self.display, self.screen),
+                    );
                     match self.longs(self.root, name).get(2..4) {
-                        Some(&[w, h]) if w > 0 && h > 0 => (w as i32, h as i32),
-                        _ => (
-                            (self.x.XDisplayWidth)(self.display, self.screen),
-                            (self.x.XDisplayHeight)(self.display, self.screen),
-                        ),
+                        // KWin may still count in an earlier, larger scale.
+                        Some(&[w, h]) if w > 0 && h > 0 => {
+                            (screen.0.min(w as i32), screen.1.min(h as i32))
+                        }
+                        _ => screen,
                     }
                 };
                 width = width.min(area.0.max(1));
                 height = height.min(area.1.max(1));
             }
             (width as u32, height as u32)
+        }
+
+        /// Whether the window manager is Mutter (GNOME) or made from it: only those tell a window
+        /// at which edges it is snapped.
+        fn is_mutter(&self) -> bool {
+            // SAFETY: plain calls on a live connection.
+            unsafe {
+                let atom =
+                    |name: &std::ffi::CStr| (self.x.XInternAtom)(self.display, name.as_ptr(), 0);
+                self.longs(self.root, atom(c"_NET_SUPPORTED"))
+                    .contains(&atom(c"_GTK_EDGE_CONSTRAINTS"))
+            }
+        }
+    }
+
+    /// How small and large a window can get, in points.
+    #[derive(Clone, Copy)]
+    struct Limits {
+        /// Whether the program says where the window opens.
+        placed: bool,
+        min: Option<crate::Size>,
+        max: Option<crate::Size>,
+    }
+
+    impl Limits {
+        fn of(settings: &WindowSettings) -> Self {
+            let size = crate::Size::new(settings.width as f32, settings.height as f32);
+            let fixed = (!settings.resizable).then_some(size);
+            Self {
+                placed: settings.position.is_some(),
+                min: settings.min_size.or(fixed),
+                max: fixed.filter(|_| !matches!(settings.kind, WindowKind::Panel(_))),
+            }
+        }
+
+        /// The same for the window manager, which counts in pixels.
+        fn hints(&self, pixels: impl Fn(f32) -> i32) -> SizeHints {
+            const POSITION: c_long = 1 | (1 << 2); // by the person and by the program
+            const MIN: c_long = 1 << 4;
+            const MAX: c_long = 1 << 5;
+            let mut hints = SizeHints::default();
+            if self.placed {
+                hints.flags |= POSITION;
+            }
+            if let Some(min) = self.min {
+                hints.flags |= MIN;
+                (hints.min_width, hints.min_height) = (pixels(min.width), pixels(min.height));
+            }
+            if let Some(max) = self.max {
+                hints.flags |= MAX;
+                (hints.max_width, hints.max_height) = (pixels(max.width), pixels(max.height));
+            }
+            hints
         }
     }
 
@@ -1631,6 +1778,9 @@ mod x11 {
         colormap: Xid,
         /// Whether the window is cut to what it draws ([`Window::cut_out`]).
         cut: std::cell::Cell<bool>,
+        limits: Limits,
+        /// The shadow handed to the window manager while the window has no frame of its.
+        shadow: RefCell<Option<shadow::Shadow>>,
     }
 
     /// The parts of a picture that are more seen than seen through, as `XRectangle`s. Equal rows
@@ -1672,6 +1822,7 @@ mod x11 {
 
     impl Drop for Window {
         fn drop(&mut self) {
+            let _ = TYPED_IN.compare_exchange(self.id, 0, Relaxed, Relaxed);
             // Null/zero handles also cover partial initialization.
             unsafe {
                 if !self.gc.is_null() {
@@ -1719,6 +1870,8 @@ mod x11 {
                     depth: (x.XDefaultDepth)(display, c.screen) as u32,
                     colormap: 0,
                     cut: std::cell::Cell::new(false),
+                    limits: Limits::of(settings),
+                    shadow: RefCell::new(None),
                 };
                 let id = if panel.is_some() {
                     let mut info = std::mem::zeroed::<VisualInfo>();
@@ -1758,7 +1911,7 @@ mod x11 {
                 window.id = id;
                 window.set_title(&settings.title);
                 window.identify();
-                window.set_sizes(settings);
+                window.set_sizes();
                 let mut protocols = [c.delete, c.ping];
                 (x.XSetWMProtocols)(display, id, protocols.as_mut_ptr(), 2);
                 window.take_drops();
@@ -1774,11 +1927,15 @@ mod x11 {
                         window.set_click_through(style.click_through);
                     }
                     None => {
-                        window.decorate(settings.chrome.is_custom());
+                        window.frame(settings.chrome.is_custom());
                         window.set_input_hint(true);
                     }
                 }
+                let start = panel.is_none().then(|| window.take_start()).flatten();
                 (x.XMapWindow)(display, id);
+                if let Some(start) = start {
+                    window.end_start(start);
+                }
                 if settings.position.is_some() {
                     // Some window managers place a new window; ask again once it is mapped.
                     (x.XMoveWindow)(display, id, at.0, at.1);
@@ -1840,30 +1997,31 @@ mod x11 {
         }
 
         /// Tells the window manager the smallest size, and that a position was chosen.
-        fn set_sizes(&self, settings: &WindowSettings) {
-            const POSITION: c_long = 1 | (1 << 2); // by the person and by the program
-            const MIN: c_long = 1 << 4;
-            const MAX: c_long = 1 << 5;
-            let (width, height) = (settings.width as f32, settings.height as f32);
-            let mut hints = SizeHints::default();
-            if settings.position.is_some() {
-                hints.flags |= POSITION;
-            }
-            let min = settings
-                .min_size
-                .or_else(|| (!settings.resizable).then_some(crate::Size::new(width, height)));
-            if let Some(min) = min {
-                hints.flags |= MIN;
-                hints.min_width = x11_scale::pixels(min.width);
-                hints.min_height = x11_scale::pixels(min.height);
-            }
-            if !settings.resizable && !matches!(settings.kind, WindowKind::Panel(_)) {
-                hints.flags |= MAX;
-                hints.max_width = x11_scale::pixels(width);
-                hints.max_height = x11_scale::pixels(height);
-            }
+        fn set_sizes(&self) {
+            let mut hints = self.limits.hints(x11_scale::pixels);
             // SAFETY: Xlib copies the hints.
             unsafe { (self.c.x.XSetWMNormalHints)(self.c.display, self.id, &mut hints) };
+        }
+
+        /// How many pixels the window really has.
+        fn real_size(&self) -> Option<(u32, u32)> {
+            let (mut root, mut x, mut y) = (0, 0, 0);
+            let (mut w, mut h, mut border, mut depth) = (0, 0, 0, 0);
+            // SAFETY: Xlib fills the results.
+            let known = unsafe {
+                (self.c.x.XGetGeometry)(
+                    self.c.display,
+                    self.id,
+                    &mut root,
+                    &mut x,
+                    &mut y,
+                    &mut w,
+                    &mut h,
+                    &mut border,
+                    &mut depth,
+                )
+            };
+            (known != 0).then_some((w, h))
         }
 
         /// Whether the window wants the keyboard.
@@ -2068,6 +2226,15 @@ mod x11 {
             }
         }
 
+        /// Leaves the frame to the window manager, or takes it over with its shadow.
+        fn frame(&self, custom: bool) {
+            self.decorate(custom);
+            let mut shadow = self.shadow.borrow_mut();
+            if custom && shadow.is_none() {
+                *shadow = self.cast_shadow();
+            }
+        }
+
         fn client_message(&self, target: Xid, kind: &std::ffi::CStr, data: [c_long; 5]) {
             let mut event = XEvent {
                 client: Client {
@@ -2121,7 +2288,7 @@ mod x11 {
                 self.set_title(&title);
             }
             if let Some(chrome) = updates.chrome {
-                self.decorate(chrome.is_custom());
+                self.frame(chrome.is_custom());
             }
             let mut close = false;
             for control in updates.controls {
@@ -2358,6 +2525,53 @@ mod x11 {
     const PROPERTY_NOTIFY: i32 = 28;
     const SELECTION_NOTIFY: i32 = 31;
     const CLIENT_MESSAGE: i32 = 33;
+    /// The window of this program that had the keyboard last, 0 when it is gone.
+    static TYPED_IN: AtomicU64 = AtomicU64::new(0);
+
+    /// What a dialog of the desktop is told about the window it belongs to, so that it stays in
+    /// front of it (`parent_window` of the portals). Empty without a window.
+    pub(in crate::platform) fn parent_window() -> String {
+        match TYPED_IN.load(Relaxed) {
+            0 => String::new(),
+            id => format!("x11:{id:x}"),
+        }
+    }
+
+    /// How long after a change of the size or the scale the other one belongs to it.
+    const FRESH: Duration = Duration::from_secs(2);
+
+    /// The size a window had before the changes that came just now.
+    #[derive(Default)]
+    struct Settled(Option<((u32, u32), Instant)>);
+
+    impl Settled {
+        /// It was `old` large and has another size since `now`.
+        fn changed(&mut self, old: (u32, u32), now: Instant) {
+            if self.0.is_none_or(|(_, at)| now - at > FRESH) {
+                self.0 = Some((old, now));
+            }
+        }
+
+        /// The size to scale at `now`, when it is `current` large. Plasma resizes a panel for a
+        /// new scale before it tells the scale, sometimes back again to the smallest size of the
+        /// old scale, and sometimes not at all.
+        fn take(&mut self, current: (u32, u32), now: Instant) -> (u32, u32) {
+            match self.0.take() {
+                Some((size, at)) if now - at <= FRESH => size,
+                _ => current,
+            }
+        }
+    }
+
+    /// Whether a focus event only says that the pointer stands on the window while the focus moves
+    /// between others (`NotifyPointer`). A panel that never had the focus gets a pair of them when
+    /// its menu closes, and would count as left from then on.
+    fn passes_by(event: &XEvent) -> bool {
+        const POINTER: i32 = 5;
+        // SAFETY: the kind says which event it is.
+        unsafe { matches!(event.kind, FOCUS_IN | FOCUS_OUT) && event.focus.detail == POINTER }
+    }
+
     /// Tells the widgets whether typing goes to their window. A window that leaves the screen under
     /// the pointer hears that it has the focus because the pointer is there, just before it leaves
     /// or just after. So leaving counts as losing the focus, and none comes until it is back.
@@ -2472,6 +2686,12 @@ mod x11 {
         exposed: Vec<Expose>,
         /// Where the window stands on the screen, until it moves.
         origin: Option<Point>,
+        /// How many pixels it had before its size changed just now.
+        settled: Settled,
+        /// The size the window manager last told without giving it.
+        told: Option<(u32, u32)>,
+        /// When the scale of the desktop last changed.
+        rescaled: Option<Instant>,
         resizable: bool,
         maximized: bool,
         fullscreen: bool,
@@ -2535,8 +2755,43 @@ mod x11 {
             unsafe { (self.window.c.x.XFlush)(self.window.c.display) };
         }
 
+        /// GNOME announces the size for a new scale to a window without its frame and does not
+        /// give it. Asking for that size changes nothing, since it takes it for done, so ask for
+        /// another one before.
+        fn take_told_size(&mut self) {
+            // The announcement can come before the news of the scale and wait here for it.
+            if self.rescaled.is_none_or(|at| at.elapsed() > FRESH) {
+                return;
+            }
+            let Some(told) = self.told.take() else { return };
+            if self.window.real_size().is_none_or(|real| real == told) {
+                return;
+            }
+            self.rescaled = None;
+            let c = &self.window.c;
+            for more in [1, 0] {
+                // SAFETY: a plain call on a live connection and window.
+                unsafe {
+                    (c.x.XResizeWindow)(c.display, self.window.id, told.0 + more, told.1 + more);
+                }
+            }
+        }
+
         /// The person changed the scale of the desktop.
         fn rescale(&mut self, scale: f32) -> Result<(), String> {
+            self.window.set_sizes();
+            self.rescaled = Some(Instant::now());
+            // A Wayland desktop has resized its windows by now, and any desktop decides how
+            // large a maximized one is. Doing it here too would scale them twice. What it did with
+            // a panel differs too much to build on.
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+            let (w, h) = self
+                .settled
+                .take(self.host.size_in_pixels(), Instant::now());
+            if self.maximized || self.fullscreen || (wayland && !self.host.is_panel()) {
+                return self.host.set_scale_in_place(scale);
+            }
+            self.host.resize(w, h)?;
             self.host.set_scale(scale)?;
             let size = self.host.size();
             let c = &self.window.c;
@@ -2590,6 +2845,26 @@ mod x11 {
         }
     }
 
+    fn apart(a: (i32, i32), b: (i32, i32)) -> i32 {
+        (a.0 - b.0).abs().max((a.1 - b.1).abs())
+    }
+
+    /// Where a window pressed at `press` is held while the pointer is at `now`, and how far it must
+    /// go first to have that place under the pointer. `near` is for Mutter: it only moves a window
+    /// when the pointer is within 64 pixels of the place, and the pointer goes on while the request
+    /// is on its way. After a quick pull the window therefore catches up by itself and follows from
+    /// `now` on. Others take any place, and Plasma would forget the size a snapped window had.
+    fn hold(
+        press: (i32, i32),
+        now: (i32, i32),
+        near: impl FnOnce() -> bool,
+    ) -> ((i32, i32), Option<(i32, i32)>) {
+        if apart(press, now) <= 24 || !near() {
+            return (press, None);
+        }
+        (now, Some((now.0 - press.0, now.1 - press.1)))
+    }
+
     impl Slot {
         /// Handles what concerns the window rather than its content: its edges, its title bar in
         /// motion, closing and things dragged onto it. Returns whether the event ends here.
@@ -2605,10 +2880,22 @@ mod x11 {
                             self.grip = None;
                         }
                         if let Some((x, y)) = self.grip {
-                            let far = (input.root_x - x).abs().max((input.root_y - y).abs());
-                            if far > x11_scale::pixels(3.) {
+                            let now = (input.root_x, input.root_y);
+                            if apart((x, y), now) > x11_scale::pixels(3.) {
                                 self.grip = None;
-                                self.window.follow_pointer((x, y), 8);
+                                let mutter = || self.window.c.is_mutter();
+                                let (at, behind) = hold((x, y), now, mutter);
+                                // The window manager gives a maximized one its place.
+                                if let Some((dx, dy)) = behind.filter(|_| !self.maximized) {
+                                    let c = &self.window.c;
+                                    (c.x.XMoveWindow)(
+                                        c.display,
+                                        self.window.id,
+                                        now.0 - input.x + dx,
+                                        now.1 - input.y + dy,
+                                    );
+                                }
+                                self.window.follow_pointer(at, 8);
                             }
                             return true;
                         }
@@ -2796,6 +3083,9 @@ mod x11 {
                 exposed: Vec::new(),
                 origin: None,
                 resizable,
+                settled: Settled::default(),
+                told: None,
+                rescaled: None,
                 maximized: false,
                 fullscreen: false,
                 edge: None,
@@ -2910,13 +3200,31 @@ mod x11 {
                     slot.host.update_motion(reduced);
                     if scale != before {
                         slot.rescale(scale)?;
+                        slot.host.dispatch(Event::ScreensChanged);
                     }
+                }
+                return Ok(());
+            }
+            // Desktops write it again for every screen and panel that comes, goes or moves.
+            // SAFETY: the kind says which event it is.
+            let moved = unsafe {
+                event.kind == PROPERTY_NOTIFY
+                    && target == self.conn.root
+                    && event.property.atom == self.conn.work_area
+            };
+            let monitors = self.conn.monitors.as_ref();
+            if moved || monitors.is_some_and(|m| m.heard(event)) {
+                for slot in &mut self.slots {
+                    slot.host.dispatch(Event::ScreensChanged);
                 }
                 return Ok(());
             }
             let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
                 return Ok(());
             };
+            if passes_by(event) {
+                return Ok(());
+            }
             // The text being composed belongs to the field it was typed in, so it is settled before
             // a click or another window takes the focus.
             let mut acts = Vec::new();
@@ -2953,6 +3261,8 @@ mod x11 {
                 a11y,
                 grip,
                 off_screen,
+                settled,
+                told,
                 ..
             } = slot;
             unsafe {
@@ -2962,7 +3272,12 @@ mod x11 {
                         let e = event.configure;
                         if e.width > 0 && e.height > 0 {
                             let (w, h) = clamp_surface(e.width as u32, e.height as u32);
+                            let old = host.size_in_pixels();
+                            if old != (w, h) {
+                                settled.changed(old, Instant::now());
+                            }
                             host.resize(w, h)?;
+                            *told = (e.header.sent != 0).then_some((w, h));
                         }
                         if let Some(adapter) = a11y {
                             adapter.set_window_origin(window.origin());
@@ -2973,6 +3288,10 @@ mod x11 {
                             *last = None;
                         }
                         follow_focus(host, off_screen, event.kind);
+                        // A window that only comes on the screen, such as a panel, has not got it.
+                        if event.kind == FOCUS_IN && !host.input.blurred {
+                            TYPED_IN.store(window.id, Relaxed);
+                        }
                     }
                     MOTION => {
                         host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
@@ -3080,6 +3399,7 @@ mod x11 {
                     self.route(&event)?;
                     stirred = true;
                 }
+                self.slots.iter_mut().for_each(Slot::take_told_size);
                 stirred |= self.hear();
                 // A new frame can move the caret too, as when a font finishes loading.
                 stirred |= self.service()?;
@@ -3213,7 +3533,7 @@ mod x11 {
                     );
                 }
                 WindowAction::SetChrome(chrome) => {
-                    slot.window.decorate(chrome.is_custom());
+                    slot.window.frame(chrome.is_custom());
                     slot.host.set_chrome(chrome);
                     flush();
                 }
@@ -3322,6 +3642,83 @@ mod x11 {
                 }
                 assert_eq!(host.input.blurred, blurred, "{events:?}");
             }
+        }
+
+        #[test]
+        fn a_window_can_get_as_small_after_a_change_of_the_scale() {
+            let settings = WindowSettings {
+                min_size: Some(crate::Size::new(820., 480.)),
+                ..WindowSettings::default()
+            };
+            let limits = Limits::of(&settings);
+            let at = |scale: f32| limits.hints(|points| (points * scale) as i32);
+            assert_eq!((at(2.).min_width, at(2.).min_height), (1640, 960));
+            assert_eq!((at(1.).min_width, at(1.).min_height), (820, 480));
+            assert_eq!(at(1.).flags, 1 << 4, "it has no largest size");
+        }
+
+        #[test]
+        fn a_quick_pull_at_the_title_bar_moves_the_window_too() {
+            assert_eq!(
+                hold((700, 60), (706, 61), || true),
+                ((700, 60), None),
+                "where it was pressed"
+            );
+            assert_eq!(
+                hold((700, 60), (820, 54), || true),
+                ((820, 54), Some((120, -6))),
+                "under the pointer, with the window as far along"
+            );
+            assert_eq!(
+                hold((700, 60), (820, 54), || false),
+                ((700, 60), None),
+                "Plasma moves it by itself, and a snapped one gets its size back"
+            );
+        }
+
+        #[test]
+        fn a_panel_is_scaled_from_the_size_it_had_before_the_desktop_scaled_it() {
+            let (small, large) = ((230, 204), (345, 306));
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            // The sizes Plasma gives before it tells the scale, and what the panel had before.
+            for (given, had) in [
+                (vec![(small, large)], small),
+                (vec![(large, small)], large),
+                (vec![(large, small), (small, large)], large),
+                (vec![], large),
+            ] {
+                let mut settled = Settled::default();
+                for (i, (old, _)) in given.iter().enumerate() {
+                    settled.changed(*old, at(i as u64 * 10));
+                }
+                let now = given.last().map_or(large, |(_, new)| *new);
+                assert_eq!(settled.take(now, at(400)), had, "{given:?}");
+            }
+            // The person opened the panel a while ago: that has nothing to do with the scale.
+            let mut settled = Settled::default();
+            settled.changed(small, at(0));
+            assert_eq!(settled.take(large, at(9_000)), large);
+        }
+
+        #[test]
+        fn a_panel_under_the_pointer_stays_alive_when_its_menu_closes() {
+            let event = |kind, detail| XEvent {
+                focus: Focus {
+                    header: Header {
+                        kind,
+                        serial: 0,
+                        sent: 0,
+                        display: null_mut(),
+                        window: 1,
+                    },
+                    mode: 0,
+                    detail,
+                },
+            };
+            // What the server tells the panel (5, by the pointer) and the window (3) then.
+            assert!(passes_by(&event(FOCUS_IN, 5)) && passes_by(&event(FOCUS_OUT, 5)));
+            assert!(!passes_by(&event(FOCUS_IN, 3)) && !passes_by(&event(FOCUS_OUT, 3)));
         }
 
         #[test]

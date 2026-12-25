@@ -6,6 +6,7 @@
 use super::dbus::{Connection, Message, Value};
 use std::{
     process::{Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
@@ -20,6 +21,49 @@ pub fn prefers_dark() -> Option<bool> {
     let bus = Connection::session().ok();
     bus.and_then(|bus| dark(|space, key| portal(&bus, space, key)))
         .or_else(|| dark(gsettings))
+}
+
+/// Calls `changed` whenever the desktop may have switched between light and dark, for as long as
+/// the answer is kept. `None` when the desktop has nobody who would say so.
+///
+/// `changed` runs on a thread of its own and must not wait: ask [`prefers_dark`] on another one.
+#[must_use]
+pub fn watch(changed: impl Fn() + Send + Sync + 'static) -> Option<Watch> {
+    watch_on(Connection::session().ok()?, changed)
+}
+
+/// Keeps [`watch`] going. Dropping it ends it.
+pub struct Watch {
+    _bus: Connection,
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch").finish_non_exhaustive()
+    }
+}
+
+fn watch_on(bus: Connection, changed: impl Fn() + Send + Sync + 'static) -> Option<Watch> {
+    const SETTINGS: &str = "org.freedesktop.portal.Settings";
+    bus.on_signal(Arc::new(move |said| {
+        let word = |i: usize| said.body.get(i).and_then(Value::as_str);
+        if said.interface.as_deref() == Some(SETTINGS)
+            && said.member.as_deref() == Some("SettingChanged")
+            && matches!(word(1), Some("color-scheme" | "gtk-theme"))
+        {
+            changed();
+        }
+    }));
+    let rule = format!("type='signal',interface='{SETTINGS}',member='SettingChanged'");
+    let ask = Message::method_call(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "AddMatch",
+    )
+    .with_body(vec![Value::str(rule)]);
+    bus.call(ask, PATIENCE).ok()?;
+    Some(Watch { _bus: bus })
 }
 
 /// The answer from settings read with `read`.
@@ -106,5 +150,34 @@ mod tests {
             let found = dark(|space, key| portal(&client, space, key));
             assert_eq!(found, wanted, "{scheme:?} {theme}");
         }
+    }
+
+    #[test]
+    fn a_switch_between_light_and_dark_is_heard_at_once() {
+        let bus = FakeBus::start().expect("bus");
+        let client = Connection::connect_address(&bus.address()).expect("client");
+        let (tell, heard) = std::sync::mpsc::channel();
+        let watch = watch_on(client, move || {
+            let _ = tell.send(());
+        });
+        assert!(watch.is_some());
+        let says = |space: &str, key: &str| {
+            let path = "/org/freedesktop/portal/desktop";
+            let interface = "org.freedesktop.portal.Settings";
+            let value = Value::variant(Value::U32(1));
+            bus.emit(
+                Message::signal(path, interface, "SettingChanged").with_body(vec![
+                    Value::str(space),
+                    Value::str(key),
+                    value,
+                ]),
+            );
+        };
+        says("org.gnome.desktop.interface", "clock-format");
+        says("org.freedesktop.appearance", "color-scheme");
+        heard.recv_timeout(Duration::from_secs(10)).expect("heard");
+        drop(watch);
+        // Only the one that matters was passed on.
+        assert!(heard.recv_timeout(Duration::from_secs(10)).is_err());
     }
 }

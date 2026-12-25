@@ -90,14 +90,19 @@ const CANDIDATES: &[&str] = &[
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     // Linux modern sans-serif UI fonts (Inter / Adwaita Sans, Noto, Liberation, DejaVu)
     "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+    "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
     "/usr/share/fonts/inter/Inter-Regular.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
     "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
     "/System/Library/Fonts/Apple Symbols.ttf",
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
     "/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc",
@@ -143,6 +148,18 @@ const MONO_CANDIDATES: &[&[&str]] = &[
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
     ],
     &[
+        "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+        "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-Oblique.ttf",
+        "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-BoldOblique.ttf",
+    ],
+    &[
+        "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf",
+        "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Bold.ttf",
+        "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Italic.ttf",
+        "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-BoldItalic.ttf",
+    ],
+    &[
         "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansMono-Bold.ttf",
     ],
@@ -174,8 +191,28 @@ const MONO_CANDIDATES: &[&[&str]] = &[
     ],
 ];
 
-static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
-    [const { OnceLock::new() }; CANDIDATES.len()];
+/// One more than the known places: the last one is looked for when none of them has a file.
+const PLACES: usize = CANDIDATES.len() + 1;
+
+static FACES: [OnceLock<Option<TrueTypeFont>>; PLACES] = [const { OnceLock::new() }; PLACES];
+
+/// The file and face number of built-in candidate `index`.
+fn candidate(index: usize) -> Option<(&'static Path, usize)> {
+    static FOUND: OnceLock<Option<(std::path::PathBuf, usize)>> = OnceLock::new();
+    if let Some(path) = CANDIDATES.get(index) {
+        return Some((Path::new(path), 0));
+    }
+    // Every distribution has folders of its own, and text without a font is only boxes.
+    FOUND
+        .get_or_init(|| {
+            if CANDIDATES.iter().any(|path| Path::new(path).is_file()) {
+                return None;
+            }
+            families::text_face(&installed_families()).map(|f| (f.path.clone(), f.collection_index))
+        })
+        .as_ref()
+        .map(|(path, face)| (path.as_path(), *face))
+}
 
 #[inline(always)] // As for `resolve`.
 fn face(index: usize) -> Option<&'static TrueTypeFont> {
@@ -193,7 +230,8 @@ fn face(index: usize) -> Option<&'static TrueTypeFont> {
         .get_or_init(|| {
             #[cfg(test)]
             FILE_READS.set(FILE_READS.get() + 1);
-            TrueTypeFont::from_file(FontFile::open(Path::new(CANDIDATES[index]))?, 0)
+            let (path, face) = candidate(index)?;
+            TrueTypeFont::from_file(FontFile::open(path)?, face)
         })
         .as_ref()
 }
@@ -213,16 +251,17 @@ pub(crate) fn shaped_lines() -> usize {
 /// Whether built-in candidate `index` is worth reading for `ch`: its `cmap` alone
 /// answers, so a character no face has costs no whole file.
 fn candidate_may_draw(index: usize, ch: char) -> bool {
-    static COVERAGE: [OnceLock<Vec<(u32, u32)>>; CANDIDATES.len()] =
-        [const { OnceLock::new() }; CANDIDATES.len()];
+    static COVERAGE: [OnceLock<Vec<(u32, u32)>>; PLACES] = [const { OnceLock::new() }; PLACES];
     if FACES[index].get().is_some() {
         return true;
     }
     let ranges = COVERAGE[index].get_or_init(|| {
-        let path = std::path::Path::new(CANDIDATES[index]);
+        let Some((path, wanted)) = candidate(index) else {
+            return Vec::new();
+        };
         crate::font_fallback::file_coverage(path, u64::MAX)
             .into_iter()
-            .find_map(|(face, ranges)| (face == 0).then_some(ranges))
+            .find_map(|(face, ranges)| (face == wanted).then_some(ranges))
             .unwrap_or_default()
     });
     crate::font_fallback::covers(ranges, ch)
@@ -542,13 +581,13 @@ impl Chain {
 }
 
 /// The built-in fixed-pitch family for [`FontRole::Mono`], read once from the first
-/// readable [`MONO_CANDIDATES`] group. Without it terminal and code cells would take the
+/// readable [`MONO_CANDIDATES`] group, else an installed one. Without it terminal and code cells would take the
 /// proportional interface face, whose wide `M` spreads every column apart.
 fn default_mono() -> Option<Arc<LoadedFamily>> {
     static DEFAULT: OnceLock<Option<Arc<LoadedFamily>>> = OnceLock::new();
     DEFAULT
         .get_or_init(|| {
-            MONO_CANDIDATES.iter().find_map(|group| {
+            let known = MONO_CANDIDATES.iter().find_map(|group| {
                 let faces: Vec<FontFace> = group
                     .iter()
                     .flat_map(|path| read_font_file(std::path::Path::new(path)))
@@ -556,7 +595,8 @@ fn default_mono() -> Option<Arc<LoadedFamily>> {
                     .collect();
                 let name = faces.first()?.family.clone();
                 load_family(&FontFamily { name, faces }).ok()
-            })
+            });
+            known.or_else(|| load_family(families::mono_family(&installed_families())?).ok())
         })
         .clone()
 }

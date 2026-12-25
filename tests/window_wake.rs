@@ -83,6 +83,15 @@ fn wants_tick_defaults_to_false() {
 }
 
 #[test]
+fn a_window_behind_others_hears_that_the_screens_changed() {
+    let mut host = host();
+    host.dispatch(&Event::FocusLost);
+    host.widget.events.clear();
+    host.dispatch(&Event::ScreensChanged);
+    assert_eq!(host.widget.events, [Event::ScreensChanged]);
+}
+
+#[test]
 fn a_slow_animation_asks_the_host_for_a_slower_tick() {
     let mut host = host();
     host.layout();

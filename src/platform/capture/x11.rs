@@ -6,7 +6,7 @@ use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 // The X error handler is process-wide, so it is shared with the clipboard: a failed request
 // sets `X_ERROR` (a window closed, a pixmap is not named).
 use crate::clipboard::x11::{X_ERROR, on_x_error};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::paint::Pixmap;
 use crate::platform::synth::dl::Library;
 use crate::platform::x11_scale;
@@ -350,6 +350,69 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
     Ok(displays)
 }
 
+/// The part of the screen at `bounds` beside its panels, in points.
+pub(super) fn work_area(bounds: Rect) -> Rect {
+    let Ok(c) = Connection::open() else {
+        return bounds;
+    };
+    let desktop = c.longs(c.root, "_NET_CURRENT_DESKTOP");
+    let desktop = desktop.first().copied().unwrap_or(0);
+    // Mutter says it for each screen, the others once for all of them.
+    let each = c.longs(c.root, &format!("_GTK_WORKAREAS_D{desktop}"));
+    let all = c.longs(c.root, "_NET_WORKAREA");
+    let all = all.chunks_exact(4).nth(desktop as usize).unwrap_or(&[]);
+    let told = c.longs(c.root, "_NET_DESKTOP_GEOMETRY");
+    let root = c.geometry(c.root).map_or(Size::ZERO, |root| root.size());
+    let of = |values: &[u64]| areas(values, late(root, &told, values));
+    beside_panels(bounds, &of(&each), &of(all))
+}
+
+/// Pixels for each unit `areas` are counted in, on a root window as large as `root`. After a
+/// change of the scale, KWin tells the size of the desktop and its free area in the scale before
+/// it, until the next change. Until the first change its size is in points and the area, which
+/// then does not fit into it, in pixels. KWin 6.8 can also tell the new size with the old area.
+/// That one is as wide or as high as the desktop was, unless panels stand on two sides.
+fn late(root: Size, told: &[u64], areas: &[u64]) -> f32 {
+    let far = |at: usize| {
+        let ends = areas
+            .chunks_exact(4)
+            .map(|a| a[at].saturating_add(a[at + 2]));
+        ends.max().unwrap_or(0) as f32
+    };
+    let (right, bottom) = (far(0), far(1));
+    let told = told.first().copied().unwrap_or(0) as f32;
+    if told <= 0. || root.width <= 0. || root.height <= 0. {
+        1.
+    } else if right <= told {
+        root.width / told
+    } else if right <= root.width && bottom <= root.height {
+        1.
+    } else {
+        (root.width / right).min(root.height / bottom)
+    }
+}
+
+/// Left, top, width and height of each area, as points.
+fn areas(values: &[u64], ratio: f32) -> Vec<Rect> {
+    values
+        .chunks_exact(4)
+        .map(|v| {
+            let [x, y, w, h] = [v[0], v[1], v[2], v[3]].map(|v| v as i64 as f32 * ratio);
+            points(Rect::new(x, y, w, h))
+        })
+        .collect()
+}
+
+/// `screen` without its panels, from the free area of each screen or else of all together.
+fn beside_panels(screen: Rect, each: &[Rect], all: &[Rect]) -> Rect {
+    let size = |r: &Rect| r.width * r.height;
+    each.iter()
+        .chain(all.iter().filter(|_| each.is_empty()))
+        .filter_map(|area| screen.intersection(area))
+        .max_by(|a, b| size(a).total_cmp(&size(b)))
+        .unwrap_or(screen)
+}
+
 /// The screens, in pixels.
 fn monitors() -> Result<Vec<DisplayInfo>, CaptureError> {
     let c = Connection::open()?;
@@ -495,6 +558,46 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_are_left_out_of_the_screen_they_are_on() {
+        let left = Rect::new(0., 0., 1920., 1200.);
+        let right = Rect::new(1920., 0., 1280., 1024.);
+        let each = [
+            Rect::new(0., 32., 1920., 1168.),
+            Rect::new(1920., 0., 1280., 1024.),
+        ];
+        assert_eq!(beside_panels(left, &each, &[left]), each[0]);
+        assert_eq!(beside_panels(right, &each, &[left]), right);
+        let all = [Rect::new(0., 0., 3200., 1154.)];
+        assert_eq!(beside_panels(left, &[], &all).height, 1154.);
+        assert_eq!(beside_panels(right, &[], &all), right);
+        assert_eq!(beside_panels(right, &[], &[]), right);
+    }
+
+    #[test]
+    fn the_free_area_is_right_after_a_change_of_the_scale() {
+        // The size and free area Plasma tells for a screen of 1920 x 1200 with a panel of 46.
+        let free = |told: [u64; 2], area: [u64; 4]| {
+            areas(&area, late(Size::new(1920., 1200.), &told, &area))[0]
+                .bottom()
+                .round()
+        };
+        let all = areas(&[0, 0, 1920, 1154], 1.)[0].bottom().round();
+        assert_eq!(
+            free([1920, 1200], [0, 0, 3840, 2308]),
+            all,
+            "6.8, 200 to 100 %"
+        );
+        assert_eq!(free([1920, 1200], [0, 0, 1920, 1154]), all, "never changed");
+        assert_eq!(free([2880, 1800], [0, 0, 2880, 1731]), all, "150 to 100 %");
+        assert_eq!(free([1536, 960], [0, 0, 1536, 923]), all, "100 to 125 %");
+        assert_eq!(
+            free([1829, 1143], [0, 0, 1920, 1154]),
+            all,
+            "105 % at the start"
+        );
+    }
 
     #[test]
     fn the_screens_can_be_asked_for_again_and_again() {

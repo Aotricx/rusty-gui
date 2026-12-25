@@ -244,3 +244,43 @@ fn paste_and_match_style_is_not_a_plain_paste() {
         MenuRole::Paste.key_event()
     );
 }
+
+/// Keeps what a dialog answered.
+struct Asker(WidgetId, Vec<DialogOutcome>);
+
+impl Widget for Asker {
+    fn id(&self) -> WidgetId {
+        self.0
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        Size::new(c.max_width, c.max_height)
+    }
+    fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
+        LayoutNode::new(self.0, "Asker", WidgetRole::Container, bounds)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, event: &Event, _: &UiContext<'_>) -> EventResponse {
+        if let Event::FileDialog(done) = event {
+            self.1.push(done.outcome.clone());
+        }
+        EventResponse::IGNORED
+    }
+}
+
+#[test]
+fn an_answer_that_comes_before_the_window_is_in_front_again_arrives() {
+    let mut host = rusty_gui::platform::headless::HeadlessHost::new(
+        Asker(WidgetId::next(), Vec::new()),
+        Theme::default_dark(),
+        200,
+        100,
+        1.0,
+        false,
+    );
+    host.dispatch(&Event::FocusLost);
+    host.dispatch(&Event::FileDialog(FileDialogEvent {
+        request: DialogRequestId::next(),
+        outcome: DialogOutcome::Cancelled,
+    }));
+    assert_eq!(host.widget.1, [DialogOutcome::Cancelled]);
+}
