@@ -89,7 +89,7 @@ fn host(mode: ThemeMode, compact: bool, width: u32) -> Host {
     let theme = widget.active_theme();
     let mut host = Host::new(widget, theme, width, 1000, 2., compact).with_padding(Insets::all(8.));
     let size = host.widget.measure(
-        Constraints::loose(Size::new((width - 16) as f32, 1000.)),
+        Constraints::loose(Size::new((width - 16) as f32, 2000.)),
         &host.context(),
     );
     host.height = size.height.ceil() as u32 + 16;

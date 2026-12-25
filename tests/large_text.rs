@@ -46,8 +46,13 @@ fn a_month_is_there_at_every_text_size_with_days_a_finger_hits() {
 #[test]
 fn a_choice_with_too_little_room_is_written_smaller_before_it_is_cut() {
     let options = ["Silk", "Liquid", "Threads", "Dust"].map(|s| SegmentOption::new(s, s));
-    let words = drawn(SegmentedControl::new(options.to_vec()));
-    assert!(words.iter().any(|w| w == "Threads"), "{words:?}");
+    // Room for the longest word at the smallest size, but not at its own, in any font.
+    let theme = Theme::default_light().with_text_scale(1.5);
+    let (t, edges) = (theme.type_scale, 4. * theme.spacing.s3);
+    let word = |size| font::measure_text("Threads", size, FontWeight::Medium).width;
+    let width = 2. * (word(t.label) + word(t.copy_lg)) + edges;
+    let words = phone(SegmentedControl::new(options.to_vec()), width, 1.5).words();
+    assert!(words.iter().any(|w| w.0 == "Threads"), "{words:?}");
 }
 
 #[test]
