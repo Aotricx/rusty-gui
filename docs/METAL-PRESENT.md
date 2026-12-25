@@ -12,7 +12,7 @@ The probe warms up for one second, then drives hover, a button transition, text 
 ## What the counters measure
 
 - `total_us` measures CPU wall time from the start of rendering through submission. `present_us` excludes recording and CPU rasterization. It includes layer bookkeeping and telemetry overhead.
-- `acquire_us` measures obtaining a drawable. The baseline calls `nextDrawable` on the main thread. On macOS 14 and later the display link supplies a ready update and the renderer retrieves its drawable after encoding the retained target. Earlier systems request a drawable on a dispatch queue.
+- `acquire_us` measures obtaining a drawable. The baseline calls `nextDrawable` on the main thread. On macOS 14 and later the display link supplies a ready update and the renderer retrieves its drawable after encoding the retained target. Earlier systems request a drawable on a dispatch queue. So does macOS in a virtual machine, whose window server is not woken by frames of a `CAMetalDisplayLink`.
 - `encode_us` covers preparation, uploads, render commands and blits. `wait_us` covers explicit GPU waits and baseline completion bookkeeping. `schedule_us` measures `presentDrawable:` and `commit_us` measures command buffer commit.
 - `blit_px` counts pixels copied to the drawable. The median scroll copy fell from 5,308,560 and 8,294,400 pixels respectively to 83,520 at both sizes. A new surface, an unexpected IOSurface seed, or a change in backing geometry requires a full copy. A reused surface needs the union of damage since its previous presentation.
 
