@@ -204,8 +204,7 @@ fn button_flags(b: MouseButton, down: bool) -> u32 {
 
 impl InputBackend for Backend {
     fn pointer_move(&mut self, to: Point, _held: Option<MouseButton>) -> Result<(), SynthError> {
-        // The size of the screens counts in pixels only after this.
-        windows_scale::scale();
+        let _places = windows_scale::Places::desktop();
         let (x, y, w, h) = unsafe {
             (
                 GetSystemMetrics(76),

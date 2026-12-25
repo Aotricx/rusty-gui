@@ -132,15 +132,21 @@ pub use win32::{Win32WindowExecutor, run_window, run_windows};
 mod dialogs_impl;
 #[cfg(target_os = "windows")]
 pub(in crate::platform) use dialogs_impl::blocking_dialog;
+#[cfg(target_os = "windows")]
+#[path = "windows_drop.rs"]
+mod dropping;
+#[cfg(target_os = "windows")]
+#[path = "windows_typing.rs"]
+mod typing;
 
 #[cfg(target_os = "windows")]
 #[allow(clashing_extern_declarations)] // the shared `platform::win32` helpers declare some of these with integer handles
 mod win32 {
     use super::{
-        Utf16Input, character_key, is_altgr_text, is_character_key, is_keypad_virtual_key,
-        is_oem_key, oem_character, run_isolated,
+        Utf16Input, character_key, dropping, is_altgr_text, is_character_key,
+        is_keypad_virtual_key, is_oem_key, oem_character, run_isolated,
         shared::desktop::{Host, WHEEL_STEP},
-        translate_virtual_key,
+        translate_virtual_key, typing,
     };
     use crate::platform::windows_accessibility as ax;
     use crate::{
@@ -154,8 +160,7 @@ mod win32 {
         window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
     use std::cell::{Cell, RefCell};
-    use std::ffi::{OsString, c_void};
-    use std::os::windows::ffi::OsStringExt;
+    use std::ffi::c_void;
     use std::ptr::{null, null_mut};
 
     type Handle = *mut c_void;
@@ -168,7 +173,7 @@ mod win32 {
     }
 
     #[repr(C)]
-    #[derive(Default)]
+    #[derive(Default, Clone, Copy)]
     struct Rect {
         left: i32,
         top: i32,
@@ -445,14 +450,6 @@ mod win32 {
         fn DeleteObject(object: Handle) -> i32;
     }
 
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn DragAcceptFiles(hwnd: Handle, accept: i32);
-        fn DragQueryFileW(drop: Handle, index: u32, path: *mut u16, len: u32) -> u32;
-        fn DragQueryPoint(drop: Handle, pos: *mut WinPoint) -> i32;
-        fn DragFinish(drop: Handle);
-    }
-
     const WM_GETOBJECT: u32 = 0x3d;
     const WM_DESTROY: u32 = 0x02;
     const WM_SIZE: u32 = 0x05;
@@ -496,7 +493,8 @@ mod win32 {
     const WM_MBUTTONDBLCLK: u32 = 0x209;
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
-    const WM_DROPFILES: u32 = 0x233;
+    const WM_DISPLAYCHANGE: u32 = 0x7e;
+    const WM_DPICHANGED: u32 = 0x2e0;
     const WM_MOUSELEAVE: u32 = 0x2a3;
     /// Posted from any thread by `WindowHandle` notifiers (`WM_APP + 1`).
     const WM_WAKE: u32 = 0x8001;
@@ -651,10 +649,6 @@ mod win32 {
         char::from_u32(units[0].into()).filter(|c| !c.is_control())
     }
 
-    fn point(l: isize) -> Point {
-        windows_scale::point(l as i16 as i32, (l >> 16) as i16 as i32)
-    }
-
     fn cursor(icon: CursorIcon) {
         let id = match icon {
             CursorIcon::Default => 32512,
@@ -668,29 +662,6 @@ mod win32 {
         };
         unsafe {
             SetCursor(LoadCursorW(null_mut(), id as *const u16));
-        }
-    }
-
-    fn file_drop(handle: Handle) -> Event {
-        let mut pos = WinPoint::default();
-        let mut paths = Vec::new();
-        unsafe {
-            DragQueryPoint(handle, &mut pos);
-            let count = DragQueryFileW(handle, u32::MAX, null_mut(), 0);
-            for index in 0..count {
-                let len = DragQueryFileW(handle, index, null_mut(), 0);
-                let mut buffer = vec![0; len as usize + 1];
-                let copied = DragQueryFileW(handle, index, buffer.as_mut_ptr(), len + 1);
-                if copied > 0 {
-                    paths.push(OsString::from_wide(&buffer[..copied as usize]).into());
-                }
-            }
-            DragFinish(handle);
-        }
-        Event::FileDrop {
-            phase: DragPhase::Drop,
-            pos: windows_scale::point(pos.x, pos.y),
-            payload: Some(DropPayload::Files(paths)),
         }
     }
 
@@ -844,6 +815,8 @@ mod win32 {
         hwnd: Handle,
         host: Host,
         text: Utf16Input,
+        /// Composed text and the caret.
+        typing: typing::Typing,
         /// Period of the running frame timer in milliseconds; zero when none runs.
         timer: u32,
         error: Option<String>,
@@ -870,6 +843,8 @@ mod win32 {
         Hide,
         /// Runs the system's modal window move.
         MoveWindow,
+        /// Moves the window to a place in its own pixels.
+        Place(Rect),
         /// Title, chrome and control requests from the window handle.
         Apply(WindowUpdates),
     }
@@ -1012,7 +987,7 @@ mod win32 {
                     return HTCLIENT;
                 }
                 let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
-                let border = windows_scale::pixels(RESIZE_BORDER);
+                let border = (RESIZE_BORDER * self.host.scale()).round() as i32;
                 let left = x < r.left + border;
                 let right = x >= r.right - border;
                 let top = y < r.top + border;
@@ -1049,6 +1024,7 @@ mod win32 {
         fn sync(&mut self) {
             unsafe {
                 // Layout can discover animation work and change the tick period.
+                let drawn = self.host.dirty;
                 if self.host.dirty {
                     self.refresh_accessibility(false);
                     if matches!(self.host.kind(), WindowKind::Panel(_)) {
@@ -1056,6 +1032,10 @@ mod win32 {
                     } else {
                         self.present();
                     }
+                }
+                if drawn && !self.host.input.blurred {
+                    let caret = self.host.caret();
+                    self.typing.follow(self.hwnd, caret);
                 }
                 let wanted = if self.host.input.armed {
                     self.host.tick_period().as_millis().max(1) as u32
@@ -1098,6 +1078,24 @@ mod win32 {
                     };
                     self.leave_asked = TrackMouseEvent(&mut request) != 0;
                 }
+            }
+        }
+
+        /// A place in pixels of the window as points.
+        fn at(&self, x: i32, y: i32) -> Point {
+            let scale = self.host.scale();
+            Point::new(x as f32 / scale, y as f32 / scale)
+        }
+
+        /// The place a mouse message carries.
+        fn point(&self, l: isize) -> Point {
+            self.at(l as i16 as i32, (l >> 16) as i16 as i32)
+        }
+
+        /// Text that is being composed belongs to the field it was typed in.
+        fn settle_typing(&mut self) {
+            for event in self.typing.settle(self.hwnd) {
+                self.host.dispatch(event);
             }
         }
 
@@ -1174,7 +1172,7 @@ mod win32 {
             Some(Event::Touch {
                 id: pointer,
                 phase,
-                pos: windows_scale::point(p.x, p.y),
+                pos: self.at(p.x, p.y),
             })
         }
 
@@ -1185,8 +1183,16 @@ mod win32 {
                 let (time, kind) = message_pointer();
                 self.host.set_pointer(time, kind);
             }
+            if let Some(events) = self.typing.message(self.hwnd, id, l) {
+                for event in events {
+                    self.host.dispatch(event);
+                }
+                self.sync();
+                return Some(0);
+            }
             match id {
                 WM_DESTROY => {
+                    dropping::stop(self.hwnd);
                     if let Some(handle) = self.host.handle() {
                         handle.close();
                     }
@@ -1271,19 +1277,27 @@ mod win32 {
                         self.host.update_motion(reduced);
                     }
                     crate::locale::refresh();
+                    // SPI_SETWORKAREA: the task bar came, went or moved.
+                    if w == 0x2f {
+                        self.host.dispatch(Event::ScreensChanged);
+                    }
                     result = None;
                 }
                 WM_TIMER if w == TIMER && self.timer != 0 => self.host.tick(),
                 WM_SETFOCUS => {
+                    // The next frame puts the caret back.
+                    self.host.dirty = true;
                     self.host.dispatch(Event::FocusGained);
                 }
                 WM_KILLFOCUS => {
                     self.text = Utf16Input::default();
+                    self.settle_typing();
+                    self.typing.leave();
                     self.host.dispatch(Event::FocusLost);
                 }
                 WM_MOUSEMOVE => {
                     self.pointer_inside = true;
-                    self.host.dispatch(Event::PointerMove(point(l)));
+                    self.host.dispatch(Event::PointerMove(self.point(l)));
                 }
                 WM_MOUSELEAVE => {
                     self.leave_asked = false;
@@ -1292,7 +1306,12 @@ mod win32 {
                         self.host.dispatch(Event::PointerMove(OUTSIDE));
                     }
                 }
-                WM_LBUTTONDOWN..=WM_MBUTTONDBLCLK => self.button(id, point(l)),
+                WM_LBUTTONDOWN..=WM_MBUTTONDBLCLK => {
+                    if !matches!(id, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP) {
+                        self.settle_typing();
+                    }
+                    self.button(id, self.point(l));
+                }
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                     let mut p = WinPoint {
                         x: l as i16 as i32,
@@ -1308,12 +1327,14 @@ mod win32 {
                         (step, 0.)
                     };
                     self.host.dispatch(Event::Scroll {
-                        pos: windows_scale::point(p.x, p.y),
+                        pos: self.at(p.x, p.y),
                         delta_x,
                         delta_y,
                         modifiers: modifiers(),
                     });
                 }
+                // The input method took the key and says what it means in messages of its own.
+                WM_KEYDOWN if w as u32 == typing::VK_PROCESSKEY => return Some(0),
                 WM_KEYDOWN | WM_SYSKEYDOWN
                     if types_altgr_text(w as u32, (l >> 16) as u32 & 0xff) =>
                 {
@@ -1369,8 +1390,21 @@ mod win32 {
                     let event = self.touch(id, w)?;
                     self.host.dispatch(event);
                 }
-                WM_DROPFILES => {
-                    self.host.dispatch(file_drop(w as Handle));
+                WM_DPICHANGED => {
+                    // The same points with other pixels, at the place the system suggests.
+                    if let Err(error) = self
+                        .host
+                        .set_scale(windows_scale::factor((w & 0xffff) as f32))
+                    {
+                        self.error = Some(error);
+                    }
+                    if let Some(place) = unsafe { (l as *const Rect).as_ref() } {
+                        self.actions.push(NativeAction::Place(*place));
+                    }
+                }
+                WM_DISPLAYCHANGE => {
+                    self.host.dispatch(Event::ScreensChanged);
+                    result = None;
                 }
                 _ => return None,
             }
@@ -1452,13 +1486,50 @@ mod win32 {
                     // Deliver anything queued while the move loop ran.
                     PostMessageW(hwnd, WM_WAKE, 0, 0);
                 },
+                NativeAction::Place(r) => unsafe {
+                    // SWP_NOZORDER | SWP_NOACTIVATE
+                    let (width, height) = (r.right - r.left, r.bottom - r.top);
+                    SetWindowPos(hwnd, null_mut(), r.left, r.top, width, height, 0x14);
+                },
                 NativeAction::Apply(updates) => apply_updates(hwnd, updates),
             }
         }
         follow_client_size(hwnd);
     }
 
+    /// An event of a drag from another program, at a place in pixels of the window.
+    fn dragged(
+        hwnd: Handle,
+        phase: DragPhase,
+        at: (i32, i32),
+        payload: Option<DropPayload>,
+    ) -> bool {
+        WINDOWS.with(|slot| {
+            // The person drags over a window that is busy in a message loop of its own.
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return false;
+            };
+            let Some(window) = guard.iter_mut().find(|window| window.hwnd == hwnd) else {
+                return false;
+            };
+            let pos = window.at(at.0, at.1);
+            let taken = window.host.dispatch(Event::FileDrop {
+                phase,
+                pos,
+                payload,
+            });
+            window.sync();
+            taken
+        })
+    }
+
     unsafe extern "system" fn procedure(hwnd: Handle, id: u32, w: usize, l: isize) -> isize {
+        // The text being composed is drawn by the content.
+        let l = if id == typing::WM_IME_SETCONTEXT {
+            l & !typing::OWN_WINDOW
+        } else {
+            l
+        };
         if id == WM_DEFER {
             // Run commands with no window borrowed: they open, move and close windows.
             if WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {
@@ -1581,8 +1652,7 @@ mod win32 {
     }
 
     /// Where the window's top-left must be so its client area starts at `at`.
-    fn frame_origin(style: u32, ex_style: u32, at: Point) -> (i32, i32) {
-        let _ = ex_style;
+    fn frame_origin(style: u32, at: Point) -> (i32, i32) {
         let mut rect = Rect::default();
         unsafe { AdjustWindowRect(&mut rect, style, 0) };
         let (x, y) = (windows_scale::pixels(at.x), windows_scale::pixels(at.y));
@@ -1650,6 +1720,13 @@ mod win32 {
             bottom: height,
             ..Default::default()
         };
+        // Panels have their place among the points of the desktop, other windows follow the pixels
+        // of the screen they are on.
+        let _places = if kind == WindowKind::Normal {
+            windows_scale::Places::screen()
+        } else {
+            windows_scale::Places::desktop()
+        };
         let mut host = Host::with_content(settings, content).map_err(fail)?;
         host.set_scale(windows_scale::scale()).map_err(fail)?;
         host.update_motion(reduced_motion().unwrap_or(false));
@@ -1667,22 +1744,11 @@ mod win32 {
             if kind == WindowKind::Normal && chrome.is_custom() && position.is_none() {
                 rect = centered(rect);
             }
-            let placed = if kind == WindowKind::Normal && chrome.is_custom() {
-                (rect.left, rect.top)
-            } else {
-                (i32::MIN, i32::MIN)
+            let (x, y) = match position {
+                Some(at) if kind != WindowKind::Normal => frame_origin(0, at),
+                _ if kind == WindowKind::Normal && chrome.is_custom() => (rect.left, rect.top),
+                _ => (i32::MIN, i32::MIN),
             };
-            let (x, y) = position.map_or(placed, |at| {
-                frame_origin(
-                    if kind == WindowKind::Normal && !chrome.is_custom() {
-                        style
-                    } else {
-                        0
-                    },
-                    ex_style,
-                    at,
-                )
-            });
             let hwnd = CreateWindowExW(
                 ex_style,
                 name.as_ptr(),
@@ -1709,6 +1775,7 @@ mod win32 {
                 host,
                 timer: 0,
                 text: Utf16Input::default(),
+                typing: typing::Typing::default(),
                 error: None,
                 layered: None,
                 windowed: None,
@@ -1732,11 +1799,19 @@ mod win32 {
             tint_caption(hwnd, &chrome);
             LIVE.set(LIVE.get() + 1);
             if kind == WindowKind::Normal {
-                DragAcceptFiles(hwnd, 1);
+                dropping::take(hwnd, std::rc::Rc::new(dragged));
+                // It opened on a screen with other pixels than the main one.
+                let scale = windows_scale::of(hwnd);
+                if scale != window.host.scale() {
+                    window.host.set_scale(scale).map_err(fail)?;
+                }
             }
             window.sync();
             WINDOWS.with_borrow_mut(|windows| windows.push(window));
             refresh_notify();
+            if let Some(at) = position.filter(|_| kind == WindowKind::Normal) {
+                Win32WindowExecutor.apply(id, WindowAction::MoveTo(at))?;
+            }
             if kind == WindowKind::Normal && chrome.is_custom() {
                 // The frame was computed before the window was registered: compute it again.
                 SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
@@ -1844,6 +1919,7 @@ mod win32 {
 
         fn apply(&mut self, id: WindowId, action: WindowAction) -> Result<(), WindowError> {
             let hwnd = Self::hwnd(id)?;
+            let _places = windows_scale::Places::of(hwnd);
             const SWP_NOSIZE: u32 = 0x1;
             const SWP_NOMOVE: u32 = 0x2;
             const SWP_NOZORDER: u32 = 0x4;
@@ -1856,9 +1932,10 @@ mod win32 {
                     }
                     WindowAction::Resize(size) => {
                         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                        let scale = Self::with(id, |window| window.host.scale())?;
                         let mut rect = Rect {
-                            right: windows_scale::pixels(size.width),
-                            bottom: windows_scale::pixels(size.height),
+                            right: (size.width * scale).round() as i32,
+                            bottom: (size.height * scale).round() as i32,
                             ..Default::default()
                         };
                         AdjustWindowRect(&mut rect, style, 0);
@@ -1904,8 +1981,8 @@ mod win32 {
                     }
                     WindowAction::MoveTo(at) => {
                         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-                        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-                        let (x, y) = frame_origin(style, ex_style, at);
+                        let _places = windows_scale::Places::desktop();
+                        let (x, y) = frame_origin(style, at);
                         SetWindowPos(
                             hwnd,
                             null_mut(),
@@ -2130,6 +2207,39 @@ mod win32 {
                 let sides = |r: &Rect| (r.left, r.top, r.right, r.bottom);
                 assert_eq!(sides(&is), sides(&free));
                 true
+            });
+        }
+
+        /// On a second screen with another scale everything was soft, because Windows stretched the
+        /// picture.
+        #[test]
+        fn a_window_draws_with_the_pixels_of_the_screen_it_moves_to() {
+            in_a_window(|_, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                let look = || {
+                    Win32WindowExecutor::with(id, |w| (w.host.scale(), w.host.size()))
+                        .expect("open")
+                };
+                let (before, points) = look();
+                let scale = before + 0.5;
+                let place = Rect {
+                    left: 10,
+                    top: 10,
+                    right: 10 + (points.width * scale).round() as i32,
+                    bottom: 10 + (points.height * scale).round() as i32,
+                };
+                let dots = (scale * 96.) as usize;
+                unsafe {
+                    SendMessageW(
+                        hwnd,
+                        WM_DPICHANGED,
+                        dots | dots << 16,
+                        (&raw const place) as isize,
+                    )
+                };
+                let (after, now) = look();
+                assert_eq!(after, scale);
+                (now.width - points.width).abs() < 1. && (now.height - points.height).abs() < 1.
             });
         }
 

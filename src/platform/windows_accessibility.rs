@@ -54,7 +54,6 @@ const VT_BSTR: u16 = 8;
 const VT_BOOL: u16 = 11;
 const VT_UNKNOWN: u16 = 13;
 const VARIANT_TRUE: i16 = -1;
-const COINIT_APARTMENTTHREADED: u32 = 0x2;
 /// `NotificationKind_Other`.
 const NOTIFICATION_KIND_OTHER: i32 = uia::NOTIFICATION_KIND_OTHER;
 
@@ -230,8 +229,8 @@ unsafe extern "system" {
 
 #[link(name = "ole32")]
 unsafe extern "system" {
-    fn CoInitializeEx(reserved: *const c_void, flags: u32) -> Hresult;
-    fn CoUninitialize();
+    fn OleInitialize(reserved: *const c_void) -> Hresult;
+    fn OleUninitialize();
 }
 
 #[link(name = "oleaut32")]
@@ -780,6 +779,7 @@ fn bool32(v: bool) -> i32 {
 /// Screen position of the client-area origin of `hwnd`.
 fn client_origin(hwnd: Handle) -> (i32, i32) {
     let mut origin = WinPoint::default();
+    let _places = super::windows_scale::Places::of(hwnd);
     // Safety: `origin` is a valid out pointer; a failure leaves the origin at (0, 0).
     unsafe { ClientToScreen(hwnd, &mut origin) };
     (origin.x, origin.y)
@@ -965,7 +965,7 @@ unsafe extern "system" fn fragment_bounds(this: *mut c_void, out: *mut UiaRect) 
             let r = uia::bounds_to_screen(
                 bounds,
                 client_origin(provider.hwnd),
-                super::windows_scale::scale(),
+                super::windows_scale::of(provider.hwnd),
             );
             put(
                 out,
@@ -1031,7 +1031,7 @@ unsafe extern "system" fn root_from_point(
         x,
         y,
         client_origin(provider.hwnd),
-        super::windows_scale::scale(),
+        super::windows_scale::of(provider.hwnd),
     );
     match with_node(provider.hwnd, provider.id, |_, tree| {
         uia::hit_test(tree, point)
@@ -1241,14 +1241,14 @@ unsafe extern "system" fn scroll_scroll_into_view(this: *mut c_void) -> Hresult 
 /// Joins a single-threaded COM apartment for the window thread. Returns whether
 /// [`uninitialize_thread`] must be called.
 pub(in crate::platform) fn initialize_thread() -> bool {
-    // Safety: plain COM initialization for the calling thread.
-    unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) >= 0 }
+    // Safety: plain initialization for the calling thread, of COM and of dragging.
+    unsafe { OleInitialize(std::ptr::null()) >= 0 }
 }
 
 /// Leaves the apartment joined by a successful [`initialize_thread`].
 pub(in crate::platform) fn uninitialize_thread() {
-    // Safety: balances a successful `CoInitializeEx` on this thread.
-    unsafe { CoUninitialize() };
+    // Safety: balances a successful `OleInitialize` on this thread.
+    unsafe { OleUninitialize() };
 }
 
 /// Whether an assistive technology has asked for this window's UIA tree at least once.

@@ -383,8 +383,8 @@ pub enum Event {
         dt_ms: f32,
     },
     /// The screens of the computer changed, or their scale, or the panels on them. Windows that
-    /// keep a place of their own look for it again, also behind others. Only Linux says so, on
-    /// the other systems the window manager sees to it.
+    /// keep a place of their own look for it again, also behind others. Linux and Windows say so, on
+    /// macOS the window manager sees to it.
     ScreensChanged,
     /// Another thread woke this window through a `WindowHandle`. Coalesced: one event may
     /// represent many wake requests.

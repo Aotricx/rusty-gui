@@ -565,6 +565,20 @@ pub(in crate::platform) mod desktop {
             (root, focused.filter(|_| !self.input.blurred))
         }
 
+        /// The caret of the focused text field in physical pixels, and whether the field holds a
+        /// secret.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        pub(in crate::platform) fn caret(&self) -> Option<(Rect, bool)> {
+            if self.input.blurred {
+                return None;
+            }
+            let scale = self.scale();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
+            let (r, secret) = crate::input::query_caret(|| self.widget.ime_cursor_rect(&ctx))?;
+            let r = Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
+            Some((r, secret))
+        }
+
         /// Performs an assistive-technology action exactly like the equivalent input.
         #[cfg(target_os = "windows")]
         pub(in crate::platform) fn perform_accessibility_action(
@@ -651,19 +665,6 @@ pub(in crate::platform) mod desktop {
                 adapter.update(&layout, focused)?;
             }
             Ok(())
-        }
-
-        /// The caret of the focused text field in physical pixels, and whether the field holds a
-        /// secret.
-        pub(in crate::platform) fn caret(&self) -> Option<(Rect, bool)> {
-            if self.input.blurred {
-                return None;
-            }
-            let scale = self.scale();
-            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
-            let (r, secret) = crate::input::query_caret(|| self.widget.ime_cursor_rect(&ctx))?;
-            let r = Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
-            Some((r, secret))
         }
 
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
