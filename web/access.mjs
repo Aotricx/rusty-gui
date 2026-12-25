@@ -168,18 +168,22 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
         }
         /** The words of a text around the links and controls in it, each in its place. */
         function woven(row,list) {
-            const spans=row.el.spans??=[], out=[], others=[];
-            let rest=row.told, count=0;
+            const pieces=row.el.pieces??=[], out=[], others=[];
             const tell=words=>{
                 if(!words.trim())return;
-                const span=spans[count]??=document.createElement('span');
+                // Apart from each other, or Safari joins the words before a link and those after it.
+                const piece=pieces[count]??=document.createElement('div');
                 count++;
-                if(span.textContent!==words)span.textContent=words;
-                out.push(span);
+                Object.assign(piece.style,{width:'100%',height:'100%'});
+                if(piece.textContent!==words)piece.textContent=words;
+                out.push(piece);
             };
+            let rest=row.told, count=0;
             for(const el of list) {
                 const label=row.parts.find(part=>part.el===el)?.n.label;
                 const at=label?rest.indexOf(label):-1;
+                // A finger finds it before the words, which take the whole place.
+                el.style.zIndex=1;
                 if(at<0){others.push(el);continue;}
                 tell(rest.slice(0,at));
                 out.push(el);

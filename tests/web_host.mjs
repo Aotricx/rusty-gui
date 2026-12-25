@@ -358,6 +358,24 @@ test('the field somebody writes in goes by its own name', async t => {
     assert.equal(f.editor.getAttribute('aria-label'),'City');
 });
 
+test('a new line in a field that a screen reader reads stands there before the next key', async t => {
+    const words=new TextEncoder().encode('Hello\n');
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1,{role:'TextBox',label:'City',focused:true})]));
+    let typed=false;
+    const f=await fixture(t,kind=>{typed||=kind===7;return 0;},{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length,
+        rg_document:()=>1<<19,rg_document_size:()=>words.length-!typed,rg_selection:()=>-1
+    },snapshot);
+    new Uint8Array(f.memory.buffer,1<<19,words.length).set(words);
+    const el=f.tree.childNodes[0];
+    el.after=()=>{};
+    el.handlers.click({isTrusted:true,target:el});
+    assert.equal(f.editor.value,'Hello');
+    f.editor.handlers.beforeinput({isTrusted:true,inputType:'insertParagraph',cancelable:true,preventDefault(){}});
+    assert.equal(f.editor.value,'Hello\n');
+});
+
 test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
     const f=await fixture(t,()=>0,{trustedInput:true},undefined,{
