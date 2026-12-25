@@ -66,6 +66,7 @@ impl Future for WaitForRoom<'_> {
 struct MailboxInner<M> {
     queue: Mutex<VecDeque<RuntimeEvent<M>>>,
     available: Condvar,
+    closed: AtomicBool,
     /// Tracks whether a `RuntimeEvent::Wake` entry is already present in `queue`.
     wake_queued: AtomicBool,
     /// Tracks whether the external host wake hook has already been triggered since the last drain.
@@ -110,6 +111,7 @@ impl<M> RuntimeMailbox<M> {
             inner: Arc::new(MailboxInner {
                 queue: Mutex::new(VecDeque::new()),
                 available: Condvar::new(),
+                closed: AtomicBool::new(false),
                 wake_queued: AtomicBool::new(false),
                 host_wake_pending: AtomicBool::new(false),
                 wake_hook: Mutex::new(None),
@@ -130,7 +132,8 @@ impl<M> RuntimeMailbox<M> {
     }
 
     /// Sets how many events may wait before `send_when_ready` pauses its producer (1024 by
-    /// default, at least one). Plain `send` never waits and never drops.
+    /// default, at least one). Plain `send` never waits and delivers every message
+    /// while the mailbox exists.
     pub fn set_capacity(&self, capacity: usize) {
         self.inner
             .capacity
@@ -348,12 +351,31 @@ impl<M> RuntimeMailbox<M> {
 // Senders outlive the mailbox, so nobody may keep waiting for a drain that cannot happen.
 impl<M> Drop for RuntimeMailbox<M> {
     fn drop(&mut self) {
+        // Close and detach under the producer lock. A message or hook can itself own
+        // a sender, so release both outside their locks, even if other senders live on.
+        let queued = {
+            let mut queue = self
+                .inner
+                .queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.inner.closed.store(true, Ordering::Release);
+            std::mem::take(&mut *queue)
+        };
+        let hook = self
+            .inner
+            .wake_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         self.inner.capacity.store(usize::MAX, Ordering::Release);
         self.inner.release_room(0);
+        drop((queued, hook));
     }
 }
 
 /// Cloneable producer handle for pushing events and coalesced wakes into a [`RuntimeMailbox`].
+/// After the mailbox closes, sending releases the message immediately.
 pub struct MailboxSender<M> {
     inner: Arc<MailboxInner<M>>,
 }
@@ -419,6 +441,9 @@ impl<M> MailboxSender<M> {
                 .queue
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            if self.inner.closed.load(Ordering::Acquire) {
+                return;
+            }
             match event {
                 RuntimeEvent::Wake => {
                     if self.inner.wake_queued.swap(true, Ordering::AcqRel) {
