@@ -24,7 +24,7 @@ pub(super) fn recurring_deadline(now: Instant, interval: Duration) -> Option<Ins
 pub struct TimerId(pub u64);
 
 impl TimerId {
-    /// No timer was armed because the requested delay was unrepresentable or interval zero.
+    /// No timer was armed because the timer stopped, the delay overflowed or the interval was zero.
     pub const DISABLED: Self = Self(0);
 }
 
@@ -445,6 +445,9 @@ impl TimerThread {
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            if self.inner.stopping.load(Ordering::Acquire) {
+                return TimerId::DISABLED;
+            }
             let prev_earliest = state.queue.next_deadline();
             let id = state.queue.schedule_at(deadline, callback);
             let earlier = match prev_earliest {
@@ -472,6 +475,9 @@ impl TimerThread {
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            if self.inner.stopping.load(Ordering::Acquire) {
+                return TimerId::DISABLED;
+            }
             let prev_earliest = state.queue.next_deadline();
             let id = state
                 .queue

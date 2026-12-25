@@ -584,3 +584,17 @@ fn executor_and_blocking_pool_drop_cleanly_without_hanging() {
         "executor and pool drop should join promptly"
     );
 }
+
+#[test]
+fn a_stopped_timer_rejects_late_requests() {
+    use rusty_gui::runtime::TimerId;
+    let timer = TimerThread::new();
+    timer.shutdown();
+    let delay = Duration::from_secs(1);
+    assert_eq!(timer.schedule_after(delay, |_| {}), TimerId::DISABLED);
+    assert_eq!(
+        timer.schedule_repeating(Instant::now(), delay, |_| true),
+        TimerId::DISABLED
+    );
+    assert_eq!(timer.active_count(), 0);
+}
