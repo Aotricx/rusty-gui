@@ -659,14 +659,15 @@ impl<W: Widget> PortableHost<W> {
                     },
                     9 => Event::TextInput(text),
                     10 => Event::Ime(ImeEvent::Start),
-                    11 => Event::Ime(ImeEvent::Preedit {
-                        text,
-                        selection: None,
-                        replacement: (a == 1.)
-                            .then(|| self.bytes_of(x, y))
-                            .flatten()
-                            .map(|(_, bytes)| bytes),
-                    }),
+                    11 => {
+                        // `b` is where the caret stands in the text, counted from 1. 0 is the end.
+                        let at = (b as usize).checked_sub(1);
+                        Event::Ime(ImeEvent::Preedit {
+                            selection: at.and_then(|at| utf16_to_utf8(&text, at..at)),
+                            text,
+                            replacement: None,
+                        })
+                    }
                     12 => {
                         // With `a` 1 the text goes in place of `x..y`, as when a word is corrected.
                         let place = (a == 1.).then(|| self.bytes_of(x, y));

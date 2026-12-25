@@ -48,9 +48,26 @@ fn a_keyboard_corrects_the_word_that_was_typed() {
             assert_eq!(text(app).1, 3..6);
             send(app, TEXT, "a", None);
             assert_eq!(text(app), ("🌗 a ".into(), 4..4));
+            // A keyboard takes up a word that stands there, and either leaves it or changes it.
+            for (new, expected) in [(None, "🌗 a "), (Some("an"), "🌗 an ")] {
+                app.event(SELECT, 3., 4., 0., 0., 0);
+                app.event(10, 0., 0., 0., 0., 0);
+                send(app, 11, "a", None);
+                app.frame();
+                match new {
+                    Some(new) => {
+                        send(app, 11, new, None);
+                        send(app, COMMIT, new, None);
+                    }
+                    None => {
+                        app.event(13, 0., 0., 0., 0., 0);
+                    }
+                }
+                assert_eq!(text(app).0, expected);
+            }
             // An answer that comes too late changes nothing.
             send(app, COMMIT, "x", Some((40., 60.)));
-            assert_eq!(text(app).0, "🌗 a ");
+            assert_eq!(text(app).0, "🌗 an ");
         }};
     }
     corrects!(&mut plain);
