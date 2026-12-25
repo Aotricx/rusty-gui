@@ -90,6 +90,18 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
 | Viewport & memoization | `Sensor`, `Lazy`, `Component` | Viewport observation, memoized subtrees, local component state |
 
+### Phones & Tablets
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Places of an app at the lower edge | `TabBar` | `TabBar::new([TabBarItem::new("Chats", IconName::Chat)])`, `take_choice()`, `set_badge(0, 3)`, `set_upright(true)` for the side of a tablet |
+| Page over a page, with back | `PageStack` | `PageStack::new(root)`, `push("Title", page, ctx)`, `pop(ctx)`, `take_change()`. The back gesture of the system pulls the page along |
+| Pages side by side | `Pager` | `Pager::new().push("One", page)`, `page()`, `set_page(1, ctx)`, `take_change()`, `with_dots(false)` |
+| Pull down for something new | `PullToRefresh<W>` | `PullToRefresh::new(scrollable)`, `take_request()`, `set_refreshing(false, ctx)` when it is there |
+| Swipe a row for its actions | `SwipeActions<W>` | `SwipeActions::new(row).with_actions(SwipeSide::Trailing, [SwipeAction::new("Delete").with_tone(SwipeTone::Danger)])`, `take_action()` |
+| Keys a phone does not have | `KeyBar<W>` | `KeyBar::terminal(terminal)`, or `KeyBar::new(child, [BarKey::ctrl(), BarKey::key(Key::Escape, "Esc", "Escape")])`. Nothing shows on a desktop |
+
+See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and [Phones](PORTABLE.md#build-for-a-phone) for what an app does besides. Most other widgets need nothing: with `ctx.compact` they give a finger 44 px, a held finger selects text or opens the context menu, and one tap opens a file.
+
 ### Content, Surfaces & Rich Media
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|

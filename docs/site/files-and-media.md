@@ -1,6 +1,6 @@
 # Files, media and documents
 
-Choose a file, read it in parts, play it, show it as a document and save a result. The same Rust runs on macOS, Windows, Linux and in a browser.
+Choose a file, read it in parts, play it, show it as a document and save a result. The same Rust runs on macOS, Windows, Linux, iOS, Android and in a browser.
 
 ```demo
 route: media
@@ -32,6 +32,10 @@ Space or K plays and pauses, the arrows move by five seconds and change the volu
 | Windows | What Media Foundation plays, with the codecs of the Store that are installed |
 | Linux | What GStreamer plays. Without it the player says what to install |
 | Browser | What the browser plays. MP4 with H.264 and AAC, and WebM with VP9 and Opus, work nearly everywhere |
+| iOS | What AVFoundation plays, and the same rewrapped files as on macOS |
+| Android | What MediaPlayer plays: MP4, WebM, MKV and more |
+
+On a phone the player plays on while the screen is off, with the title and buttons on the lock screen. It stops for a call and goes on after it, and stops when headphones are pulled out. A tap on full screen turns a wide film on its side.
 
 A player of your own, for example for frames that come from another computer, implements `media::Playback`: it takes commands and gives a status and the current picture.
 

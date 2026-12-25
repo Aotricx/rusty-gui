@@ -120,17 +120,46 @@ Initialization failures reject the mount promise. Run `node --test tests/browser
 for the isolated host checks.
 
 A widget that handles its own long presses, swipes and vertical dragging can opt
-into `touchDrag: true`. It gets a primary pointer down immediately and axis-locked
+into `touchDrag: true`. The page then handles fingers as it did before, and not as
+[described below](#fingers-in-a-browser). The widget gets a primary pointer down immediately and axis-locked
 moves beyond seven logical pixels. Treat a release at `(-1, -1)` as cancellation.
 Vertical momentum arrives as scroll events after release unless motion is reduced.
 Text inputs retain deferred taps and scrolling. Sliders keep their direct dragging.
 Test actual touch contacts in the browser as well as widget-level pointer events.
+
+#### Fingers in a browser
+
+A finger goes to Rust as it is, as on iOS and Android. It scrolls with the momentum of the system,
+and one that rests selects text. The host shows a menu to cut, copy and paste and a magnifier,
+because a browser has none for a canvas. Pass `labels: {cut, copy, paste, selectAll, menu}` for
+words in another language. While the keyboard is open the application ends above it.
+
+With `back: true` the back button or gesture of the phone closes a dialog or a page before it leaves
+the site. The host adds an entry to the history of the page for that, so leave it out when a router
+of your own does the same.
 
 The host focuses a hidden text field inside the tap, so a phone keyboard opens on the
 first one. iOS sends the tap's mouse events after that, possibly to a page element that
 the keyboard moved under the finger. The host cancels their default action, which would
 take the focus back and close the keyboard. A `mousedown` listener on the page still runs.
 Check the first tap in iOS Safari itself, because desktop WebKit does not do this.
+
+### Build for a phone
+
+`PortableHost` takes a few callbacks that only a phone needs. Each is optional.
+
+| Call | For |
+| --- | --- |
+| `on_appearance` | Light, dark, more contrast and the text size of the system. Answer with the theme, for example `theme.with_text_scale(look.text_scale)` |
+| `on_save` | Words that bring a person back to the same page with the same draft after the system ended the app. Leave out secrets, they are kept unencrypted |
+| `on_route` | A link or a notification while the app is open. Anybody can make a link, so show a place and never do what it says |
+| `edge_to_edge` | Draw under the status bar and to the lower edge. Keep text and controls inside `overlay::safe_area()`. Scroll areas, sheets, menus and the widgets for phones do it by themselves |
+
+Say what a field is for with `TextBox::with_kind(TextKind::Email)`, so the keyboard shows the right
+keys and offers what the phone knows. `platform::haptic::haptic` gives a tap for what a finger
+caused. `Grid::fitting(160.)` has as many columns as there is room for, so the same page works
+upright, on its side and on a tablet. A layout for two panes asks for the width and not for the
+device, since a phone app on a tablet may share the screen.
 
 For mobile packaging follow the [UIKit guide](../mobile/ios/README.md) and
 [Android guide](../mobile/android/README.md). Both use native views, local

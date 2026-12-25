@@ -36,6 +36,7 @@ fn public_widgets_accept_the_portable_host() {
         Transition, VerticalSlider, VirtualList, ControlBar, ThreadSidebar, ChangeReview,
         AgentPointer, DesktopView, FilePreview, MediaPlayer, PdfView, FileCollection, FileBrowser,
         ActionStrip, BalancedGrid, CodeEditor, CommitGraph, DiffView, RichTextEditor, TitleBar,
+        KeyBar<Terminal>, PageStack, Pager, PullToRefresh<Text>, SwipeActions<Text>, TabBar,
     );
 }
 

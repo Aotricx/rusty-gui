@@ -8,8 +8,8 @@ One codebase runs on three desktop systems, in browsers, on iOS and Android, and
 | **Linux** | X11, loaded with `dlopen("libX11.so.6")` when a window opens, input methods through IBus and Fcitx, dead keys and Compose, plus a POSIX pseudo-terminal | Headless CI. Reports from live X11 sessions are welcome |
 | **Windows** | Win32 windows drawn through GDI, with file drops from the shell | Native Windows CI. Reports from live windows are welcome |
 | **Web** | WebAssembly drawing to a canvas, with an accessibility tree mirrored into the page | Node and Chrome checks in CI |
-| **iOS** | UIKit, Core Graphics and Core Text | A simulator smoke test and an unsigned arm64 device build |
-| **Android** | Android Canvas through JNI | ARM64 and x86-64 packages, and a device test script |
+| **iOS** | UIKit, Core Graphics and Core Text, films through AVFoundation | A simulator smoke test and an unsigned arm64 device build |
+| **Android** | Android Canvas through JNI, films through MediaPlayer | ARM64 and x86-64 packages, and a device test script |
 | **Headless** | `HeadlessHost` on the tiled CPU renderer, writing PNG files | Linux, macOS and Windows CI |
 
 ## Desktop
@@ -45,6 +45,17 @@ The same application compiles to WebAssembly and draws to a canvas. A small host
 ## Phones
 
 iOS and Android run the same Rust application behind native views. The [iOS host](../../mobile/ios/README.md) and the [Android host](../../mobile/android/README.md) explain packaging, and the [host interface](../../mobile/ABI.md) documents the functions they call.
+
+An app feels like one of the phone's own. Scrolling, the end of a list, handles, the menu for selected text, the magnifier, the back gesture and the taps a finger feels follow the system it runs on. The keyboard never covers the field, and shows the keys the field needs. Light, dark and the text size come from the settings of the phone. Films play on with the screen off and stop for a call. A phone sleeps while nothing moves.
+
+`examples/phone` is an app to start from, with chats, a terminal, a film, pictures and settings. Try it in a window with `cargo run --release --example phone`, or build it for both systems.
+
+```sh
+RUSTY_GUI_APP=phone mobile/ios/build.sh simulator
+RUSTY_GUI_APP=phone mobile/android/build.sh
+```
+
+[Build for a phone](../PORTABLE.md#build-for-a-phone) says what an app does itself. In the browser of a phone the same app scrolls, selects and types in the same way.
 
 ## No display
 

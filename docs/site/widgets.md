@@ -32,6 +32,14 @@ size: m
 Navigation, Layout & Containers
 ```
 
+## Phones and tablets
+
+How people get around on a phone: places at the lower edge, a page over a page, swipes, a pull for something new, and the keys a phone lacks. [Platform support](platforms.md#phones) has the rest of what an app for a phone needs.
+
+```widgets
+Phones & Tablets
+```
+
 ## Content, surfaces and rich media
 
 Text, Markdown, code, tables, cards, status labels, images and vector drawings.
