@@ -177,7 +177,7 @@ fn row_text(
     ink: Color,
     ctx: &UiContext<'_>,
 ) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         c.push_clip(rect);
         let origin = Point::new(rect.x, rect.center().y - font::line_height(size) * 0.5);
@@ -195,7 +195,7 @@ fn row_text(
             return;
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = ctx;
     label(c, rect, text, size, ink, false);
 }

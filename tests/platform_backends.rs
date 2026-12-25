@@ -179,7 +179,7 @@ fn headless_x11_explains_the_fallback() {
     let config = WindowConfig::desktop("Example", 320, 200, Theme::default_dark());
     let result = run_window(config, TextBox::new());
     assert!(
-        matches!(&result, Err(e) if e.contains("HeadlessHost") && e.contains("X11")),
+        matches!(&result, Err(e) if e.contains("X11 display") && e.contains("XWayland")),
         "{result:?}"
     );
 }

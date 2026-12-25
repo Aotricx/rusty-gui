@@ -182,6 +182,31 @@ fn title_bar_buttons_request_window_controls() {
 }
 
 #[test]
+fn the_sign_of_a_round_button_stays_inside_its_circle() {
+    let handle = WindowHandle::new();
+    let chrome = WindowChrome::custom(40.).with_controls_style(ControlsStyle::Circles);
+    let mut host = bar(chrome, &handle);
+    let node = host.layout();
+    for name in ["Close window", "Minimize window", "Maximize window"] {
+        let center = find(&node, name).unwrap_or_default().center();
+        let at = |shot: &rusty_gui::Pixmap, x: f32, y: f32| {
+            shot.pixel(((center.x + x) * 2.) as u32, ((center.y + y) * 2.) as u32)
+        };
+        host.dispatch(&Event::PointerMove(Point::new(400., 100.)));
+        let rest = host.render();
+        host.dispatch(&Event::PointerMove(center));
+        let hot = host.render();
+        for corner in [(-5., -5.), (5., -5.), (-5., 5.), (4.9, 4.9)] {
+            let (x, y) = corner;
+            assert_eq!(at(&hot, x, y), at(&rest, x, y), "{name} {corner:?}");
+        }
+        // Its color shows on both sides of the sign.
+        assert_eq!(at(&hot, -4.9, 0.), at(&hot, 4.5, 0.), "{name}");
+        assert_ne!(at(&hot, -4.9, 0.), at(&rest, -4.9, 0.), "{name}");
+    }
+}
+
+#[test]
 fn title_bar_edges_are_half_open_and_empty_band_is_left_for_dragging() {
     let handle = WindowHandle::new();
     let chrome = WindowChrome::custom(40.)

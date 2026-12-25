@@ -291,7 +291,7 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 | Platform | Windowing & Graphics | Status |
 |---|---|---|
 | **macOS** | Pure `extern "C"` AppKit, Metal GPU (with CPU fallback), CoreText emoji/CJK, `NSTextInputClient` IME, `NSMenu`/`NSOpenPanel`/`NSDraggingDestination`, Accessibility bridge | Native CI & offscreen Metal GPU verified |
-| **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + IBus/Fcitx input methods, dead keys and Compose + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; live X11 testing welcome |
+| **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + IBus/Fcitx input methods, dead keys and Compose + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; used by hand on virtual X11 desktops with and without a compositor |
 | **Windows** | Pure `extern "system"` Win32 (`user32` / `gdi32` / `shell32`) GDI windowing + `WM_DROPFILES` | Native Windows CI verified; live window testing welcome |
 | **Web** | WebAssembly + Canvas 2D + accessibility DOM, semantic HTML/CSS | Node and Chrome checks |
 | **iOS** | UIKit, Core Graphics, Core Text | Simulator smoke test and unsigned arm64 device build |

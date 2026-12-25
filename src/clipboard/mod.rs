@@ -12,6 +12,7 @@ pub mod windows;
 pub mod x11;
 
 use crate::error::ClipboardError;
+use std::path::PathBuf;
 
 pub use memory::MemoryClipboard;
 
@@ -50,6 +51,31 @@ pub trait Clipboard {
         Ok(None)
     }
 
+    /// The files copied in a file manager. Empty when there are none and on backends that do not
+    /// read them: X11 does.
+    fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
+        Ok(Vec::new())
+    }
+
+    /// Replaces the clipboard with `files`, for pasting them in a file manager. Backends without
+    /// file support copy the paths as text.
+    fn write_files(&mut self, files: &[PathBuf]) -> Result<(), ClipboardError> {
+        let paths: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+        self.write_text(&paths.join("\n"))
+    }
+
+    /// Offers `text`, which the person just marked with the pointer, to a middle click in any
+    /// program. Copying stays separate. Only X11 has this habit, elsewhere nothing happens.
+    fn offer_selection(&mut self, text: &str) {
+        let _ = text;
+    }
+
+    /// The text marked last in any program, for a middle click. Always `None` where a middle
+    /// click does not paste.
+    fn read_selection(&mut self) -> Option<String> {
+        None
+    }
+
     /// Replaces the clipboard contents with the PNG-encoded image in `png`.
     /// Backends without image support return [`ClipboardError::Unavailable`].
     fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
@@ -67,7 +93,7 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0
 ///
 /// On macOS this delegates to AppKit's `NSPasteboard.generalPasteboard` via zero-dependency
 /// Objective-C FFI, on Windows `OpenClipboard` with `CF_UNICODETEXT`, and on desktop Unix the
-/// X11 `CLIPBOARD` selection (text only; X11 needs a display, so use [`MemoryClipboard`] in
+/// X11 `CLIPBOARD` selection (X11 needs a display, so use [`MemoryClipboard`] in
 /// headless tests). Other targets fall back to [`MemoryClipboard`].
 #[derive(Debug, Default)]
 pub struct SystemClipboard {
@@ -158,5 +184,32 @@ impl Clipboard for SystemClipboard {
 
     fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
         self.inner.write_image(png)
+    }
+
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    fn offer_selection(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.inner.offer_selection(text);
+        }
+    }
+
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    fn read_selection(&mut self) -> Option<String> {
+        self.inner.read_selection().filter(|text| !text.is_empty())
+    }
+
+    fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
+        self.inner.read_files()
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) -> Result<(), ClipboardError> {
+        let paths: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+        self.write_with(&paths.join("\n"), |inner| inner.write_files(files))
     }
 }

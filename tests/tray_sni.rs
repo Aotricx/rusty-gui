@@ -360,19 +360,15 @@ fn unread_changes_signal_the_host_and_update_the_pixmap() {
     );
 }
 
-#[test]
-fn a_restarted_watcher_gets_the_item_again() {
-    let bus = watcher_bus();
-    let conn = Connection::connect_address(&bus.address()).expect("conn");
-    let (sink, _rx) = channel_sink::<TrayEvent>();
-    let _tray = Tray::spawn_on_bus(TrayConfig::new("a", "A", logo()), sink, conn).expect("spawn");
-    let count = || {
-        bus.received()
-            .iter()
-            .filter(|m| m.member.as_deref() == Some("RegisterStatusNotifierItem"))
-            .count()
-    };
-    assert_eq!(count(), 1);
+/// How often the item asked a tray host to show it.
+fn registrations(bus: &FakeBus) -> usize {
+    let all = bus.received();
+    let asks = |m: &&Message| m.member.as_deref() == Some("RegisterStatusNotifierItem");
+    all.iter().filter(asks).count()
+}
+
+/// A tray host appears, and the item has `count` registrations soon after.
+fn a_host_appears(bus: &FakeBus, count: usize) {
     bus.emit(
         Message::signal(
             "/org/freedesktop/DBus",
@@ -386,10 +382,31 @@ fn a_restarted_watcher_gets_the_item_again() {
         ]),
     );
     let deadline = std::time::Instant::now() + T;
-    while count() < 2 && std::time::Instant::now() < deadline {
+    while registrations(bus) < count && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(count(), 2);
+    assert_eq!(registrations(bus), count);
+}
+
+#[test]
+fn a_restarted_watcher_gets_the_item_again() {
+    let bus = watcher_bus();
+    let conn = Connection::connect_address(&bus.address()).expect("conn");
+    let (sink, _rx) = channel_sink::<TrayEvent>();
+    let _tray = Tray::spawn_on_bus(TrayConfig::new("a", "A", logo()), sink, conn).expect("spawn");
+    assert_eq!(registrations(&bus), 1);
+    a_host_appears(&bus, 2);
+}
+
+#[test]
+fn an_icon_can_wait_for_a_panel_that_starts_later() {
+    let bus = FakeBus::start().expect("bus"); // answers ServiceUnknown to everything
+    let conn = Connection::connect_address(&bus.address()).expect("conn");
+    let (sink, _rx) = channel_sink::<TrayEvent>();
+    let config = TrayConfig::new("a", "A", logo()).waiting_for_host();
+    let _tray = Tray::spawn_on_bus(config, sink, conn).expect("it waits");
+    let before = registrations(&bus);
+    a_host_appears(&bus, before + 1);
 }
 
 // ------------------------------------------------------------- real dbus-daemon
