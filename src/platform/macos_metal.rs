@@ -1590,6 +1590,14 @@ impl Programs {
     }
 }
 
+/// Whether a graphics device is the one macOS has inside a virtual machine. There the window
+/// server does not wake up for a frame of a `CAMetalDisplayLink`: from the second frame on the
+/// old picture stays until something else on the screen changes. Frames paced by the view's
+/// display link are shown.
+fn is_virtual(device: &str) -> bool {
+    device.contains("Paravirtual")
+}
+
 /// Starts compiling the programs of the next window on another thread.
 pub(super) fn prepare() {
     if cpu_requested() {
@@ -1754,7 +1762,10 @@ impl MetalRenderer {
             // Available from macOS 14. Let Core Animation own drawable
             // availability and the display deadline together. The class is
             // missing on older systems, and messaging nil gives no link.
-            let link = if super::macos::FramePacing::forced().is_some() {
+            let name = super::macos_native::string(msg_id(device.0, sel("name")));
+            let link = if super::macos::FramePacing::forced().is_some()
+                || name.is_some_and(|name| is_virtual(&name))
+            {
                 None
             } else {
                 Owned::new(send!(msg_id(cls("CAMetalDisplayLink"),sel("alloc")),
@@ -2244,6 +2255,18 @@ mod tests {
         };
         for (seed, expected) in [(0, full), (1, edit), (3, full), (0, full), (1, edit)] {
             assert_eq!(history.repair(5, Some(seed), full, &[edit]), [expected]);
+        }
+    }
+
+    #[test]
+    fn only_a_virtual_mac_gives_up_the_metal_display_link() {
+        for (device, expected) in [
+            ("Apple Paravirtual device", true),
+            ("Apple M5 Max", false),
+            ("AMD Radeon Pro 5500M", false),
+            ("Intel(R) UHD Graphics 630", false),
+        ] {
+            assert_eq!(is_virtual(device), expected, "{device}");
         }
     }
 
