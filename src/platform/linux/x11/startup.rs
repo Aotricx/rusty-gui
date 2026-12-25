@@ -37,6 +37,21 @@ fn over(id: &str) -> Vec<[u8; 20]> {
     text.as_bytes().chunks(20).map(part).collect()
 }
 
+/// When the person last did something for this start, on the clock of the display, which reads
+/// `now`. The ID tells when a key or a button went down in the menu. Letting go of it comes after,
+/// so GNOME took the person for busy with something else and left the keyboard where it was. An ID
+/// without a time is the one GNOME gives the first program that needs XWayland.
+fn person_was_here(id: &str, now: u32) -> u32 {
+    const LET_GO: u32 = 1_000;
+    let told = id.rsplit_once("_TIME").and_then(|(_, at)| at.parse().ok());
+    told.map_or(now, |at: u32| {
+        // Clocks of 32 bits, which start again after 49 days.
+        let since = now.wrapping_sub(at);
+        let another_clock = since > u32::MAX / 2;
+        at.wrapping_add(if another_clock { 0 } else { since.min(LET_GO) })
+    })
+}
+
 /// Tells every program on the display that the start `id` is over. `window` only marks the parts
 /// that belong together.
 fn tell(c: &Conn, window: Xid, id: &str) {
@@ -169,6 +184,11 @@ impl Window {
                 id.len() as i32,
             );
         }
+        if let Some(now) = crate::platform::metrics::display_clock() {
+            const CARDINAL: Xid = 6;
+            let at = person_was_here(id, now).into();
+            self.set_property(self.atom(c"_NET_WM_USER_TIME"), CARDINAL, &[at]);
+        }
         Some(id)
     }
 
@@ -209,6 +229,15 @@ mod tests {
         // A desktop without a window manager, or one that never answers, does not stop it.
         assert_eq!(looks(&[], Missing), 2000);
         assert_eq!(looks(&[Missing], There), 505);
+    }
+
+    #[test]
+    fn letting_go_of_the_key_that_started_a_program_does_not_take_the_keyboard_from_it() {
+        assert_eq!(person_was_here("gnome-shell/App/12-3-box_TIME5000", 9_000), 6_000);
+        // Never in the future, or the next click elsewhere would count as older.
+        assert_eq!(person_was_here("gnome-shell/App/12-3-box_TIME5000", 5_400), 5_400);
+        assert_eq!(person_was_here("a7082893-3d14-42c5-b565-3494802410bb", 9_000), 9_000);
+        assert_eq!(person_was_here("menu_TIME9000", 5_000), 9_000, "another clock");
     }
 
     #[test]

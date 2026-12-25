@@ -6,7 +6,7 @@ use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 // The X error handler is process-wide, so it is shared with the clipboard: a failed request
 // sets `X_ERROR` (a window closed, a pixmap is not named).
 use crate::clipboard::x11::{X_ERROR, on_x_error};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::paint::Pixmap;
 use crate::platform::synth::dl::Library;
 use crate::platform::x11_scale;
@@ -362,24 +362,33 @@ pub(super) fn work_area(bounds: Rect) -> Rect {
     let all = c.longs(c.root, "_NET_WORKAREA");
     let all = all.chunks_exact(4).nth(desktop as usize).unwrap_or(&[]);
     let told = c.longs(c.root, "_NET_DESKTOP_GEOMETRY");
-    let width = c.geometry(c.root).map_or(0., |root| root.width);
-    let of = |values: &[u64]| areas(values, late(width, &told, values));
+    let root = c.geometry(c.root).map_or(Size::ZERO, |root| root.size());
+    let of = |values: &[u64]| areas(values, late(root, &told, values));
     beside_panels(bounds, &of(&each), &of(all))
 }
 
-/// Pixels for each unit `areas` are counted in, on a root window of `width` pixels. After a change
-/// of the scale, KWin tells the size of the desktop and its free area in the scale before it,
-/// until the next change. Until the first change its size is in points and the area, which then
-/// does not fit into it, in pixels.
-fn late(width: f32, told: &[u64], areas: &[u64]) -> f32 {
-    let Some(told) = told.first().copied().filter(|told| *told > 0) else {
-        return 1.;
+/// Pixels for each unit `areas` are counted in, on a root window as large as `root`. After a
+/// change of the scale, KWin tells the size of the desktop and its free area in the scale before
+/// it, until the next change. Until the first change its size is in points and the area, which
+/// then does not fit into it, in pixels. KWin 6.8 can also tell the new size with the old area.
+/// That one is as wide or as high as the desktop was, unless panels stand on two sides.
+fn late(root: Size, told: &[u64], areas: &[u64]) -> f32 {
+    let far = |at: usize| {
+        let ends = areas
+            .chunks_exact(4)
+            .map(|a| a[at].saturating_add(a[at + 2]));
+        ends.max().unwrap_or(0) as f32
     };
-    let fits = |area: &[u64]| area[0].saturating_add(area[2]) <= told;
-    if width > 0. && areas.chunks_exact(4).all(fits) {
-        width / told as f32
-    } else {
+    let (right, bottom) = (far(0), far(1));
+    let told = told.first().copied().unwrap_or(0) as f32;
+    if told <= 0. || root.width <= 0. || root.height <= 0. {
         1.
+    } else if right <= told {
+        root.width / told
+    } else if right <= root.width && bottom <= root.height {
+        1.
+    } else {
+        (root.width / right).min(root.height / bottom)
     }
 }
 
@@ -570,9 +579,16 @@ mod tests {
     fn the_free_area_is_right_after_a_change_of_the_scale() {
         // The size and free area Plasma tells for a screen of 1920 x 1200 with a panel of 46.
         let free = |told: [u64; 2], area: [u64; 4]| {
-            areas(&area, late(1920., &told, &area))[0].bottom().round()
+            areas(&area, late(Size::new(1920., 1200.), &told, &area))[0]
+                .bottom()
+                .round()
         };
         let all = areas(&[0, 0, 1920, 1154], 1.)[0].bottom().round();
+        assert_eq!(
+            free([1920, 1200], [0, 0, 3840, 2308]),
+            all,
+            "6.8, 200 to 100 %"
+        );
         assert_eq!(free([1920, 1200], [0, 0, 1920, 1154]), all, "never changed");
         assert_eq!(free([2880, 1800], [0, 0, 2880, 1731]), all, "150 to 100 %");
         assert_eq!(free([1536, 960], [0, 0, 1536, 923]), all, "100 to 125 %");

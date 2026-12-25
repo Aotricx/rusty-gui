@@ -54,6 +54,13 @@ pub fn thread_cpu_time() -> Option<std::time::Duration> {
     thread_clock::now()
 }
 
+/// What the clock of an X display reads, in milliseconds.
+#[cfg(target_os = "linux")]
+pub(crate) fn display_clock() -> Option<u32> {
+    // `CLOCK_MONOTONIC`. The display counts in 32 bits and starts again at zero.
+    thread_clock::read(1).map(|time| time.as_millis() as u32)
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod thread_clock {
     use std::ffi::{c_int, c_long};
@@ -70,12 +77,16 @@ mod thread_clock {
     const CLOCK: c_int = if cfg!(target_os = "macos") { 16 } else { 3 };
 
     pub fn now() -> Option<std::time::Duration> {
+        read(CLOCK)
+    }
+
+    pub fn read(clock: c_int) -> Option<std::time::Duration> {
         let mut out = Timespec {
             seconds: 0,
             nanos: 0,
         };
         // SAFETY: `out` is writable and has the layout of `struct timespec`.
-        if unsafe { clock_gettime(CLOCK, &raw mut out) } != 0 {
+        if unsafe { clock_gettime(clock, &raw mut out) } != 0 {
             return None;
         }
         Some(std::time::Duration::new(
