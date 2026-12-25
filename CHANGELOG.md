@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Screen readers on the web** get headings, lists, tables, dialogs, news and fields as such, go on to what lies below the edge of a scrolled view, and follow the keyboard into a screen that keeps its focus to itself. An open dialog with `with_focus_trap` is all there is to read, besides what tells news.
-- **The control with the keyboard** is the one with the focus ring, for every screen reader. A widget that draws many controls itself needs nothing more than `Canvas::draw_focus_ring`, or `Canvas::mark_focus` where the focus shows in another way. Do not use the ring as an ornament. `Tabs`, `Segmented`, lists and pickers name the chosen part.
+- **The control with the keyboard** is the one with the focus ring, for every screen reader. A widget that draws many controls itself needs nothing more than `Canvas::draw_focus_ring`, or `Canvas::mark_focus` where the focus shows in another way. Do not use the ring as an ornament. `Tabs`, `Segmented`, lists and pickers name the chosen part. `SegmentedControl::with_label` tells what is chosen there.
 - **VoiceOver on a Mac** gets news such as a toast from the window, the only place it listens to for them.
 - **A screen reader started later on Linux** finds the windows that are already open. They stayed silent until the program was started again.
 - **Tab** goes into the page of a `Scrollable` and brings the control into view, and an `ActionStrip` passes it on after its last action.

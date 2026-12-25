@@ -1477,3 +1477,18 @@ fn a_theme_for_more_contrast_has_clear_words_and_lines() {
         }
     }
 }
+
+/// Two rows of the same choices, such as "Today, Week", sound alike without a name of their own.
+#[test]
+fn a_segmented_control_says_what_is_chosen_on_it() {
+    let options = vec![
+        SegmentOption::new("here", "Local"),
+        SegmentOption::new("there", "Remote"),
+    ];
+    let choice = SegmentedControl::new(options).with_label("Where it runs");
+    let tree = host(choice, false).accessibility_tree();
+    let group = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::RadioGroup);
+    assert_eq!(group.map(|n| n.label.as_str()), Some("Where it runs"));
+}
