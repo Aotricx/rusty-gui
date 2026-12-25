@@ -10,9 +10,9 @@ use crate::{
     accessibility::AccessAction,
     input::marks::{self, Marks},
     scene::SceneFragment,
-    tree::reuse::{self, MismatchKind, ReuseMismatch},
+    tree::reuse::{self, MismatchKind, ReuseMismatch, ReuseMode},
 };
-use std::cell::RefCell;
+use std::cell::{Cell, Ref, RefCell};
 
 /// Keeps the layout and the drawing of `W` from one frame to the next.
 ///
@@ -28,15 +28,17 @@ use std::cell::RefCell;
 /// model it shares, a clock or a channel, needs a revision that changes with it. A widget that
 /// changes only through events and [`Self::edit`] needs none.
 ///
-/// A widget that only moved is laid out again, because it keeps its rectangle for later clicks,
-/// and its drawing is moved.
+/// Of a widget that only moved, as in a list that scrolls, the layout and the drawing are moved.
+/// It hears of its new place before the next event it has to act on.
 ///
 /// Work is counted in [`reuse::stats`]. With [`ReuseMode::verify`](reuse::ReuseMode::verify)
 /// everything is made anew as well and compared, and [`reuse::take_mismatches`] names each widget
 /// that changed without saying so. Tests that drive a whole screen should end with that.
 #[derive(Debug)]
 pub struct Kept<W> {
-    inner: W,
+    inner: RefCell<W>,
+    /// Where the kept layout stands while the widget itself still knows an earlier place.
+    unplaced: Cell<Option<Rect>>,
     revision: u64,
     /// Changes with everything but the place, so that a drawing can be matched to a layout.
     content: u64,
@@ -97,6 +99,8 @@ struct Drawn {
     bars: Option<f32>,
     fragment: SceneFragment,
     marks: Option<Marks>,
+    /// Nothing was cut off, so that no part of it is missing elsewhere.
+    whole: bool,
 }
 
 impl<W: Widget> Kept<W> {
@@ -104,7 +108,8 @@ impl<W: Widget> Kept<W> {
     #[must_use]
     pub fn new(inner: W) -> Self {
         Self {
-            inner,
+            inner: RefCell::new(inner),
+            unplaced: Cell::new(None),
             revision: 0,
             content: 0,
             reused: 0,
@@ -139,20 +144,36 @@ impl<W: Widget> Kept<W> {
 
     /// The widget, to look at.
     #[must_use]
-    pub fn get(&self) -> &W {
-        &self.inner
+    pub fn get(&self) -> Ref<'_, W> {
+        self.inner.borrow()
     }
 
     /// The widget, to change. The next frame is made anew.
     pub fn edit(&mut self) -> &mut W {
         self.invalidate();
-        &mut self.inner
+        self.inner.get_mut()
     }
 
     /// Gives the widget back.
     #[must_use]
     pub fn into_inner(self) -> W {
-        self.inner
+        self.inner.into_inner()
+    }
+
+    /// Tells the widget where it stands, if it moved without hearing of it.
+    fn place(&self, ctx: &UiContext<'_>) {
+        if let Some(bounds) = self.unplaced.take() {
+            self.inner.borrow_mut().layout(bounds, ctx);
+        }
+    }
+
+    /// How far the kept drawing has to move to stand at `bounds`, if it can. A step of whole
+    /// pixels keeps everything that a layout rounds.
+    fn step(&self, bounds: Rect) -> Option<Point> {
+        let drawn = self.drawn.borrow();
+        let drawn = drawn.as_ref().filter(|d| d.content == self.content)?;
+        let step = Point::new(bounds.x - drawn.origin.x, bounds.y - drawn.origin.y);
+        (drawn.whole && step.x.fract() == 0. && step.y.fract() == 0.).then_some(step)
     }
 
     /// Whether the kept layout still tells the truth, wherever it stands.
@@ -162,7 +183,29 @@ impl<W: Widget> Kept<W> {
                 && kept.bounds.width == bounds.width
                 && kept.bounds.height == bounds.height
                 && kept.seen.is(ctx)
-        }) && !self.inner.wants_tick()
+        }) && !self.inner.borrow().wants_tick()
+    }
+
+    /// Lays the widget out and keeps that, unless it is moving.
+    fn lay(&mut self, bounds: Rect, ctx: &UiContext<'_>, mode: ReuseMode) -> LayoutNode {
+        self.content += 1;
+        self.reused = 0;
+        self.unplaced.set(None);
+        let inner = self.inner.get_mut();
+        let node = inner.layout(bounds, ctx);
+        reuse::count(|s| s.layouts_computed += 1);
+        if mode.enabled && !inner.wants_tick() {
+            self.laid = Some(Laid {
+                seen: Seen {
+                    theme: ctx.theme.clone(),
+                    rest: Conditions::of(ctx),
+                },
+                revision: self.revision,
+                bounds,
+                node: node.clone(),
+            });
+        }
+        node
     }
 
     fn report(&self, kind: MismatchKind, node: &LayoutNode, detail: String) {
@@ -177,62 +220,49 @@ impl<W: Widget> Kept<W> {
 
 impl<W: Widget> Widget for Kept<W> {
     fn id(&self) -> WidgetId {
-        self.inner.id()
+        self.inner.borrow().id()
     }
 
     fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
-        self.inner.measure(constraints, ctx)
+        self.inner.borrow().measure(constraints, ctx)
     }
 
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let mode = reuse::mode();
         let current = mode.enabled && !mode.bypass && self.is_current(bounds, ctx);
-        let kept = self.laid.take().filter(|_| current);
-        if let Some(kept) = kept {
-            if kept.bounds == bounds && !mode.verify {
-                reuse::count(|s| s.layouts_reused += 1);
-                self.reused = self.reused.saturating_add(1);
-                let node = kept.node.clone();
-                self.laid = Some(kept);
-                return node;
-            }
-            let node = self.inner.layout(bounds, ctx);
-            reuse::count(|s| s.layouts_computed += 1);
-            if kept.bounds == bounds {
-                reuse::count(|s| s.verified += 1);
-                self.reused = self.reused.saturating_add(1);
-                if let Some(detail) = reuse::layout_difference(&kept.node, &node) {
-                    self.report(MismatchKind::Layout, &node, detail);
-                }
-            } else if reuse::moved_by(&kept.node, &node).is_none() {
-                // It looks different elsewhere, so its drawing cannot be moved there.
-                self.content += 1;
-            }
-            // Something can begin to move while it is laid out.
-            if !self.inner.wants_tick() {
-                self.laid = Some(Laid {
-                    bounds,
-                    node: node.clone(),
-                    ..kept
-                });
-            }
+        let Some(mut kept) = self.laid.take().filter(|_| current) else {
+            return self.lay(bounds, ctx, mode);
+        };
+        let stays = kept.bounds == bounds;
+        if !stays && self.step(bounds).is_none() {
+            // The drawing cannot follow. Fractions can also change what is rounded.
+            let node = self.lay(bounds, ctx, mode);
             return node;
         }
-        self.content += 1;
-        self.reused = 0;
-        let node = self.inner.layout(bounds, ctx);
-        reuse::count(|s| s.layouts_computed += 1);
-        if mode.enabled && !self.inner.wants_tick() {
-            self.laid = Some(Laid {
-                seen: Seen {
-                    theme: ctx.theme.clone(),
-                    rest: Conditions::of(ctx),
-                },
-                revision: self.revision,
-                bounds,
-                node: node.clone(),
-            });
+        if !stays {
+            let step = Point::new(bounds.x - kept.bounds.x, bounds.y - kept.bounds.y);
+            shift(&mut kept.node, step);
+            kept.bounds = bounds;
+            self.unplaced.set(Some(bounds));
         }
+        self.reused = self.reused.saturating_add(1);
+        reuse::count(|s| s.layouts_reused += 1);
+        let node = kept.node.clone();
+        if mode.verify {
+            self.unplaced.set(None);
+            let fresh = self.inner.get_mut().layout(bounds, ctx);
+            reuse::count(|s| s.verified += 1);
+            if let Some(detail) = reuse::layout_difference(&node, &fresh) {
+                self.report(MismatchKind::Layout, &fresh, detail);
+            }
+            // Something can begin to move while it is laid out.
+            if !self.inner.get_mut().wants_tick() {
+                kept.node = fresh.clone();
+                self.laid = Some(kept);
+            }
+            return fresh;
+        }
+        self.laid = Some(kept);
         node
     }
 
@@ -246,7 +276,8 @@ impl<W: Widget> Widget for Kept<W> {
         let Some(laid) = laid else {
             reuse::count(|s| s.paints_recorded += 1);
             *self.drawn.borrow_mut() = None;
-            self.inner.paint(canvas, ctx);
+            self.place(ctx);
+            self.inner.borrow().paint(canvas, ctx);
             return;
         };
         let origin = Point::new(laid.bounds.x, laid.bounds.y);
@@ -256,6 +287,7 @@ impl<W: Widget> Widget for Kept<W> {
             !mode.bypass
                 && drawn.content == self.content
                 && drawn.bars == bars
+                && (drawn.whole || drawn.origin == origin)
                 && canvas.fragment_fits(&drawn.fragment)
         });
         if let Some(drawn) = &hit {
@@ -274,8 +306,10 @@ impl<W: Widget> Widget for Kept<W> {
                 return;
             }
         }
+        self.place(ctx);
+        let whole = canvas.current_clip().intersection(&laid.bounds) == Some(laid.bounds);
         let start = canvas.begin_group();
-        let ((), found) = marks::nested(|| self.inner.paint(canvas, ctx));
+        let ((), found) = marks::nested(|| self.inner.borrow().paint(canvas, ctx));
         reuse::count(|s| s.paints_recorded += 1);
         let Some(fragment) = start.and_then(|start| canvas.end_group(start)) else {
             return;
@@ -297,11 +331,16 @@ impl<W: Widget> Widget for Kept<W> {
             bars,
             fragment,
             marks: found,
+            whole,
         });
     }
 
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        let response = self.inner.handle_event(event, ctx);
+        // A tick is about time, not about a place.
+        if !matches!(event, Event::Tick { .. }) {
+            self.place(ctx);
+        }
+        let response = self.inner.get_mut().handle_event(event, ctx);
         // These come all the time, so a widget says when they change it. For everything else a
         // frame made for nothing is cheaper than a wrong one.
         let quiet = matches!(event, Event::Tick { .. } | Event::PointerMove(_))
@@ -315,15 +354,16 @@ impl<W: Widget> Widget for Kept<W> {
     }
 
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.inner.ime_cursor_rect(ctx)
+        self.place(ctx);
+        self.inner.borrow().ime_cursor_rect(ctx)
     }
 
     fn wants_tick(&self) -> bool {
-        self.inner.wants_tick()
+        self.inner.borrow().wants_tick()
     }
 
     fn tick_interval_ms(&self) -> Option<f32> {
-        self.inner.tick_interval_ms()
+        self.inner.borrow().tick_interval_ms()
     }
 
     fn handle_accessibility_action(
@@ -332,10 +372,24 @@ impl<W: Widget> Widget for Kept<W> {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
-        let response = self.inner.handle_accessibility_action(target, action, ctx);
+        self.place(ctx);
+        let response = self
+            .inner
+            .get_mut()
+            .handle_accessibility_action(target, action, ctx);
         if response != EventResponse::IGNORED {
             self.invalidate();
         }
         response
     }
+}
+
+/// Moves a layout with everything in it.
+fn shift(node: &mut LayoutNode, step: Point) {
+    let to = |r: Rect| Rect::new(r.x + step.x, r.y + step.y, r.width, r.height);
+    node.bounds = to(node.bounds);
+    node.content_bounds = node.content_bounds.map(to);
+    node.children
+        .iter_mut()
+        .for_each(|child| shift(child, step));
 }

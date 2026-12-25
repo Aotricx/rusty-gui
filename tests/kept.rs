@@ -309,7 +309,7 @@ fn a_wall_that_keeps_its_panels_looks_like_one_that_does_not() {
     // Otherwise this compared nothing.
     let done = reuse::stats().since(before);
     assert!(
-        done.layouts_reused > 4000 && done.paints_moved > 50,
+        done.layouts_reused > 5000 && done.paints_moved > 50,
         "{done:?}"
     );
 }
@@ -334,8 +334,8 @@ fn a_frame_makes_only_the_panel_that_changed() {
     wall.scroll = 24.;
     assert_eq!(
         made(&mut wall),
-        (6, 0, 6),
-        "all moved, with the same drawing"
+        (3, 3, 3),
+        "the upper ones moved, the lower ones had been cut off"
     );
     wall.dark = false;
     assert_eq!(made(&mut wall), (6, 6, 0), "another theme");
