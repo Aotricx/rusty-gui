@@ -39,7 +39,8 @@ impl Step {
 ///
 /// A step that is done can be pressed to go back to it; [`Self::with_free_order`] opens the ones
 /// ahead as well. Steps stand next to each other, or below each other with
-/// [`Self::with_vertical`]. Where the names have no room, only the present one is written.
+/// [`Self::with_vertical`]. Where the names have no room, only the present one is written, and
+/// where the circles have none, there is a bar for each step.
 ///
 /// ```
 /// use rusty_gui::{Step, Stepper};
@@ -70,6 +71,8 @@ pub struct Stepper {
     /// The names and texts beside the circles, when the steps are below each other.
     words: Vec<[TextLayout; 2]>,
     names: bool,
+    /// Bars in place of circles, where the steps are too many for the width.
+    bars: bool,
 }
 impl Stepper {
     /// Begins at the first of `steps`.
@@ -91,6 +94,7 @@ impl Stepper {
             places: Vec::new(),
             words: Vec::new(),
             names: true,
+            bars: false,
         }
     }
     /// Begins at another step.
@@ -278,6 +282,7 @@ impl Widget for Stepper {
             Vec::new()
         };
         self.names = self.vertical || self.fits(r.width, ctx);
+        self.bars = !self.vertical && n as f32 * (d + s.s1) > r.width;
         self.places.clear();
         let mut y = r.y;
         for i in 0..n {
@@ -329,7 +334,8 @@ impl Widget for Stepper {
         let accent = if off { p.border_strong } else { p.accent };
         let (gap, thick) = (s.s1_5, t.focus_width);
         // The lines between the circles fill as the person goes on.
-        for (i, pair) in self.places.windows(2).enumerate() {
+        let lines = self.places.windows(2).enumerate();
+        for (i, pair) in lines.filter(|_| !self.bars) {
             let (a, b) = (pair[0].0, pair[1].0);
             let part = (self.filled.at - i as f32).clamp(0., 1.);
             let (line, done) = if self.vertical {
@@ -361,6 +367,27 @@ impl Widget for Stepper {
             let side = s.s4;
             let mid = circle.center();
             let icon = Rect::new(mid.x - side * 0.5, mid.y - side * 0.5, side, side);
+            if self.bars {
+                let high = if i == self.current { s.s2 } else { s.s1 };
+                let gap = s.s0_5.min(all.width * 0.25);
+                let wide = all.width - gap * 2.;
+                let bar = Rect::new(all.x + gap, mid.y - high * 0.5, wide, high);
+                let ink = if step.error {
+                    p.danger
+                } else if hot {
+                    p.text
+                } else if i <= self.current {
+                    accent
+                } else {
+                    p.border_strong
+                };
+                let round = CornerRadii::all(high.min(wide) * 0.5);
+                c.fill_rounded_rect(bar, round, ink);
+                if ctx.is_focus_visible(self.id()) && i == self.cursor {
+                    c.draw_focus_ring(bar, round, t.focus_width, t.focus_offset, p.focus);
+                }
+                continue;
+            }
             let wide = t.focus_width;
             if step.error {
                 c.fill_rounded_rect(*circle, round, p.surface);

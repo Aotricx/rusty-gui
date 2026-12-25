@@ -167,6 +167,25 @@ fn a_long_title_goes_on_in_a_second_line() {
 }
 
 #[test]
+fn on_a_phone_the_button_goes_below_a_long_message() {
+    let place = |title: &str| {
+        let mut theme = theme(true);
+        theme.motion.reduced = true;
+        let toast = Toast::new(title).with_action("Try it again");
+        let mut h = Host::new(window([toast]), theme, 320, 420, 2., true);
+        h.layout();
+        h.dispatch(&nudge());
+        let (all, button) = (at(&mut h, title), at(&mut h, "Try it again"));
+        assert!(all.contains(button.center()), "{all:?} {button:?}");
+        tap(&mut h, "Try it again");
+        assert!(matches!(h.widget.take_event(), Some(ToastEvent::Action(_))));
+        button.x - all.x
+    };
+    assert!(place("Not sent") > 100.);
+    assert!(place("The photo of the harbor was not sent") < 60.);
+}
+
+#[test]
 fn work_turns_into_its_result_in_the_same_place() {
     let mut h = host(window([Toast::working("up", "Sending")]), 520, 420);
     wait(&mut h, 30_000.);
@@ -379,6 +398,20 @@ fn steps_go_back_to_what_was_done_and_not_ahead() {
 }
 
 #[test]
+fn many_steps_on_a_phone_do_not_lie_on_each_other() {
+    let make = || Stepper::new((1..=14).map(|i| Step::new(format!("Part {i}")))).with_current(6);
+    audit(320, 120, make);
+    let mut h = Host::new(make(), theme(true), 320, 120, 2., true);
+    let steps = h.layout();
+    let (a, b) = (at(&mut h, "Part 9, to do"), at(&mut h, "Part 10, to do"));
+    h.render();
+    // Between two of them the ground shows, at the height of the bars.
+    let gap = Point::new((a.right() + b.x) * 0.5, a.y + 14.);
+    let ground = h.read_pixel(Point::new(steps.bounds.x + 2., steps.bounds.y + 1.));
+    assert_eq!(h.read_pixel(gap), ground);
+}
+
+#[test]
 fn a_long_text_of_a_step_is_written_out() {
     let text =
         "The server did not know the key. Make a new one in your settings, then add it here.";
@@ -467,6 +500,17 @@ fn a_card_is_pulled_to_another_column() {
     let from = at(&mut h, "Card b").center();
     drag(&mut h, from, Point::new(to.center().x, to.y + 80.));
     assert_eq!(ids(&h, "done"), "b");
+}
+
+#[test]
+fn a_long_note_leaves_room_for_the_first_tag() {
+    let picture = |color| {
+        let card = KanbanCard::new("a", "Harbor").with_note("waits for an answer from Lisbon");
+        let card = card.with_tag("Design", color).with_tag("Text", 2);
+        let board = KanbanBoard::new([KanbanColumn::new("a", "To do").with_cards([card])]);
+        still(board, 260, 200).render().data
+    };
+    assert_ne!(picture(1), picture(3), "the dot of the tag is there");
 }
 
 #[test]

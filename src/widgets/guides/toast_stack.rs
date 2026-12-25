@@ -131,6 +131,8 @@ struct Item {
     fresh: bool,
     /// What the words were wrapped for, the title and the text.
     words: Option<(Wrap, TextLayout, Option<TextLayout>)>,
+    /// Whether the button is below the words, which have no room beside it.
+    below: bool,
     height: f32,
     place: Rect,
     /// Where it will be when everything rests.
@@ -231,6 +233,7 @@ impl<W: Widget> ToastStack<W> {
                 leaving: false,
                 fresh: true,
                 words: None,
+                below: false,
                 height: 0.,
                 place: Rect::ZERO,
                 rest: Rect::ZERO,
@@ -360,24 +363,47 @@ impl<W: Widget> ToastStack<W> {
         let s = t.spacing;
         let wide = self.wide(ctx);
         for item in &mut self.items {
-            let mut used = s.s3 + s.s5 + s.s3 + Self::side(ctx) + s.s2;
-            if item.toast.action.is_some() {
-                used += Self::action_width(item, ctx) + s.s0_5;
-            }
-            let room = (wide - used).max(s.s8);
-            let key = Wrap::new(room, t);
+            let key = Wrap::new(wide, t);
             if item.words.as_ref().is_none_or(|w| w.0 != key) {
-                let (copy, label) = (t.type_scale.copy, t.type_scale.label);
-                let title = display_text(&item.toast.title);
-                let title = TextLayout::wrapped(&title, copy, FontWeight::SemiBold, room);
-                let text = (!item.toast.text.is_empty()).then(|| {
-                    let text = display_text(&item.toast.text);
-                    TextLayout::wrapped(&text, label, FontWeight::Regular, room)
-                });
-                item.words = Some((key, title, text));
+                let wrap = |room: f32| {
+                    let (copy, label) = (t.type_scale.copy, t.type_scale.label);
+                    let room = room.max(s.s8);
+                    let title = display_text(&item.toast.title);
+                    let title = TextLayout::wrapped(&title, copy, FontWeight::SemiBold, room);
+                    let text = (!item.toast.text.is_empty()).then(|| {
+                        let text = display_text(&item.toast.text);
+                        TextLayout::wrapped(&text, label, FontWeight::Regular, room)
+                    });
+                    (key, title, text)
+                };
+                let alone = wide - (s.s3 + s.s5 + s.s3 + Self::side(ctx) + s.s2);
+                let beside = alone - Self::action_width(item, ctx) - s.s0_5;
+                item.below = false;
+                item.words = Some(wrap(alone));
+                if item.toast.action.is_some() {
+                    let words = wrap(beside);
+                    // On a phone a long message would become a column of single words.
+                    item.below = words.1.lines.len() > if beside < s.s8 * 5. { 1 } else { 2 }
+                        || words.2.as_ref().is_some_and(|text| text.lines.len() > 3);
+                    if !item.below {
+                        item.words = Some(words);
+                    }
+                }
             }
             let (title, text) = Self::heights(item, t);
-            item.height = (title + text + s.s3 * 2.).max(Self::side(ctx) + s.s2);
+            let words = title + text + Self::foot(item, ctx);
+            item.height = (words + s.s3 * 2.).max(Self::side(ctx) + s.s2);
+        }
+    }
+    /// The room of a button below the words.
+    fn foot(item: &Item, ctx: &UiContext<'_>) -> f32 {
+        let s = ctx.theme.spacing;
+        if !item.below {
+            0.
+        } else if ctx.compact {
+            Self::side(ctx)
+        } else {
+            s.s2 + Self::side(ctx)
         }
     }
     /// How high the title and the text are, with two and three lines at most.
@@ -469,13 +495,19 @@ impl<W: Widget> ToastStack<W> {
         let line = font::line_height(ctx.theme.type_scale.copy);
         let (title, text) = Self::heights(item, ctx.theme);
         let wide = Self::action_width(item, ctx);
-        let line = if wide > 0. {
+        let foot = Self::foot(item, ctx);
+        let line = if wide > 0. && !item.below {
             r.center().y
         } else {
-            r.center().y - (title + text - line) * 0.5
+            r.center().y - (title + text + foot - line) * 0.5
         };
         let close = Rect::new(r.right() - pad - side, line - side * 0.5, side, side);
-        let action = Rect::new(close.x - wide - s.s0_5, close.y, wide, side);
+        let action = if item.below {
+            let bottom = r.center().y + (title + text + foot) * 0.5;
+            Rect::new(r.x + s.s3 + s.s5 + s.s3, bottom - side, wide, side)
+        } else {
+            Rect::new(close.x - wide - s.s0_5, close.y, wide, side)
+        };
         (action, close)
     }
     /// The message below `p`, the first one on top.
@@ -580,7 +612,7 @@ impl<W: Widget> ToastStack<W> {
         c.push_clip(r);
         let (tone, icon) = Self::tone(item.toast.tone, t);
         let (title, text) = Self::heights(item, t);
-        let y = r.y + (r.height - title - text) * 0.5;
+        let y = r.y + (r.height - title - text - Self::foot(item, ctx)) * 0.5;
         let first = font::line_height(t.type_scale.copy);
         let side = s.s5;
         let sign = Rect::new(r.x + s.s3, y + (first - side) * 0.5, side, side);
@@ -593,7 +625,8 @@ impl<W: Widget> ToastStack<W> {
         }
         let (action, close) = Self::buttons(item, r, ctx);
         let x = sign.right() + s.s3;
-        let end = if action.width > 0. { action.x } else { close.x };
+        let beside = action.width > 0. && !item.below;
+        let end = if beside { action.x } else { close.x };
         let ink = p.text.with_alpha(alpha);
         if let Some((_, title_words, text)) = &item.words {
             let parts = [

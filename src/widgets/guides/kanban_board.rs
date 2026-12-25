@@ -587,22 +587,47 @@ impl KanbanBoard {
         let weight = FontWeight::Medium;
         let row = Rect::new(x, r.bottom() - s.s3 - font::line_height(size), room, 0.);
         let high = font::line_height(size);
-        let note = font::measure_text(&slot.card.note, size, weight).width;
+        let wide = |text: &str| font::measure_text(text, size, weight).width.ceil();
+        let tags = &slot.card.tags;
+        // The first tag and the note share the row, however long they are.
+        let more = |left: usize| {
+            if left > 0 {
+                format!("+{left}")
+            } else {
+                String::new()
+            }
+        };
+        let first = tags.first().map_or(0., |(tag, _)| {
+            let rest = wide(&more(tags.len() - 1));
+            s.s3 + wide(tag) + s.s2 + if rest > 0. { s.s3 + rest } else { 0. }
+        });
+        let note = wide(&slot.card.note).min((room - first).max(room * 0.5));
         let end = r.right() - s.s3 - note;
-        if note > 0. {
-            let at = Point::new(end, row.y);
-            c.draw_text(&slot.card.note, at, size, weight, p.muted);
-        }
+        let at = Rect::new(end, row.y, note + 1., high);
+        line_label(c, at, &slot.card.note, size, weight, p.muted, false);
+        let end = if note > 0. { end - s.s2 } else { end };
         let mut x = x;
-        for (tag, color) in &slot.card.tags {
-            let wide = font::measure_text(tag, size, weight).width;
-            if x + s.s3 + wide > end - s.s2 {
+        for (i, (tag, color)) in tags.iter().enumerate() {
+            let left = tags.len() - i - 1;
+            let rest = if left > 0 {
+                s.s3 + wide(&more(left))
+            } else {
+                0.
+            };
+            let room = end - x - s.s3 - rest;
+            let wide = wide(tag);
+            if wide > room && i > 0 {
+                // Those that have no place are counted.
+                let at = Point::new(x, row.y);
+                c.draw_text(&more(left + 1), at, size, weight, p.muted);
                 break;
             }
+            let wide = wide.min(room.max(0.));
             let dot = Point::new(x + s.s1, row.y + high * 0.5);
             c.fill_circle(dot, s.s1 * 0.875, crate::data_color(t, *color));
-            c.draw_text(tag, Point::new(x + s.s3, row.y), size, weight, p.text);
-            x += s.s3 + wide.ceil() + s.s3;
+            let place = Rect::new(x + s.s3, row.y, wide + 1., high);
+            line_label(c, place, tag, size, weight, p.text, false);
+            x += s.s3 + wide + s.s3;
         }
     }
     fn paint_lane(&self, i: usize, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
