@@ -1016,3 +1016,8 @@ fn compact_mail_scrolls_with_the_page() {
 fn compact_station_rows_scroll_with_the_page() {
     compact_scroll_over("files", "Table");
 }
+
+#[test]
+fn compact_grid_scrolls_with_the_short_page() {
+    compact_scroll_over("browser", "FileCollection");
+}

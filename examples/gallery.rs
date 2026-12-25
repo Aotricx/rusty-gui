@@ -1097,8 +1097,16 @@ impl Panel {
                     if matches!(item, Item::Browser(_)) || widget.id() == samples.media.paper.id() {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
-                        c.max_height =
-                            (viewport_height - 2. * s.s5).max(t.control_heights.touch * 12.);
+                        let available = viewport_height - 2. * s.s5;
+                        let minimum = t.control_heights.touch * 12.;
+                        // On shorter phones the header already has to scroll.
+                        // Give the file grid room to move with the page.
+                        if !ctx.compact
+                            || available + s.s5 >= minimum
+                            || !matches!(item, Item::Browser(_))
+                        {
+                            c.max_height = available.max(minimum);
+                        }
                     }
                     widget.measure(c, ctx)
                 })
