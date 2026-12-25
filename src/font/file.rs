@@ -143,11 +143,10 @@ impl Drop for Mapping {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn a_font_of_the_system_is_mapped_and_one_of_the_person_is_copied() {
         let mut seen = 0;
@@ -173,7 +172,6 @@ mod tests {
         std::fs::remove_file(&own).expect("remove");
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn only_the_folders_of_the_system_count() {
         let root = if cfg!(target_os = "macos") {
