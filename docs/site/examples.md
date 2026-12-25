@@ -7,10 +7,15 @@ The recordings below come from the running examples, driven by scripted input.
 ## Films
 
 ```video
+name: friends
+kind: film
+alt: A thirty-one second film: an orb introduces itself and nineteen other new widgets, which work and change theme with the music
+caption: The new widgets. Every one is live and drawn by the crate, and the orb, the waveform and the gauge hear the sound of the film. [How the films are made](../../scripts/film/README.md).
+
 name: launch
 kind: film
 alt: A twenty-second film: animated controls, a dashboard, themes changing and a composable workspace
-caption: The launch film. [How the films are made](../../scripts/film/README.md).
+caption: The launch film.
 
 name: studio
 kind: film

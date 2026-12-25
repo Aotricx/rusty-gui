@@ -30,6 +30,13 @@
   <sub><b>System Monitor Dashboard</b> — <code>cargo run --release --example dashboard</code> — live Sparkline scrub, KPIs, Meter, RingGauge, ActivityRail &amp; instant Dark/Light switching</sub>
 </p>
 
+<p align="center">
+  <a href="docs/assets/demos/friends.mp4"><img src="docs/assets/demos/friends-loop.webp" alt="The orb drags a slider from dark to light, picks a theme from a dial, and then all twenty new widgets change color together" width="100%"></a>
+</p>
+<p align="center">
+  <sub><b>Twenty new widgets, led by a living orb</b> — <a href="docs/assets/demos/friends.mp4">watch the film with sound</a> (31 s) — every widget in it is the real one, and it was <a href="scripts/film/README.md">drawn by rusty-gui itself</a></sub>
+</p>
+
 ---
 
 ## Browser and native mobile
