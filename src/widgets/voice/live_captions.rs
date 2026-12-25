@@ -201,8 +201,10 @@ impl LiveCaptions {
             let lines = TextLayout::wrapped(&word.text, size, weight, width.max(1.)).lines;
             let last = lines.len().saturating_sub(1);
             for (k, line) in lines.into_iter().enumerate() {
-                let w = line.bounds.width.min(width);
-                put(line.range, 0., y, w);
+                let end = line.range.start + word.text[line.range.clone()].trim_end().len();
+                let text = line.range.start..end;
+                let w = font::measure_text(&word.text[text.clone()], size, weight).width;
+                put(text, 0., y, w.min(width));
                 if k < last {
                     y += self.line;
                 } else {
