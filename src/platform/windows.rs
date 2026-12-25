@@ -126,6 +126,8 @@ mod shared;
 #[cfg(target_os = "windows")]
 pub use shared::rgba_to_bgra;
 #[cfg(target_os = "windows")]
+pub(super) use win32::high_contrast;
+#[cfg(target_os = "windows")]
 pub use win32::{Win32WindowExecutor, run_window, run_windows};
 #[cfg(target_os = "windows")]
 #[path = "windows_dialogs.rs"]
