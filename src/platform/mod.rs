@@ -1,6 +1,7 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+mod address;
 #[cfg(target_os = "linux")]
 pub mod appearance;
 pub mod capture;
@@ -13,7 +14,10 @@ pub(crate) mod decoders;
 pub mod dialogs;
 pub mod events;
 mod frame_stats;
+mod haptic;
 pub mod headless;
+pub use address::open_address;
+pub use haptic::{Haptic, haptic};
 pub mod idle;
 #[cfg(target_os = "linux")]
 mod input_method;

@@ -10,6 +10,7 @@ mod hit_test;
 mod key_context;
 mod keymap;
 mod keystroke;
+pub(crate) mod marks;
 pub(crate) mod physical;
 mod pointer;
 mod router;
@@ -39,7 +40,7 @@ pub(crate) use text::query_caret;
 #[cfg(target_os = "macos")]
 pub(crate) use text::query_document;
 pub use text::{
-    Composition, committed_text, editing_shortcut, set_ime_document, set_ime_secret, utf8_to_utf16,
-    utf16_to_utf8,
+    Composition, TextKind, committed_text, editing_shortcut, set_ime_document, set_ime_kind,
+    set_ime_secret, utf8_to_utf16, utf16_to_utf8,
 };
-pub(crate) use text::{focused_editor, note_editor, query_editor, set_editor_document};
+pub(crate) use text::{EditorPart, focused_editor, note_editor, query_editor, set_editor_document};

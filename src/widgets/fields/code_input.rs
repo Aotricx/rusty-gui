@@ -5,7 +5,7 @@ use crate::widgets::TextBox;
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
-    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
+    Semantics, Size, TextKind, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
     text::TextLayout, untrusted::display_text,
 };
 
@@ -345,7 +345,15 @@ impl Widget for CodeInput {
         }
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        (ctx.is_focused(self.id) && !self.disabled).then(|| self.boxes[self.cursor()])
+        if !ctx.is_focused(self.id) || self.disabled {
+            return None;
+        }
+        crate::input::set_ime_kind(match (self.masked, self.letters) {
+            (true, _) => TextKind::Secret,
+            (_, true) => TextKind::Code,
+            _ => TextKind::OneTimeCode,
+        });
+        Some(self.boxes[self.cursor()])
     }
     fn handle_accessibility_action(
         &mut self,

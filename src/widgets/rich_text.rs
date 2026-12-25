@@ -571,6 +571,19 @@ impl Widget for RichText {
         let selection = self.editor.selection.range();
         let origin = self.text_origin();
         let visible = c.current_clip();
+        if ctx.is_focused(self.id) && !selection.is_empty() {
+            let at = |byte: usize| {
+                let line = self.layout.line_and_column(byte).0;
+                let y = origin.y + line as f32 * self.height + (self.height - lh) * 0.5;
+                Rect::new(origin.x + self.layout.x_for_byte(line, byte), y, 0., lh)
+            };
+            crate::input::marks::report(crate::input::marks::Marks {
+                anchor: at(self.editor.selection.anchor),
+                head: at(self.editor.selection.head),
+                clip: visible,
+                editable: false,
+            });
+        }
         for f in &self.fragments {
             let s = &self.spans[f.span];
             let r = f.bounds;

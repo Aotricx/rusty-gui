@@ -21,6 +21,7 @@ pub mod deterministic;
 pub mod driver;
 pub mod executor;
 mod host;
+pub(crate) use host::touch_target;
 pub mod mailbox;
 pub mod subscription;
 pub mod task;

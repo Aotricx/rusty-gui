@@ -318,7 +318,7 @@ impl<W: Widget> Widget for Scrollable<W> {
                 r.width
             },
             if self.axes.vertical && measured.height.is_finite() {
-                measured.height.max(r.height)
+                (measured.height + crate::overlay::covered_below(r)).max(r.height)
             } else {
                 r.height
             },

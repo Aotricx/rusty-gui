@@ -31,6 +31,10 @@ pub(crate) enum Ask {
     Media = 9,
     /// Player `id` is called what the data says, for the lock screen. Has no answer.
     Title = 10,
+    /// The device taps back: `id` is a [`Haptic`](crate::Haptic). Has no answer.
+    Haptic = 11,
+    /// Open the address in the data, in the app of the system for it.
+    Open = 12,
 }
 
 /// Hands one request to the host: its number, what it asks for, the id of what it is about, two

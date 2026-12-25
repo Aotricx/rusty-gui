@@ -90,6 +90,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         // The data is copied, since the memory of the module changes before the work is done.
         rg_request(number,what,id,a,b,ptr,len) {
             const data=new Uint8Array(api.memory.buffer,ptr,len).slice();
+            if(what===11)return void navigator.vibrate?.(id===0?4:id===4?[20,60,20]:12);
+            if(what===12)return void window.open(decode(data),'_blank','noopener,noreferrer');
             if(what!==9)return requested(number,what,id,a,b,data);
             media.open(id,a,decode(data)).then(()=>answer(number,true,data),
                 error=>answer(number,false,encoder.encode(error.message)));

@@ -732,6 +732,35 @@ impl DiffView {
 
     // ---- selection -----------------------------------------------------------
 
+    /// Tells a touch surface where the ends of the selection are.
+    fn mark(&self) {
+        use crate::input::marks::{Marks, report, wanted};
+        let Some(s) = self.sel.filter(|_| wanted()) else {
+            return;
+        };
+        let (v, g) = (self.pane.viewport, self.pane_geom(s.pane));
+        let shift = if self.wrap { 0. } else { self.pane.offset().x };
+        let at = |(i, byte): (usize, usize)| {
+            let row = self.map.row(&self.model, i)?;
+            let text = self.text_for(&row, s.pane)?;
+            let rows = (0..self.rows_of(i)).map(|sub| (sub, self.sub_row(i, s.pane, sub, text)));
+            let (sub, (start, _, _)) = rows.filter(|(_, r)| r.0 <= byte).last()?;
+            let base = text.get(..start)?;
+            let col = cols_after(text.get(start..byte)?, cols_after(base, 0, TAB), TAB)
+                - cols_after(base, 0, TAB);
+            let y = v.y + self.row_top(i) - self.pane.offset().y + sub as f32 * self.m.row;
+            let x = g.code_x - shift + col as f32 * self.m.cw;
+            Some(Rect::new(x, y, 0., self.m.row))
+        };
+        if let (Some(anchor), Some(head)) = (at(s.anchor), at(s.head)) {
+            report(Marks {
+                anchor,
+                head,
+                clip: Rect::new(g.code_x, v.y, g.code_w, v.height),
+                editable: false,
+            });
+        }
+    }
     fn hit(&self, pos: Point, pane_hint: Option<Pane>) -> Option<(Pane, usize, usize)> {
         let v = self.pane.viewport;
         if self.map.is_empty() {
@@ -1266,6 +1295,9 @@ impl Widget for DiffView {
                 let h = self.rows_of(i) as f32 * self.m.row;
                 c.fill_rect(Rect::new(v.x, top, t.focus_width, h), p.focus);
             }
+        }
+        if ctx.is_focused(self.id) {
+            self.mark();
         }
         if self.effective == DiffLayout::SideBySide {
             c.fill_rect(Rect::new(self.geom[1].x - 1., v.y, 1., v.height), p.border);

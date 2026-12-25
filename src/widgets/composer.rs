@@ -719,7 +719,9 @@ impl Widget for Composer {
         result
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.editor.ime_cursor_rect(&self.context(ctx))
+        let caret = self.editor.ime_cursor_rect(&self.context(ctx))?;
+        crate::input::set_ime_kind(crate::input::TextKind::Message);
+        Some(caret)
     }
     fn handle_accessibility_action(
         &mut self,

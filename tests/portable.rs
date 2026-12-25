@@ -88,7 +88,8 @@ fn keyboard_reveals_the_whole_focused_field_and_restores_scroll_range() {
     );
     h.resize(390., 844., 2., true);
     h.frame();
-    assert!(h.host.audit().is_empty());
+    let found = h.host.audit();
+    assert!(found.is_empty(), "{found:?}");
 }
 #[test]
 fn resident_images_do_not_cross_the_bridge_on_repaint() {

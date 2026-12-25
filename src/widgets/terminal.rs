@@ -996,6 +996,22 @@ impl Terminal {
         let selection = self.selection.map(|s| (s, s.range(&self.state)));
         let matches = self.search.as_ref().map_or(&[][..], |s| &s.matches);
         c.push_clip(self.content);
+        if let Some((_, (from, to))) = selection.filter(|_| ctx.is_focused(self.id)) {
+            let at = |(col, row): (usize, usize), end: f32| {
+                Rect::new(
+                    self.content.x + (col as f32 + end) * self.cell.width,
+                    self.content.y + (row as f32 - top as f32) * self.cell.height,
+                    0.,
+                    self.cell.height,
+                )
+            };
+            crate::input::marks::report(crate::input::marks::Marks {
+                anchor: at(from, 0.),
+                head: at(to, 1.),
+                clip: self.content,
+                editable: true,
+            });
+        }
         let mut run = String::new();
         for y in 0..self.state.rows() {
             let row = top + y;
@@ -1308,6 +1324,7 @@ impl Widget for Terminal {
         }
         // Terminal input is a byte stream. Keep the keyboard available in
         // scrollback and when a terminal application hides the cursor.
+        crate::input::set_ime_kind(crate::input::TextKind::Code);
         let (x, y) = self.state.cursor();
         let row = y
             .saturating_add(self.offset)

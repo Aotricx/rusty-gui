@@ -85,6 +85,41 @@ macro_rules! export_portable {
                 with(|app| app.event(k, x, y, a, b, m))
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_insets(
+                top: f32,
+                right: f32,
+                bottom: f32,
+                left: f32,
+                keys: f32,
+            ) -> i32 {
+                let safe = $crate::Insets {
+                    top,
+                    right,
+                    bottom,
+                    left,
+                };
+                with(|app| app.insets(safe, keys))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_touch(id: u32, phase: i32, x: f32, y: f32, time_ms: f64) -> i32 {
+                with(|app| app.touch(id, phase, x, y, time_ms))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_touch_info(what: i32) -> f32 {
+                with(|app| app.touch_info(what))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_touch_feel(android: i32) {
+                use $crate::platform::portable::TouchFeel;
+                with(|app| {
+                    app.set_touch_feel(if android != 0 {
+                        TouchFeel::Android
+                    } else {
+                        TouchFeel::Ios
+                    });
+                });
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_frame() -> i32 {
                 with(Host::frame)
             }
@@ -124,6 +159,10 @@ macro_rules! export_portable {
                 with(|app| app.editor_id())
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_editor_kind() -> i32 {
+                with_or(-1, |app| app.text_kind().map_or(-1, |kind| kind as i32))
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_document_revision() -> u32 {
                 with(|app| app.document_revision())
             }
@@ -160,8 +199,11 @@ macro_rules! export_portable {
             #[unsafe(no_mangle)]
             extern "C" fn rg_caret(axis: i32) -> f32 {
                 with(|app| {
-                    app.caret()
-                        .map_or(-1., |r| if axis == 0 { r.x } else { r.y })
+                    app.caret().map_or(-1., |r| match axis {
+                        0 => r.x,
+                        1 => r.y,
+                        _ => r.height,
+                    })
                 })
             }
             #[unsafe(no_mangle)]

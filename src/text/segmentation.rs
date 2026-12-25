@@ -191,6 +191,15 @@ pub fn word_range_at(text: &str, byte_offset: usize) -> Range<usize> {
         }
         at = next;
     }
+    if class == Some(WordClass::Whitespace) && crate::input::marks::finger() {
+        // Nobody aims at a space with a finger, but at the word beside it.
+        if start > line_start_before(text, pos) {
+            return word_range_at(text, prev_grapheme(text, start));
+        }
+        if at < text.len() && !text[at..].starts_with(['\n', '\r']) {
+            return word_range_at(text, at);
+        }
+    }
     start..at
 }
 

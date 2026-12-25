@@ -40,8 +40,8 @@ pub use crate::input::{
     set_ime_document,
 };
 pub use crate::input::{
-    PointerInfo, PointerKind, RouteItem, Router, Swipe, SwipeDirection, SwipeEvent, pointer_info,
-    with_pointer_info,
+    PointerInfo, PointerKind, RouteItem, Router, Swipe, SwipeDirection, SwipeEvent, TextKind,
+    pointer_info, with_pointer_info,
 };
 pub use crate::ipc::{
     HttpMethod, HttpRequest, HttpResponse, IpcError, JsonValue, OriginPolicy, RpcClient,

@@ -6,5 +6,8 @@ mod window;
 
 pub use placement::{AnchorPlacement, PlacementRequest, PlacementResult, compute_placement};
 pub use portal::{OverlayManager, OverlayPortal};
+pub(crate) use window::{covered_below, set_safe_area};
 pub(crate) use window::{is_visible, without_window};
-pub use window::{visible_area, window_viewport, with_visible_area, with_window_viewport};
+pub use window::{
+    safe_area, visible_area, window_viewport, with_visible_area, with_window_viewport,
+};

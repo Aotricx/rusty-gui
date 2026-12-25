@@ -1177,10 +1177,13 @@ pub(crate) struct GalleryApp {
     id: WidgetId,
     body_id: WidgetId,
     pub(crate) active_theme: Theme,
+    text_scale: f32,
+    window: Rect,
     pub(crate) samples: Samples,
     entrance: Animated<f32>,
     pages: [Page; SECTIONS.len()],
     header: PageHeader,
+    top_id: WidgetId,
     badge: Badge,
     mode: Button,
     tabs: Tabs,
@@ -1297,7 +1300,10 @@ impl GalleryApp {
                 [vec![], vec![]],
             ],
             active_theme,
+            text_scale: 1.,
+            window: Rect::ZERO,
             header: PageHeader::new("rusty-gui Gallery"),
+            top_id: WidgetId::next(),
             badge: Badge::new(preset.name)
                 .with_dot(true)
                 .with_tone(Tone::Accent),
@@ -1408,13 +1414,29 @@ impl GalleryApp {
                 s.picker.take_changed();
             }
         }
+        if self.active_theme.mode != selection.mode && switched {
+            self.focus = Some(self.mode.id());
+        }
+        self.restyle(selection);
+    }
+    /// Follows the settings of the phone around it.
+    #[allow(dead_code)]
+    pub(crate) fn follow(&mut self, mode: ThemeMode, text_scale: f32) -> Theme {
+        self.text_scale = text_scale;
+        let mut selection = self.samples.selector.selection().clone();
+        selection.mode = mode;
+        self.samples.selector =
+            std::mem::take(&mut self.samples.selector).with_selection(selection.clone());
+        self.restyle(selection);
+        self.active_theme.clone()
+    }
+    fn restyle(&mut self, selection: ThemeSelection) {
+        let s = &mut self.samples;
+        let preset = BUILTIN_PRESETS[selection.preset_index];
         if self.active_theme.mode != selection.mode {
             self.mode = mode_button(selection.mode);
-            if switched {
-                self.focus = Some(self.mode.id());
-            }
         }
-        self.active_theme = selection.build_theme();
+        self.active_theme = selection.build_theme().with_text_scale(self.text_scale);
         self.badge = Badge::new(selection.custom_accent.as_deref().unwrap_or(preset.name))
             .with_dot(true)
             .with_tone(Tone::Accent);
@@ -1670,7 +1692,10 @@ impl Widget for GalleryApp {
         self.sync_motion(host);
         // The native widget host insets its root on all sides. Own the full
         // window, including that gutter, so sheets and scrims reach the edges.
-        let window = r.inflate(r.x.min(r.y));
+        let screen = r.inflate(r.x.min(r.y));
+        // The lower edge stays, since the page scrolls out from under what the system draws there.
+        let safe = overlay::safe_area();
+        let window = screen.inset(Insets { bottom: 0., ..safe });
         let ctx = &UiContext {
             theme: &self.active_theme,
             focused: self.focused(),
@@ -1700,7 +1725,9 @@ impl Widget for GalleryApp {
         let h = ctx
             .control_height()
             .max(font::line_height(t.type_scale.display));
-        let y = window.y + s.s4;
+        // On a phone the page takes its header along, which would fill half of the screen.
+        let gone = if ctx.compact { self.scroll } else { 0. };
+        let y = window.y + s.s4 - gone;
         let loose = Constraints::loose(Size::new(width, h));
         let button = self.mode.measure(loose, ctx);
         let mode = Rect::new(x + width - button.width, y, button.width, h);
@@ -1722,7 +1749,7 @@ impl Widget for GalleryApp {
                 ctx.control_height().max(t.control_heights.lg)
             },
         );
-        let mut root = LayoutNode::new(self.id, "Gallery", WidgetRole::Container, window)
+        let mut root = LayoutNode::new(self.id, "Gallery", WidgetRole::Container, screen)
             .with_children(vec![
                 self.header.layout(title, ctx),
                 self.badge.layout(badge, ctx),
@@ -1730,8 +1757,21 @@ impl Widget for GalleryApp {
                 self.tabs.layout(nav, ctx),
             ]);
         self.stops = vec![(self.tabs.id(), nav), (self.mode.id(), mode)];
-        let top = nav.bottom() + s.s1;
-        let previous_body = self.body;
+        let under = nav.bottom() + s.s1;
+        if ctx.compact {
+            // It leaves over the upper edge.
+            let place = Rect::new(window.x, window.y, window.width, (under - window.y).max(0.));
+            let parts = std::mem::take(&mut root.children);
+            let seen = |n: &LayoutNode| n.bounds.bottom() > window.y;
+            root.children = vec![
+                LayoutNode::new(self.top_id, "Top", WidgetRole::Container, place)
+                    .with_clip_policy(ClipPolicy::ScrollViewport)
+                    .with_children(parts.into_iter().filter(seen).collect()),
+            ];
+        }
+        let top = under.max(window.y);
+        let previous = (self.body.bottom(), self.body.width);
+        self.window = window;
         self.body = Rect::new(window.x, top, window.width, (window.bottom() - top).max(0.));
         let page = self.page();
         // Build thumbnails only on the first visit. Keep the user's place on later visits.
@@ -1784,7 +1824,7 @@ impl Widget for GalleryApp {
         self.samples.tooltip.set_viewport(self.body);
         let mut body = LayoutNode::new(self.body_id, "Examples", WidgetRole::Container, self.body)
             .with_clip_policy(ClipPolicy::ScrollViewport);
-        let start = top + s.s5 - self.scroll;
+        let start = under + s.s5 + gone - self.scroll;
         let mut y = start;
         let mut bottom = start;
         for (i, panels) in self.pages[page].iter_mut().enumerate() {
@@ -1820,10 +1860,10 @@ impl Widget for GalleryApp {
                 body.children.push(node);
             }
         }
-        self.max_scroll = (bottom + self.scroll - window.bottom()).max(0.);
+        self.max_scroll = (bottom + self.scroll + safe.bottom - window.bottom()).max(0.);
         // The on-screen keyboard may shrink the viewport after the user taps
         // an editor. Reveal it once per resize, without fighting manual scroll.
-        if previous_body != self.body && self.body.height > 0. {
+        if previous != (self.body.bottom(), self.body.width) && self.body.height > 0. {
             if let Some((_, field)) = self
                 .stops
                 .iter()
@@ -1849,13 +1889,13 @@ impl Widget for GalleryApp {
         }
         root.children.push(body);
         if self.prompt.is_open() {
-            root.children.push(self.prompt.layout(window, ctx));
+            root.children.push(self.prompt.layout(screen, ctx));
         }
         if self.dialog.is_open() {
-            root.children.push(self.dialog.layout(window, ctx));
+            root.children.push(self.dialog.layout(screen, ctx));
         }
         if self.sheet.is_open() {
-            root.children.push(self.sheet.layout(window, ctx));
+            root.children.push(self.sheet.layout(screen, ctx));
         }
         root
     }
@@ -1868,10 +1908,12 @@ impl Widget for GalleryApp {
         let t = ctx.theme;
         // Fill rather than clear so a recorded gallery stays capturable as a reusable fragment.
         c.fill_rect(c.current_clip(), t.palette.bg);
+        c.push_clip(self.window);
         self.header.paint(c, ctx);
         self.badge.paint(c, ctx);
         self.mode.paint(c, ctx);
         self.tabs.paint(c, ctx);
+        c.pop_clip();
         let b = self.body;
         c.fill_rect(
             Rect::new(b.x, b.y, b.width, t.border_width()),
@@ -2100,7 +2142,9 @@ impl Widget for GalleryApp {
         }
         if !response.handled && popup.is_none() {
             let delta = match *e {
-                Event::Scroll { pos, delta_y, .. } if self.body.contains(pos) => delta_y,
+                Event::Scroll { pos, delta_y, .. } if self.body.contains(pos) || host.compact => {
+                    delta_y
+                }
                 Event::KeyDown {
                     key: Key::PageDown, ..
                 } => self.body.height * 0.85,
@@ -2109,8 +2153,9 @@ impl Widget for GalleryApp {
                 } => -self.body.height * 0.85,
                 _ => 0.,
             };
-            if delta != 0. {
-                self.scroll = (self.scroll + delta).clamp(0., self.max_scroll);
+            let next = (self.scroll + delta).clamp(0., self.max_scroll);
+            if next != self.scroll {
+                self.scroll = next;
                 response = EventResponse::HANDLED_REPAINT;
             }
         }

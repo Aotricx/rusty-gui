@@ -254,7 +254,10 @@ fn a_reader_of_the_screen_hears_each_thing_once() {
     let mut app = PortableHost::new(Button::new("Send"), Theme::default_dark());
     app.resize(200., 80., 1., true);
     app.frame();
-    let nodes = std::str::from_utf8(app.semantics()).expect("text").to_owned();
+    let nodes = std::str::from_utf8(app.access()).expect("text").to_owned();
     let heard = nodes.split("},{").filter(|n| !n.contains("\"hush\":true"));
-    assert_eq!(heard.filter(|n| n.contains("\"label\":\"Send\"")).count(), 1);
+    assert_eq!(
+        heard.filter(|n| n.contains("\"label\":\"Send\"")).count(),
+        1
+    );
 }

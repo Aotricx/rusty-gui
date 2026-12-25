@@ -32,7 +32,6 @@ extension Surface {
             check(!defersToTextSystem(editing: true, key: "c", flags: .control), "Ctrl+C kept from Rust")
             check(!defersToTextSystem(editing: true, key: "b", flags: .alternate), "Alt kept from Rust")
             check(defersToTextSystem(editing: true, key: "c", flags: .shift), "Typing bypassed the IME")
-            check(editor.autocapitalizationType == .none, "Soft keyboard may capitalise commands")
             prepare()
             let nodes = try Node.read()
             check(!nodes.isEmpty && rg_size() > 96, "Missing initial scene at \(bounds)")
@@ -68,12 +67,15 @@ extension Surface {
                 fail("No editor")
             }
             let point = CGPoint(x: search.rect.midX, y: search.rect.midY)
-            beginInteraction(point, type: .direct, time: 0, taps: 1)
+            touch(1, 0, point, 0)
             prepare()
             check(!editor.isFirstResponder && rg_caret(1) < 0, "Pan focused the editor")
             let pan = CGPoint(x: point.x, y: point.y - 32)
-            moveInteraction(pan, time: 0.03)
-            endInteraction(pan, type: .direct, time: 0.5)
+            touch(1, 1, pan, 0.03)
+            touch(1, 2, pan, 0.5)
+            wantKeyboard()
+            // A tap shows as a press for a moment.
+            send(.tick, a: 100)
             prepare()
             check(!editor.isFirstResponder && rg_caret(1) < 0, "Pan focused the editor")
             guard let shifted = try Node.read().first(where: { $0.id == search.id }) else {
@@ -81,11 +83,20 @@ extension Surface {
             }
             check(shifted.y < search.y, "Pan did not scroll the editor")
             let target = CGPoint(x: shifted.rect.midX, y: shifted.rect.midY)
-            beginInteraction(target, type: .direct, time: 1, taps: 1)
-            endInteraction(target, type: .direct, time: 1.05)
+            touch(1, 0, target, 1)
+            touch(1, 2, target, 1.05)
+            wantKeyboard()
+            // A tap shows as a press for a moment.
+            send(.tick, a: 100)
             prepare()
             check(rg_frame() & 8 != 0 && editor.isFirstResponder, "Tap failed to focus editor")
-            editor.insertText("test")
+            check(editor.autocorrectionType == .no, "A search would be corrected")
+            editor.insertText("tset")
+            // As the keyboard does when it corrects a word.
+            if let word = editor.textRange(from: editor.beginningOfDocument, to: editor.endOfDocument) {
+                editor.replace(word, withText: "test")
+            }
+            check(editor.text == "test", "The keyboard lost the text: \(editor.text ?? "")")
             editor.deleteBackward()
             editor.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
             editor.insertText("愛")
@@ -135,6 +146,8 @@ extension Surface {
                 try record("Testing gallery tab " + label)
                 print("Testing gallery tab", label)
                 fflush(stdout)
+                send(.scroll, start, b: -20000)
+                prepare()
                 let tree = try Node.read()
                 guard let node = tree.first(where: { $0.label == label && $0.role == "Tab" }) else {
                     fail("Missing tab \(label)")
@@ -243,8 +256,11 @@ extension Surface {
                 check(element.accessibilityActivate(), "Takeover activation failed")
             } else {
                 let point = CGPoint(x: button.rect.midX, y: button.rect.midY)
-                beginInteraction(point, type: .direct, time: 0, taps: 1)
-                endInteraction(point, type: .direct, time: 0.05)
+                touch(1, 0, point, 0)
+                touch(1, 2, point, 0.05)
+            wantKeyboard()
+            // A tap shows as a press for a moment.
+            send(.tick, a: 100)
             }
             prepare()
             let changed = try Node.read()

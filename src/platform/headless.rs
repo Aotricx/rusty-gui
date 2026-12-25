@@ -37,7 +37,9 @@ pub struct HeadlessHost<W: Widget> {
     pub padding: Insets,
     /// Currently focused widget ID.
     pub focused: Option<WidgetId>,
-    input: super::HostInput,
+    pub(super) input: super::HostInput,
+    /// What popups stay out of at the sides of the window.
+    pub(super) covered: Insets,
     closed: bool,
     handle: WindowHandle,
     last_layout: Option<LayoutNode>,
@@ -68,6 +70,7 @@ impl<W: Widget> HeadlessHost<W> {
             padding: Insets::all(24.0),
             focused: None,
             input: super::HostInput::headless(),
+            covered: Insets::ZERO,
             closed: false,
             handle: {
                 let handle = WindowHandle::new();
@@ -176,8 +179,8 @@ impl<W: Widget> HeadlessHost<W> {
     }
 
     fn compute_layout(&mut self) -> LayoutNode {
-        let window = self.viewport();
-        let content_bounds = window.inset(self.padding);
+        let content_bounds = self.viewport().inset(self.padding);
+        let window = self.viewport().inset(self.covered);
         let ctx = UiContext {
             theme: &self.theme,
             focused: self.focused,

@@ -237,7 +237,8 @@ impl VirtualList {
     fn update_content_size(&mut self) {
         self.scroll.content_size = Size::new(
             self.control.bounds.width,
-            (self.start(self.len) - self.gap).max(0.),
+            (self.start(self.len) - self.gap).max(0.)
+                + crate::overlay::covered_below(self.control.bounds),
         );
     }
     /// Number of rows whose top is strictly above `y`.

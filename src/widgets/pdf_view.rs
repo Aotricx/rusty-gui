@@ -255,7 +255,10 @@ impl PdfView {
             fields: vec![
                 field(
                     NUMBER,
-                    TextBox::new().with_label("Page number").with_value("1"),
+                    TextBox::new()
+                        .with_label("Page number")
+                        .with_kind(crate::TextKind::Number)
+                        .with_value("1"),
                 ),
                 field(
                     QUERY,
@@ -1236,8 +1239,39 @@ impl PdfView {
                 }
             }
         }
+        if ctx.is_focused(self.shell.id) {
+            self.mark(c.current_clip());
+        }
         self.pane.paint(c, ctx);
         c.pop_clip();
+    }
+    /// Tells a touch surface where the ends of the selection are.
+    fn mark(&self, clip: Rect) {
+        use crate::input::marks::{Marks, report};
+        let Some((from, to)) = self.select.filter(|(a, b)| a != b) else {
+            return;
+        };
+        let at = |page: usize, last: bool| {
+            let rects = self.texts.get(&page)?.text.rects(self.chosen(page)?);
+            let line = if last { rects.last() } else { rects.first() }?;
+            let r = self.over(page, *line);
+            Some(Rect::new(
+                if last { r.right() } else { r.x },
+                r.y,
+                0.,
+                r.height,
+            ))
+        };
+        let (low, high) = (from.min(to), from.max(to));
+        if let (Some(a), Some(b)) = (at(low.page, false), at(high.page, true)) {
+            let (anchor, head) = if from <= to { (a, b) } else { (b, a) };
+            report(Marks {
+                anchor,
+                head,
+                clip,
+                editable: false,
+            });
+        }
     }
     /// What is said instead of the pages.
     fn note(&self) -> Option<(&str, Option<&str>)> {

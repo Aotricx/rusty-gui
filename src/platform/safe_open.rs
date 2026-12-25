@@ -357,6 +357,11 @@ pub fn zone_identifier(host_url: Option<&str>, referrer_url: Option<&str>) -> St
     out
 }
 
+/// Gives an address that [`super::open_address`] approved to the system.
+pub(super) fn open_checked(address: &str) -> io::Result<()> {
+    system::open(Path::new(address))
+}
+
 /// Marks a file just written as downloaded from the internet, so the OS still asks before
 /// trusting it: the Mark-of-the-Web on Windows, `com.apple.quarantine` (which Gatekeeper
 /// checks) on macOS. Other platforms have nothing to set.

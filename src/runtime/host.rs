@@ -802,6 +802,10 @@ impl<A: Application> ApplicationHost<A> {
             return response;
         }
         match event {
+            // A phone has recognized the gesture already. This only offers it raw.
+            Event::Touch { .. } if crate::platform::portable::layered() => {
+                return self.dispatch_inner(event, true);
+            }
             Event::Touch { id, phase, pos } => return self.touch(*id, *phase, *pos),
             Event::Tick { .. } => {
                 self.flush_expired_keys();
@@ -924,13 +928,7 @@ impl<A: Application> ApplicationHost<A> {
         let Some(layout) = self.layout.as_ref() else {
             return pos;
         };
-        if hit(layout, pos).is_some() {
-            return pos;
-        }
-        let min = self.theme().control_heights.touch;
-        let mut best: Option<(f32, Point)> = None;
-        nearest_target(layout, pos, min, &mut best);
-        best.map_or(pos, |(_, center)| center)
+        touch_target(layout, pos, self.theme().control_heights.touch).unwrap_or(pos)
     }
     fn dispatch_inner(&mut self, event: &Event, notify: bool) -> EventResponse {
         if notify {
@@ -1356,6 +1354,16 @@ fn nearest_target(node: &LayoutNode, pos: Point, min: f32, best: &mut Option<(f3
     for child in &node.children {
         nearest_target(child, pos, min, best);
     }
+}
+/// The center of the control that a finger at `pos` means when it is on none: the closest one whose
+/// target of at least `min` on each side holds it.
+pub(crate) fn touch_target(layout: &LayoutNode, pos: Point, min: f32) -> Option<Point> {
+    if hit(layout, pos).is_some() {
+        return None;
+    }
+    let mut best = None;
+    nearest_target(layout, pos, min, &mut best);
+    best.map(|(_, center)| center)
 }
 fn hit(node: &LayoutNode, pos: Point) -> Option<WidgetId> {
     if !node.bounds.contains_half_open(pos) {

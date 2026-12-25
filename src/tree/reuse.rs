@@ -514,6 +514,8 @@ pub(crate) struct PaintEntry {
     /// Every widget and layout id in the subtree (to decide whether focus is inside it).
     pub ids: Vec<WidgetId>,
     pub fragment: SceneFragment,
+    /// The selection a widget inside reported, for the handles of a touch surface.
+    pub marks: Option<crate::input::marks::Marks>,
 }
 
 /// Per-node cache slot (see the module documentation).

@@ -3,9 +3,14 @@
 pub(crate) mod calls;
 mod exports;
 mod scene;
+mod touch;
 use super::headless::HeadlessHost;
 use crate::{
-    accessibility::{AccessibilityNode, announcement_text},
+    accessibility::{
+        AccessibilityNode, announcement_text,
+        text_edit::{self, TextEdit},
+    },
+    input::{TextKind, utf16_to_utf8},
     ipc::{JsonValue, to_json_string},
     *,
 };
@@ -17,6 +22,8 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
 };
+pub use touch::TouchFeel;
+pub(crate) use touch::layered;
 
 /// Wall-clock milliseconds since the Unix epoch.
 #[cfg(target_arch = "wasm32")]
@@ -163,7 +170,7 @@ pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
 pub(crate) fn stream(scene: &crate::scene::Scene, size: Size) -> Vec<u8> {
     let mut stream = Vec::new();
     let view = Rect::new(0.0, 0.0, size.width, size.height);
-    scene::encode(&mut stream, scene, view, None);
+    scene::encode(&mut stream, scene, view, None, None, None);
     stream
 }
 
@@ -247,6 +254,17 @@ fn dropped(phase: f32, pos: Point, data: &[u8]) -> Event {
         payload,
     }
 }
+/// How the person set up their system to look, now. It changes while a program runs, as when the
+/// evening turns the screen dark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Appearance {
+    /// Light text on a dark ground.
+    pub dark: bool,
+    /// Text size: 1 is the one the system comes with. See [`Theme::with_text_scale`].
+    pub text_scale: f32,
+    /// More difference between what lies on top of each other.
+    pub contrast: bool,
+}
 /// A widget surface driven by the operating system's display clock.
 pub struct PortableHost<W: Widget> {
     /// Shared focus, layout, and event machinery.
@@ -255,7 +273,8 @@ pub struct PortableHost<W: Widget> {
     stream: Vec<u8>,
     textures: Textures,
     previous_focus: Option<WidgetId>,
-    document: Option<(WidgetId, (String, std::ops::Range<usize>))>,
+    document: Option<crate::input::EditorPart>,
+    kind: Option<TextKind>,
     doc_revision: u32,
     editor_session: u32,
     revision: u32,
@@ -270,6 +289,11 @@ pub struct PortableHost<W: Widget> {
     clip: String,
     preference: super::motion::MotionPreference,
     reduced: fn(&mut W, bool),
+    appearance: Option<fn(&mut W, Appearance) -> Theme>,
+    touch: touch::Touch,
+    safe: Insets,
+    keyboard: f32,
+    whole: bool,
 }
 impl<W: Widget> PortableHost<W> {
     /// Creates a pending surface. Set dimensions with [Self::resize] before presentation.
@@ -288,6 +312,7 @@ impl<W: Widget> PortableHost<W> {
             textures: HashMap::new(),
             previous_focus: None,
             document: None,
+            kind: None,
             doc_revision: 0,
             editor_session: 0,
             revision: 0,
@@ -301,12 +326,81 @@ impl<W: Widget> PortableHost<W> {
             caret: None,
             clip: String::new(),
             reduced: |_, _| {},
+            appearance: None,
+            touch: touch::Touch::default(),
+            safe: Insets::ZERO,
+            keyboard: 0.,
+            whole: false,
         }
     }
     /// Propagates reduced motion into applications with their own themes.
     pub fn on_motion(mut self, callback: fn(&mut W, bool)) -> Self {
         self.reduced = callback;
         self
+    }
+    /// Follows the light, dark and text size settings of the system. The callback gives them to an
+    /// application with a theme of its own, and answers with the theme to use.
+    #[must_use]
+    pub fn on_appearance(mut self, callback: fn(&mut W, Appearance) -> Theme) -> Self {
+        self.appearance = Some(callback);
+        self
+    }
+    /// Lets the application draw on the whole screen, under the status bar and down to the lower
+    /// edge. It keeps its controls clear of them with [`safe_area`](crate::overlay::safe_area).
+    /// Without this it gets the part between them.
+    #[must_use]
+    pub fn edge_to_edge(mut self) -> Self {
+        self.whole = true;
+        self
+    }
+    /// What the system draws over at each side of the surface, and how much of its lower end the
+    /// keyboard covers. The place where a person types stays in sight.
+    pub fn insets(&mut self, safe: Insets, keyboard: f32) -> i32 {
+        let sides = [safe.top, safe.right, safe.bottom, safe.left, keyboard];
+        if !sides.iter().all(|n| n.is_finite() && *n >= 0.) {
+            return self.flags();
+        }
+        if (self.safe, self.keyboard) != (safe, keyboard) {
+            let rises = keyboard > self.keyboard;
+            (self.safe, self.keyboard) = (safe, keyboard);
+            let bottom = if keyboard > safe.bottom {
+                keyboard
+            } else {
+                safe.bottom
+            };
+            let clear = Insets { bottom, ..safe };
+            self.host.covered = if self.whole {
+                Insets {
+                    bottom: if keyboard > safe.bottom { keyboard } else { 0. },
+                    ..Insets::ZERO
+                }
+            } else {
+                clear
+            };
+            self.host.padding = self.host.covered;
+            self.dirty = true;
+            self.surround();
+            if rises {
+                self.keep_caret();
+            }
+        }
+        self.flags()
+    }
+    /// Says which part of the screen is the system's, as each surface has its own.
+    fn surround(&self) {
+        let bottom = if self.keyboard > self.safe.bottom {
+            0.
+        } else {
+            self.safe.bottom
+        };
+        crate::overlay::set_safe_area(if self.whole {
+            Insets {
+                bottom,
+                ..self.safe
+            }
+        } else {
+            Insets::ZERO
+        });
     }
     /// Limits input storage to one MiB per event. Larger requests return an empty slice.
     pub fn buffer(&mut self, n: usize) -> &mut [u8] {
@@ -333,7 +427,28 @@ impl<W: Widget> PortableHost<W> {
     pub fn document(&self) -> Option<(&str, std::ops::Range<usize>)> {
         self.document
             .as_ref()
-            .map(|(_, (text, selection))| (text.as_str(), selection.clone()))
+            .map(|part| (part.text.as_str(), part.selection.clone()))
+    }
+    /// What is typed into the focused field: [`TextKind::Secret`] for one that says nothing about
+    /// itself. A keyboard chooses its keys and corrections by it.
+    pub fn text_kind(&self) -> Option<TextKind> {
+        let silent = self.caret.map(|_| TextKind::Secret);
+        self.caret.and(self.kind).or(silent)
+    }
+    /// The document as it is now, which may be newer than the last frame.
+    fn part(&mut self) -> Option<crate::input::EditorPart> {
+        let base = self.document.as_ref().map_or(0, |part| part.base);
+        let query = || {
+            self.host.widget.ime_cursor_rect(&self.host.context());
+        };
+        crate::input::query_editor(base, query).0
+    }
+    /// Bytes of the document for UTF-16 units of the part that is shared.
+    fn bytes_of(&mut self, from: f32, to: f32) -> Option<(WidgetId, std::ops::Range<usize>)> {
+        let part = self.part()?;
+        let units = from.max(0.) as usize..to.max(from).max(0.) as usize;
+        let bytes = utf16_to_utf8(&part.text, units)?;
+        Some((part.id, part.base + bytes.start..part.base + bytes.end))
     }
     /// Version of the active input document, including selection.
     pub fn document_revision(&self) -> u32 {
@@ -357,7 +472,7 @@ impl<W: Widget> PortableHost<W> {
     }
     fn flags(&self) -> i32 {
         (i32::from(self.dirty) * 2)
-            | (i32::from(self.host.is_tick_armed()) * 4)
+            | (i32::from(self.host.is_tick_armed() || self.touch.needs_tick()) * 4)
             | (i32::from(self.caret.is_some()) * 8)
     }
     /// Updates dimensions without replacing the widget tree.
@@ -384,6 +499,11 @@ impl<W: Widget> PortableHost<W> {
     /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8, and 16 when
     /// the widget copied something the host must write to the system clipboard now.
     pub fn event(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
+        self.surround();
+        self.touch_interrupted(kind);
+        if kind == 0 {
+            self.touch_tick(a.clamp(0., 100.));
+        }
         // Kind 29 holds one piece of a large paste, which the following kind 23 completes.
         if kind == 29 {
             self.paste_refused |= self.paste.len() + self.text.len() > PASTE_LIMIT;
@@ -467,6 +587,27 @@ impl<W: Widget> PortableHost<W> {
                 self.access_dirty = true;
                 self.host.perform_accessibility_action(id, &action)
             }
+            33 => {
+                let now = Appearance {
+                    dark: a != 0.,
+                    text_scale: if b > 0. { b.clamp(0.5, 4.) } else { 1. },
+                    contrast: x != 0.,
+                };
+                if let Some(follow) = self.appearance {
+                    let reduced = self.host.theme.motion.reduced;
+                    self.host.theme = follow(&mut self.host.widget, now);
+                    self.host.theme.motion.reduced |= reduced;
+                }
+                EventResponse::HANDLED_REPAINT
+            }
+            34 => {
+                let Some((id, bytes)) = self.bytes_of(x, y) else {
+                    return self.flags();
+                };
+                let steps = vec![TextEdit::Select(bytes)];
+                let sent = text_edit::deliver(id, steps, |event| self.host.dispatch(event));
+                sent.0.merge(EventResponse::HANDLED_REPAINT)
+            }
             20 => {
                 let changed = self.preference.apply(&mut self.host.theme, a != 0.);
                 (self.reduced)(&mut self.host.widget, self.host.theme.motion.reduced);
@@ -521,12 +662,22 @@ impl<W: Widget> PortableHost<W> {
                     11 => Event::Ime(ImeEvent::Preedit {
                         text,
                         selection: None,
-                        replacement: None,
+                        replacement: (a == 1.)
+                            .then(|| self.bytes_of(x, y))
+                            .flatten()
+                            .map(|(_, bytes)| bytes),
                     }),
-                    12 => Event::Ime(ImeEvent::Commit {
-                        text,
-                        replacement: None,
-                    }),
+                    12 => {
+                        // With `a` 1 the text goes in place of `x..y`, as when a word is corrected.
+                        let place = (a == 1.).then(|| self.bytes_of(x, y));
+                        let Some(replacement) = place.map_or(Some(None), |r| r.map(Some)) else {
+                            return self.flags();
+                        };
+                        Event::Ime(ImeEvent::Commit {
+                            text,
+                            replacement: replacement.map(|(_, bytes)| bytes),
+                        })
+                    }
                     13 => Event::Ime(ImeEvent::Cancel),
                     14 => Event::FocusLost,
                     15 => Event::FocusGained,
@@ -593,23 +744,32 @@ impl<W: Widget> PortableHost<W> {
         if !self.dirty {
             return self.flags();
         }
-        let (scene, changed) = self.host.record_with_changes();
+        self.surround();
+        let ((scene, changed), marks) =
+            crate::input::marks::collect(|| self.host.record_with_changes());
+        self.touch_marks(marks);
+        let view = self.host.viewport();
+        let above = (self.touch).paint(view.size(), self.host.scale_factor, &self.host.theme);
         scene::encode(
             &mut self.stream,
             &scene,
-            self.host.viewport(),
+            view,
             Some(&mut self.textures),
+            self.touch.over().as_ref(),
+            above.as_ref(),
         );
         let previous_caret = self.caret;
         self.caret = None;
-        let document = crate::input::query_editor(|| {
+        let base = self.document.as_ref().map_or(0, |part| part.base);
+        let (document, kind) = crate::input::query_editor(base, || {
             if self.host.focused.is_some() {
                 self.caret = self.host.widget.ime_cursor_rect(&self.host.context());
             }
-        })
-        .filter(|_| self.caret.is_some());
+        });
+        self.kind = kind;
+        let document = document.filter(|_| self.caret.is_some());
         if self.document != document {
-            if self.document.as_ref().map(|d| d.0) != document.as_ref().map(|d| d.0) {
+            if self.document.as_ref().map(|d| d.id) != document.as_ref().map(|d| d.id) {
                 self.editor_session = self.editor_session.wrapping_add(1).max(1);
             }
             self.doc_revision = self.doc_revision.wrapping_add(1);

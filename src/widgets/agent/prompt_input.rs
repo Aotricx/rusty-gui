@@ -829,7 +829,11 @@ impl Widget for PromptInput {
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         let child = self.item_ctx(ctx, self.cur);
         match self.cur {
-            Item::Editor => self.editor.ime_cursor_rect(&child),
+            Item::Editor => {
+                let caret = self.editor.ime_cursor_rect(&child)?;
+                crate::input::set_ime_kind(crate::input::TextKind::Message);
+                Some(caret)
+            }
             Item::Slot(i) => self.slots.get(i)?.ime_cursor_rect(&child),
             _ => None,
         }

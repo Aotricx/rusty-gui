@@ -6,7 +6,7 @@ enum Input: Int32 {
     case blur, focus, activate, setText, context, multiClick, reduceMotion
     case focusNode, magnify, paste, copy, cut, increment, decrement
     case wake = 28, pastePiece, answer
-    case hold = 32
+    case hold = 32, appearance, select
 }
 
 // Whether a hardware key press belongs to the text system rather than to Rust first. Control
@@ -39,78 +39,6 @@ extension UIKey {
         (modifierFlags.contains(.shift) ? 1 : 0) | (modifierFlags.contains(.control) ? 2 : 0)
         | (modifierFlags.contains(.alternate) ? 4 : 0) | (modifierFlags.contains(.command) ? 8 : 0)
         | (modifierFlags.contains(.numericPad) ? 16 : 0)
-    }
-}
-
-// UITextView supplies the platform IME, dictation, input modes and candidate window.
-// Only marked text lives here. Rust keeps the selection and committed contents.
-final class TextInput: UITextView {
-    weak var owner: Surface?
-    private var composing = false
-    override var hasText: Bool { true }
-    var fontLineHeight: CGFloat { (font ?? UIFont.preferredFont(forTextStyle: .body)).lineHeight }
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
-
-    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-        if !composing { owner?.send(.imeStart) }
-        composing = true
-        super.setMarkedText(markedText, selectedRange: selectedRange)
-        owner?.send(.preedit, text: markedText ?? "")
-    }
-
-    private func finishComposition(_ value: String?) {
-        guard composing else { return }
-        composing = false
-        super.unmarkText()
-        text = ""
-        if let value, !value.isEmpty { owner?.send(.commit, text: value) }
-        else { owner?.send(.cancel) }
-    }
-
-    override func unmarkText() {
-        finishComposition(text)
-    }
-
-    override func insertText(_ text: String) {
-        if composing {
-            finishComposition(text)
-        } else if text == "\n" {
-            owner?.send(.keyDown, text: "Enter")
-            owner?.send(.keyUp, text: "Enter")
-        } else {
-            owner?.send(.text, text: text)
-        }
-    }
-
-    override func deleteBackward() {
-        if composing {
-            super.deleteBackward()
-            if text.isEmpty { finishComposition(nil) }
-            else { owner?.send(.preedit, text: text) }
-        } else {
-            owner?.send(.keyDown, text: "Backspace")
-            owner?.send(.keyUp, text: "Backspace")
-        }
-    }
-
-    override func resignFirstResponder() -> Bool {
-        finishComposition(nil)
-        return super.resignFirstResponder()
-    }
-
-    override func copy(_ sender: Any?) { owner?.clipboard(.copy) }
-    override func paste(_ sender: Any?) { owner?.clipboard(.paste) }
-    override func cut(_ sender: Any?) { owner?.clipboard(.cut) }
-
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if composing || owner?.hardware(presses, down: true, editing: true) != true {
-            super.pressesBegan(presses, with: event)
-        }
-    }
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if composing || owner?.hardware(presses, down: false, editing: true) != true {
-            super.pressesEnded(presses, with: event)
-        }
     }
 }
 

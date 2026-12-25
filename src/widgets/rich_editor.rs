@@ -1071,6 +1071,20 @@ impl Widget for RichTextEditor {
         let o = self.origin();
         let sel = self.editor.selection();
         let (sa, sb) = (sel.start(), sel.end());
+        if ctx.is_focused(self.id) && crate::input::marks::wanted() {
+            let at = |pos| {
+                let r = self.caret_rect(pos, 0.)?;
+                Some(Rect::new(o.x + r.x, o.y + r.y, 0., r.height))
+            };
+            if let (Some(anchor), Some(head)) = (at(sel.anchor), at(sel.head)) {
+                crate::input::marks::report(crate::input::marks::Marks {
+                    anchor,
+                    head,
+                    clip: self.content,
+                    editable: !self.reader,
+                });
+            }
+        }
         if self.editor.doc().is_blank()
             && !self.placeholder.is_empty()
             && self.preedit.is_none()
@@ -1630,6 +1644,7 @@ impl Widget for RichTextEditor {
             &doc.plain_text(),
             doc.flat_offset(s.start())..doc.flat_offset(s.end()),
         );
+        crate::input::set_ime_kind(crate::input::TextKind::Prose);
         let r = self.caret_rect(s.head, ctx.theme.focus_width * 0.75)?;
         let o = self.origin();
         Some(Rect::new(o.x + r.x, o.y + r.y, r.width, r.height))

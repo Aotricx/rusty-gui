@@ -187,7 +187,7 @@ fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center:
 
 // Only allocate on overflow. Measure whole prefixes, including the ellipsis, so
 // browser/native shaping and kerning stay in sync with the final paint command.
-fn line_label(
+pub(crate) fn line_label(
     c: &mut Canvas<'_>,
     r: Rect,
     text: &str,

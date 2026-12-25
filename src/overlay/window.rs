@@ -1,10 +1,11 @@
 //! Where the window ends, for popups that open inside it.
 
-use crate::Rect;
+use crate::{Insets, Rect};
 use std::cell::Cell;
 
 thread_local! {
     static WINDOW: Cell<Option<Rect>> = const { Cell::new(None) };
+    static SAFE: Cell<Insets> = const { Cell::new(Insets::ZERO) };
     static VISIBLE: Cell<Option<Rect>> = const { Cell::new(None) };
 }
 
@@ -21,6 +22,31 @@ pub fn window_viewport() -> Option<Rect> {
 /// and input. Use it when driving widgets without a host.
 pub fn with_window_viewport<R>(window: Rect, body: impl FnOnce() -> R) -> R {
     with(Some(window), body)
+}
+
+/// How much of each side of the window the system draws over: a status bar, a camera, the bar to
+/// leave the app. Zero on a computer, and on a phone unless the app asked for all of the screen
+/// with [`PortableHost::edge_to_edge`](crate::platform::portable::PortableHost::edge_to_edge).
+///
+/// Draw what lies behind up to the edge, and keep text and controls inside. A scroll area that
+/// reaches the lower edge does that by itself.
+#[must_use]
+pub fn safe_area() -> Insets {
+    SAFE.get()
+}
+pub(crate) fn set_safe_area(area: Insets) {
+    SAFE.set(area);
+}
+/// How much of the lower end of a scroll area at `bounds` the system draws over, so that its
+/// content can scroll out from there.
+pub(crate) fn covered_below(bounds: Rect) -> f32 {
+    let bottom = SAFE.get().bottom;
+    if bottom <= 0. {
+        return 0.;
+    }
+    WINDOW.get().map_or(0., |window| {
+        (bounds.bottom() - (window.bottom() - bottom)).clamp(0., bottom)
+    })
 }
 
 /// Runs `body` as if no host was at work, so popups take all the room they want.

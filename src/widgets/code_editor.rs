@@ -894,6 +894,19 @@ impl Widget for CodeEditor {
         let (mut cache, mut hot_cache): (ColorCache, ColorCache) = (Vec::new(), Vec::new());
         let small = t.type_scale.label;
         let focused = ctx.is_focused(self.id) && self.bar.focus == FindFocus::None;
+        if focused && crate::input::marks::wanted() {
+            let at = |offset: usize| {
+                let (row, col) = self.wrap_map.row_col(doc, offset);
+                let x = self.text_x - ox + col as f32 * self.m.cw;
+                Rect::new(x, v.y + row as f32 * self.m.row - oy, 0., self.m.row)
+            };
+            crate::input::marks::report(crate::input::marks::Marks {
+                anchor: at(primary.anchor),
+                head: at(primary.head),
+                clip: v,
+                editable: !self.read_only,
+            });
+        }
         let (mut line, mut sub) = self.wrap_map.line_at_row(first_row);
         let mut tokens = Vec::new();
         let mut tokens_for = usize::MAX;
@@ -1177,6 +1190,7 @@ impl Widget for CodeEditor {
                     None => self.point_of(primary.head)?,
                 };
                 crate::input::set_editor_document(self.id, self.text(), primary.range());
+                crate::input::set_ime_kind(crate::input::TextKind::Code);
                 return Some(Rect::new(p.x, p.y, ctx.theme.border_width(), self.m.row));
             }
         };

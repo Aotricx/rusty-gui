@@ -282,6 +282,7 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
         let idle = !tree.needs_tick();
         // `Some((delta, fragment))` when a valid recording exists for this frame.
         let mut hit: Option<(Point, SceneFragment)> = None;
+        let mut marks = None;
         if !mode.bypass && idle {
             let slot = tree.reuse.borrow();
             if let Some(entry) = slot
@@ -303,12 +304,16 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
                 };
                 if let Some(delta) = delta.filter(|_| canvas.fragment_fits(&entry.fragment)) {
                     hit = Some((delta, entry.fragment.clone()));
+                    marks = entry.marks.map(|m| m.moved(delta));
                 }
             }
         }
         if let Some((delta, fragment)) = hit.take_if(|_| !mode.verify) {
             let moved = delta != Point::ZERO;
             if canvas.insert_fragment_translated(&fragment, delta) {
+                if let Some(marks) = marks {
+                    crate::input::marks::report(marks);
+                }
                 let commands = fragment.len() as u64;
                 reuse::count(|s| {
                     s.paints_reused += 1;
@@ -322,7 +327,8 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
             }
         }
         let mark = canvas.begin_group();
-        self.inner().draw(tree, layout, canvas, ctx);
+        let ((), marks) =
+            crate::input::marks::nested(|| self.inner().draw(tree, layout, canvas, ctx));
         let Some(fragment) = mark.and_then(|m| canvas.end_group(m)) else {
             reuse::count(|s| s.paints_recorded += 1);
             return;
@@ -364,6 +370,7 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
             focus: focus_inside(ctx, &ids),
             ids,
             fragment,
+            marks,
         };
         let mut slot = tree.reuse.borrow_mut();
         let slot = slot.get_or_insert_with(ReuseSlot::default);

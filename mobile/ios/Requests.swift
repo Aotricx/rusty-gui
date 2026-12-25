@@ -46,6 +46,8 @@ extension Surface {
             let url = a != 0 ? files.url(UInt32(a)) : place.hasPrefix("/") ? URL(fileURLWithPath: place) : URL(string: place)
             films.open(id, url) { answer($0.map { .failure(Files.Trouble($0)) } ?? .success(Data())) }
         case 10: films.title(id, text())
+        case 11: haptic(id)
+        case 12: if let url = URL(string: text()) { UIApplication.shared.open(url) }
         default: answer(.failure(Files.Trouble("This app cannot do that.")))
         }
     }

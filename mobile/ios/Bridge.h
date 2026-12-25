@@ -5,6 +5,10 @@ void rg_init(int32_t dark, int32_t reduced);
 int32_t rg_resize(float width, float height, float scale, int32_t compact);
 uint8_t *rg_buffer(int32_t length);
 int32_t rg_event(int32_t kind, float x, float y, float a, float b, int32_t modifiers);
+// Fingers, with the time of their events in milliseconds. See Touch in mobile/ABI.md.
+int32_t rg_touch(uint32_t finger, int32_t phase, float x, float y, double time);
+float rg_touch_info(int32_t what);
+int32_t rg_insets(float top, float right, float bottom, float left, float keyboard);
 int32_t rg_frame(void);
 int32_t rg_size(void);
 const uint8_t *rg_data(void);
@@ -17,6 +21,11 @@ float rg_caret(int32_t axis);
 const uint8_t *rg_texture(uint32_t id);
 uint32_t rg_access_revision(void);
 uint32_t rg_editor_id(void);
+int32_t rg_editor_kind(void);
+uint32_t rg_document_revision(void);
+int32_t rg_document_size(void);
+const uint8_t *rg_document(void);
+int32_t rg_selection(int32_t edge);
 int32_t rg_texture_size(uint32_t id);
 
 // What the program asks of this app, and how a thread of the program wakes it. Before rg_init.

@@ -1,4 +1,5 @@
 //! Packed, pointer-free draw stream. See mobile/ABI.md.
+use super::touch::Over;
 use crate::{
     Color, CornerRadii, Point, Rect, Transform2D, font,
     scene::{Primitive, Scene},
@@ -17,6 +18,8 @@ fn radii(r: CornerRadii) -> [f32; 4] {
 /// Where the commands of a group land: a scale and an offset, and what fades and cuts them.
 struct Place {
     scale: (f32, f32),
+    /// What letters, lines and corners grow by.
+    size: f32,
     offset: Point,
     opacity: f32,
     clip: Rect,
@@ -32,7 +35,7 @@ impl Place {
     }
     /// A length without a direction, such as a font size or a line width.
     fn length(&self, length: f32) -> f32 {
-        length * (self.scale.0 * self.scale.1).sqrt()
+        length * self.size
     }
     fn color(&self, color: Color) -> Color {
         let a = (f32::from(color.a) * self.opacity).round() as u8;
@@ -47,6 +50,8 @@ pub(super) fn encode(
     scene: &Scene,
     view: Rect,
     mut textures: Option<&mut super::Textures>,
+    over: Option<&Over>,
+    above: Option<&Scene>,
 ) {
     if let Some(textures) = &mut textures {
         textures.clear();
@@ -55,11 +60,57 @@ pub(super) fn encode(
     out.extend_from_slice(&argb(scene.background).to_le_bytes());
     let place = Place {
         scale: (1., 1.),
+        size: 1.,
         offset: Point::ZERO,
         opacity: 1.,
         clip: view,
     };
-    write(out, scene, view, &place, &mut textures);
+    write(out, scene, view, &place, &mut textures, over);
+    if let Some(above) = above {
+        write(out, above, view, &place, &mut textures, None);
+    }
+}
+
+/// Where the content of an area goes that is pulled past its end, and the clips of that content.
+fn pulled(scene: &Scene, over: &Over) -> (Place, Vec<bool>) {
+    let mut inside = vec![false; scene.clips.len()];
+    let mut shown = over.view;
+    for (i, clip) in scene.clips.iter().enumerate() {
+        let parent = clip.parent.map(|p| p.0 as usize);
+        let around = parent.and_then(|p| scene.clips.get(p)?.bounds);
+        let own = around.map_or(Some(over.view), |a| a.intersection(&over.view));
+        let same = |a: Rect, b: Rect| {
+            (a.x - b.x).abs() < 0.1
+                && (a.y - b.y).abs() < 0.1
+                && (a.width - b.width).abs() < 0.1
+                && (a.height - b.height).abs() < 0.1
+        };
+        let is = matches!((clip.bounds, own), (Some(a), Some(b)) if same(a, b));
+        if is {
+            shown = own.unwrap_or(shown);
+        }
+        inside[i] = is || parent.is_some_and(|p| inside.get(p) == Some(&true));
+    }
+    let (v, by) = (over.view, over.by);
+    let (scale, offset) = if over.stretch {
+        let (a, d) = (1. + by.x.abs(), 1. + by.y.abs());
+        // From the end that is pulled, which stays where it is.
+        let from = Point::new(
+            if by.x > 0. { v.right() } else { v.x },
+            if by.y > 0. { v.bottom() } else { v.y },
+        );
+        ((a, d), Point::new(from.x * (1. - a), from.y * (1. - d)))
+    } else {
+        ((1., 1.), by)
+    };
+    let place = Place {
+        scale,
+        size: 1.,
+        offset,
+        opacity: 1.,
+        clip: shown,
+    };
+    (place, inside)
 }
 
 /// Writes the commands of `scene` that show in `view`, both in the coordinates of the scene.
@@ -69,8 +120,30 @@ fn write(
     view: Rect,
     place: &Place,
     textures: &mut Option<&mut super::Textures>,
+    over: Option<&Over>,
 ) {
+    let over = over.map(|over| (pulled(scene, over), over.view));
+    let still = place;
     for cmd in &scene.commands {
+        let covers = |v: &Rect| {
+            let Primitive::Quad(q) = &cmd.primitive else {
+                return false;
+            };
+            let (b, p) = (q.bounds, scene.transform_offset(cmd.transform));
+            (b.x + p.x - v.x).abs() < 1.
+                && (b.y + p.y - v.y).abs() < 1.
+                && (b.width - v.width).abs() < 1.
+                && (b.height - v.height).abs() < 1.
+        };
+        // What fills the whole area lies behind the content and stays.
+        let place = match &over {
+            Some(((moved, inside), view))
+                if inside.get(cmd.clip.0 as usize) == Some(&true) && !covers(view) =>
+            {
+                moved
+            }
+            _ => still,
+        };
         let Some(clip) = scene
             .clip_rect(cmd.clip)
             .unwrap_or(view)
@@ -178,11 +251,12 @@ fn write(
                 let [x, y] = place.point(e + p.x, f + p.y);
                 let inner = Place {
                     scale: (a * place.scale.0, d * place.scale.1),
+                    size: (a * d).sqrt() * place.size,
                     offset: Point::new(x, y),
                     opacity: g.opacity() * place.opacity,
                     clip,
                 };
-                write(out, g.scene(), g.source(), &inner, textures);
+                write(out, g.scene(), g.source(), &inner, textures, None);
                 continue;
             }
             // One without words becomes its pixels, whose parts do not show through each other.

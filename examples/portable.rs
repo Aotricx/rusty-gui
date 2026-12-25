@@ -2,7 +2,10 @@
 #[allow(dead_code)]
 mod gallery;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-use rusty_gui::{ThemeMode, platform::portable::PortableHost};
+use rusty_gui::{
+    ThemeMode,
+    platform::portable::{Appearance, PortableHost},
+};
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 rusty_gui::export_portable!(gallery::GalleryApp, create);
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
@@ -18,7 +21,18 @@ fn create(dark: bool, _reduced: bool, route: &str) -> PortableHost<gallery::Gall
     app.samples.media.plays = true;
     let theme = app.active_theme.clone();
     PortableHost::new(app, theme)
+        .edge_to_edge()
         .on_motion(|app, reduced| app.active_theme.motion.reduced = reduced)
+        .on_appearance(|app, now: Appearance| {
+            app.follow(
+                if now.dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
+                now.text_scale,
+            )
+        })
 }
 #[allow(dead_code)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {

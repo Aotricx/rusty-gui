@@ -499,6 +499,31 @@ impl TextLayout {
         Rect::new(x, line.bounds.y, caret_width.max(0.0), line.bounds.height)
     }
 
+    /// Tells a touch surface where the ends of `selection` are, for the handles a finger drags.
+    /// `origin` is where this layout starts in the window.
+    pub(crate) fn mark(
+        &self,
+        selection: Selection,
+        origin: crate::Point,
+        clip: Rect,
+        editable: bool,
+    ) {
+        use crate::input::marks::{Marks, report, wanted};
+        if !wanted() {
+            return;
+        }
+        let at = |pos| {
+            let r = self.caret_rect(TextPosition::at(pos), 0.);
+            Rect::new(origin.x + r.x, origin.y + r.y, 0., r.height)
+        };
+        report(Marks {
+            anchor: at(selection.anchor),
+            head: at(selection.head),
+            clip,
+            editable,
+        });
+    }
+
     /// Computes selection highlight rectangles for `selection` across one or more visual lines.
     ///
     /// Returns an empty `Vec` when `selection` is collapsed.

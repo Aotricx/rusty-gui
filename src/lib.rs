@@ -99,8 +99,8 @@ pub use image::{
     decode_png, decode_ppm,
 };
 pub use input::{
-    PointerInfo, PointerKind, RouteItem, Router, Swipe, SwipeDirection, SwipeEvent, pointer_info,
-    with_pointer_info,
+    PointerInfo, PointerKind, RouteItem, Router, Swipe, SwipeDirection, SwipeEvent, TextKind,
+    pointer_info, with_pointer_info,
 };
 pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
 pub use offscreen::{render_to_pixmap, render_widget};
@@ -111,8 +111,8 @@ pub use platform::dialogs::{
     install_tray, remove_tray, show_context_menu,
 };
 pub use platform::{
-    ControlsSide, ControlsStyle, Waker, WindowChrome, WindowConfig, WindowControl, WindowHandle,
-    WindowUpdates, prepare_window, run_window,
+    ControlsSide, ControlsStyle, Haptic, Waker, WindowChrome, WindowConfig, WindowControl,
+    WindowHandle, WindowUpdates, haptic, open_address, prepare_window, run_window,
 };
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};

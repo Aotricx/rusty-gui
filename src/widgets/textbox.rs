@@ -12,7 +12,7 @@ use crate::{AccessAction, AccessRole, Semantics};
 use crate::Modifiers;
 use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
-use crate::input::{CursorIcon, Os};
+use crate::input::{CursorIcon, Os, TextKind};
 use crate::text::{
     Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
 };
@@ -50,6 +50,7 @@ pub struct TextField<const MULTILINE: bool> {
     drag: Option<Point>,
     placeholder: String,
     label: Option<String>,
+    kind: TextKind,
     disabled: bool,
     error: bool,
     frameless: bool,
@@ -84,6 +85,7 @@ impl<const M: bool> TextField<M> {
             drag: None,
             placeholder: String::new(),
             label: None,
+            kind: if M { TextKind::Prose } else { TextKind::Plain },
             disabled: false,
             error: false,
             frameless: false,
@@ -178,6 +180,15 @@ impl<const M: bool> TextField<M> {
     #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Says what is typed here, by which the keyboard of a phone chooses its keys and corrections.
+    /// Without it a field of one line takes [`TextKind::Plain`] and one of several lines
+    /// [`TextKind::Prose`].
+    #[must_use]
+    pub fn with_kind(mut self, kind: TextKind) -> Self {
+        self.kind = kind;
         self
     }
 
@@ -880,6 +891,9 @@ impl<const M: bool> Widget for TextField<M> {
             for rect in layout.selection_on_lines(self.editor.selection, visible.clone()) {
                 canvas.fill_rect(offset(rect), t.palette.selected);
             }
+            if ctx.is_focused(self.id) {
+                layout.mark(self.editor.selection, origin, self.text_rect, true);
+            }
         }
         if self.value().is_empty() {
             let color = self.text_color(ctx);
@@ -945,6 +959,7 @@ impl<const M: bool> Widget for TextField<M> {
         }
         let (doc, sel) = self.editor.committed_document();
         crate::input::set_editor_document(self.id, &doc, sel);
+        crate::input::set_ime_kind(self.kind);
         self.caret_rect(ctx)
     }
 

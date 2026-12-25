@@ -38,19 +38,30 @@ final class Controller: UIViewController {
         view.addSubview(surface.films)
         view.addSubview(surface)
         surface.translatesAutoresizingMaskIntoConstraints = false
-        let safe = view.safeAreaLayoutGuide
+        // All of the screen. Rust hears how much of it the bars and the keyboard take.
         NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            surface.topAnchor.constraint(equalTo: safe.topAnchor),
-            surface.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+            surface.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            surface.topAnchor.constraint(equalTo: view.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        surface.setNeedsLayout()
     }
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         surface.renderer.trim()
     }
+}
+
+// A line that says when it was moved.
+private final class Line: UIView {
+    var moved: (() -> Void)?
+    override var center: CGPoint { didSet { if center != oldValue { moved?() } } }
 }
 
 // UIKit coalesces paints. The display link exists only for active animations
@@ -74,21 +85,13 @@ final class Surface: UIView {
     private var said: [Int: String]?
     private var nodeRevision, elementsRevision: UInt32?
     private var cachedNodes: [Node] = []
-    private var pendingEditorTaps: Int?
-    // A finger that stays still. Once a widget took it, that widget gets its moves and its release.
-    private var holding: DispatchWorkItem?
-    private var held = false
-    private var carried = false
-    // Its press has ended already, whether a widget took it or not.
-    private var released = false
-    private var touchStart = CGPoint.zero
-    private var previous = CGPoint.zero
-    private var scrolling = false
-    private var drag = false
-    private var previousTime: TimeInterval = 0
-    private var velocity = CGPoint.zero
-    private var stationary = true
+    private lazy var fingers = Fingers(self)
+    // How far the keyboard and the bars of the system reach in, and until when that is moving.
+    private let keyboardLine = Line()
+    private var insets = [Float]()
+    private var movingUntil: CFTimeInterval = 0
     private var armedEditor = false
+    private var lookChanged = false
     private var editorRequested = false
 
     override var canBecomeFirstResponder: Bool { true }
@@ -101,31 +104,12 @@ final class Surface: UIView {
         editor.owner = self
         files.surface = self
         films.changed = { [weak self] in self?.send(.wake) }
-        editor.tintColor = .clear
-        editor.backgroundColor = .clear
-        editor.textColor = .clear
-        editor.alpha = 0.01
-        editor.isScrollEnabled = false
-        editor.textContainerInset = .zero
-        editor.textContainer.lineFragmentPadding = 0
-        editor.accessibilityElementsHidden = true
-        editor.autocorrectionType = .no
-        editor.spellCheckingType = .no
-        // The editor is emptied after every character, so the keyboard would otherwise see a
-        // new sentence each time. Nothing may rewrite a command or a key.
-        editor.autocapitalizationType = .none
-        editor.smartQuotesType = .no
-        editor.smartDashesType = .no
-        editor.smartInsertDeleteType = .no
-        let toolbar = UIToolbar()
-        toolbar.items = [UIBarButtonItem(systemItem: .flexibleSpace),
-                         UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
-                             self?.becomeFirstResponder()
-                         })]
-        toolbar.sizeToFit()
-        editor.inputAccessoryView = toolbar
         addSubview(editor)
-        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinch)))
+        isMultipleTouchEnabled = true
+        // Fingers pinch in Rust. This is for a trackpad.
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinch))
+        pinch.allowedTouchTypes = []
+        addGestureRecognizer(pinch)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
         let wheel = UIPanGestureRecognizer(target: self, action: #selector(wheelPan))
         wheel.allowedScrollTypesMask = .all
@@ -144,8 +128,14 @@ final class Surface: UIView {
             rg_init(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
                     UIAccessibility.isReduceMotionEnabled ? 1 : 0)
             initialized = true
+            watchKeyboard()
+            appear()
             resize()
+            surround()
+        } else if lookChanged {
+            appear()
         }
+        lookChanged = false
         if !editor.isFirstResponder { becomeFirstResponder() }
         send(.focus)
         dirty = true
@@ -157,8 +147,7 @@ final class Surface: UIView {
 
     func pause() {
         active = false
-        pendingEditorTaps = nil
-        cancelScroll()
+        touch(0, 5, .zero, 0)
         send(.blur)
         schedule()
     }
@@ -181,6 +170,7 @@ final class Surface: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         resize()
+        surround()
     }
 
     // Where the application starts, such as the page of a link. For a test it is a launch argument.
@@ -291,7 +281,7 @@ final class Surface: UIView {
     func send(_ input: Input, _ point: CGPoint = .zero, a: CGFloat = 0, b: CGFloat = 0,
               mods: Int32 = 0, text: String? = nil) -> Bool {
         guard initialized else { return false }
-        if input == .down || input == .activate || (input == .up && bounds.contains(point)) {
+        if input == .activate {
             editorRequested = true
         } else if input == .blur {
             editorRequested = false
@@ -353,7 +343,7 @@ final class Surface: UIView {
     }
 
     private func schedule() {
-        if !active || (!tick && stationary) {
+        if !active || (!tick && CACurrentMediaTime() > movingUntil) {
             display?.invalidate()
             display = nil
             lastTime = nil
@@ -371,14 +361,9 @@ final class Surface: UIView {
     @objc private func advance(_ link: CADisplayLink) {
         let dt = min(0.1, max(0, link.targetTimestamp - (lastTime ?? link.timestamp)))
         lastTime = link.targetTimestamp
-        if !stationary {
-            let consumed = send(.scroll, touchStart, a: velocity.x * dt, b: velocity.y * dt)
-            let attenuation = pow(UIScrollView.DecelerationRate.normal.rawValue, dt * 1000)
-            velocity.x *= attenuation
-            velocity.y *= attenuation
-            if !consumed || hypot(velocity.x, velocity.y) < 5 { cancelScroll() }
-        }
+        if CACurrentMediaTime() < movingUntil + 0.1 { surround() }
         if tick { send(.tick, a: dt * 1000) }
+        else { schedule() }
     }
 
     func prepare() {
@@ -402,14 +387,9 @@ final class Surface: UIView {
         let editing = flags & 8 != 0
         announceElements()
         if editing {
-            // Fields without a shareable document, such as secrets, get secure entry.
-            let secure = rg_editor_id() == 0
-            if editor.isSecureTextEntry != secure {
-                editor.isSecureTextEntry = secure
-                editor.reloadInputViews()
-            }
             editor.frame = CGRect(x: CGFloat(rg_caret(0)), y: CGFloat(rg_caret(1)),
-                                  width: 1, height: editor.fontLineHeight)
+                                  width: 2, height: max(1, CGFloat(rg_caret(2))))
+            editor.adopt()
             if (!armedEditor || editorRequested) && active && !editor.isFirstResponder {
                 editor.becomeFirstResponder()
             }
@@ -418,6 +398,7 @@ final class Surface: UIView {
         }
         armedEditor = editing
         editorRequested = false
+        fingers.follow()
     }
 
     override func draw(_ rect: CGRect) {
@@ -474,124 +455,85 @@ final class Surface: UIView {
 
     private var outside: CGPoint { CGPoint(x: -bounds.width, y: -bounds.height) }
 
-    private func cancelScroll() {
-        if scrolling || !stationary {
-            scrolling = false
-            stationary = true
-            send(.endScroll, touchStart)
-        }
-        velocity = .zero
-        schedule()
-    }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
-        beginInteraction(t.location(in: self), type: t.type, time: t.timestamp, taps: t.tapCount)
+        fingers.secondary = event?.buttonMask.contains(.secondary) == true
+        fingers.pass(touches, 0)
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { fingers.pass(touches, 1) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { fingers.pass(touches, 2) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { fingers.pass(touches, 3) }
+
+    // Phases 0 down, 1 moved, 2 up, 3 taken away. The others are in mobile/ABI.md.
+    func touch(_ finger: UInt32, _ phase: Int32, _ at: CGPoint, _ time: TimeInterval) {
+        guard initialized else { return }
+        let result = rg_touch(finger, phase, Float(at.x), Float(at.y), time * 1000)
+        if result & 16 != 0 { publishCopy() }
+        receive(result)
+    }
+    func haptic(_ kind: UInt32) { fingers.haptic(kind) }
+
+    // Set by a tap, for the next frame that has a caret.
+    func wantKeyboard() {
+        editorRequested = true
+        if flags & 8 != 0 {
+            dirty = true
+            setNeedsDisplay()
+        }
+    }
+    func hideKeyboard() {
+        if editor.isFirstResponder { becomeFirstResponder() }
+    }
+    var keyboardTop: CGFloat { keyboardLine.frame.minY }
+
+    // The keyboard slides, and what is above it goes along. UIKit moves a line with it.
+    func watchKeyboard() {
+        guard let view = superview, keyboardLine.superview == nil else { return }
+        keyboardLine.isUserInteractionEnabled = false
+        keyboardLine.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(keyboardLine)
+        keyboardLine.moved = { [weak self] in self?.surround() }
+        NSLayoutConstraint.activate([
+            keyboardLine.topAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            keyboardLine.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keyboardLine.widthAnchor.constraint(equalToConstant: 1),
+            keyboardLine.heightAnchor.constraint(equalToConstant: 1)
+        ])
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil,
+                                               queue: .main) { [weak self] note in
+            let time = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
+            self?.movingUntil = CACurrentMediaTime() + time + 0.05
+            self?.schedule()
+        }
     }
 
-    func beginInteraction(_ point: CGPoint, type: UITouch.TouchType, time: TimeInterval, taps: Int) {
-        cancelScroll()
-        touchStart = point
-        files.touched = point
-        previousTime = time
-        previous = point
-        let hit = visibleNodes().last { $0.interactive && $0.rect.contains(point) }
-        drag = hit?.role == "Slider" || type == .indirectPointer || type == .pencil
-        // Editors focus on pointer-down. Delay only finger presses on editors
-        // until UIKit resolves tap versus pan. Sliders and mouse drags remain live.
-        pendingEditorTaps = !drag && hit?.editor == true ? taps : nil
-        if pendingEditorTaps == nil { press(taps) }
-        holding?.cancel()
-        held = false
-        released = false
-        guard type == .direct, !drag else { return }
-        let hold = DispatchWorkItem { [weak self] in self?.holdInteraction() }
-        holding = hold
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: hold)
+    private func surround() {
+        guard initialized, let view = superview else { return }
+        let moving = CACurrentMediaTime() < movingUntil
+        let line = moving ? keyboardLine.layer.presentation()?.frame.minY ?? keyboardLine.frame.minY : keyboardLine.frame.minY
+        let safe = view.safeAreaInsets
+        // Until it has its place there is no keyboard.
+        let covered = keyboardLine.frame.minY <= 0 ? 0 : max(0, view.bounds.maxY - line)
+        let next = [safe.top, safe.right, safe.bottom, safe.left, covered > safe.bottom + 1 ? covered : 0].map { Float($0) }
+        guard next != insets else { return }
+        insets = next
+        receive(rg_insets(next[0], next[1], next[2], next[3], next[4]))
     }
 
-    func holdInteraction() {
-        holding?.cancel()
-        holding = nil
-        guard !scrolling else { return }
-        if pendingEditorTaps == nil { send(.up, outside) }
-        pendingEditorTaps = nil
-        carried = false
-        released = true
-        held = send(.hold, touchStart)
+    private func appear() {
+        let body = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traitCollection) / 17
+        send(.appearance, CGPoint(x: traitCollection.accessibilityContrast == .high ? 1 : 0, y: 0),
+             a: traitCollection.userInterfaceStyle == .dark ? 1 : 0, b: body)
     }
-
-    private func press(_ taps: Int) {
-        send(.down, touchStart)
-        if taps > 1 { send(.multiClick, touchStart, b: CGFloat(taps)) }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
-        moveInteraction(t.location(in: self), time: t.timestamp)
-    }
-
-    func moveInteraction(_ point: CGPoint, time: TimeInterval) {
-        if drag { send(.move, point); return }
-        if released {
-            guard held, carried || hypot(touchStart.x-point.x, touchStart.y-point.y) >= 8 else { return }
-            carried = true
-            send(.move, point)
+    override func traitCollectionDidChange(_ before: UITraitCollection?) {
+        super.traitCollectionDidChange(before)
+        guard initialized, before?.userInterfaceStyle != traitCollection.userInterfaceStyle
+            || before?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+            || before?.accessibilityContrast != traitCollection.accessibilityContrast else { return }
+        // The system takes pictures of both looks when the app is left. Those are not the choice of a person.
+        guard UIApplication.shared.applicationState != .background else {
+            lookChanged = true
             return
         }
-        if !scrolling {
-            guard hypot(touchStart.x-point.x, touchStart.y-point.y) >= 8 else { return }
-            if pendingEditorTaps == nil { send(.up, outside) }
-            pendingEditorTaps = nil
-            holding?.cancel()
-            scrolling = true
-            send(.beginScroll, touchStart)
-        }
-        let dt = max(0.001, time - previousTime)
-        let dx = previous.x - point.x, dy = previous.y - point.y
-        send(.scroll, touchStart, a: dx, b: dy)
-        velocity = CGPoint(x: 0.6 * velocity.x + 0.4 * dx/dt, y: 0.6 * velocity.y + 0.4 * dy/dt)
-        previous = point
-        previousTime = time
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
-        endInteraction(t.location(in: self), type: t.type, time: t.timestamp)
-    }
-
-    func endInteraction(_ point: CGPoint, type: UITouch.TouchType, time: TimeInterval) {
-        holding?.cancel()
-        if released {
-            if held && carried { send(.up, point) }
-            if type != .indirectPointer { send(.move, outside) }
-            released = false
-            held = false
-            return
-        }
-        if scrolling {
-            if !UIAccessibility.isReduceMotionEnabled && time-previousTime < 0.08 &&
-                hypot(velocity.x, velocity.y) > 60 {
-                stationary = false
-                schedule()
-            } else { cancelScroll() }
-        } else {
-            if let taps = pendingEditorTaps {
-                pendingEditorTaps = nil
-                guard hypot(touchStart.x-point.x, touchStart.y-point.y) < 8 else { return }
-                press(taps)
-            }
-            send(.up, point)
-            if type != .indirectPointer { send(.move, outside) }
-        }
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        holding?.cancel()
-        if released ? held : !scrolling && pendingEditorTaps == nil { send(.up, outside) }
-        released = false
-        held = false
-        pendingEditorTaps = nil
-        cancelScroll()
+        appear()
     }
 }

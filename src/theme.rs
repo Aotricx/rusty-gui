@@ -514,6 +514,34 @@ impl Theme {
         self.focus_width * 0.75
     }
 
+    /// The same theme with text `factor` times as large, for a person who set a text size in the
+    /// system. Controls grow with their text where it needs the room. No text gets smaller than
+    /// 12px.
+    #[must_use]
+    pub fn with_text_scale(mut self, factor: f32) -> Self {
+        if !factor.is_finite() || factor <= 0. {
+            return self;
+        }
+        let t = &mut self.type_scale;
+        for size in [
+            &mut t.meta,
+            &mut t.label,
+            &mut t.copy,
+            &mut t.copy_lg,
+            &mut t.heading,
+            &mut t.display,
+        ] {
+            *size = (*size * factor * 2.).round() * 0.5;
+            *size = size.max(12.);
+        }
+        let room = 1. + (factor - 1.).max(0.) * 0.75;
+        let h = &mut self.control_heights;
+        for height in [&mut h.xs, &mut h.sm, &mut h.md, &mut h.lg, &mut h.touch] {
+            *height = (*height * room).round();
+        }
+        self
+    }
+
     /// Generates a complete contrast-verified theme from a single accent hex color.
     #[must_use]
     pub fn generate(
