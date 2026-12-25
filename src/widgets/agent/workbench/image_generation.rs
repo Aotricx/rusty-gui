@@ -366,27 +366,29 @@ pub(super) fn shrink(image: &ImageData, edge: u32) -> Option<Arc<ImageData>> {
     let (nw, nh) = (size(w), size(h));
     let src = image.rgba();
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    // Which pixels go into one, at most 8 x 8 of them, so a large picture is quick to shrink.
+    let taken = |i: u32, n: u32, of: u32| {
+        let from = (u64::from(i) * u64::from(of) / u64::from(n)) as usize;
+        let to = (u64::from(i + 1) * u64::from(of) / u64::from(n)) as usize;
+        let to = to.max(from + 1);
+        (from..to).step_by(((to - from) / 8).max(1))
+    };
+    let columns: Vec<_> = (0..nw).map(|x| taken(x, nw, w)).collect();
     for y in 0..nh {
-        for x in 0..nw {
-            let span = |i: u32, n: u32, of: u32| {
-                let from = u64::from(i) * u64::from(of) / u64::from(n);
-                let to = u64::from(i + 1) * u64::from(of) / u64::from(n);
-                (from as u32, (to as u32).max(from as u32 + 1))
-            };
-            let (x0, x1) = span(x, nw, w);
-            let (y0, y1) = span(y, nh, h);
-            // At most 8 x 8 samples per pixel keep a large picture quick to shrink.
-            let (sx, sy) = (((x1 - x0) / 8).max(1), ((y1 - y0) / 8).max(1));
+        for across in &columns {
             let mut sum = [0_u32; 4];
             let mut n = 0;
-            for py in (y0..y1).step_by(sy as usize) {
-                for px in (x0..x1).step_by(sx as usize) {
-                    let i = (py as usize * w as usize + px as usize) * 4;
-                    let Some(p) = src.get(i..i + 4) else { continue };
-                    let a = u32::from(p[3]);
-                    for k in 0..3 {
-                        sum[k] += u32::from(p[k]) * a;
-                    }
+            for py in taken(y, nh, h) {
+                let row = py * w as usize;
+                for px in across.clone() {
+                    let i = (row + px) * 4;
+                    let Some(&[r, g, b, a]) = src.get(i..i + 4) else {
+                        continue;
+                    };
+                    let a = u32::from(a);
+                    sum[0] += u32::from(r) * a;
+                    sum[1] += u32::from(g) * a;
+                    sum[2] += u32::from(b) * a;
                     sum[3] += a;
                     n += 1;
                 }
