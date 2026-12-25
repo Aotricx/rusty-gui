@@ -577,6 +577,8 @@ impl DrawList {
 struct ImageCache {
     entries: std::collections::HashMap<usize, (std::sync::Arc<crate::scene::ImageData>, Owned)>,
     bytes: usize,
+    /// Keys of the animation pictures the frame being prepared shows.
+    passing: Vec<usize>,
     /// Rendered groups of the last frame. All frame slots share them: the queue runs the passes
     /// that write and read a texture in order.
     layers: Vec<LayerTexture>,
@@ -604,6 +606,19 @@ struct Blurred {
 }
 
 impl ImageCache {
+    /// Lets go of animation pictures the last frame did not show, so that their memory can take
+    /// the next ones.
+    fn drop_passed(&mut self) {
+        let (shown, bytes) = (&self.passing, &mut self.bytes);
+        self.entries.retain(|key, (data, _)| {
+            let keep = !data.is_passing() || shown.contains(key);
+            if !keep {
+                *bytes = bytes.saturating_sub(data.rgba().len());
+            }
+            keep
+        });
+        self.passing.clear();
+    }
     /// The texture already showing `scene`, kept for the next frame.
     fn layer(&mut self, scene: &std::sync::Arc<Scene>, area: [f32; 4], scale: f32) -> Option<Id> {
         let found = self.layers.iter_mut().find(|l| {
@@ -755,6 +770,7 @@ impl Frame {
             cache.entries.clear();
             cache.bytes = 0;
         }
+        cache.drop_passed();
         for layer in &mut cache.layers {
             layer.live = false;
         }
@@ -895,6 +911,9 @@ impl Frame {
                     // The same immutable image may appear hundreds of times in a scene and
                     // across frames: upload once, then reuse the texture.
                     let key = std::sync::Arc::as_ptr(data) as usize;
+                    if data.is_passing() {
+                        cache.passing.push(key);
+                    }
                     let index = if let Some(&index) = images.get(&key) {
                         index
                     } else {

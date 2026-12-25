@@ -344,6 +344,7 @@ pub mod tooltip;
 pub mod transition;
 pub mod vertical_slider;
 pub mod virtual_list;
+pub mod voice;
 
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
@@ -364,12 +365,12 @@ pub use agent::{
     ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState,
     ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree,
     IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent,
-    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan,
-    PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating, Reasoning,
-    ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace, StatusFilter,
-    StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList, TestCase,
-    TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState,
-    ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
+    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, OrbStyle,
+    OrbTint, Plan, PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating,
+    Reasoning, ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace,
+    StatusFilter, StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList,
+    TestCase, TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind,
+    ThinkingState, ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
 // Characters and reactions.
 pub use agent::{
@@ -460,3 +461,8 @@ pub use tooltip::Tooltip;
 pub use transition::Transition;
 pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
+// Sound made visible.
+pub use voice::{
+    CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
+    Waveform, WaveformStyle,
+};
