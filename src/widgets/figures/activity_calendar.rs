@@ -186,7 +186,22 @@ impl ActivityCalendar {
     }
     /// Room for the names of the days.
     fn side(t: &Theme) -> f32 {
-        t.spacing.s8
+        let formats = locale::current();
+        let size = Self::small(t).0;
+        // Any seven days have all the names.
+        let day = SimpleDate {
+            year: 2024,
+            month: 1,
+            day: 1,
+        };
+        let wide = (0..7).map(|i| {
+            let name = Self::day_name(&formats.weekday_month_day(day.add_days(i)));
+            font::measure_text(&name, size, FontWeight::Regular).width
+        });
+        wide.fold(t.spacing.s8, |most, w| most.max(w.ceil() + t.spacing.s1))
+    }
+    fn day_name(date: &str) -> String {
+        date.chars().take_while(|c| c.is_alphabetic()).collect()
     }
     fn arrange(&mut self, r: Rect, ctx: &UiContext<'_>) {
         let t = ctx.theme;
@@ -217,9 +232,8 @@ impl ActivityCalendar {
         for row in [1, 3, 5] {
             let day = self.end.add_days(row as i32 - last_row as i32);
             debug_assert_eq!(week[row], day.weekday());
-            let name = formats.weekday_month_day(day);
-            let short: String = name.chars().take_while(|c| c.is_alphabetic()).collect();
-            grid.days.push((row, short));
+            let name = Self::day_name(&formats.weekday_month_day(day));
+            grid.days.push((row, name));
         }
         let mut before = None;
         for column in 0..weeks {

@@ -1185,6 +1185,7 @@ pub(crate) struct GalleryApp {
     header: PageHeader,
     top_id: WidgetId,
     badge: Badge,
+    badge_shown: bool,
     mode: Button,
     tabs: Tabs,
     navigation: Navigation,
@@ -1304,6 +1305,7 @@ impl GalleryApp {
             window: Rect::ZERO,
             header: PageHeader::new("rusty-gui Gallery"),
             top_id: WidgetId::next(),
+            badge_shown: true,
             badge: Badge::new(preset.name)
                 .with_dot(true)
                 .with_tone(Tone::Accent),
@@ -1746,7 +1748,13 @@ impl Widget for GalleryApp {
         let loose = Constraints::loose(Size::new(width, h));
         let button = self.mode.measure(loose, ctx);
         let mode = Rect::new(x + width - button.width, y, button.width, h);
-        let size = self.badge.measure(loose, ctx);
+        let mut size = self.badge.measure(loose, ctx);
+        let words = font::measure_text("Gallery", t.type_scale.display, FontWeight::Medium);
+        let room = mode.x - s.s3 - size.width - s.s2 - x;
+        if room < words.width {
+            // The name of the page comes before that of the theme.
+            size = Size::ZERO;
+        }
         let badge = Rect::new(
             mode.x - size.width - s.s3,
             y + (h - size.height) * 0.5,
@@ -1767,10 +1775,14 @@ impl Widget for GalleryApp {
         let mut root = LayoutNode::new(self.id, "Gallery", WidgetRole::Container, screen)
             .with_children(vec![
                 self.header.layout(title, ctx),
-                self.badge.layout(badge, ctx),
                 self.mode.layout(mode, ctx),
                 self.tabs.layout(nav, ctx),
             ]);
+        let theme = self.badge.layout(badge, ctx);
+        self.badge_shown = !badge.is_empty();
+        if self.badge_shown {
+            root.children.insert(1, theme);
+        }
         self.stops = vec![(self.tabs.id(), nav), (self.mode.id(), mode)];
         let under = nav.bottom() + s.s1;
         if ctx.compact {
@@ -1853,7 +1865,8 @@ impl Widget for GalleryApp {
                 let node = panel.layout(
                     Point::new(left, y),
                     column,
-                    self.body.height,
+                    // The header leaves on a phone, and nothing may grow because of that.
+                    (window.bottom() - under - gone).max(0.),
                     &mut self.samples,
                     ctx,
                     &mut self.stops,
@@ -1929,7 +1942,9 @@ impl Widget for GalleryApp {
         c.fill_rect(c.current_clip(), t.palette.bg);
         c.push_clip(self.window);
         self.header.paint(c, ctx);
-        self.badge.paint(c, ctx);
+        if self.badge_shown {
+            self.badge.paint(c, ctx);
+        }
         self.mode.paint(c, ctx);
         self.tabs.paint(c, ctx);
         c.pop_clip();
@@ -2225,6 +2240,9 @@ impl Widget for GalleryApp {
                         (r.y - self.body.y).min(0.) + (r.bottom() - self.body.bottom()).max(0.)
                     };
                     self.scroll = (self.scroll + dy).clamp(0., self.max_scroll);
+                } else if host.compact {
+                    // The header is at the start of the page.
+                    self.scroll = 0.;
                 }
                 let next_ctx = UiContext {
                     theme: &self.active_theme,

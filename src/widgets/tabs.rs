@@ -148,6 +148,11 @@ impl Caption<'_> {
         let s = t.spacing;
         let (icon, text, badge) = self.metrics(ctx);
         let r = r.inset(Insets::symmetric(s.s1, 0.));
+        // Words that are too wide for their place get smaller, and only then end early.
+        let room = (r.width - icon - badge).max(0.);
+        let full = copy_size(ctx);
+        let size = (full * (room / text.max(1.)).min(1.)).max(t.type_scale.label.min(full));
+        let text = text.min(room);
         let x = r.x + 0.5 * (r.width - icon - text - badge).max(0.);
         c.push_clip(r);
         if let Some(name) = self.icon {
@@ -163,7 +168,7 @@ impl Caption<'_> {
             c,
             Rect::new(x + icon, r.y, text, r.height),
             self.text,
-            copy_size(ctx),
+            size,
             ink,
             false,
         );

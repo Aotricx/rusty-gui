@@ -511,11 +511,22 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
 }
 
 pub(super) fn symbol(c: &mut Canvas<'_>, r: Rect, name: IconName, ink: Color, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    let growth = t.growth();
+    // The small ones stand beside letters, in a place that does not grow with the text.
+    let more = if r.width.min(r.height) <= t.spacing.s5 {
+        growth.min(1.25)
+    } else {
+        1.
+    };
+    let side = r.width.min(r.height) * more;
+    let at = r.center();
+    let r = Rect::new(at.x - side * 0.5, at.y - side * 0.5, side, side);
     draw_icon(
         c,
         r,
         name,
-        ctx.theme.focus_width * r.width.min(r.height) / ctx.theme.control_heights.xs,
+        t.focus_width * side / (t.control_heights.xs / growth),
         ink,
     );
 }

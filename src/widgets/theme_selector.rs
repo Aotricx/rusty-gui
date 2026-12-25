@@ -129,7 +129,7 @@ impl OptionTile {
         } else if selected {
             text.height = (text.height - s.s1).max(0.);
         }
-        label(canvas, text, self.name, t.type_scale.label, ink, true);
+        label(canvas, text, self.name, tile_text(ctx), ink, true);
         // The short inner bar remains legible even for a light golden selection ring.
         if selected {
             let bar = Rect::new(
@@ -144,6 +144,15 @@ impl OptionTile {
                 if c.disabled { p.muted } else { p.accent_ink },
             );
         }
+    }
+}
+
+/// The size of the name on a tile.
+fn tile_text(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.type_scale.copy
+    } else {
+        ctx.theme.type_scale.label
     }
 }
 
@@ -165,7 +174,7 @@ impl Group {
         self.tiles
             .iter()
             .map(|tile| {
-                font::measure_text(tile.name, ctx.theme.type_scale.label, FontWeight::Medium).width
+                font::measure_text(tile.name, tile_text(ctx), FontWeight::Medium).width
                     + 2. * ctx.theme.spacing.s3
             })
             .fold(ctx.control_height(), f32::max)

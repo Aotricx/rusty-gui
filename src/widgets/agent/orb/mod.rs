@@ -333,7 +333,7 @@ impl Orb {
     }
     fn caption_h(&self, t: &Theme) -> f32 {
         if self.caption {
-            t.spacing.s2 + t.spacing.s5
+            t.spacing.s2 + t.spacing.s5 * t.growth()
         } else {
             0.
         }
@@ -887,7 +887,7 @@ impl Widget for Orb {
                 self.bounds.x,
                 disc.bottom() + t.spacing.s2,
                 self.bounds.width,
-                t.spacing.s5,
+                t.spacing.s5 * t.growth(),
             );
             let ink = t.palette.text;
             label(c, r, self.state.label(), t.type_scale.copy, ink, true);

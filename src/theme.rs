@@ -542,6 +542,11 @@ impl Theme {
         self
     }
 
+    /// How much larger controls are for larger text, 1 without.
+    pub(crate) fn growth(&self) -> f32 {
+        (self.control_heights.xs / ControlHeights::default().xs).max(1.)
+    }
+
     /// Generates a complete contrast-verified theme from a single accent hex color.
     #[must_use]
     pub fn generate(

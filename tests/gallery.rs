@@ -134,7 +134,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
                     findings.is_empty(),
                     "{section} {mode:?} {compact}: {findings:#?}"
                 );
-                assert_eq!(bounds(&mut host, "Tabs"), nav);
+                // On a phone the page takes its header along.
+                if !compact || delta == 0. {
+                    assert_eq!(bounds(&mut host, "Tabs"), nav);
+                }
             }
             if compact {
                 assert!(bounds(&mut host, example).y < top.y, "{section}");
@@ -454,7 +457,21 @@ fn compact_navigation_reveals_the_focused_control_and_preserves_input() {
     }
     assert!(bounds(&mut h, "Reset").bottom() <= 580.);
     key(&mut h, Key::Tab);
-    assert!(bounds(&mut h, "Continue").bottom() <= 580.);
+    let shown = bounds(&mut h, "Continue");
+    assert!(shown.bottom() <= 580., "{shown:?}");
+    // The way back ends at the header, which had left.
+    for _ in 0..9 {
+        h.dispatch(&Event::KeyDown {
+            keypad: false,
+            key: Key::Tab,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        });
+        h.layout();
+    }
+    assert!(bounds(&mut h, "Tabs").y > 0.);
 }
 
 #[test]
@@ -479,10 +496,8 @@ fn review_pill_exposes_each_action_and_returns_to_the_same_place() {
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             for name in ["Deny", "Always allow", "Approve"] {
                 let button = bounds(&mut h, name);
-                assert!(
-                    button.bottom() < h.viewport().bottom()
-                        && button.y > bounds(&mut h, "Tabs").bottom()
-                );
+                let tabs = find(&h.layout(), "Tabs").map_or(0., |n| n.bounds.bottom());
+                assert!(button.bottom() < h.viewport().bottom() && button.y > tabs);
             }
             press(&mut h, "Approve");
             assert!(find(&h.layout(), "Approve").is_none());

@@ -321,7 +321,8 @@ impl DatePicker {
         SimpleDate::days_in_month(self.cursor.year, self.cursor.month) as usize
     }
     fn position(&mut self, ctx: &UiContext<'_>) {
-        let size = Self::month_size(ctx);
+        let window = self.viewport.or_else(crate::overlay::window_viewport);
+        let size = Self::month_size(window.map_or(f32::INFINITY, |v| v.width), ctx);
         let mut anchor = self.anchor;
         if self.is_invalid() {
             anchor.height = self.error_box.bottom() - anchor.y
@@ -343,9 +344,15 @@ impl DatePicker {
             self.close()
         }
     }
-    fn month_size(ctx: &UiContext<'_>) -> Size {
+    /// The side of a day. With larger text seven of them may be too wide for a phone, and then they
+    /// take what there is, down to a full target.
+    fn day_side(width: f32, ctx: &UiContext<'_>) -> f32 {
+        let full = ctx.control_height();
+        full.min((width / 7.).floor().max(full / ctx.theme.growth()))
+    }
+    fn month_size(width: f32, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
-        let h = ctx.control_height();
+        let h = Self::day_side(width, ctx);
         let pad = s.s2;
         let gap = if ctx.compact { s.touch_gap } else { s.s1 };
         let weekday_h = ctx.theme.control_heights.xs;
@@ -356,7 +363,7 @@ impl DatePicker {
     }
     fn arrange_month(&mut self, r: Rect, ctx: &UiContext<'_>) -> bool {
         self.month = r;
-        let h = ctx.control_height();
+        let h = Self::day_side(r.width, ctx);
         let pad = ctx.theme.spacing.s2;
         let weekday_h = ctx.theme.control_heights.xs;
         // Preserve touch targets. Compress gutters only when seven columns
@@ -858,7 +865,7 @@ impl Widget for Calendar {
         self.grid.id()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        c.constrain(DatePicker::month_size(ctx))
+        c.constrain(DatePicker::month_size(c.max_width, ctx))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         if !self.grid.arrange_month(r, ctx) {

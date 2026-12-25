@@ -921,9 +921,8 @@ impl<const M: bool> Widget for TextField<M> {
                     }
                 }
                 // One that is too long ends with an ellipsis, not in the middle of a letter.
-                None if !M
-                    && font::measure_text(&self.placeholder, size, weight).width
-                        > self.text_rect.width =>
+                None if font::measure_text(&self.placeholder, size, weight).width
+                    > self.text_rect.width =>
                 {
                     let row = Rect::new(
                         origin.x,

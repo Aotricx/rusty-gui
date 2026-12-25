@@ -228,7 +228,11 @@ impl DateRangePicker {
         }
     }
     fn small(ctx: &UiContext<'_>) -> f32 {
-        ctx.theme.type_scale.label
+        if ctx.compact {
+            ctx.theme.type_scale.copy
+        } else {
+            ctx.theme.type_scale.label
+        }
     }
     /// Places the presets in rows and returns the height they need, with the room below.
     fn flow(&self, r: Rect, ctx: &UiContext<'_>, mut put: impl FnMut(Rect)) -> f32 {
