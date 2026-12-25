@@ -232,6 +232,7 @@ impl Widget for SegmentedControl {
             })
             .collect();
         LayoutNode::new(self.id, "Segments", WidgetRole::Control, r)
+            .with_semantics(Semantics::new(AccessRole::Group))
             .with_interactive(self.active.is_some())
             .with_children(nodes)
     }
@@ -239,6 +240,10 @@ impl Widget for SegmentedControl {
         let radius = self.track_radii(ctx);
         if self.active.is_some() && ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
+            if let Some(i) = self.active {
+                // The keyboard is on the chosen segment, as arrow keys move it.
+                c.mark_focus(self.segment_bounds(i));
+            }
         }
         paint_track(c, self.bounds, radius, ctx);
         let pad = Insets::all(Self::pad(ctx));

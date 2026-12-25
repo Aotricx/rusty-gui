@@ -90,13 +90,19 @@ impl AccessibilityNode {
                 }
             }
         }
+        // What a scroll area is called in the layout says nothing about what scrolls in it.
+        let label = if access_role == AccessRole::ScrollArea {
+            ""
+        } else {
+            &node.label
+        };
         Self {
             id: node.id,
             label: shown(
                 sem.name
                     .as_deref()
                     .filter(|n| !n.trim().is_empty())
-                    .unwrap_or(&node.label),
+                    .unwrap_or(label),
             ),
             role: node.role,
             access_role,

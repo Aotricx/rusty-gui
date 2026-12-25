@@ -329,7 +329,6 @@ impl<W: Widget> Widget for Scrollable<W> {
         LayoutNode::new(self.id, "Scrollable", WidgetRole::Container, r)
             .with_semantics(
                 Semantics::new(AccessRole::ScrollArea)
-                    .named("Scrollable")
                     .with_actions(&[AccessActionKind::ScrollIntoView]),
             )
             .with_clip_policy(ClipPolicy::ScrollViewport)
