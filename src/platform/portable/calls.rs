@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    sync::{Mutex, PoisonError},
 };
 
 /// What a request asks for.
@@ -26,19 +27,25 @@ pub(crate) enum Ask {
     Discard = 7,
     /// Answer after `a` milliseconds.
     Pause = 8,
-    /// Open sound or video `id` from file `a`, or from the address in the data when `a` is 0.
-    #[cfg(target_arch = "wasm32")]
+    /// Open sound or video `id` from file `a`, or from the address or path in the data when `a` is 0.
     Media = 9,
+    /// Player `id` is called what the data says, for the lock screen. Has no answer.
+    Title = 10,
 }
 
 /// Hands one request to the host: its number, what it asks for, the id of what it is about, two
 /// numbers and data, which is only there during the call. The host answers later with event 30.
 pub type Request = fn(number: u32, what: i32, id: u32, a: f64, b: f64, data: &[u8]);
 
+/// Drives a player of the host: its number, what to do or to ask, and a number with it. Answers at once
+/// and never calls back.
+pub type Media = fn(id: u32, what: i32, value: f64) -> f64;
+
 type Take = Box<dyn FnOnce(Result<Vec<u8>, String>)>;
 
 thread_local! {
     static HOST: Cell<Option<Request>> = const { Cell::new(None) };
+    static MEDIA: Cell<Option<Media>> = const { Cell::new(None) };
     static OPEN: RefCell<HashMap<u32, Take>> = RefCell::new(HashMap::new());
     static LAST: Cell<u32> = const { Cell::new(0) };
 }
@@ -48,6 +55,86 @@ thread_local! {
 pub fn set_requests(host: Option<Request>) {
     HOST.set(host);
     OPEN.take();
+}
+
+/// Registers what plays sound and video on the current UI thread. It also needs [`set_requests`], which
+/// opens the files. A browser needs none, its host has the import `rg_media`.
+pub fn set_media(host: Option<Media>) {
+    MEDIA.set(host);
+}
+
+/// [`Request`] as a function of the C ABI.
+pub type HostRequest = unsafe extern "C" fn(
+    number: u32,
+    what: i32,
+    id: u32,
+    a: f64,
+    b: f64,
+    data: *const u8,
+    len: u32,
+);
+/// [`Media`] as a function of the C ABI.
+pub type HostMedia = unsafe extern "C" fn(id: u32, what: i32, value: f64) -> f64;
+/// Asks a host to send event 28 soon, from its own thread. Any thread may call it.
+pub type HostWake = unsafe extern "C" fn();
+
+thread_local! {
+    static HOST_C: Cell<(Option<HostRequest>, Option<HostMedia>)> = const { Cell::new((None, None)) };
+}
+static WAKE: Mutex<Option<HostWake>> = Mutex::new(None);
+
+/// Registers what a native host does for the program: see `rg_connect` in `mobile/ABI.md`. `None` takes
+/// it away.
+pub fn connect(request: Option<HostRequest>, media: Option<HostMedia>, wake: Option<HostWake>) {
+    HOST_C.set((request, media));
+    set_requests(request.map(|_| -> Request {
+        |number, what, id, a, b, data| {
+            if let Some(host) = HOST_C.get().0 {
+                // SAFETY: the host gave this function for exactly this. It reads `len` bytes during
+                // the call.
+                unsafe { host(number, what, id, a, b, data.as_ptr(), data.len() as u32) };
+            }
+        }
+    }));
+    set_media(media.map(|_| -> Media {
+        |id, what, value| {
+            // SAFETY: the host gave this function for exactly this. It takes numbers alone.
+            HOST_C
+                .get()
+                .1
+                .map_or(0., |host| unsafe { host(id, what, value) })
+        }
+    }));
+    *WAKE.lock().unwrap_or_else(PoisonError::into_inner) = wake;
+}
+
+/// Asks the host for event 28, from any thread. Without a host that takes it nothing happens.
+pub(super) fn wake_host() {
+    let host = *WAKE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(host) = host {
+        // SAFETY: the host promised that any thread may call it. It takes nothing.
+        unsafe { host() };
+    }
+}
+
+/// Whether the page or app around this surface plays sound and video.
+pub(crate) fn plays() -> bool {
+    cfg!(target_arch = "wasm32") || (MEDIA.get().is_some() && HOST.get().is_some())
+}
+
+/// Does or asks something of a player of the host.
+pub(crate) fn media(id: u32, what: i32, value: f64) -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[link(wasm_import_module = "env")]
+        unsafe extern "C" {
+            fn rg_media(id: u32, what: i32, value: f64) -> f64;
+        }
+        // SAFETY: a synchronous import that takes numbers and never calls back.
+        unsafe { rg_media(id, what, value) }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    MEDIA.get().map_or(0., |host| host(id, what, value))
 }
 
 /// Whether a page or app around this surface answers requests.
@@ -112,8 +199,12 @@ pub(crate) fn ask(
 
 /// Asks for something that has no answer.
 pub(crate) fn tell(what: Ask, id: u32) {
+    note(what, id, 0., &[]);
+}
+/// [`tell`] with a number and data.
+pub(crate) fn note(what: Ask, id: u32, a: f64, data: &[u8]) {
     if hosted() {
-        send(0, what, id, 0., 0., &[]);
+        send(0, what, id, a, 0., data);
     }
 }
 

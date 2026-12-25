@@ -2,7 +2,7 @@
 use rusty_gui::{
     files::PickedFile,
     image::ImageData,
-    media::{Playback, Player, PlayerCommand, PlayerStage, PlayerStatus},
+    media::{Captions, Playback, Player, PlayerCommand, PlayerStage, PlayerStatus},
     platform::headless::HeadlessHost,
     *,
 };
@@ -140,7 +140,11 @@ fn every_state_fits_in_every_look_and_width() {
                 for full in [false, true] {
                     let mut player = MediaPlayer::new("Reef at noon", film.clone());
                     if full {
-                        player = player.with_full_screen();
+                        let words = "00:00.000 --> 9:00:00.000\nSomebody has a lot to say about turtles, and about the reef";
+                        player = player
+                            .with_full_screen()
+                            .with_captions("English", Captions::parse(words));
+                        player.show_captions(Some(0));
                     }
                     let mut host = mount(player, theme.clone(), w, h, compact);
                     host.dispatch(&Event::Tick { dt_ms: 500. });
@@ -251,6 +255,35 @@ fn the_line_is_dragged_while_it_stands_still_and_goes_on_after() {
         (PlayerCommand::Pause, vec![100, 150, 200])
     );
     assert_eq!(told.last(), Some(&PlayerCommand::Play));
+}
+
+#[test]
+fn captions_are_turned_on_and_follow_the_film() {
+    let film = Fake::film();
+    let words = |text: &str| Captions::parse(&format!("00:10.000 --> 00:12.000\n{text}"));
+    let player = MediaPlayer::new("Reef", film.clone())
+        .with_captions("English", words("A turtle"))
+        .with_captions("Deutsch", words("Eine Schildkröte"))
+        .with_captions("Empty", Captions::default());
+    let mut h = mount(player, Theme::default_dark(), 640, 420, false);
+    let shows = |h: &mut Host, text: &str| {
+        h.record_scene()
+            .commands
+            .iter()
+            .any(|c| matches!(&c.primitive, scene::Primitive::TextRun(t) if t.text == text))
+    };
+    film.set(|s| s.at = secs(11));
+    h.dispatch(&Event::Tick { dt_ms: 16. });
+    assert!(!shows(&mut h, "A turtle"), "nobody asked for them");
+    click(&mut h, "Captions, off");
+    assert!(shows(&mut h, "A turtle"));
+    click(&mut h, "Captions, English");
+    assert!(shows(&mut h, "Eine Schildkröte"));
+    film.set(|s| s.at = secs(12));
+    let r = h.dispatch(&Event::Tick { dt_ms: 16. });
+    assert!(r.needs_repaint && !shows(&mut h, "Eine Schildkröte"));
+    key(&mut h, Key::Character('c'));
+    assert_eq!(h.widget.captions_shown(), None);
 }
 
 #[test]

@@ -195,6 +195,8 @@ enum Origin {
     Bytes(Arc<[u8]>),
     /// The page or app around this surface has it.
     Host(u32),
+    /// The same, at a place this program can read.
+    HostAt(u32, PathBuf),
 }
 #[derive(Debug)]
 struct Inner {
@@ -207,7 +209,7 @@ impl Drop for Inner {
     fn drop(&mut self) {
         match &self.origin {
             Origin::Kept(path) => drop(std::fs::remove_file(path)),
-            Origin::Host(id) => calls::tell(Ask::Forget, *id),
+            Origin::Host(id) | Origin::HostAt(id, _) => calls::tell(Ask::Forget, *id),
             _ => {}
         }
     }
@@ -278,12 +280,15 @@ impl PickedFile {
         let number = |key| row.get(key).and_then(JsonValue::as_f64);
         let id = number("file").filter(|v| (1. ..4e9).contains(v))?;
         let size = number("size").filter(|v| *v >= 0.)?;
-        Some(Self::from_host(
-            id as u32,
-            text("name"),
-            size as u64,
-            text("type"),
-        ))
+        let id = id as u32;
+        let origin = match text("path") {
+            // A page has no files of this computer.
+            _ if cfg!(target_arch = "wasm32") => Origin::Host(id),
+            "" => Origin::Host(id),
+            path => Origin::HostAt(id, path.into()),
+        };
+        let (name, kind) = (text("name").to_owned(), text("type").to_owned());
+        Some(Self::new(name, size as u64, kind, origin))
     }
     /// Its name, without a folder.
     #[must_use]
@@ -304,22 +309,21 @@ impl PickedFile {
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match &self.0.origin {
-            Origin::Path(path) | Origin::Kept(path) => Some(path),
+            Origin::Path(path) | Origin::Kept(path) | Origin::HostAt(_, path) => Some(path),
             _ => None,
         }
     }
     /// Whether the player of this system, or of this browser, can open it as it is.
     pub(crate) fn is_where_players_read(&self) -> bool {
         match self.0.origin {
-            Origin::Path(_) | Origin::Kept(_) => true,
-            Origin::Host(_) => cfg!(target_arch = "wasm32"),
+            Origin::Path(_) | Origin::Kept(_) | Origin::HostAt(..) => true,
+            Origin::Host(_) => calls::plays(),
             Origin::Bytes(_) => false,
         }
     }
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn host_id(&self) -> Option<u32> {
         match self.0.origin {
-            Origin::Host(id) => Some(id),
+            Origin::Host(id) | Origin::HostAt(id, _) => Some(id),
             _ => None,
         }
     }
@@ -353,7 +357,7 @@ impl PickedFile {
                 };
                 read_on(*id, offset, len, Vec::new(), Box::new(done));
             }
-            Origin::Path(_) | Origin::Kept(_) => disk::work(move || {
+            Origin::Path(_) | Origin::Kept(_) | Origin::HostAt(..) => disk::work(move || {
                 let read = file.path().map(|path| disk::read(path, offset, len));
                 drop(file);
                 done(read.unwrap_or(Err(FileError::Stopped)));
@@ -685,7 +689,7 @@ impl crate::DropPayload {
 }
 
 /// Lets `make` write a file of this program, on a thread of its own. `None` when it made none.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn in_temporary_file(
     end: &'static str,
     make: impl FnOnce(&mut std::fs::File) -> Result<bool, FileError> + Send + 'static,

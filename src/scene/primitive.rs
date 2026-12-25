@@ -134,7 +134,6 @@ impl ImageData {
         }
     }
     /// A picture whose pixels only the host has.
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn hosted(width: u32, height: u32, painting: u32) -> Self {
         Self {
             id: TextureId::next(),

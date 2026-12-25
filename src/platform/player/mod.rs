@@ -1,31 +1,26 @@
-//! The players of the operating systems and of browsers behind [`Player`](crate::media::Player).
+//! The players of the operating systems, of browsers and of phones behind [`Player`](crate::media::Player).
 use crate::media::{Playback, PlayerSource as Source};
 
+mod hosted;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_arch = "wasm32")]
-mod web;
 #[cfg(windows)]
 mod windows;
 
 /// Opens `source`, or says for the person why that is not possible here.
 pub(crate) fn open(source: &Source) -> Result<Box<dyn Playback>, String> {
+    if crate::platform::portable::calls::plays() {
+        return Ok(Box::new(hosted::Element::open(source)));
+    }
     #[cfg(target_os = "linux")]
     return linux::Pipeline::open(source).map(|p| Box::new(p) as Box<dyn Playback>);
     #[cfg(target_os = "macos")]
     return macos::Film::open(source).map(|p| Box::new(p) as Box<dyn Playback>);
-    #[cfg(target_arch = "wasm32")]
-    return Ok(Box::new(web::Element::open(source)));
     #[cfg(windows)]
     return windows::Engine::open(source).map(|p| Box::new(p) as Box<dyn Playback>);
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "macos",
-        target_arch = "wasm32",
-        windows
-    )))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = source;
         Err("This device has no player for the application.".into())

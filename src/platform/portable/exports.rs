@@ -44,6 +44,15 @@ macro_rules! export_portable {
                     }
                 })
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_connect(
+                request: Option<$crate::platform::portable::HostRequest>,
+                media: Option<$crate::platform::portable::HostMedia>,
+                wake: Option<$crate::platform::portable::HostWake>,
+            ) {
+                $crate::platform::portable::connect(request, media, wake);
+            }
             #[unsafe(no_mangle)]
             extern "C" fn rg_init(dark: i32, reduced: i32) {
                 set_measure(Some(measure));

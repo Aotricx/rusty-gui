@@ -50,6 +50,7 @@
 mod annexb;
 mod avi;
 mod bits;
+mod captions;
 mod codec;
 mod flv;
 mod matroska;
@@ -60,6 +61,7 @@ mod player;
 mod source;
 mod spectrum;
 
+pub use captions::Captions;
 pub(crate) use player::Source as PlayerSource;
 pub use player::{Playback, Player, PlayerCommand, PlayerStage, PlayerStatus};
 pub use spectrum::{Spectrum, peaks};
@@ -95,9 +97,9 @@ impl Decoders {
     /// is none.
     #[must_use]
     pub fn of_this_computer() -> Self {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         return crate::platform::decoders::decoders();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         Self::default()
     }
 }
@@ -132,7 +134,12 @@ impl std::fmt::Display for MediaError {
         match self {
             Self::Undecodable(names) => write!(
                 f,
-                "this computer has no decoder for {}",
+                "this {} has no decoder for {}",
+                if cfg!(any(target_os = "ios", target_os = "android")) {
+                    "device"
+                } else {
+                    "computer"
+                },
                 names.join(" and ")
             ),
             Self::Unknown => f.write_str("this is not a video or sound file that can be converted"),

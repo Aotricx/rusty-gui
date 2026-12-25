@@ -1,7 +1,7 @@
 //! Controls and picture for anything that plays. See [`MediaPlayer`].
 use super::{
     ActivityState, ButtonVariant,
-    agent::common::{Chrome, Doc, Model, Shell, Stop, metrics, model_widget, text_width},
+    agent::common::{Chrome, Doc, Model, Shell, Stop, metrics, model_widget, text_width, wrapped},
     icon::symbol,
     slider,
 };
@@ -11,7 +11,7 @@ use crate::{
     files::PickedFile,
     image::ImageData,
     input::CursorIcon,
-    media::{Playback, Player, PlayerCommand, PlayerStage, PlayerStatus},
+    media::{Captions, Playback, Player, PlayerCommand, PlayerStage, PlayerStatus},
 };
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -23,6 +23,7 @@ const RATE: u64 = 5;
 const FULL: u64 = 6;
 /// Text that is only read aloud.
 const PICTURE: u64 = 7;
+const CAPTIONS: u64 = 8;
 
 const RATES: [f32; 6] = [1., 1.25, 1.5, 2., 0.5, 0.75];
 const HOP: Duration = Duration::from_secs(5);
@@ -54,7 +55,8 @@ enum Drag {
 /// lie over it. What plays is any [`Playback`], usually a [`Player`].
 ///
 /// Space or K starts and stops, the left and right arrows move by five seconds and J and L by ten, up
-/// and down change the volume, M mutes, `<` and `>` change the speed and F asks for the whole screen.
+/// and down change the volume, M mutes, `<` and `>` change the speed, C shows the captions and F asks
+/// for the whole screen.
 ///
 /// ```no_run
 /// use rusty_gui::{files::PickedFile, widgets::MediaPlayer};
@@ -76,6 +78,12 @@ pub struct MediaPlayer {
     rate: f32,
     full_button: bool,
     full: bool,
+    /// What each is called, and its words.
+    captions: Vec<(String, Captions)>,
+    /// The one that is shown.
+    caption: Option<usize>,
+    /// Its words at this moment.
+    words: Option<String>,
     drag: Option<Drag>,
     /// Where the thumb is held.
     held: Option<Duration>,
@@ -103,14 +111,16 @@ impl MediaPlayer {
     /// Controls `playback`. The title names it for a screen reader, and stands above a sound.
     #[must_use]
     pub fn new(title: impl Into<String>, playback: impl Playback + 'static) -> Self {
+        let title = title.into();
         let mut playback: Box<dyn Playback> = Box::new(playback);
+        playback.titled(&title);
         let status = playback.status();
         let picture = playback.picture();
         let mut shell = Shell::new();
         shell.nav.focus_on(PLAY);
         Self {
             shell,
-            title: title.into(),
+            title,
             playback,
             status,
             picture,
@@ -120,6 +130,9 @@ impl MediaPlayer {
             rate: 1.,
             full_button: false,
             full: false,
+            captions: Vec::new(),
+            caption: None,
+            words: None,
             drag: None,
             held: None,
             resume: false,
@@ -142,6 +155,29 @@ impl MediaPlayer {
     pub fn sound_only(mut self) -> Self {
         self.video = false;
         self
+    }
+    /// Offers captions, called by their language or what else they are. A button turns them on, and
+    /// goes through them when there are several.
+    #[must_use]
+    pub fn with_captions(mut self, name: impl Into<String>, captions: Captions) -> Self {
+        self.add_captions(name, captions);
+        self
+    }
+    /// [`Self::with_captions`] for captions that come later.
+    pub fn add_captions(&mut self, name: impl Into<String>, captions: Captions) {
+        if !captions.is_empty() {
+            self.captions.push((name.into(), captions));
+        }
+    }
+    /// Shows the captions with this number, in the order they were added, or none.
+    pub fn show_captions(&mut self, which: Option<usize>) {
+        self.caption = which.filter(|n| *n < self.captions.len());
+        self.words = self.words_at(self.at());
+    }
+    /// The number of the captions that are shown, also after the person changed it.
+    #[must_use]
+    pub fn captions_shown(&self) -> Option<usize> {
+        self.caption
     }
     /// Adds the button for the whole screen. The owner does it when
     /// [`MediaPlayerEvent::FullScreen`] comes.
@@ -219,6 +255,18 @@ impl MediaPlayer {
         let volume = if self.muted { 0. } else { self.volume };
         self.playback.command(PlayerCommand::Volume(volume));
     }
+    fn words_at(&self, time: Duration) -> Option<String> {
+        let (_, captions) = self.captions.get(self.caption?)?;
+        captions.at(time)
+    }
+    /// The next captions, or none after the last.
+    fn next_captions(&mut self) -> EventResponse {
+        if self.captions.is_empty() {
+            return EventResponse::IGNORED;
+        }
+        self.show_captions(Some(self.caption.map_or(0, |n| n + 1)));
+        EventResponse::HANDLED_REPAINT
+    }
     fn has_picture(&self) -> bool {
         match self.status.stage {
             PlayerStage::Opening => self.video,
@@ -240,6 +288,7 @@ impl MediaPlayer {
     fn refresh(&mut self) -> bool {
         let status = self.playback.status();
         let picture = self.playback.picture();
+        let at = status.at;
         let new_picture = match (&self.picture, &picture) {
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
             (a, b) => a.is_some() != b.is_some(),
@@ -272,7 +321,10 @@ impl MediaPlayer {
             self.status = status;
             self.picture = picture;
         }
-        changed
+        let words = self.words_at(self.held.unwrap_or(at));
+        let said = words != self.words;
+        self.words = words;
+        changed || said
     }
     fn toggle(&mut self) -> EventResponse {
         if !self.usable() {
@@ -382,6 +434,7 @@ impl MediaPlayer {
                 ticking()
             }
             Key::Character('m' | 'M') => self.mute(),
+            Key::Character('c' | 'C') if !self.captions.is_empty() => self.next_captions(),
             Key::Character('f' | 'F') if self.full_button => self.full_screen(!self.full),
             Key::Escape if self.full => self.full_screen(false),
             Key::Character('>') => self.faster(true),
@@ -418,6 +471,7 @@ impl MediaPlayer {
         };
         let name = format!("Video: {}{kind}", self.title);
         doc.stop(Stop::new(PICTURE, stage, name).passive(AccessRole::Image));
+        self.draw_words(doc, stage, ctx);
         let center = stage.center();
         let side = t.control_heights.touch.min(stage.height);
         let disc = Rect::new(center.x - side * 0.5, center.y - side * 0.5, side, side);
@@ -451,6 +505,32 @@ impl MediaPlayer {
                 self.disc(doc, disc, Some(IconName::Play), ctx);
             }
             _ => {}
+        }
+    }
+    /// The captions, below the middle, as large as the picture allows.
+    fn draw_words(&self, doc: &mut Doc, stage: Rect, ctx: &UiContext<'_>) {
+        let Some(words) = &self.words else { return };
+        let t = ctx.theme;
+        let s = t.spacing;
+        let size = (stage.height * 0.05).clamp(metrics(ctx).copy, t.type_scale.display);
+        let row = crate::font::line_height(size);
+        let wide = stage.width - s.s4 * 2. - s.s2 * 2.;
+        let words = crate::untrusted::display_text(words);
+        let layout = wrapped(&words, size, wide.max(1.));
+        // Too many lines for a small picture: the last ones matter.
+        let room = ((stage.height - s.s2 * 2.) / row).max(0.) as usize;
+        let skip = layout.lines.len().saturating_sub(room);
+        let shown = layout.lines.len() - skip;
+        let mut y = stage.bottom() - s.s2 - row * shown as f32;
+        for line in &layout.lines[skip..] {
+            let text = words[line.range.clone()].trim();
+            let w = (text_width(text, size).ceil() + s.s2 * 2.).min(stage.width);
+            let r = Rect::new(stage.center().x - w * 0.5, y, w, row);
+            if !text.is_empty() {
+                doc.rect(r, 0., Some(t.palette.surface), None);
+                doc.text_center(r, text, size, t.palette.text);
+            }
+            y += row;
         }
     }
     /// A round place that can be read on any picture.
@@ -526,6 +606,22 @@ impl MediaPlayer {
             doc.stop(icon(right, FULL, sign, name, "F"));
             right -= gap;
         }
+        if !self.captions.is_empty() {
+            right -= h;
+            let shown = self.caption.and_then(|n| self.captions.get(n));
+            let name = match shown {
+                Some((name, _)) => format!("Captions, {name}"),
+                None => "Captions, off".to_owned(),
+            };
+            let stop = icon(right, CAPTIONS, IconName::Captions, &name, "C");
+            doc.stop(stop.semantics(Semantics::new(AccessRole::Button).pressed(shown.is_some())));
+            if shown.is_some() {
+                // A line says it without the color.
+                let bar = Rect::new(right + s.s2, y + h - s.s1, h - s.s2 * 2., s.s0_5);
+                doc.rect(bar, s.s0_5 * 0.5, Some(t.palette.accent), None);
+            }
+            right -= gap;
+        }
         let rate = format!("{}×", self.rate);
         let rate_width = (text_width("1.25×", m.copy) + s.s2 * 2.).ceil().max(h);
         right -= rate_width;
@@ -567,14 +663,17 @@ impl MediaPlayer {
             );
             right -= gap;
         }
-        right -= h;
-        let (sign, name) = if silent {
-            (IconName::VolumeOff, "Unmute")
-        } else {
-            (IconName::Volume, "Mute")
-        };
-        doc.stop(icon(right, MUTE, sign, name, "M").disabled(!usable));
-        right -= gap;
+        // The narrowest phones leave it to the buttons at their side.
+        if right - left >= h {
+            right -= h;
+            let (sign, name) = if silent {
+                (IconName::VolumeOff, "Unmute")
+            } else {
+                (IconName::Volume, "Mute")
+            };
+            doc.stop(icon(right, MUTE, sign, name, "M").disabled(!usable));
+            right -= gap;
+        }
 
         let line = if own_row {
             Rect::new(area.x, area.y, area.width, h)
@@ -721,6 +820,7 @@ impl Model for MediaPlayer {
                 self.set_rate(RATES[(now + 1) % RATES.len()])
             }
             FULL => self.full_screen(!self.full),
+            CAPTIONS => self.next_captions(),
             _ => EventResponse::IGNORED,
         }
     }

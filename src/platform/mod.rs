@@ -8,7 +8,7 @@ pub mod chrome;
 #[cfg(any(unix, windows))]
 pub mod daemon;
 pub mod dbus;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod decoders;
 pub mod dialogs;
 pub mod events;

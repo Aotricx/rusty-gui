@@ -70,6 +70,8 @@ pub enum IconName {
     Volume,
     /// Loudspeaker that is off.
     VolumeOff,
+    /// Words below a picture.
+    Captions,
     /// Stop symbol.
     Stop,
     /// Sparkles symbol.
@@ -328,6 +330,12 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             } else {
                 path(c, &[(16, 9), (17, 12), (16, 15)]);
                 path(c, &[(19, 6), (21, 9), (22, 12), (21, 15), (19, 18)]);
+            }
+        }
+        Captions => {
+            outline(c, 2., 4., 20., 16., 3.);
+            for (x, end, y) in [(6, 10, 12), (14, 18, 12), (6, 14, 16)] {
+                path(c, &[(x, y), (end, y)]);
             }
         }
         Stop => outline(c, 4., 4., 16., 16., 2.),

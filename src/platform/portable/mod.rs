@@ -9,7 +9,9 @@ use crate::{
     ipc::{JsonValue, to_json_string},
     *,
 };
-pub use calls::{Request, set_requests};
+pub use calls::{
+    HostMedia, HostRequest, HostWake, Media, Request, connect, set_media, set_requests,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -271,10 +273,16 @@ pub struct PortableHost<W: Widget> {
 }
 impl<W: Widget> PortableHost<W> {
     /// Creates a pending surface. Set dimensions with [Self::resize] before presentation.
+    ///
+    /// Work on other threads reaches it through `host.handle()`, a [`WindowHandle`](crate::WindowHandle).
+    /// For an [`ApplicationHost`](crate::runtime::ApplicationHost) use [`Self::reactive`].
     pub fn new(widget: W, theme: Theme) -> Self {
+        let host = HeadlessHost::new(widget, theme.clone(), 1, 1, 1., false);
+        host.handle()
+            .bind_hosted(std::sync::Arc::new(calls::wake_host));
         Self {
             preference: super::motion::MotionPreference::new(&theme),
-            host: HeadlessHost::new(widget, theme, 1, 1, 1., false).with_padding(Insets::all(0.)),
+            host: host.with_padding(Insets::all(0.)),
             dirty: true,
             stream: vec![],
             textures: HashMap::new(),
@@ -437,7 +445,10 @@ impl<W: Widget> PortableHost<W> {
         };
         let dispatch = Dispatch::new(source, matches!(kind, 2 | 3 | 7 | 16 | 19));
         let r = match kind {
-            28 => self.host.dispatch(&Event::Tick { dt_ms: 0. }),
+            28 => {
+                let sent = self.host.pump_wakes().unwrap_or(EventResponse::IGNORED);
+                sent.merge(self.host.dispatch(&Event::Tick { dt_ms: 0. }))
+            }
             0 => self
                 .host
                 .step_tick(a.clamp(0., 100.))
@@ -717,6 +728,22 @@ impl<W: Widget> PortableHost<W> {
             s.push('}');
         }
         s.push(']');
+    }
+}
+
+impl<A: crate::runtime::Application> PortableHost<crate::runtime::ApplicationHost<A>> {
+    /// A surface for a reactive application. What its tasks and subscriptions finish on other threads
+    /// is shown at once, also while nobody touches the screen.
+    pub fn reactive(app: crate::runtime::ApplicationHost<A>, theme: Theme) -> Self {
+        let this = Self::new(app, theme);
+        // A browser has one thread, and the driver already asks the page for its next turn.
+        if cfg!(not(target_arch = "wasm32")) {
+            let handle = this.host.handle();
+            this.host.widget.set_wake_hook(move || {
+                handle.wake();
+            });
+        }
+        this
     }
 }
 

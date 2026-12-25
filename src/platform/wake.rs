@@ -59,7 +59,6 @@ static NATIVE: Registry = Registry(Mutex::new(Vec::new()));
 struct Registry(Mutex<Vec<Weak<Shared>>>);
 
 impl Registry {
-    #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
     fn add(&self, handle: &WindowHandle) {
         let mut list = self.0.lock().unwrap_or_else(|e| e.into_inner());
         list.retain(|w| w.strong_count() > 0);
@@ -353,6 +352,12 @@ impl WindowHandle {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) fn bind_native(&self, notify: Waker) {
         crate::font_fallback::mark_native_thread();
+        NATIVE.add(self);
+        self.bind(notify);
+    }
+
+    /// [`Self::bind`] for a surface inside an app or a page of its own.
+    pub(crate) fn bind_hosted(&self, notify: Waker) {
         NATIVE.add(self);
         self.bind(notify);
     }

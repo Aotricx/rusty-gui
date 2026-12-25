@@ -74,11 +74,15 @@ pub trait Playback {
     fn status(&mut self) -> PlayerStatus;
     /// The picture to show now, the same one again while it has not changed.
     fn picture(&mut self) -> Option<Arc<ImageData>>;
+    /// What it is called, for whatever shows it outside the window: the lock screen of a phone, or the
+    /// controls of headphones and a car.
+    fn titled(&mut self, title: &str) {
+        let _ = title;
+    }
 }
 
-/// What a player of the system opens. Android and iOS have no player of their own here.
+/// What a player opens.
 #[derive(Debug, Clone)]
-#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) enum Source {
     File(PickedFile),
     Address(String),
@@ -92,6 +96,7 @@ struct Wishes {
     volume: Option<f32>,
     rate: Option<f32>,
     shown: Option<(u32, u32)>,
+    title: Option<String>,
 }
 impl Wishes {
     fn keep(&mut self, command: PlayerCommand) {
@@ -112,6 +117,9 @@ impl Wishes {
             self.seek.map(PlayerCommand::Seek),
             self.play.then_some(PlayerCommand::Play),
         ];
+        if let Some(title) = &self.title {
+            player.titled(title);
+        }
         for command in all.into_iter().flatten() {
             player.command(command);
         }
@@ -132,11 +140,16 @@ enum State {
 /// | macOS | AVFoundation | see [`media`](crate::media); others are rewrapped into a temporary copy first |
 /// | Linux | GStreamer 1, when it is installed | those of its installed plug-ins |
 /// | Windows | Media Foundation | MP4, MP3, WAV and those of installed extensions |
+/// | iPhone, iPad | AVFoundation | MP4, MOV, MP3, AAC, WAV and what else the system plays |
+/// | Android | its `MediaPlayer` | MP4, WebM, Matroska, MP3, AAC, Ogg, WAV and what else the device plays |
 /// | Browser | its `<video>` | those of the browser |
 ///
-/// A mobile host has none and can bring its own [`Playback`]. The bytes of a film stay where they
-/// are: the system reads what it needs, also from a [`PickedFile`] of a page. In a browser its
-/// pictures never pass through the program either.
+/// The bytes of a film stay where they are: the system reads what it needs, also from a [`PickedFile`]
+/// of a page. In a browser and on a phone its pictures never pass through the program either. A phone
+/// pauses a film when the application leaves the screen and goes on with a sound, with its controls on
+/// the lock screen. A call or another player pauses either. On a phone the
+/// [host](crate::platform::portable) does this, so an application with a host of its own registers it
+/// with [`set_media`](crate::platform::portable::set_media).
 ///
 /// Nothing calls back. A view asks [`status`](Playback::status) for each frame while it plays.
 /// Dropping the player ends it.
@@ -234,6 +247,12 @@ impl Playback for Player {
             _ => None,
         }
     }
+    fn titled(&mut self, title: &str) {
+        self.wishes.title = Some(title.to_owned());
+        if let State::Open(player) = &mut self.state {
+            player.titled(title);
+        }
+    }
 }
 
 /// Puts the file where the system can read it.
@@ -256,8 +275,8 @@ async fn prepare(file: PickedFile, stop: Arc<AtomicBool>) -> Result<Source, Stri
     fitting(file, stop).await.map(Source::File)
 }
 
-/// The file itself, or a copy the player of macOS takes.
-#[cfg(target_os = "macos")]
+/// The file itself, or a copy the player of Apple's systems takes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 async fn fitting(file: PickedFile, stop: Arc<AtomicBool>) -> Result<PickedFile, String> {
     use super::{Decoders, Plan, plan, rewrap};
     let work = file.clone();
@@ -283,7 +302,7 @@ async fn fitting(file: PickedFile, stop: Arc<AtomicBool>) -> Result<PickedFile, 
         Err(why) => Err(why.to_string()),
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 #[allow(clippy::unused_async)]
 async fn fitting(file: PickedFile, _stop: Arc<AtomicBool>) -> Result<PickedFile, String> {
     let _: Option<MediaError> = None;
@@ -291,7 +310,7 @@ async fn fitting(file: PickedFile, _stop: Arc<AtomicBool>) -> Result<PickedFile,
 }
 
 /// A text for a person, from one that is part of a sentence.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn sentence(text: &str) -> String {
     let mut all = text.chars();
     let first = all.next().map(char::to_uppercase);

@@ -1,4 +1,5 @@
-//! The `<video>` of a page. The host draws its picture where the scene says, so no pixel comes here.
+//! The `<video>` of a page, or the player of a phone. The host shows its picture where the scene says,
+//! so no pixel comes here.
 use crate::{
     image::ImageData,
     media::{Playback, PlayerCommand, PlayerSource as Source, PlayerStage, PlayerStatus},
@@ -6,11 +7,12 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
-#[link(wasm_import_module = "env")]
-unsafe extern "C" {
-    /// Does or asks `what` of player `id`. The numbers are part of `mobile/ABI.md`.
-    fn rg_media(id: u32, what: i32, value: f64) -> f64;
-}
+// What a host does or answers. The numbers are part of `mobile/ABI.md`.
+const REFUSED: &str = if cfg!(target_arch = "wasm32") {
+    "This browser cannot play the file."
+} else {
+    "This device cannot play the file."
+};
 const PLAY: i32 = 1;
 const PAUSE: i32 = 2;
 const SEEK: i32 = 3;
@@ -24,14 +26,15 @@ const AT: i32 = 11;
 const LENGTH: i32 = 12;
 const WIDTH: i32 = 13;
 const HEIGHT: i32 = 14;
-/// Another number for each new picture.
+/// Another number when the scene must be shown again for a new picture. A host whose pictures move by
+/// themselves, on a layer of their own, always answers the same one.
 const FRAME: i32 = 15;
 
 pub(super) struct Element {
     id: u32,
     /// Until the file is open, and what went wrong with it.
     failed: Rc<RefCell<Option<String>>>,
-    /// Keeps the file of the page.
+    /// Keeps the file.
     _source: Source,
     shown: Option<(f64, Arc<ImageData>)>,
 }
@@ -40,8 +43,11 @@ impl Element {
         let id = calls::number();
         let failed = Rc::new(RefCell::new(None));
         let (file, address) = match source {
-            Source::File(file) => (file.host_id().unwrap_or(0), ""),
-            Source::Address(address) => (0, address.as_str()),
+            Source::Address(address) => (0, address.clone()),
+            Source::File(file) => match (file.host_id(), file.path().and_then(|p| p.to_str())) {
+                (Some(id), _) => (id, String::new()),
+                (None, path) => (0, path.unwrap_or_default().to_owned()),
+            },
         };
         let why = failed.clone();
         calls::ask(
@@ -60,8 +66,7 @@ impl Element {
         }
     }
     fn call(&self, what: i32, value: f64) -> f64 {
-        // SAFETY: a synchronous import that takes numbers and never calls back.
-        unsafe { rg_media(self.id, what, value) }
+        calls::media(self.id, what, value)
     }
     fn size(&self) -> Option<(u32, u32)> {
         let (w, h) = (self.call(WIDTH, 0.) as u32, self.call(HEIGHT, 0.) as u32);
@@ -81,9 +86,12 @@ impl Playback for Element {
             PlayerCommand::Seek(to) => self.call(SEEK, to.as_secs_f64()),
             PlayerCommand::Volume(v) => self.call(VOLUME, f64::from(v)),
             PlayerCommand::Rate(v) => self.call(RATE, f64::from(v)),
-            // The browser scales it.
+            // The host scales it.
             PlayerCommand::Shown(..) => 0.,
         };
+    }
+    fn titled(&mut self, title: &str) {
+        calls::note(Ask::Title, self.id, 0., title.as_bytes());
     }
     fn status(&mut self) -> PlayerStatus {
         let flags = self.call(FLAGS, 0.) as u32;
@@ -91,7 +99,7 @@ impl Playback for Element {
         let length = self.call(LENGTH, 0.);
         let stage = if flags & 16 != 0 {
             let why = self.failed.borrow().clone();
-            PlayerStage::Failed(why.unwrap_or("This browser cannot play the file.".into()))
+            PlayerStage::Failed(why.unwrap_or(REFUSED.into()))
         } else if flags & 1 == 0 {
             PlayerStage::Opening
         } else if flags & 8 != 0 {
