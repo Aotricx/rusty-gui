@@ -4,8 +4,8 @@ use crate::widgets::{data_viz, dialog::surface, icon::draw_icon, line_label};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
-    Semantics, Size, Theme, Tone, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
-    text::TextLayout, untrusted::display_text,
+    ScrollPhase, Semantics, Size, Theme, Tone, UiContext, Widget, WidgetId, WidgetRole, font,
+    input::CursorIcon, text::TextLayout, untrusted::display_text,
 };
 use std::collections::VecDeque;
 
@@ -176,6 +176,8 @@ pub struct ToastStack<W> {
     keys: Option<usize>,
     hover: Option<(WidgetId, Spot)>,
     pressed: Option<(WidgetId, Spot, f32)>,
+    /// The message that a finger or two on a trackpad push to the side.
+    swept: Option<WidgetId>,
     events: VecDeque<ToastEvent>,
     turn: f32,
     reduced: bool,
@@ -195,6 +197,7 @@ impl<W: Widget> ToastStack<W> {
             keys: None,
             hover: None,
             pressed: None,
+            swept: None,
             events: VecDeque::new(),
             turn: 0.,
             reduced: false,
@@ -300,6 +303,15 @@ impl<W: Widget> ToastStack<W> {
         }
         self.leave(i);
         self.after_key();
+    }
+    /// Lets a message go back to its place when it was not pushed far enough.
+    fn settle(&mut self) -> bool {
+        let id = self.swept.take();
+        let item = self.items.iter_mut().find(|i| Some(i.id) == id);
+        if let Some(item) = item.filter(|i| !i.leaving) {
+            item.aside.to = 0.;
+        }
+        id.is_some()
     }
     fn act(&mut self, i: usize) {
         if let Some(item) = self.items.get(i).filter(|i| i.toast.action.is_some()) {
@@ -817,6 +829,7 @@ impl<W: Widget> Widget for ToastStack<W> {
                 r
             }
             _ if self.items.is_empty() => self.child.handle_event(e, ctx),
+            Event::PointerMove(_) if self.settle() => self.handle_event(e, ctx).merge(going),
             Event::PointerMove(pos) => {
                 if let Some((id, spot, from)) = self.pressed {
                     if spot == Spot::Body {
@@ -895,8 +908,37 @@ impl<W: Widget> Widget for ToastStack<W> {
                 }
                 going
             }
-            Event::Scroll { pos, .. }
-            | Event::ContextMenu { pos }
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                ..
+            } if self.swept.is_some() || self.hit(*pos, ctx).is_some() => {
+                if delta_x.abs() > delta_y.abs() && self.swept.is_none() {
+                    self.swept = self.hit(*pos, ctx).map(|(i, _)| self.items[i].id);
+                }
+                let id = self.swept;
+                let found = |i: &Item| Some(i.id) == id && !i.leaving;
+                if let Some(i) = self.items.iter().position(found) {
+                    let way = self.items[i].aside.at - delta_x;
+                    self.items[i].aside = Glide::new(way);
+                    if way.abs() > ctx.theme.spacing.s8 * 2. {
+                        self.close(i);
+                    }
+                    return going;
+                }
+                EventResponse {
+                    handled: true,
+                    ..EventResponse::IGNORED
+                }
+            }
+            Event::ScrollPhase { phase, .. }
+                if !matches!(phase, ScrollPhase::Began | ScrollPhase::MomentumBegan)
+                    && self.settle() =>
+            {
+                going
+            }
+            Event::ContextMenu { pos }
             | Event::LongPress { pos }
             | Event::MultiClick { pos, .. }
                 if self.hit(*pos, ctx).is_some() =>

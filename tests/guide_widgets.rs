@@ -204,6 +204,32 @@ fn on_a_phone_the_button_goes_below_a_long_message() {
 }
 
 #[test]
+fn a_swipe_to_the_side_closes_a_message_and_a_short_one_does_not() {
+    let mut h = host(window([Toast::new("Saved").with_id("s")]), 520, 420);
+    wait(&mut h, 600.);
+    let place = at(&mut h, "Saved");
+    let pos = place.center();
+    let mut swipe = |far: f32| {
+        for part in 0..4 {
+            h.dispatch(&Event::Scroll {
+                pos,
+                delta_x: -far / 4.,
+                delta_y: (part % 2) as f32,
+                modifiers: Modifiers::default(),
+            });
+        }
+        let phase = ScrollPhase::Ended;
+        h.dispatch(&Event::ScrollPhase { pos, phase });
+        let event = h.widget.take_event();
+        wait(&mut h, 600.);
+        let left = find(&h.layout(), "Saved").map(|n| n.bounds);
+        (left, event)
+    };
+    assert_eq!(swipe(30.), (Some(place), None), "it goes back");
+    assert_eq!(swipe(90.), (None, Some(ToastEvent::Closed("s".into()))));
+}
+
+#[test]
 fn work_turns_into_its_result_in_the_same_place() {
     let mut h = host(window([Toast::working("up", "Sending")]), 520, 420);
     wait(&mut h, 30_000.);
