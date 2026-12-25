@@ -9,10 +9,11 @@ pub(super) struct Source<'a> {
     from: BufReader<&'a mut dyn Input>,
     at: u64,
     len: u64,
-    stop: &'a dyn Fn() -> bool,
+    /// Hears how far it is, from 0 to 1, and answers whether to go on.
+    tell: &'a dyn Fn(f32) -> bool,
 }
 impl<'a> Source<'a> {
-    pub fn new(from: &'a mut dyn Input, stop: &'a dyn Fn() -> bool) -> Result<Self, MediaError> {
+    pub fn new(from: &'a mut dyn Input, tell: &'a dyn Fn(f32) -> bool) -> Result<Self, MediaError> {
         let len = from.seek(SeekFrom::End(0))?;
         from.seek(SeekFrom::Start(0))?;
         let from = BufReader::with_capacity(1 << 18, from);
@@ -20,7 +21,7 @@ impl<'a> Source<'a> {
             from,
             at: 0,
             len,
-            stop,
+            tell,
         })
     }
     pub fn at(&self) -> u64 {
@@ -30,10 +31,10 @@ impl<'a> Source<'a> {
         self.len - self.at
     }
     pub fn go_on(&self) -> Result<(), MediaError> {
-        if (self.stop)() {
-            Err(MediaError::Stopped)
-        } else {
+        if (self.tell)(self.at as f32 / self.len.max(1) as f32) {
             Ok(())
+        } else {
+            Err(MediaError::Stopped)
         }
     }
     /// The next `n` bytes, into `into`.

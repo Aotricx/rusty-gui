@@ -10,18 +10,24 @@
 //!
 //! | File | As it is | After [`rewrap`] | Not at all |
 //! |---|---|---|---|
-//! | MP4, M4V, MOV, 3GP | H.264, HEVC (`hvc1`), AV1 ¹, MPEG-4 ², H.263, MJPEG, ProRes, VP9 ³; AAC, ALAC, Opus, FLAC, AC-3, E-AC-3 | HEVC marked `hev1`, MP3 sound | VP8, DTS |
-//! | MKV, WebM, MKA | | H.264, HEVC, VP9 ³, AV1 ¹, MPEG-4 ², MPEG-1 and 2, MJPEG, ProRes; AAC, Opus, Vorbis, FLAC, ALAC, MP3, AC-3, E-AC-3, PCM | VP8, Theora, Windows Media; DTS, TrueHD, WavPack |
-//! | AVI | MJPEG | H.264, MPEG-4 ²; MP3, AC-3, AAC, PCM | DivX 3, Windows Media, Cinepak, Indeo; DTS, ADPCM |
-//! | FLV | | H.264, HEVC, AV1 ¹, VP9 ³; AAC, MP3 | Sorenson H.263, VP6; Speex, Nellymoser |
+//! | MP4, M4V, MOV, 3GP | H.264, HEVC (`hvc1`), AV1 ¹, MPEG-4 ², H.263, MJPEG, ProRes, VP9 ³; AAC, ALAC, Opus, FLAC, AC-3, E-AC-3 | HEVC marked `hev1`, MP3 sound, AV1 ¹, VP8 ⁴ | DTS |
+//! | MKV, WebM, MKA | | H.264, HEVC, VP9 ³, AV1 ¹, VP8 ⁴, MPEG-4 ², MPEG-1 and 2, MJPEG, ProRes; AAC, Opus, Vorbis, FLAC, ALAC, MP3, AC-3, E-AC-3, PCM | Theora, Windows Media; DTS, TrueHD, WavPack |
+//! | AVI | MJPEG | H.264, MPEG-4 ², VP8 ⁴; MP3, AC-3, AAC, PCM | DivX 3, Windows Media, Cinepak, Indeo; DTS, ADPCM |
+//! | FLV | | H.264, HEVC, AV1 ¹, VP9 ³, VP8 ⁴; AAC, MP3 | Sorenson H.263, VP6; Speex, Nellymoser |
 //! | TS, MPG, VOB | H.264, MPEG-1 and 2; AAC, MP2, AC-3 | | |
 //! | MP3, M4A, AAC, WAV, AIFF, CAF, AU, FLAC, OGG, OPUS, AC3, EAC3 | all common ones | | Theora in Ogg |
 //! | WMV, WMA, ASF, RM, WV, APE | | | everything |
 //!
-//! 1. AV1 needs a processor that decodes it: M3, A17 Pro or later.
+//! 1. The player wants a processor that decodes AV1: M3, A17 Pro or later. macOS has a decoder
+//!    that needs none and that its player leaves alone. [`rewrap`] uses it and codes the pictures
+//!    again as H.264, or as HEVC when they have more than 8 bits. Where the system refuses that
+//!    decoder, such as on an older iPhone, AV1 stays undecodable.
 //! 2. MPEG-4 without B-frames. Most films made with DivX or Xvid have them, and the decoder of
 //!    the system fails there.
 //! 3. VP9 is decoded once a program asked for it, which [`Decoders::of_this_computer`] does.
+//! 4. VP8 is what older WebM files and many recordings of browsers have. This module brings a
+//!    decoder and codes the pictures again as H.264. Like 1, that takes a tenth of the length of a
+//!    film in 720p, where the others take as long as a copy: see [`rewrap_telling`].
 //!
 //! Everything here reads outside files: sizes are checked against the file before they are used,
 //! memory grows with the number of pictures and not with what the file claims, and nothing is
@@ -58,8 +64,11 @@ mod mov;
 mod mp4;
 mod mux;
 mod player;
+mod recode;
 mod source;
 mod spectrum;
+mod unpack;
+mod vp8;
 
 pub use captions::Captions;
 pub(crate) use player::Source as PlayerSource;
@@ -83,14 +92,22 @@ impl<T: Write + Seek> Output for T {}
 pub struct Decoders {
     /// VP9, the video of most WebM files.
     pub vp9: bool,
-    /// AV1, the video of newer ones.
+    /// AV1, the video of newer ones, as the player takes it.
     pub av1: bool,
+    /// AV1 for [`rewrap`] only, which codes its pictures again: a Mac without a processor for it
+    /// still has a decoder that its player does not use.
+    pub av1_recoded: bool,
+    /// VP8, the video of older WebM files and of many browser recordings. No player of Apple has
+    /// a decoder, so [`rewrap`] brings its own and codes the pictures again.
+    pub vp8: bool,
 }
 impl Decoders {
     /// All of them.
     pub const ALL: Self = Self {
         vp9: true,
         av1: true,
+        av1_recoded: true,
+        vp8: true,
     };
     /// What this computer has. On macOS this also lets the players of this program use them, so
     /// call it before opening a file. Elsewhere there is no system player to ask, and the answer
@@ -231,8 +248,8 @@ fn head(from: &mut dyn Input) -> io::Result<Vec<u8>> {
 /// and [`MediaError::Io`].
 pub fn plan(file: &mut (impl Read + Seek), can: Decoders) -> Result<Plan, MediaError> {
     let kind = format(&head(file)?);
-    let never = || false;
-    let mut source = Source::new(file, &never)?;
+    let on = |_| true;
+    let mut source = Source::new(file, &on)?;
     match kind {
         Format::Matroska | Format::Flv => Ok(Plan::Rewrap),
         Format::Avi => Ok(if avi::plays(&mut source) {
@@ -240,7 +257,7 @@ pub fn plan(file: &mut (impl Read + Seek), can: Decoders) -> Result<Plan, MediaE
         } else {
             Plan::Rewrap
         }),
-        Format::Mp4 => Ok(if mp4::patches(&mut source, can)?.is_empty() {
+        Format::Mp4 => Ok(if mp4::needs(&mut source, can)? == mp4::Need::Nothing {
             Plan::AsIs
         } else {
             Plan::Rewrap
@@ -250,9 +267,10 @@ pub fn plan(file: &mut (impl Read + Seek), can: Decoders) -> Result<Plan, MediaE
     }
 }
 
-/// Writes the pictures and sound of `file` into `out` as a QuickTime file, `.mov`, without
-/// decoding them. `out` has to be empty. `stop` is asked again and again, and ends the work when
-/// it answers `true`. After an error, what `out` holds is no file to play.
+/// Writes the pictures and sound of `file` into `out` as a QuickTime file, `.mov`. Only pictures
+/// the player has no decoder for are decoded and coded again, see [`Decoders::vp8`]. `out` has to
+/// be empty. `stop` is asked again and again, and ends the work when it answers `true`. After an
+/// error, what `out` holds is no file to play.
 ///
 /// A file that breaks off, such as an unfinished download, is written as far as it goes.
 ///
@@ -264,19 +282,42 @@ pub fn rewrap(
     can: Decoders,
     stop: &dyn Fn() -> bool,
 ) -> Result<Rewrapped, MediaError> {
+    rewrap_telling(file, out, can, &|_| !stop())
+}
+
+/// [`rewrap`] for a view that shows how far it is, because a long film whose pictures are coded
+/// again takes minutes. `tell` hears it, from 0 to 1, for every packet, and answers whether to go
+/// on.
+///
+/// # Errors
+/// All of [`MediaError`].
+pub fn rewrap_telling(
+    file: &mut (impl Read + Seek),
+    out: &mut (impl Write + Seek),
+    can: Decoders,
+    tell: &dyn Fn(f32) -> bool,
+) -> Result<Rewrapped, MediaError> {
     let kind = format(&head(file)?);
-    let mut source = Source::new(file, stop)?;
+    let mut source = Source::new(file, tell)?;
     let mut mux = Mux::new(out, can)?;
     let read = match kind {
         Format::Matroska => matroska::read(&mut source, &mut mux),
         Format::Avi => avi::read(&mut source, &mut mux),
         Format::Flv => flv::read(&mut source, &mut mux),
-        Format::Mp4 => {
-            let patches = mp4::patches(&mut source, can)?;
-            drop(mux);
-            out.seek(SeekFrom::Start(0))?;
-            return mp4::patch(&mut source, out, &patches);
-        }
+        Format::Mp4 => match mp4::needs(&mut source, can)? {
+            mp4::Need::Pictures => {
+                source.go_to(0)?;
+                unpack::read(&mut source, &mut mux)
+            }
+            need => {
+                let mp4::Need::Names(names) = need else {
+                    return Err(MediaError::Unknown);
+                };
+                drop(mux);
+                out.seek(SeekFrom::Start(0))?;
+                return mp4::patch(&mut source, out, &names);
+            }
+        },
         Format::Hopeless(name) => return Err(MediaError::Undecodable(vec![name.into()])),
         Format::Other => return Err(MediaError::Unknown),
     };

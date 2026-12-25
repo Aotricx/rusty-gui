@@ -81,6 +81,18 @@ fn appkit() -> Result<(Pool, Id), String> {
     }
 }
 
+/// What an open panel lets the person do. A folder can be made on the spot, as in a save panel:
+/// AppKit leaves the New Folder button out of an open panel unless it is asked for.
+fn open_options(kind: DialogKind) -> [(&'static str, bool); 4] {
+    let folder = kind == DialogKind::OpenFolder;
+    [
+        ("setCanChooseFiles:", !folder),
+        ("setCanChooseDirectories:", folder),
+        ("setCanCreateDirectories:", folder),
+        ("setAllowsMultipleSelection:", kind == DialogKind::OpenFiles),
+    ]
+}
+
 unsafe fn configure_panel(config: &FileDialog, kind: DialogKind) -> Result<Id, String> {
     unsafe {
         let save = kind == DialogKind::SaveFile;
@@ -93,21 +105,9 @@ unsafe fn configure_panel(config: &FileDialog, kind: DialogKind) -> Result<Id, S
             return Err("Cannot create file panel".into());
         }
         if !save {
-            msg_void_bool(
-                p,
-                sel("setCanChooseFiles:"),
-                (kind != DialogKind::OpenFolder) as Bool,
-            );
-            msg_void_bool(
-                p,
-                sel("setCanChooseDirectories:"),
-                (kind == DialogKind::OpenFolder) as Bool,
-            );
-            msg_void_bool(
-                p,
-                sel("setAllowsMultipleSelection:"),
-                (kind == DialogKind::OpenFiles) as Bool,
-            );
+            for (setter, on) in open_options(kind) {
+                msg_void_bool(p, sel(setter), on as Bool);
+            }
         } else if let Some(name) = config.safe_default_name() {
             msg_void_id(p, sel("setNameFieldStringValue:"), title(&name));
         }
@@ -993,6 +993,22 @@ mod tests {
         ] {
             assert_eq!(shortcut(hint), (key.to_string(), mask), "{hint}");
         }
+    }
+
+    #[test]
+    fn a_new_folder_can_be_made_where_a_folder_is_chosen() {
+        let on = |kind| {
+            open_options(kind)
+                .into_iter()
+                .filter_map(|(setter, on)| on.then_some(setter))
+                .collect::<Vec<_>>()
+        };
+        let folder = on(DialogKind::OpenFolder);
+        assert_eq!(
+            folder,
+            ["setCanChooseDirectories:", "setCanCreateDirectories:"]
+        );
+        assert_eq!(on(DialogKind::OpenFile), ["setCanChooseFiles:"]);
     }
 
     #[test]

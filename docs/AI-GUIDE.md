@@ -487,7 +487,7 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 
 ## Video and sound files (`rusty_gui::media`)
 
-macOS decodes most codecs, and its player (AVFoundation) refuses many of the files they come in. Before opening one, ask `media::plan(&mut file, Decoders::of_this_computer())`. On `Plan::Rewrap`, write a playable copy with `media::rewrap` on a worker thread, pass a `stop` closure that tells when the person closed the view, and delete the copy with the player. `MediaError` displays words for the person, such as "this computer has no decoder for VP8", and `Rewrapped::left_out` names tracks that are missing in the copy. The module documentation has the table of formats. The library has no player of its own.
+macOS decodes most codecs, and its player (AVFoundation) refuses many of the files they come in. Before opening one, ask `media::plan(&mut file, Decoders::of_this_computer())`. On `Plan::Rewrap`, write a playable copy with `media::rewrap` on a worker thread, pass a `stop` closure that tells when the person closed the view, and delete the copy with the player. `MediaError` displays words for the person, such as "this computer has no decoder for Theora", and `Rewrapped::left_out` names tracks that are missing in the copy. VP8, and AV1 on a Mac without a processor for it, are decoded and coded again on the way. A minute of 720p takes a few seconds, so for a view that shows how far it is use `media::rewrap_telling`. The module documentation has the table of formats. `MediaPlayer` does all of this by itself.
 
 ## Input methods
 

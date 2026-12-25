@@ -27,5 +27,8 @@ pub(crate) fn decoders() -> Decoders {
     Decoders {
         vp9: has[0] || cfg!(target_os = "macos"),
         av1: has[1],
+        // Tried with the file itself, see `recode`.
+        av1_recoded: true,
+        vp8: true,
     }
 }
