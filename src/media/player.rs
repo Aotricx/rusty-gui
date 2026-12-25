@@ -76,9 +76,9 @@ pub trait Playback {
     fn picture(&mut self) -> Option<Arc<ImageData>>;
 }
 
-/// What a player of the system opens. Android has no player of its own here.
+/// What a player of the system opens. Android and iOS have no player of their own here.
 #[derive(Debug, Clone)]
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) enum Source {
     File(PickedFile),
     Address(String),

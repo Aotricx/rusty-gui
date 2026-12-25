@@ -50,11 +50,11 @@ pub mod macos;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) mod uri_list;
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) mod x11_scale;
 
 mod identity;
