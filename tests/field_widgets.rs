@@ -73,6 +73,19 @@ fn tags_come_from_typing_pasting_and_the_offer() {
 }
 
 #[test]
+fn tags_that_nearly_fill_a_line_leave_no_empty_line_below() {
+    let make = |wide| {
+        let field = TagInput::new(["ada@example.com"]).with_label("People");
+        host(Column::new().push(field), wide, 200)
+    };
+    let mut h = make(400);
+    let (row, tag) = (at(&mut h, "People"), at(&mut h, "Remove ada@example.com"));
+    // Behind the tag there is room for a cursor, but not for a word.
+    let mut tight = make(tag.right() as u32 + 40);
+    assert_eq!(at(&mut tight, "People").height, row.height);
+}
+
+#[test]
 fn a_pasted_column_becomes_one_tag_for_every_line() {
     let mut column = MemoryClipboard::new();
     assert!(

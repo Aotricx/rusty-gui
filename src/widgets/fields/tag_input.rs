@@ -235,7 +235,13 @@ impl TagInput {
             x += wide + gap;
         }
         let words = font::measure_text(self.field.value(), size, FontWeight::Regular).width;
-        let least = (words + s.s8).max(s.s8 * 2.).min(right - r.x - pad);
+        // While nothing is written, a cursor behind the last tag needs little room.
+        let least = if words == 0. {
+            s.s6
+        } else {
+            (words + s.s8).max(s.s8 * 2.)
+        };
+        let least = least.min(right - r.x - pad);
         if x + least > right && !self.tags.is_empty() {
             (x, y) = (r.x + pad, y + high + gap);
         }
