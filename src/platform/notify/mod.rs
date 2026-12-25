@@ -11,7 +11,8 @@
 //! | Linux, BSD | `org.freedesktop.Notifications` `Notify` + `ActionInvoked` / `NotificationClosed` over one shared D-Bus connection | yes, including action buttons |
 //! | macOS app bundle | `UNUserNotificationCenter`, under the app's own name and icon | yes, including action buttons and dismissal |
 //! | macOS bare binary | `osascript` `display notification` (no sound, icon or action buttons) | no |
-//! | Windows | `Shell_NotifyIcon` balloon (shown as a toast on Windows 10/11) | body click |
+//! | Windows | `Windows.UI.Notifications`, under the app's name and the icon of [`set_app_identity`](super::set_app_identity) | yes, including action buttons and dismissal, while the app runs |
+//! | Windows without that service | `Shell_NotifyIcon` balloon | body click |
 //!
 //! # Bounded tracking, no thread per notification
 //!
@@ -20,9 +21,9 @@
 //! time (see [`Notifier::with_max_in_flight`]); one reader thread per notifier serves all of
 //! them, and any beyond the cap are still shown but deliver no events
 //! ([`Delivery::Untracked`]). A slot frees when a notification is activated, closed, or
-//! after a safety expiry of ten minutes. In a macOS app bundle the system keeps the token with
-//! the notification, so nothing is tracked here, the cap does not apply and every notification
-//! reports back however long it waits in Notification Center.
+//! after a safety expiry of ten minutes. In a macOS app bundle and on Windows the system keeps the
+//! token with the notification, so nothing is tracked here, the cap does not apply and every
+//! notification reports back however long it waits in the notification center.
 //!
 //! [`Notifier::notify`] blocks briefly (a D-Bus round trip or spawning a process): call it
 //! off the UI thread.
@@ -56,6 +57,8 @@ use std::time::Duration;
 mod fdo;
 #[cfg(target_os = "macos")]
 pub(super) mod macos;
+#[cfg(windows)]
+mod toast;
 #[cfg(windows)]
 mod windows;
 
@@ -143,7 +146,7 @@ pub struct Notification {
     /// Conversation or topic. macOS stacks the notifications of one thread.
     pub thread: Option<String>,
     /// A newer notification with the same tag takes the place of this one (freedesktop, macOS
-    /// app bundle). A Windows balloon always replaces the last.
+    /// app bundle, Windows). A Windows balloon always replaces the last.
     pub tag: Option<String>,
     /// Show a banner also while the application is in front (macOS app bundle). Other desktops
     /// always show one.
@@ -427,7 +430,7 @@ pub(crate) enum Tracking {
     /// Through a table here, bounded by slots.
     Slots,
     /// The system hands the token back.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     System,
 }
 
@@ -462,7 +465,9 @@ impl Notifier {
         }
         #[cfg(windows)]
         {
-            windows::create(app_name, sink).map(Self::with_backend)
+            toast::create(app_name, sink.clone())
+                .or_else(|_| windows::create(app_name, sink))
+                .map(Self::with_backend)
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -512,7 +517,7 @@ impl Notifier {
     }
 
     /// Which backend is in use (`"freedesktop"`, `"user-notifications"` in a macOS app bundle,
-    /// `"osascript"`, `"windows-balloon"`, `"fake"`).
+    /// `"osascript"`, `"windows-toast"`, `"windows-balloon"`, `"fake"`).
     pub fn backend_name(&self) -> &'static str {
         self.backend.name()
     }
@@ -535,7 +540,7 @@ impl Notifier {
             None
         };
         let delivery = match tracking {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Tracking::System => Delivery::Tracked,
             _ if slot.is_some() => Delivery::Tracked,
             _ => Delivery::Untracked,
@@ -546,9 +551,9 @@ impl Notifier {
 
     /// Takes the notifications with `token` off the screen and out of the notification list, for
     /// example once the person has read the message in the app. Each reports
-    /// [`CloseReason::Programmatic`]. Returns whether any was still there; always `false` on
-    /// Windows and for a bare macOS binary, which cannot take one back. Blocks briefly; call
-    /// off the UI thread.
+    /// [`CloseReason::Programmatic`]. Returns whether any was still there; always `false` for
+    /// a Windows balloon and a bare macOS binary, which cannot take one back. Blocks briefly;
+    /// call off the UI thread.
     ///
     /// # Errors
     /// [`NotifyError`] when the service fails.

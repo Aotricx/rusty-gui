@@ -8,6 +8,7 @@
 - **Ctrl+C in a terminal on Windows** also ends a program when the terminal belongs to a background process.
 - **The folder dialog of today on Windows**, with an address bar, search and the network. File and folder dialogs there belong to the window they were opened from.
 - **Maximized windows on Windows.** `WindowHandle::is_maximized` tells whether one is, and another `WindowChrome` no longer makes it forget.
+- **Notifications of Windows 10 and later.** `Notifier` shows them under the name of the app and the icon of `set_app_identity`, with their buttons. They stay in the notification center and can be withdrawn. One without a body was never shown there.
 - **Batch files in a terminal.** A `PtyCommand` on Windows runs `.cmd` and `.bat` files with any arguments. `PtyCommand::raw_tail` adds text that `cmd.exe` gets word for word.
 - **A hover ends with the pointer.** A lit row, a tooltip or a waiting message stayed until the pointer came back when it left a window on macOS or Windows. It ends now, as in a browser and on Linux, also after a drag that ended outside, after a native menu and when the window is hidden. On Linux a drag over the edge of the window no longer jumps for a moment. A host of your own sends `Event::PointerMove` to `(-1, -1)`.
 - **SHA-256 on the processor's own instructions.** `Sha256`, `sha256` and everything on top of them use the SHA instructions of x86-64 and 64-bit ARM processors that have them. `DaemonRuntime`, which checks a whole program before it starts it in the background, no longer keeps the first terminal waiting.

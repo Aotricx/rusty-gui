@@ -1,7 +1,7 @@
 //! Windows balloon notification through `Shell_NotifyIconW` (`NIF_INFO`), which Windows
 //! 10/11 presents as a toast. A hidden message window owns a short-lived icon; clicking the
-//! toast (`NIN_BALLOONUSERCLICK`) is reported as the `"default"` action. Compile-checked
-//! only: needs a Windows desktop to run.
+//! toast (`NIN_BALLOONUSERCLICK`) is reported as the `"default"` action. Used where the system's
+//! notification service (`toast.rs`) is missing.
 
 #![allow(clashing_extern_declarations)]
 
@@ -145,8 +145,13 @@ impl Backend for Win {
             .as_ref()
             .and_then(|i| icon_from_rgba(&i.rgba, i.width, i.height))
             .unwrap_or(0);
-        fill_wide(&mut data.info, &n.body);
-        fill_wide(&mut data.info_title, &n.title);
+        // Without a text there is no balloon, however long its title is.
+        if n.body.is_empty() {
+            fill_wide(&mut data.info, &n.title);
+        } else {
+            fill_wide(&mut data.info, &n.body);
+            fill_wide(&mut data.info_title, &n.title);
+        }
         if !n.sound {
             data.info_flags |= NIIF_NOSOUND;
         }

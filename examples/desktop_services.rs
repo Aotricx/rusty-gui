@@ -2,10 +2,13 @@
 //!
 //! `cargo run --example desktop_services -- tray` puts a tray icon up for a few seconds,
 //! sets and clears an unread badge, and prints every click. It touches the real desktop,
-//! so it is never run by `cargo test`.
+//! so it is never run by `cargo test`. `-- notify` shows three notifications for half a minute:
+//! one to click, one with its text in the title only, and one that is taken back after five
+//! seconds.
 
 use rusty_gui::platform::dialogs::NativeMenuItem;
 use rusty_gui::platform::events::channel_sink;
+use rusty_gui::platform::notify::{Notification, NotificationEvent, Notifier};
 use rusty_gui::platform::tray::{Tray, TrayConfig, TrayEvent, TrayIcon};
 use std::time::Duration;
 #[cfg(target_os = "macos")]
@@ -77,11 +80,44 @@ fn tray_demo() -> Result<(), String> {
     Ok(())
 }
 
+fn notify_demo() -> Result<(), String> {
+    let (sink, rx) = channel_sink::<NotificationEvent>();
+    let mut icon = rusty_gui::Pixmap::new(64, 64, 1.0);
+    icon.data = logo()?.rgba;
+    rusty_gui::platform::set_app_identity(rusty_gui::platform::AppIdentity {
+        id: "rusty-gui-demo".into(),
+        icons: vec![icon],
+    });
+    let notifier = Notifier::new("Rusty GUI demo", sink).map_err(|e| e.to_string())?;
+    println!("notifications via {}", notifier.backend_name());
+    let show = |token: &str, title: &str, body: &str| {
+        let n = Notification::new(title, body)
+            .with_token(token)
+            .with_action("read", "Mark read")
+            .with_action("dismiss", "Dismiss");
+        println!("{token}: {:?}", notifier.notify(&n));
+    };
+    show("click", "Click me", "A body with <marks> & \"quotes\".");
+    show("title", "Only a title, and no text below it", "");
+    show("gone", "Gone in five seconds", "");
+    for second in 0..30 {
+        if second == 5 {
+            println!("withdrawn: {:?}", notifier.withdraw("gone"));
+        }
+        pump(1.0);
+        while let Ok(event) = rx.try_recv() {
+            println!("{second} s: {event:?}");
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let which = std::env::args().nth(1).unwrap_or_default();
     let result = match which.as_str() {
         "tray" => tray_demo(),
-        _ => Err("usage: desktop_services tray".to_string()),
+        "notify" => notify_demo(),
+        _ => Err("usage: desktop_services tray|notify".to_string()),
     };
     if let Err(e) = result {
         eprintln!("{e}");

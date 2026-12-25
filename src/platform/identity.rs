@@ -17,13 +17,14 @@ pub struct AppIdentity {
 static IDENTITY: OnceLock<AppIdentity> = OnceLock::new();
 
 /// Names the program. Call it once before the first window. Without it Linux windows carry the
-/// file name of the program and no icon. macOS and Windows take both from the program itself.
+/// file name of the program and no icon. macOS and Windows take both from the program itself, but
+/// the notifications of Windows show the largest icon given here.
 pub fn set_app_identity(identity: AppIdentity) {
     let _ = IDENTITY.set(identity);
 }
 
 /// The identity set, or the file name of the program.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub(crate) fn app_identity() -> &'static AppIdentity {
     IDENTITY.get_or_init(|| AppIdentity {
         id: std::env::current_exe()
