@@ -779,3 +779,20 @@ fn wrapped_lines_start_at_a_word() {
         assert_eq!(h.widget.doc().plain_text(), text);
     }
 }
+
+/// A browser on a Mac says Command as Control and Meta together.
+#[test]
+fn command_backspace_clears_the_line_in_a_browser_too() {
+    for ctrl in [false, true] {
+        let editor = RichTextEditor::new().with_markdown("two words");
+        let mut h = focused(host(editor, Theme::default_light(), false));
+        h.dispatch(&key(Key::End, Modifiers::default()));
+        let command = Modifiers {
+            meta: true,
+            ctrl,
+            ..Default::default()
+        };
+        h.dispatch(&key(Key::Backspace, command));
+        assert_eq!(md(&h), "");
+    }
+}

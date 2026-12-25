@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setMaxListeners} from 'node:events';
-import {mount} from '../web/host.mjs';
+import {keyName,mount} from '../web/host.mjs';
 
 test('a compiled module can supply an idle surface with activity and failure hooks', async t => {
     const global=(name,value)=>{
@@ -154,4 +154,17 @@ test('touchDrag delivers one contact, cancels safely and coasts only vertical re
     assert.deepEqual(events.map(e=>e[0]),[4,6,2,3]);
     assert.equal(frames.size,0);
     active.destroy();
+});
+
+test('a shortcut with Option on a Mac is the letter on the key', () => {
+    const press=(key,code,held={})=>keyName({key,code,...held});
+    const both={altKey:true,metaKey:true};
+    assert.equal(press('†','KeyT',both),'t');
+    assert.equal(press('Dead','KeyN',both),'n');
+    assert.equal(press('¡','Digit1',both),'1');
+    // A keyboard with other letters on its keys says which one it was.
+    assert.equal(press('y','KeyZ',both),'y');
+    assert.equal(press('ArrowDown','ArrowDown',both),'ArrowDown');
+    // Without Command the sign is what the person types.
+    assert.equal(press('†','KeyT',{altKey:true}),'†');
 });

@@ -4,6 +4,13 @@ import { accessibility } from './access.mjs';
 import { fileStore, fileRequests } from './files.mjs';
 import { mediaStore } from './media.mjs';
 
+// Option turns a letter of a shortcut into a sign on a Mac: Command+Option+T arrives as a dagger.
+// The key itself is meant.
+export function keyName(e){
+    const plain=/^(?:Key([A-Z])|Digit(\d))$/.exec(e.code??'');
+    return e.altKey&&e.metaKey&&plain&&!/^[a-z\d]$/i.test(e.key)?(plain[1]?.toLowerCase()??plain[2]):e.key;
+}
+
 let nextHelpId=0;
 // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
 const CHUNK=1<<20, PASTE_LIMIT=16<<20;
@@ -478,7 +485,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             return;
         }
         if(e.key==='Enter'&&kind===2&&covered>0&&editing)return;
-        const r=key(7,e.key,e);
+        const r=key(7,keyName(e),e);
         if(!/^(Shift|Control|Alt|Meta)$/.test(e.key)){
             escapes=e.key==='Escape'?escapes+1:0;
             escapeTab=e.key==='Escape'&&(!(r&1)||escapes>1);
@@ -486,7 +493,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(r&1)e.preventDefault();
         if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
     });
-    on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,e.key,e);});
+    on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,keyName(e),e);});
     on(editor,'compositionstart',()=>{composition=true;heard='';send(10);});
     on(editor,'compositionupdate',e=>send(11,0,0,0,0,0,e.data));
     on(editor,'compositionend',e=>{if(!composition)return;composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
