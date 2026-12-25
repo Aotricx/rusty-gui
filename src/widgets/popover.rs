@@ -3,7 +3,7 @@ use super::dialog::{Entrance, Layer, place, shifted, surface};
 use crate::{
     AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
     LayerStack, LayoutNode, MouseButton, Pace, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
-    overlay::{AnchorPlacement, window_viewport},
+    overlay::{AnchorPlacement, popup_area},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -106,7 +106,7 @@ impl<T: Widget, C: Widget> Popover<T, C> {
         let pad = c.theme.spacing.s2;
         let mut limit = self
             .viewport
-            .or_else(window_viewport)
+            .or_else(popup_area)
             .map_or(Size::new(f32::MAX, f32::MAX), |v| {
                 v.inset(Insets::all(pad)).size()
             });

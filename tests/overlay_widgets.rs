@@ -850,3 +850,39 @@ fn a_prompt_shows_the_whole_command_by_wrapping_and_scrolling() {
         }
     }
 }
+
+#[test]
+fn a_menu_opens_clear_of_what_a_phone_draws_over() {
+    use rusty_gui::platform::portable::PortableHost;
+    let options: Vec<String> = (0..30).map(|n| format!("Choice {n}")).collect();
+    let mut app = PortableHost::new(PickList::new(options), Theme::default_dark()).edge_to_edge();
+    app.resize(390., 844., 3., true);
+    app.insets(
+        Insets {
+            top: 59.,
+            bottom: 34.,
+            ..Insets::ZERO
+        },
+        0.,
+    );
+    app.frame();
+    let at = app.host.layout().bounds.center();
+    app.touch(1, 0, at.x, at.y, 10.);
+    app.touch(1, 2, at.x, at.y, 60.);
+    for _ in 0..30 {
+        app.event(0, 0., 0., 16., 0., 0);
+        app.frame();
+    }
+    fn menus(n: &LayoutNode, out: &mut Vec<Rect>) {
+        if n.role == WidgetRole::Overlay {
+            out.push(n.bounds);
+        }
+        n.children.iter().for_each(|c| menus(c, out));
+    }
+    let mut open = vec![];
+    menus(&app.host.layout(), &mut open);
+    assert!(!open.is_empty(), "it is open");
+    for b in open {
+        assert!(b.y >= 59. && b.bottom() <= 810., "{b:?}");
+    }
+}

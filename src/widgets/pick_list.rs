@@ -3,7 +3,7 @@ use super::{Control, copy_size, label};
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
     LayerEntry, LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
-    UiContext, Widget, WidgetId, WidgetRole, overlay::window_viewport, widget::keyboard_action,
+    UiContext, Widget, WidgetId, WidgetRole, overlay::popup_area, widget::keyboard_action,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -254,7 +254,7 @@ impl PickList {
         let spacing = super::option_gap(ctx);
         let desired = (row + spacing) * self.options.len() as f32 - spacing + 2. * pad;
         // Bounds the application set are kept as they are. The window gets a gutter.
-        let window = window_viewport()
+        let window = popup_area()
             .filter(|_| self.viewport.is_none())
             .map(|w| w.inset(Insets::all(gap)));
         let area = self.viewport.or(window);

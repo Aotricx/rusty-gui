@@ -7,8 +7,7 @@ use crate::widgets::{
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, Event, EventResponse,
     FontWeight, IconName, Key, LayerKind, LayerStack, LayoutNode, Pace, Point, Rect, Semantics,
-    Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
-    overlay::window_viewport,
+    Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon, overlay::popup_area,
 };
 use std::{cell::RefCell, f32::consts::TAU, rc::Rc};
 
@@ -336,7 +335,7 @@ impl<W: Widget> Widget for CommandDial<W> {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
-        self.window = window_viewport().unwrap_or(r);
+        self.window = popup_area().unwrap_or(r);
         let mut node = self.child.layout(r, ctx);
         if self.opened.is_none() {
             return node;

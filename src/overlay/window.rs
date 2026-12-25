@@ -38,6 +38,10 @@ pub fn safe_area() -> Insets {
 pub(crate) fn set_safe_area(area: Insets) {
     SAFE.set(area);
 }
+/// The part of the window that the system does not draw over, where menus and popovers open.
+pub(crate) fn popup_area() -> Option<Rect> {
+    WINDOW.get().map(|window| window.inset(SAFE.get()))
+}
 /// How far the keyboard on the screen of a phone reaches over the app, counted from the end of the
 /// [`safe_area`] without it. The window ends above the keyboard, so nothing has to keep clear of it.
 /// What belongs to the lower edge of the screen, such as a [`TabBar`](crate::TabBar), makes itself

@@ -321,7 +321,7 @@ impl DatePicker {
         SimpleDate::days_in_month(self.cursor.year, self.cursor.month) as usize
     }
     fn position(&mut self, ctx: &UiContext<'_>) {
-        let window = self.viewport.or_else(crate::overlay::window_viewport);
+        let window = self.viewport.or_else(crate::overlay::popup_area);
         let size = Self::month_size(window.map_or(f32::INFINITY, |v| v.width), ctx);
         let mut anchor = self.anchor;
         if self.is_invalid() {

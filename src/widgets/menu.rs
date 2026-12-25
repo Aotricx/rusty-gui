@@ -9,7 +9,7 @@ use crate::{
     AccessRole, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     Insets, Key, LayerKind, LayerStack, LayoutNode, MouseButton, Pace, Point, Rect, Semantics,
     Size, UiContext, Widget, WidgetId, WidgetRole, font,
-    overlay::{AnchorPlacement, window_viewport, without_window},
+    overlay::{AnchorPlacement, popup_area, without_window},
     untrusted::display_text,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -233,7 +233,7 @@ impl MenuButton {
                 width = width.max((column + name + hint + 2. * (pad + s.s3)).ceil());
             }
         }
-        if let (None, Some(window)) = (self.viewport, window_viewport()) {
+        if let (None, Some(window)) = (self.viewport, popup_area()) {
             // A menu that has to scroll stays beside its trigger while that leaves a usable list.
             let above = self.anchor.y - window.y;
             let below = window.bottom() - self.anchor.bottom();

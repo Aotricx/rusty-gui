@@ -299,7 +299,14 @@ impl Widget for Pager {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let rail = self.rail_height(ctx).min(r.height);
-        self.view = Rect::new(r.x, r.y, r.width, r.height - rail);
+        // The dots stay above the bar to leave the app. Without them the page has all the room.
+        let low = if rail > 0. {
+            crate::overlay::covered_below(r)
+        } else {
+            0.
+        };
+        let tall = (r.height - rail - low).max(0.);
+        self.view = Rect::new(r.x, r.y, r.width, tall);
         let slot = if ctx.compact {
             ctx.theme.control_heights.touch
         } else {

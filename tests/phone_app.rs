@@ -111,7 +111,9 @@ fn nothing_lies_under_the_status_bar_or_the_home_indicator() {
         bottom: 34.,
         ..Insets::ZERO
     };
-    for route in ["chats", "terminal", "watch", "pictures", "settings", "chat"] {
+    let mut all = vec![("chat", "Back"), ("album", "Page"), ("ask", "Sign out")];
+    all.extend(["chats", "terminal", "watch", "pictures", "settings"].map(|r| (r, "Settings")));
+    for (route, first) in all {
         let mut app = start("", PHONE);
         app.insets(safe, 0.);
         say(&mut app, 37, route);
@@ -121,7 +123,6 @@ fn nothing_lies_under_the_status_bar_or_the_home_indicator() {
             "{route}: {:?}",
             app.host.audit()
         );
-        let first = if route == "chat" { "Back" } else { "Settings" };
         let bar = place(&mut app, first).expect("a bar");
         assert!(
             bar.y >= safe.top && bar.bottom() <= 844. - safe.bottom,

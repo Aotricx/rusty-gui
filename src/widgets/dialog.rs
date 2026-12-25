@@ -5,7 +5,10 @@ use crate::{
     Event, EventResponse, FontWeight, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode,
     Pace, Point, Rect, Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId,
     WidgetRole, font,
-    overlay::{AnchorPlacement, PlacementRequest, compute_placement, window_viewport},
+    overlay::{
+        AnchorPlacement, PlacementRequest, compute_placement, popup_area, safe_area,
+        window_viewport,
+    },
     text::TextLayout,
     untrusted::display_text,
 };
@@ -202,7 +205,7 @@ pub(super) fn place(
     ctx: &UiContext<'_>,
 ) -> Rect {
     let gap = ctx.theme.spacing.s2;
-    let viewport = viewport.or_else(window_viewport).unwrap_or_else(|| {
+    let viewport = viewport.or_else(popup_area).unwrap_or_else(|| {
         Rect::new(
             0.,
             0.,
@@ -318,6 +321,8 @@ pub struct Dialog {
     danger: bool,
     viewport: Rect,
     bounds: Rect,
+    /// The room between the lower edge and the actions.
+    foot: f32,
     title_box: Rect,
     description_box: Rect,
     body_box: Rect,
@@ -359,6 +364,7 @@ impl Dialog {
             danger: false,
             viewport: Rect::ZERO,
             bounds: Rect::ZERO,
+            foot: 0.,
             title_box: Rect::ZERO,
             description_box: Rect::ZERO,
             body_box: Rect::ZERO,
@@ -586,8 +592,32 @@ impl Dialog {
         let bottom = self.kind == Panel::Sheet(SheetSide::Bottom) || (!right && ctx.compact);
         let pad = if ctx.compact || prompt { s.s4 } else { s.s6 };
         let margin = if prompt && !bottom { s.s4 } else { 0. };
+        // What a phone draws over: controls and text keep clear of it, the panel itself does not.
+        let over = covered(v);
+        let clear = |side: f32| if side > 0. { side + s.s2 } else { 0. };
+        let sides = Insets {
+            left: if bottom {
+                pad.max(clear(over.left))
+            } else {
+                pad
+            },
+            right: if bottom || right {
+                pad.max(clear(over.right))
+            } else {
+                pad
+            },
+            top: if right { pad.max(clear(over.top)) } else { pad },
+            bottom: if bottom || right {
+                pad.max(clear(over.bottom))
+            } else {
+                pad
+            },
+        };
+        self.foot = sides.bottom;
         let width = if bottom {
             v.width
+        } else if right {
+            (self.size.width() + sides.right - pad).min(v.width * 0.9)
         } else {
             self.size.width().min(v.width * 0.9)
         };
@@ -598,7 +628,7 @@ impl Dialog {
         };
         // Commands and names may come from elsewhere and a person decides on them, so all of
         // it is wrapped, never ellipsised, and scrolls when it does not fit.
-        let inner_width = (width - 2. * pad).max(1.);
+        let inner_width = (width - sides.left - sides.right).max(1.);
         let title_width = inner_width - if self.count() == 3 { h + s.s2 } else { 0. };
         let copy = copy_size(ctx);
         let title = wrapped(self.heading(), t.type_scale.heading, title_width);
@@ -624,17 +654,19 @@ impl Dialog {
         let height = if right {
             v.height
         } else {
-            (pad * 2. + grab + title_height + desc + body + s.s4 + footer)
-                .min(v.height - 2. * margin)
+            let most = v.height - 2. * margin - over.top - if bottom { 0. } else { over.bottom };
+            (sides.top + sides.bottom + grab + title_height + desc + body + s.s4 + footer).min(most)
         };
         let r = Rect::new(
             if prompt || right {
-                v.right() - margin - width
+                v.right() - margin - if right { 0. } else { over.right } - width
             } else {
                 v.center().x - width * 0.5
             },
-            if bottom || prompt || right {
-                v.bottom() - margin - height
+            if bottom || right {
+                v.bottom() - height
+            } else if prompt {
+                v.bottom() - margin - over.bottom - height
             } else {
                 v.center().y - height * 0.5
             },
@@ -656,7 +688,7 @@ impl Dialog {
         } else {
             Rect::ZERO
         };
-        let inner = r.inset(Insets::all(pad));
+        let inner = r.inset(sides);
         let header_y = inner.y + grab;
         let end = inner.bottom() - footer - s.s2;
         // Leaves the close button's column alone.
@@ -692,6 +724,16 @@ impl Dialog {
         ] {
             r.y += moved;
         }
+    }
+}
+/// How far the system of a phone draws into each side of `v`.
+fn covered(v: Rect) -> Insets {
+    let (safe, window) = (safe_area(), window_viewport().unwrap_or(v));
+    Insets {
+        left: (window.x + safe.left - v.x).max(0.),
+        right: (v.right() - (window.right() - safe.right)).max(0.),
+        top: (window.y + safe.top - v.y).max(0.),
+        bottom: (v.bottom() - (window.bottom() - safe.bottom)).max(0.),
     }
 }
 impl Widget for Dialog {
@@ -767,7 +809,7 @@ impl Widget for Dialog {
         let h = ctx.control_height();
         let r = self.body_box;
         let mut x = r.right();
-        let mut y = self.bounds.bottom() - (self.title_box.x - self.bounds.x) - h;
+        let mut y = self.bounds.bottom() - self.foot - h;
         for i in [1, 0] {
             let w = if ctx.compact {
                 r.width
