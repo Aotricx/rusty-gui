@@ -88,6 +88,62 @@ size: l
 Working with AI Models
 ```
 
+## Voice and sound
+
+A living orb that shows what a voice agent is doing, waveforms for a microphone and for a recording, a button to record with, and captions that follow a voice. The guide to [voice and sound](voice.md) shows how to feed them.
+
+```demo
+route: voice
+title: Voice and sound
+size: l
+```
+
+```widgets
+Voice & Sound
+```
+
+## Living figures
+
+Numbers that roll, a year of days, a dial with zones and a light round work in progress. The guide to [living figures](figures.md) has an example for each.
+
+```demo
+route: figures
+title: Living figures
+size: l
+```
+
+```widgets
+Living Figures
+```
+
+## Fields for more than text
+
+Tags, codes, stars, spans of numbers and days, and commands in a circle. The guide to [fields for more than text](fields.md) has the keys of each one.
+
+```demo
+route: fields
+title: Fields for more than text
+size: l
+```
+
+```widgets
+Fields for More Than Text
+```
+
+## Messages, tours and boards
+
+What leads a person through work. The guide to [messages, tours and boards](guides.md) has the examples.
+
+```demo
+route: guides
+title: Messages, tours and boards
+size: l
+```
+
+```widgets
+Messages, Tours & Boards
+```
+
 ## Files, media and documents
 
 Play a film or a sound, read a PDF, and move files in and out with progress and cancel. All of it works in a browser with the same code. The guide to [files, media and documents](files-and-media.md) has the examples and what each browser does differently.
@@ -114,7 +170,7 @@ Overlays & Native Desktop
 
 ## Every gallery section
 
-The gallery also assembles widgets into complete screens: a composer, a file manager, a calendar, an email reader, agent runs, a change review, a crew of characters, a workbench for models and a page with a film and a document. Each opens in the [live gallery](/gallery/).
+The gallery also assembles widgets into complete screens: a composer, a file manager, a calendar, an email reader, agent runs, a change review, a crew of characters, a workbench for models, a page with a film and a document, and a studio for voice. Each opens in the [live gallery](/gallery/).
 
 ```sections
 ```

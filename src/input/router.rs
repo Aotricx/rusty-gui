@@ -332,6 +332,7 @@ impl<K: Clone + PartialEq> Router<K> {
             }
             Event::Scroll { pos, .. }
             | Event::ContextMenu { pos }
+            | Event::LongPress { pos }
             | Event::FileDrop { pos, .. } => match Self::hit(items, *pos) {
                 Some(at) => self.deliver(container, items, at, event, ctx),
                 None => EventResponse::IGNORED,

@@ -1,0 +1,209 @@
+# Fields for more than text
+
+Six fields for answers that are not a line of text: tags, a code from a message, stars, a span on a scale, a span of days, and commands in a circle around the pointer.
+
+They keep to the rules of the other fields. What the person changed is taken once with a `take_…` method after an event, errors stand in words below the field, and everything works with the keyboard, a mouse and a finger.
+
+```demo
+route: fields
+title: Fields for more than text
+size: l
+caption: The gallery section, running here. The right code is 246 810. For the commands, right click the last card or hold a finger on it.
+```
+
+| You want to ask for | Use |
+| --- | --- |
+| Labels, people or addresses | [`TagInput`](#taginput) |
+| A code from a message or an app | [`CodeInput`](#codeinput) |
+| A rating | [`StarRating`](#starrating) |
+| From and to on a scale | [`RangeSlider`](#rangeslider) |
+| The first and the last day | [`DateRangePicker`](#daterangepicker) |
+| One of up to eight commands, quickly | [`CommandDial`](#commanddial) |
+
+For one line of text there is `TextBox`, for one day `DatePicker`, for one choice of many `PickList` and `ComboBox`.
+
+## TagInput
+
+Enter or a comma turns the text into a tag, and a pasted list becomes many. A tag you know is offered in gray behind the cursor. One that is there already is pointed out instead of added twice.
+
+```shot
+name: widget-tag-input
+frame: window
+alt: A field with the tags ada@example.com and grace@example.com and a third one, linus, marked as not valid
+```
+
+```rust
+use rusty_gui::TagInput;
+
+let mut people = TagInput::new(["ada@example.com"])
+    .with_label("Invite people")
+    .with_placeholder("Add an address")
+    .with_suggestions(["alan@example.com", "grace@example.com"])
+    .with_check(|tag| tag.contains('@'))
+    .with_limit(20);
+people.add("linus");
+assert!(!people.is_valid()); // it is kept and marked, so the person can mend it
+
+if people.take_changed() {
+    println!("{:?}", people.tags().collect::<Vec<_>>());
+}
+```
+
+- **Keyboard.** Tab or Right takes the offered tag. Backspace in the empty field first chooses the last tag, then removes it. Left and Right go from tag to tag.
+- **Draft.** `draft()` is the text that is no tag yet. Look at it before you close a dialog.
+
+## CodeInput
+
+A field for the six digits of a sign-in message. A whole code can be pasted, with spaces or without, and it is ready as soon as the last sign is there.
+
+```shot
+name: widget-code-input
+frame: window
+alt: Six cells in two groups of three. The first three hold 2, 4 and 6 and the fourth has the cursor
+```
+
+```rust
+use rusty_gui::CodeInput;
+
+let mut code = CodeInput::new(6).with_groups_of(3).with_label("Code from the message");
+code.set_code("246 810");
+assert!(code.is_complete());
+assert_eq!(code.code(), "246810");
+
+if let Some(entered) = code.take_completed() {
+    if entered != "246810" {
+        code.set_error("This is not the right code. Try it again.");
+    }
+}
+```
+
+- **Letters.** `with_letters(true)` takes them too. Anything else is left out while typing.
+- **Secret codes.** `with_masked(true)` shows dots.
+- **Error.** The text stands below the cells and is read out. It goes with the next key.
+
+## StarRating
+
+Point, tap or drag to rate. Pressing the chosen star again takes the rating back. Read only, it shows an average to the exact tenth.
+
+```shot
+name: widget-star-rating
+frame: window
+alt: Five stars of which three and a half are filled, and a smaller row that shows 4.3 from 1,284 people
+```
+
+```rust
+use rusty_gui::StarRating;
+
+let mut mine = StarRating::new(0.).with_halves(true).with_label("Your rating");
+mine.set_value(3.5);
+if let Some(stars) = mine.take_changed() {
+    println!("the person gave {stars}");
+}
+let average = StarRating::new(4.3).with_read_only(true).with_note("1,284 people");
+assert_eq!(average.value(), 4.3);
+```
+
+- **Keyboard.** The arrow keys change the rating, a digit sets it, and Home or Backspace takes it back.
+- **Shape.** Empty stars are hollow, so the rating does not depend on color.
+
+## RangeSlider
+
+From and to on one scale. A histogram above it shows how much is left in the span.
+
+```shot
+name: widget-range-slider
+frame: window
+alt: A histogram with two hills above a track with two handles at $90 and $320. The bars between them are colored
+```
+
+```rust
+use rusty_gui::RangeSlider;
+
+let offers = [2., 8., 30., 44., 21., 12., 18., 6.];
+let mut price = RangeSlider::new(0., 500., 90., 320.)
+    .with_step(5.)
+    .with_min_gap(20.)
+    .with_label("Price")
+    .with_format(|v| format!("${v:.0}"))
+    .with_histogram(offers);
+price.set_range(400., 100.); // either order
+assert_eq!(price.range(), (100., 400.));
+
+if price.take_changed() && !price.is_dragging() {
+    println!("search again");
+}
+```
+
+- **Pointer and touch.** Drag a handle, or the part between them to move both.
+- **Keyboard.** Tab goes from the first handle to the second. The arrow keys move by a step, Page Up and Page Down by a tenth of the scale, and Home and End as far as it goes.
+
+## DateRangePicker
+
+Two months beside each other, or one on a phone. Press the first and the last day in any order, or drag from one to the other. The days that would be chosen are shown on the way.
+
+```shot
+name: widget-date-range-picker
+frame: window
+alt: May and June 2026 with a band from May 14 to June 3, four spans to choose at once, and the words 21 days
+```
+
+```rust
+use rusty_gui::{DateRange, DateRangePicker, SimpleDate};
+
+let day = |month, day| SimpleDate { year: 2026, month, day };
+let mut report = DateRangePicker::new()
+    .with_label("Report")
+    .with_today(day(5, 20))
+    .with_limits(None, Some(day(5, 20))) // nothing after today
+    .with_presets([("Last 7 days", DateRange::new(day(5, 14), day(5, 20)))])
+    .with_range(DateRange::new(day(5, 12), day(5, 4)));
+assert_eq!(report.range().map(DateRange::days), Some(9)); // both ends count
+
+if report.take_changed() {
+    println!("{:?}", report.range());
+}
+```
+
+- **Keyboard.** The arrow keys move by a day and a week, Page Up and Page Down by a month. Enter takes a day, and Escape takes the first one back.
+- **Region.** The first day of the week and the names follow the region of the person.
+
+## CommandDial
+
+Up to eight commands in a circle around the pointer. Each lies in its own direction, so after a few times the hand knows the way: press, flick, let go.
+
+```shot
+name: widget-command-dial
+frame: window
+alt: A circle with eight commands over a picture: Copy at the top, then Share, Favorite, Archive, Delete in red, Details, Edit, and Restore, which is switched off
+```
+
+```rust
+use rusty_gui::{CommandDial, DialItem, IconName, Text};
+
+let mut photo = CommandDial::new(Text::new("harbor-at-dusk.png"), [
+    DialItem::new("copy", "Copy", IconName::Copy),
+    DialItem::new("edit", "Edit", IconName::Edit),
+    DialItem::new("delete", "Delete", IconName::Trash).danger(true),
+    DialItem::new("undo", "Restore", IconName::Refresh).disabled(true),
+])
+.with_label("Photo");
+
+if let Some(id) = photo.take_action() {
+    println!("{id}");
+}
+```
+
+- **Open it.** Right click, hold a finger, or press the menu key or Shift+F10. A button can call `open()`.
+- **Choose.** Hold, move and let go, or let go in the middle and press a command. The arrow keys and the digits work as well. Escape or the middle closes it.
+- **Place.** Give the same command the same direction everywhere. The circle always stays inside the window.
+- **Your own layout.** While `is_open()` is true, give the dial every event first and paint it last, as for any overlay. `with_layers` binds it to the overlay stack of your window.
+
+## See it in an example
+
+```sh
+cargo run --release --example fields
+cargo run --release --example fields -- --widget command-dial
+cargo run --release --example gallery -- --section fields
+```
+
+[`examples/gallery/fields.rs`](../../examples/gallery/fields.rs) has the samples of this page.

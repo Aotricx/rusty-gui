@@ -37,6 +37,9 @@ pub struct ImageData {
     opaque: bool,
     /// The host's number of a painting that has the pixels, when they are not here.
     hosted: Option<u32>,
+    /// One picture of many that follow each other, such as a frame of an animation. A host keeps
+    /// its texture only while it is shown.
+    passing: bool,
 }
 
 impl PartialEq for ImageData {
@@ -81,6 +84,7 @@ impl ImageData {
             rgba,
             opaque,
             hosted: None,
+            passing: false,
         })
     }
     /// Returns a solid image or an empty no-op image if allocation is unsafe or fails.
@@ -100,6 +104,7 @@ impl ImageData {
                 rgba,
                 opaque: color.a == 255,
                 hosted: None,
+                passing: false,
             }
         } else {
             Self {
@@ -109,6 +114,7 @@ impl ImageData {
                 rgba,
                 opaque: true,
                 hosted: None,
+                passing: false,
             }
         }
     }
@@ -122,7 +128,27 @@ impl ImageData {
             rgba: Vec::new(),
             opaque: true,
             hosted: Some(painting),
+            passing: false,
         }
+    }
+    /// An empty picture for an animation that is painted again and again into the same memory.
+    pub(crate) fn passing(width: u32, height: u32, opaque: bool) -> Self {
+        let mut image = Self::from_solid(width, height, Color::BLACK);
+        image.opaque = opaque;
+        image.passing = true;
+        image
+    }
+    /// The pixels, to paint the next picture. It counts as another one from now on. `opaque`
+    /// promises full alpha everywhere.
+    pub(crate) fn repaint(&mut self, opaque: bool) -> &mut [u8] {
+        self.id = TextureId::next();
+        self.opaque = opaque;
+        &mut self.rgba
+    }
+    /// Whether a host should let go of its texture as soon as it is not shown.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) const fn is_passing(&self) -> bool {
+        self.passing
     }
     /// The number of the host's painting that has the pixels.
     pub(crate) const fn painting(&self) -> Option<u32> {

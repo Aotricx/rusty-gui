@@ -299,10 +299,13 @@ pub mod dialog;
 pub mod diff_view;
 pub mod drag_list;
 pub mod email;
+pub mod fields;
+pub mod figures;
 pub mod file_browser;
 pub mod file_collection;
 pub mod file_preview;
 pub mod form_row;
+pub mod guides;
 pub mod icon;
 pub mod image;
 pub mod key_scope;
@@ -344,6 +347,7 @@ pub mod tooltip;
 pub mod transition;
 pub mod vertical_slider;
 pub mod virtual_list;
+pub mod voice;
 
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
@@ -364,12 +368,12 @@ pub use agent::{
     ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState,
     ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree,
     IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent,
-    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, Plan,
-    PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating, Reasoning,
-    ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace, StatusFilter,
-    StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList, TestCase,
-    TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState,
-    ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
+    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, OrbStyle,
+    OrbTint, Plan, PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating,
+    Reasoning, ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace,
+    StatusFilter, StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList,
+    TestCase, TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind,
+    ThinkingState, ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
 // Characters and reactions.
 pub use agent::{
@@ -460,3 +464,18 @@ pub use tooltip::Tooltip;
 pub use transition::Transition;
 pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
+// Sound made visible.
+pub use fields::{
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+};
+pub use figures::{
+    ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone,
+};
+pub use guides::{
+    CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
+    Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
+};
+pub use voice::{
+    CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
+    Waveform, WaveformStyle,
+};

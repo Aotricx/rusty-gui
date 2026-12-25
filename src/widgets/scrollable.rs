@@ -4,6 +4,7 @@ use crate::{
     CornerRadii, Easing, Event, EventResponse, Key, LayoutNode, MouseButton, Pace, Point, Rect,
     Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec, WheelOutcome},
+    overlay::with_visible_area,
 };
 use std::cell::Cell;
 
@@ -239,7 +240,8 @@ impl<W: Widget> Scrollable<W> {
             Point::new(self.bounds.x, self.bounds.y),
             Rect::from_origin_size(Point::ZERO, self.state.content_size),
         );
-        let node = self.child.layout(r, &self.context(c));
+        let ctx = self.context(c);
+        let node = with_visible_area(self.bounds, || self.child.layout(r, &ctx));
         self.overlay = overlay_union(&node);
         node
     }

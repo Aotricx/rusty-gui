@@ -58,9 +58,11 @@ mod mp4;
 mod mux;
 mod player;
 mod source;
+mod spectrum;
 
 pub(crate) use player::Source as PlayerSource;
 pub use player::{Playback, Player, PlayerCommand, PlayerStage, PlayerStatus};
+pub use spectrum::{Spectrum, peaks};
 
 use mux::Mux;
 use source::Source;
