@@ -14,14 +14,23 @@ use std::{
     ptr,
     sync::{Arc, Mutex, PoisonError},
     thread::JoinHandle,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[link(name = "IOSurface", kind = "framework")]
 unsafe extern "C" {
     fn IOSurfaceGetID(surface: Id) -> u32;
     fn IOSurfaceGetSeed(surface: Id) -> u32;
+    fn IOSurfaceLookup(id: u32) -> Id;
+    fn IOSurfaceIsInUse(surface: Id) -> bool;
+    fn IOSurfaceSetPurgeable(surface: Id, new: u32, old: *mut u32) -> i32;
 }
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: Id);
+}
+const SURFACE_KEPT: u32 = 0;
+const SURFACE_EMPTY: u32 = 2;
 
 #[link(name = "Metal", kind = "framework")]
 unsafe extern "C" {
@@ -127,6 +136,9 @@ fragment float4 image_fs(Vertex v [[stage_in]],constant Instance* instances [[bu
     float coverage=saturate(0.5f-sdf(v.pos.xy,i))*i.fill.a;
     return i.params.w>0 ? c*coverage : premul(c,coverage);
 }
+fragment float4 copy_fs(Vertex v [[stage_in]],texture2d<float> tex [[texture(0)]]) {
+    return tex.read(uint2(v.pos.xy));
+}
 struct Blur { float2 step; int taps; float centre; float4 pairs[64]; };
 fragment float4 blur_fs(Vertex v [[stage_in]],constant Blur &b [[buffer(0)]],
                         texture2d<float> tex [[texture(0)]]) {
@@ -199,7 +211,7 @@ fn pipeline(device: Id, library: Id, vertex: Id, name: &str) -> Option<Owned> {
         msg_void_bool(
             color,
             sel("setBlendingEnabled:"),
-            if matches!(name, "clear_fs" | "blur_fs") {
+            if matches!(name, "clear_fs" | "blur_fs" | "copy_fs") {
                 NO
             } else {
                 YES
@@ -693,13 +705,15 @@ impl ImageCache {
     }
 }
 
-// Each slot has its own mutable textures. Reuse only after completion. The
-// command buffer retains immutable resources until the GPU finishes with them.
-struct Frame {
+/// The glyphs of a window, shared by the frames in flight: a page only gains glyphs, in places no
+/// earlier frame reads, and a recycled page gets a new texture. The command buffer retains the
+/// old one until the GPU finishes with it.
+struct Glyphs {
     atlas: GlyphAtlas,
-    masks: Vec<Owned>,
+    /// The texture of each page and the generation it shows.
+    masks: Vec<(u64, Owned)>,
 }
-impl Default for Frame {
+impl Default for Glyphs {
     fn default() -> Self {
         Self {
             atlas: GlyphAtlas::new(PAGE, PAGE, MAX_PAGES),
@@ -708,7 +722,7 @@ impl Default for Frame {
     }
 }
 
-impl Frame {
+impl Glyphs {
     /// Appends atlas glyph instances for one TrueType span whose line box starts at `origin`
     /// (physical position derived with `scale`). `None` asks the caller to use the CPU path.
     #[allow(clippy::too_many_arguments)]
@@ -787,11 +801,16 @@ impl Frame {
             let Some(page) = page else {
                 break;
             };
-            if self.masks.len() == index {
-                self.masks.push(texture(device, R8, PAGE, PAGE)?);
+            let generation = page.generation();
+            if self.masks.get(index).is_none_or(|m| m.0 != generation) {
+                let mask = (generation, texture(device, R8, PAGE, PAGE)?);
+                match self.masks.get_mut(index) {
+                    Some(old) => *old = mask,
+                    None => self.masks.push(mask),
+                }
             }
             if let Some(rect) = page.dirty() {
-                upload(self.masks[index].0, rect, page.pixels(), PAGE as usize, 1)?;
+                upload(self.masks[index].1.0, rect, page.pixels(), PAGE as usize, 1)?;
                 self.atlas.take_dirty(index);
             }
         }
@@ -1079,6 +1098,14 @@ struct Pipelines {
     glyph: Owned,
     image: Owned,
     blur: Owned,
+    copy: Owned,
+}
+
+unsafe fn scissor(encoder: Id, r: &PixelRect) {
+    #[repr(C)]
+    struct Scissor([usize; 4]);
+    let rect = Scissor([r.x, r.y, r.width, r.height].map(|v| v as usize));
+    unsafe { send!(encoder,"setScissorRect:",(),Scissor => rect) };
 }
 
 impl Pipelines {
@@ -1099,11 +1126,12 @@ impl Pipelines {
                 glyph: make("glyph_fs")?,
                 image: make("image_fs")?,
                 blur: make("blur_fs")?,
+                copy: make("copy_fs")?,
             })
         }
     }
 
-    fn encode(&self, pass: Pass<'_>, frame: &Frame, list: &DrawList) -> Option<()> {
+    fn encode(&self, pass: Pass<'_>, glyphs: &Glyphs, list: &DrawList) -> Option<()> {
         for layer in &list.layers {
             match layer {
                 LayerJob::Render {
@@ -1119,7 +1147,7 @@ impl Pipelines {
                         size: *size,
                         clear: *clear,
                     };
-                    self.encode(target, frame, list)?;
+                    self.encode(target, glyphs, list)?;
                 }
                 LayerJob::Blur {
                     source,
@@ -1154,7 +1182,7 @@ impl Pipelines {
                 encoder, "setVertexBytes:length:atIndex:", (),
                 *const f32 => pass.size.as_ptr(), usize => 8, usize => 1);
             if pass.dirty.is_empty() {
-                self.draw(encoder, frame, list);
+                self.draw(encoder, glyphs, list);
             } else {
                 // Replace, including alpha. Source-over would leave ghosts
                 // behind removed primitives on transparent backgrounds.
@@ -1168,17 +1196,9 @@ impl Pipelines {
                     },
                 );
                 for r in pass.dirty {
-                    #[repr(C)]
-                    struct Scissor([usize; 4]);
-                    let scissor = Scissor([
-                        r.x as usize,
-                        r.y as usize,
-                        r.width as usize,
-                        r.height as usize,
-                    ]);
-                    send!(encoder,"setScissorRect:",(),Scissor => scissor);
-                    self.draw(encoder, frame, &clear);
-                    self.draw(encoder, frame, list);
+                    scissor(encoder, r);
+                    self.draw(encoder, glyphs, &clear);
+                    self.draw(encoder, glyphs, list);
                 }
             }
             msg_void(encoder, sel("endEncoding"));
@@ -1229,14 +1249,59 @@ impl Pipelines {
         Some(())
     }
 
-    fn draw(&self, encoder: Id, frame: &Frame, list: &DrawList) {
+    /// Copies `rects` of `source` to the same place in `dest`, both of `size`. A render pass and
+    /// not a blit: for its first blit the system sets 129 MB aside, on top of the 170 MB it takes
+    /// for drawing, until the program has not used the GPU for a second.
+    fn copy(
+        &self,
+        command: Id,
+        source: Id,
+        dest: Id,
+        size: [f32; 2],
+        rects: &[PixelRect],
+    ) -> Option<()> {
+        let whole = Instance {
+            bounds: [0., 0., size[0], size[1]],
+            ..Default::default()
+        };
+        let all = |r: &PixelRect| [r.width as f32, r.height as f32] == size;
+        unsafe {
+            let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
+            let target = attachment(desc);
+            msg_void_id(target, sel("setTexture:"), dest);
+            // Nothing to keep when every pixel is replaced, otherwise Load.
+            send!(target, "setLoadAction:", (), usize => usize::from(!rects.iter().any(all)));
+            send!(target, "setStoreAction:", (), usize => 1); // Store
+            let encoder = send!(command, "renderCommandEncoderWithDescriptor:", Id, Id => desc);
+            if encoder.is_null() {
+                return None;
+            }
+            msg_void_id(encoder, sel("setRenderPipelineState:"), self.copy.0);
+            send!(encoder, "setFragmentTexture:atIndex:", (), Id => source, usize => 0);
+            send!(
+                encoder, "setVertexBytes:length:atIndex:", (),
+                *const f32 => size.as_ptr(), usize => 8, usize => 1);
+            send!(
+                encoder, "setVertexBytes:length:atIndex:", (),
+                *const Instance => &raw const whole, usize => size_of::<Instance>(), usize => 0);
+            for r in rects {
+                scissor(encoder, r);
+                send!(encoder, "drawPrimitives:vertexStart:vertexCount:", (),
+                    usize => 4, usize => 0, usize => 4); // Triangle strip
+            }
+            msg_void(encoder, sel("endEncoding"));
+        }
+        Some(())
+    }
+
+    fn draw(&self, encoder: Id, glyphs: &Glyphs, list: &DrawList) {
         unsafe {
             for batch in &list.batches {
                 let (pipeline, tex) = match batch.kind {
                     Kind::Clear => (self.clear.0, ptr::null_mut()),
                     Kind::Quad => (self.quad.0, ptr::null_mut()),
                     Kind::Shadow => (self.shadow.0, ptr::null_mut()),
-                    Kind::Glyph(index) => (self.glyph.0, frame.masks[index].0),
+                    Kind::Glyph(index) => (self.glyph.0, glyphs.masks[index].1.0),
                     Kind::Image(index) => (self.image.0, list.images[index]),
                 };
                 msg_void_id(encoder, sel("setRenderPipelineState:"), pipeline);
@@ -1316,27 +1381,6 @@ impl DamageHistory {
     }
 }
 
-fn blit_regions(command: Id, source: Id, dest: Id, rects: &[PixelRect]) -> Option<()> {
-    #[derive(Clone, Copy)]
-    #[repr(C)]
-    struct Triple(usize, usize, usize);
-    unsafe {
-        let blit = msg_id(command, sel("blitCommandEncoder"));
-        if blit.is_null() {
-            return None;
-        }
-        for r in rects {
-            let origin = Triple(r.x as usize, r.y as usize, 0);
-            let size = Triple(r.width as usize, r.height as usize, 1);
-            send!(blit,"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",(),
-                Id => source, usize => 0, usize => 0, Triple => origin, Triple => size,
-                Id => dest, usize => 0, usize => 0, Triple => origin);
-        }
-        msg_void(blit, sel("endEncoding"));
-    }
-    Some(())
-}
-
 #[derive(Default)]
 struct Uploads {
     slots: [Option<Owned>; COUNT],
@@ -1344,7 +1388,7 @@ struct Uploads {
 }
 
 // Drawables rotate and have undefined initial contents. Keep a GPU-owned
-// target on the same command queue, then blit it to the next drawable.
+// target on the same command queue, then copy it to the next drawable.
 struct Backing {
     target: Owned,
     size: [u32; 2],
@@ -1360,7 +1404,7 @@ impl Backing {
                 cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
                 usize => BGRA8, usize => width as usize, usize => height as usize, Bool => NO);
             send!(desc, "setStorageMode:", (), usize => 2); // Private
-            send!(desc, "setUsage:", (), usize => 4); // RenderTarget
+            send!(desc, "setUsage:", (), usize => 5); // ShaderRead | RenderTarget
             let target = Owned::new(send!(device,"newTextureWithDescriptor:", Id, Id => desc))?;
             Some(Self {
                 drawables: DamageHistory::default(),
@@ -1368,6 +1412,78 @@ impl Backing {
                 target,
                 size: [width, height],
             })
+        }
+    }
+}
+
+/// How long a window has to show the same picture before it gives back what only the next frame
+/// needs. That frame then paints the whole window once.
+const REST: Duration = Duration::from_secs(10);
+
+/// What a window at rest gives back: at 3024 by 1800 pixels each drawable takes 22 MB, and the
+/// layer keeps three of them while the screen shows one.
+#[derive(Default)]
+struct Rest {
+    last_frame: Option<Instant>,
+    /// Somebody will ask again.
+    planned: bool,
+    /// Surfaces of the drawables, the one shown last at the end.
+    surfaces: Vec<u32>,
+    given_back: Vec<u32>,
+}
+
+impl Rest {
+    fn plan(&mut self, now: Instant) -> Option<Duration> {
+        self.last_frame = Some(now);
+        (!std::mem::replace(&mut self.planned, true)).then_some(REST)
+    }
+
+    /// The time still missing, or nothing when the window may rest now.
+    fn due(&mut self, now: Instant) -> Option<Duration> {
+        let last = self.last_frame?;
+        let left = REST.saturating_sub(now.saturating_duration_since(last));
+        self.planned = !left.is_zero();
+        self.planned.then_some(left)
+    }
+
+    /// Notes the surface of the next frame. True when its memory had been given back, so that it
+    /// holds nothing.
+    fn shows(&mut self, surface: Id) -> bool {
+        let id = unsafe { IOSurfaceGetID(surface) };
+        self.surfaces.retain(|known| *known != id);
+        // The layer replaces drawables now and then, and was seen to keep five.
+        if self.surfaces.len() > 2 * COUNT {
+            self.surfaces.remove(0);
+        }
+        self.surfaces.push(id);
+        let Some(index) = self.given_back.iter().position(|known| *known == id) else {
+            return false;
+        };
+        self.given_back.swap_remove(index);
+        unsafe { IOSurfaceSetPurgeable(surface, SURFACE_KEPT, ptr::null_mut()) };
+        true
+    }
+
+    /// Empties every surface but the shown one.
+    fn give_back(&mut self) {
+        let Some((_, spare)) = self.surfaces.split_last() else {
+            return;
+        };
+        for id in spare {
+            unsafe {
+                // Looked up, not kept: the layer may have dropped it after a resize.
+                let surface = IOSurfaceLookup(*id);
+                if surface.is_null() {
+                    continue;
+                }
+                if !IOSurfaceIsInUse(surface)
+                    && !self.given_back.contains(id)
+                    && IOSurfaceSetPurgeable(surface, SURFACE_EMPTY, ptr::null_mut()) == 0
+                {
+                    self.given_back.push(*id);
+                }
+                CFRelease(surface);
+            }
         }
     }
 }
@@ -1450,7 +1566,8 @@ pub(super) struct MetalRenderer {
     queue: Owned,
     pipelines: Pipelines,
     layer: Owned,
-    frames: [Frame; COUNT],
+    glyphs: Glyphs,
+    rest: Rest,
     flights: Arc<Flights>,
     link: Option<Owned>,
     legacy: Option<legacy::Pending>,
@@ -1610,7 +1727,8 @@ impl MetalRenderer {
                 layer,
                 backing: None,
                 times: PresentTimes::default(),
-                frames: Default::default(),
+                glyphs: Glyphs::default(),
+                rest: Rest::default(),
                 images: ImageCache::default(),
                 backdrop: Vec::new(),
                 pictures: Vec::new(),
@@ -1663,6 +1781,26 @@ impl MetalRenderer {
         self.backing = None;
         self.scene_frame = None;
         self.images.layers.clear();
+    }
+
+    /// Notes a frame. The time after which to call [`Self::rest`], unless that is planned already.
+    pub(super) fn plan_rest(&mut self, now: Instant) -> Option<Duration> {
+        self.rest.plan(now)
+    }
+
+    /// Gives back what only the next frame needs, if none came for a while. Otherwise the time
+    /// after which to ask again.
+    pub(super) fn rest(&mut self, now: Instant) -> Option<Duration> {
+        if self.legacy.is_some() || self.acquired.is_some() || !self.flights.landed() {
+            return Some(REST);
+        }
+        if let Some(again) = self.rest.due(now) {
+            return Some(again);
+        }
+        self.invalidate();
+        self.images = ImageCache::default();
+        self.rest.give_back();
+        None
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -1777,13 +1915,19 @@ impl MetalRenderer {
             rects
         };
         let slot = self.flights.available()?;
-        let frame = &mut self.frames[slot];
         unsafe {
             // A shader scene to render into its texture before the frame composites it.
             let mut scene_job: Option<(Id, Id, [f32; 2], f32)> = None;
             let (list, clear) = if let Some(scene) = scene {
                 (
-                    frame.prepare(self.device.0, &mut self.images, scene, scale, size, dirty)?,
+                    self.glyphs.prepare(
+                        self.device.0,
+                        &mut self.images,
+                        scene,
+                        scale,
+                        size,
+                        dirty,
+                    )?,
                     scene.background,
                 )
             } else {
@@ -1920,7 +2064,7 @@ impl MetalRenderer {
                     size,
                     clear,
                 },
-                frame,
+                &self.glyphs,
                 &list,
             )?;
             let acquire = start.map(|_| Instant::now());
@@ -1940,6 +2084,9 @@ impl MetalRenderer {
             // normally advances its seed once per write. Rebuild on a
             // missing surface, recycled ID or unexpected seed change.
             let surface = msg_id(dest, sel("iosurface"));
+            if !surface.is_null() && self.rest.shows(surface) {
+                backing.drawables = DamageHistory::default();
+            }
             let repairs = if surface.is_null() {
                 backing.drawables = DamageHistory::default();
                 vec![full]
@@ -1956,7 +2103,8 @@ impl MetalRenderer {
                     changed,
                 )
             };
-            blit_regions(command, backing.target.0, dest, &repairs)?;
+            self.pipelines
+                .copy(command, backing.target.0, dest, size, &repairs)?;
 
             self.flights.track(command, slot);
             if let Some(start) = start {
@@ -2046,6 +2194,52 @@ mod tests {
         };
         for (seed, expected) in [(0, full), (1, edit), (3, full), (0, full), (1, edit)] {
             assert_eq!(history.repair(5, Some(seed), full, &[edit]), [expected]);
+        }
+    }
+
+    #[test]
+    fn a_quiet_window_rests_once_and_plans_again_after_the_next_frame() {
+        let mut rest = Rest::default();
+        let start = Instant::now();
+        assert_eq!(rest.plan(start), Some(REST));
+        let later = start + REST / 2;
+        assert_eq!(rest.plan(later), None);
+        assert_eq!(rest.due(start + REST), Some(REST / 2));
+        assert_eq!(rest.due(later + REST), None);
+        assert_eq!(rest.plan(later + REST), Some(REST));
+    }
+
+    #[test]
+    fn spare_drawables_are_emptied_at_rest_and_known_to_be_empty_later() {
+        unsafe {
+            let Some(_pool) = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))) else {
+                return;
+            };
+            let Some(device) = Owned::new(MTLCreateSystemDefaultDevice()) else {
+                return;
+            };
+            let layer = Owned::new(msg_id(cls("CAMetalLayer"), sel("new")))
+                .unwrap_or_else(|| panic!("no layer"));
+            msg_void_id(layer.0, sel("setDevice:"), device.0);
+            send!(layer.0, "setDrawableSize:", (), NSSize => NSSize { width: 64., height: 64. });
+            let drawables = [(); COUNT].map(|()| msg_id(layer.0, sel("nextDrawable")));
+            let surfaces = drawables.map(|d| msg_id(msg_id(d, sel("texture")), sel("iosurface")));
+            let mut rest = Rest::default();
+            for surface in surfaces {
+                assert!(!rest.shows(surface));
+            }
+            rest.give_back();
+            let state = |surface: Id| {
+                let mut old = 9;
+                IOSurfaceSetPurgeable(surface, 3, &mut old);
+                old
+            };
+            assert_eq!(
+                surfaces.map(state),
+                [SURFACE_EMPTY, SURFACE_EMPTY, SURFACE_KEPT]
+            );
+            assert_eq!(surfaces.map(|s| rest.shows(s)), [true, true, false]);
+            assert_eq!(surfaces.map(state), [SURFACE_KEPT; 3]);
         }
     }
 
@@ -2202,7 +2396,7 @@ mod tests {
                 ));
             }
             let scene = scene.finish();
-            let mut frame = Frame::default();
+            let mut frame = Glyphs::default();
             let size = [64., 64.];
             let mut cache = ImageCache::default();
             let list = frame
@@ -2285,7 +2479,7 @@ mod tests {
                     cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
                     usize => BGRA8, usize => 192, usize => 128, Bool => NO);
                 cpu_accessible(desc);
-                send!(desc, "setUsage:", (), usize => 4);
+                send!(desc, "setUsage:", (), usize => 5);
                 Owned::new(send!(device, "newTextureWithDescriptor:", Id, Id => desc))
                     .ok_or("target")
             };
@@ -2300,7 +2494,7 @@ mod tests {
                 width: 192,
                 height: 128,
             };
-            let mut frame = Frame::default();
+            let mut frame = Glyphs::default();
             let mut cache = ImageCache::default();
             let mut tracker = DamageTracker::new();
             for (i, index) in [0, 1, 2, 3, 1, 0, 2, 3, 1, 0].into_iter().enumerate() {
@@ -2351,7 +2545,9 @@ mod tests {
                                 assert_ne!(repair, [full]);
                             }
                             let dest = rotated[index].0;
-                            blit_regions(command, texture, dest, &repair).ok_or("rotation")?;
+                            pipelines
+                                .copy(command, texture, dest, size, &repair)
+                                .ok_or("rotation")?;
                             dest
                         } else {
                             texture
@@ -2407,7 +2603,7 @@ mod tests {
             ));
             let scene = b.finish();
             assert!(font::needs_fallback("\u{1F680}"));
-            let mut frame = Frame::default();
+            let mut frame = Glyphs::default();
             let mut cache = ImageCache::default();
             let first = frame
                 .prepare(device.0, &mut cache, &scene, 2., [400., 100.], &[])
@@ -2452,7 +2648,7 @@ mod tests {
         queue: Owned,
         pipelines: Pipelines,
         target: Owned,
-        frame: Frame,
+        glyphs: Glyphs,
         cache: ImageCache,
         _pool: Owned,
     }
@@ -2475,7 +2671,7 @@ mod tests {
                         send!(device.0, "newTextureWithDescriptor:", Id, Id => desc),
                     )?,
                     device,
-                    frame: Frame::default(),
+                    glyphs: Glyphs::default(),
                     cache: ImageCache::default(),
                     _pool: pool,
                 })
@@ -2486,7 +2682,7 @@ mod tests {
         fn render(&mut self, scene: &Scene, dirty: &[PixelRect]) -> Option<(Vec<u8>, usize)> {
             let size = [SIDE as f32; 2];
             let list =
-                self.frame
+                self.glyphs
                     .prepare(self.device.0, &mut self.cache, scene, 2., size, dirty)?;
             unsafe {
                 let command = msg_id(self.queue.0, sel("commandBuffer"));
@@ -2497,7 +2693,7 @@ mod tests {
                     size,
                     clear: scene.background,
                 };
-                self.pipelines.encode(pass, &self.frame, &list)?;
+                self.pipelines.encode(pass, &self.glyphs, &list)?;
                 if send!(self.target.0, "storageMode", usize) == 1 {
                     let blit = msg_id(command, sel("blitCommandEncoder"));
                     msg_void_id(blit, sel("synchronizeResource:"), self.target.0);

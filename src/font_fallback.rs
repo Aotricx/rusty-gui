@@ -32,6 +32,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
+use crate::font::file::FontFile;
 use crate::ttf::TrueTypeFont;
 
 /// Most fallback faces kept loaded at once.
@@ -120,13 +121,13 @@ struct Entry {
 }
 
 impl Entry {
-    /// Reads the whole file and parses the face.
+    /// Opens the file and parses the face.
     fn load(&self) -> Option<TrueTypeFont> {
         let meta = fs::metadata(&self.path).ok()?;
         if !meta.is_file() || meta.len() > MAX_FILE {
             return None;
         }
-        TrueTypeFont::from_bytes(fs::read(&self.path).ok()?, self.index).map(TrueTypeFont::regular)
+        TrueTypeFont::from_file(FontFile::open(&self.path)?, self.index).map(TrueTypeFont::regular)
     }
 }
 

@@ -42,6 +42,22 @@ pub struct Pixmap {
     pub data: Vec<u8>,
 }
 
+/// `len` zero bytes, or `None` when the system has no room for them.
+///
+/// Fresh pages of the system are zero already. Asking for them, instead of writing zeros, leaves a
+/// large buffer without memory until something is drawn into it. A window the GPU draws never does.
+fn zeroed(len: usize) -> Option<Vec<u8>> {
+    let layout = std::alloc::Layout::array::<u8>(len)
+        .ok()
+        .filter(|l| l.size() > 0)?;
+    // SAFETY: the layout is not empty, and the vector takes over exactly this allocation, whose
+    // bytes are all initialised.
+    unsafe {
+        let at = std::alloc::alloc_zeroed(layout);
+        (!at.is_null()).then(|| Vec::from_raw_parts(at, len, len))
+    }
+}
+
 impl Pixmap {
     /// Allocates a new transparent pixmap sized for logical dimensions at `scale_factor`.
     ///
@@ -66,12 +82,7 @@ impl Pixmap {
     }
 
     fn allocate(width: u32, height: u32, scale_factor: f32) -> Self {
-        let data = ImageData::byte_len(width, height).and_then(|len| {
-            let mut data = Vec::new();
-            data.try_reserve_exact(len).ok()?;
-            data.resize(len, 0);
-            Some(data)
-        });
+        let data = ImageData::byte_len(width, height).and_then(zeroed);
         match data {
             Some(data) => Self {
                 width,
@@ -2539,5 +2550,44 @@ mod shaping_tests {
         direct.canvas().clear(Color::WHITE);
         paint(&mut direct.canvas());
         assert!(replayed.data == direct.data);
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod memory_tests {
+    use super::*;
+
+    /// Pages of `bytes` that have memory.
+    fn pages_in_memory(bytes: &[u8]) -> usize {
+        #[cfg(target_os = "macos")]
+        type Flag = std::ffi::c_char;
+        #[cfg(target_os = "linux")]
+        type Flag = std::ffi::c_uchar;
+        unsafe extern "C" {
+            fn mincore(at: *const std::ffi::c_void, len: usize, out: *mut Flag) -> std::ffi::c_int;
+            fn getpagesize() -> std::ffi::c_int;
+        }
+        // SAFETY: takes nothing and only answers a constant.
+        let page = unsafe { getpagesize() } as usize;
+        let start = (bytes.as_ptr() as usize).next_multiple_of(page);
+        let len = (bytes.as_ptr() as usize + bytes.len() - start) / page * page;
+        let mut flags = vec![0 as Flag; len / page];
+        // SAFETY: the pages lie inside `bytes`, and there is one flag for each of them.
+        let answer = unsafe { mincore(start as *const _, len, flags.as_mut_ptr()) };
+        assert_eq!(answer, 0);
+        flags.iter().filter(|f| **f & 1 != 0).count()
+    }
+
+    #[test]
+    fn a_pixmap_takes_memory_only_where_something_is_drawn() {
+        // Larger than what any other test frees: the allocator hands such memory out again, and
+        // clears it by writing to it.
+        let mut pixmap = Pixmap::new(2000, 7000, 2.);
+        assert_eq!(pages_in_memory(&pixmap.data), 0);
+        pixmap
+            .canvas()
+            .fill_rect(Rect::new(0., 0., 2000., 10.), Color::WHITE);
+        let drawn = pages_in_memory(&pixmap.data);
+        assert!(drawn > 0 && drawn < 200, "{drawn}");
     }
 }

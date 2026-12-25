@@ -2,7 +2,8 @@
 //!
 //! Constant time: the compression functions use only data-independent word operations.
 //! HMAC and HKDF keys are processed the same way regardless of value; key *length* is
-//! public.
+//! public. Long input runs on the SHA-256 instructions of the processor where it has them
+//! (x86-64 and 64-bit ARM, found at run time), with the same result.
 
 use super::{CryptoError, zeroize};
 
@@ -149,11 +150,8 @@ impl Sha256 {
             compress256(&mut self.state, &block);
             self.buf_len = 0;
         }
-        let mut chunks = data.chunks_exact(64);
-        for block in &mut chunks {
-            compress256(&mut self.state, block);
-        }
-        let rest = chunks.remainder();
+        let (blocks, rest) = data.split_at(data.len() - data.len() % 64);
+        compress256(&mut self.state, blocks);
         self.buf[..rest.len()].copy_from_slice(rest);
         self.buf_len = rest.len();
     }
@@ -180,7 +178,126 @@ impl Sha256 {
     }
 }
 
-fn compress256(state: &mut [u32; 8], block: &[u8]) {
+/// Absorbs whole blocks, with the processor's own instructions where it has them.
+fn compress256(state: &mut [u32; 8], blocks: &[u8]) {
+    if !hardware::compress256(state, blocks) {
+        for block in blocks.chunks_exact(64) {
+            compress256_portable(state, block);
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+mod hardware {
+    use super::K256;
+    use std::arch::aarch64::*;
+
+    /// Absorbs whole blocks; `false` when this processor lacks the instructions.
+    pub(super) fn compress256(state: &mut [u32; 8], blocks: &[u8]) -> bool {
+        let there = std::arch::is_aarch64_feature_detected!("sha2");
+        if there {
+            // SAFETY: the feature was detected just now.
+            unsafe { rounds(state, blocks) };
+        }
+        there
+    }
+
+    #[target_feature(enable = "sha2,neon")]
+    unsafe fn rounds(state: &mut [u32; 8], blocks: &[u8]) {
+        // SAFETY: every load and store is unaligned and stays inside the eight state words, a
+        // 64-byte block or the 64 round constants.
+        unsafe {
+            let mut abcd = vld1q_u32(state.as_ptr());
+            let mut efgh = vld1q_u32(state.as_ptr().add(4));
+            for block in blocks.chunks_exact(64) {
+                let (abcd_in, efgh_in) = (abcd, efgh);
+                let word = |i: usize| {
+                    vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block.as_ptr().add(16 * i))))
+                };
+                let mut w = [word(0), word(1), word(2), word(3)];
+                for i in 0..16 {
+                    let k = vaddq_u32(w[0], vld1q_u32(K256.as_ptr().add(4 * i)));
+                    let next = vsha256hq_u32(abcd, efgh, k);
+                    efgh = vsha256h2q_u32(efgh, abcd, k);
+                    abcd = next;
+                    let new = vsha256su1q_u32(vsha256su0q_u32(w[0], w[1]), w[2], w[3]);
+                    w = [w[1], w[2], w[3], new];
+                }
+                abcd = vaddq_u32(abcd, abcd_in);
+                efgh = vaddq_u32(efgh, efgh_in);
+            }
+            vst1q_u32(state.as_mut_ptr(), abcd);
+            vst1q_u32(state.as_mut_ptr().add(4), efgh);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod hardware {
+    use super::K256;
+    use std::arch::x86_64::*;
+
+    /// Absorbs whole blocks; `false` when this processor lacks the instructions.
+    pub(super) fn compress256(state: &mut [u32; 8], blocks: &[u8]) -> bool {
+        let there = std::arch::is_x86_feature_detected!("sha")
+            && std::arch::is_x86_feature_detected!("ssse3")
+            && std::arch::is_x86_feature_detected!("sse4.1");
+        if there {
+            // SAFETY: the features were detected just now.
+            unsafe { rounds(state, blocks) };
+        }
+        there
+    }
+
+    #[target_feature(enable = "sha,sse2,ssse3,sse4.1")]
+    unsafe fn rounds(state: &mut [u32; 8], blocks: &[u8]) {
+        // SAFETY: every load and store is unaligned and stays inside the eight state words, a
+        // 64-byte block or the 64 round constants.
+        unsafe {
+            let swap = _mm_set_epi64x(0x0c0d_0e0f_0809_0a0b, 0x0405_0607_0001_0203);
+            // The instructions want the state as ABEF and CDGH.
+            let cdab = _mm_shuffle_epi32::<0xb1>(_mm_loadu_si128(state.as_ptr().cast()));
+            let efgh = _mm_shuffle_epi32::<0x1b>(_mm_loadu_si128(state.as_ptr().add(4).cast()));
+            let mut abef = _mm_alignr_epi8::<8>(cdab, efgh);
+            let mut cdgh = _mm_blend_epi16::<0xf0>(efgh, cdab);
+            for block in blocks.chunks_exact(64) {
+                let (abef_in, cdgh_in) = (abef, cdgh);
+                let word = |i: usize| {
+                    _mm_shuffle_epi8(_mm_loadu_si128(block.as_ptr().add(16 * i).cast()), swap)
+                };
+                let mut w = [word(0), word(1), word(2), word(3)];
+                for i in 0..16 {
+                    let k = _mm_add_epi32(w[0], _mm_loadu_si128(K256.as_ptr().add(4 * i).cast()));
+                    cdgh = _mm_sha256rnds2_epu32(cdgh, abef, k);
+                    abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32::<0x0e>(k));
+                    let sum = _mm_add_epi32(
+                        _mm_sha256msg1_epu32(w[0], w[1]),
+                        _mm_alignr_epi8::<4>(w[3], w[2]),
+                    );
+                    w = [w[1], w[2], w[3], _mm_sha256msg2_epu32(sum, w[3])];
+                }
+                abef = _mm_add_epi32(abef, abef_in);
+                cdgh = _mm_add_epi32(cdgh, cdgh_in);
+            }
+            let feba = _mm_shuffle_epi32::<0x1b>(abef);
+            let dchg = _mm_shuffle_epi32::<0xb1>(cdgh);
+            let dcba = _mm_blend_epi16::<0xf0>(feba, dchg);
+            let hgfe = _mm_alignr_epi8::<8>(dchg, feba);
+            _mm_storeu_si128(state.as_mut_ptr().cast(), dcba);
+            _mm_storeu_si128(state.as_mut_ptr().add(4).cast(), hgfe);
+        }
+    }
+}
+
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+mod hardware {
+    /// No processor instructions for this architecture.
+    pub(super) fn compress256(_: &mut [u32; 8], _: &[u8]) -> bool {
+        false
+    }
+}
+
+fn compress256_portable(state: &mut [u32; 8], block: &[u8]) {
     let mut w = [0u32; 64];
     for (word, b) in w.iter_mut().zip(block.chunks_exact(4)) {
         *word = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
@@ -455,4 +572,24 @@ pub fn hkdf_sha256(
     let out = hkdf_expand(&prk, info, len);
     zeroize(&mut prk);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A processor without the instructions must come to the same checksum as one with them.
+    #[test]
+    fn the_portable_rounds_agree_with_the_processor() {
+        let data: Vec<u8> = (0..64 * 9u32).map(|i| ((i * 131) >> 3) as u8).collect();
+        for blocks in 0..=9 {
+            let mut fast = Sha256::new().state;
+            let mut plain = fast;
+            compress256(&mut fast, &data[..64 * blocks]);
+            for block in data[..64 * blocks].chunks_exact(64) {
+                compress256_portable(&mut plain, block);
+            }
+            assert_eq!(fast, plain, "{blocks} blocks");
+        }
+    }
 }

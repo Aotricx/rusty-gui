@@ -5,6 +5,7 @@
 //! Adwaita Sans (Inter), Noto Sans, Liberation Sans, or DejaVu Sans — zero third-party crates.
 
 mod families;
+pub(crate) mod file;
 pub use families::{
     FontError, FontFace, FontFamily, FontconfigEnv, find_family, fontconfig_dirs,
     installed_families, read_font_file, refresh_installed_families, scan_font_dirs,
@@ -13,13 +14,14 @@ pub use families::{
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::fs;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::geometry::{Point, Size};
 use crate::ttf::{RasterGlyph, TrueTypeFont};
+use file::FontFile;
 
 /// Typographic weight controlling glyph thickness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -187,7 +189,7 @@ fn face(index: usize) -> Option<&'static TrueTypeFont> {
         .get_or_init(|| {
             #[cfg(test)]
             FILE_READS.set(FILE_READS.get() + 1);
-            TrueTypeFont::from_bytes(fs::read(CANDIDATES[index]).ok()?, 0)
+            TrueTypeFont::from_file(FontFile::open(Path::new(CANDIDATES[index]))?, 0)
         })
         .as_ref()
 }
@@ -385,9 +387,8 @@ fn register_face(face: &FontFace) -> Option<usize> {
         Some(slot) => slot,
         None => {
             // Read outside the lock: painting looks faces up through it.
-            let font = fs::read(&face.path)
-                .ok()
-                .and_then(|bytes| TrueTypeFont::from_bytes(bytes, face.collection_index))
+            let font = FontFile::open(&face.path)
+                .and_then(|file| TrueTypeFont::from_file(file, face.collection_index))
                 .map(TrueTypeFont::with_pairs);
             let mut table = lock();
             // Another thread may have registered it meanwhile.

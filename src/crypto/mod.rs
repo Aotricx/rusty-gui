@@ -1,7 +1,7 @@
 //! Dependency-free cryptographic primitives for secure web and link protocols.
 //!
 //! Everything here is written in safe-by-construction Rust on `std` alone (the only
-//! `unsafe` is the optional hardware AES path, gated by runtime feature detection).
+//! `unsafe` is the optional hardware AES and SHA-256 paths, gated by runtime feature detection).
 //!
 //! | Area | Items |
 //! |---|---|
