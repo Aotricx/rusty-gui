@@ -3,9 +3,18 @@ use rusty_gui::{
     FontWeight, Pixmap, Point, Theme, font,
     text::{TextLayout, TextPosition, next_grapheme},
 };
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// The glyph cache belongs to the whole process, and measuring an emoji fills it too: a test
+/// that counts what the small cache still holds must not run beside one that adds to it.
+fn alone() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[test]
 fn shaped_clusters_match_carets_and_hit_testing() {
+    let _turn = alone();
     let text = "AV e\u{301} 日 Жд 👩🏽‍💻";
     let weight = FontWeight::SemiBold;
     let run = font::shape_run(text, 15., weight);
@@ -38,6 +47,7 @@ fn shaped_clusters_match_carets_and_hit_testing() {
 
 #[test]
 fn raster_budget_evicts_and_warm_draws_are_stable() {
+    let _turn = alone();
     if !font::has_system_truetype() {
         return;
     }
