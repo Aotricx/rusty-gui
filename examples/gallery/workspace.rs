@@ -3,7 +3,11 @@ use super::*;
 
 pub(super) const NAMES: [&str; 4] = ["coast.png", "survey.md", "depths.csv", "tides.rs"];
 fn coast(t: &Theme) -> Image {
-    // Sample raster with a coastline, rolling headlands and reflected sun.
+    Image::new(coastline(t).into()).with_alt("Sun over a coastal inlet")
+}
+
+/// A coastline, rolling headlands and reflected sun.
+fn coastline(t: &Theme) -> scene::ImageData {
     let (w, h) = (720, 320);
     let p = &t.palette;
     let mut pixels = Vec::with_capacity(w * h * 4);
@@ -13,32 +17,50 @@ fn coast(t: &Theme) -> Image {
         data_color(t, 2),
         data_color(t, 5),
     );
+    let sun = p.text.mix(sand, 0.6);
+    let (near, front, beach) = (
+        land.mix(p.bg, 0.34),
+        land.mix(p.bg, 0.68),
+        sand.mix(p.bg, 0.37),
+    );
+    // Where the three shores begin depends on the column.
+    let columns: Vec<(f32, [f32; 3])> = (0..w)
+        .map(|i| {
+            let x = i as f32 / w as f32;
+            let shores = [
+                0.31 + x * 0.43 + (x * 14.).sin() * 0.055,
+                0.57 + x * 0.42 + (x * 9.).cos() * 0.07,
+                0.67 + (1. - x) * 0.96 + (x * 17.).sin() * 0.038,
+            ];
+            (x, shores)
+        })
+        .collect();
     for j in 0..h {
         let y = j as f32 / h as f32;
-        for i in 0..w {
-            let x = i as f32 / w as f32;
-            let mut color = sky.mix(sand, y * 1.7);
-            if ((x - 0.68) * 2.25).powi(2) + (y - 0.37).powi(2) < 0.009 {
-                color = p.text.mix(sand, 0.6)
+        let row = if y > 0.52 {
+            water.mix(p.bg, (y - 0.5) * 1.3)
+        } else {
+            sky.mix(sand, y * 1.7)
+        };
+        for &(x, shores) in &columns {
+            let mut color = row;
+            if y <= 0.52 && ((x - 0.68) * 2.25).powi(2) + (y - 0.37).powi(2) < 0.009 {
+                color = sun
             }
-            if y > 0.52 {
-                color = water.mix(p.bg, (y - 0.5) * 1.3);
+            if y > shores[0] && y < 0.65 - x * 0.14 {
+                color = near
             }
-            if y > 0.31 + x * 0.43 + (x * 14.).sin() * 0.055 && y < 0.65 - x * 0.14 {
-                color = land.mix(p.bg, 0.34)
+            if y > shores[1] {
+                color = front
             }
-            if y > 0.57 + x * 0.42 + (x * 9.).cos() * 0.07 {
-                color = land.mix(p.bg, 0.68)
+            if y > shores[2] {
+                color = beach
             }
-            if y > 0.67 + (1. - x) * 0.96 + (x * 17.).sin() * 0.038 {
-                color = sand.mix(p.bg, 0.37)
-            }
-            pixels.extend([color.r, color.g, color.b, color.a]);
+            pixels.extend_from_slice(&[color.r, color.g, color.b, color.a]);
         }
     }
-    let data = scene::ImageData::new(w as u32, h as u32, pixels)
-        .unwrap_or_else(|| scene::ImageData::from_solid(1, 1, water));
-    Image::new(data.into()).with_alt("Sun over a coastal inlet")
+    scene::ImageData::new(w as u32, h as u32, pixels)
+        .unwrap_or_else(|| scene::ImageData::from_solid(1, 1, water))
 }
 
 pub(super) fn cards(t: &Theme) -> [ArtifactCard; 4] {

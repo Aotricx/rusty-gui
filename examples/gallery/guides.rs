@@ -4,7 +4,7 @@ use rusty_gui::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, Step, Stepper, Toast,
     ToastEvent, ToastStack, Tone, TourStep, prelude::*, scene::ImageData,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// An empty window of a fixed height, to show what lies above one.
 pub struct Pane {
@@ -272,36 +272,67 @@ pub fn board() -> Box<dyn Widget> {
     Box::new(board.with_label("Launch"))
 }
 
-/// Hills in the evening. `graded` is the same picture after somebody worked on it.
+/// Hills in the evening. `graded` is the same picture after somebody worked on it. Each is
+/// mixed once, however often the page opens.
 pub fn scene(graded: bool) -> Option<Arc<ImageData>> {
+    static MADE: [OnceLock<Option<Arc<ImageData>>>; 2] = [const { OnceLock::new() }; 2];
+    MADE[usize::from(graded)]
+        .get_or_init(|| mix_scene(graded))
+        .clone()
+}
+
+fn mix_scene(graded: bool) -> Option<Arc<ImageData>> {
     const W: usize = 1040;
     const H: usize = 600;
-    let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
+    let mix = |a: [f32; 3], b: [f32; 3], k: f32| {
+        [
+            a[0] + (b[0] - a[0]) * k,
+            a[1] + (b[1] - a[1]) * k,
+            a[2] + (b[2] - a[2]) * k,
+        ]
+    };
     let soft = |a: f32, b: f32, x: f32| {
         let k = ((x - a) / (b - a)).clamp(0., 1.);
         k * k * (3. - 2. * k)
     };
-    let mut pixels = Vec::with_capacity(W * H * 4);
-    for j in 0..H {
-        for i in 0..W {
-            let (x, y) = (i as f32 / W as f32, j as f32 / H as f32);
-            let far = (x - 0.68).hypot((y - 0.42) * 0.58);
-            let mut color = mix([0.16, 0.24, 0.46], [0.98, 0.62, 0.38], soft(0., 0.62, y));
-            color = mix(color, [1., 0.86, 0.6], (-far * 7.).exp() * 0.9);
-            color = mix(color, [1., 0.97, 0.88], 1. - soft(0.043, 0.047, far));
-            // Hills behind each other, darker toward the front, with fog between them.
-            for k in 0..5 {
+    // Hills behind each other, darker toward the front. Where one begins depends on the column.
+    let tones: [[f32; 3]; 5] = std::array::from_fn(|k| {
+        mix(
+            [0.62, 0.42, 0.46],
+            [0.05, 0.09, 0.14],
+            (k as f32 + 0.4) / 4.6,
+        )
+    });
+    let tops: Vec<[f32; 5]> = (0..W)
+        .map(|i| {
+            let x = i as f32 / W as f32;
+            std::array::from_fn(|k| {
                 let f = k as f32;
-                let top = 0.5
-                    + f * 0.1
+                0.5 + f * 0.1
                     + 0.05 * (x * (5. + f * 2.3) + f * 1.9).sin()
                     + 0.022 * (x * (13. + f * 5.) + f * 4.1).sin()
-                    + 0.004 * (x * (61. + f * 13.) + f).sin();
-                let tone = mix([0.62, 0.42, 0.46], [0.05, 0.09, 0.14], (f + 0.4) / 4.6);
+                    + 0.004 * (x * (61. + f * 13.) + f).sin()
+            })
+        })
+        .collect();
+    let mut pixels = Vec::with_capacity(W * H * 4);
+    for j in 0..H {
+        let y = j as f32 / H as f32;
+        let sky = mix([0.16, 0.24, 0.46], [0.98, 0.62, 0.38], soft(0., 0.62, y));
+        for (i, tops) in tops.iter().enumerate() {
+            let x = i as f32 / W as f32;
+            let far = (x - 0.68).hypot((y - 0.42) * 0.58);
+            let mut color = mix(sky, [1., 0.86, 0.6], (-far * 7.).exp() * 0.9);
+            color = mix(color, [1., 0.97, 0.88], 1. - soft(0.043, 0.047, far));
+            for (k, &top) in tops.iter().enumerate() {
+                if y <= top - 0.0015 {
+                    continue;
+                }
+                // Fog lies between them.
                 let fog = mix(
-                    tone,
+                    tones[k],
                     [0.95, 0.66, 0.5],
-                    (0.34 - f * 0.07) * soft(top, top + 0.2, y),
+                    (0.34 - k as f32 * 0.07) * soft(top, top + 0.2, y),
                 );
                 color = mix(color, fog, soft(top - 0.0015, top + 0.0015, y));
             }
@@ -310,8 +341,8 @@ pub fn scene(graded: bool) -> Option<Arc<ImageData>> {
                 let gray = color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11;
                 color = mix(color, [gray, gray, gray * 1.06], 0.72).map(|v| 0.2 + v * 0.52);
             }
-            pixels.extend(color.map(|v| (v.clamp(0., 1.) * 255.) as u8));
-            pixels.push(255);
+            let byte = |v: f32| (v.clamp(0., 1.) * 255.) as u8;
+            pixels.extend_from_slice(&[byte(color[0]), byte(color[1]), byte(color[2]), 255]);
         }
     }
     ImageData::new(W as u32, H as u32, pixels).map(Arc::new)

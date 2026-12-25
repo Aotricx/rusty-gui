@@ -1,6 +1,6 @@
 //! A voice for the examples: numbers that move like speech, and a short tune with a file around it.
 use rusty_gui::media::Spectrum;
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::OnceLock};
 
 /// Samples a second of the tune.
 pub const RATE: u32 = 22_050;
@@ -26,8 +26,13 @@ pub fn vowels(ms: f32) -> [f32; Spectrum::BANDS] {
     })
 }
 
-/// Eight seconds of a small tune, one channel.
-pub fn tune() -> Vec<f32> {
+/// Eight seconds of a small tune, one channel. It is played into memory once.
+pub fn tune() -> &'static [f32] {
+    static PLAYED: OnceLock<Vec<f32>> = OnceLock::new();
+    PLAYED.get_or_init(play_tune)
+}
+
+fn play_tune() -> Vec<f32> {
     let notes = [
         (0., 329.6),
         (0.5, 392.),

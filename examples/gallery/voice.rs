@@ -14,7 +14,7 @@ use std::time::Duration;
 
 /// A tune, its waveform, and the player of the system once somebody presses play.
 pub struct Song {
-    samples: Vec<f32>,
+    samples: &'static [f32],
     pub track: SoundTrack,
     player: Option<Player>,
     sound: Spectrum,
@@ -26,7 +26,7 @@ impl Song {
         let samples = sound::tune();
         let length = Duration::from_secs_f32(samples.len() as f32 / sound::RATE as f32);
         Self {
-            track: SoundTrack::new(media::peaks(&samples, 240), length).with_label("Small tune"),
+            track: SoundTrack::new(media::peaks(samples, 240), length).with_label("Small tune"),
             player: None,
             started: false,
             sound: Spectrum::new(sound::RATE),
@@ -42,7 +42,7 @@ impl Song {
             let player = self.player.get_or_insert_with(|| {
                 Player::open(&PickedFile::from_bytes(
                     "tune.wav",
-                    sound::wav(&self.samples),
+                    sound::wav(self.samples),
                 ))
             });
             player.command(match event {
