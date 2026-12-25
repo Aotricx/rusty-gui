@@ -619,3 +619,26 @@ fn workers_can_shut_down_their_own_runtime() {
     });
     assert!(result.recv().is_ok());
 }
+
+#[test]
+fn dropping_a_pending_callback_can_cancel_its_companion_timer() {
+    struct Guard(Arc<TimerThread>, rusty_gui::runtime::TimerId);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.cancel(self.1);
+        }
+    }
+
+    for shutdown in [false, true] {
+        let timer = Arc::new(TimerThread::new());
+        let later = Duration::from_secs(3600);
+        let guard = Guard(timer.clone(), timer.schedule_after(later, |_| {}));
+        let id = timer.schedule_after(later, move |_| drop(guard));
+        if shutdown {
+            timer.shutdown();
+        } else {
+            assert!(timer.cancel(id));
+        }
+        assert_eq!(timer.active_count(), 0);
+    }
+}

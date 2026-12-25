@@ -489,11 +489,13 @@ impl TimerThread {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let removed = state.queue.cancel(id);
-        if !removed && state.in_flight_repeating.contains(&id) {
+        // A callback can own a guard that cancels another timer on drop.
+        let payload = state.queue.payloads.remove(&id);
+        if payload.is_none() && state.in_flight_repeating.contains(&id) {
             state.cancelled_in_flight.insert(id);
         }
-        removed
+        drop(state);
+        payload.is_some()
     }
 
     /// Returns the number of currently active pending timers.
@@ -510,17 +512,18 @@ impl TimerThread {
     /// Stops the timer and joins its thread unless called from a timer callback.
     pub fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
-        {
+        let pending = {
             let mut state = self
                 .inner
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            state.queue.clear();
             state.in_flight_repeating.clear();
             state.cancelled_in_flight.clear();
-        }
+            std::mem::take(&mut state.queue)
+        };
         self.inner.wakeup.notify_all();
+        drop(pending);
 
         let handle = self
             .handle
@@ -698,10 +701,14 @@ impl TimerBackend {
     pub(crate) fn cancel(&self, id: TimerId) -> bool {
         match self {
             Self::Threaded(thread) => thread.cancel(id),
-            Self::Deterministic(queue) => queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .cancel(id),
+            Self::Deterministic(queue) => {
+                let payload = queue
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .payloads
+                    .remove(&id);
+                payload.is_some()
+            }
         }
     }
 
