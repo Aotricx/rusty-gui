@@ -1,4 +1,5 @@
-//! AES-256-GCM (NIST SP 800-38D) with a 96-bit nonce and a 128-bit tag.
+//! AES-GCM (NIST SP 800-38D) with a 96-bit nonce and a 128-bit tag. Keys have 256 bits; the
+//! 128-bit form exists for formats that prescribe it, such as Web Push (RFC 8188).
 //!
 //! Constant time: AES per [`super::aes`], GHASH as a masked shift-and-xor 128-bit
 //! carry-less multiply (no tables), tag comparison via [`constant_time_eq`]. The tag is
@@ -8,7 +9,7 @@
 //! Limits: plaintext up to `2^32 - 2` blocks is rejected with
 //! [`CryptoError::InvalidLength`] (the 32-bit counter would wrap).
 
-use super::{CryptoError, aes::Aes256, constant_time_eq};
+use super::{CryptoError, aes::Aes, constant_time_eq};
 
 /// Nonce length in bytes (only 96-bit nonces are supported).
 pub const GCM_NONCE_LEN: usize = 12;
@@ -57,7 +58,7 @@ impl Ghash {
 /// An AES-256-GCM key with its precomputed schedule and hash subkey. Reuse one value for
 /// many records under the same key.
 pub struct Aes256Gcm {
-    aes: Aes256,
+    aes: Aes,
     h: u128,
 }
 
@@ -79,7 +80,10 @@ impl Drop for Aes256Gcm {
 impl Aes256Gcm {
     /// Expands a 32-byte key.
     pub fn new(key: &[u8; 32]) -> Self {
-        let aes = Aes256::new(key);
+        Self::with(Aes::new(key))
+    }
+
+    fn with(aes: Aes) -> Self {
         let mut zero = [0u8; 16];
         aes.encrypt_block(&mut zero);
         Self {
@@ -193,6 +197,33 @@ pub fn aes256_gcm_open(
     sealed: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     Aes256Gcm::new(key).open(nonce, aad, sealed)
+}
+
+/// One-shot AES-128-GCM encryption: returns `ciphertext || 16-byte tag`. Choose
+/// [`aes256_gcm_seal`] unless a format asks for this one.
+///
+/// # Errors
+/// See [`Aes256Gcm::seal`].
+pub fn aes128_gcm_seal(
+    key: &[u8; 16],
+    nonce: &[u8; GCM_NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    Aes256Gcm::with(Aes::new_128(key)).seal(nonce, aad, plaintext)
+}
+
+/// One-shot AES-128-GCM decryption of `ciphertext || tag`.
+///
+/// # Errors
+/// See [`Aes256Gcm::open`].
+pub fn aes128_gcm_open(
+    key: &[u8; 16],
+    nonce: &[u8; GCM_NONCE_LEN],
+    aad: &[u8],
+    sealed: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    Aes256Gcm::with(Aes::new_128(key)).open(nonce, aad, sealed)
 }
 
 #[cfg(test)]

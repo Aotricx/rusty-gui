@@ -25,6 +25,16 @@ pub(super) struct Hold {
 
 impl Hold {
     pub(super) fn acquire(reason: &str) -> Result<Self, PowerError> {
+        // Blocking `sleep` needs a seat or authorisation (polkit denies it to a remote login);
+        // blocking `idle` alone is always allowed and is what stops automatic suspend.
+        Self::first_of(&["idle:sleep", "idle"], reason)
+    }
+
+    pub(super) fn acquire_lid(reason: &str) -> Result<Self, PowerError> {
+        Self::first_of(&["handle-lid-switch"], reason)
+    }
+
+    fn first_of(kinds: &[&str], reason: &str) -> Result<Self, PowerError> {
         let inhibit = find(&["systemd-inhibit"]).ok_or_else(|| {
             PowerError::Unavailable(
                 "systemd-inhibit was not found (it needs systemd-logind)".into(),
@@ -32,10 +42,8 @@ impl Hold {
         })?;
         let tail =
             find(&["tail"]).ok_or_else(|| PowerError::Unavailable("tail was not found".into()))?;
-        // Blocking `sleep` needs a seat or authorisation (polkit denies it to a remote login);
-        // blocking `idle` alone is always allowed and is what stops automatic suspend.
         let mut last = PowerError::Unavailable("no inhibitor tried".into());
-        for what in ["idle:sleep", "idle"] {
+        for what in kinds {
             match Self::try_what(&inhibit, &tail, what, reason) {
                 Ok(hold) => return Ok(hold),
                 Err(e) => last = e,

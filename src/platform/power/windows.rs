@@ -19,6 +19,12 @@ pub(super) struct Hold {
 }
 
 impl Hold {
+    pub(super) fn acquire_lid(_reason: &str) -> Result<Self, PowerError> {
+        Err(PowerError::Unavailable(
+            "the power plan of Windows decides what closing the lid does".into(),
+        ))
+    }
+
     pub(super) fn acquire(_reason: &str) -> Result<Self, PowerError> {
         let (release, wait) = mpsc::channel::<()>();
         let (ready_tx, ready) = mpsc::channel::<bool>();

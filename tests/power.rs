@@ -58,3 +58,16 @@ fn holds_are_independent() {
         drop(b);
     }
 }
+
+/// A hold for a closed lid is either listed as one or refused with a reason, never pretended.
+#[test]
+fn a_lid_hold_is_real_or_refused_with_a_reason() {
+    let reason = format!("rusty-gui lid test {}", std::process::id());
+    match KeepAwake::acquire_lid(&reason) {
+        Ok(_hold) => assert!(is_listed(&reason)),
+        Err(e) => assert!(
+            e.to_string().len() > "keep-awake unavailable: ".len(),
+            "{e}"
+        ),
+    }
+}

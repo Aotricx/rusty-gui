@@ -8,6 +8,8 @@
 //! | Linux | A `systemd-inhibit --mode=block` child (logind's inhibitor lock; the lock lives as long as the child), `idle:sleep` first and `idle` alone where polkit refuses the sleep lock (remote logins). The child also ends when this process does, so a crash never leaves the machine awake |
 //! | Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` held by a dedicated thread (the state is per thread), cleared on drop |
 //!
+//! [`KeepAwake::acquire_lid`] is a hold of its own for a closed lid. Only logind offers one.
+//!
 //! The display may still dim and lock: only idle sleep of the system is prevented.
 //! Acquiring and releasing block briefly (a process start on Linux): keep them off the UI
 //! thread.
@@ -88,6 +90,21 @@ impl KeepAwake {
     pub fn acquire(reason: &str) -> Result<Self, PowerError> {
         Ok(Self {
             _hold: imp::Hold::acquire(reason)?,
+        })
+    }
+
+    /// Takes a hold that keeps a laptop running when its lid closes, where the system lets a
+    /// program ask for that: Linux with logind, for a person at the computer. It says nothing
+    /// about idle sleep, so take it together with [`KeepAwake::acquire`]. A closed laptop in a
+    /// bag gets hot and empties its battery, so take it only when the person chose it.
+    ///
+    /// # Errors
+    /// [`PowerError::Unavailable`] on macOS, which sleeps with a closed lid unless a display
+    /// and power are connected, on Windows, where the power plan decides, and where logind
+    /// refuses.
+    pub fn acquire_lid(reason: &str) -> Result<Self, PowerError> {
+        Ok(Self {
+            _hold: imp::Hold::acquire_lid(reason)?,
         })
     }
 

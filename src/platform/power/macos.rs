@@ -46,6 +46,12 @@ fn release_assertion(id: u32) {
 }
 
 impl Hold {
+    pub(super) fn acquire_lid(_reason: &str) -> Result<Self, PowerError> {
+        Err(PowerError::Unavailable(
+            "macOS puts a MacBook to sleep when its lid closes unless a display and power are connected".into(),
+        ))
+    }
+
     pub(super) fn acquire(reason: &str) -> Result<Self, PowerError> {
         let name = cfstr(reason);
         let idle = assert_kind("PreventUserIdleSystemSleep", name);
