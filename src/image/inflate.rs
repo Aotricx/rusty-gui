@@ -215,22 +215,8 @@ fn compressed(
         }
     }
 }
-pub(super) fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
-    if input.len() < 6
-        || input[0] & 15 != 8
-        || input[0] >> 4 > 7
-        || input[1] & 32 != 0
-        || u16::from_be_bytes([input[0], input[1]]) % 31 != 0
-    {
-        return Err(Invalid);
-    }
-    let window = 1usize << ((input[0] >> 4) + 8);
-    let (data, check) = input.split_at(input.len() - 4);
-    let mut bits = Bits {
-        bytes: &data[2..],
-        pos: 0,
-    };
-    let mut out = super::buffer(limit)?;
+/// The blocks from here to the last one.
+fn blocks(bits: &mut Bits<'_>, out: &mut Vec<u8>, limit: usize, window: usize) -> Result<()> {
     let fixed = fixed()?;
     // Bound tiny empty blocks independently of output size.
     let mut remaining = 65536 + limit / 16;
@@ -254,17 +240,52 @@ pub(super) fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
                 out.extend_from_slice(bits.bytes.get(start..start + n).ok_or(Invalid)?);
                 bits.pos += 8 * n;
             }
-            1 => compressed(&mut bits, &fixed, &mut out, limit, window)?,
+            1 => compressed(bits, &fixed, out, limit, window)?,
             2 => {
-                let trees = dynamic(&mut bits)?;
-                compressed(&mut bits, &trees, &mut out, limit, window)?;
+                let trees = dynamic(bits)?;
+                compressed(bits, &trees, out, limit, window)?;
             }
             _ => return Err(Invalid),
         }
         if last == 1 {
-            break;
+            return Ok(());
         }
     }
+}
+
+/// As much as can be read of a stream that may be cut off, have a wrong checksum or have no
+/// header, and whose size nobody knows.
+pub(crate) fn inflate_open(input: &[u8], limit: usize) -> Vec<u8> {
+    let header = input.len() >= 2
+        && input[0] & 15 == 8
+        && u16::from_be_bytes([input[0], input[1]]) % 31 == 0;
+    let mut bits = Bits {
+        bytes: if header { &input[2..] } else { input },
+        pos: 0,
+    };
+    let mut out = Vec::new();
+    // What was read before a fault is worth having.
+    let _ = blocks(&mut bits, &mut out, limit, 1 << 15);
+    out
+}
+
+pub(super) fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
+    if input.len() < 6
+        || input[0] & 15 != 8
+        || input[0] >> 4 > 7
+        || input[1] & 32 != 0
+        || u16::from_be_bytes([input[0], input[1]]) % 31 != 0
+    {
+        return Err(Invalid);
+    }
+    let window = 1usize << ((input[0] >> 4) + 8);
+    let (data, check) = input.split_at(input.len() - 4);
+    let mut bits = Bits {
+        bytes: &data[2..],
+        pos: 0,
+    };
+    let mut out = super::buffer(limit)?;
+    blocks(&mut bits, &mut out, limit, window)?;
     if bits.pos.div_ceil(8) != bits.bytes.len()
         || out.len() != limit
         || crate::png::adler32(&out).to_be_bytes() != check

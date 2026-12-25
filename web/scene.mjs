@@ -1,9 +1,12 @@
 // Synchronous v1 command playback. No WASM memory views survive a Rust call.
 // `face` is the weight from the draw stream and rg_measure, plus 1024 for monospaced
-// and 2048 for italic text. Measuring and drawing both build their font here.
+// and 2048 for italic text. Documents add 4096 for a book face and 8192 for a plain one, both as
+// wide as those their makers had. Measuring and drawing both build their font here.
 export function font(size,face) {
     const family=face&1024
         ? 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
+        : face&4096 ? '"Times New Roman", "Liberation Serif", Times, serif'
+        : face&8192 ? 'Helvetica, Arial, "Liberation Sans", sans-serif'
         : 'system-ui, sans-serif';
     return (face&2048?'italic ':'') + (face&1023) + ' ' + size + 'px ' + family;
 }

@@ -43,6 +43,7 @@ pub mod offscreen;
 pub mod overlay;
 pub mod paint;
 mod pairs;
+pub mod pdf;
 pub mod platform;
 pub mod png;
 pub mod prelude;

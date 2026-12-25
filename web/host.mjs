@@ -33,6 +33,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const ctx=canvas.getContext('2d',{alpha:false});
     if (!ctx) throw Error('Canvas 2D unavailable');
     const measure=document.createElement('canvas').getContext('2d');
+    let letters;
     const encoder=new TextEncoder(), decoder=new TextDecoder();
     const decode=bytes=>decoder.decode(bytes);
     const pictures=paintings(decode);
@@ -55,6 +56,17 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         rg_measure(ptr,len,size,face) {
             measure.font=font(size,face);
             return measure.measureText(string(ptr,len)).width;
+        },
+        rg_letter(letter,face,em,left,above,width,height,out) {
+            const text=String.fromCodePoint(letter);
+            if(!out){measure.font=font(em,face);return measure.measureText(text).width;}
+            const paper=letters??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+            Object.assign(paper.canvas,{width,height});
+            paper.font=font(em,face);paper.fillText(text,left,above);
+            const pixels=paper.getImageData(0,0,width,height).data;
+            const covered=new Uint8Array(api.memory.buffer,out,width*height);
+            for(let i=0;i<covered.length;i++)covered[i]=pixels[i*4+3];
+            return paper.measureText(text).width;
         },
         rg_painting_paint(id,w,h,scale,start,ptr,len) {
             pictures.paint(id,w,h,scale,start,api.memory.buffer,ptr,len,api,systemPalette);

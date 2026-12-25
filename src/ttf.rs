@@ -76,6 +76,16 @@ impl TrueTypeFont {
 
     /// [`Self::from_bytes`] without copying a file several faces come from.
     pub(crate) fn from_shared(data: Arc<Vec<u8>>, face_index: usize) -> Option<Self> {
+        Self::read(data, face_index, false)
+    }
+
+    /// A font out of a document, which leaves out what the document says itself: the characters
+    /// of its glyphs and how wide they are.
+    pub(crate) fn embedded(data: Vec<u8>) -> Option<Self> {
+        Self::read(Arc::new(data), 0, true)
+    }
+
+    fn read(data: Arc<Vec<u8>>, face_index: usize, part: bool) -> Option<Self> {
         let sfnt_off = if data.len() >= 12 && &data[0..4] == b"ttcf" {
             let num_fonts = read_u32(&data, 8)? as usize;
             if face_index >= num_fonts {
@@ -102,8 +112,11 @@ impl TrueTypeFont {
         }
 
         let (head_off, _) = *tables.get(b"head")?;
-        let (hhea_off, _) = *tables.get(b"hhea")?;
-        let (hmtx_off, _) = *tables.get(b"hmtx")?;
+        // Behind the end there is nothing to read.
+        let missing = part.then_some((data.len(), 0));
+        let needed = |tag: &[u8; 4]| tables.get(tag).copied().or(missing);
+        let (hhea_off, _) = needed(b"hhea")?;
+        let (hmtx_off, _) = needed(b"hmtx")?;
         let (maxp_off, _) = *tables.get(b"maxp")?;
         let place = |tag: &[u8; 4]| tables.get(tag).map(|(at, _)| *at);
         let (loca_off, glyf_off, outlines) = match (place(b"loca"), place(b"glyf")) {
@@ -113,7 +126,7 @@ impl TrueTypeFont {
                 (0, 0, Some(Arc::new(Outlines::new(&data, table)?)))
             }
         };
-        let (cmap_off, _) = *tables.get(b"cmap")?;
+        let (cmap_off, _) = needed(b"cmap")?;
 
         let units_per_em = read_u16(&data, head_off + 18)?;
         if !(16..=16384).contains(&units_per_em) {
@@ -121,10 +134,9 @@ impl TrueTypeFont {
         }
         let index_to_loc_format = read_i16(&data, head_off + 50)?;
 
-        let ascent = read_i16(&data, hhea_off + 4)?;
-        let descent = read_i16(&data, hhea_off + 6)?;
-        let line_gap = read_i16(&data, hhea_off + 8)?;
-        let num_hmetrics = read_u16(&data, hhea_off + 34)?;
+        let of_lines = |at: usize| read_i16(&data, hhea_off + at).or(part.then_some(0));
+        let (ascent, descent, line_gap) = (of_lines(4)?, of_lines(6)?, of_lines(8)?);
+        let num_hmetrics = read_u16(&data, hhea_off + 34).or(part.then_some(0))?;
         let num_glyphs = read_u16(&data, maxp_off + 4)?;
 
         let x_height = tables
@@ -167,6 +179,71 @@ impl TrueTypeFont {
                 .and_then(|gpos| Pairs::new(&self.data, gpos, self.table(b"GDEF")));
         }
         self
+    }
+
+    /// The file, and where a table begins in it.
+    pub(crate) fn table_at(&self, tag: &[u8; 4]) -> Option<(&[u8], usize)> {
+        Some((&self.data, self.table(tag)?))
+    }
+    /// How many glyphs the font has.
+    pub(crate) fn glyphs(&self) -> u16 {
+        self.num_glyphs
+    }
+    /// The outline of a glyph in font units, with `y` pointing up.
+    pub(crate) fn outline(&self, glyph: u16) -> Vec<Step> {
+        if let Some(outlines) = &self.outlines {
+            return outlines.draw(&self.data, glyph, self.variation.as_ref());
+        }
+        let mut contours = Vec::new();
+        let whole = [1., 0., 0., 1., 0., 0.];
+        self.collect_contours(glyph, whole, 0, &mut { MAX_COMPONENTS }, &mut contours);
+        let mut steps = Vec::new();
+        for contour in &contours {
+            let count = contour.len();
+            let middle = |a: OutlinePoint, b: OutlinePoint| ((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+            let Some(first) = contour.iter().position(|p| p.on_curve).or((count > 0).then_some(0))
+            else {
+                continue;
+            };
+            // Without a point on the curve it begins halfway between two that pull.
+            let point = |n: usize| contour[(first + n) % count];
+            let start = if point(0).on_curve {
+                (point(0).x, point(0).y)
+            } else {
+                middle(point(count - 1), point(0))
+            };
+            steps.push(Step::Move(start.0, start.1));
+            let mut at = start;
+            let mut n = usize::from(point(0).on_curve);
+            while n < count {
+                let p = point(n);
+                n += 1;
+                if p.on_curve {
+                    steps.push(Step::Line(p.x, p.y));
+                    at = (p.x, p.y);
+                    continue;
+                }
+                let end = if n == count {
+                    start
+                } else if point(n).on_curve {
+                    n += 1;
+                    (point(n - 1).x, point(n - 1).y)
+                } else {
+                    middle(p, point(n))
+                };
+                let pull = |from: f32, by: f32| from + (by - from) * 2. / 3.;
+                steps.push(Step::Curve([
+                    pull(at.0, p.x),
+                    pull(at.1, p.y),
+                    pull(end.0, p.x),
+                    pull(end.1, p.y),
+                    end.0,
+                    end.1,
+                ]));
+                at = end;
+            }
+        }
+        steps
     }
 
     fn table(&self, tag: &[u8; 4]) -> Option<usize> {

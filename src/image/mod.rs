@@ -8,8 +8,10 @@ mod png;
 
 pub use crate::scene::{ImageData, MAX_IMAGE_BYTES};
 use ImageError::*;
+pub(crate) use inflate::inflate_open;
 pub use gif::{GifDecoder, GifFrame, decode_gif};
 pub use jpeg::decode_jpeg;
+pub(crate) use jpeg::decode_samples;
 pub use png::decode_png;
 
 /// Reason an image could not be decoded.

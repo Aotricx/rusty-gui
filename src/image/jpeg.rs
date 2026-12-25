@@ -2,7 +2,7 @@
 //!
 //! Grayscale and YCbCr images with any sampling factors, restart intervals, interleaved
 //! and non-interleaved scans, spectral selection and successive approximation are
-//! supported. Arithmetic-coded, lossless, hierarchical and four-component streams report
+//! supported, and so are four inks. Arithmetic-coded, lossless and hierarchical streams report
 //! [`ImageError::Unsupported`].
 use super::{ImageData, ImageError::*, Result, buffer, check_size, length};
 
@@ -412,6 +412,37 @@ fn segment<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8]> {
 
 /// Decodes a baseline or progressive JPEG into opaque RGBA pixels.
 pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
+    let samples = decode_samples(bytes, None)?;
+    let mut rgba = buffer(length(samples.width as u32, samples.height as u32)?)?;
+    for p in samples.data.chunks_exact(samples.count) {
+        let rgb = match *p {
+            [v] => [v; 3],
+            [r, g, b] => [r, g, b],
+            [c, m, y, k] => [c, m, y].map(|v| {
+                // Adobe's programs write how much of each ink is left out.
+                let left = |v: u8| u32::from(if samples.inverted { v } else { 255 - v });
+                (left(v) * left(k) / 255) as u8
+            }),
+            _ => return Err(Invalid),
+        };
+        rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    }
+    ImageData::new(samples.width as u32, samples.height as u32, rgba).ok_or(Invalid)
+}
+
+/// The values of a picture as they are: gray, red green and blue, or four inks.
+pub(crate) struct Samples {
+    pub width: usize,
+    pub height: usize,
+    /// Values of each pixel.
+    pub count: usize,
+    /// Whether the program that wrote it is one that turns inks round.
+    pub inverted: bool,
+    pub data: Vec<u8>,
+}
+
+/// `transform` says whether the values are light and color, for files that do not say so.
+pub(crate) fn decode_samples(bytes: &[u8], transform: Option<bool>) -> Result<Samples> {
     check_size(bytes)?;
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return Err(Invalid);
@@ -449,7 +480,7 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
                 height = u16::from_be_bytes([s[1], s[2]]) as usize;
                 width = u16::from_be_bytes([s[3], s[4]]) as usize;
                 let n = s[5] as usize;
-                if n != 1 && n != 3 {
+                if n != 1 && n != 3 && n != 4 {
                     return Err(Unsupported);
                 }
                 if s.len() != 6 + 3 * n || !comps.is_empty() || width == 0 || height == 0 {
@@ -567,42 +598,52 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
         return Err(Invalid);
     }
     let planes = comps.iter().map(reconstruct).collect::<Result<Vec<_>>>()?;
-    let mut rgba = buffer(length(width as u32, height as u32)?)?;
+    let count = comps.len();
+    let mut data = buffer(width * height * count)?;
     let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
     let vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
-    let sample = |i: usize, x: usize, y: usize| -> f32 {
-        let c = &comps[i];
-        planes[i][(y * c.v / vmax) * c.blocks_w * 8 + x * c.h / hmax] as f32
+    let letters = comps.iter().map(|c| c.id).eq(*b"RGB");
+    let mixed = match (adobe_transform, count) {
+        (Some(kind), _) => kind != 0,
+        (None, 3) => transform.unwrap_or(!letters),
+        (None, _) => transform.unwrap_or(false),
     };
-    let ycc = comps.len() == 3 && adobe_transform != Some(0);
+    let byte = |v: f32| v.round().clamp(0., 255.) as u8;
+    let mut pixel = [0u8; 4];
     for y in 0..height {
+        let rows: Vec<(&[u8], usize)> = comps
+            .iter()
+            .zip(&planes)
+            .map(|(c, plane)| (&plane[(y * c.v / vmax) * c.blocks_w * 8..], c.h))
+            .collect();
         for x in 0..width {
-            let (r, g, b) = if comps.len() == 1 {
-                let v = sample(0, x, y);
-                (v, v, v)
-            } else if ycc {
-                let (yy, cb, cr) = (
-                    sample(0, x, y),
-                    sample(1, x, y) - 128.,
-                    sample(2, x, y) - 128.,
+            for (to, (row, h)) in pixel.iter_mut().zip(&rows) {
+                *to = row[x * h / hmax];
+            }
+            if mixed && count >= 3 {
+                let (light, blue, red) = (
+                    f32::from(pixel[0]),
+                    f32::from(pixel[1]) - 128.,
+                    f32::from(pixel[2]) - 128.,
                 );
-                (
-                    yy + 1.402 * cr,
-                    yy - 0.344_136 * cb - 0.714_136 * cr,
-                    yy + 1.772 * cb,
-                )
-            } else {
-                (sample(0, x, y), sample(1, x, y), sample(2, x, y))
-            };
-            rgba.extend_from_slice(&[
-                r.round().clamp(0., 255.) as u8,
-                g.round().clamp(0., 255.) as u8,
-                b.round().clamp(0., 255.) as u8,
-                255,
-            ]);
+                let rgb = [
+                    byte(light + 1.402 * red),
+                    byte(light - 0.344_136 * blue - 0.714_136 * red),
+                    byte(light + 1.772 * blue),
+                ];
+                // Inks are what the light lacks.
+                pixel[..3].copy_from_slice(&if count == 4 { rgb.map(|v| 255 - v) } else { rgb });
+            }
+            data.extend_from_slice(&pixel[..count]);
         }
     }
-    ImageData::new(width as u32, height as u32, rgba).ok_or(Invalid)
+    Ok(Samples {
+        width,
+        height,
+        count,
+        inverted: adobe_transform.is_some(),
+        data,
+    })
 }
 
 /// Sizes every component's coefficient grid from the frame header. `remaining` is the number of

@@ -105,11 +105,24 @@ fn dictionary(data: &[u8], mut each: impl FnMut(u16, &[f64])) -> Option<()> {
                 f64::from(u32_at(data, at - 4)? as i32)
             }
             30 => {
-                while data.get(at).is_some_and(|b| b & 15 != 15 && b >> 4 != 15) {
+                let mut text = String::new();
+                loop {
+                    let pair = *data.get(at)?;
                     at += 1;
+                    for half in [pair >> 4, pair & 15] {
+                        match half {
+                            0..=9 => text.push(char::from(b'0' + half)),
+                            10 => text.push('.'),
+                            11 => text.push('e'),
+                            12 => text.push_str("e-"),
+                            14 => text.push('-'),
+                            _ => {}
+                        }
+                    }
+                    if pair & 15 == 15 || pair >> 4 == 15 {
+                        break text.parse().unwrap_or(0.);
+                    }
                 }
-                at += 1;
-                0.
             }
             32..=246 => f64::from(byte) - 139.,
             247..=250 => {
@@ -272,9 +285,19 @@ impl Outlines {
 
     /// The outline of a glyph, or nothing when it has none or its program is broken.
     pub fn draw(&self, data: &[u8], glyph: u16, design: Option<&Variation>) -> Vec<Step> {
-        self.run(data, glyph, design).unwrap_or_default()
+        self.run(data, glyph, design).map_or(vec![], |(path, _)| path)
     }
-    fn run(&self, data: &[u8], glyph: u16, design: Option<&Variation>) -> Option<Vec<Step>> {
+    /// The outline, and what old fonts say instead of one for a letter with an accent: how far
+    /// the accent moves, and both as characters of the standard encoding.
+    pub fn draw_parts(&self, data: &[u8], glyph: u16) -> (Vec<Step>, Option<[f32; 4]>) {
+        self.run(data, glyph, None).unwrap_or_default()
+    }
+    fn run(
+        &self,
+        data: &[u8],
+        glyph: u16,
+        design: Option<&Variation>,
+    ) -> Option<(Vec<Step>, Option<[f32; 4]>)> {
         let program = self.glyphs.get(data, usize::from(glyph))?;
         let shared = *self.shared.get(self.dict(data, glyph)?)?;
         let mut pen = Pen {
@@ -291,9 +314,167 @@ impl Outlines {
             // The first operator may have the width in front. CFF2 keeps widths elsewhere.
             width: !self.second,
             steps: 0,
+            accent: None,
         };
         pen.call(program, 0)?;
-        Some(pen.path)
+        Some((pen.path, pen.accent))
+    }
+}
+
+/// What a font without an OpenType file around it says about its glyphs.
+pub(crate) struct Naming {
+    /// Whether glyphs have numbers of a collection instead of names.
+    pub numbered: bool,
+    /// The name of each glyph as a number, or its number in the collection.
+    pub glyphs: Vec<u16>,
+    /// The glyph of each character code, when the font has its own encoding.
+    pub codes: Option<Vec<(u8, u16)>>,
+    /// From font units to parts of the em.
+    pub matrix: [f32; 6],
+    strings: Index,
+}
+impl Naming {
+    pub fn read(data: &[u8], table: usize) -> Option<Self> {
+        let at = table + usize::from(*data.get(table + 2)?);
+        let (_, after) = Index::read(data, at, false)?;
+        let (tops, after) = Index::read(data, after, false)?;
+        let (strings, _) = Index::read(data, after, false)?;
+        let (mut numbered, mut set, mut codes, mut glyphs) = (false, 0, 0, None);
+        let (mut own, mut part, mut dicts) = (None, None, None);
+        dictionary(tops.get(data, 0)?, |operator, v| match operator {
+            15 => set = whole(v.last()).unwrap_or(0),
+            16 => codes = whole(v.last()).unwrap_or(0),
+            17 => glyphs = whole(v.last()),
+            0x0c07 => own = <[f64; 6]>::try_from(v).ok(),
+            0x0c1e => numbered = true,
+            0x0c24 => dicts = whole(v.last()),
+            _ => {}
+        })?;
+        if let Some(at) = dicts {
+            let (list, _) = Index::read(data, table.checked_add(at)?, false)?;
+            dictionary(list.get(data, 0)?, |operator, v| {
+                if operator == 0x0c07 {
+                    part = <[f64; 6]>::try_from(v).ok();
+                }
+            })?;
+        }
+        let matrix = match (own, part) {
+            (Some(a), Some(b)) if b[0] != 0.001 || a[0] == 1. => [
+                a[0] * b[0] + a[1] * b[2],
+                a[0] * b[1] + a[1] * b[3],
+                a[2] * b[0] + a[3] * b[2],
+                a[2] * b[1] + a[3] * b[3],
+                a[4] * b[0] + a[5] * b[2] + b[4],
+                a[4] * b[1] + a[5] * b[3] + b[5],
+            ],
+            (Some(one), _) | (_, Some(one)) => one,
+            _ => [0.001, 0., 0., 0.001, 0., 0.],
+        };
+        let (list, _) = Index::read(data, table.checked_add(glyphs?)?, false)?;
+        let count = list.count.min(1 << 16);
+        let glyphs = Self::names(data, table, set, count).unwrap_or_default();
+        let codes = (codes > 1)
+            .then(|| Self::own_codes(data, table.checked_add(codes)?, &glyphs))
+            .flatten();
+        Some(Self {
+            numbered,
+            glyphs,
+            codes,
+            matrix: matrix.map(|v| v as f32),
+            strings,
+        })
+    }
+    fn names(data: &[u8], table: usize, set: usize, count: usize) -> Option<Vec<u16>> {
+        // The ready-made sets are for whole fonts, whose glyphs stand in the order of the names.
+        if set <= 2 {
+            return Some((0..count).map(|n| n as u16).collect());
+        }
+        let mut at = table.checked_add(set)?;
+        let kind = *data.get(at)?;
+        at += 1;
+        let mut out = vec![0];
+        while out.len() < count {
+            let first = u16_at(data, at)?;
+            at += 2;
+            let more = match kind {
+                0 => 0,
+                1 => {
+                    at += 1;
+                    u16::from(*data.get(at - 1)?)
+                }
+                2 => {
+                    at += 2;
+                    u16_at(data, at - 2)?
+                }
+                _ => return None,
+            };
+            out.extend((0..=more).map(|n| first.wrapping_add(n)));
+        }
+        out.truncate(count);
+        Some(out)
+    }
+    fn own_codes(data: &[u8], at: usize, glyphs: &[u16]) -> Option<Vec<(u8, u16)>> {
+        let kind = *data.get(at)?;
+        let count = usize::from(*data.get(at + 1)?);
+        let mut at = at + 2;
+        let mut out = Vec::new();
+        match kind & 127 {
+            0 => {
+                for n in 0..count {
+                    out.push((*data.get(at + n)?, n as u16 + 1));
+                }
+                at += count;
+            }
+            1 => {
+                let mut glyph = 1;
+                for n in 0..count {
+                    let first = *data.get(at + n * 2)?;
+                    for more in 0..=*data.get(at + n * 2 + 1)? {
+                        out.push((first.wrapping_add(more), glyph));
+                        glyph += 1;
+                    }
+                }
+                at += count * 2;
+            }
+            _ => return None,
+        }
+        if kind & 128 != 0 {
+            for n in 0..usize::from(*data.get(at)?) {
+                let name = u16_at(data, at + 2 + n * 3)?;
+                if let Some(glyph) = glyphs.iter().position(|g| *g == name) {
+                    out.push((*data.get(at + 1 + n * 3)?, glyph as u16));
+                }
+            }
+        }
+        Some(out)
+    }
+    /// A name that is not one of the standard ones, which are the first 391.
+    pub fn own_name(&self, data: &[u8], number: u16) -> Option<String> {
+        let own = usize::from(number).checked_sub(391)?;
+        let name = self.strings.get(data, own)?;
+        Some(name.iter().map(|b| char::from(*b)).collect())
+    }
+}
+
+/// The number of the standard name of a character code in the standard encoding.
+pub(crate) fn standard_name(code: u8) -> u16 {
+    let run = |first: u8, name: u16| u16::from(code - first) + name;
+    match code {
+        32..=126 => run(32, 1),
+        161..=175 => run(161, 96),
+        177..=180 => run(177, 111),
+        182..=189 => run(182, 115),
+        191 => 123,
+        193..=200 => run(193, 124),
+        202..=203 => run(202, 132),
+        205..=208 => run(205, 134),
+        225 => 138,
+        227 => 139,
+        232..=235 => run(232, 140),
+        241 => 144,
+        245 => 145,
+        248..=251 => run(248, 146),
+        _ => 0,
     }
 }
 
@@ -332,6 +513,7 @@ struct Pen<'a> {
     stems: usize,
     width: bool,
     steps: usize,
+    accent: Option<[f32; 4]>,
 }
 impl Pen<'_> {
     /// Drops the width in front of the first operator, which takes `wants` numbers.
@@ -419,7 +601,10 @@ impl Pen<'_> {
                     continue;
                 }
                 11 if !self.font.second => return Some(Flow::On),
-                14 if !self.font.second => return Some(Flow::Done),
+                14 if !self.font.second => {
+                    self.accent = self.stack.last_chunk::<4>().copied();
+                    return Some(Flow::Done);
+                }
                 19 | 20 => {
                     // A mask may follow stems whose operator is left out.
                     let odd = self.stack.len() % 2 == 1;
@@ -557,7 +742,46 @@ impl Pen<'_> {
         Some(())
     }
 
+    /// Arithmetic, which fonts made from older ones still have. Whether it was some.
+    fn count(&mut self, operator: u8) -> Option<bool> {
+        let one = *self.stack.last().unwrap_or(&0.);
+        let out = match operator {
+            9 => one.abs(),
+            14 => -one,
+            26 => one.max(0.).sqrt(),
+            18 => {
+                self.stack.pop();
+                return Some(true);
+            }
+            27 => {
+                self.stack.push(one);
+                return Some(true);
+            }
+            10 | 11 | 12 | 24 | 28 => {
+                self.stack.pop()?;
+                let first = *self.stack.last()?;
+                match operator {
+                    10 => first + one,
+                    11 => first - one,
+                    12 => first / one,
+                    24 => first * one,
+                    _ => {
+                        *self.stack.last_mut()? = one;
+                        self.stack.push(first);
+                        return Some(true);
+                    }
+                }
+            }
+            _ => return Some(false),
+        };
+        *self.stack.last_mut()? = out;
+        Some(true)
+    }
+
     fn escape(&mut self, operator: u8) -> Option<()> {
+        if self.count(operator)? {
+            return Some(());
+        }
         let v = std::mem::take(&mut self.stack);
         match operator {
             // Two curves that are almost a line.
@@ -589,7 +813,7 @@ impl Pen<'_> {
                 self.curve([d[0], d[1], d[2], d[3], d[4], d[5]])?;
                 self.curve([d[6], d[7], d[8], d[9], x, y])?;
             }
-            // Arithmetic was dropped from the format, and no system font uses it.
+            // The rest was dropped from the format, and no font in use has it.
             _ => return None,
         }
         Some(())
