@@ -116,12 +116,11 @@ def check_browser(controls):
     find("Archive", controls)
     controls = activate("Folders", controls)
     controls = activate("List view", controls)
-    controls = activate("Lagoon.png", controls)
     item = file_item("Lagoon.png", controls)
-    assert item.get("selected") == "true"
-    # The footer may be below the fold. Enter opens the selected file, then
-    # Page Down reveals all preview controls without scrolling over the image.
-    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+    # One tap opens a file. Page Down then reveals all preview controls
+    # without scrolling over the image.
+    controls = activate("Lagoon.png", controls)
+    find("Close preview", controls)
     adb("shell", "input", "keyevent", "KEYCODE_PAGE_DOWN")
     controls = nodes()
     find("Close preview", controls)
