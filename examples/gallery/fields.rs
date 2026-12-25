@@ -138,6 +138,9 @@ impl Parts for Dial {
     fn front(&self) -> Option<usize> {
         self.card.is_open().then_some(0)
     }
+    fn reaches(&self) -> bool {
+        true
+    }
 }
 fn picture(said: &str) -> Card {
     Card::new()

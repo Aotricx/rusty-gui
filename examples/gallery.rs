@@ -1,4 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -16,6 +16,19 @@ const HEIGHT: u32 = 840;
 #[path = "gallery/sections.rs"]
 mod sections;
 pub(crate) use sections::SECTIONS;
+// These are shared with the examples of the same names.
+#[path = "gallery/fields.rs"]
+mod fields;
+#[path = "gallery/figures.rs"]
+mod figures;
+#[path = "gallery/guides.rs"]
+mod guides;
+#[path = "gallery/sound.rs"]
+mod sound;
+#[path = "gallery/stage.rs"]
+mod stage;
+#[path = "gallery/voice.rs"]
+mod voice;
 
 type Layers = Rc<RefCell<LayerStack>>;
 
@@ -50,11 +63,13 @@ impl Navigation {
             .fold(0., f32::max);
         Self::Short(if narrow <= single {
             SECTIONS.len()
-        } else if narrow <= slot(8, s.s3) {
+        } else if narrow <= slot(10, s.s3) {
             // Two even rows.
-            8
-        } else {
+            10
+        } else if narrow <= slot(5, s.s3) {
             // Four even rows.
+            5
+        } else {
             4
         })
     }
@@ -1276,6 +1291,10 @@ impl GalleryApp {
                 characters::page(),
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
             ],
             active_theme,
             header: PageHeader::new("rusty-gui Gallery"),
@@ -1338,7 +1357,19 @@ impl GalleryApp {
                 .iter()
                 .find(|w| w.is_open())
                 .map(|w| w as &dyn Widget)
+                .or_else(|| {
+                    let open = stage::raised()?;
+                    self.seen(self.page()).find(|w| w.id() == open)
+                })
         }
+    }
+    /// The samples of a page that are on the screen.
+    fn seen(&self, page: usize) -> impl Iterator<Item = &dyn Widget> {
+        let items = self.pages[page].iter().flatten().flat_map(|p| &p.rows);
+        items.flat_map(|r| &r.items).filter_map(|item| match item {
+            Item::Ambient(w, r) => r.intersection(&self.body).map(|_| w.as_ref()),
+            _ => None,
+        })
     }
     fn sync_motion(&mut self, host: &UiContext<'_>) {
         self.active_theme.motion.reduced =
@@ -1629,7 +1660,11 @@ impl Widget for GalleryApp {
     }
     // The film and the document begin their work when their page is opened, without an event.
     fn wants_tick(&self) -> bool {
-        self.page() == 15 && self.samples.media.wants_tick()
+        match self.page() {
+            15 => self.samples.media.wants_tick(),
+            page @ 16.. => self.seen(page).any(Widget::wants_tick),
+            _ => false,
+        }
     }
     fn layout(&mut self, r: Rect, host: &UiContext<'_>) -> LayoutNode {
         self.sync_motion(host);
@@ -1706,10 +1741,19 @@ impl Widget for GalleryApp {
                 vec![full(Item::Browser(Box::new(browser::sample(t))))],
             ));
         }
-        if page == 14 && self.pages[page][0].is_empty() {
-            for (i, (_, make)) in workbench::SAMPLES.into_iter().enumerate() {
+        // The samples of a page, and how many of them stand in its first column.
+        let samples = match page {
+            14 => Some((&workbench::SAMPLES[..], 6)),
+            16 => Some((&voice::SAMPLES[..], 2)),
+            17 => Some((&figures::SAMPLES[..], 3)),
+            18 => Some((&fields::SAMPLES[..], 4)),
+            19 => Some((&guides::SAMPLES[..], 3)),
+            _ => None,
+        };
+        if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
+            for (i, (_, make)) in samples.iter().enumerate() {
                 let sample = Item::Ambient(make(), Rect::ZERO);
-                self.pages[page][usize::from(i > 5)].push(panel("", vec![full(sample)]));
+                self.pages[page][usize::from(i >= first)].push(panel("", vec![full(sample)]));
             }
         }
         if page == 15 && self.pages[page][0].is_empty() {
@@ -1967,7 +2011,21 @@ impl Widget for GalleryApp {
             result
         };
         if !response.handled {
-            if let Some(id) = popup {
+            let mut items = self.pages[page].iter_mut().flatten();
+            if let Some(w) = items
+                .by_ref()
+                .flat_map(|p| &mut p.rows)
+                .flat_map(|r| &mut r.items)
+                .find_map(|item| match item {
+                    Item::Ambient(w, _) if Some(w.id()) == popup => Some(w),
+                    _ => None,
+                })
+            {
+                response = deliver(w.as_mut(), e).merge(EventResponse {
+                    handled: !matches!(e, Event::Tick { .. }),
+                    ..EventResponse::IGNORED
+                });
+            } else if let Some(id) = popup {
                 let s = &mut self.samples;
                 let w: &mut dyn Widget = if id == s.menu.id() {
                     &mut s.menu

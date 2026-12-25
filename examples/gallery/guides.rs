@@ -136,7 +136,7 @@ pub fn toasts() -> Stage<Mail> {
 
 /// A small window and a tour of it.
 pub struct Tour {
-    pub window: GuidedTour<Column>,
+    pub window: GuidedTour<Container<Column>>,
     button: Button,
 }
 impl Parts for Tour {
@@ -177,11 +177,9 @@ pub fn tour() -> Stage<Tour> {
         TourStep::new("Show it to others", "Anyone with the link can look at it.")
             .at("Share album"),
     ];
-    let mut window = GuidedTour::new(window, steps);
-    window.start();
     let parts = Tour {
-        window,
-        button: Button::new("Start the tour again"),
+        window: GuidedTour::new(Container::new(window).with_padding(Insets::all(12.)), steps),
+        button: Button::new("Start the tour"),
     };
     let play = |s: &mut Tour, _| {
         let start = s.button.was_clicked();

@@ -116,6 +116,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("characters", "Companion"),
                 ("workbench", "ResponseCompare"),
                 ("media", "PDF document"),
+                ("voice", "Orb"),
+                ("figures", "AnimatedNumber"),
+                ("fields", "TagInput"),
+                ("guides", "KanbanBoard"),
             ] {
                 let mut host = mount(section, mode, compact);
                 if compact && matches!(section, "runs" | "desktop" | "browser") {
@@ -659,6 +663,10 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
                     "characters",
                     "workbench",
                     "media",
+                    "voice",
+                    "figures",
+                    "fields",
+                    "guides",
                 ] {
                     let mut host = mount(section, mode, compact);
                     host.width = width;
@@ -807,6 +815,8 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
     for width in [320, 390, 1200] {
         let mut h = mount("desktop", ThemeMode::Dark, width < 500);
         h.width = width;
+        // The rows of sections take more of the narrowest phone.
+        h.height = 900;
         let screen = bounds(&mut h, "DesktopView");
         for _ in 0..3 {
             let scene = h.record_scene();
@@ -837,9 +847,9 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
 fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let mut host = mount("themes", mode, false);
-        host.width = 1600;
+        host.width = 1800;
         press(&mut host, "Themes");
-        for width in [1100, 1200, 1600] {
+        for width in [1200, 1400, 1800] {
             host.width = width;
             let tree = host.layout();
             let tabs = find(&tree, "Tabs").unwrap();

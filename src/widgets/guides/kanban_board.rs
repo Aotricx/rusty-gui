@@ -544,7 +544,7 @@ impl KanbanBoard {
         let fill = if self.hover == Some(seat) && !held {
             p.hover
         } else {
-            p.surface_raised
+            p.surface_overlay
         };
         c.fill_rounded_rect(r, round, fill);
         let (wide, edge) = if held {
@@ -772,7 +772,7 @@ impl Widget for KanbanBoard {
                 }
                 cards.push(
                     LayoutNode::new(slot.id, "KanbanCard", WidgetRole::Text, place)
-                        .with_contrast(p.text, p.surface_raised, false)
+                        .with_contrast(p.text, p.surface_overlay, false)
                         .with_semantics(
                             Semantics::new(AccessRole::ListBoxOption)
                                 .named(&card.title)
