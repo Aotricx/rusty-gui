@@ -26,7 +26,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private final ViewConfiguration config;
     private final InputMethodManager ime;
     private float density;
-    private boolean running, closed, scheduled, editing, keyboard;
+    private boolean running, closed, scheduled, later, editing, keyboard;
     private int background, kind = -1;
     private long lastFrame;
     private int session;
@@ -134,16 +134,22 @@ final class RustView extends View implements Choreographer.FrameCallback {
     // An armed caret wants time updates but only changes its pixels on a
     // blink. Separate animation callbacks from expensive scene presentation.
     private void schedule(int flags) {
-        if (running && !closed && (flags & TICK) != 0) {
-            if (!scheduled) {
-                if (lastFrame == 0) lastFrame = System.nanoTime();
-                Choreographer.getInstance().postFrameCallback(this);
-                scheduled = true;
-            }
-        } else {
-            if (scheduled) Choreographer.getInstance().removeFrameCallback(this);
+        Choreographer frames = Choreographer.getInstance();
+        boolean tick = running && !closed && (flags & TICK) != 0, slow = (flags & SLOW) != 0;
+        // While something only waits, the processor sleeps until the next look.
+        if (scheduled && (!tick || later && !slow)) {
+            frames.removeFrameCallback(this);
             scheduled = false;
             lastFrame = 0;
+        }
+        if (!tick) {
+            lastFrame = 0;
+        } else if (!scheduled) {
+            if (lastFrame == 0) lastFrame = System.nanoTime();
+            if (slow) frames.postFrameCallbackDelayed(this, 80);
+            else frames.postFrameCallback(this);
+            scheduled = true;
+            later = slow;
         }
     }
     @Override public void doFrame(long nanos) {

@@ -29,7 +29,7 @@ final class Native {
     static native byte[] clipboard();
     static native byte[] save();
 
-    static final int HANDLED = 1, DIRTY = 2, TICK = 4, EDITING = 8, COPIED = 16;
+    static final int HANDLED = 1, DIRTY = 2, TICK = 4, EDITING = 8, COPIED = 16, SLOW = 32;
     static final int TICK_EVENT = 0, MOVE = 1, DOWN = 2, UP = 3, SCROLL = 4, BEGIN = 5, END = 6,
         KEY_DOWN = 7, KEY_UP = 8, INPUT = 9, IME_START = 10, PREEDIT = 11, COMMIT = 12,
         CANCEL = 13, BLUR = 14, FOCUS = 15, PRESS = 16, SET_TEXT = 17, CONTEXT = 18,

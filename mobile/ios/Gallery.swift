@@ -109,6 +109,7 @@ final class Surface: UIView {
     let films = Films()
     let files = Files()
     private var display: CADisplayLink?
+    private var later: Timer?
     private var lastTime: CFTimeInterval?
     private var initialized = false
     private var active = false
@@ -393,10 +394,32 @@ final class Surface: UIView {
     }
 
     private func schedule() {
-        if !active || (!tick && CACurrentMediaTime() > movingUntil) {
+        let moving = CACurrentMediaTime() <= movingUntil
+        // While something only waits, such as a caret between two blinks, a timer looks after
+        // it now and then: the processor and the screen rest in between.
+        let slow = active && tick && !moving && flags & 32 != 0
+        if later != nil, !slow {
+            later?.invalidate()
+            later = nil
+            lastTime = nil
+        }
+        if slow || !active || !(tick || moving) {
             display?.invalidate()
             display = nil
-            lastTime = nil
+            if !slow { lastTime = nil }
+            else if later == nil {
+                let timer = Timer(timeInterval: 0.08, repeats: false) { [weak self] _ in
+                    guard let self else { return }
+                    self.later = nil
+                    let now = CACurrentMediaTime()
+                    let dt = min(0.1, max(0, now - (self.lastTime ?? now)))
+                    self.lastTime = now
+                    self.send(.tick, a: dt * 1000)
+                }
+                timer.tolerance = 0.01
+                RunLoop.main.add(timer, forMode: .common)
+                later = timer
+            }
         } else if display == nil {
             let link = CADisplayLink(target: self, selector: #selector(advance))
             if let maximum = window?.windowScene?.screen.maximumFramesPerSecond, maximum > 60 {

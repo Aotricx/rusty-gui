@@ -1,7 +1,7 @@
 use super::{Glide, give, taken};
 use crate::{
     AccessAction, Animated, Canvas, Constraints, Easing, Event, EventResponse, Key, LayoutNode,
-    Pace, ProgressRing, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    Pace, ProgressRing, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
     platform::{Haptic, haptic},
 };
 
@@ -91,6 +91,12 @@ impl<W: Widget> PullToRefresh<W> {
     }
 }
 
+/// The ring turns in a calm theme too: one that stands still looks like a list that hangs.
+fn turning(ctx: &UiContext<'_>) -> Theme {
+    let mut theme = ctx.theme.clone();
+    theme.motion.lively = !theme.motion.reduced;
+    theme
+}
 /// The height the ring takes while content loads.
 fn room(ctx: &UiContext<'_>) -> f32 {
     ctx.theme.control_heights.touch + ctx.theme.spacing.s1
@@ -122,7 +128,12 @@ impl<W: Widget> Widget for PullToRefresh<W> {
             let x = r.center().x - side * 0.5;
             // It comes out from under the edge with the content and stays in the middle of the gap.
             let y = r.y + (down - side) * 0.5;
-            all.push(self.ring.layout(Rect::new(x, y, side, side), ctx));
+            let theme = turning(ctx);
+            let ctx = UiContext {
+                theme: &theme,
+                ..*ctx
+            };
+            all.push(self.ring.layout(Rect::new(x, y, side, side), &ctx));
         }
         LayoutNode::new(self.id(), "PullToRefresh", WidgetRole::Container, r).with_children(all)
     }
@@ -149,7 +160,12 @@ impl<W: Widget> Widget for PullToRefresh<W> {
             let more = self.shown.advance(dt_ms, &ctx.theme.motion);
             let mut response = self.child.handle_event(e, ctx);
             if self.refreshing {
-                response = response.merge(self.ring.handle_event(e, ctx));
+                let theme = turning(ctx);
+                let ctx = UiContext {
+                    theme: &theme,
+                    ..*ctx
+                };
+                response = response.merge(self.ring.handle_event(e, &ctx));
             }
             response.needs_repaint |= moved;
             response.request_tick |= more;

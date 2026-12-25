@@ -613,3 +613,34 @@ fn the_words_of_a_bubble_are_words_from_its_first_frame() {
         fading.iter().map(|c| c.0).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_phone_rests_between_two_blinks_and_not_while_something_moves() {
+    fn wakes(widget: impl Widget, id: Option<WidgetId>) -> (f32, i32, i32) {
+        let mut app = PortableHost::new(widget, Theme::default_light());
+        app.resize(300., 100., 2., true);
+        app.host.focused = id;
+        app.event(15, 0., 0., 0., 0., 0);
+        app.frame();
+        let (mut time, mut ticks, mut painted) = (0f32, 0, 0);
+        let mut flags = app.event(0, 0., 0., 16., 0., 0);
+        while time < 5300. && flags & 4 != 0 {
+            let dt = if flags & 32 != 0 { 80. } else { 16. };
+            flags = app.event(0, 0., 0., dt, 0., 0);
+            painted += i32::from(flags & 2 != 0);
+            app.frame();
+            time += dt;
+            ticks += 1;
+        }
+        (time, ticks, painted)
+    }
+    let field = TextBox::new();
+    let id = field.id();
+    let (time, ticks, painted) = wakes(field, Some(id));
+    assert!(time >= 5300. && ticks < 130, "{ticks} in {time} ms");
+    assert!((9..=11).contains(&painted), "it still blinks: {painted}");
+    let ring = ActivityIndicator::new(IndicatorStyle::Ring).with_animation(true);
+    let (time, ticks, painted) = wakes(ring, None);
+    assert!(ticks >= 331, "{ticks} in {time} ms");
+    assert_eq!(painted, ticks);
+}

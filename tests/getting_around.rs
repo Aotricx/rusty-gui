@@ -124,6 +124,11 @@ fn pulling_a_list_down_at_its_top_refreshes_it() {
     f.wait(40);
     let open = y_of(&f, "row 0").expect("the first row") - top;
     assert!((40.0..60.).contains(&open), "room for the ring: {open}");
+    f.app.frame();
+    let before = f.app.data().to_vec();
+    assert!(f.app.event(0, 0., 0., 100., 0., 0) & 6 == 6, "it goes on");
+    f.app.frame();
+    assert_ne!(f.app.data(), before, "the ring turns while it loads");
     f.change(|w, ctx| w.set_refreshing(false, ctx));
     f.settle();
     assert_eq!(y_of(&f, "row 0"), Some(top));

@@ -153,13 +153,19 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(document,'fullscreenchange',()=>{
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
-    let scheduled=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
+    let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let click, escapeTab=false, escapes=0, chord=0;
     let composition=false, editing=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
-        if(!(flags&6)||scheduled||disposed||document.hidden)return;
-        scheduled=requestAnimationFrame(frame);
+        if(resting&&(flags&38)!==36)rest();
+        if(!(flags&6)||scheduled||resting||disposed||document.hidden)return;
+        // While something only waits, such as a caret between two blinks, the page sleeps.
+        if((flags&38)===36)resting=setTimeout(()=>{resting=0;scheduled=requestAnimationFrame(frame);},80);
+        else scheduled=requestAnimationFrame(frame);
+    }
+    function rest(){
+        clearTimeout(resting);resting=last=0;
     }
     function send(kind,x=0,y=0,a=0,b=0,mods=0,text='') {
         try {return dispatch(kind,x,y,a,b,mods,text);}
@@ -224,8 +230,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         scheduled=0;
         if(disposed)return;
         try{
-            if(flags&4) flags=api.rg_event(0,0,0,last?Math.min(64,now-last):0,0,0);
-            draw(); last=scheduled?now:0;
+            if(flags&4) flags=api.rg_event(0,0,0,last?Math.min(100,now-last):0,0,0);
+            draw(); last=scheduled||resting?now:0;
         }catch(error){fail(error);}
     }
     let previousSize;
@@ -462,7 +468,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         stopInertia();drag=null;send(14);
     }});
     on(document,'visibilitychange',()=>{
-        if(document.hidden){stopInertia();cancelAnimationFrame(scheduled);scheduled=last=0;}
+        if(document.hidden){stopInertia();cancelAnimationFrame(scheduled);scheduled=0;rest();}
         else request();
     });
     on(window,'resize',resize);
@@ -478,7 +484,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     function destroy(){
         if(disposed)return;
         disposed=true;clearTimeout(wake);events.abort();observer.disconnect();clearTimeout(wheelEnd);
-        cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);
+        cancelAnimationFrame(scheduled);rest();cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
         finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
