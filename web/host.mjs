@@ -92,6 +92,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             const data=new Uint8Array(api.memory.buffer,ptr,len).slice();
             if(what===11)return void navigator.vibrate?.(id===0?4:id===4?[20,60,20]:12);
             if(what===12)return void window.open(decode(data),'_blank','noopener,noreferrer');
+            if(what===13)return void whole(id);
             if(what!==9)return requested(number,what,id,a,b,data);
             media.open(id,a,decode(data)).then(()=>answer(number,true,data),
                 error=>answer(number,false,encoder.encode(error.message)));
@@ -140,6 +141,18 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             (target===canvas || target===editor || target===surface)))return;
         try{f(e);}catch(error){fail(error);}
     },{...opts,signal:events.signal});
+    // A film takes the whole screen: 1 a wide one, 2 another, 0 when it is over. Where a browser has
+    // no such thing it fills the page.
+    let film=0;
+    function whole(kind) {
+        film=kind;
+        if(kind) root.requestFullscreen?.().then(()=>kind===1&&coarse.matches&&screen.orientation?.lock?.('landscape')).catch(()=>{});
+        else if(document.fullscreenElement===root) document.exitFullscreen().catch(()=>{});
+    }
+    // The person left it with a key or a gesture of the browser.
+    on(document,'fullscreenchange',()=>{
+        if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
+    });
     let scheduled=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let click, escapeTab=false, escapes=0, chord=0;
     let composition=false, editing=false, drag, inertia=0;

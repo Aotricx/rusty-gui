@@ -39,6 +39,8 @@ pub(crate) struct Media {
     opened: bool,
     file: PickedFile,
     work: Work,
+    /// The film has the whole window.
+    pub(super) whole: bool,
 }
 impl Media {
     pub(super) fn new() -> Self {
@@ -54,6 +56,7 @@ impl Media {
             opened: false,
             file: sample::film(),
             work: Work::Idle,
+            whole: false,
         };
         media.rest("A sample");
         media
@@ -91,6 +94,7 @@ impl Media {
                 player.with_full_screen()
             };
         }
+        self.whole = false;
         self.file = file;
         self.progress.set_value(0.);
         self.rest("Chosen");
@@ -123,7 +127,11 @@ impl Media {
     }
     /// After every event. Whether there is something to wait for.
     pub(super) fn go_on(&mut self) -> bool {
-        while self.player.take_event().is_some() {}
+        while let Some(event) = self.player.take_event() {
+            if let MediaPlayerEvent::FullScreen(on) = event {
+                self.whole = on;
+            }
+        }
         while self.paper.take_event().is_some() {}
         if let Some(files) = self.zone.take_dropped() {
             self.take(files.into_files());

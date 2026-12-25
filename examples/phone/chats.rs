@@ -1,5 +1,5 @@
 //! The list of chats, and one of them.
-use crate::parts::{Ask, Post, watch};
+use super::parts::{Ask, Post, watch};
 use rusty_gui::{AccessAction, AccessRole, Semantics, font, prelude::*};
 
 pub struct Chat {

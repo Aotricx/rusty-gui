@@ -1009,6 +1009,10 @@ pub(crate) trait Model {
     fn adjust(&mut self, _key: u64, _up: bool, _ctx: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED
     }
+    /// The gesture of a phone that goes back, on a widget whose semantics offer it.
+    fn leave(&mut self, _ctx: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
     /// The text of field `key` changed.
     fn edited(&mut self, _key: u64, _ctx: &UiContext<'_>) {}
     /// Whether a running animation needs demand-driven ticks.
@@ -1252,6 +1256,12 @@ pub(crate) fn model_action<M: Model>(
     action: &AccessAction,
     ctx: &UiContext<'_>,
 ) -> EventResponse {
+    if let AccessAction::Back(phase) = action {
+        return match phase {
+            crate::BackPhase::Done if target == m.shell().id => m.leave(ctx),
+            _ => EventResponse::IGNORED,
+        };
+    }
     if let Some(i) = m.fields().iter().position(|f| f.input.id() == target) {
         let key = m.fields()[i].key;
         if m.shell().nav.stop(key).is_none() {

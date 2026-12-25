@@ -1377,6 +1377,18 @@ impl GalleryApp {
             _ => None,
         })
     }
+    /// The film while it has the whole window.
+    fn film(&mut self) -> Option<&mut MediaPlayer> {
+        let media = &mut self.samples.media;
+        media.whole.then_some(&mut media.player)
+    }
+    fn film_context<'a>(&'a self, host: &UiContext<'a>) -> UiContext<'a> {
+        UiContext {
+            theme: &self.active_theme,
+            focused: host.focused.map(|_| self.samples.media.player.id()),
+            ..*host
+        }
+    }
     fn sync_motion(&mut self, host: &UiContext<'_>) {
         self.active_theme.motion.reduced =
             host.theme.motion.reduced || self.samples.selector.selection().reduced_motion;
@@ -1690,6 +1702,9 @@ impl Widget for GalleryApp {
     }
     fn layout(&mut self, r: Rect, host: &UiContext<'_>) -> LayoutNode {
         self.sync_motion(host);
+        if let Some(film) = self.film() {
+            return film.layout(r.inflate(r.x.min(r.y)), host);
+        }
         // The native widget host insets its root on all sides. Own the full
         // window, including that gutter, so sheets and scrims reach the edges.
         let screen = r.inflate(r.x.min(r.y));
@@ -1906,6 +1921,9 @@ impl Widget for GalleryApp {
             focused: self.focused(),
             ..*host
         };
+        if self.samples.media.whole {
+            return self.samples.media.player.paint(c, &self.film_context(host));
+        }
         let t = ctx.theme;
         // Fill rather than clear so a recorded gallery stays capturable as a reusable fragment.
         c.fill_rect(c.current_clip(), t.palette.bg);
@@ -1964,6 +1982,16 @@ impl Widget for GalleryApp {
     ) -> EventResponse {
         self.sync_motion(host);
         let page = self.page();
+        let film = self.film_context(host).focused;
+        if let Some(player) = self.film() {
+            let sub = UiContext {
+                focused: film,
+                ..*host
+            };
+            let response = player.handle_accessibility_action(target, action, &sub);
+            self.samples.media.go_on();
+            return response.merge(EventResponse::HANDLED_REPAINT);
+        }
         let ctx = &UiContext {
             theme: &self.active_theme,
             ..*host
@@ -2023,6 +2051,16 @@ impl Widget for GalleryApp {
             focused: self.focused(),
             ..*host
         };
+        if self.samples.media.whole {
+            let film = UiContext {
+                focused: host.focused.map(|_| self.samples.media.player.id()),
+                ..*ctx
+            };
+            let mut response = self.samples.media.player.handle_event(e, &film);
+            response.request_tick |= self.samples.media.go_on();
+            response.needs_repaint |= !self.samples.media.whole;
+            return response;
+        }
         if self.dialog.is_open() || self.sheet.is_open() {
             let response = if self.dialog.is_open() {
                 self.dialog.handle_event(e, ctx)

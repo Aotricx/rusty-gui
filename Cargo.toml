@@ -45,3 +45,7 @@ expect_used = "warn"
 [[example]]
 name = "portable"
 crate-type = ["staticlib"]
+
+[[example]]
+name = "portable_phone"
+crate-type = ["staticlib"]

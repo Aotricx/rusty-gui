@@ -29,7 +29,12 @@ public final class GalleryActivity extends Activity {
         else getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
+        // What the new program asks for is not for the view of an activity that is about to go.
+        Native.host = null;
         instance = Native.init(dark, !ValueAnimator.areAnimatorsEnabled(), route(getIntent()));
+        // Android ends an app it needs the memory of. A person comes back to the page they left.
+        byte[] open = saved == null ? null : saved.getByteArray("open");
+        if (open != null) Native.event(Native.RESTORE, 0, 0, 0, 0, 0, open);
         root = new FrameLayout(this);
         getWindow().setBackgroundDrawable(null);
         // Films lie under the window. Choosing this later would make the first one flash.
@@ -92,14 +97,41 @@ public final class GalleryActivity extends Activity {
         }
     }
 
-    // Where the application starts, such as the page of a link.
+    // Where the application starts, such as the page of a link or of a notification.
     private static byte[] route(android.content.Intent intent) {
         String route = intent.getStringExtra("route");
+        android.net.Uri link = intent.getData();
+        if (route == null && link != null) route = link.toString().replaceFirst("^[^:]*:(//)?", "");
         return (route == null ? "" : route).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // The app is open already.
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        byte[] to = route(intent);
+        if (to.length > 0) host.route(to);
     }
 
     @Override protected void onActivityResult(int request, int code, android.content.Intent data) {
         host.files.result(request, code, data);
+    }
+
+    /** A film takes the whole screen: 1 a wide one, 2 another, 0 when it is over. */
+    void whole(int film) {
+        // A small screen turns for a wide film, also while turning is switched off.
+        boolean turns = film == 1 && getResources().getConfiguration().smallestScreenWidthDp < 600;
+        setRequestedOrientation(turns ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        View all = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController bars = getWindow().getInsetsController();
+            bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (film != 0) bars.hide(WindowInsets.Type.systemBars()); else bars.show(WindowInsets.Type.systemBars());
+        } else {
+            int hidden = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            int now = all.getSystemUiVisibility();
+            all.setSystemUiVisibility(film != 0 ? now | hidden : now & ~hidden);
+        }
     }
 
     void colors(int background) {
@@ -120,6 +152,11 @@ public final class GalleryActivity extends Activity {
         super.onConfigurationChanged(config);
         dress();
         host.reconfigure();
+    }
+    @Override protected void onSaveInstanceState(Bundle to) {
+        super.onSaveInstanceState(to);
+        byte[] open = Native.save();
+        if (open != null && open.length > 0) to.putByteArray("open", open);
     }
     @Override protected void onPause() { host.pause(); super.onPause(); }
     @Override protected void onResume() { super.onResume(); host.resume(); }

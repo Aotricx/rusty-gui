@@ -65,7 +65,7 @@ impl SwipeAction {
     fn colors(&self, t: &Theme, down: bool) -> (Color, Color) {
         let p = &t.palette;
         let bg = match self.tone {
-            SwipeTone::Neutral => p.surface_control,
+            SwipeTone::Neutral => p.surface_sunken.mix(p.text, 0.14),
             SwipeTone::Danger => p.danger,
         };
         let bg = if down { bg.mix(p.text, 0.12) } else { bg };
@@ -103,6 +103,14 @@ pub struct SwipeActions<W> {
     closing: bool,
     done: Option<(SwipeSide, usize)>,
     bounds: Rect,
+}
+
+impl<W> Drop for SwipeActions<W> {
+    fn drop(&mut self) {
+        if OPEN.get() == Some(self.key) {
+            OPEN.set(None);
+        }
+    }
 }
 
 impl<W: Widget> SwipeActions<W> {
@@ -168,11 +176,18 @@ impl<W: Widget> SwipeActions<W> {
         self.armed = false;
         if to != 0. {
             OPEN.set(Some(self.key));
+        } else {
+            self.forget();
         }
         self.at.set_target(to, &ctx.theme.motion);
         EventResponse {
             request_tick: self.at.active(),
             ..EventResponse::HANDLED_REPAINT
+        }
+    }
+    fn forget(&self) {
+        if OPEN.get() == Some(self.key) {
+            OPEN.set(None);
         }
     }
     fn side(&self) -> Option<SwipeSide> {
@@ -333,6 +348,22 @@ impl<W: Widget> SwipeActions<W> {
                 self.down = self.action_at(pos, ctx.theme);
                 self.closing = self.down.is_none();
                 return EventResponse::HANDLED_REPAINT;
+            }
+            // While another row stands open, a tap on this one only closes that.
+            Event::PointerDown { pos, .. }
+                if OPEN.get().is_some_and(|key| key != self.key)
+                    && self.bounds.contains_half_open(pos) =>
+            {
+                OPEN.set(None);
+                self.closing = true;
+                return EventResponse {
+                    request_tick: true,
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::FocusLost if self.side().is_some() => {
+                let lost = self.child.handle_event(e, ctx);
+                return self.close(ctx).merge(lost);
             }
             Event::PointerMove(_) if self.down.is_some() || self.closing => {
                 return EventResponse {

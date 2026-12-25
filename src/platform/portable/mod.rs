@@ -293,6 +293,7 @@ pub struct PortableHost<W: Widget> {
     appearance: Option<fn(&mut W, Appearance) -> Theme>,
     save: Option<fn(&mut W) -> String>,
     restore: Option<fn(&mut W, &str)>,
+    route: Option<fn(&mut W, &str)>,
     saved: String,
     touch: touch::Touch,
     safe: Insets,
@@ -333,6 +334,7 @@ impl<W: Widget> PortableHost<W> {
             appearance: None,
             save: None,
             restore: None,
+            route: None,
             saved: String::new(),
             touch: touch::Touch::default(),
             safe: Insets::ZERO,
@@ -361,6 +363,14 @@ impl<W: Widget> PortableHost<W> {
     #[must_use]
     pub fn on_save(mut self, save: fn(&mut W) -> String, restore: fn(&mut W, &str)) -> Self {
         (self.save, self.restore) = (Some(save), Some(restore));
+        self
+    }
+    /// Goes where a link or a notification leads while the application is open already. The words are
+    /// those a new start would get as its route. Anybody can make a link, so take them for a place to
+    /// show and never for an order.
+    #[must_use]
+    pub fn on_route(mut self, route: fn(&mut W, &str)) -> Self {
+        self.route = Some(route);
         self
     }
     /// Asks the application for the words that bring it back here. Empty without
@@ -618,6 +628,12 @@ impl<W: Widget> PortableHost<W> {
                 };
                 self.access_dirty = true;
                 self.host.perform_accessibility_action(id, &action)
+            }
+            37 => {
+                if let Some(route) = self.route {
+                    route(&mut self.host.widget, &text);
+                }
+                EventResponse::HANDLED_REPAINT
             }
             36 => {
                 if let Some(restore) = self.restore {

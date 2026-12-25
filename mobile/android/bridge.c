@@ -150,6 +150,14 @@ JNIEXPORT jbyteArray JNICALL NATIVE(clipboard)(JNIEnv *env, jclass cls UNUSED) {
     return copy_bytes(env, rg_clip(), rg_clip_size());
 }
 
+extern int rg_save(void);
+extern const uint8_t *rg_saved(void);
+
+JNIEXPORT jbyteArray JNICALL NATIVE(save)(JNIEnv *env, jclass cls UNUSED) {
+    int size = rg_save();
+    return copy_bytes(env, rg_saved(), size);
+}
+
 extern int rg_access_revision(void), rg_texture_size(int);
 extern const uint8_t *rg_texture(int);
 

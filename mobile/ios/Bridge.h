@@ -17,6 +17,9 @@ int32_t rg_access_size(void);
 const uint8_t *rg_access(void);
 int32_t rg_clip_size(void);
 const uint8_t *rg_clip(void);
+// What is open, for a start after the system ended the app: a size, then the bytes.
+int32_t rg_save(void);
+const uint8_t *rg_saved(void);
 void rg_destroy(void);
 float rg_caret(int32_t axis);
 const uint8_t *rg_texture(uint32_t id);

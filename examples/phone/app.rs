@@ -1,5 +1,5 @@
 //! The places of the app, and the pages that lie over them.
-use crate::{
+use super::{
     chats::{Chat, Talk, chats, rows},
     parts::{Ask, Place, Post, Shared},
     places,
@@ -21,8 +21,11 @@ struct Home {
     parts: [Rect; 3],
 }
 const PLACES: [&str; 4] = ["chats", "watch", "pictures", "settings"];
-/// From here on a chat stands beside the list.
-const WIDE: f32 = 700.;
+/// Whether a chat stands beside the list. A phone on its side is wide too, but too low for a bar at
+/// the side of two columns.
+fn wide(size: Size) -> bool {
+    size.width >= 700. && size.height >= 500.
+}
 
 impl Home {
     fn part(&mut self, i: usize) -> Option<&mut dyn Widget> {
@@ -67,7 +70,7 @@ impl Widget for Home {
         c.constrain(Size::new(c.max_width, c.max_height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let wide = r.width >= WIDE;
+        let wide = wide(r.size());
         self.bar.set_upright(wide);
         let bar = self.bar.measure(Constraints::loose(r.size()), ctx);
         self.parts = if wide {
@@ -179,6 +182,9 @@ impl Widget for Home {
 }
 
 pub struct PhoneApp {
+    film: Shared<MediaPlayer>,
+    /// The film has the whole screen.
+    whole: bool,
     stack: PageStack,
     home: Shared<Home>,
     list: Shared<List>,
@@ -194,12 +200,13 @@ pub struct PhoneApp {
     draft: String,
     /// It was open before, so it does not come in again.
     back_here: bool,
-    width: f32,
+    size: Size,
 }
 
 impl PhoneApp {
     pub fn new(plays: bool) -> Self {
         let post = Post::default();
+        let (film, watching) = places::watching(plays);
         let chats: Vec<_> = chats().into_iter().enumerate().collect();
         let all = Scrollable::new(rows(&chats, &post));
         let list = Shared::new(Place::new("Chats", PullToRefresh::new(all)));
@@ -215,7 +222,7 @@ impl PhoneApp {
             bar,
             chats: list.clone(),
             others: [
-                Box::new(places::watching(plays)),
+                Box::new(watching),
                 Box::new(places::pictures(&post)),
                 Box::new(places::settings(&post)),
             ],
@@ -224,6 +231,8 @@ impl PhoneApp {
             parts: [Rect::ZERO; 3],
         });
         Self {
+            film,
+            whole: false,
             stack: PageStack::new(home.clone()),
             home,
             list,
@@ -238,7 +247,7 @@ impl PhoneApp {
             start: String::new(),
             draft: String::new(),
             back_here: false,
-            width: 0.,
+            size: Size::ZERO,
         }
     }
     /// Begins at `route`: `watch`, `pictures`, `settings`, `chat`, `album` or `ask`.
@@ -264,6 +273,8 @@ impl PhoneApp {
         let place = PLACES.iter().position(|name| *name == start);
         if let Some(place) = place {
             self.home.with(|h| h.bar.select(place, ctx));
+            self.stack.pop(ctx);
+            self.talk = None;
         }
         // A chat that was open before the system ended the app.
         if let Some((key, draft)) = start.strip_prefix("chat ").and_then(|s| s.split_once('\n')) {
@@ -278,6 +289,12 @@ impl PhoneApp {
             _ => {}
         }
     }
+    fn film_context<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
+        UiContext {
+            focused: ctx.focused.map(|_| self.film.id()),
+            ..*ctx
+        }
+    }
     fn relist(&mut self) {
         let news = self.chats.iter().filter(|c| c.1.unread).count();
         let all = rows(&self.chats, &self.post);
@@ -290,7 +307,7 @@ impl PhoneApp {
     }
     fn settle(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let mut response = EventResponse::IGNORED;
-        if !self.start.is_empty() && self.width > 0. {
+        if !self.start.is_empty() && self.size.width > 0. {
             self.begin(ctx);
         }
         while let Some(ask) = self.post.take() {
@@ -302,7 +319,7 @@ impl PhoneApp {
                     let (name, talk) = (chat.name, Shared::new(Talk::new(chat)));
                     talk.with(|t| t.set_draft(&std::mem::take(&mut self.draft)));
                     self.relist();
-                    if self.width >= WIDE {
+                    if wide(self.size) {
                         self.home.with(|h| h.beside = Some((key, talk)));
                     } else {
                         self.talk = Some((key, talk.clone()));
@@ -332,7 +349,7 @@ impl PhoneApp {
             }
         }
         // Turned upright, the chat beside the list becomes a page of its own.
-        if self.width > 0. && self.width < WIDE {
+        if self.size.width > 0. && !wide(self.size) {
             if let Some((key, talk)) = self.home.with(|h| h.beside.take()) {
                 let name = self.chat(key).map_or("", |c| c.name);
                 self.talk = Some((key, talk.clone()));
@@ -343,6 +360,12 @@ impl PhoneApp {
             self.talk = None;
         }
         self.ask.take_result();
+        while let Some(event) = self.film.with(MediaPlayer::take_event) {
+            if let MediaPlayerEvent::FullScreen(on) = event {
+                self.whole = on;
+                response = response.merge(EventResponse::HANDLED_REPAINT);
+            }
+        }
         if self.list.with(|l| l.child.take_request()) {
             self.loading = Some(0.);
         }
@@ -372,6 +395,7 @@ impl Widget for PhoneApp {
     fn wants_tick(&self) -> bool {
         !self.start.is_empty()
             || self.loading.is_some()
+            || self.film.wants_tick()
             || self.stack.wants_tick()
             || self.ask.wants_tick()
     }
@@ -379,7 +403,10 @@ impl Widget for PhoneApp {
         c.constrain(Size::new(c.max_width, c.max_height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        self.width = r.width;
+        if self.whole {
+            return self.film.layout(r, ctx);
+        }
+        self.size = r.size();
         let mut root = LayoutNode::new(WidgetId::next(), "Pocket", WidgetRole::Container, r)
             .with_children(vec![self.stack.layout(r, ctx)]);
         if self.ask.is_open() {
@@ -388,6 +415,9 @@ impl Widget for PhoneApp {
         root
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if self.whole {
+            return self.film.paint(c, &self.film_context(ctx));
+        }
         self.stack.paint(c, ctx);
         self.ask.paint(c, ctx);
     }
@@ -398,6 +428,10 @@ impl Widget for PhoneApp {
         self.stack.ime_cursor_rect(ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self.whole {
+            let response = self.film.handle_event(e, &self.film_context(ctx));
+            return response.merge(self.settle(e, ctx));
+        }
         let sheet = UiContext {
             focused: ctx.focused.map(|_| self.ask.id()),
             ..*ctx
@@ -414,6 +448,11 @@ impl Widget for PhoneApp {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if self.whole {
+            let sub = self.film_context(ctx);
+            let response = self.film.handle_accessibility_action(target, action, &sub);
+            return response.merge(self.settle(&Event::Wake, ctx));
+        }
         let mut response = self.ask.handle_accessibility_action(target, action, ctx);
         if !response.handled && !self.ask.is_open() {
             response = self.stack.handle_accessibility_action(target, action, ctx);

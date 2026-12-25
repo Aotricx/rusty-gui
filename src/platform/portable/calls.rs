@@ -35,6 +35,9 @@ pub(crate) enum Ask {
     Haptic = 11,
     /// Open the address in the data, in the app of the system for it.
     Open = 12,
+    /// A film takes the whole screen: `id` is 1 for one that is wider than high, 2 for another and 0
+    /// when it is over. Has no answer.
+    Screen = 13,
 }
 
 /// Hands one request to the host: its number, what it asks for, the id of what it is about, two

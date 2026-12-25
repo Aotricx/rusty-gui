@@ -91,6 +91,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
             case 10: films.title(id, text); break;
             case 11: fingers.haptic(id); break;
             case 12: activity.open(text); break;
+            case 13: activity.whole(id); break;
             default: answer.give(false, "This app cannot do that.".getBytes(StandardCharsets.UTF_8));
         }
     }
@@ -178,6 +179,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
         }
         return accept(Native.event(kind, x, y, a, b, mods, bytes));
     }
+    void route(byte[] to) { accept(Native.event(ROUTE, 0, 0, 0, 0, 0, to)); }
     boolean simple(int kind) { return send(kind, 0, 0, 0, 0, 0, null); }
     boolean key(int kind, String name, int mods) { return send(kind, 0, 0, 0, 0, mods, name); }
     boolean text(int kind, CharSequence text) { return key(kind, text.toString(), 0); }

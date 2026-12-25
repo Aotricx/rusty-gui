@@ -76,13 +76,13 @@ fn desktop(film: &Fake) -> Host {
     film.told();
     h
 }
-fn place(h: &mut Host, label: &str) -> Rect {
-    fn find(n: &LayoutNode, label: &str) -> Option<Rect> {
-        if n.label == label {
-            return Some(n.bounds);
-        }
-        n.children.iter().find_map(|c| find(c, label))
+fn find(n: &LayoutNode, label: &str) -> Option<Rect> {
+    if n.label == label {
+        return Some(n.bounds);
     }
+    n.children.iter().find_map(|c| find(c, label))
+}
+fn place(h: &mut Host, label: &str) -> Rect {
     let root = h.layout();
     find(&root, label).unwrap_or_else(|| panic!("{label} is not there: {root:#?}"))
 }
@@ -175,6 +175,39 @@ fn a_press_on_the_button_or_the_picture_starts_and_stops() {
     assert_eq!(h.widget.take_event(), Some(MediaPlayerEvent::Ended));
     click(&mut h, "Play again");
     assert_eq!(film.told(), [PlayerCommand::Play]);
+}
+
+#[test]
+fn on_the_whole_screen_of_a_phone_the_controls_go_and_a_touch_brings_them_back() {
+    let film = Fake::film();
+    let player = MediaPlayer::new("Reef", film.clone()).with_full_screen();
+    let mut h = mount(player, Theme::default_dark(), 800, 360, true);
+    click(&mut h, "Full screen");
+    let event = h.widget.take_event();
+    assert_eq!(event, Some(MediaPlayerEvent::FullScreen(true)));
+    click(&mut h, "Play");
+    film.told();
+    let shown = |h: &mut HeadlessHost<MediaPlayer>| find(&h.layout(), "Pause").is_some();
+    h.dispatch(&Event::Tick { dt_ms: 2000. });
+    assert!(shown(&mut h));
+    h.dispatch(&Event::Tick { dt_ms: 2000. });
+    assert!(!shown(&mut h), "nobody touched them");
+    assert!(h.audit().is_empty(), "{:#?}", h.audit());
+    let picture = Point::new(400., 100.);
+    for back in [true, false] {
+        pointer(&mut h, picture, true);
+        pointer(&mut h, picture, false);
+        assert_eq!(shown(&mut h), back);
+    }
+    let stopped = film.told().contains(&PlayerCommand::Pause);
+    assert!(!stopped, "it plays on");
+    h.widget.pause();
+    h.dispatch(&Event::Tick { dt_ms: 16. });
+    h.dispatch(&Event::Tick { dt_ms: 5000. });
+    assert!(
+        find(&h.layout(), "Play").is_some(),
+        "a film that stands has them"
+    );
 }
 
 #[test]

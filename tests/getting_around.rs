@@ -189,6 +189,28 @@ fn a_row_swiped_aside_shows_its_actions() {
 }
 
 #[test]
+fn while_a_row_stands_open_a_tap_on_another_only_closes_it() {
+    let (mut one, mut other) = (
+        Finger::new(row(), TouchFeel::Android),
+        Finger::new(row(), TouchFeel::Android),
+    );
+    one.down(300., 300.);
+    one.pull(-120., 0.);
+    one.settle();
+    assert!(one.app.host.widget.open_side().is_some());
+    other.tap(200., 300.);
+    other.wait(8);
+    assert!(!other.app.host.widget.child.was_clicked());
+    one.app.resize(390., 700., 3., true);
+    one.app.frame();
+    one.settle();
+    assert_eq!(one.app.host.widget.open_side(), None);
+    other.tap(200., 300.);
+    other.wait(8);
+    assert!(other.app.host.widget.child.was_clicked());
+}
+
+#[test]
 fn swiping_a_row_all_the_way_takes_its_outer_action() {
     let mut f = Finger::new(row(), TouchFeel::Android);
     f.down(350., 300.);

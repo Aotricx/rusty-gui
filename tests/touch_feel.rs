@@ -137,6 +137,20 @@ fn a_thrown_list_goes_on_slows_down_and_a_touch_only_stops_it() {
 }
 
 #[test]
+fn a_button_looks_as_before_once_the_finger_is_gone() {
+    let mut f = Finger::new(Scrollable::new(Button::new("Play")), TouchFeel::Android);
+    f.tap(20., 20.);
+    f.settle();
+    let after = f.app.data().to_vec();
+    f.app.event(1, 380., 500., 0., 0., 0);
+    f.app.event(1, -1., -1., 0., 0., 0);
+    f.app.resize(390., 600., 3., true);
+    f.app.frame();
+    assert!(f.app.host.widget.child.was_clicked());
+    assert_eq!(f.app.data(), after);
+}
+
+#[test]
 fn content_pulled_past_its_end_gives_way_and_comes_back() {
     for feel in BOTH {
         let (mut f, _) = rows(feel);

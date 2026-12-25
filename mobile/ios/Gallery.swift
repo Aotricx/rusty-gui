@@ -10,9 +10,29 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = Controller()
+        let controller = Controller()
+        let before = session.stateRestorationActivity?.userInfo?["open"] as? String
+        controller.surface.saved = before
+        controller.surface.link = options.urlContexts.first.map { route(of: $0.url) }
+        window.rootViewController = controller
         self.window = window
         window.makeKeyAndVisible()
+    }
+
+    // A link to this app, or a notification that carries one, while it is open.
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let link = contexts.first { surface?.send(.route, text: route(of: link.url)) }
+    }
+    private func route(of link: URL) -> String {
+        link.absoluteString.replacingOccurrences(of: "^[^:]*:(//)?", with: "", options: .regularExpression)
+    }
+
+    // The system ends an app it needs the memory of. A person comes back to the page they left.
+    func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
+        guard let open = surface?.save() else { return nil }
+        let activity = NSUserActivity(activityType: "\(Bundle.main.bundleIdentifier ?? "app").open")
+        activity.addUserInfoEntries(from: ["open": open])
+        return activity
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) { surface?.resume() }
@@ -30,6 +50,23 @@ final class Controller: UIViewController {
     func setStatus(dark: Bool) {
         status = dark ? .lightContent : .darkContent
         setNeedsStatusBarAppearanceUpdate()
+    }
+    // A film takes the whole screen: 1 a wide one, 2 another, 0 when it is over. A phone turns for a
+    // wide one, also while turning is locked.
+    private var film: UInt32 = 0
+    func whole(film: UInt32) {
+        self.film = film
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        guard traitCollection.userInterfaceIdiom == .phone, let scene = view.window?.windowScene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: supportedInterfaceOrientations))
+    }
+    override var prefersStatusBarHidden: Bool { film != 0 }
+    override var prefersHomeIndicatorAutoHidden: Bool { film != 0 }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        guard traitCollection.userInterfaceIdiom == .phone else { return .all }
+        return film == 1 ? .landscape : .allButUpsideDown
     }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -120,15 +157,28 @@ final class Surface: UIView {
     }
     required init?(coder: NSCoder) { nil }
 
+    /// The link that started the app.
+    var link: String?
+    /// What was open when the system ended the app.
+    var saved: String?
+    func save() -> String? {
+        guard initialized else { return nil }
+        let size = Int(rg_save())
+        guard size > 0, let data = rg_saved() else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: data, count: size), as: UTF8.self)
+    }
+
     func resume() {
         active = true
         if !initialized {
             connect()
-            begin(at: UserDefaults.standard.string(forKey: "route") ?? "")
+            begin(at: link ?? UserDefaults.standard.string(forKey: "route") ?? "")
             rg_init(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
                     UIAccessibility.isReduceMotionEnabled ? 1 : 0)
             rg_touch_feel(0)
             initialized = true
+            if let saved { send(.restore, text: saved) }
+            saved = nil
             watchKeyboard()
             appear()
             resize()
@@ -174,7 +224,7 @@ final class Surface: UIView {
         surround()
     }
 
-    // Where the application starts, such as the page of a link. For a test it is a launch argument.
+    // Where the application starts: the page of a link, or for a test a launch argument.
     private func begin(at route: String) {
         let bytes = Array(route.utf8)
         if !bytes.isEmpty, let to = rg_route(UInt32(bytes.count)) {

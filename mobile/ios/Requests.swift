@@ -48,6 +48,7 @@ extension Surface {
         case 10: films.title(id, text())
         case 11: haptic(id)
         case 12: if let url = URL(string: text()) { UIApplication.shared.open(url) }
+        case 13: (window?.rootViewController as? Controller)?.whole(film: id)
         default: answer(.failure(Files.Trouble("This app cannot do that.")))
         }
     }

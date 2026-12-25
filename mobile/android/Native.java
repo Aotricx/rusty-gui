@@ -27,13 +27,14 @@ final class Native {
     static native byte[] document();
     static native boolean upload(android.graphics.Bitmap target, int id, ByteBuffer data, int offset);
     static native byte[] clipboard();
+    static native byte[] save();
 
     static final int HANDLED = 1, DIRTY = 2, TICK = 4, EDITING = 8, COPIED = 16;
     static final int TICK_EVENT = 0, MOVE = 1, DOWN = 2, UP = 3, SCROLL = 4, BEGIN = 5, END = 6,
         KEY_DOWN = 7, KEY_UP = 8, INPUT = 9, IME_START = 10, PREEDIT = 11, COMMIT = 12,
         CANCEL = 13, BLUR = 14, FOCUS = 15, PRESS = 16, SET_TEXT = 17, CONTEXT = 18,
         MULTI = 19, REDUCED = 20, ACCESS_FOCUS = 21, MAGNIFY = 22, PASTE = 23, COPY = 24, CUT = 25,
-        WAKE = 28, PASTE_PIECE = 29, ANSWER = 30, APPEARANCE = 33, SELECT = 34;
+        WAKE = 28, PASTE_PIECE = 29, ANSWER = 30, APPEARANCE = 33, SELECT = 34, RESTORE = 36, ROUTE = 37;
 
     // One surface is live per UI thread. The newest one answers.
     static RustView host;
@@ -41,8 +42,12 @@ final class Native {
 
     // From Rust, on the UI thread. It may not be entered again before this has returned.
     static void asked(int number, int what, int id, double a, double b, byte[] data) {
-        RustView view = host;
-        ui.post(() -> { if (view != null) view.asked(number, what, id, a, b, data); });
+        // While the program is made there is no view yet. It is there when this runs.
+        RustView then = host;
+        ui.post(() -> {
+            RustView view = then == null ? host : then;
+            if (view != null) view.asked(number, what, id, a, b, data);
+        });
     }
     static double played(int id, int what, double value) { return host == null ? 0 : host.films.act(id, what, value); }
     // From any thread.

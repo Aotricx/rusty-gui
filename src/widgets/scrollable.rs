@@ -547,6 +547,8 @@ impl<W: Widget> Scrollable<W> {
                 }
                 self.captured = true;
                 self.child_drag = false;
+                // A finger comes down without having moved here, and has to be seen leaving.
+                self.inside = true;
             }
             Event::PointerMove(pos) => {
                 let was = self.inside;

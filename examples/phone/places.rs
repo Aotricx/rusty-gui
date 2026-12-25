@@ -1,6 +1,6 @@
 //! The film, the pictures and the settings.
-use crate::{
-    parts::{Ask, Place, Post, watch},
+use super::{
+    parts::{Ask, Place, Post, Shared, watch},
     sample, sound,
 };
 use rusty_gui::{
@@ -36,7 +36,7 @@ Then the sun comes over the hill.
 ";
 
 /// A film with captions, and a sound that goes on with the screen off.
-pub fn watching(plays: bool) -> impl Widget {
+pub fn watching(plays: bool) -> (Shared<MediaPlayer>, impl Widget) {
     let (film, tune) = if plays {
         let samples = sound::tune().repeat(8);
         let file = PickedFile::from_bytes("evening.wav", sound::wav(&samples));
@@ -50,10 +50,13 @@ pub fn watching(plays: bool) -> impl Widget {
             MediaPlayer::new("Evening tune", sample::Still::new(true, false)),
         )
     };
-    let film = film.with_captions("English", Captions::parse(WORDS));
+    let film = film
+        .with_captions("English", Captions::parse(WORDS))
+        .with_full_screen();
+    let film = Shared::new(film);
     let all = Column::new()
         .with_gap(16.)
-        .push_sized(film, wide())
+        .push_sized(film.clone(), wide())
         .push_sized(
             quiet("The words on the picture come from a file with captions."),
             wide(),
@@ -63,7 +66,7 @@ pub fn watching(plays: bool) -> impl Widget {
             quiet("This one plays on while the screen is off. Pause it from the lock screen."),
             wide(),
         );
-    Place::new("Watch", page(all))
+    (film, Place::new("Watch", page(all)))
 }
 
 /// Somewhere with hills, a sun and water, different for every number.

@@ -6,12 +6,13 @@ use super::{
     slider,
 };
 use crate::{
-    AccessRole, AccessValue, Canvas, CornerRadii, Event, EventResponse, IconName, Key, MouseButton,
-    Point, Rect, Semantics, UiContext,
+    AccessActionKind, AccessRole, AccessValue, Canvas, Color, CornerRadii, Event, EventResponse,
+    IconName, Key, MouseButton, Point, Rect, Semantics, UiContext,
     files::PickedFile,
     image::ImageData,
     input::CursorIcon,
     media::{Captions, Playback, Player, PlayerCommand, PlayerStage, PlayerStatus},
+    platform::portable::calls::{Ask, tell},
 };
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -24,17 +25,22 @@ const FULL: u64 = 6;
 /// Text that is only read aloud.
 const PICTURE: u64 = 7;
 const CAPTIONS: u64 = 8;
+const SHOW: u64 = 9;
 
 const RATES: [f32; 6] = [1., 1.25, 1.5, 2., 0.5, 0.75];
 const HOP: Duration = Duration::from_secs(5);
 /// A short wait is not worth a word.
 const PATIENCE_MS: f32 = 300.;
+/// How long the controls stay over a film that has the whole screen of a phone.
+const STAY_MS: f32 = 3000.;
 
 /// What the owner of a [`MediaPlayer`] may want to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaPlayerEvent {
     /// The person wants the whole screen, or to leave it. Give the widget all of the window and set
-    /// it with [`WindowAction::SetFullscreen`](crate::window::WindowAction::SetFullscreen).
+    /// it with [`WindowAction::SetFullscreen`](crate::window::WindowAction::SetFullscreen). On a phone
+    /// giving it the window is enough: the bars of the system go by themselves, a wide film turns
+    /// the screen, and the gesture that goes back leaves it.
     FullScreen(bool),
     /// It came to the end.
     Ended,
@@ -90,7 +96,11 @@ pub struct MediaPlayer {
     /// Running before the thumb was taken.
     resume: bool,
     waited: f32,
+    /// Since the controls over a film were touched, in ms.
+    idle: f32,
     stage: Rect,
+    /// Where the controls lie over the picture.
+    band: Rect,
     track: Rect,
     level: Rect,
     /// Room beside the lines for half a thumb.
@@ -137,7 +147,9 @@ impl MediaPlayer {
             held: None,
             resume: false,
             waited: 0.,
+            idle: 0.,
             stage: Rect::ZERO,
+            band: Rect::ZERO,
             track: Rect::ZERO,
             level: Rect::ZERO,
             edge: 0.,
@@ -239,7 +251,7 @@ impl MediaPlayer {
     }
     /// Says whether the owner shows it on the whole screen, after the window changed by itself.
     pub fn set_full_screen(&mut self, full: bool) {
-        self.full = full;
+        self.fill(full);
     }
     /// What it does, and how far it is.
     #[must_use]
@@ -379,9 +391,54 @@ impl MediaPlayer {
         if !self.full_button {
             return EventResponse::IGNORED;
         }
-        self.full = full;
+        self.fill(full);
         self.events.push_back(MediaPlayerEvent::FullScreen(full));
         EventResponse::HANDLED_REPAINT
+    }
+    fn fill(&mut self, full: bool) {
+        if full == self.full {
+            return;
+        }
+        self.full = full;
+        self.idle = 0.;
+        let how = match self.status.size {
+            _ if !full => 0,
+            Some((w, h)) if h >= w => 2,
+            _ => 1,
+        };
+        tell(Ask::Screen, how);
+    }
+    /// Whether the picture has the whole screen of a phone, with the controls over it.
+    fn immersed(&self, ctx: &UiContext<'_>) -> bool {
+        self.full && ctx.compact && self.has_picture()
+    }
+    /// Whether they went, since nobody needs them.
+    fn bare(&self, ctx: &UiContext<'_>) -> bool {
+        self.immersed(ctx) && self.running() && self.drag.is_none() && self.idle >= STAY_MS
+    }
+    /// The picture on all of the screen, and the controls at its lower edge.
+    fn draw_whole(&self, doc: &mut Doc, all: Rect, ctx: &UiContext<'_>) {
+        let (t, s) = (ctx.theme, ctx.theme.spacing);
+        doc.rect(all, 0., Some(Color::BLACK), None);
+        if self.bare(ctx) {
+            self.draw_stage(doc, all, all.height, ctx);
+            doc.stop(Stop::new(SHOW, all, "Show controls"));
+            return;
+        }
+        let safe = crate::overlay::safe_area();
+        let inner = all.inset(crate::Insets {
+            top: 0.,
+            right: safe.right + s.s2,
+            bottom: safe.bottom,
+            left: safe.left + s.s2,
+        });
+        let high = self.below(inner.width, ctx);
+        let y = (inner.bottom() - high).max(all.y);
+        self.draw_stage(doc, all, y - all.y, ctx);
+        let band = Rect::new(all.x, y, all.width, all.bottom() - y);
+        doc.rect(band, 0., Some(t.palette.surface), None);
+        let area = Rect::new(inner.x, y + s.s1, inner.width, high - s.s1 * 2.);
+        self.controls(doc, area, ctx);
     }
     /// Follows the pointer along the line or the volume.
     fn drag_to(&mut self, x: f32) {
@@ -445,16 +502,21 @@ impl MediaPlayer {
         })
     }
 
-    /// The picture, and what is said instead of one.
-    fn draw_stage(&self, doc: &mut Doc, stage: Rect, ctx: &UiContext<'_>) {
+    /// The picture, and what is said instead of one. The captions keep to the upper `clear` of it.
+    fn draw_stage(&self, doc: &mut Doc, stage: Rect, clear: f32, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let m = metrics(ctx);
-        doc.rect(stage, t.radii.md, Some(t.palette.surface_sunken), None);
+        let whole = self.immersed(ctx);
+        if !whole {
+            doc.rect(stage, t.radii.md, Some(t.palette.surface_sunken), None);
+        }
         if let Some(image) = &self.picture {
             let (w, h) = self.status.size.unwrap_or((image.width(), image.height()));
             let place = inside(stage, w as f32, h as f32);
             let image = image.clone();
-            let radii = if place.width >= stage.width - 1. && place.height >= stage.height - 1. {
+            let radii = if whole {
+                CornerRadii::ZERO
+            } else if place.width >= stage.width - 1. && place.height >= stage.height - 1. {
                 CornerRadii::all(t.radii.md)
             } else {
                 CornerRadii::ZERO
@@ -471,7 +533,8 @@ impl MediaPlayer {
         };
         let name = format!("Video: {}{kind}", self.title);
         doc.stop(Stop::new(PICTURE, stage, name).passive(AccessRole::Image));
-        self.draw_words(doc, stage, ctx);
+        let spoken = Rect::new(stage.x, stage.y, stage.width, clear);
+        self.draw_words(doc, spoken, ctx);
         let center = stage.center();
         let side = t.control_heights.touch.min(stage.height);
         let disc = Rect::new(center.x - side * 0.5, center.y - side * 0.5, side, side);
@@ -562,7 +625,7 @@ impl MediaPlayer {
         let gap = if ctx.compact { s.touch_gap } else { s.s1 };
         let usable = self.usable();
         // The line has a row of its own where a finger needs the room.
-        let own_row = two_rows(area.width, ctx);
+        let own_row = self.two_rows(area.width, ctx);
         let y = if own_row { area.y + h } else { area.y };
         let icon = |x: f32, key, icon, name: &str, short: &str| {
             Stop::new(key, Rect::new(x, y, h, h), name)
@@ -701,10 +764,16 @@ impl MediaPlayer {
                 .disabled(!movable),
         );
     }
+    /// Whether the line has a row of its own. A phone on its side has the width for one row, and
+    /// needs the height for the film.
+    fn two_rows(&self, width: f32, ctx: &UiContext<'_>) -> bool {
+        let narrow = width < ctx.theme.spacing.s8 * 13.;
+        narrow || (ctx.compact && !self.immersed(ctx))
+    }
     /// Everything around the picture.
     fn below(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
         let h = ctx.control_height();
-        let rows = if two_rows(width, ctx) { 2. } else { 1. };
+        let rows = if self.two_rows(width, ctx) { 2. } else { 1. };
         h * rows + ctx.theme.spacing.s1 * 2.
     }
     /// Above the controls of a sound.
@@ -725,9 +794,6 @@ fn ticking() -> EventResponse {
         request_tick: true,
         ..EventResponse::HANDLED_REPAINT
     }
-}
-fn two_rows(width: f32, ctx: &UiContext<'_>) -> bool {
-    ctx.compact || width < ctx.theme.spacing.s8 * 13.
 }
 /// `4:07`, with hours when the whole has them.
 fn clock(time: Duration, whole: Option<Duration>) -> String {
@@ -758,6 +824,12 @@ impl Model for MediaPlayer {
     }
     fn semantics(&self) -> Semantics {
         let s = Semantics::new(AccessRole::Group).named(&self.title);
+        // The gesture that goes back leaves the whole screen first.
+        let s = if self.full {
+            s.with_actions(&[AccessActionKind::Back])
+        } else {
+            s
+        };
         match &self.status.stage {
             PlayerStage::Failed(why) => s.described(why),
             _ => s,
@@ -775,6 +847,11 @@ impl Model for MediaPlayer {
     }
     fn build_bounded(&self, o: Point, width: f32, height: f32, ctx: &UiContext<'_>) -> Doc {
         let mut doc = Doc::new();
+        if self.immersed(ctx) {
+            self.draw_whole(&mut doc, Rect::new(o.x, o.y, width, height), ctx);
+            doc.height = height;
+            return doc;
+        }
         let t = ctx.theme;
         let below = self.below(width, ctx);
         let top = (height - below).max(0.);
@@ -782,7 +859,8 @@ impl Model for MediaPlayer {
         if self.has_picture() {
             // Too little room shows the controls alone.
             if top >= t.control_heights.touch {
-                self.draw_stage(&mut doc, Rect::new(o.x, o.y, width, top), ctx);
+                let stage = Rect::new(o.x, o.y, width, top);
+                self.draw_stage(&mut doc, stage, top, ctx);
             }
             y += top;
         } else {
@@ -810,6 +888,18 @@ impl Model for MediaPlayer {
         self.stage = of(PICTURE).unwrap_or(Rect::ZERO);
         self.track = of(TRACK).unwrap_or(Rect::ZERO);
         self.level = of(VOLUME).unwrap_or(Rect::ZERO);
+        let top = self.track.y.max(self.stage.y);
+        self.band = if self.track.is_empty() || !self.stage.contains_half_open(self.track.center())
+        {
+            Rect::ZERO
+        } else {
+            Rect::new(
+                self.stage.x,
+                top,
+                self.stage.width,
+                self.stage.bottom() - top,
+            )
+        };
     }
     fn activate(&mut self, key: u64, _: &UiContext<'_>) -> EventResponse {
         match key {
@@ -821,8 +911,16 @@ impl Model for MediaPlayer {
             }
             FULL => self.full_screen(!self.full),
             CAPTIONS => self.next_captions(),
+            SHOW => {
+                self.idle = 0.;
+                self.shell.nav.focus_on(PLAY);
+                EventResponse::HANDLED_REPAINT
+            }
             _ => EventResponse::IGNORED,
         }
+    }
+    fn leave(&mut self, _: &UiContext<'_>) -> EventResponse {
+        self.full_screen(false)
     }
     fn adjust(&mut self, key: u64, up: bool, _: &UiContext<'_>) -> EventResponse {
         match key {
@@ -833,14 +931,41 @@ impl Model for MediaPlayer {
         }
     }
     fn pre_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
+        let bare = self.bare(ctx);
+        if matches!(e, Event::PointerDown { .. } | Event::KeyDown { .. }) {
+            self.idle = 0.;
+        }
         match *e {
+            // The first touch only brings the controls back.
+            Event::PointerDown { .. } if bare => {
+                self.shell.nav.focus_on(PLAY);
+                Some(EventResponse {
+                    request_focus: true,
+                    ..ticking()
+                })
+            }
+            // A touch beside them lets them go, and starts a film that stands still.
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.immersed(ctx)
+                && self.running()
+                && self.stage.contains_half_open(pos)
+                && !self.band.contains_half_open(pos) =>
+            {
+                self.idle = STAY_MS;
+                Some(ticking())
+            }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
             } if self.usable() => {
                 self.edge = ctx.theme.spacing.s2;
-                let (drag, key) = if self.stage.contains_half_open(pos) {
+                let on_picture =
+                    self.stage.contains_half_open(pos) && !self.band.contains_half_open(pos);
+                let (drag, key) = if on_picture {
                     self.shell.nav.focus_on(PLAY);
                     self.shell.nav.pressed = None;
                     let mut r = self.toggle();
@@ -917,6 +1042,13 @@ impl Model for MediaPlayer {
         let mut changed = self.refresh();
         let waits = self.status.waiting || self.status.stage == PlayerStage::Opening;
         self.waited = if waits { self.waited + dt_ms } else { 0. };
+        let gone = self.bare(ctx);
+        if self.running() {
+            self.idle = (self.idle + dt_ms).min(STAY_MS);
+        } else {
+            self.idle = 0.;
+        }
+        changed |= gone != self.bare(ctx);
         changed |= was != (self.waited > PATIENCE_MS);
         EventResponse {
             needs_repaint: changed,
@@ -928,6 +1060,11 @@ impl Model for MediaPlayer {
             self.status.stage,
             PlayerStage::Opening | PlayerStage::Playing
         ) || (self.status.waiting && self.usable())
+    }
+}
+impl Drop for MediaPlayer {
+    fn drop(&mut self) {
+        self.fill(false);
     }
 }
 model_widget!(MediaPlayer);
