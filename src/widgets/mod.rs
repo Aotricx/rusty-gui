@@ -315,6 +315,7 @@ pub mod model_picker;
 pub mod mouse_area;
 pub mod navigation;
 pub mod pane_grid;
+mod pdf_view;
 pub mod pick_list;
 pub mod popover;
 pub mod qr_code;
@@ -429,6 +430,7 @@ pub use navigation::{
     Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
 };
 pub use pane_grid::PaneGrid;
+pub use pdf_view::{PdfView, PdfViewEvent, PdfZoom};
 pub use pick_list::PickList;
 pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};

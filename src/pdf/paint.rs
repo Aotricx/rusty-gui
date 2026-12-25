@@ -1,9 +1,7 @@
 //! The surface a page is painted on: layers, what cuts off, and mixing colors.
 use crate::Point;
 use crate::cff::Step;
-use crate::graphics::{
-    FillRule, LineCap, LineJoin, Polyline, Stroke, contour_rows, pen_contours,
-};
+use crate::graphics::{FillRule, LineCap, LineJoin, Polyline, Stroke, contour_rows, pen_contours};
 use std::sync::Arc;
 
 /// Parts of a pixel an edge may be off.
@@ -35,9 +33,8 @@ impl Matrix {
     pub fn back(self) -> Option<Self> {
         let [a, b, c, d, e, f] = self.0;
         let det = a * d - b * c;
-        (det != 0. && det.is_finite()).then(|| {
-            Self([d, -b, -c, a, c * f - d * e, b * e - a * f].map(|x| x / det))
-        })
+        (det != 0. && det.is_finite())
+            .then(|| Self([d, -b, -c, a, c * f - d * e, b * e - a * f].map(|x| x / det)))
     }
     /// How many times larger something gets in its longest direction.
     pub fn stretch(self) -> f64 {
@@ -247,7 +244,10 @@ pub(super) fn flatten(steps: &[Step], map: Matrix, scale: f32) -> Vec<Polyline> 
                     (p - 2. * a + b).abs().max((a - 2. * b + e).abs())
                 };
                 let far = bend(from.x, a.x, b.x, last.x).hypot(bend(from.y, a.y, b.y, last.y));
-                let parts = (far * scale * 0.75 / TOLERANCE).sqrt().ceil().clamp(1., 200.);
+                let parts = (far * scale * 0.75 / TOLERANCE)
+                    .sqrt()
+                    .ceil()
+                    .clamp(1., 200.);
                 for n in 1..parts as usize {
                     let t = n as f32 / parts;
                     let u = 1. - t;
@@ -402,8 +402,16 @@ fn with_light(c: [f32; 3], l: f32) -> [f32; 3] {
     let low = c.iter().copied().fold(f32::MAX, f32::min);
     let high = c.iter().copied().fold(f32::MIN, f32::max);
     c.map(|v| {
-        let v = if low < 0. { l + (v - l) * l / (l - low) } else { v };
-        if high > 1. { l + (v - l) * (1. - l) / (high - l) } else { v }
+        let v = if low < 0. {
+            l + (v - l) * l / (l - low)
+        } else {
+            v
+        };
+        if high > 1. {
+            l + (v - l) * (1. - l) / (high - l)
+        } else {
+            v
+        }
     })
 }
 fn spread(c: [f32; 3]) -> f32 {
@@ -572,7 +580,13 @@ impl Surface {
         }
     }
 
-    pub fn fill(&mut self, contours: &[Vec<Point>], rule: FillRule, clip: &Clip, paint: &Paint<'_>) {
+    pub fn fill(
+        &mut self,
+        contours: &[Vec<Point>],
+        rule: FillRule,
+        clip: &Clip,
+        paint: &Paint<'_>,
+    ) {
         let Some(layer) = self.layers.last() else {
             return;
         };
@@ -627,7 +641,14 @@ impl Surface {
         self.put(x, y, color, alpha, paint.blend);
     }
     /// Puts a finished layer onto the one below.
-    pub fn merge(&mut self, layer: &Layer, clip: &Clip, alpha: f64, blend: Blend, soft: Option<&Soft>) {
+    pub fn merge(
+        &mut self,
+        layer: &Layer,
+        clip: &Clip,
+        alpha: f64,
+        blend: Blend,
+        soft: Option<&Soft>,
+    ) {
         let read = |x: i32, y: i32| layer.at(x, y);
         let paint = Paint {
             source: Source::Each(&read),
@@ -646,7 +667,8 @@ impl Layer {
             0 => [0; 4],
             255 => [r, g, b, 255],
             a => {
-                let whole = |v: u8| ((u32::from(v) * 255 + u32::from(a) / 2) / u32::from(a)).min(255);
+                let whole =
+                    |v: u8| ((u32::from(v) * 255 + u32::from(a) / 2) / u32::from(a)).min(255);
                 [whole(r) as u8, whole(g) as u8, whole(b) as u8, a]
             }
         }

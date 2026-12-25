@@ -29,6 +29,7 @@ page /docs/builders-guide/ docs/AI-GUIDE.md Builder's guide
 group Widgets
 page /docs/characters/ docs/site/characters.md Characters and reactions
 page /docs/ai-widgets/ docs/site/ai-widgets.md For AI models
+page /docs/files-and-media/ docs/site/files-and-media.md Files, media and documents
 
 group Design
 page /docs/design/ docs/UI-DESIGN.md Design system

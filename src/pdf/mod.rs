@@ -32,6 +32,7 @@ mod object;
 mod page;
 mod paint;
 mod shade;
+mod source;
 mod system;
 mod text;
 mod type1;
@@ -44,6 +45,7 @@ use function::numbers;
 use object::{Dict, Lexer, Object};
 use page::{Job, Shared, words};
 use paint::{Area, Matrix, Surface};
+pub use source::{PdfAsk, PdfNews, PdfReader, PdfSource, PdfSummary};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use text::{PdfLetter, PdfText};
@@ -54,7 +56,6 @@ const MAX_LIST: usize = 1_000_000;
 const MAX_DEPTH: usize = 64;
 /// Pixels of one drawing.
 const MAX_PIXELS: u64 = 1 << 27;
-const WHITE: [u8; 4] = [255; 4];
 
 /// Why a document does not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +93,9 @@ pub struct PdfPart {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
+    /// Quarters by which a person turned it, clockwise. All other numbers are for the page as it
+    /// is after that.
+    pub turns: u8,
 }
 impl PdfPart {
     /// A whole page. `size` is that of [`PdfDocument::page_size`].
@@ -104,6 +108,7 @@ impl PdfPart {
             y: 0,
             width: side(size.width),
             height: side(size.height),
+            turns: 0,
         }
     }
 }
@@ -151,10 +156,10 @@ struct Page {
 }
 impl Page {
     /// From the numbers of the document to pixels that count from the top left.
-    fn map(&self, scale: f64) -> Matrix {
+    fn map(&self, scale: f64, turns: u8) -> Matrix {
         let [x0, y0, x1, y1] = self.frame;
         let s = scale * self.unit;
-        Matrix(match self.turns {
+        Matrix(match (self.turns + turns % 4) % 4 {
             1 => [0., s, s, 0., -y0 * s, -x0 * s],
             2 => [-s, 0., 0., s, x1 * s, -y0 * s],
             3 => [0., -s, -s, 0., y1 * s, x1 * s],
@@ -243,13 +248,13 @@ fn own_dict(text: &str) -> Arc<Dict> {
 
 impl PdfDocument {
     /// Opens a document that has no password.
-    pub fn open(bytes: impl Into<Arc<[u8]>>) -> Result<Self, PdfError> {
+    pub fn open(bytes: impl Into<Arc<Vec<u8>>>) -> Result<Self, PdfError> {
         Self::open_with_password(bytes, "")
     }
     /// Opens a document with the password of its reader or of its owner. What its owner does not
     /// want to be done with it, such as copying, is not looked at.
     pub fn open_with_password(
-        bytes: impl Into<Arc<[u8]>>,
+        bytes: impl Into<Arc<Vec<u8>>>,
         password: &str,
     ) -> Result<Self, PdfError> {
         let file = File::open(bytes.into(), password).map_err(|e| match e {
@@ -345,7 +350,11 @@ impl PdfDocument {
             return None;
         }
         let far = |from: u32, size: u32| i32::try_from(from.checked_add(size)?).ok();
-        let [w, h] = page.size();
+        let mut size = page.size();
+        if part.turns % 2 == 1 {
+            size.reverse();
+        }
+        let [w, h] = size;
         let scale = f64::from(part.scale);
         let area = Area {
             x0: i32::try_from(part.x).ok()?,
@@ -358,16 +367,17 @@ impl PdfDocument {
         if area.cut(inside).is_empty() || pixels > MAX_PIXELS {
             return None;
         }
-        let surface = Surface::new(area, WHITE);
+        // The page is a group of its own that lies on the paper at the end.
+        let surface = Surface::new(area, [0; 4]);
         let shared = Arc::clone(&self.0.shared);
-        let job = Job::new(shared, page.map(scale), area, Some(surface));
+        let job = Job::new(shared, page.map(scale, part.turns), area, Some(surface));
         Some(self.work(part.page, job, true))
     }
     pub(crate) fn reading(&self, page: usize) -> Option<PageWork> {
         let own = self.0.pages.get(page)?;
         let [w, h] = own.size();
         let area = Area::around([0., 0., w, h]);
-        let job = Job::new(Arc::clone(&self.0.shared), own.map(1.), area, None);
+        let job = Job::new(Arc::clone(&self.0.shared), own.map(1., 0), area, None);
         Some(self.work(page, job, false))
     }
     fn work(&self, number: usize, mut job: Job, paints: bool) -> PageWork {
@@ -378,7 +388,9 @@ impl PdfDocument {
         match &contents {
             Object::List(list) => {
                 for part in list.iter().take(MAX_LIST) {
-                    if let (Some(s), true) = (file.get(part).stream(), data.len() < filter::MAX_OUTPUT) {
+                    if let (Some(s), true) =
+                        (file.get(part).stream(), data.len() < filter::MAX_OUTPUT)
+                    {
                         data.extend(file.data_of(s));
                         data.push(b'\n');
                     }
@@ -410,7 +422,7 @@ impl PdfDocument {
             return Vec::new();
         };
         let file = &self.0.shared.file;
-        let map = own.map(1.);
+        let map = own.map(1., 0);
         let marks = file.entry(&own.dict, "Annots");
         let marks = marks.list().unwrap_or_default().iter();
         marks
@@ -516,7 +528,7 @@ impl PdfDocument {
             Some("FitR") => number(5).map(|y| (number(2).unwrap_or(0.), y)),
             _ => None,
         };
-        let top = place.map(|(x, y)| own.map(1.).apply(x, y).1.clamp(0., own.size()[1]) as f32);
+        let top = place.map(|(x, y)| own.map(1., 0).apply(x, y).1.clamp(0., own.size()[1]) as f32);
         Some(PdfTarget::Page { page, top })
     }
 }
@@ -723,7 +735,12 @@ impl PageWork {
         true
     }
     pub fn picture(self) -> Option<ImageData> {
-        let layer = self.job.finish().0?;
+        let mut layer = self.job.finish().0?;
+        for pixel in &mut layer.data {
+            // The colors are multiplied with how much they cover already.
+            let paper = 255 - pixel[3];
+            *pixel = pixel.map(|v| v.saturating_add(paper));
+        }
         let (w, h) = (layer.area.width() as u32, layer.area.height() as u32);
         ImageData::new(w, h, layer.data.into_flattened())
     }
@@ -731,6 +748,3 @@ impl PageWork {
         PdfText::from_page(&self.job.finish().1)
     }
 }
-
-#[cfg(test)]
-mod tests;

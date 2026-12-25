@@ -53,8 +53,11 @@ impl Map {
             match token {
                 Token::Word(word) => {
                     match word {
-                        b"begincodespacerange" | b"begincidrange" | b"begincidchar"
-                        | b"beginbfrange" | b"beginbfchar" => {
+                        b"begincodespacerange"
+                        | b"begincidrange"
+                        | b"begincidchar"
+                        | b"beginbfrange"
+                        | b"beginbfchar" => {
                             kind = word;
                         }
                         b"usecmap" => {

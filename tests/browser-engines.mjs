@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { checkMedia } from './browser-media.mjs';
 
 const driver = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const [, , directory, ...engines] = process.argv;
@@ -47,7 +48,7 @@ async function checkLinks(page) {
     const sections = {
         controls: 'Input', themes: 'Style', surfaces: 'Cards', data: 'Data', overlays: 'Layers',
         composers: 'Chat', files: 'Files', calendar: 'Dates', email: 'Mail', runs: 'Runs',
-        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI',
+        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI', media: 'Media',
     };
     async function selected(label) {
         await page.waitForSelector('#gallery[data-ready="true"]');
@@ -104,6 +105,10 @@ async function run(name) {
             assert.match(result, /^PASS browser gallery/);
         }
         await checkLinks(page);
+        // RG_SHOTS names a folder for pictures of the run.
+        const picture = async step => process.env.RG_SHOTS
+            && page.screenshot({path: join(process.env.RG_SHOTS, name + '-' + step + '.png')});
+        await checkMedia(page, base + 'index.html?section=media', picture);
         assert.deepEqual(errors, []);
         console.log(name, 'passed the website form and all gallery deep links');
     } finally {

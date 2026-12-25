@@ -107,7 +107,11 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
         for p in out.data.chunks_exact_mut(out.count) {
             let [y, b, r] = [p[0], p[1], p[2]].map(f32::from);
             let (b, r) = (b - 128., r - 128.);
-            let rgb = [y + 1.402 * r, y - 0.344_136 * b - 0.714_136 * r, y + 1.772 * b];
+            let rgb = [
+                y + 1.402 * r,
+                y - 0.344_136 * b - 0.714_136 * r,
+                y + 1.772 * b,
+            ];
             for (to, v) in p.iter_mut().zip(rgb) {
                 *to = v.round().clamp(0., 255.) as u8;
             }
@@ -217,7 +221,11 @@ impl Stream {
             }
             if mark == 0xff93 {
                 let (tile, end) = now.take()?;
-                let end = if end == 0 { data.len() } else { end.min(data.len()) };
+                let end = if end == 0 {
+                    data.len()
+                } else {
+                    end.min(data.len())
+                };
                 out.tiles[tile].data.extend_from_slice(data.get(at..end)?);
                 at = end;
                 continue;
@@ -244,8 +252,8 @@ impl Stream {
                     out.tile = [w(6)?, w(7)?, tw, th];
                     let [x0, y0, x1, y1] = out.size;
                     let count = word(body, 34, 2)? as usize;
-                    let pixels = (x1.checked_sub(x0)? as usize)
-                        .checked_mul(y1.checked_sub(y0)? as usize)?;
+                    let pixels =
+                        (x1.checked_sub(x0)? as usize).checked_mul(y1.checked_sub(y0)? as usize)?;
                     let fine = pixels > 0
                         && pixels.checked_mul(count)? <= MAX_PIXELS
                         && (1..=64).contains(&count)
@@ -377,7 +385,11 @@ impl Stream {
                 if wide == 0 || plane.is_empty() {
                     continue;
                 }
-                let half = if own.signed { 0. } else { (1u64 << (own.bits - 1)) as f32 };
+                let half = if own.signed {
+                    0.
+                } else {
+                    (1u64 << (own.bits - 1)) as f32
+                };
                 let scale = 255. / ((1u64 << own.bits) - 1) as f32;
                 for y in rect[1]..rect[3] {
                     let row = ((y / c.dy).max(py0) - py0) as usize * wide;
@@ -553,10 +565,7 @@ impl Tile {
                 let (wide, high) = if empty {
                     (0, 0)
                 } else {
-                    (
-                        down(level[2], pw) - px,
-                        down(level[3], ph) - py,
-                    )
+                    (down(level[2], pw) - px, down(level[3], ph) - py)
                 };
                 let places = (0..high)
                     .flat_map(|y| (0..wide).map(move |x| (x, y)))
@@ -565,10 +574,7 @@ impl Tile {
                             let v = u64::from(n) << (size + by).min(40);
                             (v * u64::from(d)).max(first.into()).min(u32::MAX.into()) as u32
                         };
-                        (
-                            at(px + x, pw, c.dx, rect[0]),
-                            at(py + y, ph, c.dy, rect[1]),
-                        )
+                        (at(px + x, pw, c.dx, rect[0]), at(py + y, ph, c.dy, rect[1]))
                     })
                     .collect::<Vec<_>>();
                 let kinds = if r == 0 { 0..=0 } else { 1..=3 };
@@ -770,7 +776,14 @@ impl Tile {
         Some(planes)
     }
 
-    fn packet(&self, at: usize, level: &mut Level, p: usize, layer: u32, style: u32) -> Option<usize> {
+    fn packet(
+        &self,
+        at: usize,
+        level: &mut Level,
+        p: usize,
+        layer: u32,
+        style: u32,
+    ) -> Option<usize> {
         let mut at = at;
         if self.order.marks.0 && word(&self.data, at, 2) == Some(0xff91) {
             at += 6;
@@ -958,7 +971,11 @@ impl Coefficients {
             3 => -1,
             _ => 0,
         };
-        let under = if last && self.above { 0 } else { f(at + self.wide) };
+        let under = if last && self.above {
+            0
+        } else {
+            f(at + self.wide)
+        };
         let h = (f(at - 1) + f(at + 1)).signum();
         let v = (f(at - self.wide) + under).signum();
         let turn = u8::from(h < 0 || (h == 0 && v < 0));
@@ -1077,7 +1094,14 @@ fn coefficients(block: &Block, planes: u32, kind: usize, style: u32) -> Vec<(u32
                         let (new, minus) = match &mut coder {
                             Coder::Plain(bits) => {
                                 let new = bits.take(1).unwrap_or(0) as u8;
-                                (new, if new == 1 { bits.take(1).unwrap_or(0) as u8 } else { 0 })
+                                (
+                                    new,
+                                    if new == 1 {
+                                        bits.take(1).unwrap_or(0) as u8
+                                    } else {
+                                        0
+                                    },
+                                )
                             }
                             Coder::Known(d) => {
                                 let new = d.bit(&mut known[context]);
@@ -1114,7 +1138,11 @@ fn coefficients(block: &Block, planes: u32, kind: usize, style: u32) -> Vec<(u32
             pass += 1;
         }
     }
-    let half = if lowest > 0 { (1u32 << lowest) as f32 * 0.5 } else { 0.5 };
+    let half = if lowest > 0 {
+        (1u32 << lowest) as f32 * 0.5
+    } else {
+        0.5
+    };
     (0..w * h)
         .map(|n| {
             let at = (n / w + 1) * wide + n % w + 1;
@@ -1124,9 +1152,19 @@ fn coefficients(block: &Block, planes: u32, kind: usize, style: u32) -> Vec<(u32
 }
 
 /// Puts four bands together into a picture twice as wide and high.
-fn join(low: &[f32], right: &[f32], under: &[f32], both: &[f32], rect: [u32; 4], exact: bool) -> Vec<f32> {
+fn join(
+    low: &[f32],
+    right: &[f32],
+    under: &[f32],
+    both: &[f32],
+    rect: [u32; 4],
+    exact: bool,
+) -> Vec<f32> {
     let [x0, y0, x1, y1] = rect;
-    let (w, h) = (x1.saturating_sub(x0) as usize, y1.saturating_sub(y0) as usize);
+    let (w, h) = (
+        x1.saturating_sub(x0) as usize,
+        y1.saturating_sub(y0) as usize,
+    );
     let mut out = vec![0f32; w * h];
     if out.is_empty() {
         return out;

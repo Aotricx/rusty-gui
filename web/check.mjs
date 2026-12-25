@@ -11,7 +11,13 @@ const api = new WebAssembly.Instance(module, {env:{
         return [...decoder.decode(new Uint8Array(api.memory.buffer,ptr,len))].length * size * 0.53;
     },
     rg_now_ms:()=>performance.now(),rg_wake_after:()=>{},
-    rg_epoch_days:()=>Math.floor(Date.now()/86400000),rg_epoch_ms:()=>Date.now()
+    rg_epoch_days:()=>Math.floor(Date.now()/86400000),rg_epoch_ms:()=>Date.now(),
+    // No files, films or fonts here: a film goes on opening, and a letter is a black box.
+    rg_request:()=>{},rg_media:()=>0,
+    rg_letter(letter,face,em,left,above,width,height,out){
+        if(out)new Uint8Array(api.memory.buffer,out,width*height).fill(255);
+        return em*0.53;
+    }
 }}).exports;
 function send(text, dest=api.rg_buffer){
     const bytes = encoder.encode(text);
@@ -107,7 +113,7 @@ function checkBrowser(compact){
     key('Escape');
     assert(option().selected);
 }
-const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench'];
+const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media'];
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
     for(const page of pages){
@@ -119,7 +125,7 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
         let i=4;
         for(;i<scene.byteLength;){
             const word=n=>scene.getUint32(i+4*n,true);
-            assert(word(0)>=1 && word(0)<=6);
+            assert(word(0)>=1 && word(0)<=8);
             assert(word(1)>=96 && word(1)%4===0);
             if(word(0)===3)assert(word(22)<=word(1)-96);
             if(word(0)===6){
@@ -130,6 +136,16 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
             i+=word(1);
         }
         assert.equal(i,scene.byteLength);
+        if(page==='media'){
+            // The document is read in turns between the frames. On a phone it is below the fold.
+            const down=()=>{if(compact)for(let n=0;n<4;n++)api.rg_event(4,8,600,0,400,0);api.rg_frame();};
+            down();
+            for(let n=0;n<4000 && !nodes().some(n=>n.label==='Page 1 of 6');n++){api.rg_event(28,0,0,0,0,0);api.rg_frame();}
+            find('Page 1 of 6','Group');
+            find('Search','Button');
+            if(compact)for(let n=0;n<4;n++)api.rg_event(4,8,600,0,-400,0);
+            for(let n=0;n<200 && api.rg_frame()&2;n++);
+        }
         const old=calls;
         assert.equal(api.rg_frame() & 2,0);
         assert.equal(calls,old);

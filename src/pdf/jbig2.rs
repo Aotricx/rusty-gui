@@ -355,7 +355,12 @@ type Line = &'static [(i32, u32, u32)];
 /// The codes, those for everything below and above, and the one for the end.
 type Ready = (Line, (i32, u32), (i32, u32), u32);
 const READY: [Ready; 15] = [
-    (&[(0, 1, 4), (16, 2, 8), (272, 3, 16)], (0, 0), (65808, 3), 0),
+    (
+        &[(0, 1, 4), (16, 2, 8), (272, 3, 16)],
+        (0, 0),
+        (65808, 3),
+        0,
+    ),
     (
         &[(0, 1, 0), (1, 2, 0), (2, 3, 0), (3, 4, 3), (11, 5, 6)],
         (0, 0),
@@ -760,7 +765,8 @@ fn plain(d: &mut Decoder<'_>, known: &mut [Known], p: &Plain<'_>) -> Option<Bitm
             same ^= d.bit(&mut known[at]) == 1;
             if same {
                 if y > 0 {
-                    out.data.copy_within((y - 1) * p.width..y * p.width, y * p.width);
+                    out.data
+                        .copy_within((y - 1) * p.width..y * p.width, y * p.width);
                 }
                 continue;
             }
@@ -1113,7 +1119,11 @@ impl Page {
             own: &own,
             skip: None,
         };
-        plain(&mut Decoder::new(r.rest()), &mut vec![(0, 0); 1 << 16], &part)
+        plain(
+            &mut Decoder::new(r.rest()),
+            &mut vec![(0, 0); 1 << 16],
+            &part,
+        )
     }
     fn refinement(&self, s: &Segment<'_>, r: &mut Reader<'_>, region: &Region) -> Option<Bitmap> {
         let flags = r.whole(1)?;
@@ -1133,14 +1143,21 @@ impl Page {
             same: flags & 2 != 0,
             own: &own,
         };
-        better(&mut Decoder::new(r.rest()), &mut vec![(0, 0); 1 << 13], &part)
+        better(
+            &mut Decoder::new(r.rest()),
+            &mut vec![(0, 0); 1 << 13],
+            &part,
+        )
     }
     fn letters(&self, s: &Segment<'_>) -> Vec<Arc<Bitmap>> {
         let lists = s.refers.iter().filter_map(|n| self.symbols.get(n));
         lists.flatten().cloned().collect()
     }
     /// The tables a part names: a ready one, or the next of those it brings along.
-    fn chosen<'a>(&'a self, s: &'a Segment<'_>) -> impl FnMut(u32, &[usize]) -> Option<Arc<Codes>> + 'a {
+    fn chosen<'a>(
+        &'a self,
+        s: &'a Segment<'_>,
+    ) -> impl FnMut(u32, &[usize]) -> Option<Arc<Codes>> + 'a {
         let mut own = s.refers.iter().filter_map(|n| self.codes.get(n));
         move |choice, list| match list.get(choice as usize) {
             Some(number) => Some(ready(*number)),
@@ -1249,10 +1266,10 @@ impl Page {
             at: 0,
         };
         let number = |d: &mut Decoder<'_>,
-                          learned: &mut Learned,
-                          coming: &mut Bits<'_>,
-                          of: Of,
-                          table: usize|
+                      learned: &mut Learned,
+                      coming: &mut Bits<'_>,
+                      of: Of,
+                      table: usize|
          -> Option<Option<i32>> {
             match &tables {
                 Some(tables) => coming.number(&tables[table]),
@@ -1429,7 +1446,11 @@ impl Page {
                 own: &[(-(width as i32), 0), (-3, -1), (2, -2), (-2, -2)],
                 skip: None,
             };
-            plain(&mut Decoder::new(r.rest()), &mut vec![(0, 0); 1 << 16], &part)?
+            plain(
+                &mut Decoder::new(r.rest()),
+                &mut vec![(0, 0); 1 << 16],
+                &part,
+            )?
         };
         let list = (0..count)
             .map(|n| all.part(n * width, width))
@@ -1499,7 +1520,11 @@ impl Page {
                 plain(&mut d, &mut known, &part)?
             };
             if let Some(above) = &above {
-                plane.data.iter_mut().zip(&above.data).for_each(|(a, b)| *a ^= b);
+                plane
+                    .data
+                    .iter_mut()
+                    .zip(&above.data)
+                    .for_each(|(a, b)| *a ^= b);
             }
             for (v, b) in values.iter_mut().zip(&plane.data) {
                 *v = *v << 1 | usize::from(*b);

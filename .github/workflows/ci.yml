@@ -75,7 +75,7 @@ jobs:
       - run: ./scripts/web.sh
       - run: ./scripts/dev.sh cargo build --target wasm32-unknown-unknown --example web_runtime --release
       - run: node tests/web_runtime.mjs
-      - run: node --test tests/browser_mount.mjs tests/web_host.mjs tests/web_files.mjs
+      - run: node --test tests/browser_mount.mjs tests/web_host.mjs tests/web_files.mjs tests/web_media.mjs
       - run: node tests/browser-ci.mjs
       - run: node tests/browser-ci.mjs .private/www --adaptive
       - name: Install isolated cross-browser test driver

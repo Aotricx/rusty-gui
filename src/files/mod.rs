@@ -520,13 +520,9 @@ impl SaveFile {
                 let data = kind.clone();
                 calls::ask(Ask::Finish, id, 0., 1., data.as_bytes(), move |done| {
                     let file = done.map_err(FileError::Failed).and_then(|row| {
-                        let row = parse_json(&String::from_utf8_lossy(&row)).ok();
-                        let file = row.and_then(|row| {
-                            let id = row.get("file")?.as_f64()? as u32;
-                            let size = row.get("size")?.as_f64()? as u64;
-                            Some(PickedFile::from_host(id, &self.0.name, size, kind))
-                        });
-                        file.ok_or(FileError::Stopped)
+                        let lost = "The page did not keep the file";
+                        let kept = picked(&row, None).pop();
+                        kept.ok_or_else(|| FileError::Failed(lost.into()))
                     });
                     answer.send(file);
                 });

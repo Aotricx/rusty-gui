@@ -108,11 +108,19 @@ impl PdfText {
                 let back = a0[0] - a1[1];
                 let left = leftward && back > gap;
                 let gap = if left { back } else { gap };
-                line = turned || shared < 0.35 * height || (gap < -1.5 * height && !left) || gap > 12. * height;
+                line = turned
+                    || shared < 0.35 * height
+                    || (gap < -1.5 * height && !left)
+                    || gap > 12. * height;
                 let spaced = out.text.ends_with([' ', '\n']) || text.starts_with(' ');
                 if line {
                     out.end_run(&mut run);
-                    while out.text.ends_with(' ') && out.letters.last().is_none_or(|l| l.range.end < out.text.len()) {
+                    while out.text.ends_with(' ')
+                        && out
+                            .letters
+                            .last()
+                            .is_none_or(|l| l.range.end < out.text.len())
+                    {
                         out.text.pop();
                     }
                     if !out.text.ends_with('\n') {
@@ -144,7 +152,9 @@ impl PdfText {
     fn end_run(&mut self, run: &mut Option<usize>) {
         let Some(from) = run.take() else { return };
         let list = &self.letters[from..];
-        let last = list.iter().rposition(|l| is_leftward(&self.text[l.range.clone()]));
+        let last = list
+            .iter()
+            .rposition(|l| is_leftward(&self.text[l.range.clone()]));
         let Some(last) = last.filter(|n| *n > 0) else {
             return;
         };
@@ -226,7 +236,10 @@ impl PdfText {
         let mut out: Vec<Rect> = Vec::new();
         let first = self.letters.partition_point(|l| l.range.end <= range.start);
         let mut before: Option<&PdfLetter> = None;
-        for letter in self.letters[first..].iter().take_while(|l| l.range.start < range.end) {
+        for letter in self.letters[first..]
+            .iter()
+            .take_while(|l| l.range.start < range.end)
+        {
             let line = before.is_none_or(|b| {
                 self.text[b.range.end..letter.range.start].contains('\n')
                     || !beside(b.rect, letter.rect)
@@ -248,20 +261,50 @@ impl PdfText {
             // The line counts more than how far along it something is.
             off(point.x, r.x, r.width) + 4. * off(point.y, r.y, r.height)
         };
-        let near = self.letters.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let near = self
+            .letters
+            .iter()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))?;
         let left = is_leftward(&self.text[near.range.clone()]);
         let late = point.x > near.rect.x + near.rect.width / 2.;
-        Some(if late == left { near.range.start } else { near.range.end })
+        Some(if late == left {
+            near.range.start
+        } else {
+            near.range.end
+        })
     }
     /// The letter at a point.
     pub fn at(&self, point: Point) -> Option<&PdfLetter> {
         self.letters.iter().find(|l| l.rect.contains(point))
     }
+    /// What is written inside of a rectangle, such as that of a link, on one line.
+    pub fn under(&self, rect: Rect) -> String {
+        let mut out = String::new();
+        let mut last = None;
+        for letter in self
+            .letters
+            .iter()
+            .filter(|l| rect.contains(l.rect.center()))
+        {
+            if let Some(end) = last.filter(|end| *end < letter.range.start) {
+                if self.text[end..letter.range.start].contains(char::is_whitespace) {
+                    out.push(' ');
+                }
+            }
+            out.push_str(&self.text[letter.range.clone()]);
+            last = Some(letter.range.end);
+        }
+        out.trim().to_owned()
+    }
     /// The word around a place in the text.
     pub fn word(&self, at: usize) -> Range<usize> {
         let at = self.cut(at);
         let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '’');
-        let from = self.text[..at].char_indices().rev().take_while(|(_, c)| part(*c)).last();
+        let from = self.text[..at]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| part(*c))
+            .last();
         let to = self.text[at..].char_indices().find(|(_, c)| !part(*c));
         from.map_or(at, |(n, _)| n)..to.map_or(self.text.len(), |(n, _)| at + n)
     }
@@ -269,7 +312,9 @@ impl PdfText {
     pub fn line(&self, at: usize) -> Range<usize> {
         let at = self.cut(at);
         let from = self.text[..at].rfind('\n').map_or(0, |n| n + 1);
-        let to = self.text[at..].find('\n').map_or(self.text.len(), |n| at + n);
+        let to = self.text[at..]
+            .find('\n')
+            .map_or(self.text.len(), |n| at + n);
         from..to
     }
     /// A part of the text.

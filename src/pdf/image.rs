@@ -46,7 +46,11 @@ struct Raw {
 /// An entry that pictures inside a page write short.
 fn entry(file: &File, dict: &Dict, long: &str, short: &str) -> Object {
     let v = file.entry(dict, long);
-    if v.is_null() { file.entry(dict, short) } else { v }
+    if v.is_null() {
+        file.entry(dict, short)
+    } else {
+        v
+    }
 }
 
 impl Picture {
@@ -62,7 +66,11 @@ impl Picture {
         let raw = Raw::read(file, stream, resources, stencil)?;
         let (width, height) = (raw.width, raw.height);
         let turned = numbers(file, dict, "Decode");
-        let decode = if turned.is_empty() { numbers(file, dict, "D") } else { turned };
+        let decode = if turned.is_empty() {
+            numbers(file, dict, "D")
+        } else {
+            turned
+        };
         if stencil {
             // A bit that is not set takes the color, unless the file says it the other way.
             let paints = u8::from(decode.first().is_some_and(|v| *v >= 0.5));
@@ -103,8 +111,12 @@ impl Picture {
                 (low, (high - low) / most)
             })
             .collect();
-        let mask = masked.then(|| Self::mask(file, dict, &raw, count)).flatten();
-        let straight = steps.iter().all(|(low, step)| *low == 0. && *step == 1. / most);
+        let mask = masked
+            .then(|| Self::mask(file, dict, &raw, count))
+            .flatten();
+        let straight = steps
+            .iter()
+            .all(|(low, step)| *low == 0. && *step == 1. / most);
         let total = width * height;
         let plain = matches!(space, Space::Gray | Space::Rgb);
         let pixels = if raw.bits == 8 && straight && plain {
@@ -209,7 +221,12 @@ impl Raw {
             alpha: None,
         };
         match coded {
-            Coded::Plain => Some(raw(size.filter(|s| fits(*s))?, bits, data, None)),
+            Coded::Plain => {
+                let size = size.filter(|s| fits(*s))?;
+                // One that has not even a line of its pixels only claims to be large.
+                (data.len() >= (size.0 * bits as usize).div_ceil(8)).then_some(())?;
+                Some(raw(size, bits, data, None))
+            }
             Coded::Jpeg => {
                 // Many files leave out the mark at the end, and nothing is lost by a second one.
                 data.extend_from_slice(&[0xff, 0xd9]);
@@ -227,8 +244,9 @@ impl Raw {
                 let own = Space::read(file, &named, resources);
                 // A file that names the wrong colors shows those that are there.
                 if own.is_some_and(|s| s.count() != samples.count) {
-                    return Some(raw(size, 8, rgb(&samples.data, samples.count), None)
-                        .also(Space::Rgb));
+                    return Some(
+                        raw(size, 8, rgb(&samples.data, samples.count), None).also(Space::Rgb),
+                    );
                 }
                 Some(raw(size, 8, samples.data, Some(space)))
             }
@@ -276,7 +294,11 @@ impl Raw {
                 let get = |key: &str| file.entry(&options, key);
                 let columns = get("Columns").int().unwrap_or(1728).clamp(1, 1 << 16) as usize;
                 let rows = get("Rows").int().unwrap_or(0).max(0) as usize;
-                let rows = if rows == 0 { size.map_or(0, |s| s.1) } else { rows };
+                let rows = if rows == 0 {
+                    size.map_or(0, |s| s.1)
+                } else {
+                    rows
+                };
                 let own = fax::Options {
                     kind: get("K").int().unwrap_or(0),
                     columns,
@@ -326,7 +348,10 @@ fn packed(pixels: &[u8], width: usize, black: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(pixels.len() / 8 + 1);
     for row in pixels.chunks_exact(width) {
         for eight in row.chunks(8) {
-            let byte = eight.iter().enumerate().fold(0, |v, (n, b)| v | b << (7 - n));
+            let byte = eight
+                .iter()
+                .enumerate()
+                .fold(0, |v, (n, b)| v | b << (7 - n));
             out.push(byte ^ turn);
         }
     }
@@ -351,7 +376,11 @@ fn colors(raw: &Raw, space: &Space, steps: &[(f64, f64)]) -> Pixels {
             }
             bits.align();
         }
-        return if gray { Pixels::Gray(data) } else { Pixels::Rgb(data) };
+        return if gray {
+            Pixels::Gray(data)
+        } else {
+            Pixels::Rgb(data)
+        };
     }
     let mut data = Vec::with_capacity(total * 3);
     let (mut values, mut before) = (vec![0.; count], vec![u32::MAX; count]);

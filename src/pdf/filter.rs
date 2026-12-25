@@ -196,7 +196,10 @@ fn predicted(data: Vec<u8>, whole: impl Fn(&str, i64) -> i64) -> Vec<u8> {
         return data;
     }
     let small = |key: &str, otherwise: i64| whole(key, otherwise).clamp(1, 1 << 20) as usize;
-    let (colors, bits) = (small("Colors", 1).min(64), small("BitsPerComponent", 8).min(16));
+    let (colors, bits) = (
+        small("Colors", 1).min(64),
+        small("BitsPerComponent", 8).min(16),
+    );
     let row = (small("Columns", 1) * colors * bits).div_ceil(8);
     let pixel = (colors * bits).div_ceil(8);
     if kind == 2 {
@@ -274,7 +277,10 @@ mod tests {
     fn each_filter_gives_back_what_was_packed() {
         assert_eq!(ascii_hex(b"48 65 6C6c 6F>rest"), b"Hello");
         assert_eq!(ascii85(b"<~87cURD]i,\"Ebo80~>"), b"Hello World!");
-        assert_eq!(run_length(&[2, 1, 2, 3, 254, 9, 128, 7]), [1, 2, 3, 9, 9, 9]);
+        assert_eq!(
+            run_length(&[2, 1, 2, 3, 254, 9, 128, 7]),
+            [1, 2, 3, 9, 9, 9]
+        );
         // The example of the format's own description.
         let packed = [0x80, 0x0b, 0x60, 0x50, 0x22, 0x0c, 0x0c, 0x85, 0x01];
         assert_eq!(lzw(&packed, true), [45, 45, 45, 45, 45, 65, 45, 45, 45, 66]);

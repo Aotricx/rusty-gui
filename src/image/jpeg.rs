@@ -632,7 +632,11 @@ pub(crate) fn decode_samples(bytes: &[u8], transform: Option<bool>) -> Result<Sa
                     byte(light + 1.772 * blue),
                 ];
                 // Inks are what the light lacks.
-                pixel[..3].copy_from_slice(&if count == 4 { rgb.map(|v| 255 - v) } else { rgb });
+                pixel[..3].copy_from_slice(&if count == 4 {
+                    rgb.map(|v| 255 - v)
+                } else {
+                    rgb
+                });
             }
             data.extend_from_slice(&pixel[..count]);
         }

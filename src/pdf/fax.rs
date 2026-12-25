@@ -100,7 +100,11 @@ pub(super) fn lines(data: &[u8], options: &Options) -> (Vec<Vec<u32>>, usize) {
     let mut bits = Bits { data, at: 0 };
     let mut out: Vec<Vec<u32>> = Vec::new();
     let mut before: Vec<u32> = Vec::new();
-    let most = if options.rows > 0 { options.rows } else { 1 << 17 };
+    let most = if options.rows > 0 {
+        options.rows
+    } else {
+        1 << 17
+    };
     while out.len() < most && !bits.is_done() {
         if options.aligned {
             bits.at = bits.at.next_multiple_of(8);
@@ -166,9 +170,8 @@ fn line(bits: &mut Bits<'_>, width: usize, flat: bool, before: &[u32]) -> Option
     while at < width {
         // The first change above to the right that leads to the other color.
         let above = |from: usize| {
-            let mut n = before.partition_point(|x| {
-                (*x as usize) < from || (*x as usize == from && !start)
-            });
+            let mut n =
+                before.partition_point(|x| (*x as usize) < from || (*x as usize == from && !start));
             if (n % 2 == 1) != black {
                 n += 1;
             }
@@ -234,7 +237,11 @@ mod tests {
     use super::*;
 
     fn bytes(bits: &str) -> Vec<u8> {
-        let bits: Vec<u8> = bits.bytes().filter(|b| *b != b' ').map(|b| b - b'0').collect();
+        let bits: Vec<u8> = bits
+            .bytes()
+            .filter(|b| *b != b' ')
+            .map(|b| b - b'0')
+            .collect();
         let byte = |c: &[u8]| c.iter().enumerate().fold(0, |v, (n, b)| v | b << (7 - n));
         bits.chunks(8).map(byte).collect()
     }
@@ -245,14 +252,24 @@ mod tests {
             let all: Vec<&str> = codes.split(' ').chain(LONG.split(' ')).collect();
             assert_eq!(all.len(), 64 + 27 + 13);
             for (n, a) in all.iter().enumerate() {
-                assert!(all.iter().enumerate().all(|(m, b)| m == n || !b.starts_with(a)), "{a}");
+                assert!(
+                    all.iter()
+                        .enumerate()
+                        .all(|(m, b)| m == n || !b.starts_with(a)),
+                    "{a}"
+                );
             }
         }
     }
 
     #[test]
     fn lines_are_read_flat_and_from_the_one_above() {
-        let options = |kind| Options { kind, columns: 8, rows: 0, aligned: false };
+        let options = |kind| Options {
+            kind,
+            columns: 8,
+            rows: 0,
+            aligned: false,
+        };
         // Two white, three black, three white.
         let (flat, _) = lines(&bytes("0111 10 1000"), &options(0));
         assert_eq!(flat, [[2, 5, 8]]);
@@ -260,8 +277,11 @@ mod tests {
         let data = bytes("001 0111 10 1  011 011 1  0001 1  000000000001 000000000001");
         let (deep, _) = lines(&data, &options(-1));
         assert_eq!(deep[..2], [vec![2, 5, 8], vec![3, 6, 8]]);
-        assert_eq!(pixels(&deep, 8, 3), [
-            0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        ]);
+        assert_eq!(
+            pixels(&deep, 8, 3),
+            [
+                0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]
+        );
     }
 }

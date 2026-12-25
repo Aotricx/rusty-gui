@@ -275,6 +275,23 @@ fn a_page_chooses_reads_and_saves_through_its_host() {
     assert_eq!(page.asked().1, 7, "thrown away");
     drop(file);
     assert_eq!(page.asked().1, 3, "forgotten");
+
+    // Kept for the program, as a film that is in memory before it can play.
+    let mut to = SaveFile::in_downloads("reef.webm", Some(4));
+    answer(&mut app, page.asked().0, true, b"10");
+    let mut kept = now(&mut to).unwrap().keep("video/webm");
+    let (number, what, id, _, keeps, kind) = page.asked();
+    assert_eq!(
+        (what, id, keeps, &kind[..]),
+        (6, 10, 1., &b"video/webm"[..])
+    );
+    let row = br#"[{"file":11,"name":"reef.webm","size":4,"type":"video/webm"}]"#;
+    answer(&mut app, number, true, row);
+    let kept = now(&mut kept).unwrap();
+    assert_eq!(
+        (kept.name(), kept.size(), kept.media_type()),
+        ("reef.webm", 4, "video/webm")
+    );
 }
 
 #[test]

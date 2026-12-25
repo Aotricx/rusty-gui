@@ -26,7 +26,7 @@ struct Packed {
 }
 
 pub(super) struct File {
-    data: Arc<[u8]>,
+    data: Arc<Vec<u8>>,
     places: HashMap<u32, Place>,
     trailer: Dict,
     searched: OnceLock<HashMap<u32, Place>>,
@@ -69,7 +69,7 @@ fn header(data: &[u8], at: usize) -> Option<(Id, usize)> {
 }
 
 impl File {
-    pub fn open(data: Arc<[u8]>, password: &str) -> Result<Self, Refused> {
+    pub fn open(data: Arc<Vec<u8>>, password: &str) -> Result<Self, Refused> {
         // Some files have something else in front, and count from behind it.
         let head = &data[..data.len().min(1024)];
         let base = find(head, b"%PDF-", 0).unwrap_or(0);
@@ -136,9 +136,9 @@ impl File {
             if !seen.insert(at) || seen.len() > 4096 {
                 continue;
             }
-            let dict = self.table(at + base, base).or_else(|| {
-                (base > 0).then(|| self.table(at, 0)).flatten()
-            });
+            let dict = self
+                .table(at + base, base)
+                .or_else(|| (base > 0).then(|| self.table(at, 0)).flatten());
             let Some(dict) = dict else { continue };
             let place = |key: &str| usize::try_from(dict.raw(key).int()?).ok();
             // What an older reader does not see comes first.

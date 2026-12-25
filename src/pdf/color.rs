@@ -59,13 +59,7 @@ pub(super) fn cmyk(c: f64, m: f64, y: f64, k: f64) -> Rgb {
     let mut out = [0.; 3];
     for (n, color) in FULL.iter().enumerate() {
         let much: f64 = (0..4)
-            .map(|i| {
-                if n >> i & 1 == 1 {
-                    ink[i]
-                } else {
-                    1. - ink[i]
-                }
-            })
+            .map(|i| if n >> i & 1 == 1 { ink[i] } else { 1. - ink[i] })
             .product();
         for (o, v) in out.iter_mut().zip(color) {
             *o += much * v;

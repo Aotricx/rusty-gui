@@ -36,7 +36,12 @@ pub(super) enum Refused {
 }
 
 pub(super) fn md5(data: &[u8]) -> [u8; 16] {
-    const TURN: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+    const TURN: [[u32; 4]; 4] = [
+        [7, 12, 17, 22],
+        [5, 9, 14, 20],
+        [4, 11, 16, 23],
+        [6, 10, 15, 21],
+    ];
     let mut state = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
     let mut all = data.to_vec();
     all.push(0x80);
@@ -356,10 +361,7 @@ impl Lock<'_> {
         let password = &password[..password.len().min(127)];
         let (user, owner) = (self.user.get(..48)?, self.owner.get(..48)?);
         let (key, sealed) = if hash(self.edition, password, &user[32..40], &[]) == user[..32] {
-            (
-                hash(self.edition, password, &user[40..48], &[]),
-                for_user,
-            )
+            (hash(self.edition, password, &user[40..48], &[]), for_user)
         } else if hash(self.edition, password, &owner[32..40], user) == owner[..32] {
             (
                 hash(self.edition, password, &owner[40..48], user),

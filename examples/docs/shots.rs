@@ -189,6 +189,7 @@ pub fn render(out: &Path) -> Result<(), String> {
                 let theme = app.active_theme.clone();
                 let mut host = HeadlessHost::new(app, theme, width, 840, 2., !suffix.is_empty())
                     .with_padding(Insets::all(0.));
+                gallery::settle(&mut host);
                 save(
                     &mut host,
                     &folder.join(format!("gallery-{section}-{name}{suffix}.png")),

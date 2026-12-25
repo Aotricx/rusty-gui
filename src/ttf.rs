@@ -201,7 +201,10 @@ impl TrueTypeFont {
         for contour in &contours {
             let count = contour.len();
             let middle = |a: OutlinePoint, b: OutlinePoint| ((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-            let Some(first) = contour.iter().position(|p| p.on_curve).or((count > 0).then_some(0))
+            let Some(first) = contour
+                .iter()
+                .position(|p| p.on_curve)
+                .or((count > 0).then_some(0))
             else {
                 continue;
             };

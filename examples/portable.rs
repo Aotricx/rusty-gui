@@ -14,7 +14,8 @@ fn create(dark: bool, _reduced: bool, route: &str) -> PortableHost<gallery::Gall
     };
     // The gallery owns the valid routes. One may name a preset after the section, such as
     // `controls@ember`.
-    let app = gallery::GalleryApp::open(route, mode);
+    let mut app = gallery::GalleryApp::open(route, mode);
+    app.samples.media.plays = true;
     let theme = app.active_theme.clone();
     PortableHost::new(app, theme)
         .on_motion(|app, reduced| app.active_theme.motion.reduced = reduced)

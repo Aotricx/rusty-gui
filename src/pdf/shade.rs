@@ -71,7 +71,10 @@ impl Shade {
         let list = |key: &str| numbers(file, dict, key);
         let extend = file.entry(dict, "Extend");
         let extend = extend.list().map_or((false, false), |l| {
-            let yes = |n: usize| l.get(n).is_some_and(|v| matches!(file.get(v), Object::Bool(true)));
+            let yes = |n: usize| {
+                l.get(n)
+                    .is_some_and(|v| matches!(file.get(v), Object::Bool(true)))
+            };
             (yes(0), yes(1))
         });
         let colors = || -> Vec<[u8; 3]> {
@@ -175,13 +178,9 @@ impl Shade {
                     }
                 }
             }
-            Kind::Mesh { area, data } => {
-                area.at(px, py).map(|at| data[at]).filter(|c| c[3] > 0)
-            }
+            Kind::Mesh { area, data } => area.at(px, py).map(|at| data[at]).filter(|c| c[3] > 0),
         };
-        color
-            .or(self.background.map(full))
-            .unwrap_or([0; 4])
+        color.or(self.background.map(full)).unwrap_or([0; 4])
     }
 }
 
@@ -208,7 +207,11 @@ fn mesh(
         bits_of("BitsPerFlag"),
     );
     let decode = pairs(file, dict, "Decode");
-    let count = if color.function.is_some() { 1 } else { color.space.count() };
+    let count = if color.function.is_some() {
+        1
+    } else {
+        color.space.count()
+    };
     if place == 0 || part == 0 || decode.len() < 2 + count {
         return None;
     }
@@ -229,7 +232,9 @@ fn mesh(
         map.apply(x, read(bits, place, decode[1]))
     };
     let shade = |bits: &mut Bits<'_>| -> Vec<f64> {
-        (0..count).map(|n| read(bits, part, decode[2 + n])).collect()
+        (0..count)
+            .map(|n| read(bits, part, decode[2 + n]))
+            .collect()
     };
     let mut triangle = |c: [&Corner; 3]| fill(c, color, area, pixels);
     match kind {
@@ -258,7 +263,9 @@ fn mesh(
         }
         5 => {
             let row = file.entry(dict, "VerticesPerRow").int()?;
-            let row = usize::try_from(row).ok().filter(|r| (2..65536).contains(r))?;
+            let row = usize::try_from(row)
+                .ok()
+                .filter(|r| (2..65536).contains(r))?;
             let mut above: Vec<Corner> = Vec::new();
             let mut now: Vec<Corner> = Vec::new();
             let mut total = 0;
@@ -294,7 +301,12 @@ fn mesh(
                     for n in 0..4 {
                         p[n] = old[(from + n) % 12];
                     }
-                    c = [c[how].clone(), c[(how + 1) % 4].clone(), Vec::new(), Vec::new()];
+                    c = [
+                        c[how].clone(),
+                        c[(how + 1) % 4].clone(),
+                        Vec::new(),
+                        Vec::new(),
+                    ];
                 }
                 for to in &mut p[known..12 + inner] {
                     *to = point(&mut bits);

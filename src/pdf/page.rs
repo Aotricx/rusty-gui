@@ -176,7 +176,11 @@ pub(super) struct Job {
 }
 
 fn rule(even: bool) -> FillRule {
-    if even { FillRule::EvenOdd } else { FillRule::NonZero }
+    if even {
+        FillRule::EvenOdd
+    } else {
+        FillRule::NonZero
+    }
 }
 /// A text a document says something with, in either of its two alphabets.
 pub(super) fn words(text: &[u8]) -> String {
@@ -190,7 +194,11 @@ pub(super) fn words(text: &[u8]) -> String {
         [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         _ => text
             .iter()
-            .map(|b| super::names::Encoding::Win.character(*b).unwrap_or(char::from(*b)))
+            .map(|b| {
+                super::names::Encoding::Win
+                    .character(*b)
+                    .unwrap_or(char::from(*b))
+            })
             .collect(),
     }
 }
@@ -581,7 +589,8 @@ impl Job {
             }
             b"EMC" => {
                 let kept = self.frames.last()?.marked;
-                self.marked.truncate(self.marked.len().saturating_sub(1).max(kept));
+                self.marked
+                    .truncate(self.marked.len().saturating_sub(1).max(kept));
             }
             _ => {}
         }
@@ -721,7 +730,10 @@ impl Job {
         let form = form.stream()?;
         let light = file.entry(mask, "S").name() == Some("Luminosity");
         let group = file.entry(&form.dict, "Group");
-        let space = group.dict().map(|g| g.raw("CS").clone()).unwrap_or_default();
+        let space = group
+            .dict()
+            .map(|g| g.raw("CS").clone())
+            .unwrap_or_default();
         let space = Space::read(file, &space, None).unwrap_or(Space::Gray);
         let back = numbers(file, mask, "BC");
         let back = if back.is_empty() { space.first() } else { back };
@@ -748,7 +760,12 @@ impl Job {
 
     fn font(&self, object: &Object) -> Option<Arc<Font>> {
         let file = &self.shared.file;
-        let known = || self.shared.fonts.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = || {
+            self.shared
+                .fonts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         let number = match object {
             Object::Ref((number, _)) => Some(*number),
             _ => None,
@@ -785,7 +802,11 @@ impl Job {
         self.path.clear();
     }
     fn contours(&mut self, contours: &[Vec<Point>], rule: FillRule, stroke: bool) {
-        let ink = if stroke { &self.state.stroke } else { &self.state.fill };
+        let ink = if stroke {
+            &self.state.stroke
+        } else {
+            &self.state.fill
+        };
         if matches!(ink.space, Space::Inks { none: true, .. }) {
             return;
         }
@@ -879,7 +900,12 @@ impl Job {
             let (layer, _) = job.finish();
             let layer = layer?;
             // Pieces that are larger than their distance lie over each other.
-            let whole = Area { x0: 0, y0: 0, x1: w as i32, y1: h as i32 };
+            let whole = Area {
+                x0: 0,
+                y0: 0,
+                x1: w as i32,
+                y1: h as i32,
+            };
             let mut surface = Surface::new(whole, [0; 4]);
             let clip = Clip::new(whole);
             let reach = |from: i32, to: i32, size: f64| {
@@ -927,7 +953,12 @@ impl Job {
                 self.form(stream, &resources, false);
             }
             "Image" if self.surface.is_some() => {
-                let known = || shared.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+                let known = || {
+                    shared
+                        .pictures
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                };
                 let number = stream.id.0;
                 let kept = known().get(number);
                 let picture = match kept {
@@ -1003,7 +1034,13 @@ impl Job {
         let still = |v: f64| v.abs() < 1e-3;
         if (still(b) && still(c)) || (still(a) && still(d)) {
             let [x0, y0, x1, y1] = place.bounds([0., 0., 1., 1.]);
-            let near = |v: f64| if (v - v.round()).abs() < 0.02 { v.round() } else { v };
+            let near = |v: f64| {
+                if (v - v.round()).abs() < 0.02 {
+                    v.round()
+                } else {
+                    v
+                }
+            };
             let (nx0, ny0) = (near(x0).floor(), near(y0).floor());
             let (nx1, ny1) = (near(x1).ceil().max(nx0 + 1.), near(y1).ceil().max(ny0 + 1.));
             let wide = (nx1 - nx0) / (x1 - x0).max(1e-6);
@@ -1059,7 +1096,10 @@ impl Job {
             let place = at + n;
             let before = place == from || is_space(lexer.data[place - 1]);
             let next = lexer.data.get(place + 2..).unwrap_or_default();
-            let text = next.iter().take(12).all(|b| matches!(b, 9 | 10 | 13 | 32..=126));
+            let text = next
+                .iter()
+                .take(12)
+                .all(|b| matches!(b, 9 | 10 | 13 | 32..=126));
             if before && next.first().is_none_or(|b| is_space(*b)) && text {
                 lexer.at = place + 2;
                 break place;
@@ -1198,10 +1238,13 @@ impl Job {
                         let (x, y) = own.apply(x.into(), y.into());
                         (x as f32, y as f32)
                     };
-                    let steps: Vec<Step> = steps
-                        .iter()
-                        .map(|s| match *s {
-                            Step::Move(x, y) if x.is_nan() => Step::Move(x, y),
+                    let mut lines = Vec::with_capacity(steps.len() + 8);
+                    for step in steps.iter() {
+                        // The contours of a letter are closed without saying it.
+                        if matches!(step, Step::Move(..)) {
+                            lines.push(CLOSE);
+                        }
+                        lines.push(match *step {
                             Step::Move(x, y) => {
                                 let (x, y) = to(x, y);
                                 Step::Move(x, y)
@@ -1214,8 +1257,10 @@ impl Job {
                                 let ((a, b), (c, d), (x, y)) = (to(a, b), to(c, d), to(x, y));
                                 Step::Curve([a, b, c, d, x, y])
                             }
-                        })
-                        .collect();
+                        });
+                    }
+                    lines.push(CLOSE);
+                    let steps = lines;
                     let contours = stroked(&steps, self.state.map, &self.state.pen);
                     self.contours(&contours, FillRule::NonZero, true);
                 }
@@ -1227,15 +1272,8 @@ impl Job {
                 let [left, top, pixel] = mask.place;
                 let (w, h) = (mask.width as f32 * pixel, mask.height as f32 * pixel);
                 // The unit square of a picture, whose bottom is 0.
-                let place = Matrix([
-                    w.into(),
-                    0.,
-                    0.,
-                    h.into(),
-                    left.into(),
-                    f64::from(top - h),
-                ])
-                .then(whole);
+                let place = Matrix([w.into(), 0., 0., h.into(), left.into(), f64::from(top - h)])
+                    .then(whole);
                 let picture = Picture {
                     width: mask.width,
                     height: mask.height,

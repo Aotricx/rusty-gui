@@ -30,7 +30,9 @@ impl Face {
         } else if has(&["arial", "helvetica", "sans", "calibri", "verdana", "tahoma"]) {
             Look::Sans
         } else if flags & 2 != 0
-            || has(&["times", "serif", "roman", "georgia", "garamond", "cambria", "book", "palat"])
+            || has(&[
+                "times", "serif", "roman", "georgia", "garamond", "cambria", "book", "palat",
+            ])
         {
             Look::Serif
         } else {
@@ -80,7 +82,10 @@ mod native {
 
     pub fn find(name: &str, look: Look, bold: bool, italic: bool) -> Option<Arc<TrueTypeFont>> {
         let plain = name.split([',', '-']).next().unwrap_or(name);
-        let plain = plain.trim_end_matches("PSMT").trim_end_matches("PS").trim_end_matches("MT");
+        let plain = plain
+            .trim_end_matches("PSMT")
+            .trim_end_matches("PS")
+            .trim_end_matches("MT");
         // `TimesNewRoman` is a name of several words.
         let mut spaced = String::new();
         for c in plain.chars() {

@@ -195,8 +195,8 @@ impl Font {
             _ => None,
         };
         let changes = entry.dict();
-        let base = named(&entry)
-            .or_else(|| changes.and_then(|d| named(&file.entry(d, "BaseEncoding"))));
+        let base =
+            named(&entry).or_else(|| changes.and_then(|d| named(&file.entry(d, "BaseEncoding"))));
         let symbols = flags & 4 != 0;
         let host = matches!(self.program, Program::Host(_));
         let plain = if name.contains("Dingbats") {
@@ -256,7 +256,11 @@ impl Font {
             let matrix = numbers(file, dict, "FontMatrix");
             let matrix: [f64; 6] = matrix.try_into().unwrap_or([0.001, 0., 0., 0.001, 0., 0.]);
             self.pages = Some(Pages {
-                procedures: file.entry(dict, "CharProcs").dict().cloned().unwrap_or_default(),
+                procedures: file
+                    .entry(dict, "CharProcs")
+                    .dict()
+                    .cloned()
+                    .unwrap_or_default(),
                 matrix,
                 resources: file.entry(dict, "Resources"),
                 names: names.clone(),
@@ -306,7 +310,8 @@ impl Font {
                     found.map_or(Glyph::None, Glyph::Id)
                 }
                 Program::TrueType(font) => {
-                    let use_name = explains && !(symbols && !changed[at] && has_symbols(font));
+                    // A font of symbols is asked by code, whatever names the document gives them.
+                    let use_name = explains && !(symbols && has_symbols(font));
                     let id = true_type(font, code, name, character.as_deref(), use_name);
                     if id == 0 { Glyph::None } else { Glyph::Id(id) }
                 }
@@ -409,9 +414,7 @@ impl Font {
             };
             let said = said.or_else(own).unwrap_or_default();
             let glyph = match (&self.program, &wide.glyphs) {
-                (Program::Host(_), _) => {
-                    said.chars().next().map_or(Glyph::None, Glyph::Host)
-                }
+                (Program::Host(_), _) => said.chars().next().map_or(Glyph::None, Glyph::Host),
                 (Program::TrueType(font), None) if wide.unicode => {
                     let id = said.chars().next().map_or(0, |c| font.glyph_index(c));
                     Glyph::Id(id)
@@ -562,10 +565,11 @@ fn spans(file: &File, dict: &Dict, key: &str, each: usize, mut give: impl FnMut(
             }
             left = left.saturating_sub(values.len());
         } else {
-            let last = second.int().and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
-            let values: Vec<f64> = (0..each)
-                .filter_map(|_| items.next()?.number())
-                .collect();
+            let last = second
+                .int()
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(0);
+            let values: Vec<f64> = (0..each).filter_map(|_| items.next()?.number()).collect();
             if values.len() < each {
                 return;
             }
@@ -593,7 +597,9 @@ fn tables(font: &TrueTypeFont) -> Vec<(u16, u16, &[u8])> {
         .collect()
 }
 fn has_symbols(font: &TrueTypeFont) -> bool {
-    tables(font).iter().any(|t| (t.0, t.1) == (3, 0))
+    let tables = tables(font);
+    let has = |a: u16, b: u16| tables.iter().any(|t| (t.0, t.1) == (a, b));
+    has(3, 0) || !(has(3, 1) || has(3, 10))
 }
 fn look_up(table: &[u8], code: u32) -> u16 {
     let two = |at: usize| Some(u16::from_be_bytes([*table.get(at)?, *table.get(at + 1)?]));
@@ -643,8 +649,10 @@ fn true_type(
     let table = |a: u16, b: u16| tables.iter().find(|t| (t.0, t.1) == (a, b)).map(|t| t.2);
     let by_name = || {
         let c = character.and_then(|c| c.chars().next());
-        if let (Some(c), Some(t)) = (c, table(3, 1).or_else(|| table(0, 3)).or_else(|| table(3, 10)))
-        {
+        if let (Some(c), Some(t)) = (
+            c,
+            table(3, 1).or_else(|| table(0, 3)).or_else(|| table(3, 10)),
+        ) {
             // A few characters go by two numbers.
             let other = match c {
                 'Ω' => '\u{2126}',
@@ -694,7 +702,11 @@ fn true_type(
         if tables.is_empty() {
             return code as u16;
         }
-        tables.iter().map(|t| look_up(t.2, code)).find(|id| *id != 0).unwrap_or(0)
+        tables
+            .iter()
+            .map(|t| look_up(t.2, code))
+            .find(|id| *id != 0)
+            .unwrap_or(0)
     };
     let id = if use_name { by_name() } else { by_code() };
     match id {

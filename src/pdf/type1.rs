@@ -411,8 +411,13 @@ mod tests {
             [&s[..], &[n(-side), 6, 9, 14]].concat()
         };
         let both = [n(5), n(100), 13, n(5), n(20), n(60), n(65), n(96), 12, 6];
-        let mut hidden = b"dup /Private 8 dict dup begin /lenIV 4 def /CharStrings 3 dict dup begin\n".to_vec();
-        for (name, program) in [("A", square(50)), ("quoteleft", square(10)), ("Aq", both.to_vec())] {
+        let mut hidden =
+            b"dup /Private 8 dict dup begin /lenIV 4 def /CharStrings 3 dict dup begin\n".to_vec();
+        for (name, program) in [
+            ("A", square(50)),
+            ("quoteleft", square(10)),
+            ("Aq", both.to_vec()),
+        ] {
             let program = encrypt(&program, 4330);
             hidden.extend(format!("/{name} {} RD ", program.len()).bytes());
             hidden.extend(program);
@@ -423,7 +428,13 @@ mod tests {
         file.extend(encrypt(&hidden, 55665));
         let font = Type1::read(&file).expect("font");
         assert_eq!(font.matrix[0], 0.002);
-        assert_eq!(font.codes.as_ref().and_then(|c| c.get(&65)).map(String::as_str), Some("Aq"));
+        assert_eq!(
+            font.codes
+                .as_ref()
+                .and_then(|c| c.get(&65))
+                .map(String::as_str),
+            Some("Aq")
+        );
         let (path, width) = font.draw(font.glyph("Aq").expect("glyph"));
         assert_eq!(width, 100.);
         assert_eq!(path[0], Step::Move(5., 0.));

@@ -285,7 +285,8 @@ impl Outlines {
 
     /// The outline of a glyph, or nothing when it has none or its program is broken.
     pub fn draw(&self, data: &[u8], glyph: u16, design: Option<&Variation>) -> Vec<Step> {
-        self.run(data, glyph, design).map_or(vec![], |(path, _)| path)
+        self.run(data, glyph, design)
+            .map_or(vec![], |(path, _)| path)
     }
     /// The outline, and what old fonts say instead of one for a letter with an accent: how far
     /// the accent moves, and both as characters of the standard encoding.
