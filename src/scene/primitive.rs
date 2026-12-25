@@ -59,6 +59,21 @@ impl Eq for ImageData {}
 /// Upper bound for one decoded RGBA image (256 MiB).
 pub const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 
+/// Whether every RGBA pixel is solid. Looks at eight of them at a time.
+fn is_opaque(rgba: &[u8]) -> bool {
+    let half = |bytes: &[u8]| {
+        let mut own = [0; 16];
+        own.copy_from_slice(bytes);
+        u128::from_ne_bytes(own)
+    };
+    let mask = u128::from_ne_bytes([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
+    let mut blocks = rgba.chunks_exact(32);
+    blocks
+        .by_ref()
+        .all(|b| half(&b[..16]) & half(&b[16..]) & mask == mask)
+        && blocks.remainder().chunks_exact(4).all(|p| p[3] == 255)
+}
+
 impl ImageData {
     pub(crate) fn byte_len(width: u32, height: u32) -> Option<usize> {
         if width > 32768 || height > 32768 {
@@ -76,7 +91,7 @@ impl ImageData {
         if Self::byte_len(width, height)? != rgba.len() {
             return None;
         }
-        let opaque = rgba.chunks_exact(4).all(|t| t[3] == 255);
+        let opaque = is_opaque(&rgba);
         Some(Self {
             id: TextureId::next(),
             width,
@@ -742,5 +757,25 @@ mod image_tests {
         b.rgba[0] = 0;
         assert!(a == b);
         assert!(a != ImageData::from_solid(2, 2, Color::BLACK));
+    }
+}
+
+#[cfg(test)]
+mod opacity_tests {
+    use super::*;
+
+    #[test]
+    fn one_see_through_pixel_anywhere_is_noticed() {
+        // Up to more than two blocks, with every length of what is left behind them.
+        for pixels in 1..=20_usize {
+            let solid = [0, 9, 0, 255].repeat(pixels);
+            let image = |rgba| ImageData::new(pixels as u32, 1, rgba).map(|i| i.opaque);
+            assert_eq!(image(solid.clone()), Some(true), "{pixels}");
+            for at in 0..pixels {
+                let mut rgba = solid.clone();
+                rgba[at * 4 + 3] = 254;
+                assert_eq!(image(rgba), Some(false), "pixel {at} of {pixels}");
+            }
+        }
     }
 }
