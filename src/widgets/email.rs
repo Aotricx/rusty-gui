@@ -261,7 +261,12 @@ impl Widget for EmailView {
         } else {
             s.s8 * 22.
         };
-        let (_, h) = self.toolbar((width - 2. * s.s4).max(0.), ctx);
+        let inner = (width - 2. * s.s4).max(0.);
+        let (_, h) = self.toolbar(inner, ctx);
+        if ctx.compact && !c.max_height.is_finite() {
+            let body = self.reader.natural_height(inner, ctx).max(s.s8 * 4.);
+            return c.constrain(Size::new(width, (body + h + s.s4 * 3.).ceil()));
+        }
         c.constrain(Size::new(width, h.min(s.s8 * 6.) + s.s8 * 12. + s.s4 * 3.))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
