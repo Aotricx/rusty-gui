@@ -799,14 +799,6 @@ impl PickList {
     }
 }
 
-pub(super) fn row_gap(ctx: &UiContext<'_>) -> f32 {
-    if ctx.compact {
-        ctx.theme.spacing.touch_gap
-    } else {
-        0.
-    }
-}
-
 /// Keep sub-row motion in logical pixels, independently of keyboard focus.
 #[derive(Default, Debug)]
 pub(super) struct RowWheel(f64);
@@ -819,7 +811,7 @@ impl RowWheel {
             self.0 = 0.;
         }
         self.0 += f64::from(y);
-        let stride = f64::from(ctx.control_height() + row_gap(ctx));
+        let stride = f64::from(ctx.control_height() + super::row_gap(ctx));
         let rows = (self.0 / stride).trunc();
         self.0 %= stride;
         Some(rows as isize)

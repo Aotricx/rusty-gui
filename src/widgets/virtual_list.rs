@@ -1,7 +1,6 @@
 //! Virtualized list widget materializing only visible rows plus overscan.
 use super::{
-    Control, copy_size, label,
-    pick_list::row_gap,
+    Control, copy_size, label, row_gap,
     scrollable::{SmoothScroll, report_wheel},
 };
 use crate::{

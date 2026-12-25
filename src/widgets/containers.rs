@@ -63,7 +63,7 @@ impl Group {
     fn gap(&self, c: &UiContext<'_>) -> f32 {
         self.gap
             .unwrap_or(c.theme.spacing.s2)
-            .max(super::pick_list::row_gap(c))
+            .max(super::row_gap(c))
     }
     fn flex(&self, a: Axis, l: Constraints, c: &UiContext<'_>) -> (FlexSpec, Vec<FlexItem>) {
         let spec = FlexSpec {

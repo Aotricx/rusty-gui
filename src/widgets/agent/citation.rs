@@ -433,14 +433,6 @@ impl Sources {
     fn row_h(ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
     }
-    /// Touch rows keep their distance.
-    fn row_gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            0.
-        }
-    }
     fn height(&self, ctx: &UiContext<'_>) -> f32 {
         let pad = ctx.theme.spacing.s1;
         let rows = if self.expanded {
@@ -448,7 +440,7 @@ impl Sources {
         } else {
             0.
         };
-        2. * pad + Self::row_h(ctx) * (1. + rows) + Self::row_gap(ctx) * rows
+        2. * pad + Self::row_h(ctx) * (1. + rows) + crate::widgets::row_gap(ctx) * rows
     }
 }
 
@@ -478,7 +470,7 @@ impl Widget for Sources {
             }
         }
         for (i, row) in rects.iter_mut().enumerate() {
-            row.y += i as f32 * Self::row_gap(ctx);
+            row.y += i as f32 * crate::widgets::row_gap(ctx);
         }
         let n = rects.len();
         self.targets.set(rects, vec![true; n]);

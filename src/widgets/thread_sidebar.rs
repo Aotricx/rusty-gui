@@ -304,13 +304,6 @@ impl ThreadSidebar {
         self.pressed = None;
         true
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            ctx.theme.spacing.s1
-        }
-    }
     fn stacked(width: f32, t: &Theme) -> bool {
         width < t.type_scale.copy * 32.
     }
@@ -500,14 +493,15 @@ impl Widget for ThreadSidebar {
         let h = Self::height(width, ctx);
         c.constrain(Size::new(
             width,
-            RowList::height(self.rows.len().max(1), h, Self::gap(ctx)) + 2. * ctx.theme.spacing.s1,
+            RowList::height(self.rows.len().max(1), h, super::option_gap(ctx))
+                + 2. * ctx.theme.spacing.s1,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         let t = ctx.theme;
         self.list.bounds = r.inset(Insets::all(t.spacing.s1));
-        self.list.gap = Self::gap(ctx);
+        self.list.gap = super::option_gap(ctx);
         let h = Self::height(r.width, ctx);
         let count = self.rows.len();
         if self.reveal {

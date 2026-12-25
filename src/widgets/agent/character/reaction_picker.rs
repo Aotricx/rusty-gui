@@ -185,13 +185,6 @@ impl ReactionPicker {
             FontWeight::Medium
         }
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            ctx.theme.spacing.s1
-        }
-    }
     fn pad(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s1
     }
@@ -203,7 +196,7 @@ impl ReactionPicker {
             Point::new(origin.x + pad, origin.y + pad),
             (width - 2. * pad).max(0.),
             h,
-            Self::gap(ctx),
+            crate::widgets::option_gap(ctx),
             self.entries.iter().map(|e| {
                 let count = Self::count_text(e.item.count);
                 if count.is_empty() {

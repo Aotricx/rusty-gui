@@ -185,8 +185,7 @@ impl FileCollection {
         let height = match self.layout {
             FileLayout::Grid => {
                 let cell = s.s8 * 3. + s.s4;
-                cols = (((viewport.width + s.touch_gap) / (cell + s.touch_gap)).floor()
-                    as usize)
+                cols = (((viewport.width + s.touch_gap) / (cell + s.touch_gap)).floor() as usize)
                     .max(1);
                 s.s2 + s.s8 * 2.
                     + s.s1_5

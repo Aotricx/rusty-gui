@@ -100,22 +100,6 @@ pub(super) fn animate_slide(
     ))
 }
 
-pub(super) fn gap(ctx: &UiContext<'_>) -> f32 {
-    if ctx.compact {
-        ctx.theme.spacing.touch_gap
-    } else {
-        0.
-    }
-}
-
-fn tab_gap(ctx: &UiContext<'_>) -> f32 {
-    if ctx.compact {
-        ctx.theme.spacing.touch_gap
-    } else {
-        ctx.theme.spacing.s1
-    }
-}
-
 pub(super) fn target(ctx: &UiContext<'_>) -> f32 {
     if ctx.compact {
         ctx.theme.control_heights.touch
@@ -419,13 +403,14 @@ impl Widget for Tabs {
         let count = self.columns();
         let rows = self.items.len().div_ceil(count).max(1);
         c.constrain(Size::new(
-            width * count as f32 + tab_gap(ctx) * count.saturating_sub(1) as f32,
-            ctx.control_height() * rows as f32 + tab_gap(ctx) * rows.saturating_sub(1) as f32,
+            width * count as f32 + super::option_gap(ctx) * count.saturating_sub(1) as f32,
+            ctx.control_height() * rows as f32
+                + super::option_gap(ctx) * rows.saturating_sub(1) as f32,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
-        self.gap = tab_gap(ctx);
+        self.gap = super::option_gap(ctx);
         let nodes = self
             .items
             .iter()
@@ -808,7 +793,7 @@ impl DocumentTabs {
             });
         let title = (clean.max(dirty + 2. * s.s1_5) + Self::title_insets(ctx).horizontal())
             .max(target(ctx));
-        title + target(ctx) + 2. * tab_gap(ctx)
+        title + target(ctx) + 2. * super::option_gap(ctx)
     }
     fn reveal(&mut self) {
         self.first = self
@@ -979,7 +964,7 @@ impl Widget for DocumentTabs {
                 + if self.items.is_empty() {
                     0.
                 } else {
-                    target(ctx) + tab_gap(ctx)
+                    target(ctx) + super::option_gap(ctx)
                 },
             ctx.control_height(),
         ))
@@ -987,7 +972,7 @@ impl Widget for DocumentTabs {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         self.side = target(ctx);
-        self.gap = tab_gap(ctx);
+        self.gap = super::option_gap(ctx);
         let lane = self.lane();
         let capacity = ((lane.width + self.gap) / self.preferred_slot(ctx))
             .floor()
