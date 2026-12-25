@@ -28,11 +28,11 @@ Space or K plays and pauses, the arrows move by five seconds and change the volu
 
 | System | Plays |
 | --- | --- |
-| macOS | What AVFoundation plays, and MKV, WebM, AVI and FLV files after the library rewrapped them |
+| macOS | What AVFoundation plays, and MKV, WebM, AVI and FLV files after the library rewrapped them. VP8, and AV1 where the processor has no decoder, are coded again first, and the player says how far that is |
 | Windows | What Media Foundation plays, with the codecs of the Store that are installed |
 | Linux | What GStreamer plays. Without it the player says what to install |
 | Browser | What the browser plays. MP4 with H.264 and AAC, and WebM with VP9 and Opus, work nearly everywhere |
-| iOS | What AVFoundation plays, and the same rewrapped files as on macOS |
+| iOS | What AVFoundation plays, and the same rewrapped files as on macOS. AV1 needs an A17 Pro or later |
 | Android | What MediaPlayer plays: MP4, WebM, MKV and more |
 
 On a phone the player plays on while the screen is off, with the title and buttons on the lock screen. It stops for a call and goes on after it, and stops when headphones are pulled out. A tap on full screen turns a wide film on its side.

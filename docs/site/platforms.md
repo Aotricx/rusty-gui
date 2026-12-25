@@ -20,6 +20,8 @@ One codebase runs on three desktop systems, in browsers, on iOS and Android, and
 cargo run --release --example gallery
 ```
 
+On a Wayland desktop a program runs through XWayland. With monitors of different scale, Plasma has such programs draw for the largest one and shrinks their windows on the others. Rusty GUI asks KWin for the real pixels of each monitor and draws a window for the one it lies on, so text stays sharp there too. GNOME is not covered by this.
+
 Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
 
 ### Typing on Linux

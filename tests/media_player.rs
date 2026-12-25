@@ -115,6 +115,42 @@ fn key(h: &mut Host, key: Key) {
     });
 }
 
+/// A film with old pictures is made ready first, which can take minutes. It says how far it is.
+#[test]
+fn a_film_that_is_converted_says_how_far_it_is() {
+    let film = Fake::with(PlayerStage::Opening, None);
+    film.set(|s| (s.length, s.converted) = (None, Some(42)));
+    let mut h = desktop(&film);
+    let quick = "Video: Reef, opening";
+    assert!(find(&h.layout(), quick).is_some(), "not for a moment only");
+    h.dispatch(&Event::Tick { dt_ms: 400. });
+    let words = "Video: Reef, converting, 42%";
+    place(&mut h, words);
+    if let Ok(dir) = std::env::var("CONVERTED_PICTURES") {
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, theme, w, compact) in [
+            ("dark", Theme::default_dark(), 640, false),
+            ("light", Theme::default_light(), 640, false),
+            ("phone", Theme::default_light(), 390, true),
+        ] {
+            let mut h = mount(
+                MediaPlayer::new("Reef", film.clone()),
+                theme,
+                w,
+                420,
+                compact,
+            );
+            h.dispatch(&Event::Tick { dt_ms: 400. });
+            h.dispatch(&Event::Tick { dt_ms: 16. });
+            h.render_to_png(format!("{dir}/converted-{name}.png"))
+                .unwrap();
+        }
+    }
+    film.set(|s| (s.stage, s.converted, s.size) = (PlayerStage::Paused, None, Some((320, 180))));
+    h.dispatch(&Event::Tick { dt_ms: 16. });
+    assert!(find(&h.layout(), "Video: Reef").is_some());
+}
+
 #[test]
 fn every_state_fits_in_every_look_and_width() {
     let failed = PlayerStage::Failed("This computer has no decoder for VP8.".into());

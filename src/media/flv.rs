@@ -91,7 +91,7 @@ impl Film {
                     b"hvc1" if config.len() > 22 => Ok(Pictures::Hevc(config)),
                     b"av01" if config.len() >= 4 => Ok(Pictures::Av1(config)),
                     b"vp09" => Ok(Pictures::Vp9),
-                    b"vp08" => Err("VP8".to_owned()),
+                    b"vp08" => Ok(Pictures::Vp8),
                     other => Err(super::avi::printable(other)),
                 };
                 self.pictures = Some(match made {
