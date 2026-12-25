@@ -44,6 +44,8 @@ pub struct PlayerStatus {
     pub length: Option<Duration>,
     /// Width and height of the pictures as they are meant to be seen. `None` for sound alone.
     pub size: Option<(u32, u32)>,
+    /// The file has pictures and certainly no sound. Only Windows tells.
+    pub silent: bool,
 }
 
 /// What a person can do with a player.

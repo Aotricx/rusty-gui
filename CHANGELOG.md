@@ -11,6 +11,16 @@
 - **Large text.** `Theme::with_text_scale` scales text and controls. Every widget stays usable at one and a half times the size: labels shrink or end with an ellipsis, icons grow along up to a quarter, and calendars make room.
 - **Held for a hint.** A finger that rests on a control with a `Tooltip` shows it. One tap opens a file in `FileCollection` and `FileBrowser` in compact layouts; a second tap was needed before. The back gesture walks out of folders.
 - **For callers.** `AccessAction` and `AccessActionKind` have `Back`, and `IconName` has new icons: **breaking** for exhaustive matches. In compact layouts `Switch`, `Slider`, `PromptInput` and `Dialog` are larger or arranged for a thumb, and `MediaPlayer` may ask for the whole screen. `Terminal::set_text_scale`, also with two fingers.
+- **What a program on Windows was started with.** `platform::proctable` reports the command line, the working directory and a marker variable of the current user's programs there too, and `origins()` tells where a process comes from. Programs of other users and ones run as administrator stay `None` or `Unreadable`.
+- **The first picture of a video on Windows.** `media::Player` no longer shows a black one before the real one is ready. `PlayerStatus::silent` tells there when a film has no sound.
+- **The end of an MKV film on Windows.** Its time ran on for ever, and the player never said that it was over.
+- **Local times on Windows.** `civil::local_time_zone` reads the zone and its summer time from the system there. It was always UTC.
+- **Ctrl+C in a terminal on Windows** also ends a program when the terminal belongs to a background process.
+- **The folder dialog of today on Windows**, with an address bar, search and the network. File and folder dialogs there belong to the window they were opened from.
+- **Maximized windows on Windows.** `WindowHandle::is_maximized` tells whether one is, and another `WindowChrome` no longer makes it forget.
+- **Panels on Windows get the keyboard** when they open, also while another program is in front. So a menu that ends with the focus closes.
+- **Notifications of Windows 10 and later.** `Notifier` shows them under the name of the app and the icon of `set_app_identity`, with their buttons. They stay in the notification center and can be withdrawn. One without a body was never shown there.
+- **Batch files in a terminal.** A `PtyCommand` on Windows runs `.cmd` and `.bat` files with any arguments. `PtyCommand::raw_tail` adds text that `cmd.exe` gets word for word.
 - **Dictation on a phone.** In a browser the words a phone hears and then corrects stand in the text once. Each correction used to write the whole sentence again.
 - **AES-128-GCM.** `crypto::{aes128_gcm_seal, aes128_gcm_open}`, for formats that prescribe a key of 128 bits such as Web Push.
 - **A closed lid on Linux.** `platform::power::KeepAwake::acquire_lid` keeps a laptop running with its lid closed where logind allows it. macOS and Windows refuse it with the reason.

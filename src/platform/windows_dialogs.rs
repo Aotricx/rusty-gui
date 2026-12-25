@@ -1,7 +1,9 @@
 //! Blocking Win32 file and folder dialogs (comdlg32 / shell32). Safe to call from a worker
-//! thread: no owner window is used and COM is initialised for the calling thread.
+//! thread: COM is initialised for the calling thread. A dialog belongs to the window of this
+//! program the person is in, so it stays in front of it and gives the keyboard back.
 
 use crate::platform::dialogs::{DialogKind, DialogResult, FileDialog};
+use crate::platform::pictures::com::{Com, Guid, Hresult, create};
 use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -36,18 +38,6 @@ struct OpenFileName {
     flags_ex: u32,
 }
 
-#[repr(C)]
-struct BrowseInfo {
-    owner: Handle,
-    root: *const c_void,
-    display_name: *mut u16,
-    title: *const u16,
-    flags: u32,
-    callback: *const c_void,
-    param: isize,
-    image: i32,
-}
-
 #[link(name = "comdlg32")]
 unsafe extern "system" {
     fn GetOpenFileNameW(info: *mut OpenFileName) -> i32;
@@ -56,8 +46,17 @@ unsafe extern "system" {
 }
 #[link(name = "shell32")]
 unsafe extern "system" {
-    fn SHBrowseForFolderW(info: *mut BrowseInfo) -> *mut c_void;
-    fn SHGetPathFromIDListW(pidl: *const c_void, path: *mut u16) -> i32;
+    fn SHCreateItemFromParsingName(
+        path: *const u16,
+        context: *mut c_void,
+        iid: *const Guid,
+        out: *mut *mut c_void,
+    ) -> Hresult;
+}
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetForegroundWindow() -> Handle;
+    fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
 }
 #[link(name = "ole32")]
 unsafe extern "system" {
@@ -73,6 +72,48 @@ const OFN_FILEMUSTEXIST: u32 = 0x1000;
 const OFN_ALLOWMULTISELECT: u32 = 0x200;
 const OFN_EXPLORER: u32 = 0x80000;
 const MAX_PATH_BUFFER: usize = 32 * 1024;
+
+const CLSID_FILE_OPEN_DIALOG: Guid = Guid(
+    0xdc1c_5a9c,
+    0xe88a,
+    0x4dde,
+    [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7],
+);
+const IID_FILE_OPEN_DIALOG: Guid = Guid(
+    0xd57c_7288,
+    0xd4ad,
+    0x4768,
+    [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60],
+);
+const IID_SHELL_ITEM: Guid = Guid(
+    0x4382_6d1e,
+    0xe718,
+    0x42ee,
+    [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe],
+);
+const FOS_NOCHANGEDIR: u32 = 0x8;
+const FOS_PICKFOLDERS: u32 = 0x20;
+const FOS_FORCEFILESYSTEM: u32 = 0x40;
+const FOS_PATHMUSTEXIST: u32 = 0x800;
+const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
+/// `HRESULT_FROM_WIN32(ERROR_CANCELLED)`.
+const CANCELLED: Hresult = 0x8007_04c7_u32 as Hresult;
+
+/// The window in front when it is one of this program, else none.
+fn owner() -> Handle {
+    let mut process = 0;
+    // SAFETY: both calls take any window and `process` is valid for the write.
+    let front = unsafe {
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front as isize, &mut process);
+        front
+    };
+    if process == std::process::id() {
+        front
+    } else {
+        null_mut()
+    }
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().filter(|u| *u != 0).chain([0]).collect()
@@ -126,7 +167,7 @@ fn file_dialog(dialog: &FileDialog, kind: DialogKind) -> DialogResult {
     }
     let mut info = OpenFileName {
         size: size_of::<OpenFileName>() as u32,
-        owner: null_mut(),
+        owner: owner(),
         instance: null_mut(),
         filter: filter.as_ref().map_or(null(), |f| f.as_ptr()),
         custom_filter: null_mut(),
@@ -177,38 +218,65 @@ fn file_dialog(dialog: &FileDialog, kind: DialogKind) -> DialogResult {
 }
 
 fn folder_dialog(dialog: &FileDialog) -> DialogResult {
-    let title = dialog.title.as_deref().map(wide);
-    let mut display = vec![0u16; 260];
-    let mut path = vec![0u16; MAX_PATH_BUFFER];
+    // S_FALSE / RPC_E_CHANGED_MODE still leave COM usable; only balance real successes.
+    // SAFETY: balanced below.
+    let entered = unsafe { CoInitializeEx(null(), 0x2) } >= 0;
+    let result = pick_folder(dialog);
+    if entered {
+        // SAFETY: once for the successful call above; `pick_folder` released all it had.
+        unsafe { CoUninitialize() };
+    }
+    result.map_err(|code| format!("The folder dialog failed (0x{code:x})"))
+}
+
+/// `IFileOpenDialog` for one folder. The error is the `HRESULT` of the step that failed.
+fn pick_folder(dialog: &FileDialog) -> Result<Option<Vec<PathBuf>>, Hresult> {
+    type Text = unsafe extern "system" fn(*mut c_void, *const u16) -> Hresult;
+    type Number = unsafe extern "system" fn(*mut c_void, u32) -> Hresult;
+    type Pointer = unsafe extern "system" fn(*mut c_void, *mut c_void) -> Hresult;
+    type Out = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> Hresult;
+    type Name = unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> Hresult;
+    let ok = |code: Hresult| if code < 0 { Err(code) } else { Ok(()) };
+    const UNAVAILABLE: Hresult = 0x8000_4005_u32 as Hresult;
+    // SAFETY: the thread is inside COM. Each function has the place and the signature that
+    // `shobjidl_core.h` gives it, and every pointer outlives its call.
     unsafe {
-        // S_FALSE / RPC_E_CHANGED_MODE still leave COM usable; only balance real successes.
-        let hr = CoInitializeEx(null(), 0x2);
-        let mut info = BrowseInfo {
-            owner: null_mut(),
-            root: null(),
-            display_name: display.as_mut_ptr(),
-            title: title.as_ref().map_or(null(), |t| t.as_ptr()),
-            flags: 0x1 | 0x40, // BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-            callback: null(),
-            param: 0,
-            image: 0,
-        };
-        let pidl = SHBrowseForFolderW(&mut info);
-        let result = if pidl.is_null() {
-            Ok(None)
-        } else if SHGetPathFromIDListW(pidl, path.as_mut_ptr()) != 0 {
-            let end = path.iter().position(|u| *u == 0).unwrap_or(path.len());
-            Ok(Some(vec![PathBuf::from(OsString::from_wide(&path[..end]))]))
-        } else {
-            Err("Selected folder has no filesystem path".to_string())
-        };
-        if !pidl.is_null() {
-            CoTaskMemFree(pidl);
+        let window =
+            create(&CLSID_FILE_OPEN_DIALOG, &IID_FILE_OPEN_DIALOG).map_err(|_| UNAVAILABLE)?;
+        let set_options: Number = window.method(9);
+        ok(set_options(
+            window.0,
+            FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR,
+        ))?;
+        if let Some(title) = dialog.title.as_deref().map(wide) {
+            let set_title: Text = window.method(17);
+            ok(set_title(window.0, title.as_ptr()))?;
         }
-        if hr >= 0 {
-            CoUninitialize();
+        if let Some(start) = &dialog.directory {
+            // A folder that is gone only means the dialog opens where it was last.
+            let start = wide(&start.to_string_lossy());
+            let folder = Com::new(|out| {
+                SHCreateItemFromParsingName(start.as_ptr(), null_mut(), &IID_SHELL_ITEM, out)
+            });
+            if let Ok(folder) = folder {
+                let set_folder: Pointer = window.method(12);
+                ok(set_folder(window.0, folder.0))?;
+            }
         }
-        result
+        let show: Pointer = window.method(3);
+        match show(window.0, owner()) {
+            CANCELLED => return Ok(None),
+            code => ok(code)?,
+        }
+        let result: Out = window.method(20);
+        let item = Com::new(|out| result(window.0, out)).map_err(|_| UNAVAILABLE)?;
+        let name: Name = item.method(5);
+        let mut path = null_mut();
+        ok(name(item.0, SIGDN_FILESYSPATH, &mut path))?;
+        let length = (0..).take_while(|&at| *path.add(at) != 0).count();
+        let folder = OsString::from_wide(std::slice::from_raw_parts(path, length));
+        CoTaskMemFree(path.cast());
+        Ok(Some(vec![PathBuf::from(folder)]))
     }
 }
 

@@ -42,6 +42,8 @@ pub struct PtyCommand {
     pub program: String,
     /// Arguments after the program name.
     pub args: Vec<String>,
+    /// Text put behind the arguments as it is. See [`raw_tail`](Self::raw_tail).
+    pub raw_tail: String,
     /// Working directory; the current one when `None`.
     pub cwd: Option<PathBuf>,
     /// Environment variables to set, in order.
@@ -78,6 +80,7 @@ impl PtyCommand {
         Self {
             program: program.into(),
             args: Vec::new(),
+            raw_tail: String::new(),
             cwd: None,
             env: Vec::new(),
             env_clear: false,
@@ -93,6 +96,16 @@ impl PtyCommand {
         S: Into<String>,
     {
         self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+    /// Puts `text` behind the arguments without quoting it, on Windows only.
+    ///
+    /// A program there gets one line and takes it apart itself. `cmd.exe` does that by other rules
+    /// than most, so a command for it goes here: `/d /s /c` as arguments, then the command between
+    /// two quotes. Never put text from outside in it.
+    #[must_use]
+    pub fn raw_tail(mut self, text: impl Into<String>) -> Self {
+        self.raw_tail = text.into();
         self
     }
     /// Sets the working directory.
@@ -181,15 +194,61 @@ fn quote(arg: &str, out: &mut String) {
     out.push('"');
 }
 
-/// The `CreateProcessW` command line for `cmd`.
+/// Adds `arg` for a batch file, so that `cmd.exe` takes nothing in it for a command and the batch
+/// file gets it as one argument. A line break cannot be passed on.
+#[cfg(any(windows, test))]
+fn quote_batch(arg: &str, out: &mut String) -> io::Result<()> {
+    if arg.contains(['\r', '\n']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a batch file cannot be given a line break",
+        ));
+    }
+    // A backslash at the end would escape the quote that a batch file puts behind it.
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || r"#$*+-./:?@\_".contains(c)
+            || (!c.is_ascii() && !c.is_control())
+    };
+    let quoted = arg.is_empty() || arg.ends_with('\\') || !arg.chars().all(plain);
+    if quoted {
+        out.push('"');
+    }
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            _ => {
+                if c == '"' {
+                    out.extend(std::iter::repeat_n('\\', backslashes));
+                    out.push('"');
+                } else if c == '%' {
+                    // `%cd:~,%` is the current folder from its start to its start: nothing. It
+                    // keeps the two signs around a name apart, so no variable is filled in.
+                    out.push_str("%%cd:~,");
+                }
+                backslashes = 0;
+            }
+        }
+        out.push(c);
+    }
+    if quoted {
+        out.extend(std::iter::repeat_n('\\', backslashes));
+        out.push('"');
+    }
+    Ok(())
+}
+
+/// The `CreateProcessW` command line for `cmd`. `shell` is the full path of `cmd.exe`.
 ///
 /// Windows runs `.bat` and `.cmd` files through `cmd.exe`, which reads the line by other rules
-/// than the MSVCRT ones, so for those anything it could take as syntax is refused.
+/// than the MSVCRT ones, so those get a line of their own.
 #[cfg(any(windows, test))]
-fn command_line(cmd: &PtyCommand) -> io::Result<String> {
+fn command_line(cmd: &PtyCommand, shell: &str) -> io::Result<String> {
     let refuse = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, why));
     let nul = |s: &str| s.contains('\0');
     if nul(&cmd.program)
+        || nul(&cmd.raw_tail)
         || cmd.args.iter().any(|a| nul(a))
         || cmd.env.iter().any(|(k, v)| nul(k) || nul(v))
         || cmd.cwd.as_ref().is_some_and(|d| nul(&d.to_string_lossy()))
@@ -197,26 +256,37 @@ fn command_line(cmd: &PtyCommand) -> io::Result<String> {
         return refuse("NUL in the command, environment or directory");
     }
     let mut line = String::new();
-    quote(&cmd.program, &mut line);
     // Windows ignores trailing dots and spaces in a file name.
     let name = cmd
         .program
         .trim_end_matches(['.', ' '])
         .to_ascii_lowercase();
     if name.ends_with(".bat") || name.ends_with(".cmd") {
-        let syntax = |s: &str| s.contains(|c: char| c.is_control() || "\"%!&|<>^()".contains(c));
-        if syntax(&cmd.program) || cmd.args.iter().any(|a| syntax(a)) {
-            return refuse("a batch file cannot be given cmd.exe syntax characters");
+        // `%` in the path itself would be filled in, and nothing keeps that from happening.
+        if cmd.program.contains(['"', '%', '\r', '\n']) {
+            return refuse("a batch file cannot run from a path with these characters");
         }
-        // With a second quoted part, cmd.exe strips the outer quotes and runs another path.
-        let quoted = |s: &str| s.is_empty() || s.contains(' ');
-        if quoted(&cmd.program) && cmd.args.iter().any(|a| quoted(a)) {
-            return refuse("a batch file path and its arguments cannot both need quotes");
+        // The outer quotes are the ones `/c` takes away. `/e:ON` is needed for `%cd:~,%`.
+        quote(shell, &mut line);
+        line.push_str(" /e:ON /v:OFF /d /c \"\"");
+        line.push_str(&cmd.program);
+        line.push('"');
+        for arg in &cmd.args {
+            line.push(' ');
+            quote_batch(arg, &mut line)?;
         }
+        line.push_str(&cmd.raw_tail);
+        line.push('"');
+        return Ok(line);
     }
+    quote(&cmd.program, &mut line);
     for a in &cmd.args {
         line.push(' ');
         quote(a, &mut line);
+    }
+    if !cmd.raw_tail.is_empty() {
+        line.push(' ');
+        line.push_str(&cmd.raw_tail);
     }
     Ok(line)
 }
@@ -956,6 +1026,7 @@ mod windows_pty {
             info: *mut ProcessInformation,
         ) -> i32;
         fn ResumeThread(thread: Handle) -> u32;
+        fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
         fn ReadFile(
             file: Handle,
             buffer: *mut c_void,
@@ -1255,7 +1326,9 @@ mod windows_pty {
 
         fn start_process(cmd: &PtyCommand, console: Handle) -> io::Result<(Owned, u32, Job)> {
             // Refused before anything is allocated.
-            let line = command_line(cmd)?;
+            // Never the first `cmd.exe` of some folder: the system's own.
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let line = command_line(cmd, &format!(r"{root}\System32\cmd.exe"))?;
             let mut size = 0usize;
             // SAFETY: the first call only reports the required size.
             unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
@@ -1298,6 +1371,10 @@ mod windows_pty {
             // SAFETY: all-zero is a valid ProcessInformation.
             let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
             let job = Job::new()?;
+            // A host started in a process group of its own, as `platform::daemon` does, ignores
+            // Ctrl+C, and so would every program in the terminal: they inherit it.
+            // SAFETY: no handler and 0 is the documented way to take Ctrl+C again.
+            unsafe { SetConsoleCtrlHandler(None, 0) };
             // SAFETY: every pointer refers to a live, correctly laid out buffer.
             let ok = unsafe {
                 CreateProcessW(
@@ -1501,28 +1578,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn command_lines_quote_and_refuse_batch_syntax() {
+    fn command_lines_pass_every_argument_on_as_it_is() {
         let line = |program: &str, args: &[&str]| {
-            command_line(&PtyCommand::new(program).args(args.iter().copied())).ok()
+            command_line(&PtyCommand::new(program).args(args.iter().copied()), "cmd").ok()
         };
+        let batch = |rest: &str| Some(format!("cmd /e:ON /v:OFF /d /c \"{rest}\""));
         for (program, args, expected) in [
-            ("a.exe", vec!["b", ""], Some("a.exe b \"\"")),
-            ("a.exe", vec!["\"&calc"], Some("a.exe \"\\\"&calc\"")),
-            ("a.cmd", vec!["--out=x"], Some("a.cmd --out=x")),
-            ("a.cmd", vec!["\"&calc"], None),
-            ("A.BAT. ", vec!["x|y"], None),
-            ("a.bat", vec!["%PATH%"], None),
-            (r"C:\p q\a.cmd", vec!["b c"], None),
-            (r"C:\a&b\x.cmd", vec![], None),
+            ("a.exe", vec!["b", ""], Some("a.exe b \"\"".to_owned())),
+            (
+                "a.exe",
+                vec!["\"&calc"],
+                Some("a.exe \"\\\"&calc\"".to_owned()),
+            ),
+            ("a.cmd", vec!["-x", "b c"], batch("\"a.cmd\" -x \"b c\"")),
+            ("a.cmd", vec!["\"&calc"], batch("\"a.cmd\" \"\"\"&calc\"")),
+            ("A.BAT. ", vec!["x|y"], batch("\"A.BAT. \" \"x|y\"")),
+            (
+                "a.bat",
+                vec!["%PATH%"],
+                batch("\"a.bat\" \"%%cd:~,%PATH%%cd:~,%\""),
+            ),
+            (
+                r"C:\p q\a.cmd",
+                vec![r"d\"],
+                batch("\"C:\\p q\\a.cmd\" \"d\\\\\""),
+            ),
+            ("a.cmd", vec!["x\ny"], None),
+            (r"C:\%x%\a.cmd", vec![], None),
             ("a.exe", vec!["x\0y"], None),
             ("a\0.exe", vec![], None),
         ] {
-            assert_eq!(
-                line(program, &args).as_deref(),
-                expected,
-                "{program} {args:?}"
-            );
+            assert_eq!(line(program, &args), expected, "{program} {args:?}");
         }
+        let shell = PtyCommand::new("cmd.exe")
+            .args(["/d", "/s", "/c"])
+            .raw_tail("\"\"C:\\p q\\npm.cmd\" run dev\"");
+        assert_eq!(
+            command_line(&shell, "cmd").ok().as_deref(),
+            Some("cmd.exe /d /s /c \"\"C:\\p q\\npm.cmd\" run dev\"")
+        );
     }
 
     #[test]

@@ -29,3 +29,22 @@ fn a_shell_talks_to_its_own_terminal() {
     let end = pty.wait_exit(Duration::from_secs(20)).expect("an end");
     assert_eq!(end.code, Some(7));
 }
+
+/// Whoever holds the terminals in the background was started in a process group of its own. Such
+/// a program ignores Ctrl+C, and the programs it starts did so too.
+#[test]
+#[allow(unsafe_code)]
+fn ctrl_c_ends_a_program_when_the_host_ignores_it() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: no handler and 1 makes this process ignore Ctrl+C, as documented.
+    assert_ne!(unsafe { SetConsoleCtrlHandler(std::ptr::null(), 1) }, 0);
+    let ping = PtyCommand::new("ping.exe").args(["-t", "127.0.0.1"]);
+    let mut pty = ConPty::spawn_command(&ping, None).expect("a terminal");
+    let seen = read_until(&mut pty, "TTL");
+    assert!(seen.contains("TTL"), "{seen:?}");
+    pty.write_all(b"\x03").expect("input");
+    assert!(pty.wait_exit(Duration::from_secs(20)).is_some());
+}

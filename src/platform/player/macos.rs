@@ -467,6 +467,7 @@ impl Playback for Film {
             at: if self.ended { length.unwrap_or(at) } else { at },
             length,
             size: self.size,
+            silent: false,
         }
     }
     fn picture(&mut self) -> Option<Arc<ImageData>> {
