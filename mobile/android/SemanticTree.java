@@ -192,10 +192,12 @@ final class SemanticTree extends AccessibilityNodeProvider {
         refresh();
         if (type == FOCUS_ACCESSIBILITY)
             return focus == HOST_VIEW_ID ? null : createAccessibilityNodeInfo(focus);
+        // A page and the field in it both have the keyboard. The field comes later.
+        int found = HOST_VIEW_ID;
         for (int child : order) {
-            if (children.get(child).optBoolean("focused")) return createAccessibilityNodeInfo(child);
+            if (children.get(child).optBoolean("focused")) found = child;
         }
-        return null;
+        return found == HOST_VIEW_ID ? null : createAccessibilityNodeInfo(found);
     }
 
     @Override public boolean performAction(int id, int action, Bundle args) {
