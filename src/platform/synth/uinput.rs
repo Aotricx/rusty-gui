@@ -250,6 +250,7 @@ impl Backend {
             value,
         };
         // The kernel timestamps events itself; the struct is plain old data.
+        // SAFETY: plain integers without padding, read as bytes while `event` lives.
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 (&raw const event).cast::<u8>(),

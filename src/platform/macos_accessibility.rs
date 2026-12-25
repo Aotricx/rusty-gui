@@ -10,6 +10,12 @@
 //! The pure parts — role/subrole string mapping and the [`ElementRegistry`] that maps native
 //! element slots to [`WidgetId`]s — carry no AppKit dependency and are unit-tested without a GUI
 //! session.
+
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. All of it runs on the main thread.
+
 use super::{
     macos::*,
     macos_input::{NativeRange, screen_rect, string},
@@ -829,6 +835,7 @@ extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
     if selector.is_null() {
         return NO;
     }
+    // SAFETY: the runtime keeps the name of a selector, with its zero byte, for ever.
     let name = unsafe { CStr::from_ptr(sel_getName(selector)) };
     let Ok(name) = name.to_str() else {
         return YES;

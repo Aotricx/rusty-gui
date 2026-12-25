@@ -2,6 +2,11 @@
 //! answers to a response, and the lifetime of the blocks. `scripts/check-macos-notifications.sh`
 //! covers the system's side.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call.
+
 use super::*;
 use crate::platform::events::channel_sink;
 use std::cell::RefCell;

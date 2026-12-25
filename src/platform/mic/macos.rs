@@ -3,6 +3,11 @@
 //! The queue's callback runs on an audio thread owned by the system; it hands each filled
 //! buffer to the sink and enqueues it again, so nothing here polls.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a C function of a system
+// framework is called with the signature of its header; references are checked for null first and
+// released once, when they came from a `Create` or `Copy` function; out pointers and buffers are
+// live, with their own length.
+
 use super::{MicConfig, MicError, MicPermission, MicSource, PcmSink};
 use std::ffi::{CString, c_char, c_void};
 use std::ptr;
@@ -204,6 +209,7 @@ struct AnswerBlock {
 
 extern "C" fn answered(block: *mut AnswerBlock, _granted: u8) {
     // The system copied the block; its `answer` holds the reference leaked by `request`.
+    // SAFETY: the handler runs once and takes back the reference the block was given.
     let answer: Answer = unsafe { Arc::from_raw((*block).answer) };
     if let Ok(mut done) = answer.0.lock() {
         *done = true;
@@ -276,7 +282,7 @@ struct Running {
     queue: *mut c_void,
     context: *mut Context,
 }
-// The queue is only touched from `start` and `stop`, which take `&mut self`.
+// SAFETY: the queue is only touched from `start` and `stop`, which take `&mut self`.
 unsafe impl Send for Running {}
 
 /// An `AudioQueue` recording 16-bit mono PCM at the requested rate.
@@ -335,6 +341,8 @@ impl Context {
 /// The queue stopping on its own means the input device went away.
 extern "C" fn running_changed(user: *mut c_void, queue: *mut c_void, id: u32) {
     // SAFETY: `user` is the context owned by `Running`, alive until the listener is removed.
+    // SAFETY: the context is freed only after the queue was disposed, which waits for this
+    // callback.
     let context = unsafe { &*user.cast::<Context>() };
     let mut running = 1u32;
     let mut size = std::mem::size_of::<u32>() as u32;
@@ -357,6 +365,8 @@ extern "C" fn input_ready(
     let context = unsafe { &*user.cast::<Context>() };
     let (data, bytes) = unsafe { ((*buffer).data, (*buffer).byte_size as usize) };
     if !data.is_null() {
+        // SAFETY: the queue filled `bytes` bytes of its own buffer, which is aligned for samples
+        // and is ours until it is enqueued again.
         let samples = unsafe { slice::from_raw_parts(data.cast::<i16>(), bytes / 2) };
         context.sink.pcm(samples);
     }
@@ -398,6 +408,8 @@ impl MicSource for QueueSource {
             )
         };
         let release = |queue: *mut c_void, error: MicError| {
+            // SAFETY: disposing at once ends every callback, so nothing uses the box afterwards.
+            // Each caller returns with the result, so this runs once.
             unsafe {
                 if !queue.is_null() {
                     AudioQueueDispose(queue, true);
@@ -436,6 +448,8 @@ impl MicSource for QueueSource {
 
     fn stop(&mut self) {
         if let Some(running) = self.running.take() {
+            // SAFETY: `take` lets this run once. The box goes last, when no callback can run any
+            // more.
             unsafe {
                 (*running.context).stopping.store(true, Ordering::Release);
                 AudioQueueRemovePropertyListener(

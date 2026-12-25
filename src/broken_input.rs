@@ -22,6 +22,7 @@ pub(crate) fn check(name: &str, rounds: usize, samples: Vec<Vec<u8>>, read: impl
 }
 
 /// A folder another program drops, as X11 hands it over.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn lists_of_files() {
     let list =

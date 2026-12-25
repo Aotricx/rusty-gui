@@ -1,5 +1,10 @@
 //! X11 input injection with the XTest extension, loaded at run time.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a function of Xlib, looked up
+// by its name with the signature of its header, is called with the open connection, on the thread
+// that has it; out pointers point to live variables, and what Xlib hands over is copied before it
+// is freed, once.
+
 use super::dl::dynamic_api;
 use super::{InputBackend, KeyCode, Modifier, NamedKey, SynthError};
 use crate::event::MouseButton;
@@ -88,7 +93,7 @@ pub struct Backend {
     display: Display,
 }
 
-// The display connection is only used through `&mut self`.
+// SAFETY: the display connection belongs to no thread, and is only used through `&mut self`.
 unsafe impl Send for Backend {}
 
 impl Backend {
@@ -148,6 +153,7 @@ impl Backend {
                 "cannot read the keyboard mapping".into(),
             ));
         }
+        // SAFETY: Xlib returned `per` symbols for each of `count` keys; both are positive here.
         let keysyms = unsafe { std::slice::from_raw_parts(map, (count * per) as usize) }.to_vec();
         unsafe { (self.x.XFree)(map.cast()) };
         Ok(Mapping {

@@ -13,9 +13,9 @@ unsafe extern "C" {
 /// connection, and closing libXrandr first ended the program there.
 pub(crate) struct Library(*mut c_void);
 
-// A dlopen handle may be used and closed from any thread.
+// SAFETY: a dlopen handle may be used and closed from any thread.
 unsafe impl Send for Library {}
-// Symbols are only read after loading.
+// SAFETY: `dlsym` may be called from several threads at once.
 unsafe impl Sync for Library {}
 
 impl Library {
@@ -33,11 +33,12 @@ impl Library {
         if std::mem::size_of::<T>() != std::mem::size_of::<*mut c_void>() {
             return None;
         }
+        // SAFETY: the library is open, and the name ends with a zero byte.
         let ptr = unsafe { dlsym(self.0, name.as_ptr()) };
         if ptr.is_null() {
             return None;
         }
-        // The caller names the symbol's own function pointer type; sizes were checked above.
+        // SAFETY: the caller names the symbol's own function pointer type; sizes were checked above.
         Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&ptr) })
     }
 }

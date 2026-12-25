@@ -1,6 +1,11 @@
 //! Overlay panels on AppKit: borderless, transparent, always-on-top `NSPanel`s that can pass
 //! the pointer through, show on every Space, and be positioned in screen points.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. All of it runs on the main thread.
+
 use super::macos::*;
 use crate::{
     Point,

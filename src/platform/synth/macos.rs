@@ -1,5 +1,10 @@
 //! macOS input injection with `CGEvent`.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a C function of a system
+// framework is called with the signature of its header; references are checked for null first and
+// released once, when they came from a `Create` or `Copy` function; out pointers and buffers are
+// live, with their own length.
+
 use super::{InputBackend, KeyCode, Modifier, NamedKey, SynthError};
 use crate::event::MouseButton;
 use crate::geometry::Point;

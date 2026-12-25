@@ -5,6 +5,12 @@
 //! so the capture thread sleeps in `WaitForMultipleObjects` between packets and a second
 //! event wakes it to stop.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a Win32 function is called with
+// the signature of its header; handles are live or null, which it refuses with an error; out
+// pointers and structures are live variables with their size set, and buffers are passed with their
+// own length. An interface is live until its `Com` is dropped, and each slot number and signature
+// is that of the interface's header.
+
 use super::{MicConfig, MicError, MicSource, PcmSink};
 use std::ffi::c_void;
 use std::ptr;
@@ -108,6 +114,8 @@ impl Com {
     /// pointer first.
     unsafe fn method<F: Copy>(&self, index: usize) -> F {
         let vtable = unsafe { *self.0.cast::<*const *const c_void>() };
+        // SAFETY: the caller gives the signature of this slot; a live interface starts with its
+        // table.
         unsafe { std::mem::transmute_copy::<*const c_void, F>(&*vtable.add(index)) }
     }
 }
@@ -122,8 +130,9 @@ impl Drop for Com {
 }
 
 struct Event(Handle);
-// Event handles may be signalled and waited on from any thread.
+// SAFETY: event handles may be signalled, waited on and closed from any thread.
 unsafe impl Send for Event {}
+// SAFETY: as above.
 unsafe impl Sync for Event {}
 impl Drop for Event {
     fn drop(&mut self) {
@@ -283,6 +292,7 @@ fn drain(reader: &Com, sink: &dyn PcmSink) -> Result<(), MicError> {
         } else {
             // The engine converted to 16-bit mono, so the buffer is `frames` i16 samples
             // (copied because it may be unaligned).
+            // SAFETY: `GetBuffer` gave `frames` samples of two bytes, valid until `ReleaseBuffer`.
             let bytes = unsafe { std::slice::from_raw_parts(data, frames as usize * 2) };
             let samples: Vec<i16> = bytes
                 .chunks_exact(2)

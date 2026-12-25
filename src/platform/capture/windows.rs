@@ -7,6 +7,11 @@
 
 #![allow(clashing_extern_declarations)]
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a Win32 function is called with
+// the signature of its header; handles are live or null, which it refuses with an error; out
+// pointers and structures are live variables with their size set, and buffers are passed with their
+// own length.
+
 use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 use crate::geometry::Rect;
 use crate::paint::Pixmap;
