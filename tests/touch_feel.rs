@@ -157,14 +157,12 @@ fn a_list_that_looks_still_takes_a_tap() {
                 f.place("row 5").unwrap_or(0.) - f.app.host.widget.state().offset_y
             };
             let mut was = place(&f);
-            for _ in 0..200 {
+            let looks_still = (0..200).any(|_| {
                 f.wait(3);
                 let now = place(&f);
-                if (was - now).abs() < 1. {
-                    break;
-                }
-                was = now;
-            }
+                (std::mem::replace(&mut was, now) - now).abs() < 1.
+            });
+            assert!(looks_still, "{feel:?} {past_the_end} never slows down");
             assert_eq!(
                 f.app.event(0, 0., 0., 0., 0., 0) & 4,
                 4,
@@ -176,6 +174,44 @@ fn a_list_that_looks_still_takes_a_tap() {
             let log = log.take();
             let clicked = log.iter().any(|l| l.starts_with("click"));
             assert!(clicked, "{feel:?} {past_the_end} {log:?}");
+        }
+    }
+}
+
+/// A list that asks for one frame after the other would empty the battery of a phone.
+#[test]
+fn whatever_a_finger_did_the_list_comes_to_rest() {
+    // How far the finger went, in how many frames, and when another one catches the list.
+    let moves = [(-400., 2), (-120., 8), (-3., 1), (120., 8), (400., 2)];
+    for feel in BOTH {
+        for (far, frames) in moves {
+            for caught in [None, Some(1), Some(6), Some(30)] {
+                // It is let go, thrown again, or the system takes the finger away.
+                for end in ["lifts", "throws", "is taken"] {
+                    let (mut f, _) = rows(feel);
+                    f.down(100., 300.);
+                    f.drag(0., far, frames);
+                    f.up();
+                    if let Some(after) = caught {
+                        f.wait(after);
+                        f.down(100., 300.);
+                        if end != "lifts" {
+                            f.drag(0., far, 3);
+                        }
+                        let phase = if end == "is taken" { 3 } else { 2 };
+                        f.app.touch(1, phase, f.at.0, f.at.1, f.now);
+                        f.app.frame();
+                    }
+                    // Fails by itself when frames are still asked for after ten seconds.
+                    let took = f.settle();
+                    f.wait(1);
+                    let more = f.app.event(0, 0., 0., 16., 0., 0) & 4;
+                    assert_eq!(
+                        more, 0,
+                        "{feel:?} {far} {caught:?} {end}: again after {took}"
+                    );
+                }
+            }
         }
     }
 }
