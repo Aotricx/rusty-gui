@@ -5,7 +5,8 @@ use rusty_gui::{Pixmap, platform::headless::HeadlessHost, prelude::*};
 /// The card below an actor: how far it reaches around the widget, and how round it is.
 #[derive(Debug, Clone, Copy)]
 pub struct Card {
-    pub room: f32,
+    /// Beside it, and above and below.
+    pub room: (f32, f32),
     pub round: f32,
     pub color: Option<Color>,
 }
@@ -18,7 +19,7 @@ pub struct Actor<W: Widget> {
 }
 impl<W: Widget> Actor<W> {
     pub fn new(widget: W, theme: &Theme, w: f32, h: f32) -> Self {
-        Self::with_room(widget, theme, w, h, 40.)
+        Self::with_room(widget, theme, w, h, 110.)
     }
     pub fn with_room(widget: W, theme: &Theme, w: f32, h: f32, around: f32) -> Self {
         let long = |v: f32| (v + 2. * around).ceil() as u32;
@@ -33,10 +34,17 @@ impl<W: Widget> Actor<W> {
     }
     pub fn on_card(mut self, room: f32, round: f32) -> Self {
         self.card = Some(Card {
-            room,
+            room: (room, room),
             round,
             color: None,
         });
+        self
+    }
+    /// Makes the card this much taller than the widget needs, above and below.
+    pub fn airy(mut self, room: f32) -> Self {
+        if let Some(card) = &mut self.card {
+            card.room.1 = room;
+        }
         self
     }
     pub fn get(&mut self) -> &mut W {
@@ -106,7 +114,8 @@ impl<W: Widget> Actor<W> {
     fn board(&self) -> Option<(Rect, Card)> {
         let card = self.card?;
         let (w, h) = self.plane();
-        let r = Rect::new(0., 0., w, h).inflate(card.room - self.around);
+        let (x, y) = (self.around - card.room.0, self.around - card.room.1);
+        let r = Rect::new(x, y, w - 2. * x, h - 2. * y);
         Some((r, card))
     }
 }
@@ -125,8 +134,9 @@ impl<W: Widget> Play for Actor<W> {
         self.host.theme = theme.clone();
     }
     fn body(&self) -> (f32, f32) {
-        let more = 2. * (self.card.map_or(0., |c| c.room) - self.around);
-        (self.host.width as f32 + more, self.host.height as f32 + more)
+        let more = self.card.map_or((0., 0.), |c| c.room);
+        let long = |v: u32, more: f32| v as f32 + 2. * (more - self.around);
+        (long(self.host.width, more.0), long(self.host.height, more.1))
     }
 }
 impl<W: Widget> Subject for Actor<W> {

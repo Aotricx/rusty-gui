@@ -12,7 +12,7 @@ type Part = (f32, f32, f32, F, V, V);
 /// (seconds after the beginning, length, note, how it starts, vowel, vowel it ends on).
 pub fn lines() -> Vec<(f32, Vec<(&'static str, Vec<Part>)>)> {
     vec![
-        (0.12, vec![("Hi.", vec![(0., 0.42, 64., F::Breath, V::Ah, V::Ee)])]),
+        (0.03, vec![("Hi.", vec![(0., 0.42, 64., F::Breath, V::Ah, V::Ee)])]),
         (
             HOOK,
             vec![
@@ -132,7 +132,7 @@ pub fn score() -> Score {
     let voice = sing(&syllables, LONG);
 
     let mut speech = Track::new(LONG);
-    speech.put(0., &voice, 0.62, 0.);
+    speech.put(0., &voice, 0.74, 0.);
     // Something like glass doubles the melody, so that it is no person and no machine.
     for s in &syllables {
         speech.put(s.at + 0.012, &bell(s.note + 24., 0.22), 0.055, 0.25);
@@ -146,7 +146,7 @@ pub fn score() -> Score {
     // Chords, two seconds each. The bright half of the film stands on the fourth and the fifth.
     let chord = |t: f32| -> ([f32; 4], f32) {
         let bar = (t / 2.) as usize;
-        if (LIGHT..DARK).contains(&t) {
+        if is_day(t) {
             [([65., 69., 72., 76.], 41.), ([67., 71., 74., 79.], 43.)][bar % 2]
         } else {
             [
@@ -160,7 +160,7 @@ pub fn score() -> Score {
     for bar in 0..(LONG / 2.).ceil() as usize {
         let t = bar as f32 * 2.;
         let (notes, root) = chord(t + 0.1);
-        let bright = if t < NUMBER { 900. } else if (LIGHT..DARK).contains(&t) { 3_200. } else { 1_900. };
+        let bright = if t < NUMBER { 900. } else if is_day(t + 0.5) { 3_200. } else { 1_900. };
         let (l, r) = pad(&notes, 2.35, bright * 0.5, bright, bar as u32 + 5);
         let gain = if t < 0.5 { 0.10 } else { 0.13 };
         for (side, x) in [(-0.8, &l), (0.8, &r)] {
@@ -168,7 +168,7 @@ pub fn score() -> Score {
         }
         if t >= NUMBER - 0.1 && t < ALL - 0.1 {
             for (at, up, long) in [(0., 0., 0.42), (0.75, 0., 0.2), (1.25, 12., 0.16), (1.5, 7., 0.32)] {
-                low.put(t + at, &bass(root + up, long), 0.36, 0.);
+                low.put(t + at, &bass(root + up, long), 0.30, 0.);
             }
         } else if t >= 0.5 || bar == 0 {
             low.put(t, &bass(root, 1.7), 0.22, 0.);
@@ -180,7 +180,7 @@ pub fn score() -> Score {
     while half as f32 * 0.5 < ALL - 0.2 {
         let t = half as f32 * 0.5;
         if half % 2 == 0 {
-            drums.put(t, &kick(0.5), 0.80, 0.);
+            drums.put(t, &kick(0.5), 0.70, 0.);
             beats.push(t);
         } else {
             drums.put(t, &snap(), 0.42, 0.1);
@@ -193,12 +193,21 @@ pub fn score() -> Score {
         half += 1;
     }
     // Before that only a heart.
-    for t in [HOOK - 0.12, 2.5, LISTEN, THINK, SPEAK] {
+    for t in [HOOK - 0.12, CODE, LISTEN, THINK, SPEAK] {
         drums.put(t, &kick(0.1), 0.42, 0.);
         beats.push(t);
     }
     drums.put(ALL, &kick(0.8), 0.95, 0.);
     beats.push(ALL);
+    // Four beats for everybody, and one for the name.
+    for t in PULSES.into_iter().chain([END + 0.18]) {
+        drums.put(t, &kick(0.9), 0.92, 0.);
+        beats.push(t);
+        for i in 0..4 {
+            let seed = (t * 40.) as u32 + i * 13;
+            drums.put(t + i as f32 * 0.125, &hat(0.05, seed), 0.13, if i % 2 == 0 { -0.35 } else { 0.4 });
+        }
+    }
 
     // A small figure of plucked notes that follows the chords.
     let mut sixteenth = (FRIENDS / 0.25) as usize;
@@ -236,6 +245,14 @@ pub fn score() -> Score {
                 touch.put(c.at - 0.9, &rush(1.3, 240., 5_200., 0.72, 5), 0.24, 0.);
                 for (i, n) in notes.iter().enumerate() {
                     touch.put(c.at + i as f32 * 0.035, &bell(n + 12., 1.4), 0.13, -0.6 + 0.4 * i as f32);
+                }
+            }
+            Sound::Pulse => {
+                let i = PULSES.iter().position(|p| *p == c.at).unwrap_or(0);
+                for (k, n) in notes.iter().enumerate() {
+                    let n = n + 12. + [0., 3., 5., 7.][i];
+                    touch.put(c.at + k as f32 * 0.02, &bell(n, 0.9), 0.12, -0.6 + 0.4 * k as f32);
+                    touch.put(c.at, &pluck(n - 12., 0.4, 0.8), 0.10, 0.5 - 0.3 * k as f32);
                 }
             }
             Sound::Close => touch.put(c.at - 0.1, &rush(0.9, 4_200., 160., 0.12, 8), 0.26, 0.),

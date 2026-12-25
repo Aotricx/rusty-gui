@@ -84,10 +84,10 @@ fn format() -> Result<Format, Fault> {
         _ => return Err(format!("--look is 16x9, 4x5, 1x1 or 9x16, not {look}").into()),
     };
     let part = number("--size", 1.)?;
-    let long = |v: usize| ((v as f32 * part / 8.).round() as usize * 8).max(64);
+    let long = |v: usize| ((v as f32 * part / 2.).round() as usize * 2).max(64);
     Ok(Format {
-        w: long(w) / 2 * 2,
-        h: long(h) / 2 * 2,
+        w: long(w),
+        h: long(h),
         fps: number("--fps", 60.)?,
         fine: if env::args().any(|a| a == "--rough") { 1. } else { 1.7 },
         shutter: number("--shutter", 0.5)?,
