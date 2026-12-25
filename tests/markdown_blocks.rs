@@ -581,3 +581,24 @@ fn table_cells_sit_in_the_middle_of_their_row() {
         assert_eq!(run(&runs, "one").2, run(&runs, "two").2);
     }
 }
+
+#[test]
+fn a_screen_reader_hears_the_words_of_a_link_and_of_a_task() {
+    let source =
+        "Read [the *new* notes](https://example.com/notes).\n\n- [x] Write them\n- [ ] Send";
+    for mut h in hosts(source, 480) {
+        let tree = h.layout();
+        let said: Vec<_> = tree
+            .children
+            .iter()
+            .filter_map(|n| n.semantics.as_ref())
+            .filter_map(|s| Some((s.name.clone()?, s.states.checked)))
+            .collect();
+        let expected = [
+            ("the new notes", None),
+            ("Write them", Some(true.into())),
+            ("Send", Some(false.into())),
+        ];
+        assert_eq!(said, expected.map(|(name, on)| (name.to_owned(), on)));
+    }
+}

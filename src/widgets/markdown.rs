@@ -60,6 +60,8 @@ struct Page {
     fills: Vec<(Rect, Color)>,
     fragments: Vec<Fragment>,
     actions: Vec<Action>,
+    /// What each action is called: the words of the link, those beside the box of a task.
+    names: Vec<String>,
     hits: Vec<(Rect, usize)>,
     /// Middle of the first line set since this was last cleared, where a list marker goes.
     first_line: Option<f32>,
@@ -83,7 +85,25 @@ fn target(ctx: &UiContext<'_>) -> f32 {
 impl Page {
     fn action(&mut self, a: Action) -> usize {
         self.actions.push(a);
+        self.names.push(String::new());
         self.actions.len() - 1
+    }
+    /// Gives the words from `from` on to the task `action`, or without one each link its own.
+    fn name(&mut self, from: usize, action: Option<usize>) {
+        let mut last = None;
+        for f in &self.fragments[from..] {
+            let Some(of) = action.or(f.style.link) else {
+                continue;
+            };
+            let said = &mut self.names[of];
+            // A line that breaks between words has left out the space.
+            if last.is_some_and(|last| last != f.rect.y) && !said.is_empty() && !said.ends_with(' ')
+            {
+                said.push(' ');
+            }
+            last = Some(f.rect.y);
+            said.push_str(&f.text);
+        }
     }
     fn collect<'a>(&mut self, parts: &'a [Inline], style: Style, runs: &mut Vec<(&'a str, Style)>) {
         for part in parts {
@@ -571,6 +591,7 @@ impl Setter<'_, '_> {
             let top = y;
             // A task is a target, so its first line sits in the middle of one.
             let mut hit = None;
+            let from = self.page.fragments.len();
             if item.checked.is_some() {
                 let action = self.page.action(Action::Task(self.tasks));
                 self.tasks += 1;
@@ -607,6 +628,8 @@ impl Setter<'_, '_> {
                 };
                 let rect = Rect::new(left, middle - min * 0.5, min, min);
                 self.page.hits[hit].0 = rect;
+                let action = self.page.hits[hit].1;
+                self.page.name(from, Some(action));
                 y = y.max(rect.bottom()).max(top + min);
             } else {
                 let mut marker = start.map_or_else(|| "•".to_owned(), |n| number(n, i));
@@ -791,22 +814,36 @@ impl MarkdownView {
             .map(|(child, &rect)| child.layout(rect, ctx))
             .collect();
         let p = &t.palette;
-        for &(r, a) in &self.page.hits {
-            let (name, to) = match &self.page.actions[a] {
-                Action::Link(url) => ("Link", Some(url)),
-                Action::Task(_) => ("Task", None),
+        let mut hits = self.page.hits.iter().copied().peekable();
+        let mut told = None;
+        while let Some((mut r, a)) = hits.next() {
+            // A link with several styles or lines is one link, told where it begins.
+            if told.replace(a) == Some(a) {
+                continue;
+            }
+            while let Some((more, _)) = hits.next_if(|&(more, b)| b == a && more.y == r.y) {
+                let left = r.x.min(more.x);
+                r = Rect::new(left, r.y, r.right().max(more.right()) - left, r.height);
+            }
+            let (name, semantics) = match &self.page.actions[a] {
+                Action::Link(url) => {
+                    let link = Semantics::new(AccessRole::Link);
+                    ("Link", link.described(url.as_str()))
+                }
+                Action::Task(i) => {
+                    let done = self.tasks.get(*i).copied().unwrap_or_default();
+                    ("Task", Semantics::new(AccessRole::Checkbox).checked(done))
+                }
                 Action::Copy(_) => continue,
             };
+            let said = match self.page.names[a].trim() {
+                "" => name,
+                said => said,
+            };
             // The id follows the action, so a screen reader keeps its place across layouts.
-            let mut node = LayoutNode::new(self.id.derived(a as u32), name, WidgetRole::Control, r)
-                .with_contrast(p.text, p.bg, false);
-            if let Some(url) = to {
-                node = node.with_semantics(
-                    Semantics::new(AccessRole::Link)
-                        .named(name)
-                        .described(url.as_str()),
-                );
-            }
+            let node = LayoutNode::new(self.id.derived(a as u32), name, WidgetRole::Control, r)
+                .with_contrast(p.text, p.bg, false)
+                .with_semantics(semantics.named(said));
             children.push(node);
         }
         self.limit = (height - inner.height).max(0.);
@@ -846,7 +883,8 @@ impl MarkdownView {
         };
         let gap = ctx.theme.spacing.s3;
         let height = setter.blocks(&self.document.blocks, origin.x, origin.y, width, gap);
-        let (page, code_rects) = (setter.page, setter.code_rects);
+        let (mut page, code_rects) = (setter.page, setter.code_rects);
+        page.name(0, None);
         // An action that is no longer the same one must not receive the press or focus.
         for held in [&mut self.active, &mut self.hover, &mut self.pressed] {
             *held = held.filter(|&i| self.page.actions.get(i) == page.actions.get(i));
