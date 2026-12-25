@@ -8,7 +8,8 @@ import java.nio.charset.StandardCharsets;
 final class Native {
     static { System.loadLibrary("portable"); }
     // init returns a token. destroy ignores one that a newer init has replaced.
-    static native int init(boolean dark, boolean reduced);
+    static native int init(boolean dark, boolean reduced, byte[] route);
+    static native void woke();
     static native void destroy(int token);
     static native int resize(float width, float height, float density, boolean compact);
     static native int frame();
@@ -28,7 +29,25 @@ final class Native {
         KEY_DOWN = 7, KEY_UP = 8, INPUT = 9, IME_START = 10, PREEDIT = 11, COMMIT = 12,
         CANCEL = 13, BLUR = 14, FOCUS = 15, PRESS = 16, SET_TEXT = 17, CONTEXT = 18,
         MULTI = 19, REDUCED = 20, ACCESS_FOCUS = 21, MAGNIFY = 22, PASTE = 23, COPY = 24, CUT = 25,
-        PASTE_PIECE = 29, HOLD = 32;
+        WAKE = 28, PASTE_PIECE = 29, ANSWER = 30, HOLD = 32;
+
+    // One surface is live per UI thread. The newest one answers.
+    static RustView host;
+    private static final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    // From Rust, on the UI thread. It may not be entered again before this has returned.
+    static void asked(int number, int what, int id, double a, double b, byte[] data) {
+        RustView view = host;
+        ui.post(() -> { if (view != null) view.asked(number, what, id, a, b, data); });
+    }
+    static double played(int id, int what, double value) { return host == null ? 0 : host.films.act(id, what, value); }
+    // From any thread.
+    static void woken() {
+        ui.post(() -> {
+            woke();
+            if (host != null) host.simple(WAKE);
+        });
+    }
 
     private static final Paint metrics = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     // Indexed by weight step 0..3, plus 4 for monospaced and 8 for italic.

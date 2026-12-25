@@ -45,10 +45,13 @@ public final class GalleryActivity extends Activity {
         else getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
-        instance = Native.init(dark, !ValueAnimator.areAnimatorsEnabled());
+        instance = Native.init(dark, !ValueAnimator.areAnimatorsEnabled(), route(getIntent()));
         root = new SafeArea();
         getWindow().setBackgroundDrawable(null);
+        // Films lie under the window. Choosing this later would make the first one flash.
+        getWindow().setFormat(android.graphics.PixelFormat.TRANSLUCENT);
         host = new RustView(this);
+        root.addView(host.films, new FrameLayout.LayoutParams(-1, -1));
         root.addView(host, new FrameLayout.LayoutParams(-1, -1));
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -65,6 +68,16 @@ public final class GalleryActivity extends Activity {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 () -> { if (!host.key(Native.KEY_DOWN, "Escape", 0)) finish(); });
         }
+    }
+
+    // Where the application starts, such as the page of a link.
+    private static byte[] route(android.content.Intent intent) {
+        String route = intent.getStringExtra("route");
+        return (route == null ? "" : route).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Override protected void onActivityResult(int request, int code, android.content.Intent data) {
+        host.files.result(request, code, data);
     }
 
     void colors(int background) {
@@ -89,6 +102,9 @@ public final class GalleryActivity extends Activity {
     }
     @Override protected void onPause() { host.pause(); super.onPause(); }
     @Override protected void onResume() { super.onResume(); host.resume(); }
+    // Split screen and a dialog of the system leave a film visible, so it stops only here.
+    @Override protected void onStop() { host.films.hide(); super.onStop(); }
+    @Override protected void onStart() { super.onStart(); host.films.show(); }
     @Override protected void onDestroy() {
         host.close();
         Native.destroy(instance);

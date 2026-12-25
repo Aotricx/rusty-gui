@@ -19,6 +19,8 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private static final int PIECE = 1 << 20, PASTE_LIMIT = 16 << 20;
     private final GalleryActivity activity;
     private final Scene scene = new Scene();
+    final Films films;
+    final Files files;
     private final SemanticTree tree;
     private final OverScroller fling;
     private final GestureDetector detector;
@@ -32,11 +34,16 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private long lastFrame;
     private int session;
     private EditorConnection connection;
-    private boolean pendingInput;
+    private boolean pendingInput, framed;
+    private int flags;
 
     RustView(GalleryActivity context) {
         super(context);
         activity = context;
+        Native.host = this;
+        // Films change inside calls of Rust too, so it hears of it in the next turn.
+        films = new Films(context, () -> post(() -> simple(WAKE)));
+        files = new Files(context);
         density = getResources().getDisplayMetrics().density;
         setFocusableInTouchMode(true);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -93,7 +100,40 @@ final class RustView extends View implements Choreographer.FrameCallback {
         simple(BLUR);
         schedule(0);
     }
-    void close() { closed = true; scene.clear(); }
+    void close() {
+        closed = true;
+        films.clear();
+        files.clear();
+        scene.clear();
+        if (Native.host == this) Native.host = null;
+    }
+
+    // The numbers are those of mobile/ABI.md.
+    void asked(int number, int what, int id, double a, double b, byte[] data) {
+        if (closed) return;
+        String text = what == 5 ? "" : new String(data, StandardCharsets.UTF_8);
+        Files.Answer answer = (done, bytes) -> { if (number != 0) answer(number, done, bytes); };
+        switch (what) {
+            case 1: files.choose(a != 0, text, answer); break;
+            case 2: files.read(id, (long)a, (int)b, answer); break;
+            case 3: files.forget(id); break;
+            case 4: files.save(text, b != 0, answer); break;
+            case 5: files.write(id, (long)a, data, answer); break;
+            case 6: files.finish(id, b != 0, text, answer); break;
+            case 7: files.discard(id); break;
+            case 8: postDelayed(() -> answer.give(true, new byte[0]), (long)a); break;
+            case 9:
+                android.net.Uri uri = a != 0 ? files.uri((int)a) : text.startsWith("/")
+                    ? android.net.Uri.fromFile(new java.io.File(text)) : android.net.Uri.parse(text);
+                films.open(id, uri, why -> answer.give(why == null, (why == null ? "" : why).getBytes(StandardCharsets.UTF_8)));
+                break;
+            case 10: films.title(id, text); break;
+            default: answer.give(false, "This app cannot do that.".getBytes(StandardCharsets.UTF_8));
+        }
+    }
+    private void answer(int number, boolean done, byte[] data) {
+        if (!closed) accept(Native.event(ANSWER, done ? 1 : 0, 0, number, 0, 0, data));
+    }
     void resume() {
         running = true;
         send(REDUCED, 0, 0, ValueAnimator.areAnimatorsEnabled() ? 0 : 1, 0, 0, null);
@@ -162,10 +202,26 @@ final class RustView extends View implements Choreographer.FrameCallback {
     boolean key(int kind, String name, int mods) { return send(kind, 0, 0, 0, 0, mods, name); }
     boolean text(int kind, CharSequence text) { return key(kind, text.toString(), 0); }
 
+    // Before anything is drawn, so that a film moves with its hole.
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnPreDrawListener(() -> {
+            if (running && !closed && pendingInput) present();
+            return true;
+        });
+    }
+    private void present() {
+        flags = Native.frame();
+        framed = true;
+        pendingInput = false;
+        if (!films.isEmpty()) films.place(scene.holes(), density);
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         if (!running || closed) return;
-        int flags = Native.frame();
-        pendingInput = false;
+        if (!framed) present();
+        framed = false;
+        int flags = this.flags;
         int color = scene.draw(canvas, density);
         if (color != background) { background = color; activity.colors(color); }
         schedule(flags);

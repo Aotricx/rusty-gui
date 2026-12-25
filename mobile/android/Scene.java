@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 final class Scene {
     private static final int HEADER = 96;
     private final Paint shape = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hole = new Paint(Paint.ANTI_ALIAS_FLAG);
+    { hole.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)); }
     private final Paint bitmap = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint letters = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint.FontMetrics metrics = new Paint.FontMetrics();
@@ -84,6 +86,20 @@ final class Scene {
         if (!Native.upload(image, id, inline ? data : null, pos + HEADER)) return null;
         if (id != 0) textures.put(id, image);
         return image;
+    }
+
+    /** Where the pictures of films belong in the frame that is about to be drawn. */
+    SparseArray<RectF> holes() {
+        SparseArray<RectF> all = new SparseArray<>();
+        ByteBuffer data = Native.commands().order(ByteOrder.LITTLE_ENDIAN);
+        for (int pos = 4, length; pos <= data.limit() - HEADER; pos += length) {
+            length = data.getInt(pos + 4);
+            if (length < HEADER) break;
+            if (data.getInt(pos) != 8) continue;
+            float x = data.getFloat(pos + 64), y = data.getFloat(pos + 68);
+            all.put(data.getInt(pos + 88), new RectF(x, y, x + data.getFloat(pos + 72), y + data.getFloat(pos + 76)));
+        }
+        return all;
     }
 
     int draw(Canvas canvas, float density) {
@@ -194,6 +210,12 @@ final class Scene {
                     bitmap.setAlpha(Math.round(255 * data.getFloat(pos + 80)));
                     canvas.drawBitmap(image, null, dest, bitmap);
                     canvas.restore();
+                    break;
+                case 8:
+                    // A hole. The picture of the film lies under the window.
+                    round(data, pos, 0);
+                    hole.setAlpha(Math.round(255 * data.getFloat(pos + 80)));
+                    canvas.drawPath(path, hole);
                     break;
                 default: break;
             }
