@@ -1491,10 +1491,55 @@ mod x11 {
         }
     }
 
+    /// News about the monitors (libXrandr). A desktop writes its work area before the server has
+    /// the monitor that came or went, so the work area alone leads to half of the new layout.
+    struct Monitors {
+        _library: Library,
+        update: unsafe extern "C" fn(*mut XEvent) -> i32,
+        /// The number of its first event, `RRScreenChangeNotify`.
+        changed: i32,
+    }
+
+    impl Monitors {
+        fn watch(display: Handle, root: Xid) -> Option<Self> {
+            type Query = unsafe extern "C" fn(Handle, *mut i32, *mut i32) -> i32;
+            type Select = unsafe extern "C" fn(Handle, Xid, i32);
+            let library = Library::open(&[c"libXrandr.so.2", c"libXrandr.so"])?;
+            let query: Query = library.symbol(c"XRRQueryExtension")?;
+            let select: Select = library.symbol(c"XRRSelectInput")?;
+            let (mut changed, mut error) = (0, 0);
+            // SAFETY: the signatures of libXrandr, on a live connection.
+            unsafe {
+                if query(display, &mut changed, &mut error) == 0 {
+                    return None;
+                }
+                select(display, root, 1); // RRScreenChangeNotifyMask
+            }
+            Some(Self {
+                update: library.symbol(c"XRRUpdateConfiguration")?,
+                changed,
+                _library: library,
+            })
+        }
+
+        /// Whether `event` says that the monitors are different. Xlib then knows the new size.
+        fn heard(&self, event: &XEvent) -> bool {
+            // SAFETY: every event starts with its kind, and the call only reads the event.
+            unsafe {
+                let mine = event.kind == self.changed;
+                if mine {
+                    (self.update)(std::ptr::from_ref(event).cast_mut());
+                }
+                mine
+            }
+        }
+    }
+
     /// One connection to the X server, shared by every window of the application.
     struct Conn {
         x: Xlib,
         xext: Option<Xext>,
+        monitors: Option<Monitors>,
         symbols: Option<KeySymbols>,
         display: Handle,
         screen: i32,
@@ -1620,6 +1665,7 @@ mod x11 {
                     fullscreen: atom(c"_NET_WM_STATE_FULLSCREEN"),
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
+                    monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
                     symbols: KeySymbols::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
@@ -3122,7 +3168,8 @@ mod x11 {
                     && target == self.conn.root
                     && event.property.atom == self.conn.work_area
             };
-            if moved {
+            let monitors = self.conn.monitors.as_ref();
+            if moved || monitors.is_some_and(|m| m.heard(event)) {
                 for slot in &mut self.slots {
                     slot.host.dispatch(Event::ScreensChanged);
                 }
