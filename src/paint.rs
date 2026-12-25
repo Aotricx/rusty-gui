@@ -261,14 +261,13 @@ impl<'a> Raster<'a> {
         }
     }
 
-    /// Offers the host a shader scene as the window backdrop: `scene` over `rect` at `time`
-    /// seconds, between [`Self::begin_backdrop`] and [`Self::begin_foreground`].
-    ///
-    /// Returns whether the host draws it on the GPU. When it returns `false` (a plain canvas, a
-    /// host without GPU scenes, a shader the GPU rejected) the window must paint its own picture
-    /// of the scene instead, as fills and images. The answer is the same on every pass of one
-    /// frame, so a window can skip its fallback work whenever it is `true`.
-    pub fn backdrop_scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
+    fn backdrop_textured_scene(
+        &mut self,
+        scene: &GpuScene,
+        rect: Rect,
+        time: f32,
+        images: &[&ImageData],
+    ) -> bool {
         if self.skip {
             return self.scene_taken;
         }
@@ -276,7 +275,14 @@ impl<'a> Raster<'a> {
         h.str(scene.id).rect(rect).f32(time);
         match (self.sink.as_deref_mut(), self.tracker.as_deref_mut()) {
             (Some(sink), Some(t)) if t.in_backdrop => {
-                let taken = sink.scene(scene, rect, time);
+                for img in images {
+                    h.u64(img.texture_id().0);
+                }
+                let taken = if images.is_empty() {
+                    sink.scene(scene, rect, time)
+                } else {
+                    sink.textured_scene(scene, rect, time, images)
+                };
                 if taken {
                     t.backdrop_op(h);
                     t.scene_taken = true;
@@ -1899,8 +1905,26 @@ impl<'a> Canvas<'a> {
     /// Offers the scene to the host. When false, paint the CPU fallback.
     #[track_caller]
     pub fn backdrop_scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
+        self.backdrop_textured_scene(scene, rect, time, &[])
+    }
+
+    /// Like [`Self::backdrop_scene`], with up to two immutable RGBA inputs (8192 pixels
+    /// per side, 64 MiB total). Each adds a `texture2d<float>` parameter after `time`
+    /// to `scene_pixel`, in order, with the first row at the top. Keep the program and
+    /// parameter count fixed per scene id. A false result asks for the software picture.
+    #[track_caller]
+    pub fn backdrop_textured_scene(
+        &mut self,
+        scene: &GpuScene,
+        rect: Rect,
+        time: f32,
+        images: &[&ImageData],
+    ) -> bool {
+        if !gpu_scene::valid_inputs(images) {
+            return false;
+        }
         match &mut self.target {
-            Target::Pixmap(r) => r.backdrop_scene(scene, rect, time),
+            Target::Pixmap(r) => r.backdrop_textured_scene(scene, rect, time, images),
             // A native probe will be discarded and replayed against the
             // actual sink. Avoid building an expensive CPU substitute here.
             Target::Record(_) => self.require_pixels(),
