@@ -93,10 +93,6 @@ final class SemanticTree extends AccessibilityNodeProvider {
         }
         return HOST_VIEW_ID;
     }
-    String control(float x, float y) {
-        JSONObject n = children.get(hit(x, y));
-        return n == null ? "" : widget(n.optString("role"));
-    }
     boolean hover(MotionEvent event) {
         if (!manager.isTouchExplorationEnabled()) return false;
         int next = event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT

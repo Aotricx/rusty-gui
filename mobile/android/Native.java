@@ -17,7 +17,11 @@ final class Native {
     static native ByteBuffer commands();
     static native byte[] access();
     static native int revision();
+    static native int touch(int finger, int phase, float x, float y, double time);
+    static native float touchInfo(int what);
+    static native int insets(float top, float right, float bottom, float left, float keyboard);
     static native int editorId();
+    static native int editorKind();
     static native int documentRevision();
     static native int selection(int edge);
     static native byte[] document();
@@ -29,7 +33,7 @@ final class Native {
         KEY_DOWN = 7, KEY_UP = 8, INPUT = 9, IME_START = 10, PREEDIT = 11, COMMIT = 12,
         CANCEL = 13, BLUR = 14, FOCUS = 15, PRESS = 16, SET_TEXT = 17, CONTEXT = 18,
         MULTI = 19, REDUCED = 20, ACCESS_FOCUS = 21, MAGNIFY = 22, PASTE = 23, COPY = 24, CUT = 25,
-        WAKE = 28, PASTE_PIECE = 29, ANSWER = 30, HOLD = 32;
+        WAKE = 28, PASTE_PIECE = 29, ANSWER = 30, APPEARANCE = 33, SELECT = 34;
 
     // One surface is live per UI thread. The newest one answers.
     static RustView host;

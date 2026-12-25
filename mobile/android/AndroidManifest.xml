@@ -10,7 +10,7 @@
         android:hardwareAccelerated="true" android:extractNativeLibs="false">
         <activity android:name=".GalleryActivity" android:exported="true"
             android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|density|screenLayout">
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|screenLayout|uiMode|fontScale|layoutDirection|locale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

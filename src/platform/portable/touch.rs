@@ -95,6 +95,8 @@ struct Under {
     editor: bool,
     slider: Option<Rect>,
     /// A small control that may show only a picture, with its name.
+    /// A tap here asks for the keyboard.
+    types: bool,
     named: Option<(Rect, String)>,
     /// Content that moves in both directions at once, as a page or picture.
     free: bool,
@@ -144,6 +146,8 @@ pub(super) struct Touch {
     marked: bool,
     menu: bool,
     loupe: Option<Point>,
+    /// The last touch was a tap on a field.
+    typed: bool,
     /// From the finger to the caret it drags.
     grip: Point,
     /// The caret before a tap on the editor that has it.
@@ -186,11 +190,29 @@ impl Default for Touch {
             marked: false,
             menu: false,
             loupe: None,
+            typed: false,
             grip: Point::ZERO,
             asked: None,
             active: false,
             out: 0,
         }
+    }
+}
+
+impl Over {
+    /// What the coordinates of the content are multiplied by, and what is added then.
+    pub fn map(&self) -> ((f32, f32), Point) {
+        let (v, by) = (self.view, self.by);
+        if !self.stretch {
+            return ((1., 1.), by);
+        }
+        let (a, d) = (1. + by.x.abs(), 1. + by.y.abs());
+        // From the end that is pulled, which stays where it is.
+        let from = Point::new(
+            if by.x > 0. { v.right() } else { v.x },
+            if by.y > 0. { v.bottom() } else { v.y },
+        );
+        ((a, d), Point::new(from.x * (1. - a), from.y * (1. - d)))
     }
 }
 
@@ -340,9 +362,15 @@ impl Touch {
     }
     /// The ends of the selection as handles: the middle of what the finger takes, and the caret.
     fn knobs(&self) -> Vec<(Point, Rect, bool)> {
-        let Some(m) = self.marks.filter(|_| self.marked) else {
+        let Some(mut m) = self.marks.filter(|_| self.marked) else {
             return vec![];
         };
+        // They go along with a page that is pulled.
+        if let Some(over) = self.over().filter(|o| o.view.contains(m.head.center())) {
+            let ((_, tall), by) = over.map();
+            let to = |r: Rect| Rect::new(r.x + by.x, r.y * tall + by.y, r.width, r.height * tall);
+            (m.anchor, m.head) = (to(m.anchor), to(m.head));
+        }
         let shows = |r: Rect| {
             let c = r.center();
             c.x >= m.clip.x - 1.
@@ -545,7 +573,8 @@ impl<W: Widget> PortableHost<W> {
     }
 
     /// Numbers for the parts the system draws. 0: a menu for the selection is wanted 1, the
-    /// magnifier 2, the text can be typed in 4, something is selected 8. 1 to 4: x, y, width and
+    /// magnifier 2, the text can be typed in 4, something is selected 8, the last touch was a tap on
+    /// a field and asks for the keyboard 16. 1 to 4: x, y, width and
     /// height of the selection. 5 and 6: what the magnifier shows.
     pub fn touch_info(&self, what: i32) -> f32 {
         let t = &self.touch;
@@ -561,24 +590,37 @@ impl<W: Widget> PortableHost<W> {
             // A caret has no width, and would lie in nothing.
             let width = (right - x).max(1.);
             let all = Rect::new(x, first.y, width, last.bottom() - first.y);
-            all.intersection(&m.clip).unwrap_or(m.clip)
+            all.intersection(&m.clip)
         };
-        let rect = marks.map_or(Rect::ZERO, shown);
+        // What is scrolled away or under the keyboard has no menu.
+        let window = self.host.viewport().inset(self.host.covered);
+        let found = marks
+            .and_then(shown)
+            .filter(|r| r.intersection(&window).is_some());
+        let rect = found.unwrap_or(Rect::ZERO);
         match what {
             0 => {
                 let still = t.mode == Mode::Idle && t.fling.is_none() && t.over == Point::ZERO;
                 let on = |b: bool, n: u8| if b { f32::from(n) } else { 0. };
-                on(t.menu && still && marks.is_some(), 1)
+                on(t.menu && still && found.is_some(), 1)
                     + on(t.loupe.is_some(), 2)
                     + on(marks.is_some_and(|m| m.editable), 4)
                     + on(marks.is_some_and(|m| !m.collapsed()), 8)
+                    + on(t.typed, 16)
             }
             1 => rect.x,
             2 => rect.y,
             3 => rect.width,
             4 => rect.height,
-            5 => t.loupe.map_or(0., |p| p.x),
-            6 => t.loupe.map_or(0., |p| p.y),
+            5 | 6 => {
+                let Some(mut p) = t.loupe else { return 0. };
+                // The line of the end that moves, which the finger covers or hangs below.
+                if let Some(m) = marks {
+                    let head = m.head.center();
+                    p = Point::new(p.x.clamp(head.x - 20., head.x + 20.), head.y);
+                }
+                if what == 5 { p.x } else { p.y }
+            }
             _ => 0.,
         }
     }
@@ -699,6 +741,8 @@ impl<W: Widget> PortableHost<W> {
             // A list that opens is pressed. One that is typed in has a caret.
             out.editor |=
                 n.role == ComboBox && self.caret.is_some_and(|c| n.bounds.contains(c.center()));
+            // A terminal is typed in too, though it is no field.
+            out.types = out.editor || self.caret.is_some_and(|c| n.bounds.contains(c.center()));
             out.slider = (n.role == Slider).then_some(n.bounds);
             let b = n.bounds;
             if b.width <= 64. && b.height <= 64. && !n.name.trim().is_empty() && !out.editor {
@@ -720,6 +764,7 @@ impl<W: Widget> PortableHost<W> {
     }
 
     fn finger_down(&mut self, id: u32, p: Point, time: f64) {
+        self.touch.typed = false;
         self.let_go();
         self.settle_hint();
         if self.touch.fingers.iter().any(|f| f.id == id) {
@@ -1148,6 +1193,7 @@ impl<W: Widget> PortableHost<W> {
         let t = &mut self.touch;
         t.tap = Some((t.clock, t.aim, t.count));
         let (aim, editor, count) = (t.aim, t.under.editor, t.count);
+        t.typed = t.under.types;
         let had = t.menu;
         t.menu = false;
         let caret = t
@@ -1347,9 +1393,7 @@ impl<W: Widget> PortableHost<W> {
         let at = add(p, self.touch.grip);
         self.put(2, at, 0., 0.);
         self.put(3, at, 0., 0.);
-        if self.touch.feel == TouchFeel::Ios {
-            self.touch.loupe = Some(p);
-        }
+        self.touch.loupe = Some(p);
         self.dirty = true;
     }
 
@@ -1403,9 +1447,7 @@ impl<W: Widget> PortableHost<W> {
     fn drag_end(&mut self, p: Point) {
         let at = add(p, self.touch.grip);
         self.put(1, at, 0., 0.);
-        if self.touch.feel == TouchFeel::Ios {
-            self.touch.loupe = Some(at);
-        }
+        self.touch.loupe = Some(at);
         self.dirty = true;
     }
 

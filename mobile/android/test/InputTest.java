@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.SurroundingText;
 
@@ -80,7 +81,8 @@ public final class InputTest extends Instrumentation {
         require(input.commitText("A😀é",1), "commit failed");
         require("A😀é".contentEquals(input.getTextBeforeCursor(10,0)), "missing committed text");
         require("é".contentEquals(input.getTextBeforeCursor(2,0)), "split a surrogate");
-        require(!input.setSelection(0,0), "accepted unsupported selection");
+        require(input.setSelection(0,0) && "A😀é".contentEquals(input.getTextAfterCursor(10,0)), "caret did not move");
+        require(input.setSelection(4,4), "caret did not return");
         input.sendKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,
             android.view.KeyEvent.KEYCODE_DPAD_LEFT));
         require("é".contentEquals(input.getTextAfterCursor(10,0)), "wrong text after cursor");
@@ -103,11 +105,17 @@ public final class InputTest extends Instrumentation {
         require(fresh.commitText("a😀",1), "emoji commit failed");
         require(fresh.deleteSurroundingText(2,0), "delete failed");
         require("a".contentEquals(fresh.getTextBeforeCursor(10,0)), "deleted past the emoji");
-        // A document over the Rust host's limit follows the same no-context path
-        // as protected fields. A previously eligible connection must not read it.
+        // A word that stands there is taken up again, and left as it was or corrected.
+        require(fresh.commitText(" helo world",1), "commit failed");
+        require(fresh.setComposingRegion(2,6) && fresh.finishComposingText(), "word not taken up");
+        require("a helo world".contentEquals(fresh.getExtractedText(new ExtractedTextRequest(), 0).text), "word changed");
+        require(fresh.setComposingRegion(2,6) && fresh.setComposingText("hello",1) && fresh.finishComposingText(), "word not corrected");
+        require("a hello world".contentEquals(fresh.getExtractedText(new ExtractedTextRequest(), 0).text), "correction lost");
+        // Of a long text the keyboard gets the part around the caret.
+        require(fresh.performContextMenuAction(android.R.id.selectAll), "select-all failed");
         require(fresh.commitText("好".repeat(22000), 1), "large commit failed");
-        require(fresh.getTextBeforeCursor(1,0)==null && fresh.getSurroundingText(1,1,0)==null,
-            "unavailable context exposed text");
+        require("好".contentEquals(fresh.getTextBeforeCursor(1,0)), "no context in a long text");
+        require(fresh.getTextBeforeCursor(22000,0).length() < 9000, "all of a long text was shared");
         fresh.closeConnection();
     }
 }

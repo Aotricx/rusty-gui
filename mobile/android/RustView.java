@@ -7,7 +7,6 @@ import android.graphics.Canvas;
 import android.view.*;
 import android.view.accessibility.*;
 import android.view.inputmethod.*;
-import android.widget.OverScroller;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -22,15 +21,12 @@ final class RustView extends View implements Choreographer.FrameCallback {
     final Films films;
     final Files files;
     private final SemanticTree tree;
-    private final OverScroller fling;
-    private final GestureDetector detector;
-    private final ScaleGestureDetector pinch;
+    private final Fingers fingers;
     private final ViewConfiguration config;
     private final InputMethodManager ime;
-    private float density, lastX, lastY;
-    private boolean running, closed, scheduled, editing, scrolling, dragging, down, multi, pendingEdit, held, carried;
-    private float startX, startY;
-    private int button, lastScrollX, lastScrollY, background;
+    private float density;
+    private boolean running, closed, scheduled, editing, keyboard;
+    private int background, kind = -1;
     private long lastFrame;
     private int session;
     private EditorConnection connection;
@@ -49,50 +45,13 @@ final class RustView extends View implements Choreographer.FrameCallback {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         config = ViewConfiguration.get(context);
         ime = context.getSystemService(InputMethodManager.class);
-        fling = new OverScroller(context);
         tree = new SemanticTree(this);
-        detector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { return true; }
-            @Override public boolean onDoubleTap(MotionEvent e) { multi = true; return true; }
-            @Override public void onLongPress(MotionEvent e) {
-                if (down && !dragging) {
-                    cancelPress();
-                    // A widget may take the finger from here on. Otherwise this opens a menu.
-                    held = send(HOLD, lastX, lastY, 0, 0, 0, null);
-                    carried = false;
-                }
-            }
-            @Override public boolean onScroll(MotionEvent start, MotionEvent now, float dx, float dy) {
-                if (dragging || pinch.isInProgress() || (!down && !scrolling)) return false;
-                if (!scrolling) {
-                    cancelPress();
-                    send(BEGIN, lastX, lastY, 0, 0, 0, null);
-                    scrolling = true;
-                }
-                send(SCROLL, lastX, lastY, dx/density, dy/density, 0, null);
-                return true;
-            }
-            @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (!scrolling || !ValueAnimator.areAnimatorsEnabled()) return false;
-                lastScrollX = lastScrollY = 0;
-                fling.fling(0, 0, (int)-vx, (int)-vy,
-                    Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE);
-                postInvalidateOnAnimation();
-                return true;
-            }
-        });
-        pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScale(ScaleGestureDetector d) {
-                send(MAGNIFY, d.getFocusX()/density, d.getFocusY()/density, d.getScaleFactor()-1, 0, 0, null);
-                return true;
-            }
-        });
-        pinch.setQuickScaleEnabled(false);
+        fingers = new Fingers(this);
     }
 
     void pause() {
-        stopScroll();
-        cancelPress();
+        touch(0, 5, 0, 0, 0);
+        fingers.clear();
         running = false;
         if (connection != null) connection.closeConnection();
         connection = null;
@@ -128,6 +87,8 @@ final class RustView extends View implements Choreographer.FrameCallback {
                 films.open(id, uri, why -> answer.give(why == null, (why == null ? "" : why).getBytes(StandardCharsets.UTF_8)));
                 break;
             case 10: films.title(id, text); break;
+            case 11: fingers.haptic(id); break;
+            case 12: activity.open(text); break;
             default: answer.give(false, "This app cannot do that.".getBytes(StandardCharsets.UTF_8));
         }
     }
@@ -141,14 +102,31 @@ final class RustView extends View implements Choreographer.FrameCallback {
         invalidate();
     }
 
+    /** The look the person chose for the phone. */
+    void appear() {
+        android.content.res.Configuration now = getResources().getConfiguration();
+        boolean dark = (now.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean contrast = android.provider.Settings.Secure.getInt(activity.getContentResolver(),
+            "high_text_contrast_enabled", 0) != 0;
+        if (android.os.Build.VERSION.SDK_INT >= 34)
+            contrast |= getContext().getSystemService(android.app.UiModeManager.class).getContrast() >= .5f;
+        send(APPEARANCE, contrast ? 1 : 0, 0, dark ? 1 : 0, now.fontScale, 0, null);
+    }
+
     void reconfigure() {
+        if (closed) return;
+        size();
+        appear();
+    }
+    private void size() {
         density = getResources().getDisplayMetrics().density;
         if (getWidth() > 0 && getHeight() > 0 && !closed) {
             accept(Native.resize(getWidth()/density, getHeight()/density, density, true));
             invalidate();
         }
     }
-    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { reconfigure(); }
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { size(); }
 
     // An armed caret wants time updates but only changes its pixels on a
     // blink. Separate animation callbacks from expensive scene presentation.
@@ -227,18 +205,21 @@ final class RustView extends View implements Choreographer.FrameCallback {
         schedule(flags);
         tree.frame(density);
         boolean focused = (flags & EDITING) != 0;
-        int current = Native.editorId();
-        if (focused != editing || current != session) {
+        int current = Native.editorId(), typed = Native.editorKind();
+        if (focused != editing || current != session || typed != kind) {
             if (connection != null) connection.closeConnection();
             connection = null;
             session = current;
+            kind = typed;
             editing = focused;
             ime.restartInput(this);
-            if (editing) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            if (editing) openKeyboard();
             else ime.hideSoftInputFromWindow(getWindowToken(), 0);
         } else if (connection != null) {
             connection.synchronizeSelection(ime);
         }
+        if (editing && keyboard) openKeyboard();
+        fingers.follow(density);
     }
 
     // Some keyboards query immediately after a commit, before the next draw.
@@ -252,81 +233,27 @@ final class RustView extends View implements Choreographer.FrameCallback {
         return Native.editorId() == id;
     }
 
-    private void cancelPress() {
-        if (down && !pendingEdit) send(UP, -1, -1, button, 0, 0, null);
-        down = pendingEdit = false;
-        if (held) send(UP, -1, -1, 0, 0, 0, null);
-        held = false;
+    // Phases 0 down, 1 moved, 2 up, 3 taken away. The others are in mobile/ABI.md.
+    void touch(int finger, int phase, float x, float y, double time) {
+        if (!closed && running) accept(Native.touch(finger, phase, x, y, time));
     }
-    private void stopScroll() {
-        fling.forceFinished(true);
-        if (scrolling) send(END, lastX, lastY, 0, 0, 0, null);
-        scrolling = false;
+    /** What the bars, the camera and the keyboard cover, in pixels. */
+    void insets(int top, int right, int bottom, int left, int keyboard) {
+        if (closed) return;
+        accept(Native.insets(top/density, right/density, bottom/density, left/density, keyboard/density));
     }
-    @Override public void computeScroll() {
-        if (!running || !scrolling || fling.isFinished()) return;
-        if (fling.computeScrollOffset()) {
-            int x = fling.getCurrX(), y = fling.getCurrY();
-            send(SCROLL, lastX, lastY, (x-lastScrollX)/density, (y-lastScrollY)/density, 0, null);
-            lastScrollX = x;
-            lastScrollY = y;
-        }
-        if (fling.isFinished()) stopScroll();
-        else postInvalidateOnAnimation();
+    void wantKeyboard() {
+        keyboard = true;
+        if (editing && !pendingInput) openKeyboard();
+    }
+    private void openKeyboard() {
+        keyboard = false;
+        ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (!running) return false;
-        int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            stopScroll();
-            requestFocus();
-            String control = tree.control(e.getX(), e.getY());
-            dragging = e.isFromSource(InputDevice.SOURCE_MOUSE) || control.equals("SeekBar");
-            // A swipe starting over an input must not open the keyboard mid-scroll.
-            pendingEdit = !dragging && control.equals("EditText");
-            startX = e.getX()/density;
-            startY = e.getY()/density;
-            button = e.isButtonPressed(MotionEvent.BUTTON_SECONDARY) ? 2
-                : e.isButtonPressed(MotionEvent.BUTTON_TERTIARY) ? 1 : 0;
-        }
-        lastX = e.getX()/density;
-        lastY = e.getY()/density;
-        pinch.onTouchEvent(e);
-        detector.onTouchEvent(e);
-        switch (action) {
-            case MotionEvent.ACTION_DOWN:
-                down = true;
-                if (multi) pendingEdit = false;
-                if (!pendingEdit) send(DOWN, lastX, lastY, button, 0, 0, null);
-                if (multi) send(MULTI, lastX, lastY, button, 2, 0, null);
-                multi = false;
-                break;
-            case MotionEvent.ACTION_POINTER_DOWN:
-            case MotionEvent.ACTION_CANCEL:
-                cancelPress();
-                stopScroll();
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (down && dragging) send(MOVE, lastX, lastY, 0, 0, 0, null);
-                if (held && (carried || Math.hypot(lastX - startX, lastY - startY) >= 8)) {
-                    carried = true;
-                    send(MOVE, lastX, lastY, 0, 0, 0, null);
-                }
-                break;
-            case MotionEvent.ACTION_UP:
-                if (down && pendingEdit) {
-                    send(DOWN, startX, startY, button, 0, 0, null);
-                    if (editing) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
-                }
-                if (down || (held && carried)) send(UP, lastX, lastY, button, 0, 0, null);
-                held = false;
-                if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) send(MOVE, -1, -1, 0, 0, 0, null);
-                down = pendingEdit = false;
-                if (fling.isFinished()) stopScroll();
-                break;
-            default: break;
-        }
-        return true;
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) requestFocus();
+        return fingers.event(e, density);
     }
     @Override public boolean onGenericMotionEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_SCROLL) {
@@ -358,6 +285,9 @@ final class RustView extends View implements Choreographer.FrameCallback {
         String copied = new String(Native.clipboard(), StandardCharsets.UTF_8);
         if (!copied.isEmpty()) getContext().getSystemService(ClipboardManager.class)
             .setPrimaryClip(ClipData.newPlainText(null, copied));
+    }
+    boolean canPaste() {
+        return getContext().getSystemService(ClipboardManager.class).hasPrimaryClip();
     }
     boolean clipboard(int op) { return clipboard(op, 0); }
     // Modifiers mark a typed Ctrl+C or Ctrl+X, which a terminal needs as a control byte.

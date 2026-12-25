@@ -128,6 +128,13 @@ impl Widget for Rows {
         LayoutNode::new(self.id, "Rows", WidgetRole::Container, r)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        // A field clips its text, and what is in it does the same again.
+        let field = Rect::new(200., self.bounds.y + 100., 80., 30.);
+        c.push_clip(field);
+        c.push_clip(field);
+        c.fill_rect(field, ctx.theme.palette.surface);
+        c.pop_clip();
+        c.pop_clip();
         for n in 0..40 {
             let at = Point::new(10., self.bounds.y + n as f32 * 50.);
             let color = ctx.theme.palette.text;
@@ -219,6 +226,7 @@ fn content_pulled_past_its_end_gives_way_and_comes_back() {
             pulled > rest + 2. && pulled < rest + 190.,
             "{feel:?} {pulled}"
         );
+        assert!(f.words().len() > 5, "{feel:?} still shows the rows");
         f.up();
         f.settle();
         assert_eq!(f.place("row 1"), Some(rest), "{feel:?}");

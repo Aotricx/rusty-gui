@@ -62,6 +62,12 @@ def activate(label, controls):
 
 
 def section(label, controls):
+    # The page takes its tabs along.
+    for _ in range(4):
+        if any(label == n.get("content-desc") for n in controls):
+            break
+        adb("shell", "input", "swipe", "540", "700", "540", "2000", "120")
+        controls = nodes()
     controls = activate(label, controls)
     assert find(label, controls).get("selected") == "true", label
     return controls
@@ -107,7 +113,7 @@ def file_item(label, controls):
 def check_browser(controls):
     controls = section("Tree", controls)
     controls = activate("Folders", controls)
-    find("Folder tree", controls)
+    find("Archive", controls)
     controls = activate("Folders", controls)
     controls = activate("List view", controls)
     controls = activate("Lagoon.png", controls)
@@ -162,7 +168,7 @@ controls = nodes()
 current = next(n for n in controls if n.get("class") == "android.widget.EditText")
 left, top, right, bottom = bounds(current)
 x, y = str((left+right)//2), str((top+bottom)//2)
-end = str(bounds(find("Gallery sections", controls))[3] + height(current))
+end = str(max(300, top - 4*height(current)))
 adb("shell", "input", "swipe", x, y, x, end, "380")
 after = nodes()
 assert all(n.get("bounds") != current.get("bounds") for n in after), "Scroll had no effect"

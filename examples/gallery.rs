@@ -1863,7 +1863,8 @@ impl Widget for GalleryApp {
         self.max_scroll = (bottom + self.scroll + safe.bottom - window.bottom()).max(0.);
         // The on-screen keyboard may shrink the viewport after the user taps
         // an editor. Reveal it once per resize, without fighting manual scroll.
-        if previous != (self.body.bottom(), self.body.width) && self.body.height > 0. {
+        let smaller = self.body.bottom() < previous.0 || self.body.width != previous.1;
+        if smaller && self.body.height > 0. {
             if let Some((_, field)) = self
                 .stops
                 .iter()

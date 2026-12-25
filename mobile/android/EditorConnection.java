@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import static org.rustygui.gallery.Native.*;
 
 /** Composing text stays provisional until the IME commits it. */
@@ -20,6 +22,10 @@ final class EditorConnection extends BaseInputConnection {
     private int lastStart, lastEnd, lastCandidateStart = -1, lastCandidateEnd = -1;
     private boolean closed, changed;
     private String marked, document;
+    private int kind;
+    // A word that stood there already and is composed again: what it was, and where the caret stood.
+    private String original;
+    private int caret;
 
     EditorConnection(RustView view, int session) {
         super(view, true);
@@ -28,17 +34,38 @@ final class EditorConnection extends BaseInputConnection {
     }
 
     void configure(EditorInfo out) {
-        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-        out.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NONE;
+        kind = Native.editorKind();
+        out.inputType = type(kind);
+        out.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            | (kind == 1 || kind == MESSAGE || kind == CODE ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE);
+        if (kind == CODE) out.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         if (refresh()) {
             out.initialSelStart = lastStart = start;
             out.initialSelEnd = lastEnd = end;
             if (Build.VERSION.SDK_INT >= 30) out.setInitialSurroundingText(document);
         } else {
-            // Unknown and sensitive inputs do not publish text or offsets.
-            out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            // Unknown and sensitive inputs do not publish text or offsets, and neither do keys.
             out.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
             out.initialSelStart = out.initialSelEnd = -1;
+        }
+    }
+
+    // The kinds of mobile/ABI.md.
+    private static final int MESSAGE = 2, CODE = 3;
+    private static int type(int kind) {
+        int text = InputType.TYPE_CLASS_TEXT;
+        switch (kind) {
+            case 0: return text;
+            case 1: case MESSAGE: return text | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            // The variation is how a keyboard learns that it may neither correct nor hold back keys.
+            case CODE: return text | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            case 5: return text | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+            case 6: return text | InputType.TYPE_TEXT_VARIATION_URI;
+            case 7: return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+            case 8: return InputType.TYPE_CLASS_NUMBER;
+            default: return text | InputType.TYPE_TEXT_VARIATION_PASSWORD;
         }
     }
 
@@ -111,17 +138,48 @@ final class EditorConnection extends BaseInputConnection {
         return refresh() ? TextUtils.getCapsMode(document, start, modes) : 0;
     }
     @Override public boolean setSelection(int from, int to) {
-        return refresh() && from == start && to == end;
+        if (!refresh() || from < 0 || to < 0 || Math.max(from, to) > document.length()) return false;
+        if (from == start && to == end) return true;
+        if (marked != null) finishComposingText();
+        changed = true;
+        return view.send(Native.SELECT, Math.min(from, to), Math.max(from, to), 0, 0, 0, null);
     }
-    @Override public boolean setComposingRegion(int from, int to) { return false; }
+    @Override public boolean setComposingRegion(int from, int to) {
+        if (marked != null) finishComposingText();
+        if (!refresh() || from < 0 || to < 0) return false;
+        int left = Math.min(Math.min(from, to), document.length()), right = Math.min(Math.max(from, to), document.length());
+        if (left == right) return true;
+        int stood = start == end ? start : right;
+        String word = document.substring(left, right);
+        changed = true;
+        view.send(Native.SELECT, left, right, 0, 0, 0, null);
+        view.simple(IME_START);
+        caret = stood;
+        original = marked = word;
+        int inside = stood >= left && stood <= right ? stood - left : word.length();
+        return view.send(PREEDIT, 0, 0, 0, inside + 1, 0, word);
+    }
     @Override public boolean replaceText(int from, int to, CharSequence text, int position,
                                          android.view.inputmethod.TextAttribute attributes) {
-        return false;
+        if (marked != null) finishComposingText();
+        if (!refresh() || from < 0 || to < from || to > document.length()) return false;
+        changed = true;
+        view.send(COMMIT, from, to, 1, 0, 0, text.toString());
+        return true;
+    }
+    @Override public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
+        if (!refresh()) return null;
+        ExtractedText all = new ExtractedText();
+        all.text = document;
+        all.partialStartOffset = all.partialEndOffset = -1;
+        all.selectionStart = start;
+        all.selectionEnd = end;
+        return all;
     }
     @Override public void closeConnection() {
         if (closed) return;
         closed = true;
-        document = marked = null;
+        document = marked = original = null;
         super.closeConnection();
     }
     @Override public boolean setComposingText(CharSequence text, int position) {
@@ -129,16 +187,27 @@ final class EditorConnection extends BaseInputConnection {
         changed = true;
         if (marked == null) view.simple(IME_START);
         marked = text.toString();
+        if (!marked.equals(original)) original = null;
         return view.text(PREEDIT, marked);
     }
     @Override public boolean finishComposingText() {
-        return marked == null || commitText(marked, 1);
+        if (marked == null) return true;
+        if (original == null) return commitText(marked, 1);
+        // Nothing was changed, so the text and the caret stay as they were.
+        marked = original = null;
+        changed = true;
+        view.simple(CANCEL);
+        return view.send(Native.SELECT, caret, caret, 0, 0, 0, null);
     }
     @Override public boolean commitText(CharSequence text, int position) {
         if (!active()) return false;
         changed = true;
+        if (text.toString().equals("\n")) {
+            finishComposingText();
+            return enter();
+        }
         boolean composing = marked != null;
-        marked = null;
+        marked = original = null;
         return view.text(composing ? COMMIT : INPUT, text);
     }
     @Override public boolean deleteSurroundingText(int before, int after) {
@@ -180,8 +249,20 @@ final class EditorConnection extends BaseInputConnection {
         }
         return deleteSurroundingText(before, after);
     }
-    @Override public boolean sendKeyEvent(KeyEvent e) { return active() && handle(view, e); }
-    @Override public boolean performEditorAction(int action) { return active() && view.key(KEY_DOWN, "Enter", 0); }
+    // Where Enter sends, the key for a new line has to be one.
+    private boolean enter() {
+        int mods = kind == MESSAGE ? 1 : 0;
+        view.key(KEY_DOWN, "Enter", mods);
+        view.key(KEY_UP, "Enter", mods);
+        return true;
+    }
+    @Override public boolean sendKeyEvent(KeyEvent e) {
+        if (!active()) return false;
+        if (e.getKeyCode() == KeyEvent.KEYCODE_ENTER && kind == MESSAGE && e.getMetaState() == 0)
+            return e.getAction() != KeyEvent.ACTION_DOWN || enter();
+        return handle(view, e);
+    }
+    @Override public boolean performEditorAction(int action) { return active() && enter(); }
     @Override public boolean performContextMenuAction(int id) {
         if (!active()) return false;
         if (id == android.R.id.selectAll) return view.key(KEY_DOWN, "a", 2);

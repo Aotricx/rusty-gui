@@ -37,10 +37,10 @@ final class Fingers: NSObject, UIEditMenuInteractionDelegate {
             guard let number = numbers[key] else { continue }
             surface.touch(number, phase, at, touch.timestamp)
             if phase >= 2 {
-                let start = starts.removeValue(forKey: key) ?? at
+                starts[key] = nil
                 numbers[key] = nil
-                // Only a tap asks for the keyboard. Scrolling must not bring it back.
-                if phase == 2 && hypot(at.x - start.x, at.y - start.y) < 10 { surface.wantKeyboard() }
+                // Only a tap on text asks for the keyboard. Scrolling must not bring it back.
+                if phase == 2 && Int(rg_touch_info(0)) & 16 != 0 { surface.wantKeyboard() }
             } else if phase == 1, at.y > surface.keyboardTop, starts[key].map({ $0.y < surface.keyboardTop }) == true {
                 // Pulled down into the keyboard, which goes away as in any chat.
                 surface.hideKeyboard()

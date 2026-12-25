@@ -908,12 +908,16 @@ fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
                 TabList | ListBox | List | Menu | MenuBar | Tree | Table | Toolbar | ScrollArea
             )
     };
+    let silent = |n: &AccessibilityNode| n.value.is_none() && n.description.is_none();
     let echo = |c: &AccessibilityNode| {
-        holder(c) && c.children.is_empty() && (c.label == node.label || c.label.is_empty())
+        holder(c)
+            && silent(c)
+            && c.children.is_empty()
+            && (c.label == node.label || c.label.is_empty())
     };
     if node.children.iter().all(echo) {
         hushed.extend(node.children.iter().map(|c| c.id));
-    } else if holder(node) {
+    } else if holder(node) && silent(node) {
         hushed.insert(node.id);
     }
     for child in &node.children {

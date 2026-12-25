@@ -86,24 +86,14 @@ fn pulled(scene: &Scene, over: &Over) -> (Place, Vec<bool>) {
                 && (a.width - b.width).abs() < 0.1
                 && (a.height - b.height).abs() < 0.1
         };
-        let is = matches!((clip.bounds, own), (Some(a), Some(b)) if same(a, b));
+        let within = parent.is_some_and(|p| inside.get(p) == Some(&true));
+        let is = !within && matches!((clip.bounds, own), (Some(a), Some(b)) if same(a, b));
         if is {
             shown = own.unwrap_or(shown);
         }
-        inside[i] = is || parent.is_some_and(|p| inside.get(p) == Some(&true));
+        inside[i] = is || within;
     }
-    let (v, by) = (over.view, over.by);
-    let (scale, offset) = if over.stretch {
-        let (a, d) = (1. + by.x.abs(), 1. + by.y.abs());
-        // From the end that is pulled, which stays where it is.
-        let from = Point::new(
-            if by.x > 0. { v.right() } else { v.x },
-            if by.y > 0. { v.bottom() } else { v.y },
-        );
-        ((a, d), Point::new(from.x * (1. - a), from.y * (1. - d)))
-    } else {
-        ((1., 1.), by)
-    };
+    let (scale, offset) = over.map();
     let place = Place {
         scale,
         size: 1.,

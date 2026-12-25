@@ -5,6 +5,9 @@
 #include <stdint.h>
 
 extern void rg_init(int, int), rg_destroy(void);
+extern void rg_touch_feel(int);
+extern int rg_touch(uint32_t, int, float, float, double), rg_insets(float, float, float, float, float);
+extern float rg_touch_info(int);
 extern int rg_event(int,float,float,float,float,int), rg_resize(float,float,float,int);
 extern int rg_frame(void), rg_size(void), rg_access_size(void), rg_clip_size(void);
 extern const uint8_t *rg_data(void), *rg_access(void), *rg_clip(void);
@@ -84,6 +87,7 @@ JNIEXPORT jint JNICALL NATIVE(init)(JNIEnv *env, jclass cls, jboolean dark, jboo
     uint8_t *to = len ? rg_route((uint32_t)len) : NULL;
     if (to) (*env)->GetByteArrayRegion(env, route, 0, len, (jbyte *)to);
     rg_init(dark, reduced);
+    rg_touch_feel(1);
     return ++generation;
 }
 
@@ -111,6 +115,18 @@ JNIEXPORT jint JNICALL NATIVE(event)(JNIEnv *env, jclass cls UNUSED, jint kind,
         }
     }
     return rg_event(kind, x, y, a, b, mods);
+}
+
+JNIEXPORT jint JNICALL NATIVE(touch)(JNIEnv *env UNUSED, jclass cls UNUSED, jint finger, jint phase,
+    jfloat x, jfloat y, jdouble time) {
+    return rg_touch((uint32_t)finger, phase, x, y, time);
+}
+JNIEXPORT jfloat JNICALL NATIVE(touchInfo)(JNIEnv *env UNUSED, jclass cls UNUSED, jint what) {
+    return rg_touch_info(what);
+}
+JNIEXPORT jint JNICALL NATIVE(insets)(JNIEnv *env UNUSED, jclass cls UNUSED, jfloat top, jfloat right,
+    jfloat bottom, jfloat left, jfloat keyboard) {
+    return rg_insets(top, right, bottom, left, keyboard);
 }
 
 JNIEXPORT jint JNICALL NATIVE(resize)(JNIEnv *env UNUSED, jclass cls UNUSED,
@@ -176,12 +192,15 @@ JNIEXPORT jboolean JNICALL NATIVE(upload)(JNIEnv *env, jclass cls UNUSED, jobjec
     return AndroidBitmap_unlockPixels(env, target) == ANDROID_BITMAP_RESULT_SUCCESS;
 }
 
-extern int rg_document_size(void), rg_selection(int edge);
+extern int rg_document_size(void), rg_selection(int edge), rg_editor_kind(void);
 extern unsigned rg_editor_id(void), rg_document_revision(void);
 extern const uint8_t *rg_document(void);
 
 JNIEXPORT jint JNICALL NATIVE(editorId)(JNIEnv *env UNUSED, jclass cls UNUSED) {
     return (jint)rg_editor_id();
+}
+JNIEXPORT jint JNICALL NATIVE(editorKind)(JNIEnv *env UNUSED, jclass cls UNUSED) {
+    return rg_editor_kind();
 }
 JNIEXPORT jint JNICALL NATIVE(documentRevision)(JNIEnv *env UNUSED, jclass cls UNUSED) {
     return (jint)rg_document_revision();
