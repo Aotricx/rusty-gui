@@ -2209,7 +2209,8 @@ impl<'a> Canvas<'a> {
         crate::input::ring::note(rect);
     }
 
-    /// Draws a standard accessible focus ring outside `rect` (`offset` gap, `width` stroke).
+    /// Draws a standard accessible focus ring outside `rect` (`offset` gap, `width` stroke). Around
+    /// a control at the edge of the window or of a bar it moves inwards, so that no side is cut off.
     pub fn draw_focus_ring(
         &mut self,
         rect: Rect,
@@ -2220,7 +2221,14 @@ impl<'a> Canvas<'a> {
     ) {
         self.mark_focus(rect);
         let expansion = offset + width;
-        let outer = rect.inflate(expansion);
+        let mut outer = rect.inflate(expansion);
+        let clip = self.current_clip();
+        if let Some(seen) = outer.intersection(&clip) {
+            // What is scrolled half away keeps its open side.
+            if seen.inflate(0.01).intersection(&rect) == Some(rect) {
+                outer = seen;
+            }
+        }
         let outer_radii = CornerRadii {
             top_left: radii.top_left + expansion,
             top_right: radii.top_right + expansion,
@@ -2436,6 +2444,23 @@ fn read_texel(rgba: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
 #[cfg(test)]
 mod shaping_tests {
     use super::*;
+
+    #[test]
+    fn a_focus_ring_at_the_edge_shows_all_its_sides() {
+        let ring = |control: Rect, at: Point| {
+            let mut pixmap = Pixmap::new(100, 100, 1.);
+            let mut canvas = pixmap.canvas();
+            canvas.push_clip(Rect::new(0., 0., 100., 40.));
+            canvas.draw_focus_ring(control, CornerRadii::ZERO, 2., 2., Color::WHITE);
+            drop(canvas);
+            pixmap.pixel(at.x as u32, at.y as u32).a > 0
+        };
+        let button = Rect::new(20., 0., 40., 40.);
+        assert!(ring(button, Point::new(40., 0.)) && ring(button, Point::new(40., 39.)));
+        // A row that is half scrolled away goes on past the edge.
+        let row = Rect::new(20., 20., 40., 40.);
+        assert!(ring(row, Point::new(40., 17.)) && !ring(row, Point::new(40., 39.)));
+    }
 
     #[test]
     fn a_line_outside_the_clip_is_never_shaped() {
