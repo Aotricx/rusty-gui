@@ -239,6 +239,7 @@ pub(in crate::platform) mod desktop {
         }
 
         /// How many pixels it is wide and high.
+        #[cfg(not(target_os = "windows"))]
         pub(in crate::platform) fn size_in_pixels(&self) -> (u32, u32) {
             let pixmap = &self.surface.pixmap;
             (pixmap.width, pixmap.height)
@@ -262,6 +263,7 @@ pub(in crate::platform) mod desktop {
         }
 
         /// Draws with `scale` pixels for a point in the window as large as it is.
+        #[cfg(any(not(target_os = "windows"), test))]
         pub(in crate::platform) fn set_scale_in_place(&mut self, scale: f32) -> Result<(), String> {
             let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
             self.set_scale(scale)?;
