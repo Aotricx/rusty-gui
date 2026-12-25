@@ -158,25 +158,41 @@ impl<W: Widget> Widget for Place<W> {
         let size = t.type_scale.display;
         let top = r.y + (safe.top - r.y).max(0.) + t.spacing.s3;
         let h = rusty_gui::font::line_height(size);
-        self.line = Rect::new(r.x + t.spacing.s4, top, r.width - t.spacing.s8, h);
-        let y = self.line.bottom() + t.spacing.s2;
+        // A phone on its side with the keyboard open has no room for a name.
+        let low = rusty_gui::overlay::keyboard_height() > 0. && r.height < h * 8.;
+        self.line = Rect::new(
+            r.x + t.spacing.s4,
+            top,
+            r.width - t.spacing.s8,
+            if low { 0. } else { h },
+        );
+        let y = if low {
+            r.y + (safe.top - r.y).max(0.)
+        } else {
+            self.line.bottom() + t.spacing.s2
+        };
         let below = Rect::new(r.x, y, r.width, (r.bottom() - y).max(0.));
         let p = &t.palette;
         let title = LayoutNode::new(self.id, self.title, WidgetRole::Text, self.line)
             .with_semantics(Semantics::new(AccessRole::Heading(1)))
             .with_contrast(p.text, p.bg, true);
-        LayoutNode::new(self.id(), self.title, WidgetRole::Container, r)
-            .with_children(vec![title, self.child.layout(below, ctx)])
+        let mut all = vec![self.child.layout(below, ctx)];
+        if !low {
+            all.insert(0, title);
+        }
+        LayoutNode::new(self.id(), self.title, WidgetRole::Container, r).with_children(all)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
-        c.draw_text(
-            self.title,
-            Point::new(self.line.x, self.line.y),
-            t.type_scale.display,
-            FontWeight::SemiBold,
-            t.palette.text,
-        );
+        if self.line.height > 0. {
+            c.draw_text(
+                self.title,
+                Point::new(self.line.x, self.line.y),
+                t.type_scale.display,
+                FontWeight::SemiBold,
+                t.palette.text,
+            );
+        }
         self.child.paint(c, ctx);
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
