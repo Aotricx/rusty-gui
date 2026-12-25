@@ -388,9 +388,10 @@ impl<W: Widget> Widget for Kept<W> {
 
 /// Moves a layout with everything in it.
 fn shift(node: &mut LayoutNode, step: Point) {
-    let to = |r: Rect| Rect::new(r.x + step.x, r.y + step.y, r.width, r.height);
-    node.bounds = to(node.bounds);
-    node.content_bounds = node.content_bounds.map(to);
+    for r in std::iter::once(&mut node.bounds).chain(&mut node.content_bounds) {
+        r.x += step.x;
+        r.y += step.y;
+    }
     node.children
         .iter_mut()
         .for_each(|child| shift(child, step));
