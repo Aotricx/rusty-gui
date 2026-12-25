@@ -226,7 +226,7 @@ pub(in crate::platform) mod desktop {
         }
 
         /// Whether the window is a transparent overlay panel.
-        fn is_panel(&self) -> bool {
+        pub(in crate::platform) fn is_panel(&self) -> bool {
             matches!(self.kind, crate::window::WindowKind::Panel(_))
         }
 
@@ -238,8 +238,14 @@ pub(in crate::platform) mod desktop {
             )
         }
 
+        /// How many pixels it is wide and high.
+        pub(in crate::platform) fn size_in_pixels(&self) -> (u32, u32) {
+            let pixmap = &self.surface.pixmap;
+            (pixmap.width, pixmap.height)
+        }
+
         /// Pixels per point.
-        fn scale(&self) -> f32 {
+        pub(in crate::platform) fn scale(&self) -> f32 {
             self.surface.pixmap.scale_factor
         }
 
@@ -2425,6 +2431,12 @@ mod x11 {
         }
     }
 
+    /// Whether a window that was `before` large has become `times` as large, up to rounding.
+    fn grew(before: (u32, u32), now: (u32, u32), times: f32) -> bool {
+        let same = |before: u32, now: u32| (before as f32 * times - now as f32).abs() <= 2.;
+        same(before.0, now.0) && same(before.1, now.1)
+    }
+
     /// Whether a focus event only says that the pointer stands on the window while the focus moves
     /// between others (`NotifyPointer`). A panel that never had the focus gets a pair of them when
     /// its menu closes, and would count as left from then on.
@@ -2548,6 +2560,8 @@ mod x11 {
         exposed: Vec<Expose>,
         /// Where the window stands on the screen, until it moves.
         origin: Option<Point>,
+        /// How many pixels it had before its size last changed.
+        before: (u32, u32),
         resizable: bool,
         maximized: bool,
         fullscreen: bool,
@@ -2614,9 +2628,16 @@ mod x11 {
         /// The person changed the scale of the desktop.
         fn rescale(&mut self, scale: f32) -> Result<(), String> {
             // A Wayland desktop has resized its windows by now, and any desktop decides how
-            // large a maximized one is. Doing it here too would scale them twice.
+            // large a maximized one is. Doing it here too would scale them twice. Plasma resizes
+            // panels as well, GNOME leaves them.
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-            if wayland || self.maximized || self.fullscreen {
+            let done = !self.host.is_panel()
+                || grew(
+                    self.before,
+                    self.host.size_in_pixels(),
+                    scale / self.host.scale(),
+                );
+            if self.maximized || self.fullscreen || (wayland && done) {
                 return self.host.set_scale_in_place(scale);
             }
             self.host.set_scale(scale)?;
@@ -2878,6 +2899,7 @@ mod x11 {
                 exposed: Vec::new(),
                 origin: None,
                 resizable,
+                before: (0, 0),
                 maximized: false,
                 fullscreen: false,
                 edge: None,
@@ -3052,6 +3074,7 @@ mod x11 {
                 a11y,
                 grip,
                 off_screen,
+                before,
                 ..
             } = slot;
             unsafe {
@@ -3061,6 +3084,10 @@ mod x11 {
                         let e = event.configure;
                         if e.width > 0 && e.height > 0 {
                             let (w, h) = clamp_surface(e.width as u32, e.height as u32);
+                            let old = host.size_in_pixels();
+                            if old != (w, h) {
+                                *before = old;
+                            }
                             host.resize(w, h)?;
                         }
                         if let Some(adapter) = a11y {
@@ -3425,6 +3452,14 @@ mod x11 {
                 }
                 assert_eq!(host.input.blurred, blurred, "{events:?}");
             }
+        }
+
+        #[test]
+        fn a_panel_the_desktop_already_scaled_is_not_scaled_again() {
+            // Plasma from 100 to 125 percent, where GNOME leaves the panel as it is.
+            assert!(grew((230, 204), (288, 255), 1.25));
+            assert!(!grew((0, 0), (230, 204), 1.25));
+            assert!(!grew((288, 255), (230, 204), 1.25));
         }
 
         #[test]
