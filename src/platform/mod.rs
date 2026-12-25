@@ -213,6 +213,10 @@ use crate::{
     overlay::with_window_viewport,
 };
 
+/// Where every host says the pointer is once it has left the content of a window. Highlights,
+/// tooltips and whatever else waits for the pointer end with a move to here.
+const OUTSIDE: crate::Point = crate::Point { x: -1., y: -1. };
+
 /// Per-window interaction state. Neither backend schedules frames independently of this state.
 #[derive(Default)]
 struct HostInput {
@@ -488,7 +492,7 @@ impl HostInput {
             // click (here or inside the widget); move the virtual pointer away so no hover
             // highlight is left behind. The next real pointer move restores true hover.
             ctx.focus_visible = self.focus_visible;
-            let exit = widget.handle_event(&Event::PointerMove(crate::Point::new(-1., -1.)), &ctx);
+            let exit = widget.handle_event(&Event::PointerMove(OUTSIDE), &ctx);
             resp.needs_repaint |= exit.needs_repaint;
             resp.request_tick |= exit.request_tick;
             self.armed |= exit.request_tick;
@@ -581,7 +585,7 @@ impl HostInput {
             // Legacy fields stop dragging on blur but update hover only on movement.
             // Send the exit after cancellation so it cannot extend a selection.
             if std::mem::take(&mut self.pointer_seen) {
-                widget.handle_event(&Event::PointerMove(crate::Point::new(-1., -1.)), &ctx);
+                widget.handle_event(&Event::PointerMove(OUTSIDE), &ctx);
             }
         } else if !self.blurred {
             if resp.request_focus {
