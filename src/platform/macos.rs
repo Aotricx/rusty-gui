@@ -2076,6 +2076,83 @@ fn mouse_button(number: usize) -> Option<MouseButton> {
     }
 }
 
+/// Asks AppKit to say when the pointer leaves the content, also while another app is in front.
+unsafe fn watch_pointer(view: Id) {
+    unsafe {
+        let init: unsafe extern "C" fn(Id, Sel, NSRect, usize, Id, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        // Entered and exited, always active, and the visible part of the view whatever its size.
+        let area = init(
+            msg_id(cls("NSTrackingArea"), sel("alloc")),
+            sel("initWithRect:options:owner:userInfo:"),
+            msg_rect(view, sel("bounds")),
+            0x01 | 0x80 | 0x200,
+            view,
+            ptr::null_mut(),
+        );
+        if !area.is_null() {
+            msg_void_id(view, sel("addTrackingArea:"), area);
+            msg_void(area, sel("release"));
+        }
+    }
+}
+
+extern "C" fn view_pointer_exited(this: Id, _cmd: Sel, _event: Id) {
+    pointer_left(this);
+}
+
+/// Tells the widgets that the pointer is gone. A drag goes on outside, so while a button is down
+/// this waits for its release.
+fn pointer_left(view: Id) {
+    if unsafe { msg_usize(cls("NSEvent"), sel("pressedMouseButtons")) } == 0 {
+        dispatch_live_event(view, &Event::PointerMove(super::OUTSIDE));
+    }
+}
+
+/// Whether a press at `at`, in screen coordinates, would go to something other than the content
+/// of `view`: another window, a title bar or the desktop.
+fn is_elsewhere(view: Id, at: NSPoint) -> bool {
+    unsafe {
+        let window = msg_id(view, sel("window"));
+        if window.is_null() {
+            return true;
+        }
+        let from_screen: unsafe extern "C" fn(Id, Sel, NSPoint) -> NSPoint =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let local = from_screen(window, sel("convertPointFromScreen:"), at);
+        let local =
+            msg_point_from_view(view, sel("convertPoint:fromView:"), local, ptr::null_mut());
+        let size = msg_rect(view, sel("bounds")).size;
+        if !(0. ..size.width).contains(&local.x) || !(0. ..size.height).contains(&local.y) {
+            return true;
+        }
+        let top: unsafe extern "C" fn(Class, Sel, NSPoint, isize) -> isize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        top(
+            cls("NSWindow"),
+            sel("windowNumberAtPoint:belowWindowWithWindowNumber:"),
+            at,
+            0,
+        ) != msg_usize(window, sel("windowNumber")) as isize
+    }
+}
+
+/// After something that kept the exit from arriving, such as a menu: ends the hover if the
+/// pointer is no longer over `view`.
+pub(super) fn recheck_pointer(view: Id) {
+    let address = view as usize;
+    MacWindowExecutor::defer(move |_| {
+        let view = address as Id;
+        if live(view).is_none() {
+            return;
+        }
+        let at = unsafe { msg_point(cls("NSEvent"), sel("mouseLocation")) };
+        if is_elsewhere(view, at) {
+            pointer_left(view);
+        }
+    });
+}
+
 fn view_button_inner(this: Id, cmd: Sel, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let modifiers = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
@@ -2102,6 +2179,10 @@ fn view_button_inner(this: Id, cmd: Sel, event: Id) {
     dispatch_live_event(this, &e);
     if cmd == sel("rightMouseDown:") {
         dispatch_live_event(this, &Event::ContextMenu { pos });
+    }
+    if cmd == sel("mouseUp:") || cmd == sel("rightMouseUp:") || cmd == sel("otherMouseUp:") {
+        // The exit of a drag that ended outside.
+        recheck_pointer(this);
     }
 }
 
@@ -2262,6 +2343,7 @@ pub(super) fn register_objc_classes() {
                 ("otherMouseDown:", view_button),
                 ("otherMouseUp:", view_button),
                 ("mouseMoved:", view_mouse_moved),
+                ("mouseExited:", view_pointer_exited),
                 ("mouseDragged:", view_mouse_moved),
                 ("scrollWheel:", view_scroll),
                 ("magnifyWithEvent:", view_magnify),
@@ -2560,6 +2642,10 @@ fn update_visibility(view: Id) {
         };
         state.painter.invalidate();
         state.sync_timer(view);
+        drop(state);
+        if hidden {
+            pointer_left(view);
+        }
     }
 }
 
@@ -2733,6 +2819,7 @@ fn open_window(
             return Err("Failed to create NSView".into());
         }
         super::macos_native::accept_drops(view);
+        watch_pointer(view);
         let metal = MetalRenderer::attach(view);
         register_view(
             view,

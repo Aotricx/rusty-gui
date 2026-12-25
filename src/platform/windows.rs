@@ -147,7 +147,9 @@ mod win32 {
         DragPhase, DropPayload, Event, Modifiers, MouseButton, Pixmap, Point, TouchPhase, Widget,
         WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
-        platform::{WindowChrome, WindowContent, WindowControl, WindowUpdates, windows_scale},
+        platform::{
+            OUTSIDE, WindowChrome, WindowContent, WindowControl, WindowUpdates, windows_scale,
+        },
         scene::Scene,
         window::{WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
@@ -184,6 +186,14 @@ mod win32 {
         max_track: WinPoint,
     }
 
+    /// `TRACKMOUSEEVENT`.
+    #[repr(C)]
+    struct TrackMouse {
+        size: u32,
+        flags: u32,
+        hwnd: Handle,
+        hover: u32,
+    }
     #[repr(C)]
     // RGNDATAHEADER followed by a bounded buffer of RECT records.
     // Fall back to rcPaint when an unusually complex region does not fit.
@@ -329,6 +339,7 @@ mod win32 {
         fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
         fn GetPointerInfo(id: u32, info: *mut PointerInfo) -> i32;
         fn GetCapture() -> Handle;
+        fn TrackMouseEvent(request: *mut TrackMouse) -> i32;
         fn SetCapture(hwnd: Handle) -> Handle;
         fn ReleaseCapture() -> i32;
         fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
@@ -486,6 +497,7 @@ mod win32 {
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
     const WM_DROPFILES: u32 = 0x233;
+    const WM_MOUSELEAVE: u32 = 0x2a3;
     /// Posted from any thread by `WindowHandle` notifiers (`WM_APP + 1`).
     const WM_WAKE: u32 = 0x8001;
     /// Posted by [`Win32WindowExecutor::defer`] (`WM_APP + 2`).
@@ -827,6 +839,10 @@ mod win32 {
         /// A widget took the pointer. The system takes it too, while a person drags an edge of
         /// the window, and that is not ours to give back.
         holds_pointer: bool,
+        /// The widgets last heard that the pointer is inside.
+        pointer_inside: bool,
+        /// The system was asked for `WM_MOUSELEAVE`. It answers once.
+        leave_asked: bool,
         /// Calls that dispatch messages, performed once the registry borrow has ended.
         actions: Vec<NativeAction>,
     }
@@ -1051,6 +1067,19 @@ mod win32 {
                     self.holds_pointer = true;
                 } else if std::mem::take(&mut self.holds_pointer) && held {
                     ReleaseCapture();
+                    // What was asked before the drag may have been dropped during it.
+                    self.leave_asked = false;
+                }
+                // A drag goes on outside. Asking after it, with the pointer already outside,
+                // is answered at once.
+                if self.pointer_inside && !self.leave_asked && GetCapture() != self.hwnd {
+                    let mut request = TrackMouse {
+                        size: size_of::<TrackMouse>() as u32,
+                        flags: 2, // TME_LEAVE
+                        hwnd: self.hwnd,
+                        hover: 0,
+                    };
+                    self.leave_asked = TrackMouseEvent(&mut request) != 0;
                 }
             }
         }
@@ -1233,7 +1262,15 @@ mod win32 {
                     self.host.dispatch(Event::FocusLost);
                 }
                 WM_MOUSEMOVE => {
+                    self.pointer_inside = true;
                     self.host.dispatch(Event::PointerMove(point(l)));
+                }
+                WM_MOUSELEAVE => {
+                    self.leave_asked = false;
+                    if unsafe { GetCapture() } != self.hwnd {
+                        self.pointer_inside = false;
+                        self.host.dispatch(Event::PointerMove(OUTSIDE));
+                    }
                 }
                 WM_LBUTTONDOWN..=WM_MBUTTONDBLCLK => self.button(id, point(l)),
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
@@ -1431,7 +1468,7 @@ mod win32 {
         let reply = WINDOWS.with(|slot| {
             let Ok(mut guard) = slot.try_borrow_mut() else {
                 // A nested message loop inside a widget callback: these must not be lost.
-                if matches!(id, WM_WAKE | WM_SIZE) {
+                if matches!(id, WM_WAKE | WM_SIZE | WM_MOUSELEAVE) {
                     postpone(hwnd, id, w, l);
                 }
                 return None;
@@ -1660,6 +1697,8 @@ mod win32 {
                 windowed: None,
                 hide_on_close: false,
                 holds_pointer: false,
+                pointer_inside: false,
+                leave_asked: false,
                 actions: Vec::new(),
             };
             if let Some(handle) = window.host.handle() {
@@ -2088,6 +2127,27 @@ mod win32 {
                 let size = crate::Size::new(500., 400.);
                 ex.apply(id, WindowAction::Resize(size)).expect("a size");
                 unsafe { GetCapture() == hwnd }
+            });
+        }
+
+        /// A row stayed lit after the pointer had left the window.
+        #[test]
+        fn a_hover_ends_when_the_pointer_leaves_but_a_drag_goes_on() {
+            in_a_window(|_, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                let inside_after = |id, l| {
+                    unsafe { SendMessageW(hwnd, id, 0, l) };
+                    WINDOWS.with_borrow(|all| {
+                        all.iter()
+                            .find(|w| w.hwnd == hwnd)
+                            .is_some_and(|w| w.pointer_inside)
+                    })
+                };
+                assert!(inside_after(WM_MOUSEMOVE, (10 << 16) | 10));
+                unsafe { SetCapture(hwnd) };
+                assert!(inside_after(WM_MOUSELEAVE, 0), "still dragging");
+                unsafe { ReleaseCapture() };
+                !inside_after(WM_MOUSELEAVE, 0)
             });
         }
 

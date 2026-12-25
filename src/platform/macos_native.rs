@@ -553,6 +553,7 @@ pub unsafe fn show_context_menu(
             view,
         );
     }
+    super::macos::recheck_pointer(view);
     Ok(())
 }
 thread_local! {static TRAY:Cell<Id>=const{Cell::new(ptr::null_mut())};}

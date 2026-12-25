@@ -236,6 +236,10 @@ impl Event {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Pointer moved to `pos` in logical window coordinates.
+    ///
+    /// A pointer that leaves the window is reported as a move to `(-1, -1)`, so what follows the
+    /// pointer ends there. While a button is held the drag goes on with positions outside of the
+    /// window, and the leaving is reported after the release.
     PointerMove(Point),
     /// Pointer button pressed at `pos`.
     PointerDown {

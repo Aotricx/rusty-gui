@@ -1051,7 +1051,7 @@ mod x11 {
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
         platform::{
-            WindowContent, WindowControl,
+            OUTSIDE, WindowContent, WindowControl,
             dialogs::CLOSE_REQUESTED,
             identity::app_identity,
             input_method::{Act, Press, Target, Typing},
@@ -1171,6 +1171,25 @@ mod x11 {
         same_screen: i32,
     }
 
+    /// `XCrossingEvent`. Unlike the other input events it has its state at the end.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Crossing {
+        header: Header,
+        root: Xid,
+        child: Xid,
+        time: c_ulong,
+        x: i32,
+        y: i32,
+        root_x: i32,
+        root_y: i32,
+        mode: i32,
+        detail: i32,
+        same_screen: i32,
+        focus: i32,
+        state: u32,
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Expose {
@@ -1225,6 +1244,7 @@ mod x11 {
         kind: i32,
         header: Header,
         input: Input,
+        crossing: Crossing,
         expose: Expose,
         configure: Configure,
         client: Client,
@@ -2622,7 +2642,7 @@ mod x11 {
                     }
                     LEAVE_NOTIFY => {
                         // A button held down keeps the pointer with this window.
-                        if event.input.state & 0x1f00 == 0 {
+                        if event.crossing.state & 0x1f00 == 0 {
                             self.edge = None;
                             self.window.cursor(self.cursor);
                             self.host.dispatch(Event::PointerMove(OUTSIDE));
@@ -2668,9 +2688,6 @@ mod x11 {
             }
         }
     }
-
-    /// Where the pointer is once it has left the content.
-    const OUTSIDE: Point = Point { x: -1., y: -1. };
 
     type Deferred = Box<dyn FnOnce(&mut X11WindowExecutor) + Send>;
 
@@ -3357,6 +3374,30 @@ mod x11 {
             open(&mut windows);
             windows.close_finished();
             assert_eq!(windows.ids(), [id], "only the first one is gone");
+        }
+
+        /// Runs only where there is a display. A drag over the edge of the window was told that
+        /// the pointer had left, which moved what it dragged to the corner.
+        #[test]
+        fn a_hover_ends_when_the_pointer_leaves_but_a_drag_goes_on() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+            windows
+                .open_content(WindowSettings::default(), content)
+                .expect("window");
+            let slot = &mut windows.slots[0];
+            for (state, ends) in [(0, true), (1 << 8, false), (1 << 10, false), (1, true)] {
+                slot.host.input.cursor = CursorIcon::Text;
+                let mut event = XEvent { pad: [0; 24] };
+                event.crossing.state = state;
+                event.crossing.header.kind = LEAVE_NOTIFY;
+                slot.frame_event(&event);
+                let ended = slot.host.input.cursor == CursorIcon::Default;
+                assert_eq!(ended, ends, "state {state:x}");
+            }
         }
 
         #[test]
