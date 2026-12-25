@@ -72,7 +72,9 @@ impl AccessibilityNode {
             .role
             .unwrap_or_else(|| AccessRole::from_widget_role(node.role));
         let mut states = sem.states;
-        if !node.interactive && node.role == crate::WidgetRole::Control {
+        // A group is only a frame around its parts, which say for themselves what they take.
+        let control = node.role == crate::WidgetRole::Control && access_role != AccessRole::Group;
+        if !node.interactive && control {
             states.disabled = true;
         }
         use AccessActionKind::{SetSelectedText, SetTextSelection, SetValue};

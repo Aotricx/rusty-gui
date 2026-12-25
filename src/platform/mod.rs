@@ -507,6 +507,42 @@ impl HostInput {
         (resp, ctx.focused)
     }
 
+    /// Gives the keyboard to the text field `target` when nothing on the way to it implements
+    /// [`Widget::handle_accessibility_action`]. A click does that for a field, and the caret stays
+    /// where it was. Other controls are left alone, because a click would press them.
+    fn focus_field(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        bounds: crate::Rect,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        use crate::AccessRole::{MultilineTextBox, SearchBox, TextBox};
+        use crate::accessibility::text_edit::{TextEdit, deliver};
+        let layout = widget.layout(bounds, &ctx);
+        let tree = crate::AccessibilityTree::from_layout(&layout, None);
+        let field = tree.find(target).filter(|n| {
+            !n.states.disabled
+                && matches!(n.access_role, TextBox | MultilineTextBox | SearchBox)
+                && Self::reading_focus(widget, &layout, &ctx) != Some(target)
+        });
+        let Some(field) = field else {
+            return (EventResponse::IGNORED, ctx.focused);
+        };
+        let (mut resp, focus) = self.click(widget, target, true, bounds, ctx);
+        ctx.focused = focus;
+        if let Some(range) = field.text_selection.clone() {
+            let ((moved, _), _) = deliver(target, vec![TextEdit::Select(range)], |event| {
+                self.dispatch(widget, event, ctx)
+            });
+            resp = resp.merge(moved);
+        }
+        // The click hid the focus, which the person has to see now.
+        self.focus_visible = true;
+        resp.needs_repaint = true;
+        (resp, focus)
+    }
+
     fn perform_action_unblurred(
         &mut self,
         widget: &mut dyn Widget,
@@ -526,6 +562,12 @@ impl HostInput {
         if !resp.handled && !resp.needs_repaint && matches!(action, crate::AccessAction::Press) {
             let (clicked, focus) = self.click(widget, target, false, bounds, ctx);
             resp = resp.merge(clicked);
+            ctx.focused = focus;
+        }
+        let ignored = !resp.handled && !resp.needs_repaint && !resp.request_focus;
+        if ignored && matches!(action, crate::AccessAction::Focus) {
+            let (focused, focus) = self.focus_field(widget, target, bounds, ctx);
+            resp = resp.merge(focused);
             ctx.focused = focus;
         }
         if matches!(action, crate::AccessAction::Press) {

@@ -1492,3 +1492,17 @@ fn a_segmented_control_says_what_is_chosen_on_it() {
         .find(|n| n.access_role == AccessRole::RadioGroup);
     assert_eq!(group.map(|n| n.label.as_str()), Some("Where it runs"));
 }
+
+#[test]
+fn only_a_control_is_disabled_when_it_takes_no_input() {
+    use rusty_gui::accessibility::AccessibilityTree;
+    use rusty_gui::{AccessRole, LayoutNode, Semantics, WidgetRole};
+    for (role, disabled) in [(AccessRole::Group, false), (AccessRole::Button, true)] {
+        let area = Rect::new(0., 0., 80., 40.);
+        let node = LayoutNode::new(WidgetId::next(), "Pages", WidgetRole::Control, area)
+            .with_semantics(Semantics::new(role))
+            .with_interactive(false);
+        let tree = AccessibilityTree::from_layout(&node, None);
+        assert_eq!(tree.root.states.disabled, disabled, "{role:?}");
+    }
+}
