@@ -22,7 +22,7 @@ xcrun simctl install "$UDID" target/ios/simulator/Gallery.app
 xcrun simctl launch "$UDID" org.rusty-gui.Gallery
 ```
 
-The device build emits an **unsigned arm64 application** at `target/ios/device/Gallery.app`. Physical installation and App Store distribution need the app owner's bundle ID, icons, capabilities, entitlements, provisioning, and signing. To integrate a custom app in Xcode, build the matching Rust static archive with the command in `build.sh`, add it to Link Binary With Libraries, add the Swift sources to the target, and import `Bridge.h` from the bridging header. Set the scene delegate class to the module's `SceneDelegate` in the scene manifest. Leave `SMOKE` undefined for normal app builds.
+The device build emits an **unsigned arm64 application** at `target/ios/device/Gallery.app`. Physical installation and App Store distribution need the app owner's bundle ID, icons, capabilities, entitlements, provisioning, and signing. To integrate a custom app in Xcode, build the matching Rust static archive with the command in `build.sh`, add it and `VideoToolbox.framework` to Link Binary With Libraries, add the Swift sources to the target, and import `Bridge.h` from the bridging header. Set the scene delegate class to the module's `SceneDelegate` in the scene manifest. Leave `SMOKE` undefined for normal app builds.
 
 ## The example app
 

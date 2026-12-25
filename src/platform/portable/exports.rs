@@ -216,7 +216,7 @@ macro_rules! export_portable {
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_saved() -> *const u8 {
-                with(|app| app.saved().as_ptr())
+                with_or(std::ptr::null(), |app| app.saved().as_ptr())
             }
             #[unsafe(no_mangle)]
             extern "C" fn rg_destroy() {

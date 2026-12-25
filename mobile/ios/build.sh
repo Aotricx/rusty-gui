@@ -44,7 +44,7 @@ for size in 120 180 152 167; do
 done
 xcrun --sdk "$sdk" swiftc -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -target "$triple" -module-name Gallery -parse-as-library -whole-module-optimization -O \
-    -import-objc-header mobile/ios/Bridge.h -Xlinker -dead_strip \
+    -import-objc-header mobile/ios/Bridge.h -Xlinker -dead_strip -framework VideoToolbox \
     ${flags[@]+"${flags[@]}"} mobile/ios/*.swift "$lib" -o "$app/Gallery"
 if [[ "$sdk" == iphonesimulator ]]; then
     codesign --force --sign - "$app"
