@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Pictures in animated backdrops.** `Canvas::backdrop_textured_scene` gives a Metal shader up to two pictures. Other hosts request the app’s software painting. Existing shaders keep their signatures.
+
 - **A stopped download leaves nothing in the browser.** Chrome can still hold the file when it is to be taken away. It is asked again for a few seconds.
 - **Text size of a phone on the web.** An application in a browser grows with the text size set in iOS, and with the one Chrome tells on Android, as far as the smallest screen allows. The size stays the same while the keyboard is open. Pages with their own style sheet take the rule for `.rg-unit` from `web/gallery.css`.
 - **Choosing files on an iPhone.** The menu of the system opens at the finger. It came at the top of the screen. The store of `web/files.mjs` has `pick`, which gives the chosen files themselves and can take a picture with the camera.
