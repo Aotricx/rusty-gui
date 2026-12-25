@@ -141,10 +141,12 @@ fn only_text_that_needs_ordering_is_ordered() {
     ] {
         assert!(!has_rtl(plain), "{plain}");
     }
-    for c in ('\u{590}'..='\u{10FFFF}').step_by(1) {
+    for c in '\u{80}'..='\u{10FFFF}' {
         // Whatever the algorithm would move is found.
         let text = format!("abc{c}");
-        if !has_rtl(&text) {
+        let within = has_rtl(&format!("abcdefghij{c}klmnopqrst"));
+        assert_eq!(has_rtl(&text), within, "{c:?}");
+        if !within {
             assert_eq!(Paragraph::new(&text, None).level_at(3) % 2, 0, "{c:?}");
         }
     }

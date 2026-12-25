@@ -792,6 +792,9 @@ impl EditorState {
 
     /// Whether the paragraph at `offset` runs from right to left.
     fn runs_left(&self, offset: usize) -> bool {
+        if !self.buffer.may_run_left() {
+            return false;
+        }
         let line = self.local_range(offset, line_range_at);
         bidi::direction(&self.buffer.slice(line)).is_rtl()
     }
@@ -799,6 +802,9 @@ impl EditorState {
     /// Where two directions meet, the caret belongs to the letter that was typed or that is left
     /// before a deleted one. Elsewhere there is only one place for it.
     fn stay_with_letter_before(&mut self) {
+        if !self.buffer.may_run_left() {
+            return;
+        }
         let line = self.local_range(self.selection.head, line_range_at);
         if bidi::has_rtl(&self.buffer.slice(line)) {
             self.affinity = Affinity::Upstream;
@@ -885,8 +891,11 @@ impl EditorState {
     /// The left or right end of the selection as the eyes see it.
     fn selection_edge(&self, right: bool, layout: Option<&TextLayout>) -> TextPosition {
         let range = self.selection.range();
-        let line = self.local_range(range.start, line_range_at);
-        if !bidi::has_rtl(&self.buffer.slice(line.start..line.end.max(range.end))) {
+        let mixed = self.buffer.may_run_left() && {
+            let line = self.local_range(range.start, line_range_at);
+            bidi::has_rtl(&self.buffer.slice(line.start..line.end.max(range.end)))
+        };
+        if !mixed {
             return TextPosition::at(if right { range.end } else { range.start });
         }
         let start = TextPosition::at(range.start);

@@ -12,6 +12,7 @@
 
 use crate::collections::Rope;
 use crate::collections::rope::TextPoint;
+use crate::text::bidi::has_rtl;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -31,6 +32,8 @@ pub struct TextBuffer {
     revision: u64,
     pub(crate) version: u64,
     pub(crate) change: Option<(u64, Range<usize>)>,
+    /// Whether letters from right to left were ever in it.
+    mixed: bool,
 }
 
 impl PartialEq for TextBuffer {
@@ -53,11 +56,18 @@ impl TextBuffer {
     pub fn from_text(text: impl Into<String>) -> Self {
         let text = text.into();
         Self {
+            mixed: has_rtl(&text),
             rope: Rope::from(text.as_str()),
             flat: OnceLock::from(text),
             version: next_version(),
             ..Self::default()
         }
+    }
+
+    /// Whether a line of it may have letters from right to left. Most texts never do, and need
+    /// not look at their lines.
+    pub(crate) fn may_run_left(&self) -> bool {
+        self.mixed
     }
 
     /// The underlying [`Rope`] (cheap to clone for snapshots).
@@ -154,6 +164,7 @@ impl TextBuffer {
         if self.len() != next.len() || self.slice(0..self.len()) != next.as_str() {
             self.change = Some((self.version, 0..self.len()));
             self.version = next_version();
+            self.mixed = has_rtl(&next);
             self.rope = Rope::from(next.as_str());
             self.flat = OnceLock::from(next);
             self.revision = self.revision.wrapping_add(1);
@@ -171,6 +182,7 @@ impl TextBuffer {
         if removed != replacement {
             self.change = Some((self.version, start..end));
             self.version = next_version();
+            self.mixed |= has_rtl(replacement);
             self.rope.replace(start..end, replacement);
             self.flat = OnceLock::new();
             self.revision = self.revision.wrapping_add(1);

@@ -1009,47 +1009,117 @@ impl Word<'_> {
 }
 
 #[cfg(test)]
-mod dump_tmp {
+mod tests {
     use super::*;
-    #[test]
-    fn dump_tmp() {
-        let Ok(list) = std::env::var("SHAPE_LIST") else {
-            return;
+    use crate::text::arabic::form_at;
+
+    /// A table with features for Arabic, each with one lookup of a kind.
+    fn table(features: &[(&[u8; 4], u16, Vec<u16>)]) -> Vec<u8> {
+        let count = features.len() as u16;
+        let tag = |tag: &[u8; 4]| {
+            let half = |n: usize| u16::from_be_bytes([tag[n], tag[n + 1]]);
+            [half(0), half(2)]
         };
-        let fonts = std::env::var("SHAPE_FONTS").unwrap();
-        for path in fonts.split(';') {
-            let f = crate::ttf::TrueTypeFont::from_bytes(std::fs::read(path).unwrap(), 0).unwrap();
-            for word in std::fs::read_to_string(&list).unwrap().lines() {
-                let script = word.chars().find_map(Script::of).unwrap();
-                let mut letters = vec![];
-                for (at, ch) in word.char_indices() {
-                    if crate::text::arabic::is_invisible(ch) {
-                        continue;
-                    }
-                    let form = if script.joins() {
-                        crate::text::arabic::form_at(word, at, ch)
-                    } else {
-                        Form::Isolated
-                    };
-                    letters.push(Letter {
-                        ch,
-                        part: at,
-                        through: at,
-                        form,
-                    });
-                }
-                let mut g = f.shape(&letters, script, true);
-                g.reverse();
-                let s: Vec<String> = g
-                    .iter()
-                    .map(|g| format!("{}+{}@{},{}", g.id, g.advance, g.x, g.y))
-                    .collect();
-                println!(
-                    "OUT\t{}\t{word}\t{}",
-                    path.rsplit('/').next().unwrap(),
-                    s.join("|")
-                );
-            }
+        let [a, b] = tag(b"arab");
+        let mut scripts = vec![1, a, b, 8, 4, 0, 0, 0xFFFF, count];
+        scripts.extend(0..count);
+        let (mut names, mut lists) = (vec![count], Vec::new());
+        let (mut lookups, mut bodies) = (vec![count], Vec::new());
+        for (n, (name, kind, body)) in features.iter().enumerate() {
+            names.extend(tag(name));
+            names.push(2 + count * 6 + n as u16 * 6);
+            lists.extend([0, 1, n as u16]);
+            lookups.push(2 + count * 2 + bodies.len() as u16 * 2);
+            bodies.extend([*kind, 0, 1, 8]);
+            bodies.extend(body);
         }
+        let names: Vec<u16> = names.into_iter().chain(lists).collect();
+        let first = 10 + scripts.len() as u16 * 2;
+        let head = [1, 0, 10, first, first + names.len() as u16 * 2];
+        let all = head.into_iter().chain(scripts).chain(names);
+        let all = all.chain(lookups).chain(bodies);
+        all.flat_map(u16::to_be_bytes).collect()
+    }
+    /// Puts the glyph `to` in the place of `from`.
+    fn single(from: u16, to: u16) -> Vec<u16> {
+        vec![2, 8, 1, to, 1, 1, from]
+    }
+    fn letters(word: &str) -> Vec<Letter> {
+        let letter = |(at, ch)| Letter {
+            ch,
+            part: at,
+            through: at,
+            form: form_at(word, at, ch),
+        };
+        word.char_indices().map(letter).collect()
+    }
+    /// Beh, hah, lam, alef and fatha of a small font.
+    fn glyph(c: char) -> u16 {
+        "\0بحلا\u{64E}".chars().position(|own| own == c).unwrap_or(0) as u16
+    }
+    fn set(word: &str, gsub: &[u8], gpos: &[u8]) -> Vec<Glyph> {
+        let data = [gsub, gpos].concat();
+        let tables = Tables {
+            data: &data,
+            gsub: (!gsub.is_empty()).then_some(0),
+            gpos: (!gpos.is_empty()).then_some(gsub.len()),
+            gdef: None,
+            design: None,
+        };
+        let plan = tables.plan(Script::Arabic);
+        tables.shape(&plan, &letters(word), true, glyph, |_| 100., |_| Some(50.))
+    }
+    fn ids(glyphs: &[Glyph]) -> Vec<u16> {
+        glyphs.iter().map(|g| g.id).collect()
+    }
+    fn joined() -> Vec<u8> {
+        table(&[
+            (b"init", 1, single(1, 11)),
+            (b"init", 1, single(3, 13)),
+            (b"medi", 1, single(3, 23)),
+            (b"fina", 1, single(2, 12)),
+            (b"fina", 1, single(4, 14)),
+            // Lam and alef are one glyph.
+            (b"rlig", 4, vec![1, 18, 1, 8, 1, 4, 30, 2, 14, 1, 1, 13]),
+        ])
+    }
+
+    #[test]
+    fn letters_take_the_form_of_their_place_in_the_word() {
+        assert_eq!(ids(&set("بح", &joined(), &[])), [11, 12]);
+        assert_eq!(ids(&set("ب ح", &joined(), &[])), [1, 0, 2]);
+        // Alef never joins what follows it, so the beh behind it stands alone.
+        assert_eq!(ids(&set("بلاب", &joined(), &[])), [11, 23, 14, 1]);
+        let word = set("لا", &joined(), &[]);
+        assert_eq!(ids(&word), [30]);
+        assert_eq!((word[0].first, word[0].last), (0, 2));
+    }
+
+    #[test]
+    fn a_mark_sits_where_the_font_puts_it_and_takes_no_room() {
+        let mark = vec![
+            1, 12, 18, 1, 24, 36, 1, 1, 5, 1, 1, 12, 1, 0, 6, 1, 10, 0, 1, 4, 1, 60, 700,
+        ];
+        let gpos = table(&[(b"mark", 4, mark)]);
+        let word = set("بح\u{64E}", &joined(), &gpos);
+        assert_eq!(ids(&word), [11, 12, 5]);
+        assert_eq!((word[2].x, word[2].y, word[2].advance), (50., 700., 0.));
+        // Without such a table it goes over the middle of its letter.
+        let word = set("بح\u{64E}", &joined(), &[]);
+        assert_eq!((word[2].x, word[2].advance), (0., 0.));
+    }
+
+    #[test]
+    fn a_damaged_font_or_one_that_goes_in_circles_ends() {
+        let whole = joined();
+        for end in 0..whole.len() {
+            set("بلا\u{64E}ح", &whole[..end], &whole[..end]);
+            let mut bent = whole.clone();
+            bent[end] ^= 0xFF;
+            set("بلا\u{64E}ح", &bent, &bent);
+        }
+        // A rule that starts itself for every letter it fits.
+        let circle = vec![1, 8, 1, 14, 1, 1, 1, 1, 4, 1, 1, 0, 0];
+        set(&"ب".repeat(200), &table(&[(b"calt", 5, circle)]), &[]);
     }
 }

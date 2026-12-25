@@ -190,8 +190,9 @@ fn made_for(script: Script, weight: FontWeight) -> Option<(usize, FontWeight)> {
         "/usr/share/fonts/opentype/noto/NotoSansArabic-Regular.ttf",
         "/system/fonts/NotoNaskhArabic-Regular.ttf",
     ];
-    static FOUND: [[OnceLock<Option<(usize, FontWeight)>>; 4]; 2] =
-        [const { [const { OnceLock::new() }; 4] }; 2];
+    /// A face and the weight to imitate, once somebody asked.
+    type Known = OnceLock<Option<(usize, FontWeight)>>;
+    static FOUND: [[Known; 4]; 2] = [const { [const { OnceLock::new() }; 4] }; 2];
     let (row, paths) = match script {
         Script::Hebrew => (0, HEBREW),
         Script::Arabic => (1, ARABIC),
@@ -305,7 +306,8 @@ fn own_word(
         groups.reverse();
     }
     // Unique within the line, and never zero.
-    let word = clusters[0].start + 1;
+    // No other word starts one byte further, since these letters have two.
+    let word = (clusters[0].start as u32).max(1);
     for (first, last, members) in groups {
         let count = last - first + 1;
         let part = |n: usize| if rtl { last - n } else { first + n };

@@ -35,7 +35,9 @@ impl Direction {
     }
 }
 
-/// Bidirectional character types, in the order of the generated table.
+/// Bidirectional character types, in the order of the generated table and with the names of the
+/// standard.
+#[allow(clippy::upper_case_acronyms)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Class {
@@ -113,43 +115,54 @@ const fn side_of(level: u8) -> Class {
 #[must_use]
 pub fn has_rtl(text: &str) -> bool {
     let bytes = text.as_bytes();
-    // Every such character starts with a byte from 0xD6 on, which Latin and Greek text does not
-    // have. Whole blocks are ruled out at once.
-    let mut at = 0;
-    for block in bytes.chunks(64) {
-        if block.iter().fold(false, |any, &b| any | (b >= 0xD6)) {
-            let found = block.iter().enumerate().any(|(i, &b)| {
-                b >= 0xD6 && {
-                    let next = |n: usize| bytes.get(at + i + n).copied().unwrap_or(0);
-                    match b {
-                        0xD6 => next(1) >= 0x90,
-                        0xD7..=0xDF => true,
-                        0xE0 => (0xA0..=0xA3).contains(&next(1)),
-                        // The marks and controls that ask for this direction.
-                        0xE2 => matches!(
-                            (next(1), next(2)),
-                            (0x80, 0x8F | 0xAB | 0xAE) | (0x81, 0xA7)
-                        ),
-                        0xEF => match next(1) {
-                            0xAC => next(2) >= 0x9D,
-                            0xAD..=0xB7 => true,
-                            0xB9 => next(2) >= 0xB0,
-                            0xBA => true,
-                            0xBB => next(2) != 0xBF,
-                            _ => false,
-                        },
-                        0xF0 => matches!((next(1), next(2)), (0x90, 0xA0..) | (0x9E, 0xA0..)),
-                        _ => false,
-                    }
+    let begins = |at: usize| {
+        let next = |n: usize| bytes.get(at + n).copied().unwrap_or(0);
+        match next(0) {
+            0xD6 => next(1) >= 0x90,
+            0xD7..=0xDF => true,
+            0xE0 => (0xA0..=0xA3).contains(&next(1)),
+            // The marks and controls that ask for this direction.
+            0xE2 => match next(1) {
+                0x80 => matches!(next(2), 0x8F | 0xAB | 0xAE),
+                0x81 => next(2) == 0xA7,
+                _ => false,
+            },
+            0xEF => match next(1) {
+                0xAC => next(2) >= 0x9D,
+                0xAD..=0xB7 => true,
+                0xB9 => next(2) >= 0xB0,
+                0xBA => true,
+                0xBB => next(2) != 0xBF,
+                _ => false,
+            },
+            0xF0 => matches!((next(1), next(2)), (0x90, 0xA0..) | (0x9E, 0xA0..)),
+            _ => false,
+        }
+    };
+    // Every such character starts with a byte from 0xD6 on, but not with one of 0xE3 to 0xEE.
+    // Latin, Greek and most Chinese, Japanese and Korean text has no other, so that eight bytes
+    // are ruled out at once.
+    let words = bytes.chunks_exact(8);
+    let rest = bytes.len() - words.remainder().len();
+    for (n, word) in words.enumerate() {
+        let word = word.iter().rfold(0, |all, &b| all << 8 | u64::from(b));
+        // The high bit of every byte that is not less than `least`.
+        let from = |least: u64| {
+            const ONES: u64 = u64::MAX / 0xFF;
+            ((word & (ONES * 0x7F)) + ONES * (0x100 - least)) & word & (ONES * 0x80)
+        };
+        let mut found = from(0xD6);
+        if found != 0 {
+            found &= !from(0xE3) | from(0xEF);
+            while found != 0 {
+                if begins(n * 8 + found.trailing_zeros() as usize / 8) {
+                    return true;
                 }
-            });
-            if found {
-                return true;
+                found &= found - 1;
             }
         }
-        at += block.len();
     }
-    false
+    (rest..bytes.len()).any(begins)
 }
 
 /// The direction of a paragraph: that of its first letter, left to right when it has none.

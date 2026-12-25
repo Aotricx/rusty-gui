@@ -482,44 +482,9 @@ impl TextLayout {
             clusters.clear();
             let bidi = bidi::has_rtl(&self.text[start..end])
                 .then(|| Bidi::new(&self.text[start..end], None));
-            if let Some(bidi) = &bidi {
-                self.measure_mixed(bidi, start..end, styles, &mut clusters);
-            }
-            let mut at = if bidi.is_some() { end } else { start };
-            let mut style = styles.partition_point(|s| s.range.end <= start);
-            while at < end {
-                let span = styles.get(style);
-                let until = span.map_or(end, |s| end.min(s.range.end));
-                let (text, weight) = (
-                    &self.text[at..until],
-                    span.map_or(self.weight, |s| s.weight),
-                );
-                let run = match span.and_then(|s| s.font) {
-                    Some((role, slant)) => {
-                        font::shape_run_styled(text, self.font_size, weight, role, slant)
-                    }
-                    None => font::shape_run(text, self.font_size, weight),
-                };
-                for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
-                    let r = &group[0].cluster;
-                    let range = at + r.start..at + r.end;
-                    let padding = span.map_or(0., |s| s.padding);
-                    let mut advance = group.iter().map(|g| g.advance).sum::<f32>();
-                    if range.start == at {
-                        advance += padding;
-                    }
-                    if range.end == until {
-                        advance += padding;
-                    }
-                    clusters.push(Cluster {
-                        whitespace: self.text[range.clone()].starts_with(breaks_after),
-                        range,
-                        advance,
-                        kern: group[0].offset.x,
-                    });
-                }
-                at = until;
-                style += 1;
+            match &bidi {
+                Some(bidi) => self.measure_mixed(bidi, start..end, styles, &mut clusters),
+                None => self.measure_plain(start..end, styles, &mut clusters),
             }
             let mut i = 0;
             loop {
@@ -619,6 +584,51 @@ impl TextLayout {
             self.lines.len() as f32 * lh,
         );
         count
+    }
+
+    /// The letters of a paragraph that has none from right to left.
+    fn measure_plain(
+        &self,
+        Range { start, end }: Range<usize>,
+        styles: &[StyleRun],
+        clusters: &mut Vec<Cluster>,
+    ) {
+        let mut at = start;
+        let mut style = styles.partition_point(|s| s.range.end <= start);
+        while at < end {
+            let span = styles.get(style);
+            let until = span.map_or(end, |s| end.min(s.range.end));
+            let (text, weight) = (
+                &self.text[at..until],
+                span.map_or(self.weight, |s| s.weight),
+            );
+            let run = match span.and_then(|s| s.font) {
+                Some((role, slant)) => font::with_text_style(role, slant, || {
+                    font::shared_run(text, self.font_size, weight)
+                }),
+                None => font::shared_run(text, self.font_size, weight),
+            };
+            for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+                let r = &group[0].cluster;
+                let range = at + r.start..at + r.end;
+                let padding = span.map_or(0., |s| s.padding);
+                let mut advance = group.iter().map(|g| g.advance).sum::<f32>();
+                if range.start == at {
+                    advance += padding;
+                }
+                if range.end == until {
+                    advance += padding;
+                }
+                clusters.push(Cluster {
+                    whitespace: self.text[range.clone()].starts_with(breaks_after),
+                    range,
+                    advance,
+                    kern: group[0].offset.x,
+                });
+            }
+            at = until;
+            style += 1;
+        }
     }
 
     /// The letters of a paragraph that has some from right to left, in the order they are read.

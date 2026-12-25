@@ -84,6 +84,10 @@ Four examples show the widgets of one guide each, and the gallery has them all. 
 - `fields` has tags, a code, stars, two spans and a circle of commands. [Guide to fields for more than text](fields.md).
 - `guides` has messages, a tour, steps, a board and two pictures to compare. [Guide to messages, tours and boards](guides.md).
 
+## Hebrew and Arabic
+
+`right_to_left` has Hebrew, Arabic, Persian and Urdu next to English in paragraphs, fields, Markdown, a document, a chat, code and a terminal. `--widget <name>` opens a single one. [How your own widgets handle them](../AI-GUIDE.md#hebrew-arabic-and-other-scripts-from-the-right).
+
 ## Workspace, documents and terminal
 
 ```video
@@ -146,6 +150,7 @@ cargo run --release --example voice
 cargo run --release --example figures
 cargo run --release --example fields
 cargo run --release --example guides
+cargo run --release --example right_to_left
 cargo run --release --example composable_workspace
 cargo run --release --example terminal
 cargo run --release --example markdown

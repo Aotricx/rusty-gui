@@ -931,7 +931,7 @@ impl CodeModel {
                     } else if before.is_empty() {
                         self.step(h, Movement::Left)..h
                     } else {
-                        start + backspace(&before, before.len())..h
+                        start + backspace(before, before.len())..h
                     }
                 } else if word {
                     h..self.step(h, Movement::WordRight)

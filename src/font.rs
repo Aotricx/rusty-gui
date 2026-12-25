@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -176,6 +177,7 @@ const MONO_CANDIDATES: &[&[&str]] = &[
 static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
     [const { OnceLock::new() }; CANDIDATES.len()];
 
+#[inline(always)] // As for `resolve`.
 fn face(index: usize) -> Option<&'static TrueTypeFont> {
     if index >= FACES.len() {
         // Even slots hold registered faces, odd slots hold system fallbacks.
@@ -237,6 +239,7 @@ pub fn has_system_truetype() -> bool {
     primary().is_some()
 }
 
+#[inline(always)] // Part of the loop over the letters of every plain text.
 fn resolve(ch: char, chain: &Chain) -> (usize, u16) {
     if let Some(head) = chain.head {
         if let Some(f) = face(head) {
@@ -891,7 +894,7 @@ pub struct ShapedGlyph {
     /// The weight to imitate. Outside of words the face decides.
     weight: FontWeight,
     /// Not zero for the glyphs of a word that is drawn as one picture.
-    word: usize,
+    word: u32,
 }
 
 /// A line of glyphs with logical cluster associations.
@@ -913,7 +916,7 @@ type LineStyle = (u64, u32, FontWeight);
 
 #[derive(Default)]
 struct Lines {
-    runs: HashMap<LineStyle, HashMap<String, ShapedRun>>,
+    runs: HashMap<LineStyle, HashMap<String, Rc<ShapedRun>>>,
     glyphs: usize,
 }
 
@@ -926,12 +929,18 @@ thread_local! {
 /// letter of the text decides from which side the line runs. Other text is kerned pair by pair.
 #[must_use]
 pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
+    Rc::unwrap_or_clone(shared_run(text, font_size, weight))
+}
+
+/// [`shape_run`] without a copy of what is known already.
+pub(crate) fn shared_run(text: &str, font_size: f32, weight: FontWeight) -> Rc<ShapedRun> {
     let style = (tracking_key(), font_size.to_bits(), weight);
     let known = LINES.with_borrow(|lines| lines.runs.get(&style)?.get(text).cloned());
     if let Some(run) = known {
         return run;
     }
     let (run, host_measured) = shape_line(text, font_size, weight);
+    let run = Rc::new(run);
     // A measuring host keeps its own cache, and its answers may change as its fonts load.
     if !host_measured && text.len() <= MAX_CACHED_LINE {
         LINES.with_borrow_mut(|lines| {
@@ -1034,7 +1043,7 @@ fn shape_plain(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, bo
             }
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if needs_fallback(&text[start..end]) {
+        if plain_needs_fallback(&text[start..end]) {
             // A flag or ZWJ sequence has one advance, irrespective of how many
             // scalar values make up its source cluster.
             if let Some(GlyphBitmap::Color { advance, .. }) =
@@ -1296,7 +1305,7 @@ pub(crate) fn shape_truetype_span(
     let px = (font_size * scale_factor).max(1.);
     let baseline =
         (line_height(font_size) * scale_factor + f.ascent_px(px) + f.descent_px(px)) * 0.5;
-    let run = shape_run(text, font_size, weight);
+    let run = shared_run(text, font_size, weight);
     place_glyphs(&run.glyphs, &chain, px, scale_factor, baseline, visible)
 }
 
@@ -1439,7 +1448,7 @@ pub fn line_height(font_size: f32) -> f32 {
 #[must_use]
 pub fn measure_text(text: &str, font_size: f32, weight: FontWeight) -> Size {
     let width = crate::platform::portable::width(text, font_size, weight)
-        .unwrap_or_else(|| shape_run(text, font_size, weight).width);
+        .unwrap_or_else(|| shared_run(text, font_size, weight).width);
     Size::new(width, line_height(font_size))
 }
 
@@ -1463,7 +1472,7 @@ pub fn char_x_offset(text: &str, char_index: usize, font_size: f32, weight: Font
     if let Some(n) = crate::platform::portable::width(&text[..byte], font_size, weight) {
         return n;
     }
-    shape_run(text, font_size, weight)
+    shared_run(text, font_size, weight)
         .glyphs
         .iter()
         .take_while(|g| g.cluster.end <= byte)
@@ -1503,7 +1512,7 @@ pub fn hit_test_x(text: &str, x: f32, font_size: f32, weight: FontWeight) -> usi
         }
         return text[..edges[lo]].chars().count();
     }
-    let run = shape_run(text, font_size, weight);
+    let run = shared_run(text, font_size, weight);
     let mut pen = 0.;
     for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
         let left = pen;
@@ -1656,6 +1665,15 @@ pub fn needs_fallback(text: &str) -> bool {
     if has_rtl(text) {
         return is_mixed(text);
     }
+    plain_needs_fallback(text)
+}
+
+/// [`needs_fallback`] of text without letters from right to left.
+#[cfg(target_os = "linux")]
+fn plain_needs_fallback(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
     let mut start = 0;
     while start < text.len() {
         let end = crate::text::segmentation::grapheme_cluster_end(text, start);
@@ -1700,6 +1718,15 @@ pub fn needs_fallback(text: &str) -> bool {
     }
     if has_rtl(text) {
         return is_mixed(text);
+    }
+    plain_needs_fallback(text)
+}
+
+/// [`needs_fallback`] of text without letters from right to left.
+#[cfg(target_os = "macos")]
+fn plain_needs_fallback(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
     }
     let slot = Chain::current(FontWeight::Regular).head.or_else(primary);
     let primary = slot.and_then(face);
@@ -1793,7 +1820,7 @@ fn mixed_pieces(
     color: crate::Color,
     scale: f32,
 ) -> Option<Vec<FallbackPiece<'static>>> {
-    let run = shape_run(text, font_size, weight);
+    let run = shared_run(text, font_size, weight);
     let chain = Chain::current(weight);
     let px = (font_size * scale).max(1.);
     let own = face(chain.head.or_else(primary)?)?;
