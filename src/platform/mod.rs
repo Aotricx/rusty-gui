@@ -42,6 +42,8 @@ pub mod site;
 pub mod synth;
 pub mod tray;
 pub mod wake;
+mod zoom;
+pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
 #[cfg(windows)]
 pub(crate) mod win32;

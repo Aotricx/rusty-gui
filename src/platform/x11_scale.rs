@@ -30,19 +30,31 @@ dynamic_api! {
 /// The factor as bits, 0 before it was read.
 static SCALE: AtomicU32 = AtomicU32::new(0);
 
-/// Pixels per point.
+/// Pixels per point, with the zoom the program asked for.
 pub(crate) fn scale() -> f32 {
-    match SCALE.load(Ordering::Relaxed) {
-        0 => refresh(),
+    let desktop = match SCALE.load(Ordering::Relaxed) {
+        0 => read_again(),
         bits => f32::from_bits(bits),
-    }
+    };
+    desktop * super::zoom()
 }
 
 /// Reads the factor again, as after the person changed it.
 pub(crate) fn refresh() -> f32 {
+    read_again();
+    scale()
+}
+
+fn read_again() -> f32 {
     let scale = read().unwrap_or(1.);
     SCALE.store(scale.to_bits(), Ordering::Relaxed);
     scale
+}
+
+/// Whole pixels of the least width or height of a window.
+pub(crate) fn least(points: f32) -> i32 {
+    let zoom = super::zoom();
+    (super::zoom::least(points, zoom) * scale() / zoom).round() as i32
 }
 
 /// Whole pixels of a length or place in points.

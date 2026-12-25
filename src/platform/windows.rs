@@ -1047,6 +1047,13 @@ mod win32 {
         }
 
         fn sync(&mut self) {
+            // The program zoomed: as many pixels as before, for fewer or more points.
+            let scale = windows_scale::scale();
+            if self.host.scale() != scale {
+                if let Err(error) = self.host.set_scale_in_place(scale) {
+                    self.error = Some(error);
+                }
+            }
             unsafe {
                 // Layout can discover animation work and change the tick period.
                 if self.host.dirty {

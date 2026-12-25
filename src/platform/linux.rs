@@ -263,7 +263,6 @@ pub(in crate::platform) mod desktop {
         }
 
         /// Draws with `scale` pixels for a point in the window as large as it is.
-        #[cfg(any(not(target_os = "windows"), test))]
         pub(in crate::platform) fn set_scale_in_place(&mut self, scale: f32) -> Result<(), String> {
             let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
             self.set_scale(scale)?;
@@ -2000,7 +1999,7 @@ mod x11 {
 
         /// Tells the window manager the smallest size, and that a position was chosen.
         fn set_sizes(&self) {
-            let mut hints = self.limits.hints(x11_scale::pixels);
+            let mut hints = self.limits.hints(x11_scale::least);
             // SAFETY: Xlib copies the hints.
             unsafe { (self.c.x.XSetWMNormalHints)(self.c.display, self.id, &mut hints) };
         }
@@ -3336,6 +3335,12 @@ mod x11 {
                     .is_some_and(|t| t.elapsed() >= slot.host.tick_period())
                 {
                     slot.host.tick();
+                }
+                // The program zoomed: as many pixels as before, for fewer or more points.
+                let scale = x11_scale::scale();
+                if slot.host.scale() != scale {
+                    slot.window.set_sizes();
+                    slot.host.set_scale_in_place(scale)?;
                 }
                 if slot.cursor != slot.host.input.cursor {
                     slot.cursor = slot.host.input.cursor;
