@@ -1,6 +1,8 @@
 //! Platform backends: cross-platform headless renderer/test harness and native OS windows
 //! built directly on system libraries with zero third-party crate dependencies.
 
+#[cfg(target_os = "linux")]
+pub mod appearance;
 pub mod capture;
 pub mod chrome;
 #[cfg(any(unix, windows))]
@@ -47,6 +49,16 @@ pub mod macos;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+pub(crate) mod uri_list;
+#[cfg(target_os = "linux")]
+pub(crate) mod x11_scale;
+
+mod identity;
+pub use identity::{AppIdentity, set_app_identity};
 
 #[cfg(target_os = "windows")]
 pub mod windows;
@@ -503,6 +515,11 @@ impl HostInput {
         event: &Event,
         mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
+        // A tray action or a file drag arrives while another program is in front, which is
+        // where it began. Deliver it without taking the focus or losing the pending restore.
+        if self.blurred && matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)) {
+            return (widget.handle_event(event, &ctx), ctx.focused);
+        }
         // Inactive windows ignore input but keep animating: running transitions (including
         // ones an assistive-technology action started) finish, as in native background windows.
         // Wakes and posted events carry background work, which must not stall unfocused.

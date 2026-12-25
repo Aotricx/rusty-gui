@@ -1497,11 +1497,34 @@ impl Widget for RichTextEditor {
                     };
                 }
             }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } if self.bounds.contains_half_open(*pos) => {
+                let marked = self.clipboard.borrow_mut().read_selection();
+                let Some(text) = marked.filter(|t| t.len() <= MAX_PASTE) else {
+                    return EventResponse::IGNORED;
+                };
+                self.cancel_preedit();
+                let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
+                let at = self.pos_at(local);
+                self.editor.move_to(at, false);
+                self.editor.insert_text(&text);
+                self.goal_x = None;
+                self.after_edit(ctx);
+                response.request_focus = true;
+            }
             Event::PointerUp {
                 button: MouseButton::Left,
                 ..
             } if self.dragging => {
                 self.dragging = false;
+                if !self.editor.selection().is_collapsed() {
+                    let marked = self.editor.selected_doc();
+                    let text = markdown::render(&marked, ImageSyntax::Markdown);
+                    self.clipboard.borrow_mut().offer_selection(&text);
+                }
             }
             Event::Scroll { pos, delta_y, .. } if self.bounds.contains_half_open(*pos) => {
                 let old = self.scroll_y;

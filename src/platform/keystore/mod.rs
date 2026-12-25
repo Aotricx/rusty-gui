@@ -287,7 +287,7 @@ pub fn os_keystore(service: &str) -> Result<Box<dyn KeyStore>, KeyStoreError> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let store = SecretServiceStore::new(service);
+        let store = SecretServiceStore::new(service).creating_collection();
         store.probe()?;
         Ok(Box::new(store))
     }

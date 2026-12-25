@@ -5,11 +5,14 @@
 //! (`pick_file_async`, `pick_file_channel`, ...). The non-blocking form returns a
 //! [`DialogRequestId`] immediately and later delivers [`Event::FileDialog`] to a
 //! [`WindowHandle`] (or a channel). macOS presents the panel on the main thread and completes
-//! from AppKit's completion handler; Linux (`zenity`/`kdialog`) and Windows
+//! from AppKit's completion handler; Linux (the desktop portal, else `zenity` or `kdialog`) and Windows
 //! (comdlg32/shell32) run the blocking panel on a worker thread.
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
+
+#[cfg(target_os = "linux")]
+mod portal;
 
 use super::WindowHandle;
 use crate::event::Event;
@@ -205,6 +208,12 @@ fn run_helper(kind: DialogKind, dialog: &FileDialog) -> DialogResult {
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return Ok(None);
     }
+    if let Some(result) = super::dbus::Connection::session()
+        .ok()
+        .and_then(|bus| portal::run(&bus, kind, dialog))
+    {
+        return result;
+    }
     for program in ["zenity", "kdialog"] {
         let output = match Command::new(program)
             .args(helper_args(program, kind, dialog))
@@ -228,7 +237,7 @@ fn run_helper(kind: DialogKind, dialog: &FileDialog) -> DialogResult {
             code => Err(format!("{program} exited with {code:?}")),
         };
     }
-    Err("No file dialog helper found; install zenity or kdialog".into())
+    Err("This desktop has no file dialog. Install xdg-desktop-portal, zenity or kdialog".into())
 }
 impl FileDialog {
     /// Creates an unrestricted panel.

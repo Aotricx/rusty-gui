@@ -90,6 +90,10 @@ fn only_reviewed_files_start_processes() {
         },
         &[
             (
+                "src/platform/appearance.rs",
+                "fixed settings reader, fixed names passed separately",
+            ),
+            (
                 "src/platform/daemon.rs",
                 "host-chosen program and arguments",
             ),
