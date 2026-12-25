@@ -2479,10 +2479,30 @@ mod x11 {
         }
     }
 
-    /// Whether a window that was `before` large has become `times` as large, up to rounding.
-    fn grew(before: (u32, u32), now: (u32, u32), times: f32) -> bool {
-        let same = |before: u32, now: u32| (before as f32 * times - now as f32).abs() <= 2.;
-        same(before.0, now.0) && same(before.1, now.1)
+    /// How long after a change of the size or the scale the other one belongs to it.
+    const FRESH: Duration = Duration::from_secs(2);
+
+    /// The size a window had before the changes that came just now.
+    #[derive(Default)]
+    struct Settled(Option<((u32, u32), Instant)>);
+
+    impl Settled {
+        /// It was `old` large and has another size since `now`.
+        fn changed(&mut self, old: (u32, u32), now: Instant) {
+            if self.0.is_none_or(|(_, at)| now - at > FRESH) {
+                self.0 = Some((old, now));
+            }
+        }
+
+        /// The size to scale at `now`, when it is `current` large. Plasma resizes a panel for a
+        /// new scale before it tells the scale, sometimes back again to the smallest size of the
+        /// old scale, and sometimes not at all.
+        fn take(&mut self, current: (u32, u32), now: Instant) -> (u32, u32) {
+            match self.0.take() {
+                Some((size, at)) if now - at <= FRESH => size,
+                _ => current,
+            }
+        }
     }
 
     /// Whether a focus event only says that the pointer stands on the window while the focus moves
@@ -2608,8 +2628,8 @@ mod x11 {
         exposed: Vec<Expose>,
         /// Where the window stands on the screen, until it moves.
         origin: Option<Point>,
-        /// How many pixels it had before its size last changed.
-        before: (u32, u32),
+        /// How many pixels it had before its size changed just now.
+        settled: Settled,
         /// The size the window manager last told without giving it.
         told: Option<(u32, u32)>,
         /// When the scale of the desktop last changed.
@@ -2682,7 +2702,6 @@ mod x11 {
         /// another one before.
         fn take_told_size(&mut self) {
             // The announcement can come before the news of the scale and wait here for it.
-            const FRESH: Duration = Duration::from_secs(2);
             if self.rescaled.is_none_or(|at| at.elapsed() > FRESH) {
                 return;
             }
@@ -2705,18 +2724,16 @@ mod x11 {
             self.window.set_sizes();
             self.rescaled = Some(Instant::now());
             // A Wayland desktop has resized its windows by now, and any desktop decides how
-            // large a maximized one is. Doing it here too would scale them twice. Plasma resizes
-            // panels as well, GNOME leaves them.
+            // large a maximized one is. Doing it here too would scale them twice. What it did with
+            // a panel differs too much to build on.
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-            let done = !self.host.is_panel()
-                || grew(
-                    self.before,
-                    self.host.size_in_pixels(),
-                    scale / self.host.scale(),
-                );
-            if self.maximized || self.fullscreen || (wayland && done) {
+            let (w, h) = self
+                .settled
+                .take(self.host.size_in_pixels(), Instant::now());
+            if self.maximized || self.fullscreen || (wayland && !self.host.is_panel()) {
                 return self.host.set_scale_in_place(scale);
             }
+            self.host.resize(w, h)?;
             self.host.set_scale(scale)?;
             let size = self.host.size();
             let c = &self.window.c;
@@ -2976,7 +2993,7 @@ mod x11 {
                 exposed: Vec::new(),
                 origin: None,
                 resizable,
-                before: (0, 0),
+                settled: Settled::default(),
                 told: None,
                 rescaled: None,
                 maximized: false,
@@ -3153,7 +3170,7 @@ mod x11 {
                 a11y,
                 grip,
                 off_screen,
-                before,
+                settled,
                 told,
                 ..
             } = slot;
@@ -3166,7 +3183,7 @@ mod x11 {
                             let (w, h) = clamp_surface(e.width as u32, e.height as u32);
                             let old = host.size_in_pixels();
                             if old != (w, h) {
-                                *before = old;
+                                settled.changed(old, Instant::now());
                             }
                             host.resize(w, h)?;
                             *told = (e.header.sent != 0).then_some((w, h));
@@ -3550,11 +3567,28 @@ mod x11 {
         }
 
         #[test]
-        fn a_panel_the_desktop_already_scaled_is_not_scaled_again() {
-            // Plasma from 100 to 125 percent, where GNOME leaves the panel as it is.
-            assert!(grew((230, 204), (288, 255), 1.25));
-            assert!(!grew((0, 0), (230, 204), 1.25));
-            assert!(!grew((288, 255), (230, 204), 1.25));
+        fn a_panel_is_scaled_from_the_size_it_had_before_the_desktop_scaled_it() {
+            let (small, large) = ((230, 204), (345, 306));
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            // The sizes Plasma gives before it tells the scale, and what the panel had before.
+            for (given, had) in [
+                (vec![(small, large)], small),
+                (vec![(large, small)], large),
+                (vec![(large, small), (small, large)], large),
+                (vec![], large),
+            ] {
+                let mut settled = Settled::default();
+                for (i, (old, _)) in given.iter().enumerate() {
+                    settled.changed(*old, at(i as u64 * 10));
+                }
+                let now = given.last().map_or(large, |(_, new)| *new);
+                assert_eq!(settled.take(now, at(400)), had, "{given:?}");
+            }
+            // The person opened the panel a while ago: that has nothing to do with the scale.
+            let mut settled = Settled::default();
+            settled.changed(small, at(0));
+            assert_eq!(settled.take(large, at(9_000)), large);
         }
 
         #[test]
