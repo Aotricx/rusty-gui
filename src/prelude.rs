@@ -146,6 +146,9 @@ pub use crate::widgets::{
 };
 // Sound made visible.
 pub use crate::widgets::{
+    ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone,
+};
+pub use crate::widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
     Waveform, WaveformStyle,
 };

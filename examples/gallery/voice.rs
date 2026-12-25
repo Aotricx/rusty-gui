@@ -1,125 +1,16 @@
 //! The orb and everything else that shows sound, each with something to try.
-use super::sound;
+use super::{
+    sound,
+    stage::{Parts, Stage},
+};
 use rusty_gui::{
-    AccessAction, CaptionWord, LiveCaptions, RecordButton, RecordEvent, Router, SoundTrack,
-    SoundTrackEvent, Waveform, WaveformStyle,
+    CaptionWord, LiveCaptions, RecordButton, RecordEvent, SoundTrack, SoundTrackEvent, Waveform,
+    WaveformStyle,
     files::PickedFile,
-    input::RouteItem,
     media::{self, Playback, Player, PlayerCommand, Spectrum},
     prelude::*,
 };
 use std::time::Duration;
-
-/// Widgets below each other, and the script that ties them together.
-pub struct Stage<S> {
-    id: WidgetId,
-    pub parts: S,
-    rects: Vec<Rect>,
-    router: Router<usize>,
-    play: fn(&mut S, f32) -> bool,
-    runs: fn(&S) -> bool,
-}
-/// The widgets of a [`Stage`], in the order they are shown.
-pub trait Parts {
-    fn all(&self) -> Vec<&dyn Widget>;
-    fn all_mut(&mut self) -> Vec<&mut dyn Widget>;
-}
-impl<S: Parts> Stage<S> {
-    pub fn new(parts: S, play: fn(&mut S, f32) -> bool, runs: fn(&S) -> bool) -> Self {
-        Self {
-            id: WidgetId::next(),
-            parts,
-            rects: Vec::new(),
-            router: Router::new(),
-            play,
-            runs,
-        }
-    }
-    fn child<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
-        let all = self.parts.all();
-        let focus = self.router.focused().and_then(|i| all.get(*i));
-        self.router.paint_ctx(self.id, focus.map(|w| w.id()), ctx)
-    }
-    fn after(&mut self, mut r: EventResponse, dt: f32) -> EventResponse {
-        r.needs_repaint |= (self.play)(&mut self.parts, dt);
-        r.request_tick |= self.wants_tick();
-        r
-    }
-    fn sizes(&self, width: f32, ctx: &UiContext<'_>) -> Vec<Size> {
-        let room = Constraints::loose(Size::new(width, f32::INFINITY));
-        (self.parts.all().iter())
-            .map(|w| w.measure(room, ctx))
-            .collect()
-    }
-}
-impl<S: Parts> Widget for Stage<S> {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn wants_tick(&self) -> bool {
-        (self.runs)(&self.parts) || self.parts.all().iter().any(|w| w.wants_tick())
-    }
-    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        let sizes = self.sizes(c.max_width, ctx);
-        let gap = ctx.theme.spacing.s4 * sizes.len().saturating_sub(1) as f32;
-        let wide = sizes.iter().fold(0_f32, |m, s| m.max(s.width));
-        let high = sizes.iter().map(|s| s.height).sum::<f32>();
-        c.constrain(Size::new(wide, high + gap))
-    }
-    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let mut y = r.y;
-        self.rects.clear();
-        for size in self.sizes(r.width, ctx) {
-            let x = r.x + (r.width - size.width) * 0.5;
-            self.rects.push(Rect::new(x, y, size.width, size.height));
-            y += size.height + ctx.theme.spacing.s4;
-        }
-        let child = self.child(ctx);
-        let nodes = (self.parts.all_mut().into_iter().zip(&self.rects))
-            .map(|(w, r)| w.layout(*r, &child))
-            .collect();
-        LayoutNode::new(self.id, "Stage", WidgetRole::Container, r).with_children(nodes)
-    }
-    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let child = self.child(ctx);
-        for w in self.parts.all() {
-            w.paint(c, &child);
-        }
-    }
-    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        let mut items: Vec<RouteItem<'_, usize>> = (self.parts.all_mut().into_iter())
-            .zip(&self.rects)
-            .enumerate()
-            .map(|(i, (w, r))| RouteItem::leaf(i, *r, w))
-            .collect();
-        let r = self.router.route(self.id, &mut items, e, ctx);
-        let dt = match e {
-            Event::Tick { dt_ms } => *dt_ms,
-            _ => 0.,
-        };
-        self.after(r, dt)
-    }
-    fn handle_accessibility_action(
-        &mut self,
-        target: WidgetId,
-        action: &AccessAction,
-        ctx: &UiContext<'_>,
-    ) -> EventResponse {
-        let child = self.child(ctx);
-        let mut response = EventResponse::IGNORED;
-        for (i, w) in self.parts.all_mut().into_iter().enumerate() {
-            let r = w.handle_accessibility_action(target, action, &child);
-            if r.handled || r.request_focus {
-                if r.request_focus {
-                    self.router.set_focused(Some(i));
-                }
-                response = r;
-                break;
-            }
-        }
-        self.after(response, 0.)
-    }
-}
 
 /// A tune, its waveform, and the player of the system once somebody presses play.
 pub struct Song {
@@ -242,9 +133,7 @@ pub fn studio() -> Stage<Studio> {
         changed
     };
     let runs = |s: &Studio| s.song.track.is_playing();
-    let mut stage = Stage::new(parts, play, runs);
-    (stage.play)(&mut stage.parts, 0.);
-    stage
+    Stage::new(parts, play, runs).started()
 }
 
 /// A waveform that hears the voice.

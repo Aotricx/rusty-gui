@@ -21,6 +21,8 @@ use std::{env, time::Instant};
 mod sheet;
 #[path = "gallery/sound.rs"]
 mod sound;
+#[path = "gallery/stage.rs"]
+mod stage;
 #[path = "gallery/voice.rs"]
 mod voice;
 

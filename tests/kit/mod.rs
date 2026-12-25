@@ -123,3 +123,9 @@ pub fn wait<T: Widget>(h: &mut Host<T>, ms: f32) {
         left -= 16.;
     }
 }
+/// Saves a picture for the eye when `RUSTY_GUI_EVIDENCE` names a folder.
+pub fn evidence<T: Widget>(h: &mut Host<T>, name: &str) {
+    if let Ok(folder) = std::env::var("RUSTY_GUI_EVIDENCE") {
+        let _ = h.render_to_png(format!("{folder}/{name}.png"));
+    }
+}
