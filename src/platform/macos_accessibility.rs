@@ -1111,7 +1111,7 @@ enum Post {
     Value(Id),
     Selection(Id),
     Layout,
-    Announce(String, LivePoliteness, Id),
+    Announce(String, LivePoliteness),
 }
 
 extern "C" fn flush(view: Id, _: Sel, _: Id) {
@@ -1153,17 +1153,8 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                     posts.push(Post::Focus(if element.is_null() { view } else { element }));
                 }
                 AccessibilityChange::Announcement {
-                    id,
-                    text,
-                    politeness,
-                } => {
-                    let element = state.ax.element(view, id);
-                    posts.push(Post::Announce(
-                        text,
-                        politeness,
-                        if element.is_null() { view } else { element },
-                    ));
-                }
+                    text, politeness, ..
+                } => posts.push(Post::Announce(text, politeness)),
             }
         }
         if layout {
@@ -1192,7 +1183,9 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                 Post::Layout => {
                     NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
                 }
-                Post::Announce(text, politeness, el) => {
+                Post::Announce(text, politeness) => {
+                    // VoiceOver takes announcements from a window, not from one of its elements.
+                    let window = msg_id(view, sel("window"));
                     let info = msg_id(cls("NSMutableDictionary"), sel("dictionary"));
                     let set: unsafe extern "C" fn(Id, Sel, Id, Id) =
                         std::mem::transmute(objc_msgSend as *const c_void);
@@ -1215,7 +1208,7 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                         NSAccessibilityPriorityKey,
                     );
                     NSAccessibilityPostNotificationWithUserInfo(
-                        el,
+                        if window.is_null() { view } else { window },
                         NSAccessibilityAnnouncementRequestedNotification,
                         info,
                     );
