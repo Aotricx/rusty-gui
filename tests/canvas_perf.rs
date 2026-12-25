@@ -43,6 +43,8 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn best_of(runs: usize, mut f: impl FnMut()) -> f64 {
+    // Without a budget there is no best run to look for.
+    let runs = if cfg!(debug_assertions) { 1 } else { runs };
     (0..runs)
         .map(|_| {
             let t = Instant::now();
