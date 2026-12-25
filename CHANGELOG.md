@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A frame costs only what changed.** `Kept<W>` keeps the layout and the drawing of a widget until something it shows changes: a window full of panels in which one streams text lays out and draws that one. Theme, size, focus, fonts, language, events and animations are noticed by themselves, `set_revision` tells it about anything it reads from outside, and a panel that only moved keeps its drawing. `ReuseMode::verify` makes everything anew as well and names each widget that changed without saying so. It is for hosts that own their widgets, as `Lazy` is for declarative ones. `Box<dyn Widget>` is a `Widget` now. See the [guide](docs/AI-GUIDE.md#kept-panels-of-a-window-you-draw-yourself).
 - **macOS in a virtual machine** shows every frame. After a click the old picture could stay until something else on the screen changed.
 - **File dialogs on Linux** no longer wait for ever when the desktop's dialog service stops right after it answered.
 - **The free part of a screen on macOS and Windows.** `SystemScreen::work_area` leaves out the Dock, the menu bar and the taskbar there too. It was the whole screen.
