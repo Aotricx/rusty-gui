@@ -149,7 +149,11 @@ final class Films: UIView {
         DispatchQueue.main.async { [self] in
             if raw == AVAudioSession.InterruptionType.began.rawValue {
                 // A call or an alarm. The system has taken the session.
-                for film in all.values where film.wanted { film.pause(); film.held = true }
+                // It may have stopped the player before it says so.
+                for film in all.values where film.wanted || film.halted > CACurrentMediaTime() - 1 {
+                    film.pause()
+                    film.held = true
+                }
                 sound = .off
             } else {
                 for film in all.values where film.held {
@@ -228,6 +232,11 @@ final class Films: UIView {
         }
     }
 
+    #if SMOKE
+    // What the system does to a player when a call comes in.
+    func halt(_ id: UInt32) { all[id]?.player.pause() }
+    #endif
+
     private func publish() {
         let center = MPNowPlayingInfoCenter.default()
         guard let film = current, !film.player.isMuted, film.ready else {
@@ -254,6 +263,8 @@ private final class Film {
     private(set) var wanted = false
     // A call stopped it.
     var held = false
+    // When the system stopped the player, and nobody else.
+    private(set) var halted = -CFTimeInterval.infinity
     var volume: Float = 1 { didSet { player.volume = Film.silent ? 0 : volume } }
     #if targetEnvironment(simulator)
     // A simulator plays on the speakers of the Mac. `-silent YES` tests without disturbing anyone.
@@ -341,7 +352,10 @@ private final class Film {
     }
     // The system stops a player too, for example when another app takes the sound.
     private func turned() {
-        if ready, player.timeControlStatus == .paused, player.rate == 0, !starting { wanted = false }
+        if ready, wanted, player.timeControlStatus == .paused, player.rate == 0, !starting {
+            wanted = false
+            if !ended { halted = CACurrentMediaTime() }
+        }
         tell()
     }
     private var starting = false
@@ -360,6 +374,7 @@ private final class Film {
     }
     func pause() {
         held = false
+        halted = -.infinity
         wanted = false
         player.pause()
     }

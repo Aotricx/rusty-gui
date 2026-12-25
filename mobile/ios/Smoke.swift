@@ -1,4 +1,5 @@
 #if SMOKE
+import AVFoundation
 import UIKit
 
 // simctl may lose the last lines of stdout on a fast exit. Each smoke run
@@ -25,8 +26,13 @@ private func check(_ passed: Bool, _ message: @autoclosure () -> String,
     if !passed { fail(message(), file: file, line: line) }
 }
 
+// The last part waits for the system, and the scene may become active again meanwhile.
+private var began = false
+
 extension Surface {
     func testHost() {
+        if began { return }
+        began = true
         do {
             try record("Starting the first frame")
             check(!defersToTextSystem(editing: true, key: "c", flags: .control), "Ctrl+C kept from Rust")
@@ -222,9 +228,70 @@ extension Surface {
             stop()
             try record("iOS checks passed")
             print("iOS checks passed")
-            fflush(stdout)
-            exit(0)
+            testCalls {
+                fflush(stdout)
+                exit(0)
+            }
         } catch { fail("iOS smoke: \(error)") }
+    }
+
+    // A sound of pure silence, a call that comes in and ends, and headphones that come out.
+    private func testCalls(then done: @escaping () -> Void) {
+        let rate: UInt32 = 8000, bytes = rate * 2 * 20
+        var wav = Data("RIFF".utf8)
+        func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
+        add(36 + bytes)
+        wav.append(Data("WAVEfmt ".utf8))
+        add(UInt32(16)); add(UInt16(1)); add(UInt16(1)); add(rate); add(rate * 2); add(UInt16(2)); add(UInt16(16))
+        wav.append(Data("data".utf8))
+        add(bytes)
+        wav.append(Data(count: Int(bytes)))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence.wav")
+        do { try wav.write(to: url) } catch { fail("Silence: \(error)") }
+
+        let id: UInt32 = 4_000_000
+        let audio = AVAudioSession.sharedInstance()
+        func call(_ type: AVAudioSession.InterruptionType) {
+            var info: [String: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+            if type == .ended { info[AVAudioSessionInterruptionOptionKey] = AVAudioSession.InterruptionOptions.shouldResume.rawValue }
+            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: audio, userInfo: info)
+        }
+        var steps: [(String, Bool, () -> Void)] = [
+            ("a press on play", true, { _ = self.films.act(id, 1, 0) }),
+            ("a call", false, { call(.began) }),
+            ("the end of the call", true, { call(.ended) }),
+            ("a call that stops the player first", false, { self.films.halt(id); DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { call(.began) } }),
+            ("the end of that call", true, { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { call(.ended) } }),
+            ("headphones that come out", false, {
+                let reason = AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: audio,
+                                                userInfo: [AVAudioSessionRouteChangeReasonKey: reason])
+            }),
+            ("a call after a pause", false, { call(.began); call(.ended) })
+        ]
+        func next() {
+            guard !steps.isEmpty else {
+                films.close(id)
+                try? FileManager.default.removeItem(at: url)
+                print("Calls passed")
+                return done()
+            }
+            let (name, plays, act) = steps.removeFirst()
+            act()
+            wait(for: name, plays: plays, tries: 50)
+        }
+        func wait(for name: String, plays: Bool, tries: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+                let flags = Int(films.act(id, 10, 0))
+                if (flags & 6 == 2) == plays, plays || flags & 2 == 0 { return next() }
+                check(tries > 0, "After \(name) the sound \(plays ? "stands" : "plays"): \(flags)")
+                wait(for: name, plays: plays, tries: tries - 1)
+            }
+        }
+        films.open(id, url) { why in
+            check(why == nil, "The silence does not open: \(why ?? "")")
+            next()
+        }
     }
 
     private func testDesktopControls(_ paint: CGContext) throws {
