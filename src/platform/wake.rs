@@ -329,7 +329,7 @@ impl WindowHandle {
         self.lock().maximized
     }
 
-    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn set_maximized(&self, maximized: bool) {
         self.lock().maximized = maximized;
     }
