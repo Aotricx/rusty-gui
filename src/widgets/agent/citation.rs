@@ -295,15 +295,16 @@ impl Widget for InlineCitation {
                 false,
             );
             y += font::line_height(tt.label) + s.s2;
+            let side = crate::text::bidi::direction(&self.citation.snippet);
             for line in self.card_lines(ctx) {
-                text_in(
+                crate::widgets::paragraph_line(
                     c,
                     Rect::new(card.x + s.s3, y, w, font::line_height(tt.copy)),
                     &line,
                     tt.copy,
                     FontWeight::Regular,
                     p.text,
-                    false,
+                    side,
                 );
                 y += font::line_height(tt.copy);
             }

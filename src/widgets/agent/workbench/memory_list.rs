@@ -2,7 +2,7 @@
 use super::super::common::{
     Chrome, Doc, Field, Metrics, Model, Shell, Stop, metrics, model_widget,
 };
-use super::marked::{Mark, line_count, line_width, marked, matches_in};
+use super::marked::{Mark, line_count, line_ends, marked, matches_in};
 use super::{
     MAX_TEXT, announce, bounded, button_row, count, distinct, flat, one_line, search_field,
     status_line, target_gap, width_of,
@@ -417,8 +417,15 @@ impl MemoryList {
             let dots = width_of("…", size, FontWeight::Medium);
             let line_h = font::line_height(size);
             // Right behind the words, or over the last of them where the line is full.
-            let end = line_width(text, size, text_w, lines - 1).min(text_w - dots);
-            let at = Rect::new(text_x + end, top + text_h - line_h, text_w - end, line_h);
+            let (left, right) = line_ends(text, size, text_w, lines - 1);
+            let y = top + text_h - line_h;
+            let at = if crate::text::bidi::direction(text).is_rtl() {
+                let wide = left.max(dots);
+                Rect::new(text_x + wide - dots, y, dots, line_h)
+            } else {
+                let end = right.min(text_w - dots);
+                Rect::new(text_x + end, y, text_w - end, line_h)
+            };
             let hot = self.shell.nav.hover == Some(ROW + k);
             d.rect(at, 0., Some(if hot { p.hover } else { p.surface }), None);
             d.text(at, "…", size, p.text);

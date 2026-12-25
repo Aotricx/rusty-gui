@@ -11,8 +11,18 @@ use crate::{
     font,
     input::CursorIcon,
     markdown::{HighlightSpan, Language, highlight, token_color},
+    text::{Direction, bidi},
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, rc::Rc};
+
+/// Code starts on the left, whatever the first letter of a comment is.
+fn from_left(text: &str) -> Cow<'_, str> {
+    if bidi::has_rtl(text) {
+        Cow::Owned(bidi::on_side(text, Direction::LeftToRight))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 
 /// Measured span widths, kept until the font size or family selection changes.
 struct Widths {
@@ -125,7 +135,9 @@ impl CodeBlock {
             .iter()
             .map(|line| {
                 line.iter()
-                    .map(|span| font::measure_text(&span.text, size, FontWeight::Regular).width)
+                    .map(|span| {
+                        font::measure_text(&from_left(&span.text), size, FontWeight::Regular).width
+                    })
                     .collect()
             })
             .collect();
@@ -382,7 +394,7 @@ impl Widget for CodeBlock {
                             .entry(span.kind)
                             .or_insert_with(|| token_color(span.kind, t, p.surface_sunken));
                         c.draw_text(
-                            &span.text,
+                            &from_left(&span.text),
                             Point::new(x, y + (row - text_height) * 0.5),
                             size,
                             FontWeight::Regular,

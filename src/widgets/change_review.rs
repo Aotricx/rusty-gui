@@ -574,13 +574,8 @@ impl ChangeReview {
             let first = ((clip.y - y) / line_h).floor().max(0.) as usize;
             let last = ((clip.bottom() - y) / line_h).ceil().max(0.) as usize;
             for j in first.min(rows)..last.min(rows) {
-                c.draw_text(
-                    line.text.line_text(j),
-                    Point::new(rect.x + line.gutter + s.s5, y + line_h * j as f32),
-                    t.type_scale.copy,
-                    FontWeight::Regular,
-                    p.text,
-                );
+                let at = Point::new(rect.x + line.gutter + s.s5, y + line_h * j as f32);
+                c.draw_text_line(&line.text, j, at, p.text);
             }
         }
     }

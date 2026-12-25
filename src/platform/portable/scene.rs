@@ -3,6 +3,7 @@ use super::touch::Over;
 use crate::{
     Color, CornerRadii, Point, Rect, Transform2D, font,
     scene::{Primitive, Scene},
+    text::bidi::{Direction, direction},
 };
 
 fn argb(c: Color) -> u32 {
@@ -182,6 +183,8 @@ fn write(
                 h[17] = (super::face(t.weight, t.role, t.slant) as f32).to_bits();
                 payload = t.text.as_bytes();
                 h[22] = payload.len() as u32;
+                // The browser would otherwise order the text by the direction of the page.
+                h[23] = u32::from(direction(&t.text) == Direction::RightToLeft);
                 (
                     3,
                     place.rect([

@@ -338,6 +338,21 @@ test('text is measured in the same font it is drawn with', async t => {
     assert.deepEqual(drawn,FACES.map(([,css])=>css));
 });
 
+test('a text is ordered by its own direction, whatever the page around it is', () => {
+    const drawn=[];
+    const ctx=new Proxy({canvas:{width:100,height:100},direction:'rtl',textAlign:'start',
+        fillText(text,x){drawn.push([this.direction,this.textAlign,x]);}},
+        {get:(target,name)=>name in target?target[name]:()=>{}});
+    const buffer=new ArrayBuffer(4+3*96), view=new DataView(buffer);
+    [0,1,0].forEach((fromRight,n)=>{
+        const at=4+n*96;
+        view.setUint32(at,3,true);view.setUint32(at+4,96,true);
+        view.setFloat32(at+6*4,10*n,true);view.setUint32(at+23*4,fromRight,true);
+    });
+    renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{});
+    assert.deepEqual(drawn,[['ltr','left',0],['rtl','left',10],['ltr','left',20]]);
+});
+
 // One area with three corners, as the runtime packs it.
 function area(count=3,length=96+24) {
     const buffer=new ArrayBuffer(4+length), view=new DataView(buffer);

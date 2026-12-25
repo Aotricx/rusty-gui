@@ -40,8 +40,8 @@ pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> O
     let movement = match key {
         Key::ArrowLeft if by_word => WordLeft,
         Key::ArrowRight if by_word => WordRight,
-        Key::ArrowLeft if shortcut => LineStart,
-        Key::ArrowRight if shortcut => LineEnd,
+        Key::ArrowLeft if shortcut => LineLeft,
+        Key::ArrowRight if shortcut => LineRight,
         Key::ArrowLeft => Left,
         Key::ArrowRight => Right,
         Key::Home if shortcut => DocStart,
@@ -114,7 +114,7 @@ mod tests {
         let edit = |key, m| command(key, m, false, 1);
         let ctrl = Modifiers { ctrl: true, ..none };
         let (left, right) = if mac {
-            (Movement::LineStart, Movement::LineEnd)
+            (Movement::LineLeft, Movement::LineRight)
         } else {
             (Movement::WordLeft, Movement::WordRight)
         };
@@ -128,7 +128,7 @@ mod tests {
         let meta = Modifiers { meta: true, ..none };
         assert_eq!(
             edit(Key::ArrowRight, meta),
-            Some(Edit::Move(Movement::LineEnd))
+            Some(Edit::Move(Movement::LineRight))
         );
         assert_eq!(edit(Key::Home, ctrl), Some(Edit::Move(Movement::DocStart)));
     }

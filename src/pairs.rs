@@ -133,7 +133,7 @@ impl Pairs {
 }
 
 /// The place of a glyph in a coverage table.
-fn covered(data: &[u8], table: usize, glyph: u16) -> Option<usize> {
+pub(crate) fn covered(data: &[u8], table: usize, glyph: u16) -> Option<usize> {
     let ranges = u16_at(data, table)? == 2;
     let (mut low, mut high) = (0, usize::from(u16_at(data, table + 2)?));
     while low < high {
@@ -154,7 +154,7 @@ fn covered(data: &[u8], table: usize, glyph: u16) -> Option<usize> {
     None
 }
 /// The class of a glyph, zero for one that is not listed.
-fn class(data: &[u8], table: usize, glyph: u16) -> u16 {
+pub(crate) fn class(data: &[u8], table: usize, glyph: u16) -> u16 {
     let find = || {
         if u16_at(data, table)? == 1 {
             let n = glyph.checked_sub(u16_at(data, table + 2)?)?;

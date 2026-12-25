@@ -259,9 +259,11 @@ impl<W: Widget> GuidedTour<W> {
             let step = &self.steps[at];
             let (big, copy) = (t.type_scale.copy_lg, t.type_scale.copy);
             let title =
-                TextLayout::wrapped(&display_text(&step.title), big, FontWeight::SemiBold, room);
+                TextLayout::wrapped(&display_text(&step.title), big, FontWeight::SemiBold, room)
+                    .aligned();
             let text =
-                TextLayout::wrapped(&display_text(&step.text), copy, FontWeight::Regular, room);
+                TextLayout::wrapped(&display_text(&step.text), copy, FontWeight::Regular, room)
+                    .aligned();
             self.words = Some((key, title, text));
         }
         let high =
@@ -390,7 +392,7 @@ impl<W: Widget> GuidedTour<W> {
             for (words, ink) in [(title, p.text), (text, p.muted)] {
                 let size = words.font_size;
                 for i in 0..words.lines.len() {
-                    c.draw_text(words.line_text(i), spot, size, words.weight, ink);
+                    c.draw_text_line(words, i, spot, ink);
                     spot.y += font::line_height(size);
                 }
                 spot.y += s.s1;

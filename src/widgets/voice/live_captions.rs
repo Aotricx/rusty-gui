@@ -3,8 +3,11 @@ use super::spoken;
 use crate::{
     AccessAction, AccessRole, AccessValue, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
-    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
-    overlay::is_visible, text::TextLayout, untrusted::display_text,
+    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    input::CursorIcon,
+    overlay::is_visible,
+    text::{TextLayout, bidi},
+    untrusted::display_text,
 };
 use std::{ops::Range, time::Duration};
 
@@ -212,6 +215,42 @@ impl LiveCaptions {
                 }
             }
         }
+        self.turn_lines(width, size);
+    }
+    /// Puts the words of every line where they are read, in captions with letters from right to
+    /// left.
+    fn turn_lines(&mut self, width: f32, size: f32) {
+        if !self.words.iter().any(|w| bidi::has_rtl(&w.text)) {
+            return;
+        }
+        let side = self.words.iter().find_map(|w| bidi::strong(&w.text));
+        let side = side.unwrap_or_default();
+        for line in self.pieces.chunk_by_mut(|a, b| a.place.y == b.place.y) {
+            let mut text = String::new();
+            let mut ranges = Vec::with_capacity(line.len());
+            for piece in line.iter() {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                let from = text.len();
+                text.push_str(&self.words[piece.word].text[piece.text.clone()]);
+                ranges.push(from..text.len());
+            }
+            let text = bidi::on_side(&text, side);
+            let lead = text.len() - ranges.last().map_or(0, |r| r.end);
+            let mut row = TextLayout::single_line(&text, size, FontWeight::SemiBold);
+            row.align_to(width);
+            for (piece, range) in line.iter_mut().zip(ranges) {
+                let parts = row.pieces(0, range.start + lead..range.end + lead);
+                if let Some(x) = parts.first().map(|p| p.x) {
+                    piece.place.x = x;
+                }
+            }
+        }
+    }
+    /// Whether what is said goes on to the left in a piece.
+    fn runs_left(&self, piece: &Piece) -> bool {
+        bidi::direction(&self.words[piece.word].text[piece.text.clone()]).is_rtl()
     }
     /// The pieces of a word.
     fn of(&self, word: usize) -> &[Piece] {
@@ -376,7 +415,7 @@ impl Widget for LiveCaptions {
             }
             c.push_clip(place);
             c.draw_text(
-                &word.text[piece.text.clone()],
+                &bidi::alone(&word.text, piece.text.clone(), self.runs_left(piece)),
                 Point::new(place.x, place.y + size * 0.05),
                 size,
                 FontWeight::SemiBold,
@@ -402,7 +441,13 @@ impl Widget for LiveCaptions {
                 let line = Rect::new(place.x, y, place.width, h);
                 let round = CornerRadii::all(h * 0.5);
                 c.fill_rounded_rect(line, round, p.border_strong);
-                let line = Rect::new(place.x, y, place.width * part, h);
+                let done = place.width * part;
+                let left = if self.runs_left(piece) {
+                    place.right() - done
+                } else {
+                    place.x
+                };
+                let line = Rect::new(left, y, done, h);
                 c.fill_rounded_rect(line, round, p.accent);
             }
             if focus && self.cursor == Some(i) {

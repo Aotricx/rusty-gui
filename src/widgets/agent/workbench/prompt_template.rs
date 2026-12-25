@@ -9,7 +9,7 @@ use super::{
 use crate::{
     AccessActionKind, AccessRole, Event, EventResponse, FontWeight, IconName, Key, Point, Rect,
     Semantics, UiContext, font,
-    text::{TextLayout, WrapMode},
+    text::{Direction, TextLayout, WrapMode, bidi},
     widgets::{ButtonVariant, TextBox},
 };
 
@@ -355,6 +355,13 @@ impl PromptTemplate {
         let pen = self.flow_rows(d, o, w, tall, m, ctx);
         pen.y + pen.height() - o.y
     }
+    fn runs_left(&self) -> bool {
+        let text = self.pieces.iter().filter_map(|piece| match piece {
+            Piece::Text(text) => bidi::strong(text),
+            Piece::Slot(..) => None,
+        });
+        text.map(Direction::is_rtl).next().unwrap_or_default()
+    }
     fn flow_rows(
         &self,
         d: &mut Doc,
@@ -380,6 +387,7 @@ impl PromptTemplate {
             row: 0,
             tall,
             heights: (font::line_height(m.copy) + s.s0_5, slot_h + gap),
+            turned: self.runs_left().then_some((o.x, o.x + w)),
         };
         for piece in &self.pieces {
             match piece {
@@ -448,7 +456,7 @@ impl PromptTemplate {
                         pen.x += s.s1;
                     }
                     pen.mark_tall();
-                    let r = Rect::new(pen.x, pen.y + gap * 0.5, wide, slot_h);
+                    let r = pen.place(Rect::new(pen.x, pen.y + gap * 0.5, wide, slot_h));
                     self.slot(d, *i, *editable, r, pad, icon, bad, m, ctx);
                     pen.x += wide + s.s1;
                     pen.from = pen.x;
@@ -626,8 +634,16 @@ struct Pen {
     tall: Vec<bool>,
     /// Height of a row of words and of one with a gap.
     heights: (f32, f32),
+    /// The edges of the prompt, when it is written from the right one.
+    turned: Option<(f32, f32)>,
 }
 impl Pen {
+    fn place(&self, r: Rect) -> Rect {
+        match self.turned {
+            Some((left, right)) => Rect::new(left + right - r.right(), r.y, r.width, r.height),
+            None => r,
+        }
+    }
     fn height(&self) -> f32 {
         if self.tall.get(self.row) == Some(&true) {
             self.heights.1
@@ -648,7 +664,21 @@ impl Pen {
     fn flush(&mut self, d: &mut Doc, m: &Metrics, ink: crate::Color) {
         if !self.run.trim().is_empty() {
             let r = Rect::new(self.from, self.y, self.x - self.from + 1., self.height());
-            d.text(r, &self.run, m.copy, ink);
+            let r = self.place(r);
+            if self.turned.is_some() || bidi::has_rtl(&self.run) {
+                let side = if self.turned.is_some() {
+                    Direction::RightToLeft
+                } else {
+                    Direction::LeftToRight
+                };
+                let (run, size) = (self.run.clone(), m.copy);
+                d.draw(move |c, _| {
+                    let weight = FontWeight::Medium;
+                    crate::widgets::paragraph_line(c, r, &run, size, weight, ink, side);
+                });
+            } else {
+                d.text(r, &self.run, m.copy, ink);
+            }
             d.stop(
                 Stop::new(TEXT + d.cmds.len() as u64, r, self.run.trim())
                     .passive(AccessRole::StaticText),

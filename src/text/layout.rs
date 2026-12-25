@@ -3,11 +3,13 @@
 //! One [`TextLayout`] drives measured size, caret geometry, pointer hit-testing,
 //! and multi-line selection highlight rectangles so rendering and interaction never drift.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::geometry::{Point, Rect, Size};
 use crate::text::TextBuffer;
+use crate::text::bidi::{self, Direction, Paragraph as Bidi};
 use crate::text::editor::Selection;
 use std::collections::BTreeMap;
 
@@ -24,13 +26,16 @@ pub enum WrapMode {
     Glyph,
 }
 
-/// Visual line affinity for a byte offset sitting on a soft-wrap boundary.
+/// Which of its two neighbours a byte offset belongs to where they do not stand together: at a
+/// soft wrap, and where text from left to right meets text from right to left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Affinity {
-    /// Associated with the character following the offset (start of the lower wrapped line).
+    /// Associated with the character following the offset (start of the lower wrapped line, or the
+    /// edge where that character begins).
     #[default]
     Downstream,
-    /// Associated with the character preceding the offset (end of the upper wrapped line).
+    /// Associated with the character preceding the offset (end of the upper wrapped line, or the
+    /// edge where that character ends).
     Upstream,
 }
 
@@ -70,7 +75,8 @@ pub struct TextLine {
     pub end_with_newline: usize,
     /// `true` if this line broke due to soft wrapping rather than an explicit newline or EOF.
     pub is_soft_wrapped: bool,
-    /// Bounding box of this line in layout-local logical pixels.
+    /// Bounding box of this line in layout-local logical pixels. It begins at zero, except for a
+    /// line from right to left after [`TextLayout::align_to`].
     pub bounds: Rect,
     /// Vertical baseline coordinate relative to the top of the layout.
     pub baseline: f32,
@@ -90,6 +96,12 @@ pub struct TextLayout {
     text: String,
     // Byte offsets are line-local so an edit never requires patching every caret stop.
     stops: Vec<Vec<(usize, f32)>>,
+    /// Lines whose letters stand in another order than they are read.
+    mixed: Vec<Option<Box<MixedLine>>>,
+    /// The width whose right edge lines from right to left end at.
+    align: Option<f32>,
+    /// The side an empty text starts from.
+    side: Direction,
     widths: BTreeMap<u32, usize>,
     wrap: WrapMode,
     limit: Option<f32>,
@@ -154,6 +166,192 @@ struct Cluster {
     whitespace: bool,
 }
 
+/// Where the letters of a line stand that has some from right to left.
+#[derive(Debug, Clone, PartialEq)]
+struct MixedLine {
+    direction: Direction,
+    /// In the order they are read.
+    letters: Vec<Place>,
+    /// Indices of `letters` from left to right.
+    order: Vec<usize>,
+    /// Where the line begins that is seen, which is behind the white space at its end when it runs
+    /// from right to left.
+    seen: f32,
+}
+
+/// A letter with its marks on a [`MixedLine`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place {
+    /// Bytes from the start of the line.
+    start: usize,
+    end: usize,
+    x: f32,
+    width: f32,
+    level: u8,
+}
+
+impl Place {
+    fn is_rtl(&self) -> bool {
+        self.level % 2 == 1
+    }
+    /// The edge where it begins to be read.
+    fn leading(&self) -> f32 {
+        self.x + if self.is_rtl() { self.width } else { 0. }
+    }
+    /// The edge where the reader leaves it.
+    fn trailing(&self) -> f32 {
+        self.x + if self.is_rtl() { 0. } else { self.width }
+    }
+}
+
+impl MixedLine {
+    /// `row` holds the byte behind each letter with the width of the line up to there.
+    fn new(bidi: &Bidi, text: &str, line: Range<usize>, row: &[(usize, f32)], hangs: bool) -> Self {
+        let runs = bidi.runs(text, line.clone());
+        let mut letters: Vec<Place> = row
+            .windows(2)
+            .map(|w| Place {
+                start: w[0].0,
+                end: w[1].0,
+                x: 0.,
+                width: w[1].1 - w[0].1,
+                level: 0,
+            })
+            .collect();
+        let mut order = Vec::with_capacity(letters.len());
+        let mut pen = 0.;
+        for run in &runs {
+            let at = |byte: usize| letters.partition_point(|l| l.start + line.start < byte);
+            let range = at(run.range.start)..at(run.range.end);
+            let from = order.len();
+            order.extend(range);
+            if run.is_rtl() {
+                order[from..].reverse();
+            }
+            for &i in &order[from..] {
+                let letter = &mut letters[i];
+                letter.level = run.level;
+                letter.x = pen;
+                pen += letter.width;
+            }
+        }
+        let direction = bidi.direction();
+        let shown = text[line.clone()].trim_end_matches(breaks_after).len();
+        let seen = if hangs && direction.is_rtl() {
+            let hanging = letters.iter().rev().take_while(|l| l.start >= shown);
+            hanging.map(|l| l.width).sum()
+        } else {
+            0.
+        };
+        Self {
+            direction,
+            letters,
+            order,
+            seen,
+        }
+    }
+
+    fn empty(direction: Direction) -> Self {
+        Self {
+            direction,
+            letters: Vec::new(),
+            order: Vec::new(),
+            seen: 0.,
+        }
+    }
+
+    fn width(&self) -> f32 {
+        self.letters.iter().map(|l| l.width).sum()
+    }
+
+    /// The letter that begins at `byte` or holds it.
+    fn letter(&self, byte: usize) -> Option<&Place> {
+        let at = self.letters.partition_point(|l| l.end <= byte);
+        self.letters.get(at)
+    }
+
+    /// Where a caret stands at `byte`.
+    fn caret(&self, byte: usize, affinity: Affinity) -> f32 {
+        let before = byte.checked_sub(1).and_then(|b| self.letter(b));
+        match (self.letter(byte), before) {
+            (Some(next), before) => match before.filter(|_| affinity == Affinity::Upstream) {
+                Some(before) => before.trailing(),
+                None => next.leading(),
+            },
+            (None, Some(before)) if affinity == Affinity::Upstream => before.trailing(),
+            // The end of the line, on the side it runs to.
+            _ if self.direction.is_rtl() => 0.,
+            _ => self.width(),
+        }
+    }
+
+    /// The spans that `range`, bytes from the start of the line, covers from left to right, each
+    /// with the letters it holds.
+    fn spans(&self, range: Range<usize>) -> Vec<Span> {
+        let mut spans: Vec<Span> = Vec::new();
+        for &i in &self.order {
+            let letter = &self.letters[i];
+            if letter.start >= range.end || letter.end <= range.start {
+                continue;
+            }
+            match spans.last_mut() {
+                Some(span)
+                    if span.level == letter.level
+                        && (span.bytes.end == letter.start || letter.end == span.bytes.start) =>
+                {
+                    span.bytes.start = span.bytes.start.min(letter.start);
+                    span.bytes.end = span.bytes.end.max(letter.end);
+                    span.width += letter.width;
+                }
+                _ => spans.push(Span {
+                    bytes: letter.start..letter.end,
+                    x: letter.x,
+                    width: letter.width,
+                    level: letter.level,
+                }),
+            }
+        }
+        spans
+    }
+}
+
+struct Span {
+    bytes: Range<usize>,
+    x: f32,
+    width: f32,
+    level: u8,
+}
+
+/// Part of a line that is drawn at one place; see [`TextLayout::pieces`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextPiece<'a> {
+    /// What to draw. It is the text of `range`, with invisible characters added where it would
+    /// not run or join as in the line when it stands alone.
+    pub text: Cow<'a, str>,
+    /// Bytes of the laid-out text.
+    pub range: Range<usize>,
+    /// Left edge from the origin of the layout.
+    pub x: f32,
+    /// Width in logical pixels.
+    pub width: f32,
+    /// Whether it reads from right to left.
+    pub rtl: bool,
+}
+
+impl TextPiece<'_> {
+    /// How far right of the edge the letters begin when the piece is of a [`StyleRun`] over `run`
+    /// with `padding`: zero when the end with that room is not in the piece.
+    #[must_use]
+    pub fn inset(&self, run: &Range<usize>, padding: f32) -> f32 {
+        let begins = if self.rtl {
+            self.range.end == run.end
+        } else {
+            self.range.start == run.start
+        };
+        if begins { padding } else { 0. }
+    }
+}
+
 impl TextLayout {
     /// Lays out `text` using the given typography, [`WrapMode`], and optional `max_width`.
     #[must_use]
@@ -186,6 +384,9 @@ impl TextLayout {
             weight,
             text: text.to_owned(),
             stops: Vec::new(),
+            mixed: Vec::new(),
+            align: None,
+            side: Direction::LeftToRight,
             widths: BTreeMap::new(),
             wrap,
             limit,
@@ -247,7 +448,12 @@ impl TextLayout {
                 }
             }
         }
+        let (align, side) = (self.align, self.side);
         *self = Self::layout(buffer.text(), size, weight, wrap, limit);
+        self.side = side;
+        if let Some(width) = align {
+            self.align_to(width);
+        }
         self.version = Some(buffer.version);
         self.lines.iter().filter(|l| !l.is_soft_wrapped).count()
     }
@@ -268,46 +474,17 @@ impl TextLayout {
         let count = paragraphs.len();
         let mut lines = vec![];
         let mut stops = vec![];
+        let mut mixed = vec![];
         let mut clusters = vec![];
         for para in paragraphs {
             let start = para.range.start + bytes.start;
             let end = para.range.end + bytes.start;
             clusters.clear();
-            let mut at = start;
-            let mut style = styles.partition_point(|s| s.range.end <= start);
-            while at < end {
-                let span = styles.get(style);
-                let until = span.map_or(end, |s| end.min(s.range.end));
-                let (text, weight) = (
-                    &self.text[at..until],
-                    span.map_or(self.weight, |s| s.weight),
-                );
-                let run = match span.and_then(|s| s.font) {
-                    Some((role, slant)) => {
-                        font::shape_run_styled(text, self.font_size, weight, role, slant)
-                    }
-                    None => font::shape_run(text, self.font_size, weight),
-                };
-                for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
-                    let r = &group[0].cluster;
-                    let range = at + r.start..at + r.end;
-                    let padding = span.map_or(0., |s| s.padding);
-                    let mut advance = group.iter().map(|g| g.advance).sum::<f32>();
-                    if range.start == at {
-                        advance += padding;
-                    }
-                    if range.end == until {
-                        advance += padding;
-                    }
-                    clusters.push(Cluster {
-                        whitespace: self.text[range.clone()].starts_with(breaks_after),
-                        range,
-                        advance,
-                        kern: group[0].offset.x,
-                    });
-                }
-                at = until;
-                style += 1;
+            let bidi = bidi::has_rtl(&self.text[start..end])
+                .then(|| Bidi::new(&self.text[start..end], None));
+            match &bidi {
+                Some(bidi) => self.measure_mixed(bidi, start..end, styles, &mut clusters),
+                None => self.measure_plain(start..end, styles, &mut clusters),
             }
             let mut i = 0;
             loop {
@@ -362,6 +539,12 @@ impl TextLayout {
                     bounds: Rect::new(0., y, width, lh),
                     baseline: y + baseline,
                 });
+                mixed.push(bidi.as_ref().map(|bidi| {
+                    let line = line_start - start..line_end - start;
+                    let hangs = self.wrap == WrapMode::Word && self.limit.is_some();
+                    let text = &self.text[start..end];
+                    Box::new(MixedLine::new(bidi, text, line, &row, hangs))
+                }));
                 stops.push(row);
                 *self.widths.entry(width.to_bits()).or_default() += 1;
                 if !soft {
@@ -382,7 +565,9 @@ impl TextLayout {
         let suffix = old.start + lines.len();
         let moved = suffix != old.end || delta != 0;
         self.lines.splice(old.clone(), lines);
-        self.stops.splice(old, stops);
+        self.stops.splice(old.clone(), stops);
+        self.mixed.splice(old.clone(), mixed);
+        self.place_lines(old.start..suffix);
         if moved {
             for (i, line) in self.lines[suffix..].iter_mut().enumerate() {
                 line.range.start = line.range.start.saturating_add_signed(delta);
@@ -399,6 +584,235 @@ impl TextLayout {
             self.lines.len() as f32 * lh,
         );
         count
+    }
+
+    /// The letters of a paragraph that has none from right to left.
+    fn measure_plain(
+        &self,
+        Range { start, end }: Range<usize>,
+        styles: &[StyleRun],
+        clusters: &mut Vec<Cluster>,
+    ) {
+        let mut at = start;
+        let mut style = styles.partition_point(|s| s.range.end <= start);
+        while at < end {
+            let span = styles.get(style);
+            let until = span.map_or(end, |s| end.min(s.range.end));
+            let (text, weight) = (
+                &self.text[at..until],
+                span.map_or(self.weight, |s| s.weight),
+            );
+            let run = match span.and_then(|s| s.font) {
+                Some((role, slant)) => font::with_text_style(role, slant, || {
+                    font::shared_run(text, self.font_size, weight)
+                }),
+                None => font::shared_run(text, self.font_size, weight),
+            };
+            for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+                let r = &group[0].cluster;
+                let range = at + r.start..at + r.end;
+                let padding = span.map_or(0., |s| s.padding);
+                let mut advance = group.iter().map(|g| g.advance).sum::<f32>();
+                if range.start == at {
+                    advance += padding;
+                }
+                if range.end == until {
+                    advance += padding;
+                }
+                clusters.push(Cluster {
+                    whitespace: self.text[range.clone()].starts_with(breaks_after),
+                    range,
+                    advance,
+                    kern: group[0].offset.x,
+                });
+            }
+            at = until;
+            style += 1;
+        }
+    }
+
+    /// The letters of a paragraph that has some from right to left, in the order they are read.
+    fn measure_mixed(
+        &self,
+        bidi: &Bidi,
+        paragraph: Range<usize>,
+        styles: &[StyleRun],
+        clusters: &mut Vec<Cluster>,
+    ) {
+        let text = &self.text[paragraph.clone()];
+        let from = paragraph.start;
+        let mut glyphs = Vec::new();
+        let mut style = styles.partition_point(|s| s.range.end <= from);
+        for part in bidi.parts(text) {
+            let mut at = part.range.start;
+            while at < part.range.end {
+                while styles.get(style).is_some_and(|s| s.range.end <= from + at) {
+                    style += 1;
+                }
+                let span = styles.get(style);
+                let until = span.map_or(part.range.end, |s| part.range.end.min(s.range.end - from));
+                let weight = span.map_or(self.weight, |s| s.weight);
+                let rtl = part.is_rtl();
+                let shape = |glyphs: &mut Vec<_>| {
+                    font::mixed::shape_part(text, at..until, rtl, self.font_size, weight, glyphs)
+                };
+                glyphs.clear();
+                match span.and_then(|s| s.font) {
+                    Some((role, slant)) => {
+                        font::with_text_style(role, slant, || shape(&mut glyphs))
+                    }
+                    None => shape(&mut glyphs),
+                };
+                let first = clusters.len();
+                for group in glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+                    let own = &group[0].cluster;
+                    let range = from + own.start..from + own.end;
+                    let mut advance = group.iter().map(|g| g.advance).sum::<f32>();
+                    if let Some(s) = span {
+                        if range.start == s.range.start {
+                            advance += s.padding;
+                        }
+                        if range.end == s.range.end {
+                            advance += s.padding;
+                        }
+                    }
+                    clusters.push(Cluster {
+                        whitespace: self.text[range.clone()].starts_with(breaks_after),
+                        range,
+                        advance,
+                        kern: 0.,
+                    });
+                }
+                if rtl {
+                    clusters[first..].reverse();
+                }
+                at = until;
+            }
+        }
+    }
+
+    /// Makes lines that run from right to left end at the right edge of a box of `width`, also
+    /// after later calls of [`Self::update`]. All positions of the layout follow, and a line that
+    /// is wider begins left of zero. Other lines, and every line until this is called, begin at
+    /// zero.
+    pub fn align_to(&mut self, width: f32) {
+        if self.align != Some(width) {
+            self.align = Some(width);
+            self.place_lines(0..self.lines.len());
+        }
+    }
+
+    /// The side an empty text starts from, once lines are [aligned](Self::align_to).
+    pub(crate) fn begin_from(&mut self, side: Direction) {
+        if self.side != side {
+            self.side = side;
+            self.place_lines(0..self.lines.len());
+        }
+    }
+
+    /// [`Self::align_to`] the width the text was wrapped to, for text that fills a column.
+    #[must_use]
+    pub fn aligned(mut self) -> Self {
+        if let Some(width) = self.limit {
+            self.align_to(width);
+        }
+        self
+    }
+
+    fn place_lines(&mut self, which: Range<usize>) {
+        let Some(width) = self.align else { return };
+        for i in which.start..self.lines.len() {
+            let line = &mut self.lines[i];
+            if line.range.is_empty() {
+                // An empty line goes on like the one before it, so that the caret does not jump
+                // with the first letter typed there.
+                let rtl = match i.checked_sub(1).map(|i| self.mixed[i].as_ref()) {
+                    Some(before) => before.is_some_and(|m| m.direction.is_rtl()),
+                    None => self.side.is_rtl(),
+                };
+                self.mixed[i] = rtl.then(|| Box::new(MixedLine::empty(Direction::RightToLeft)));
+                line.bounds.x = 0.;
+            } else if i >= which.end {
+                break;
+            }
+            if self.mixed[i].as_ref().is_some_and(|m| m.direction.is_rtl()) {
+                line.bounds.x = width - line.bounds.width;
+            }
+        }
+    }
+
+    /// Whether any line has letters from right to left.
+    #[must_use]
+    pub fn has_rtl(&self) -> bool {
+        self.mixed.iter().any(Option::is_some)
+    }
+
+    /// Whether a visual line has letters from right to left.
+    pub(crate) fn is_mixed(&self, line: usize) -> bool {
+        self.mixed.get(line).is_some_and(Option::is_some)
+    }
+
+    /// The side the paragraph of a visual line starts from.
+    #[must_use]
+    pub fn line_direction(&self, line: usize) -> Direction {
+        let mixed = self.mixed.get(line).and_then(Option::as_ref);
+        mixed.map_or(Direction::LeftToRight, |m| m.direction)
+    }
+
+    /// Where [`Self::line_text`] of a visual line begins to be drawn: zero, unless the line runs
+    /// from right to left.
+    #[must_use]
+    pub fn line_x(&self, line: usize) -> f32 {
+        let seen = self.mixed.get(line).and_then(Option::as_ref);
+        seen.map_or(0., |m| m.seen) + self.lines.get(line).map_or(0., |l| l.bounds.x)
+    }
+
+    /// The parts that `range` has on visual line `line`, from left to right. Each is drawn, filled
+    /// and underlined on its own, because a range of bytes can stand in several places where text
+    /// from left to right meets text from right to left. In other text there is one part, and the
+    /// text of it is the slice itself.
+    #[must_use]
+    pub fn pieces(&self, line: usize, range: Range<usize>) -> Vec<TextPiece<'_>> {
+        let Some(row) = self.lines.get(line) else {
+            return Vec::new();
+        };
+        let range = range.start.max(row.range.start)..range.end.min(row.range.end);
+        if range.start >= range.end {
+            return Vec::new();
+        }
+        let Some(mixed) = &self.mixed[line] else {
+            let x = self.x_for_byte(line, range.start);
+            return vec![TextPiece {
+                text: Cow::Borrowed(&self.text[range.clone()]),
+                x,
+                width: self.x_for_byte(line, range.end) - x,
+                rtl: false,
+                range,
+            }];
+        };
+        let from = row.range.start;
+        mixed
+            .spans(range.start - from..range.end - from)
+            .into_iter()
+            .map(|span| {
+                let range = from + span.bytes.start..from + span.bytes.end;
+                let rtl = span.level % 2 == 1;
+                TextPiece {
+                    text: bidi::alone(&self.text, range.clone(), rtl),
+                    range,
+                    x: row.bounds.x + span.x,
+                    width: span.width,
+                    rtl,
+                }
+            })
+            .collect()
+    }
+
+    /// The byte up to which the text of the first line fits in `room`.
+    pub(crate) fn fitting(&self, room: f32) -> usize {
+        let row = &self.stops[0];
+        let count = row.partition_point(|&(_, width)| width <= room);
+        row[count.saturating_sub(1)].0
     }
 
     /// Visual lines intersecting the half-open layout-local vertical interval.
@@ -461,6 +875,25 @@ impl TextLayout {
         let Some(line) = self.lines.get(line_idx) else {
             return TextPosition::at(0);
         };
+        if let Some(mixed) = &self.mixed[line_idx] {
+            let x = point.x - line.bounds.x;
+            let letters = &mixed.letters;
+            let last = mixed.order.len().saturating_sub(1);
+            let at = mixed
+                .order
+                .partition_point(|&i| letters[i].x + letters[i].width <= x)
+                .min(last);
+            let Some(letter) = mixed.order.get(at).map(|&i| letters[i]) else {
+                return TextPosition::at(line.range.start);
+            };
+            let left = x < letter.x + letter.width * 0.5;
+            let (byte, affinity) = if left == letter.is_rtl() {
+                (letter.end, Affinity::Upstream)
+            } else {
+                (letter.start, Affinity::Downstream)
+            };
+            return self.settled(line_idx, line.range.start + byte, affinity);
+        }
         let row = &self.stops[line_idx];
         let mut lo = 0;
         let mut hi = row.len() - 1;
@@ -495,7 +928,13 @@ impl TextLayout {
                 font::line_height(self.font_size),
             );
         };
-        let x = self.x_for_byte(line_idx, byte);
+        let x = match &self.mixed[line_idx] {
+            Some(mixed) => {
+                let byte = byte.saturating_sub(line.range.start).min(line.range.len());
+                line.bounds.x + mixed.caret(byte, pos.affinity)
+            }
+            None => self.x_for_byte(line_idx, byte),
+        };
         Rect::new(x, line.bounds.y, caret_width.max(0.0), line.bounds.height)
     }
 
@@ -545,7 +984,7 @@ impl TextLayout {
         let newline_highlight_w = font::measure_text(" ", self.font_size, self.weight)
             .width
             .max(4.0);
-        let mut rects = Vec::new();
+        let mut rects: Vec<Rect> = Vec::new();
 
         let first = visible
             .start
@@ -565,13 +1004,40 @@ impl TextLayout {
 
             let sel_start = start.max(l_start).min(l_end);
             let sel_end = end.min(l_end).max(sel_start);
+            let crosses = l_end_nl > l_end && end >= l_end_nl;
+
+            if let Some(mixed) = &self.mixed[i] {
+                let (y, height) = (line.bounds.y, line.bounds.height);
+                let mut add = |x: f32, width: f32| {
+                    if width <= 0. {
+                        return;
+                    }
+                    match rects.last_mut() {
+                        Some(last) if last.y == y && (last.right() - x).abs() < 0.01 => {
+                            last.width += width;
+                        }
+                        _ => rects.push(Rect::new(x, y, width, height)),
+                    }
+                };
+                let rtl = mixed.direction.is_rtl();
+                if crosses && rtl {
+                    add(line.bounds.x - newline_highlight_w, newline_highlight_w);
+                }
+                for span in mixed.spans(sel_start - l_start..sel_end - l_start) {
+                    add(line.bounds.x + span.x, span.width);
+                }
+                if crosses && !rtl {
+                    add(line.bounds.right(), newline_highlight_w);
+                }
+                continue;
+            }
 
             let x0 = self.x_for_byte(i, sel_start);
             let mut x1 = self.x_for_byte(i, sel_end);
 
             // Include a visible width when the selection crosses a hard line break
             // (which also highlights empty selected lines).
-            if l_end_nl > l_end && end >= l_end_nl {
+            if crosses {
                 x1 += newline_highlight_w;
             }
 
@@ -604,11 +1070,103 @@ impl TextLayout {
             .saturating_sub(1)
     }
 
-    /// Horizontal offset, from the line origin, of byte `byte` on visual line `line`.
+    /// Horizontal offset, from the layout origin, of byte `byte` on visual line `line`: the edge
+    /// where the letter there begins. Two of them do not span the text between them when the line
+    /// has letters from right to left; [`Self::pieces`] and [`Self::selection_rects`] do.
     /// Panics if `line` is out of range of [`Self::lines`].
     #[must_use]
     pub fn x_for_byte(&self, i: usize, byte: usize) -> f32 {
+        if let Some(mixed) = &self.mixed[i] {
+            let line = &self.lines[i];
+            let byte = byte.saturating_sub(line.range.start).min(line.range.len());
+            return line.bounds.x + mixed.caret(byte, Affinity::Downstream);
+        }
         self.stops[i][self.column(i, byte)].1
+    }
+
+    /// A position on `line`, without an affinity that changes nothing.
+    fn settled(&self, line: usize, byte: usize, affinity: Affinity) -> TextPosition {
+        let pos = TextPosition::new(byte, affinity);
+        let plain = TextPosition::at(byte);
+        if affinity == Affinity::Downstream
+            || self.caret_rect(pos, 0.) == self.caret_rect(plain, 0.)
+                && self.line_index_for_position(plain) == line
+        {
+            plain
+        } else {
+            pos
+        }
+    }
+
+    /// The outermost place on `line`, on the side where it begins or on the other.
+    fn edge(&self, line: usize, begin: bool) -> TextPosition {
+        let row = &self.lines[line];
+        let Some(mixed) = &self.mixed[line] else {
+            return match (begin, row.is_soft_wrapped) {
+                (true, _) => TextPosition::at(row.range.start),
+                (false, false) => TextPosition::at(row.range.end),
+                (false, true) => TextPosition::new(row.range.end, Affinity::Upstream),
+            };
+        };
+        let right = begin == mixed.direction.is_rtl();
+        let outer = if right {
+            mixed.order.last()
+        } else {
+            mixed.order.first()
+        };
+        let Some(letter) = outer.map(|&i| mixed.letters[i]) else {
+            return TextPosition::at(row.range.start);
+        };
+        let (byte, affinity) = if right == letter.is_rtl() {
+            (letter.start, Affinity::Downstream)
+        } else {
+            (letter.end, Affinity::Upstream)
+        };
+        self.settled(line, row.range.start + byte, affinity)
+    }
+
+    /// Where a caret at `pos` goes with one step to the left or right as the eyes see it. `None`
+    /// on a line without letters from right to left, where that is the order of the text.
+    pub(crate) fn step(&self, pos: TextPosition, right: bool) -> Option<TextPosition> {
+        let index = self.line_index_for_position(pos);
+        let mixed = self.mixed.get(index)?.as_ref()?;
+        let line = &self.lines[index];
+        let from = line.range.start;
+        // The gap between letters where the caret is, counted from the left.
+        let x = mixed.caret(
+            pos.byte.saturating_sub(from).min(line.range.len()),
+            pos.affinity,
+        );
+        let letters = &mixed.letters;
+        let middle = |&i: &usize| letters[i].x + letters[i].width * 0.5;
+        let gap = mixed.order.partition_point(|i| middle(i) < x);
+        let shown = |&&i: &&usize| letters[i].width > 0.;
+        let next = if right {
+            mixed.order[gap..].iter().find(shown)
+        } else {
+            mixed.order[..gap].iter().rev().find(shown)
+        };
+        let Some(letter) = next.map(|&i| letters[i]) else {
+            // Over the edge, to the line that is read after or before this one.
+            let onward = right != mixed.direction.is_rtl();
+            let next = if onward {
+                Some(index + 1).filter(|&i| i < self.lines.len())
+            } else {
+                index.checked_sub(1)
+            };
+            return Some(next.map_or(pos, |line| self.edge(line, onward)));
+        };
+        // The caret stays with the letter it passed.
+        let (byte, affinity) = if right == letter.is_rtl() {
+            (letter.start, Affinity::Downstream)
+        } else {
+            (letter.end, Affinity::Upstream)
+        };
+        let onward = right != mixed.direction.is_rtl();
+        if onward && from + byte == line.range.end && line.is_soft_wrapped {
+            return Some(TextPosition::at(line.range.end));
+        }
+        Some(self.settled(index, from + byte, affinity))
     }
 
     /// Index of the visual line that holds `pos`, honoring [`Affinity`] at soft wraps.

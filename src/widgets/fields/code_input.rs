@@ -333,13 +333,7 @@ impl Widget for CodeInput {
             let words = self.words(self.bounds.width, ctx);
             let mut at = Point::new(self.bounds.x, self.boxes[0].bottom() + t.spacing.s1_5);
             for i in 0..words.lines.len() {
-                c.draw_text(
-                    words.line_text(i),
-                    at,
-                    words.font_size,
-                    words.weight,
-                    danger_text(t),
-                );
+                c.draw_text_line(&words, i, at, danger_text(t));
                 at.y += font::line_height(words.font_size);
             }
         }

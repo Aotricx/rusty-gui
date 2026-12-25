@@ -23,6 +23,8 @@ use crate::{
 
 /// Seamless box-drawing and block-element painting shared with custom terminal renderers.
 pub mod boxdraw;
+mod order;
+use order::RowOrder;
 
 const BLINK_MS: f32 = 530.;
 /// Output bytes consumed per event, bounding the time one frame spends parsing.
@@ -596,7 +598,19 @@ impl Terminal {
     fn viewport_cell(&self, p: Point) -> Pos {
         let x = ((p.x - self.content.x) / self.cell.width).max(0.) as usize;
         let y = ((p.y - self.content.y) / self.cell.height).max(0.) as usize;
-        (x.min(self.state.cols() - 1), y.min(self.state.rows() - 1))
+        let (x, y) = (x.min(self.state.cols() - 1), y.min(self.state.rows() - 1));
+        let order = self.order(self.state.scrollback_len() - self.offset + y);
+        (order.map_or(x, |o| o.cell_at(x)), y)
+    }
+    fn order(&self, row: usize) -> Option<RowOrder> {
+        let cells = self.state.view_row(row);
+        let cells = &cells[..self.state.cols().min(cells.len())];
+        RowOrder::new(cells, |cell| self.state.cluster(cell))
+    }
+    /// Where a cell of the screen is seen.
+    fn seen_rect(&self, col: usize, row: usize) -> Rect {
+        let order = self.order(self.state.scrollback_len() - self.offset + row);
+        self.cell_rect(order.map_or(col, |o| o.place_of(col)), row)
     }
     fn extend(&mut self, p: Point) {
         if let Some(mut drag) = self.drag {
@@ -1021,6 +1035,8 @@ impl Terminal {
             let edge = |x: usize| snap(self.content.x + x as f32 * self.cell.width);
             let cols = self.state.cols().min(cells.len());
             let found_here = row_matches(matches, row);
+            let order = self.order(row);
+            let at = |place: usize| order.as_ref().map_or(place, |o| o.cell_at(place));
             // Resolve colors per cell once.
             let look = |x: usize, cell: &Cell| {
                 let cursor = show_cursor && (cx, cy) == (x, y);
@@ -1045,9 +1061,9 @@ impl Terminal {
             // Backgrounds, merged into runs of equal paper.
             let mut x = 0;
             while x < cols {
-                let (_, paper, _) = look(x, &cells[x]);
+                let (_, paper, _) = look(at(x), &cells[at(x)]);
                 let mut end = x + 1;
-                while end < cols && look(end, &cells[end]).1 == paper {
+                while end < cols && look(at(end), &cells[at(end)]).1 == paper {
                     end += 1;
                 }
                 if paper != p.surface_sunken {
@@ -1059,18 +1075,63 @@ impl Terminal {
             // Glyphs: runs of plain ASCII share one draw call; the rest are placed per cell.
             let mut x = 0;
             while x < cols {
-                let cell = cells[x];
+                let mut cell = cells[at(x)];
                 if cell.width == 0 || (cell.ch == ' ' && cell.cluster == 0) {
                     x += 1;
                     continue;
                 }
-                let (ink, paper, _) = look(x, &cell);
+                let (ink, paper, _) = look(at(x), &cell);
                 let weight = if cell.flags.bold {
                     FontWeight::SemiBold
                 } else {
                     FontWeight::Regular
                 };
                 let italic = cell.flags.italic;
+                if let Some(order) = &order {
+                    let same = |c: &Cell| {
+                        c.flags.bold == cell.flags.bold && c.flags.italic == cell.flags.italic
+                    };
+                    if let Some((places, word)) = order.word(x, cells, same) {
+                        // Joined letters are drawn as one word in the middle of its cells, once
+                        // for every color, so that a selection does not take it apart.
+                        let slant = if italic {
+                            FontStyle::Italic
+                        } else {
+                            FontStyle::Normal
+                        };
+                        let role = (FontRole::Mono, slant);
+                        let size = self.font_size;
+                        let wide = font::measure_text_styled(&word, size, weight, role.0, role.1);
+                        let middle = (edge(places.start) + edge(places.end)) * 0.5;
+                        let top = self.content.y + y as f32 * self.cell.height;
+                        let origin = Point::new(middle - wide.width * 0.5, top);
+                        let ink_at = |place: usize| look(at(place), &cells[at(place)]).0;
+                        let mut from = places.start;
+                        while from < places.end {
+                            let ink = ink_at(from);
+                            let to = (from + 1..places.end).find(|&p| ink_at(p) != ink);
+                            let to = to.unwrap_or(places.end);
+                            let left = if from == places.start {
+                                origin.x.min(edge(from))
+                            } else {
+                                edge(from)
+                            };
+                            let right = if to == places.end {
+                                (origin.x + wide.width).max(edge(to))
+                            } else {
+                                edge(to)
+                            };
+                            let high = row_bottom - row_top;
+                            c.push_clip(Rect::new(left, row_top, right - left, high));
+                            c.draw_text_styled(&word, origin, size, weight, ink, role);
+                            c.pop_clip();
+                            from = to;
+                        }
+                        x = places.end;
+                        continue;
+                    }
+                    cell.ch = order.shown(at(x), cell.ch);
+                }
                 let fixed = self.fixed_pitch;
                 let plain =
                     |c: &Cell| fixed && c.ch.is_ascii_graphic() && c.cluster == 0 && c.width == 1;
@@ -1078,17 +1139,19 @@ impl Terminal {
                     run.clear();
                     let mut end = x;
                     while end < cols {
-                        let n = &cells[end];
-                        let (nink, _, _) = look(end, n);
+                        let n = &cells[at(end)];
+                        let (nink, _, _) = look(at(end), n);
                         let same = n.flags.bold == cell.flags.bold
                             && n.flags.italic == italic
                             && nink == ink;
-                        if n.ch == ' ' && end + 1 < cols && plain(&cells[end + 1]) && end > x {
+                        let next = (end + 1 < cols).then(|| at(end + 1));
+                        let next = next.filter(|&i| n.ch == ' ' && end > x && plain(&cells[i]));
+                        if let Some(next) = next {
                             // Interior blanks keep the run together when styled alike.
-                            let (a, _, _) = look(end + 1, &cells[end + 1]);
+                            let (a, _, _) = look(next, &cells[next]);
                             if a == ink
-                                && cells[end + 1].flags.bold == cell.flags.bold
-                                && cells[end + 1].flags.italic == italic
+                                && cells[next].flags.bold == cell.flags.bold
+                                && cells[next].flags.italic == italic
                                 && same
                             {
                                 run.push(' ');
@@ -1099,7 +1162,10 @@ impl Terminal {
                         if !plain(n) || !same {
                             break;
                         }
-                        run.push(n.ch);
+                        run.push(match &order {
+                            Some(order) => order.shown(at(end), n.ch),
+                            None => n.ch,
+                        });
                         end += 1;
                     }
                     let origin = Point::new(edge(x), self.content.y + y as f32 * self.cell.height);
@@ -1159,10 +1225,11 @@ impl Terminal {
                 }
                 let (ink, _, cursor) = look(x, cell);
                 let w = usize::from(cell.width).max(1);
+                let place = order.as_ref().map_or(x, |o| o.place_of(x));
                 let rect = Rect::new(
-                    edge(x),
+                    edge(place),
                     row_top,
-                    edge(x + w) - edge(x),
+                    edge(place + w) - edge(place),
                     row_bottom - row_top,
                 );
                 let linked = link.is_some_and(|l| {
@@ -1206,7 +1273,7 @@ impl Terminal {
             }
         }
         if let Some(text) = &self.preedit {
-            let rect = self.cell_rect(cx, cy);
+            let rect = self.seen_rect(cx, cy);
             let size = font::measure_text(text, self.font_size, FontWeight::Regular);
             let w = size.width.min(self.content.right() - rect.x);
             c.fill_rect(Rect::new(rect.x, rect.y, w, rect.height), p.surface_raised);
@@ -1329,7 +1396,7 @@ impl Widget for Terminal {
         let row = y
             .saturating_add(self.offset)
             .min(self.state.rows().saturating_sub(1));
-        self.cell_rect(x, row).intersection(&self.content)
+        self.seen_rect(x, row).intersection(&self.content)
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focused = ctx.is_focused(self.id);

@@ -13,7 +13,7 @@ use crate::{
     font,
     input::CursorIcon,
     markdown::{Alignment, Block, Document, Inline, Language, ListItem, parse},
-    text::{WrapMode, layout::StyleRun},
+    text::{Direction, WrapMode, bidi, layout::StyleRun},
     untrusted::is_safe_link,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -63,6 +63,8 @@ struct Page {
     hits: Vec<(Rect, usize)>,
     /// Middle of the first line set since this was last cleared, where a list marker goes.
     first_line: Option<f32>,
+    /// Whether the list, quote or table being set runs from right to left.
+    rtl: bool,
 }
 
 /// Height of one line of text, including the space between lines.
@@ -172,11 +174,25 @@ impl Page {
                 &styles,
             )
         });
+        // Numbers alone keep the side of what they belong to.
+        let align = match align {
+            Alignment::Left if self.rtl && bidi::strong(&text).is_none() => Alignment::Right,
+            _ => align,
+        };
         let mut y = area.y;
         for (i, line) in layout.lines.iter().enumerate() {
-            let gap = (area.width - line.bounds.width).max(0.);
-            let left = area.x
+            let rtl = layout.line_direction(i).is_rtl();
+            // The white space that ends a line from right to left hangs over its left edge.
+            let from = if rtl { layout.line_x(i) } else { 0. };
+            let wide = if rtl {
+                line.bounds.right() - from
+            } else {
+                line.bounds.width
+            };
+            let gap = (area.width - wide).max(0.);
+            let left = area.x - from
                 + match align {
+                    Alignment::Left if rtl => gap,
                     Alignment::Left => 0.,
                     Alignment::Center => gap * 0.5,
                     Alignment::Right => gap,
@@ -194,15 +210,23 @@ impl Page {
                 plain_row
             };
             self.first_line.get_or_insert(y + row * 0.5);
+            let mut pieces = Vec::new();
             for (j, run) in styles.iter().enumerate().skip(first) {
                 if run.range.start >= line.range.end {
                     break;
                 }
-                let a = run.range.start.max(line.range.start);
-                let b = run.range.end.min(line.range.end);
+                let of_run = layout.pieces(i, run.range.clone());
+                pieces.extend(of_run.into_iter().map(|piece| (j, piece)));
+            }
+            // From left to right, whatever order they are read in.
+            let mixed = layout.has_rtl();
+            if mixed {
+                pieces.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+            }
+            for (j, piece) in pieces {
+                let run = &styles[j];
                 let style = runs[j].1;
-                let x = layout.x_for_byte(i, a);
-                let w = layout.x_for_byte(i, b) - x;
+                let (x, w) = (piece.x, piece.width);
                 let mut start = left + x + shift;
                 if let Some(action) = style.link {
                     // A soft wrap can leave just one glyph of a link on this line. Its target
@@ -211,7 +235,9 @@ impl Page {
                     let fit = |start: f32| start.min(area.right() - reach).max(area.x);
                     let free = last_hit.map_or(area.x, |right| right + s.s2);
                     start = start.max(free);
-                    if last_hit.is_some() && (fit(start) < free || start + w > area.right() + 0.01)
+                    if !mixed
+                        && last_hit.is_some()
+                        && (fit(start) < free || start + w > area.right() + 0.01)
                     {
                         y += row;
                         start = area.x;
@@ -219,7 +245,7 @@ impl Page {
                     let hit = Rect::new(fit(start), y, reach, row);
                     last_hit = Some(hit.right());
                     self.hits.push((hit, action));
-                } else if start + w > area.right() + 0.01 && shift > 0. {
+                } else if !mixed && start + w > area.right() + 0.01 && shift > 0. {
                     y += row;
                     last_hit = None;
                     start = area.x;
@@ -230,12 +256,8 @@ impl Page {
                     rect,
                     size,
                     style,
-                    text: text[a..b].to_owned(),
-                    inset: if a == run.range.start {
-                        run.padding
-                    } else {
-                        0.
-                    },
+                    inset: piece.inset(&run.range, run.padding),
+                    text: piece.text.into_owned(),
                 });
             }
             y += row;
@@ -268,7 +290,9 @@ impl Page {
                 let mut height = target(ctx);
                 let mut set = Vec::with_capacity(chunk.len());
                 for (i, cell) in chunk.iter().enumerate() {
-                    let slot = Rect::new(area.x + i as f32 * col + s.s2, y, col - s.s4, 0.);
+                    // The first column is where the table begins to be read.
+                    let place = if self.rtl { cols - 1 - i } else { i };
+                    let slot = Rect::new(area.x + place as f32 * col + s.s2, y, col - s.s4, 0.);
                     let align = alignments
                         .get(band * cols + i)
                         .copied()
@@ -329,6 +353,30 @@ pub struct MarkdownView {
     activated: Option<String>,
     toggled: Option<(usize, bool)>,
     clipboard: Option<Rc<RefCell<dyn Clipboard>>>,
+}
+
+/// The direction of the first letter in `block`. Code has none.
+fn first_strong(block: &Block) -> Option<Direction> {
+    fn of_inline(parts: &[Inline]) -> Option<Direction> {
+        parts.iter().find_map(|part| match part {
+            Inline::Text(text) => bidi::strong(text),
+            Inline::Code(_) => None,
+            Inline::Bold(inner) | Inline::Italic(inner) | Inline::Strike(inner) => of_inline(inner),
+            Inline::Link { label, .. } => of_inline(label),
+        })
+    }
+    match block {
+        Block::Heading { content, .. } => of_inline(content),
+        Block::Paragraph(parts) => of_inline(parts),
+        Block::Quote(blocks) => blocks.iter().find_map(first_strong),
+        Block::List { items, .. } => (items.iter())
+            .flat_map(|item| &item.blocks)
+            .find_map(first_strong),
+        Block::Table { headers, rows, .. } => (headers.iter())
+            .chain(rows.iter().flatten())
+            .find_map(|cell| of_inline(cell)),
+        Block::Rule | Block::Code { .. } => None,
+    }
 }
 
 /// Tag and source of every code block, in document order.
@@ -401,6 +449,17 @@ impl Setter<'_, '_> {
     }
 
     fn block(&mut self, block: &Block, x: f32, y: f32, w: f32) -> f32 {
+        // Markers, bars and columns stand on the side the words inside begin.
+        let outer = self.page.rtl;
+        if let Block::List { .. } | Block::Quote(_) | Block::Table { .. } = block {
+            self.page.rtl = first_strong(block).map_or(outer, Direction::is_rtl);
+        }
+        let height = self.set(block, x, y, w);
+        self.page.rtl = outer;
+        height
+    }
+
+    fn set(&mut self, block: &Block, x: f32, y: f32, w: f32) -> f32 {
         let ctx = self.ctx;
         let t = ctx.theme;
         let s = t.spacing;
@@ -431,7 +490,12 @@ impl Setter<'_, '_> {
                 let inner = self.blocks(blocks, x + side, y + s.s2, w - side * 2., s.s2);
                 let h = inner.max(line_row(text, ctx)) + s.s4;
                 if side > 0. {
-                    let bar = Rect::new(x, y, t.focus_width, h);
+                    let left = if self.page.rtl {
+                        x + w - t.focus_width
+                    } else {
+                        x
+                    };
+                    let bar = Rect::new(left, y, t.focus_width, h);
                     let under = [(Rect::new(x, y, w, h), p.surface_sunken), (bar, p.muted)];
                     // Below whatever the quoted blocks fill.
                     self.page.fills.splice(fill..fill, under);
@@ -490,7 +554,9 @@ impl Setter<'_, '_> {
             column = column.max(min);
         }
         let indent = column + s.s2;
-        let slot = |y: f32| Rect::new(area.x + indent, y, area.width - indent, 0.);
+        let rtl = self.page.rtl;
+        let left = if rtl { area.x } else { area.x + indent };
+        let slot = |y: f32| Rect::new(left, y, area.width - indent, 0.);
         let nests = area.width - indent >= self.narrowest();
         let (item_gap, block_gap) = match (tight, ctx.compact) {
             (true, false) => (s.s1, s.s1),
@@ -534,15 +600,26 @@ impl Setter<'_, '_> {
             self.page.first_line = outer.or(Some(middle));
             y = y.max(middle + row * 0.5);
             if let Some(hit) = hit {
-                let rect = Rect::new(area.x + column - min, middle - min * 0.5, min, min);
+                let left = if rtl {
+                    area.right() - column
+                } else {
+                    area.x + column - min
+                };
+                let rect = Rect::new(left, middle - min * 0.5, min, min);
                 self.page.hits[hit].0 = rect;
                 y = y.max(rect.bottom()).max(top + min);
             } else {
-                let marker = start.map_or_else(|| "•".to_owned(), |n| number(n, i));
+                let mut marker = start.map_or_else(|| "•".to_owned(), |n| number(n, i));
                 let w = width(&marker);
                 // Numbers line up on their last digit, bullets in the middle.
                 let side = if start.is_some() { 1. } else { 0.5 };
-                let x = area.x + (column - w) * side;
+                let x = if rtl {
+                    // The dot of a number stands on its left here.
+                    marker = bidi::on_side(&marker, Direction::RightToLeft);
+                    area.right() - column + (column - w) * (1. - side)
+                } else {
+                    area.x + (column - w) * side
+                };
                 self.page.fragments.push(Fragment {
                     rect: Rect::new(x, middle - row * 0.5, w, row),
                     style: Style::default(),

@@ -6,6 +6,7 @@
 
 mod families;
 pub(crate) mod file;
+pub(crate) mod mixed;
 pub use families::{
     FontError, FontFace, FontFamily, FontconfigEnv, find_family, fontconfig_dirs,
     installed_families, read_font_file, refresh_installed_families, scan_font_dirs,
@@ -16,10 +17,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::geometry::{Point, Size};
+use crate::text::bidi::has_rtl;
 use crate::ttf::{RasterGlyph, TrueTypeFont};
 use file::FontFile;
 
@@ -174,6 +177,7 @@ const MONO_CANDIDATES: &[&[&str]] = &[
 static FACES: [OnceLock<Option<TrueTypeFont>>; CANDIDATES.len()] =
     [const { OnceLock::new() }; CANDIDATES.len()];
 
+#[inline(always)] // As for `resolve`.
 fn face(index: usize) -> Option<&'static TrueTypeFont> {
     if index >= FACES.len() {
         // Even slots hold registered faces, odd slots hold system fallbacks.
@@ -235,6 +239,7 @@ pub fn has_system_truetype() -> bool {
     primary().is_some()
 }
 
+#[inline(always)] // Part of the loop over the letters of every plain text.
 fn resolve(ch: char, chain: &Chain) -> (usize, u16) {
     if let Some(head) = chain.head {
         if let Some(f) = face(head) {
@@ -884,6 +889,12 @@ pub struct ShapedGlyph {
     /// Position relative to the current pen, in logical pixels.
     pub offset: Point,
     hidden: bool,
+    /// Whether the system draws the cluster, not a glyph of the face.
+    native: bool,
+    /// The weight to imitate. Outside of words the face decides.
+    weight: FontWeight,
+    /// Not zero for the glyphs of a word that is drawn as one picture.
+    word: u32,
 }
 
 /// A line of glyphs with logical cluster associations.
@@ -905,7 +916,7 @@ type LineStyle = (u64, u32, FontWeight);
 
 #[derive(Default)]
 struct Lines {
-    runs: HashMap<LineStyle, HashMap<String, ShapedRun>>,
+    runs: HashMap<LineStyle, HashMap<String, Rc<ShapedRun>>>,
     glyphs: usize,
 }
 
@@ -913,16 +924,23 @@ thread_local! {
     static LINES: RefCell<Lines> = RefCell::new(Lines::default());
 }
 
-/// Shapes a single line. This implements left-to-right cluster mapping and pair
-/// kerning. Contextual substitutions and bidi reordering are not performed.
+/// Shapes a single line, whose glyphs come out from left to right. Letters of scripts written
+/// from right to left stand in the order of the eyes, joined and with their marks; the first
+/// letter of the text decides from which side the line runs. Other text is kerned pair by pair.
 #[must_use]
 pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
+    Rc::unwrap_or_clone(shared_run(text, font_size, weight))
+}
+
+/// [`shape_run`] without a copy of what is known already.
+pub(crate) fn shared_run(text: &str, font_size: f32, weight: FontWeight) -> Rc<ShapedRun> {
     let style = (tracking_key(), font_size.to_bits(), weight);
     let known = LINES.with_borrow(|lines| lines.runs.get(&style)?.get(text).cloned());
     if let Some(run) = known {
         return run;
     }
     let (run, host_measured) = shape_line(text, font_size, weight);
+    let run = Rc::new(run);
     // A measuring host keeps its own cache, and its answers may change as its fonts load.
     if !host_measured && text.len() <= MAX_CACHED_LINE {
         LINES.with_borrow_mut(|lines| {
@@ -944,6 +962,16 @@ pub fn shape_run(text: &str, font_size: f32, weight: FontWeight) -> ShapedRun {
 fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, bool) {
     #[cfg(test)]
     SHAPED_LINES.set(SHAPED_LINES.get() + 1);
+    if has_rtl(text) {
+        let (glyphs, host_measured) = mixed::shape_line(text, font_size, weight);
+        let width = glyphs.iter().map(|g| g.advance).sum();
+        return (ShapedRun { glyphs, width }, host_measured);
+    }
+    shape_plain(text, font_size, weight)
+}
+
+/// Shapes text whose glyphs stand in the order of its letters.
+fn shape_plain(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, bool) {
     let mut host_measured = false;
     let chain = Chain::current(weight);
     let spacing = CURRENT.get().3;
@@ -964,6 +992,9 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                 advance,
                 offset: Point::ZERO,
                 hidden: false,
+                native: false,
+                weight,
+                word: 0,
             });
             width += advance;
             start = end;
@@ -1000,6 +1031,9 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                         advance: advance * part,
                         offset: Point::ZERO,
                         hidden: false,
+                        native: true,
+                        weight,
+                        word: 0,
                     });
                     start = to;
                 }
@@ -1009,7 +1043,7 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
             }
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if needs_fallback(&text[start..end]) {
+        if plain_needs_fallback(&text[start..end]) {
             // A flag or ZWJ sequence has one advance, irrespective of how many
             // scalar values make up its source cluster.
             if let Some(GlyphBitmap::Color { advance, .. }) =
@@ -1024,6 +1058,9 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                     advance,
                     offset: Point::ZERO,
                     hidden: false,
+                    native: true,
+                    weight,
+                    word: 0,
                 });
                 width += advance;
                 previous = None;
@@ -1064,6 +1101,9 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                 offset: Point::new(kern, 0.),
                 advance,
                 hidden,
+                native: false,
+                weight,
+                word: 0,
             });
             width += advance;
         }
@@ -1095,6 +1135,8 @@ pub struct GlyphCacheStats {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum CacheKey {
     Mask(MaskKey),
+    /// Glyphs of a word with their places, in 64ths of a pixel.
+    Word(MaskKey, Arc<[(u16, i32, i32)]>),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Color {
         text: Arc<str>,
@@ -1129,6 +1171,9 @@ struct Cache {
 
 fn charge(key: &CacheKey, g: &GlyphBitmap) -> usize {
     let data = match (key, g) {
+        (CacheKey::Word(_, glyphs), GlyphBitmap::Mask(g)) => {
+            size_of::<RasterGlyph>() + g.coverage.capacity() + size_of_val::<[_]>(glyphs)
+        }
         (_, GlyphBitmap::Mask(g)) => size_of::<RasterGlyph>() + g.coverage.capacity(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         (CacheKey::Color { text, .. }, GlyphBitmap::Color { rgba, .. }) => {
@@ -1230,6 +1275,9 @@ pub(crate) struct RasterPlacement {
     pub x_px: f32,
     pub baseline_y_px: f32,
     pub raster: Arc<RasterGlyph>,
+    /// Tells this picture from every other one.
+    #[cfg(target_os = "macos")]
+    pub picture: u64,
 }
 
 #[cfg(target_os = "macos")]
@@ -1257,11 +1305,41 @@ pub(crate) fn shape_truetype_span(
     let px = (font_size * scale_factor).max(1.);
     let baseline =
         (line_height(font_size) * scale_factor + f.ascent_px(px) + f.descent_px(px)) * 0.5;
-    let run = shape_run(text, font_size, weight);
-    let mut out = Vec::with_capacity(run.glyphs.len());
+    let run = shared_run(text, font_size, weight);
+    place_glyphs(&run.glyphs, &chain, px, scale_factor, baseline, visible)
+}
+
+fn place_glyphs(
+    glyphs: &[ShapedGlyph],
+    chain: &Chain,
+    px: f32,
+    scale_factor: f32,
+    baseline: f32,
+    visible: Range<f32>,
+) -> Option<Vec<RasterPlacement>> {
+    let mut out = Vec::with_capacity(glyphs.len());
     let mut pen = 0.;
-    for g in run.glyphs {
+    let mut at = 0;
+    while let Some(g) = glyphs.get(at) {
         let x = pen * scale_factor;
+        if g.word != 0 {
+            // As much of a word as fits a picture of its own.
+            let mut width = 0.;
+            let mut end = at;
+            while glyphs.get(end).is_some_and(|next| {
+                next.word == g.word && (width < MAX_WORD_PX || next.advance == 0.)
+            }) {
+                width += glyphs[end].advance * scale_factor;
+                end += 1;
+            }
+            if x - px * 2. <= visible.end && x + width + px * 2. >= visible.start {
+                out.push(place_word(&glyphs[at..end], px, scale_factor, x, baseline)?);
+            }
+            pen += width / scale_factor;
+            at = end;
+            continue;
+        }
+        at += 1;
         if x > visible.end || x + g.advance * scale_factor < visible.start {
             pen += g.advance;
             continue;
@@ -1288,10 +1366,76 @@ pub(crate) fn shape_truetype_span(
             x_px: (pen + g.offset.x) * scale_factor,
             baseline_y_px: baseline + g.offset.y * scale_factor,
             raster,
+            #[cfg(target_os = "macos")]
+            picture: (key.face as u64) << 16 | u64::from(key.glyph_id),
         });
         pen += g.advance;
     }
     Some(out)
+}
+
+/// A number for the picture of a word, which no letter has.
+#[cfg(target_os = "macos")]
+fn picture_of(key: &CacheKey) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    key.hash(&mut hash);
+    hash.finish() | 1 << 63
+}
+
+/// Widest picture of a part of a word in physical pixels. The glyph pages of a graphics card hold
+/// it, and a longer word is drawn in several.
+const MAX_WORD_PX: f32 = 400.;
+
+fn place_word(
+    glyphs: &[ShapedGlyph],
+    px: f32,
+    scale_factor: f32,
+    x: f32,
+    baseline: f32,
+) -> Option<RasterPlacement> {
+    let first = &glyphs[0];
+    let mut pen = 0.;
+    let mut places = Vec::with_capacity(glyphs.len());
+    for g in glyphs {
+        if !g.hidden {
+            let part = |distance: f32| (distance * scale_factor * 64.).round() as i32;
+            places.push((g.glyph_id, part(pen + g.offset.x), part(-g.offset.y)));
+        }
+        pen += g.advance;
+    }
+    let key = MaskKey {
+        face: first.face_index,
+        glyph_id: 0,
+        px_tenths: (px * 10.).round() as u32,
+        weight: first.weight,
+    };
+    let key = CacheKey::Word(key, places.into());
+    let face = face(first.face_index)?;
+    let bitmap = cached(key.clone(), || {
+        let CacheKey::Word(key, places) = &key else {
+            return None;
+        };
+        let places: Vec<_> = places
+            .iter()
+            .map(|&(id, x, y)| (id, x as f32 / 64., y as f32 / 64.))
+            .collect();
+        let px = key.px_tenths as f32 / 10.;
+        let more = key.weight.extra_weight_px(px);
+        let picture = face.rasterize_word(&places, px, more);
+        Some(GlyphBitmap::Mask(Arc::new(picture)))
+    })?;
+    match bitmap {
+        GlyphBitmap::Mask(raster) => Some(RasterPlacement {
+            x_px: x,
+            baseline_y_px: baseline,
+            raster,
+            #[cfg(target_os = "macos")]
+            picture: picture_of(&key),
+        }),
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        GlyphBitmap::Color { .. } => None,
+    }
 }
 
 /// Line height in logical pixels for a given font size.
@@ -1304,8 +1448,15 @@ pub fn line_height(font_size: f32) -> f32 {
 #[must_use]
 pub fn measure_text(text: &str, font_size: f32, weight: FontWeight) -> Size {
     let width = crate::platform::portable::width(text, font_size, weight)
-        .unwrap_or_else(|| shape_run(text, font_size, weight).width);
+        .unwrap_or_else(|| shared_run(text, font_size, weight).width);
     Size::new(width, line_height(font_size))
+}
+
+/// A line that needs more than a sum of widths to find a letter.
+fn line_of(text: &str, font_size: f32, weight: FontWeight) -> crate::text::TextLayout {
+    // One line, whatever the text says.
+    let text = text.replace(['\n', '\r'], " ");
+    crate::text::TextLayout::single_line(&text, font_size, weight)
 }
 
 /// Returns the horizontal offset in logical pixels for the cursor before `char_index`.
@@ -1315,10 +1466,13 @@ pub fn char_x_offset(text: &str, char_index: usize, font_size: f32, weight: Font
         .char_indices()
         .nth(char_index)
         .map_or(text.len(), |(i, _)| i);
+    if has_rtl(text) {
+        return line_of(text, font_size, weight).x_for_byte(0, byte);
+    }
     if let Some(n) = crate::platform::portable::width(&text[..byte], font_size, weight) {
         return n;
     }
-    shape_run(text, font_size, weight)
+    shared_run(text, font_size, weight)
         .glyphs
         .iter()
         .take_while(|g| g.cluster.end <= byte)
@@ -1329,6 +1483,10 @@ pub fn char_x_offset(text: &str, char_index: usize, font_size: f32, weight: Font
 /// Maps a logical pixel offset to the nearest grapheme boundary as a character index.
 #[must_use]
 pub fn hit_test_x(text: &str, x: f32, font_size: f32, weight: FontWeight) -> usize {
+    if has_rtl(text) {
+        let at = line_of(text, font_size, weight).hit_test(Point::new(x, 0.));
+        return text[..at.byte].chars().count();
+    }
     if let Some(total) = crate::platform::portable::width(text, font_size, weight) {
         if x >= total {
             return text.chars().count();
@@ -1354,7 +1512,7 @@ pub fn hit_test_x(text: &str, x: f32, font_size: f32, weight: FontWeight) -> usi
         }
         return text[..edges[lo]].chars().count();
     }
-    let run = shape_run(text, font_size, weight);
+    let run = shared_run(text, font_size, weight);
     let mut pen = 0.;
     for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
         let left = pen;
@@ -1459,15 +1617,11 @@ mod tests {
 fn core_text_color_is_blended_onto_canvas() {
     let mut image = crate::Pixmap::new(240, 64, 2.);
     let draw = |image: &mut crate::Pixmap| {
-        draw_fallback_line(
-            &mut image.canvas(),
-            "🚀 Hello 世界",
-            Point::new(0., 0.),
-            24.,
-            FontWeight::Regular,
-            crate::Color::rgba(255, 255, 255, 255),
-            2.,
-        )
+        let text = "🚀 Hello 世界";
+        let ink = crate::Color::rgba(255, 255, 255, 255);
+        let mut canvas = image.canvas();
+        canvas.draw_text(text, Point::new(0., 0.), 24., FontWeight::Regular, ink);
+        needs_fallback(text)
     };
     assert!(draw(&mut image));
     assert!(
@@ -1494,10 +1648,29 @@ fn joining(_: &str) -> bool {
     false
 }
 
+/// Whether the system draws parts of a line that has letters from right to left.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn is_mixed(text: &str) -> bool {
+    let run = shape_run(text, 16., FontWeight::Regular);
+    run.glyphs.iter().any(|g| g.native)
+}
+
 /// Whether a line holds emoji for the color font of the system.
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn needs_fallback(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
+    if has_rtl(text) {
+        return is_mixed(text);
+    }
+    plain_needs_fallback(text)
+}
+
+/// [`needs_fallback`] of text without letters from right to left.
+#[cfg(target_os = "linux")]
+fn plain_needs_fallback(text: &str) -> bool {
     if text.is_ascii() {
         return false;
     }
@@ -1540,6 +1713,18 @@ fn native_bitmap(text: &str, px: f32, _: FontWeight, _: [u8; 3]) -> Option<Glyph
 #[cfg(target_os = "macos")]
 #[must_use]
 pub fn needs_fallback(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
+    if has_rtl(text) {
+        return is_mixed(text);
+    }
+    plain_needs_fallback(text)
+}
+
+/// [`needs_fallback`] of text without letters from right to left.
+#[cfg(target_os = "macos")]
+fn plain_needs_fallback(text: &str) -> bool {
     if text.is_ascii() {
         return false;
     }
@@ -1609,6 +1794,88 @@ pub(crate) enum FallbackPiece<'a> {
         /// Shared RGBA bitmap.
         data: Arc<crate::scene::ImageData>,
     },
+    /// Glyphs whose places count from the origin of the line.
+    Glyphs(Vec<RasterPlacement>),
+}
+
+/// The physical pixel row of the baseline of a line at `top`, before rounding.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn system_baseline(top: f32, font_size: f32, weight: FontWeight, scale: f32) -> f32 {
+    let px = font_size * scale;
+    (top + line_height(font_size) * 0.5) * scale
+        + Chain::current(weight)
+            .head
+            .or_else(primary)
+            .and_then(face)
+            .map_or(px * 0.35, |f| (f.ascent_px(px) + f.descent_px(px)) * 0.5)
+}
+
+/// The parts of a line whose letters stand in another order than its glyphs.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn mixed_pieces(
+    text: &str,
+    origin: Point,
+    font_size: f32,
+    weight: FontWeight,
+    color: crate::Color,
+    scale: f32,
+) -> Option<Vec<FallbackPiece<'static>>> {
+    let run = shared_run(text, font_size, weight);
+    let chain = Chain::current(weight);
+    let px = (font_size * scale).max(1.);
+    let own = face(chain.head.or_else(primary)?)?;
+    let baseline = (line_height(font_size) * scale + own.ascent_px(px) + own.descent_px(px)) * 0.5;
+    let system = system_baseline(origin.y, font_size, weight, scale);
+    let mut pieces = Vec::new();
+    let mut pen = 0.;
+    let mut rest = run.glyphs.as_slice();
+    while let Some(first) = rest.first() {
+        let mut range = first.cluster.clone();
+        let mut count = 1;
+        for (before, next) in rest.iter().zip(&rest[1..]) {
+            let together = if first.native {
+                let joined = |g: &ShapedGlyph| joining(&text[g.cluster.clone()]);
+                next.native && joined(before) && joined(next)
+            } else {
+                !next.native
+            };
+            if !together {
+                break;
+            }
+            range = range.start.min(next.cluster.start)..range.end.max(next.cluster.end);
+            count += 1;
+        }
+        let (part, after) = rest.split_at(count);
+        if first.native {
+            let ink = [color.r, color.g, color.b];
+            if let Some(GlyphBitmap::Color {
+                width,
+                height,
+                bearing_x,
+                bearing_y,
+                rgba,
+                ..
+            }) = native_bitmap(&text[range], font_size * scale, weight, ink)
+            {
+                let rect = crate::Rect::new(
+                    (((origin.x + pen) * scale).round() + bearing_x as f32) / scale,
+                    (system.round() - bearing_y as f32) / scale,
+                    width as f32 / scale,
+                    height as f32 / scale,
+                );
+                pieces.push(FallbackPiece::Bitmap { rect, data: rgba });
+            }
+        } else {
+            let mut placed = place_glyphs(part, &chain, px, scale, baseline, f32::MIN..f32::MAX)?;
+            for glyph in &mut placed {
+                glyph.x_px += pen * scale;
+            }
+            pieces.push(FallbackPiece::Glyphs(placed));
+        }
+        pen += part.iter().map(|g| g.advance).sum::<f32>();
+        rest = after;
+    }
+    Some(pieces)
 }
 
 /// Splits a fallback line into pieces. `None` when the ordinary TrueType path should be used.
@@ -1623,6 +1890,9 @@ pub(crate) fn fallback_pieces(
 ) -> Option<Vec<FallbackPiece<'_>>> {
     if !needs_fallback(text) || !scale.is_finite() || scale <= 0. {
         return None;
+    }
+    if has_rtl(text) {
+        return mixed_pieces(text, origin, font_size, weight, color, scale);
     }
     let px = font_size * scale;
     let mut spans = Vec::new();
@@ -1669,12 +1939,7 @@ pub(crate) fn fallback_pieces(
             ..
         }) = glyph
         {
-            let baseline = (origin.y + line_height(font_size) * 0.5) * scale
-                + Chain::current(weight)
-                    .head
-                    .or_else(primary)
-                    .and_then(face)
-                    .map_or(px * 0.35, |f| (f.ascent_px(px) + f.descent_px(px)) * 0.5);
+            let baseline = system_baseline(origin.y, font_size, weight, scale);
             let rect = crate::Rect::new(
                 ((x * scale).round() + bearing_x as f32) / scale,
                 (baseline.round() - bearing_y as f32) / scale,
@@ -1696,7 +1961,7 @@ pub(crate) fn fallback_pieces(
 /// false without painting when the ordinary TrueType renderer should take over.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn draw_fallback_line(
-    canvas: &mut impl crate::paint::TextSink,
+    canvas: &mut crate::paint::Raster<'_>,
     text: &str,
     origin: Point,
     font_size: f32,
@@ -1710,11 +1975,13 @@ pub(crate) fn draw_fallback_line(
     for piece in pieces {
         match piece {
             FallbackPiece::Bitmap { rect, data } => {
-                canvas.draw_shared_image(&data, rect, f32::from(color.a) / 255.);
+                let opacity = f32::from(color.a) / 255.;
+                canvas.draw_image(&data, rect, rect, crate::CornerRadii::ZERO, opacity);
             }
             FallbackPiece::Text { span, x } => {
                 canvas.draw_text(span, Point::new(x, origin.y), font_size, weight, color);
             }
+            FallbackPiece::Glyphs(glyphs) => canvas.paint_glyphs(&glyphs, origin, color),
         }
     }
     true
