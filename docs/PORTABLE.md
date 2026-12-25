@@ -173,6 +173,10 @@ owns its own bundle identity, launcher assets and release credentials.
   because some composition events cannot be canceled. The DOM mirror exposes
   widget semantics. It is separate from static pages, where links and forms
   have built-in browser behavior.
+- Words from dictation stay in the editor until a key, a finger or the focus ends
+  them, and only what the phone changed about them reaches the widget. Clearing
+  the editor after each event would write every word again when the phone
+  corrects itself.
 
 ## Serve it with a policy
 

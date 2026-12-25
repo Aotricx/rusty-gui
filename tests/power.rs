@@ -58,3 +58,39 @@ fn holds_are_independent() {
         drop(b);
     }
 }
+
+/// A hold for a closed lid is either listed as one or refused with a reason, never pretended.
+#[test]
+fn a_lid_hold_is_real_or_refused_with_a_reason() {
+    let reason = format!("rusty-gui lid test {}", std::process::id());
+    match KeepAwake::acquire_lid(&reason) {
+        Ok(_hold) => assert!(is_listed(&reason)),
+        Err(e) => assert!(
+            e.to_string().len() > "keep-awake unavailable: ".len(),
+            "{e}"
+        ),
+    }
+}
+
+/// The reading agrees with the system's own tool, and makes sense everywhere else.
+#[test]
+fn the_supply_says_what_the_computer_runs_on() {
+    let Some(supply) = rusty_gui::platform::power::supply() else {
+        return;
+    };
+    assert!(supply.percent.is_none_or(|p| p <= 100));
+    assert!(supply.battery || supply.percent.is_none(), "{supply:?}");
+    if cfg!(target_os = "macos") {
+        let told = std::process::Command::new("/usr/bin/pmset")
+            .args(["-g", "batt"])
+            .output()
+            .expect("pmset");
+        let told = String::from_utf8_lossy(&told.stdout).into_owned();
+        assert_eq!(
+            supply.on_battery,
+            told.contains("'Battery Power'"),
+            "{told}"
+        );
+        assert_eq!(supply.battery, told.contains("InternalBattery"), "{told}");
+    }
+}

@@ -9,7 +9,7 @@
 //! | Legacy MAC (OTP only) | [`sha1`], [`Sha1`], [`hmac_sha1`], [`hotp`], [`totp`], [`TotpSecret`], [`base32_decode`] |
 //! | Key agreement | [`X25519SecretKey`], [`X25519PublicKey`] (RFC 7748, SPKI/PKCS#8 DER) |
 //! | MAC / KDF | [`hmac_sha256`], [`hkdf_extract`], [`hkdf_expand`], [`hkdf_sha256`] |
-//! | AEAD | [`Aes256Gcm`], [`aes256_gcm_seal`], [`aes256_gcm_open`] |
+//! | AEAD | [`Aes256Gcm`], [`aes256_gcm_seal`], [`aes256_gcm_open`], [`aes128_gcm_seal`], [`aes128_gcm_open`] |
 //! | Curves | [`P256SecretKey`], [`P256PublicKey`] (ECDSA, ECDH, SPKI/raw/JWK), [`Ed25519PublicKey`] |
 //! | Randomness | [`SecureRandom`], [`OsRandom`], [`TestRandom`] |
 //! | Codecs | [`base64url_encode`], [`base64url_decode`], [`hex_encode`], [`hex_decode`] |
@@ -51,7 +51,10 @@ pub use deflate::{
     adler32, crc32, deflate, gzip_decode, gzip_encode, inflate, zlib_decode, zlib_encode,
 };
 pub use ed25519::Ed25519PublicKey;
-pub use gcm::{Aes256Gcm, GCM_NONCE_LEN, GCM_TAG_LEN, aes256_gcm_open, aes256_gcm_seal};
+pub use gcm::{
+    Aes256Gcm, GCM_NONCE_LEN, GCM_TAG_LEN, aes128_gcm_open, aes128_gcm_seal, aes256_gcm_open,
+    aes256_gcm_seal,
+};
 pub use hash::{
     Sha256, Sha512, hkdf_expand, hkdf_extract, hkdf_sha256, hmac_sha256, sha256, sha512,
 };
