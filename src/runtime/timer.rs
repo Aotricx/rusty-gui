@@ -519,7 +519,7 @@ impl TimerThread {
             .len()
     }
 
-    /// Stops the timer thread and joins it cleanly without waiting for pending future deadlines.
+    /// Stops the timer and joins its thread unless called from a timer callback.
     pub fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
         {
@@ -540,7 +540,7 @@ impl TimerThread {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(h) = handle {
-            let _ = h.join();
+            super::join_other_thread(h);
         }
     }
 }

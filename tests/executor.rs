@@ -598,3 +598,24 @@ fn a_stopped_timer_rejects_late_requests() {
     );
     assert_eq!(timer.active_count(), 0);
 }
+
+#[test]
+fn workers_can_shut_down_their_own_runtime() {
+    let executor = Arc::new(Executor::with_workers(1));
+    let worker = executor.clone();
+    let (done, result) = mpsc::channel();
+    executor.spawn(async move {
+        worker.shutdown();
+        let _ = done.send(());
+    });
+    assert!(result.recv().is_ok());
+
+    let timer = Arc::new(TimerThread::new());
+    let worker = timer.clone();
+    let (done, result) = mpsc::channel();
+    timer.schedule_after(Duration::ZERO, move |_| {
+        worker.shutdown();
+        let _ = done.send(());
+    });
+    assert!(result.recv().is_ok());
+}
