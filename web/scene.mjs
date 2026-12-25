@@ -65,6 +65,46 @@ export function renderer(ctx,decode,paintings) {
         bytes+=rgba.byteLength;
         return canvas;
     }
+    // A shadow is blurred once, as a small one. Its corners are then copied and its sides drawn out
+    // between them. To blur a large one again for each frame costs a page without a graphics chip more
+    // than everything else in it. Returns false for one too small to be put together like this.
+    const shades=new Map();
+    function shade(scale,f,color) {
+        const [dx,dy,blur,spread]=[16,17,18,19].map(n=>f(n)*scale);
+        const left=Math.round(f(6)*scale+dx-spread), right=Math.round((f(6)+f(8))*scale+dx+spread);
+        const top=Math.round(f(7)*scale+dy-spread), bottom=Math.round((f(7)+f(9))*scale+dy+spread);
+        const radii=[10,11,12,13].map(n=>Math.min((right-left)/2,(bottom-top)/2,Math.max(0,f(n)*scale+spread)));
+        // A blur of n has the standard deviation n/2. Nothing is seen of it beyond three of those.
+        const reach=Math.ceil(blur*1.5)+2, side=2*reach+Math.ceil(Math.max(...radii)), size=2*side+2;
+        if(!(blur>0) || right-left<2*(side-reach)+2 || bottom-top<2*(side-reach)+2 || size>2048) return false;
+        const key=[color,blur,...radii].join();
+        let small=shades.get(key);
+        shades.delete(key);
+        if(!small) {
+            small=document.createElement('canvas');
+            small.width=small.height=size;
+            const pen=small.getContext('2d');
+            if(!pen?.roundRect) return false;
+            pen.shadowColor=css(color);pen.shadowBlur=blur;
+            // The shape itself stays outside of the picture.
+            pen.shadowOffsetX=2*size;
+            pen.beginPath();
+            pen.roundRect(reach-2*size,reach,size-2*reach,size-2*reach,radii);
+            pen.fill();
+            if(shades.size>=16)shades.delete(shades.keys().next().value);
+        }
+        shades.set(key,small);
+        const cut=(from,to)=>[[from-reach,side,0],[from-reach+side,to-from+2*(reach-side),side],[to+reach-side,side,side+2]];
+        // The middle lies under what throws the shadow, unless that is far away from it.
+        const hidden=spread+Math.max(Math.abs(dx),Math.abs(dy))<=reach;
+        ctx.setTransform(1,0,0,1,0,0);
+        ctx.imageSmoothingEnabled=false;
+        cut(left,right).forEach(([x,w,sx],i)=>cut(top,bottom).forEach(([y,h,sy],k)=>{
+            if(i===1&&k===1&&hidden||!w||!h)return;
+            ctx.drawImage(small,sx,sy,i===1?2:side,k===1?2:side,x,y,w,h);
+        }));
+        return true;
+    }
     // With `keep` it paints over what is there, without the background of the stream.
     return function paint(buffer,ptr,len,scale,api,systemPalette,keep=false) {
         const view=new DataView(buffer,ptr,len);
@@ -130,9 +170,14 @@ export function renderer(ctx,decode,paintings) {
                     if(palette)break;
                     ctx.save();
                     path();ctx.rect(f(2),f(3),f(4),f(5));ctx.clip('evenodd');
-                    ctx.shadowColor=css(u(14));ctx.shadowBlur=scale*f(18);
-                    ctx.shadowOffsetX=scale*f(16);ctx.shadowOffsetY=scale*f(17);
-                    path(-f(19));ctx.fillStyle=css(0xff000000);ctx.fill();ctx.restore();
+                    if(!shade(scale,f,u(14))){
+                        ctx.shadowColor=css(u(14));ctx.shadowBlur=scale*f(18);
+                        // What throws it stays out of the picture, or a spread one shows its black edge.
+                        const far=ctx.canvas.width/scale+f(6)+f(8)+100;
+                        ctx.shadowOffsetX=scale*(f(16)+far);ctx.shadowOffsetY=scale*f(17);
+                        ctx.translate(-far,0);path(-f(19));ctx.fillStyle=css(0xff000000);ctx.fill();
+                    }
+                    ctx.restore();
                     break;
                 }
                 case 3:
