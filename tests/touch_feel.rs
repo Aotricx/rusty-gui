@@ -456,6 +456,27 @@ fn on_an_iphone_a_held_finger_moves_the_caret_under_a_magnifier() {
     assert_eq!(f.app.touch_info(0), 5., "then the menu to paste");
 }
 
+/// In an empty field there is no place to take the caret to.
+#[test]
+fn on_android_the_caret_gets_a_handle_only_where_there_is_text() {
+    for text in ["alpha", ""] {
+        let mut f = Finger::new(TextBox::new().with_value(text), TouchFeel::Android);
+        let node = f.app.host.layout();
+        let y = node.content_bounds.unwrap_or(node.bounds).center().y;
+        // The tip of the handle is a spot of 10 by 10.
+        let side = 10f32.to_le_bytes();
+        let handles = |f: &Finger<TextBox>| {
+            let words: Vec<_> = f.app.data().chunks_exact(4).collect();
+            words.windows(2).any(|w| w[0] == side && w[1] == side)
+        };
+        assert!(!handles(&f));
+        f.tap(60., y);
+        f.wait(3);
+        assert!(f.app.caret().is_some());
+        assert_eq!(handles(&f), !text.is_empty(), "{text:?}");
+    }
+}
+
 /// The first tap only brings the keyboard. The next one at the same place asks to paste.
 #[test]
 fn on_an_iphone_the_tap_that_opens_the_keyboard_opens_no_menu() {

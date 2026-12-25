@@ -7,10 +7,14 @@
 
 use super::file::wipe;
 use super::{KeyStore, KeyStoreError, check_key};
-use std::io::Write;
+use crate::platform::helper;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 const TOOL: &str = "/usr/bin/security";
+/// How long a person may take to answer when macOS asks for the Keychain's password. Where there
+/// is no login Keychain or nobody at the computer, the tool would wait for ever.
+const WAIT: Duration = Duration::from_secs(120);
 /// The tool reads commands into a buffer of 4096 bytes.
 const LINE_MAX: usize = 4000;
 // Exit statuses: the low byte of the OSStatus.
@@ -59,30 +63,18 @@ pub(super) fn run_lines(lines: &str) -> Result<Output, KeyStoreError> {
     if lines.lines().any(|line| line.len() > LINE_MAX) {
         return Err(KeyStoreError::InvalidKey);
     }
-    let mut child = Command::new(TOOL)
-        .arg("-i")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| unavailable(&e))?;
-    // The tool answers each line with little text, so the pipes cannot fill up on each other.
-    let written = child
-        .stdin
-        .take()
-        .map_or(Ok(()), |mut pipe| pipe.write_all(lines.as_bytes()));
-    let output = child.wait_with_output().map_err(|e| unavailable(&e))?;
-    written.map_err(|e| unavailable(&e))?;
-    Ok(output)
+    let mut tool = Command::new(TOOL);
+    tool.arg("-i").stdout(Stdio::null()).stderr(Stdio::piped());
+    helper::run(&mut tool, lines.as_bytes(), WAIT).map_err(|e| unavailable(&e))
 }
 
 /// Runs one command whose arguments are no secret.
 pub(super) fn run(args: &[&str]) -> Result<Output, KeyStoreError> {
-    Command::new(TOOL)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| unavailable(&e))
+    let mut tool = Command::new(TOOL);
+    tool.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    helper::run(&mut tool, b"", WAIT).map_err(|e| unavailable(&e))
 }
 
 /// Removes a generic password. The tool may do so whichever program saved it.

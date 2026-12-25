@@ -88,6 +88,25 @@ fn tell(c: &Conn, window: Xid, id: &str) {
     unsafe { (c.x.XFlush)(c.display) };
 }
 
+/// Asks for the display until it answers, for five seconds. One that is only just starting, as at
+/// login or on a busy computer, or that starts over turns programs away for a moment, and a
+/// program that gives up then is gone before the person saw it. Without a display to ask for
+/// there is nothing to wait for.
+pub(super) fn until_answered<T>(
+    named: bool,
+    mut ask: impl FnMut() -> Option<T>,
+    mut wait: impl FnMut(Duration),
+) -> Option<T> {
+    const STEP: Duration = Duration::from_millis(50);
+    for _ in 0..if named { 100 } else { 0 } {
+        if let Some(display) = ask() {
+            return Some(display);
+        }
+        wait(STEP);
+    }
+    ask()
+}
+
 /// How far the desktop is with taking over a display that has just started.
 #[derive(Clone, Copy, PartialEq)]
 enum Desktop {
@@ -229,6 +248,24 @@ mod tests {
         // A desktop without a window manager, or one that never answers, does not stop it.
         assert_eq!(looks(&[], Missing), 2000);
         assert_eq!(looks(&[Missing], There), 505);
+    }
+
+    #[test]
+    fn a_program_opens_although_the_display_turned_it_away_at_first() {
+        let start = |named, answers_after| {
+            let (mut asked, mut waited) = (0, Duration::ZERO);
+            let ask = || {
+                asked += 1;
+                (asked > answers_after).then_some(())
+            };
+            let opened = until_answered(named, ask, |time| waited += time).is_some();
+            (opened, waited.as_millis())
+        };
+        assert_eq!(start(true, 0), (true, 0));
+        assert_eq!(start(true, 40), (true, 2_000));
+        assert_eq!(start(true, u32::MAX), (false, 5_000));
+        // A terminal without a desktop hears at once that there is none.
+        assert_eq!(start(false, u32::MAX), (false, 0));
     }
 
     #[test]

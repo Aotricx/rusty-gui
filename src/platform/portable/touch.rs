@@ -1304,7 +1304,9 @@ impl<W: Widget> PortableHost<W> {
         };
     }
     fn show_caret_handle(&mut self) {
-        if self.touch.feel == TouchFeel::Android {
+        // Without text there is no other place for it.
+        let empty = self.part().is_some_and(|part| part.text.is_empty());
+        if self.touch.feel == TouchFeel::Android && !empty {
             self.touch.until = Some(self.touch.clock + 4000.);
             self.dirty = true;
         }
