@@ -439,27 +439,7 @@ impl TimerThread {
         deadline: Instant,
         callback: impl FnOnce(Instant) + Send + 'static,
     ) -> TimerId {
-        let (id, should_wake) = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if self.inner.stopping.load(Ordering::Acquire) {
-                return TimerId::DISABLED;
-            }
-            let prev_earliest = state.queue.next_deadline();
-            let id = state.queue.schedule_at(deadline, callback);
-            let earlier = match prev_earliest {
-                None => true,
-                Some(prev) => deadline < prev,
-            };
-            (id, earlier)
-        };
-        if should_wake {
-            self.inner.wakeup.notify_one();
-        }
-        id
+        self.schedule(deadline, |queue| queue.schedule_at(deadline, callback))
     }
 
     /// Schedules a repeating callback starting at `first_deadline` every `interval`.
@@ -468,6 +448,16 @@ impl TimerThread {
         first_deadline: Instant,
         interval: Duration,
         callback: impl FnMut(Instant) -> bool + Send + 'static,
+    ) -> TimerId {
+        self.schedule(first_deadline, |queue| {
+            queue.schedule_repeating(first_deadline, interval, callback)
+        })
+    }
+
+    fn schedule(
+        &self,
+        deadline: Instant,
+        register: impl FnOnce(&mut TimerQueue) -> TimerId,
     ) -> TimerId {
         let (id, should_wake) = {
             let mut state = self
@@ -479,12 +469,10 @@ impl TimerThread {
                 return TimerId::DISABLED;
             }
             let prev_earliest = state.queue.next_deadline();
-            let id = state
-                .queue
-                .schedule_repeating(first_deadline, interval, callback);
+            let id = register(&mut state.queue);
             let earlier = match prev_earliest {
                 None => true,
-                Some(prev) => first_deadline < prev,
+                Some(prev) => deadline < prev,
             };
             (id, earlier)
         };
