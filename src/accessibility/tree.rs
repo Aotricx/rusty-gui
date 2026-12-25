@@ -266,6 +266,7 @@ impl AccessibilityTree {
             let root = std::ptr::eq(node, root_ptr);
             let hidden = node.semantics.as_ref().is_some_and(|s| s.states.hidden)
                 || (is_layout_only(node) && !root)
+                || (resolved.access_role == AccessRole::ScrollArea && node.bounds.is_empty())
                 || !(walk.usable || root || resolved.live != LivePoliteness::Off);
             resolved.viewport = match node.role {
                 crate::WidgetRole::Overlay => None,
