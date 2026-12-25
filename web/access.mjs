@@ -1,80 +1,224 @@
-// Keep live DOM identities across paints so assistive focus survives updates.
-const roles = {StaticText:'', TextBox:'textbox',MultilineTextBox:'textbox',SearchBox:'searchbox',
-    ListBoxOption:'option',ScrollArea:'group',Terminal:'log',Image:'img',Document:'document'};
+// The application as a screen reader and other help of the system find it: an element for each
+// control and text, in the same place and order, inside of what it belongs to. Elements stay the same
+// across paints, so that whoever stands on one keeps standing there.
+const roles={StaticText:null,TextBox:'textbox',MultilineTextBox:'textbox',SearchBox:'searchbox',ListBoxOption:'option',
+    ScrollArea:'group',Terminal:'log',Image:'img',Document:'document',AlertDialog:'alertdialog'};
+// What may hold others. In everything else a browser hides what is inside of it.
+const holders=/^(Group|List|ListBox|ListItem|Menu|MenuBar|TabList|TabPanel|Dialog|AlertDialog|Table|Row|Cell|Tree|Toolbar|ScrollArea|Document|Status|Alert)$/;
+// These mean something only inside of the other. A browser drops one that stands alone.
+const homes={ListItem:['List'],ListBoxOption:['ListBox'],MenuItem:['Menu','MenuBar'],TreeItem:['Tree'],Row:['Table'],
+    Cell:['Row'],ColumnHeader:['Row']};
+const states=['checked','selected','expanded','pressed'];
+// Which of them each role may have.
+const fitting={checkbox:['checked'],switch:['checked'],radio:['checked'],menuitem:['expanded'],option:['selected','checked'],
+    tab:['selected'],row:['selected','expanded'],cell:['selected'],treeitem:['selected','expanded','checked'],
+    button:['pressed','expanded'],combobox:['expanded'],link:['expanded']};
+const field=/^(TextBox|MultilineTextBox|SearchBox)$/;
+export {field};
+
 // `trusted` rejects synthetic events when the mount asks for trusted input only. `say` receives what
-// a screen reader has to hear without going there: news, and whether it may interrupt.
-export function accessibility(tree,send,trusted=()=>true,say=()=>{}) {
-    const live = new Map();
+// a screen reader has to hear without going there: news, and whether it may interrupt. `met` is called
+// when a screen reader acts here. Nobody else can: the elements take no pointer.
+export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) {
+    const live=new Map(), views=new Map();
     // What each live node said last. What stands there from the start is no news.
-    let news;
+    let news, moving=false;
     function attr(el,name,value) {
         if(value==null) { if(el.hasAttribute(name))el.removeAttribute(name); }
         else if(el.getAttribute(name)!==String(value))el.setAttribute(name,value);
     }
-    return function sync(nodes) {
-        const keep = new Set();
-        const ordered = [], said = new Map(), fresh = new Map();
-        for (const n of nodes) {
-            keep.add(n.id);
-            let el=live.get(n.id);
-            if(!el){
-                el=document.createElement('div');
-                live.set(n.id,el);
-                el.addEventListener('click',event=>{if(trusted(event))send(16,0,0,n.id);});
-                el.addEventListener('focus',event=>{if(trusted(event))send(21,0,0,n.id);});
-                el.addEventListener('keydown',event=>{
-                    if(trusted(event)&&(event.key==='Enter'||event.key===' ')) {
-                        event.preventDefault();event.stopPropagation();send(16,0,0,n.id);
-                    }
-                });
+    function place(el,x,y,w,h) {
+        const box=[x,y,w,h].join(',');
+        if(el.dataset.box===box)return;
+        el.dataset.box=box;
+        Object.assign(el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+    }
+    function make(n) {
+        const el=document.createElement('div');
+        const act=(event,kind)=>{
+            if(!trusted(event)||event.target!==el)return;
+            met();send(kind,0,0,n.id);
+        };
+        el.addEventListener('click',event=>act(event,16));
+        // Only what the page itself did not move here.
+        el.addEventListener('focus',event=>{if(!moving)act(event,21);});
+        el.addEventListener('keydown',event=>{
+            if(event.target!==el||!trusted(event)||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey)return;
+            // A swipe up or down on a slider arrives as an arrow key.
+            const slide=el.getAttribute('role')==='slider'&&{ArrowUp:26,ArrowRight:26,ArrowDown:27,ArrowLeft:27}[event.key];
+            if(slide)act(event,slide);
+            // The application has the keyboard elsewhere, but the person stands here.
+            else if((event.key==='Enter'||event.key===' ')&&sync.focused!==n.id)act(event,16);
+            else return;
+            event.preventDefault();event.stopPropagation();
+        });
+        return el;
+    }
+    // An area that scrolls. A screen reader that goes on past its edge asks the browser to scroll
+    // there, and the application does it instead.
+    function area(key,[x,y,w,h]) {
+        let el=views.get(key);
+        if(!el){
+            el=document.createElement('div');
+            // Keeps room below, so that the area can stand at its beginning.
+            el.floor=document.createElement('div');
+            el.floor.dataset.stays=1;
+            Object.assign(el.floor.style,{position:'absolute',width:'1px',height:'1px'});
+            el.append(el.floor);
+            views.set(key,el);
+            el.addEventListener('scroll',()=>{
+                const dx=el.scrollLeft-el.base[0], dy=el.scrollTop-el.base[1];
+                if(Math.hypot(dx,dy)<1)return;
+                rest(el);met();
+                const [x,y,w,h]=el.view;
+                for(const [kind,a,b] of [[5,0,0],[4,dx,dy],[6,0,0]])send(kind,x+w/2,y+h/2,a,b);
+            });
+        }
+        el.view=[x,y,w,h];
+        return el;
+    }
+    function rest(el){[el.scrollLeft,el.scrollTop]=el.base;}
+    /** Puts `list` into `el` in this order. */
+    function fill(el,list) {
+        const past=at=>{while(at?.dataset.stays)at=at.nextSibling;return at;};
+        let at=past(el.firstChild);
+        for(const child of list) {
+            if(child===at)at=past(child.nextSibling);
+            else el.insertBefore(child,at);
+        }
+        while(at){const next=at.nextSibling;if(!at.dataset.stays)at.remove();at=next;}
+    }
+    function sync(nodes) {
+        const rows=new Map(), top={el:tree,x:0,y:0,parts:[]};
+        const said=new Map(), fresh=new Map(), used=new Set();
+        const full=new Set(nodes.map(n=>n.in)), rowed=nodes.some(n=>n.role==='Row');
+        const inside=(row,homes)=>{
+            let up=row.up;
+            while(up?.n&&/^(Group|ScrollArea)$/.test(up.n.role))up=up.up;
+            return homes.includes(up?.n?.role);
+        };
+        for(const n of nodes) {
+            const up=rows.get(n.in);
+            if(n.live){
+                said.set(n.id,n.news);
+                if(news&&n.news&&news.get(n.id)!==n.news)fresh.set(n.live,[...fresh.get(n.live)??[],n.news]);
             }
-            ordered.push(el);
-            const heading=n.role.startsWith('Heading');
-            const role=heading?'heading':roles[n.role]??n.role.toLowerCase();
-            attr(el,'role',role||null);
+            // What only repeats the control it is in, and frames that say nothing.
+            const holds=holders.test(n.role);
+            const plain=n.hush&&(!holds||/^(Group|ScrollArea)$/.test(n.role)||!full.has(n.id));
+            if(plain||(!n.label&&!n.value&&!n.interactive&&/^(Group|StaticText|Separator|Image|ScrollArea)$/.test(n.role))){
+                rows.set(n.id,up);
+                continue;
+            }
+            let holder=up??top;
+            while(holder!==top&&!holder.holds)holder=holder.up;
+            const row={n,holds,up:holder,parts:[],x:n.x,y:n.y};
+            // What is one button for the browser holds nothing either.
+            row.alone=homes[n.role]&&!inside(row,homes[n.role]);
+            if(n.interactive&&(row.alone||n.role==='ListItem'))row.holds=false;
+            rows.set(n.id,row);
+            holder.parts.push(row);
+        }
+        function describe(row,el) {
+            const n=row.n, alone=row.alone, heading=n.role.startsWith('Heading');
+            const bare=n.role==='Table'&&!rowed;
+            // Of a row that is one button, or stands alone, only its being a button matters.
+            let role=heading?'heading':roles[n.role]===undefined?n.role.toLowerCase():roles[n.role];
+            if(alone||bare)role=n.interactive?'button':row.parts.length?'group':null;
+            else if(n.role==='ListItem'&&n.interactive)role='button';
+            attr(el,'role',role);
+            const words=n.value||(!role||heading?n.label:'');
+            // Text is its own name. Named again it would be read twice.
+            attr(el,'aria-label',(role&&!heading)||(n.value&&n.value!==n.label)||row.parts.length?n.label||null:null);
+            if(!role&&!heading&&el.hasAttribute('aria-label'))attr(el,'role','group');
             attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:null);
-            attr(el,'aria-label',n.label);
             attr(el,'aria-description',n.description);
+            attr(el,'aria-keyshortcuts',n.keys);
+            attr(el,'aria-placeholder',field.test(n.role)?n.hint:null);
             attr(el,'aria-disabled',n.disabled||null);
+            attr(el,'aria-readonly',n.readonly&&field.test(n.role)||null);
+            attr(el,'aria-required',n.required);
+            attr(el,'aria-invalid',n.invalid);
+            attr(el,'aria-sort',role==='columnheader'?n.sort:null);
+            attr(el,'aria-modal',/dialog$/.test(role??'')||null);
             const ranged=role==='slider'||role==='progressbar';
-            attr(el,'aria-valuenow',ranged?n.now??(parseFloat(n.value)||0):null);
+            attr(el,'aria-valuenow',ranged?n.now:null);
             attr(el,'aria-valuemin',ranged?n.min:null);
             attr(el,'aria-valuemax',ranged?n.max:null);
             attr(el,'aria-valuetext',ranged&&n.value&&n.value!==String(n.now)?n.value:null);
-            attr(el,'aria-roledescription',n.kind);
-            if(n.live){
-                const words=n.news;
-                said.set(n.id,words);
-                if(news&&words&&news.get(n.id)!==words)
-                    fresh.set(n.live,[...fresh.get(n.live)??[],words]);
-            }
+            attr(el,'aria-roledescription',role?n.kind:null);
             // Browsers read only new text of a live node, not a new name, so `say` does it. Terminal
             // text is replaced whole, so a live log would read the screen again.
             attr(el,'aria-live',n.live||n.role==='Terminal'?'off':null);
             attr(el,'aria-multiline',n.role==='MultilineTextBox'||null);
-            attr(el,'tabindex',n.interactive&&!n.disabled?-1:null);
+            attr(el,'aria-haspopup',role==='combobox'?'listbox':null);
+            // A screen reader acts on a field with a press. Only standing on it must not open a keyboard.
+            attr(el,'tabindex',n.interactive&&!n.disabled&&!field.test(n.role)?-1:null);
+            const can=fitting[role]??[], has={...n};
             // A button cannot be selected on the web, such as a day of a calendar. It is pressed.
-            if(role==='button')n.pressed??=n.selected;
-            for (const prop of ['checked','selected','expanded','pressed']) attr(el,'aria-'+prop,n[prop]);
-            const text = n.value||(!role||heading?n.label:'');
-            if(el.textContent!==text)el.textContent=text;
-            const box=[n.x,n.y,n.w,n.h].join(',');
-            if(el.dataset.box!==box){
-                el.dataset.box=box;
-                Object.assign(el.style,{left:n.x+'px',top:n.y+'px',width:n.w+'px',height:n.h+'px'});
+            if(role==='button')has.pressed??=n.selected??n.checked;
+            if(role==='combobox')has.expanded??=false;
+            if(role==='menuitem'&&n.checked!=null){attr(el,'role','menuitemcheckbox');can.includes('checked')||(has.shown=true);}
+            for(const prop of states)attr(el,'aria-'+prop,can.includes(prop)||(prop==='checked'&&has.shown)?has[prop]:null);
+            if(!row.parts.length&&el.textContent!==words)el.textContent=words;
+        }
+        function build(row) {
+            const list=[], areas=new Map();
+            for(const part of row.parts) {
+                const n=part.n, view=n.view, key=view&&String(view);
+                let el=live.get(n.id);
+                if(!el)live.set(n.id,el=make(n));
+                part.el=el;
+                let home=row, into=list;
+                if(view&&key!==row.view) {
+                    let there=areas.get(key);
+                    if(!there) {
+                        const id=(row.n?.id??0)+' '+areas.size;
+                        used.add(id);
+                        there={el:area(id,view),x:view[0],y:view[1],list:[],up:0,left:0};
+                        areas.set(key,there);
+                        list.push(there.el);
+                        place(there.el,view[0]-row.x,view[1]-row.y,view[2],view[3]);
+                        there.el.style.overflow='hidden';
+                    }
+                    home=there;into=there.list;
+                    there.up=Math.max(there.up,view[1]-n.y);
+                    there.left=Math.max(there.left,view[0]-n.x);
+                }
+                part.view=key;part.home=home;
+                into.push(el);
             }
+            for(const part of row.parts) {
+                const {n,el,home}=part;
+                place(el,n.x-home.x+(home.left??0),n.y-home.y+(home.up??0),n.w,n.h);
+                describe(part,el);
+                build(part);
+            }
+            for(const there of areas.values()) {
+                fill(there.el,there.list);
+                const [,,w,h]=there.el.view;
+                Object.assign(there.el.floor.style,{left:there.left+w-1+'px',top:there.up+h-1+'px'});
+                there.el.base=[there.left,there.up];
+                rest(there.el);
+            }
+            // A text has words in it, not elements.
+            if(row.parts.length||row.el.firstElementChild||row===top)fill(row.el,list);
         }
+        const before=document.activeElement;
+        build(top);
         news=said;
-        for (const [how,words] of fresh) say(words.join('. '),how);
-        for (const [id,el] of live) if(!keep.has(id)) { el.remove();live.delete(id); }
-        // Reading order follows the snapshot, also after an insertion in the middle.
-        const focused=document.activeElement;
-        let at=tree.firstChild;
-        for (const el of ordered) {
-            if(el===at)at=el.nextSibling;
-            else tree.insertBefore(el,at);
-        }
+        for(const [how,words] of fresh)say(words.join('. '),how);
+        const kept=new Set([...rows.values()].map(row=>row?.n?.id));
+        for(const id of live.keys())if(!kept.has(id)){live.get(id).remove();live.delete(id);}
+        for(const id of views.keys())if(!used.has(id)){views.get(id).remove();views.delete(id);}
         // Moving a focused node blurs it.
-        if(ordered.includes(focused)&&document.activeElement!==focused)focused.focus({preventScroll:true});
-    };
+        if(before!==document.activeElement&&tree.contains(before))move(before);
+    }
+    function move(el) {
+        moving=true;
+        try{el.focus({preventScroll:true});}finally{moving=false;}
+    }
+    sync.element=id=>live.get(id);
+    sync.move=move;
+    return sync;
 }

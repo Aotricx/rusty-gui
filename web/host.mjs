@@ -1,6 +1,6 @@
 // Framework entry. A mount owns one isolated WASM instance, scene and event loop.
 import { renderer, paintings, font } from './scene.mjs';
-import { accessibility } from './access.mjs';
+import { accessibility, field } from './access.mjs';
 import { fileStore, fileRequests } from './files.mjs';
 import { mediaStore } from './media.mjs';
 
@@ -25,7 +25,6 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     help.id='rg-help-'+(++nextHelpId);
     help.textContent='Use Tab and Shift+Tab to move between controls. To leave the application, press Escape twice and then Tab or Shift+Tab.';
     canvas.setAttribute('aria-describedby',help.id);
-    editor.setAttribute('aria-describedby',help.id);
     unit.className='rg-unit';
     // Screen readers read what is added here. Both stand empty from the start, as they have to.
     const spoken=Object.fromEntries(['polite','assertive'].map(how=>{
@@ -129,6 +128,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
     if(!write(route,api.rg_route)) throw Error('Route too long');
     api.rg_init(+dark,+motion.matches);
+    api.rg_access_beyond?.(1);
     const events=new AbortController();
     function fail(error){
         if(disposed)throw error;
@@ -155,7 +155,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
     let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
-    let click, escapeTab=false, escapes=0, chord=0;
+    let byKey=false, click, escapeTab=false, escapes=0, chord=0;
     let composition=false, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
@@ -207,27 +207,82 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         onActivity?.(api,send);
         return flags;
     }
-    const sync=accessibility(tree,send,trusted,say);
+    // Whether a screen reader is in use. The page is not told: it shows by acting on the elements
+    // that are only for it. From then on the editor holds the text of its field, to be read.
+    let reading=false, shared, stood, lent;
+    const sync=accessibility(tree,(...event)=>{
+        const result=send(...event);
+        // A phone opens its keyboard only inside of the press.
+        if(event[0]===16&&!disposed)draw();
+        return result;
+    },trusted,say,()=>{reading=true;});
+    /** Puts the editor where its field is and gives it the words and states of that. */
+    function lend(n){
+        const place=n&&sync.element(n.id);
+        editor.setAttribute('aria-label',n?.label||'Text input');
+        for(const [name,value] of [['description',n?.description],['placeholder',n?.hint],['invalid',n?.invalid],
+            ['required',n?.required],['readonly',n?.readonly]])
+            if(value)editor.setAttribute('aria-'+name,value);else editor.removeAttribute('aria-'+name);
+        if(!reading||!place)return;
+        // The field and the editor are one thing. Reading goes on from it to what follows.
+        lent=place;
+        place.setAttribute('aria-hidden','true');
+        if(place.nextSibling!==editor){swap=true;place.after(editor);swap=false;}
+        editor.dataset.stays=1;
+        Object.assign(editor.style,{left:place.style.left,top:place.style.top,width:place.style.width,height:place.style.height});
+        mirror();
+    }
+    /** Takes the editor out of the elements before they change under it. */
+    function giveBack(kept){
+        if(lent&&lent!==kept){lent.removeAttribute('aria-hidden');lent=null;}
+        if(kept||editor.parentNode===surface)return;
+        swap=true;surface.append(editor);swap=false;
+        for(const name of ['left','top','width','height'])editor.style[name]='';
+    }
+    /** The text of the field and what is selected in it, as a screen reader reads them. */
+    function mirror(){
+        if(!reading||composition||!api.rg_document)return;
+        const text=string(api.rg_document(),api.rg_document_size());
+        if(editor.value!==text)editor.value=text;
+        heard=shared=text;
+        const from=api.rg_selection(0), to=api.rg_selection(1);
+        if(from>=0&&(editor.selectionStart!==from||editor.selectionEnd!==to))editor.setSelectionRange(from,to);
+    }
     function draw(){
         flags=api.rg_frame();
+        const mine=surface.contains(document.activeElement);
         if(flags&2) {
             const ptr=api.rg_data(),len=api.rg_size();
             paint(api.memory.buffer,ptr,len,scale,api,systemPalette);
             const current=api.rg_access_revision();
             if(current!==revision){
                 nodes=JSON.parse(string(api.rg_access(),api.rg_access_size()));
+                const at=nodes.find(n=>n.focused), place=at&&sync.element(at.id);
+                giveBack(lent&&lent===place?place:null);
+                sync.focused=at?.id;
                 sync(nodes);revision=current;
             }
             editing=!!(flags&8);
             fingers?.follow();
+            const at=nodes.find(n=>n.focused);
             if(editing) {
                 keys(api.rg_editor_kind?.()??0);
                 editor.style.left=api.rg_caret(0)*zoomX+'px';editor.style.top=api.rg_caret(1)*zoomY+'px';
-                editor.setAttribute('aria-label',nodes.find(n=>n.focused&&/Box$/.test(n.role))?.label||'Text input');
+                lend(field.test(at?.role)||at?.role==='ComboBox'?at:null);
             }
-            if(surface.contains(document.activeElement) && !composition && !tree.contains(document.activeElement)){
-                const active=editing?editor:canvas;
-                if(document.activeElement!==active)active.focus({preventScroll:true});
+            if(mine&&!composition){
+                const active=document.activeElement, moved=at?.id!==stood;
+                stood=at?.id;
+                // With the keyboard on a control the browser stands on its element, so that a screen
+                // reader says which one it is. A finger or the mouse leaves it on the picture. Who
+                // went to another element stays there until the application itself goes on.
+                const element=(byKey||reading)&&at?.interactive?sync.element(at.id):null;
+                const stays=!editing&&active!==editor&&tree.contains(active)&&!moved;
+                const want=editing?editor:element??canvas;
+                if(active!==want&&!stays){
+                    if(want===element)sync.move(want);
+                    else want.focus({preventScroll:true});
+                }
             }
         }
         flags &= ~2;
@@ -299,6 +354,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     let heard='';
     const signs=s=>globalThis.Intl?.Segmenter?[...new Intl.Segmenter().segment(s)].map(l=>l.segment):[...s];
     function hear(){
+        if(reading&&shared!=null)return amend();
         const was=signs(heard), now=signs(editor.value);
         let same=0;
         while(same<was.length&&was[same]===now[same])same++;
@@ -306,7 +362,21 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(now.length>same)text(now.slice(same).join(''));
         heard=editor.value;
     }
-    function forget(){heard=editor.value='';}
+    /** The editor holds all of the text. Only what is different goes on, in its place. */
+    function amend(){
+        const was=shared, now=editor.value, most=Math.min(was.length,now.length);
+        let from=0, end=0;
+        while(from<most&&was[from]===now[from])from++;
+        while(end<most-from&&was[was.length-1-end]===now[now.length-1-end])end++;
+        send(34,from,was.length-end);
+        if(now.length-end>from)text(now.slice(from,now.length-end));
+        else if(was.length-end>from)key(7,'Backspace');
+        heard=shared=now;
+    }
+    function forget(){
+        if(reading&&editing)return;
+        heard=editor.value='';
+    }
     function stopInertia(){
         if(inertia) {cancelAnimationFrame(inertia);inertia=0;send(6);}
     }
@@ -316,7 +386,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag!==d||d.scroll)return false;
         return d.held??=!!(send(32,d.x,d.y)&1);
     }
-    const under=(x,y)=>nodes.filter(n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
+    const under=(x,y)=>nodes.filter(n=>!n.off&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
     const fingers=!touchDrag&&api.rg_touch?touches({api,surface,canvas,apple,labels,point,
         zoom:()=>[zoomX,zoomY],
         accept:result=>settle(result,0),
@@ -347,7 +417,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         e.preventDefault();stopInertia();forget();
         const [x,y]=point(e);
         const touch=e.pointerType==='touch';
-        const hit=n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h;
+        const hit=n=>!n.off&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h;
         const slide=touch && nodes.some(n=>n.role==='Slider'&&hit(n));
         // Editors retain deferred taps, so a swipe over text never moves the caret.
         const direct=touch && touchDrag && !slide && !nodes.some(n=>/^(MultilineTextBox|TextBox|SearchBox)$/.test(n.role)&&hit(n));
@@ -458,8 +528,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         clearTimeout(wheelEnd);
         wheelEnd=setTimeout(()=>{wheelEnd=0;send(6,x,y);},110);
     },{passive:false});
+    on(surface,'pointerdown',()=>{byKey=false;},{capture:true});
     on(surface,'keydown',e=>{
         canvas.style.outline='';
+        byKey=true;
         if(e.isComposing||composition)return;
         forget();
         // Leave the browser's own clipboard shortcuts to raise clipboard events. On a Mac
@@ -501,6 +573,12 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             send(7,0,0,0,0,+(command==='Enter'&&kind===2&&covered>0),command);
         }
         else if(e.inputType==='insertText'&&signs(e.data??'').length===1){e.preventDefault();text(e.data);}
+    });
+    // A screen reader moves the caret in the editor.
+    on(document,'selectionchange',()=>{
+        if(!reading||composition||document.activeElement!==editor||editor.value!==shared||!api.rg_selection)return;
+        const from=editor.selectionStart, to=editor.selectionEnd;
+        if(from!==api.rg_selection(0)||to!==api.rg_selection(1))send(34,from,to);
     });
     on(editor,'input',e=>{if(!composition&&!e.isComposing)hear();});
     for(const op of ['copy','cut','paste'])on(surface,op,e=>{

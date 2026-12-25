@@ -143,6 +143,10 @@ macro_rules! export_portable {
                 with(|app| app.texture(id).map_or(0, |bytes| bytes.len() as i32))
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_access_beyond(on: i32) {
+                with(|app| app.access_beyond(on != 0));
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_access_revision() -> u32 {
                 with(|app| app.access_revision())
             }

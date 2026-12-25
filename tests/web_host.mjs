@@ -250,16 +250,64 @@ test('mirrored ranges, pressed state and terminals are described', t => {
     const tree=new Node(), sync=accessibility(tree,()=>{});
     sync([
         item(1,{role:'Slider',value:'20%',now:20,min:0,max:80}),
-        item(2,{pressed:'mixed',checked:'mixed'}),
+        item(2,{pressed:'mixed',selected:false}),
         item(3,{role:'Terminal',value:'$ ls'})
     ]);
     const [slider,toggle,terminal]=tree.childNodes;
     assert.deepEqual(['now','min','max','text'].map(n=>slider.getAttribute('aria-value'+n)),['20','0','80','20%']);
     assert.equal(toggle.getAttribute('aria-pressed'),'mixed');
-    assert.equal(toggle.getAttribute('aria-checked'),'mixed');
+    // A button has no such state on the web.
+    assert.equal(toggle.getAttribute('aria-selected'),null);
     assert.equal(terminal.getAttribute('aria-live'),'off');
     sync([item(4,{selected:true})]);
     assert.equal(tree.childNodes[0].getAttribute('aria-pressed'),'true');
+});
+
+// The elements as `role name` with what is inside of them.
+const shape=el=>el.childNodes.filter(n=>!n.dataset.stays).map(n=>{
+    const inside=shape(n), says=[n.getAttribute('role'),n.getAttribute('aria-label')??n.textContent].filter(Boolean).join(' ');
+    return inside.length?[says,inside]:says;
+});
+
+test('a screen reader finds what belongs together, and hears nothing twice', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    const inert=(id,role,label,more)=>item(id,{role,label,interactive:false,...more});
+    sync([
+        inert(1,'Group','',{}),
+        inert(2,'Heading(1)','Chats',{in:1}),
+        inert(3,'List','Active',{in:1}),
+        item(4,{role:'ListItem',label:'Fix the parser',in:3}),
+        inert(5,'StaticText','Fix the parser',{in:4,hush:true}),
+        // A browser hides what is inside of a button, so this one comes after it.
+        item(6,{label:'Archive',in:4}),
+        inert(7,'StaticText','2 min ago',{in:3}),
+        item(8,{role:'Tab',label:'More',selected:true}),
+        item(9,{role:'ListBoxOption',label:'Alone',selected:true}),
+        inert(10,'TextBox','Name',{value:'Ada',required:true,hint:'Your name',interactive:true})
+    ]);
+    assert.deepEqual(shape(tree),['heading Chats',['list Active',['button Fix the parser','button Archive','2 min ago']],
+        'tab More','button Alone','textbox Name']);
+    const [,,,alone,name]=tree.childNodes;
+    assert.equal(alone.getAttribute('aria-pressed'),'true');
+    assert.equal(name.getAttribute('aria-placeholder'),'Your name');
+    assert.equal(name.getAttribute('tabindex'),null,'standing on a field opens no keyboard');
+});
+
+test('reading on past the edge of a list scrolls the application', t => {
+    const {Node}=dom(t), sent=[];
+    const tree=new Node(), sync=accessibility(tree,(...event)=>sent.push(event));
+    const view=[0,100,300,200], row=(id,y,off)=>item(id,{y,h:50,w:300,view,off});
+    sync([item(1),row(2,50,true),row(3,100),row(4,350,true)]);
+    const area=tree.childNodes[1];
+    assert.deepEqual(area.childNodes.filter(n=>!n.dataset.stays).map(n=>n.style.top),['0px','50px','300px']);
+    assert.equal(area.scrollTop,50,'what lies above can be scrolled to as well');
+    area.handlers.scroll();
+    assert.deepEqual(sent,[]);
+    area.scrollTop=150;
+    area.handlers.scroll();
+    assert.deepEqual(sent,[[5,150,200,0,0],[4,150,200,0,100],[6,150,200,0,0]]);
+    assert.equal(area.scrollTop,50);
 });
 
 test('news is said once, and what stands there from the start is not', t => {
@@ -292,11 +340,11 @@ test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     },snapshot);
     const el=f.tree.childNodes[0];
     f.events.length=0;
-    el.handlers.click({isTrusted:false});
-    el.handlers.focus({isTrusted:false});
-    el.handlers.keydown({isTrusted:false,key:'Enter'});
+    el.handlers.click({isTrusted:false,target:el});
+    el.handlers.focus({isTrusted:false,target:el});
+    el.handlers.keydown({isTrusted:false,target:el,key:'Enter'});
     assert.deepEqual(f.events,[]);
-    el.handlers.click({isTrusted:true});
+    el.handlers.click({isTrusted:true,target:el});
     assert.deepEqual(kinds(f.events),[16]);
 });
 
