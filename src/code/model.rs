@@ -2,6 +2,7 @@
 
 use super::document::{Document, Edited};
 use crate::syntax::Lang;
+use crate::text::segmentation::backspace;
 use crate::text::{next_grapheme, next_word, prev_grapheme, prev_word, word_range_at};
 use std::ops::Range;
 
@@ -927,8 +928,10 @@ impl CodeModel {
                         h - tab..h
                     } else if pair.is_some_and(|(n, p)| pair_of(p) == Some(n)) {
                         h - 1..h + 1
-                    } else {
+                    } else if before.is_empty() {
                         self.step(h, Movement::Left)..h
+                    } else {
+                        start + backspace(&before, before.len())..h
                     }
                 } else if word {
                     h..self.step(h, Movement::WordRight)

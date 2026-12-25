@@ -3,7 +3,9 @@
 
 use super::{
     card::{focus, ink},
-    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs, visible, visible_cells},
+    code_surface::{
+        LONG_ROW, Metrics, MixedRow, ScrollPane, metrics, mono, paint_runs, visible, visible_cells,
+    },
     copy_size,
 };
 use crate::{
@@ -758,15 +760,29 @@ impl DiffView {
         } else {
             (((y - self.row_top(i)) / self.m.row).max(0.) as usize).min(self.rows_of(i) - 1)
         };
-        let col =
-            (pos.x - g.code_x + if self.wrap { 0. } else { self.pane.offset().x }) / self.m.cw;
-        let byte = if self.wrap && self.rows_of(i) > 1 {
+        let x = pos.x - g.code_x + if self.wrap { 0. } else { self.pane.offset().x };
+        let col = x / self.m.cw;
+        let byte = if let Some(mixed) = self.mixed_row(i, pane, sub, text) {
+            mixed.hit(x).0
+        } else if self.wrap && self.rows_of(i) > 1 {
             let (start, end, base) = self.sub_row(i, pane, sub, text);
             start + byte_at_col_from(&text[start..end], base, base as f32 + col, TAB)
         } else {
             byte_at_col(text, col, TAB)
         };
         Some((pane, i, byte))
+    }
+
+    fn mixed_row(&self, i: usize, pane: Pane, sub: usize, text: &str) -> Option<MixedRow> {
+        let (start, end, base) = if self.wrap && self.rows_of(i) > 1 {
+            self.sub_row(i, pane, sub, text)
+        } else {
+            (0, text.len(), 0)
+        };
+        if end - start > LONG_ROW {
+            return None;
+        }
+        MixedRow::new(text, start..end, base, TAB, self.m.size)
     }
 
     /// The text currently selected, if any.
@@ -1032,13 +1048,21 @@ impl DiffView {
                 walked.set((b, col));
                 g.code_x - scroll_x + (col - base) as f32 * self.m.cw
             };
+            let mixed = self.mixed_row(i, pane, sub, text);
+            // Left edge and width of what is between two bytes.
+            let spans = |a: usize, b: usize| match &mixed {
+                Some(row) => {
+                    let spans = row.spans(a..b).into_iter();
+                    spans.map(|(x, w)| (g.code_x - scroll_x + x, w)).collect()
+                }
+                None => vec![(x_of(a), x_of(b) - x_of(a))],
+            };
             for r in &ranges {
                 let (a, b) = (r.start.max(start), r.end.min(end));
                 if a < b {
-                    c.fill_rect(
-                        Rect::new(x_of(a), y, x_of(b) - x_of(a), self.m.row),
-                        word_bg,
-                    );
+                    for (x, w) in spans(a, b) {
+                        c.fill_rect(Rect::new(x, y, w, self.m.row), word_bg);
+                    }
                 }
             }
             if let Some(s) = sel {
@@ -1052,12 +1076,14 @@ impl DiffView {
                     let b = if i == hi.0 { hi.1 } else { text.len() };
                     let (a, b) = (a.max(start), b.min(end));
                     if a < b || (a == b && text.is_empty()) {
-                        let w = if text.is_empty() {
-                            self.m.cw * 0.5
+                        let parts = if text.is_empty() {
+                            vec![(x_of(a), self.m.cw * 0.5)]
                         } else {
-                            x_of(b) - x_of(a)
+                            spans(a, b)
                         };
-                        c.fill_rect(Rect::new(x_of(a), y, w, self.m.row), p.accent_soft);
+                        for (x, w) in parts {
+                            c.fill_rect(Rect::new(x, y, w, self.m.row), p.accent_soft);
+                        }
                     }
                 }
             }
@@ -1067,14 +1093,19 @@ impl DiffView {
                 ctx,
                 &self.m,
                 text,
-                vis.clone(),
+                mixed.as_ref().map_or(vis.clone(), |_| start..end),
                 vis_col,
                 &tokens,
-                x_of(vis.start),
+                if mixed.is_some() {
+                    g.code_x - scroll_x
+                } else {
+                    x_of(vis.start)
+                },
                 y,
                 TAB,
                 text_bg,
                 cache,
+                mixed.as_ref(),
             );
         }
         c.pop_clip();

@@ -52,7 +52,7 @@ The stream starts with a little-endian ARGB background word. Each command has 24
 | --- | --- | --- |
 | 1 | Quad | Fill 14, border 15, inside border width 16 |
 | 2 | Shadow | Color 14, dx, dy, blur and spread 16–19 |
-| 3 | Text | Top left 6–7, line height 9, color 14, size 16, face 17 (as for `rg_measure`), inline UTF-8 byte length 22 |
+| 3 | Text | Top left 6–7, line height 9, color 14, size 16, face 17 (as for `rg_measure`), inline UTF-8 byte length 22, and 23 is 1 when the text begins on the right (its first letter is Hebrew, Arabic or another script written from the right). Order the text by that direction and keep its left edge at word 6. Android and iOS find the same direction themselves, a browser canvas has to be told |
 | 4 | Line | Start 6–7, end 8–9, color 14, width 16, round caps |
 | 5 | Circle | Center 6–7, radius 8, color 14 |
 | 6 | Image | Rounded clip, mapped rectangle 16–19, opacity 20, texture ID 21, pixel width and height 22–23 |

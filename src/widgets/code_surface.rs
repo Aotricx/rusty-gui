@@ -12,8 +12,9 @@ use crate::{
     font,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec},
     syntax::{self, Kind, Token},
+    text::{Affinity, StyleRun, TextLayout, TextPosition, WrapMode, bidi, with_shared_line_cache},
 };
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// Runs `f` with the monospace font selected.
 pub(super) fn mono<R>(f: impl FnOnce() -> R) -> R {
@@ -243,6 +244,140 @@ pub(super) fn visible_cells(scrolled: f32, width: f32, cw: f32) -> Range<usize> 
     first..((scrolled + width) / cw).max(0.).ceil() as usize + 2
 }
 
+/// A longer row stays in cells, also with letters from right to left, so that it is quick to draw.
+pub(super) const LONG_ROW: usize = 64 * 1024;
+
+/// A row that has letters from right to left. Its letters stand where they are drawn, not in
+/// cells, because Arabic letters join and have no fixed width. Code itself still starts on the
+/// left, whatever its first letter is.
+pub(super) struct MixedRow {
+    layout: Arc<TextLayout>,
+    /// Where bytes of the line are in the layout: from each pair on, one byte is one byte.
+    marks: Vec<(usize, usize)>,
+    end: usize,
+}
+
+impl MixedRow {
+    /// Bytes `row` of `line`, which start at cell `base`. `None` when it has no such letters.
+    pub(super) fn new(
+        line: &str,
+        row: Range<usize>,
+        base: usize,
+        tab: usize,
+        size: f32,
+    ) -> Option<Self> {
+        const LEFT: char = '\u{200E}';
+        let text = &line[row.clone()];
+        if !bidi::has_rtl(text) {
+            return None;
+        }
+        let mut shown = String::with_capacity(text.len() + 8);
+        shown.push(LEFT);
+        let mut marks = vec![(row.start, shown.len())];
+        let mut col = base;
+        for (i, c) in text.char_indices() {
+            let next = advance(col, c, tab);
+            if c == '\t' {
+                // What a tab divides is ordered on its own.
+                shown.push(LEFT);
+                shown.extend(std::iter::repeat_n(' ', next - col));
+                marks.push((row.start + i + 1, shown.len()));
+            } else {
+                shown.push(c);
+            }
+            col = next;
+        }
+        let style = StyleRun::new(0..shown.len(), FontWeight::Regular)
+            .with_font(font::FontRole::Mono, font::FontStyle::Normal);
+        let layout = with_shared_line_cache(|cache| {
+            let (weight, wrap) = (FontWeight::Regular, WrapMode::None);
+            cache.styled(&shown, size, weight, wrap, None, 1., &[style])
+        });
+        Some(Self {
+            layout,
+            marks,
+            end: row.end,
+        })
+    }
+
+    fn inside(&self, byte: usize) -> usize {
+        let byte = byte.min(self.end);
+        let at = self.marks.partition_point(|m| m.0 <= byte).max(1) - 1;
+        let (from, to) = self.marks[at];
+        to + byte.saturating_sub(from)
+    }
+
+    fn outside(&self, byte: usize) -> usize {
+        let at = self.marks.partition_point(|m| m.1 <= byte).max(1) - 1;
+        let (from, to) = self.marks[at];
+        let most = self.marks.get(at + 1).map_or(self.end, |next| next.0);
+        (from + byte.saturating_sub(to)).min(most)
+    }
+
+    /// Where a caret stands, from the start of the row. Without `affinity` it stays with the
+    /// letter before it, if that runs to the left: there the next one is typed.
+    pub(super) fn caret(&self, byte: usize, affinity: Option<Affinity>) -> f32 {
+        let affinity = affinity.unwrap_or_else(|| {
+            let at = self.inside(byte);
+            let before = crate::text::prev_grapheme(self.layout.text(), at);
+            match self.layout.pieces(0, before..at).first() {
+                Some(piece) if piece.rtl => Affinity::Upstream,
+                _ => Affinity::Downstream,
+            }
+        });
+        let pos = TextPosition::new(self.inside(byte), affinity);
+        self.layout.caret_rect(pos, 0.).x
+    }
+
+    /// Left edge and width of every part `range` is seen in.
+    pub(super) fn spans(&self, range: Range<usize>) -> Vec<(f32, f32)> {
+        let range = self.inside(range.start)..self.inside(range.end);
+        let pieces = self.layout.pieces(0, range).into_iter();
+        pieces.map(|p| (p.x, p.width)).collect()
+    }
+
+    pub(super) fn width(&self) -> f32 {
+        self.layout.size.width
+    }
+
+    /// The byte of the line at `x`, and the letter the caret belongs to there.
+    pub(super) fn hit(&self, x: f32) -> (usize, Affinity) {
+        let found = self.layout.hit_test(Point::new(x, 0.));
+        (self.outside(found.byte), found.affinity)
+    }
+
+    /// One letter to the left or right as the eyes see it. `None` past the edge.
+    pub(super) fn step(
+        &self,
+        byte: usize,
+        affinity: Option<Affinity>,
+        right: bool,
+    ) -> Option<(usize, Affinity)> {
+        let x = self.caret(byte, affinity);
+        let settled = [Affinity::Downstream, Affinity::Upstream]
+            .into_iter()
+            .find(|&a| (self.caret(byte, Some(a)) - x).abs() < 0.01)
+            .unwrap_or_default();
+        let mut at = TextPosition::new(self.inside(byte), settled);
+        loop {
+            let next = self.layout.step(at, right).filter(|next| *next != at)?;
+            let found = self.outside(next.byte);
+            // Several spaces stand for one tab.
+            if found != byte || next.byte == self.inside(found) {
+                return Some((found, next.affinity));
+            }
+            at = next;
+        }
+    }
+
+    fn paint(&self, c: &mut Canvas<'_>, range: Range<usize>, at: Point, size: f32, color: Color) {
+        for piece in (self.layout).pieces(0, self.inside(range.start)..self.inside(range.end)) {
+            let at = Point::new(at.x + piece.x, at.y);
+            c.draw_text(&piece.text, at, size, FontWeight::Regular, color);
+        }
+    }
+}
+
 /// Paints bytes `span` of `line` with syntax colours. `x` is where its first
 /// character goes, which is at cell `base`; `y` the row top.
 #[allow(clippy::too_many_arguments)]
@@ -259,6 +394,7 @@ pub(super) fn paint_runs(
     tab: usize,
     bg: Color,
     cache: &mut Vec<(Kind, Color)>,
+    mixed: Option<&MixedRow>,
 ) {
     let clip = c.current_clip();
     mono(|| {
@@ -286,7 +422,7 @@ pub(super) fn paint_runs(
                 continue;
             }
             let width = seg.chars().count() as f32 * m.cw * 2.;
-            if px > clip.right() || px + width < clip.x {
+            if mixed.is_none() && (px > clip.right() || px + width < clip.x) {
                 continue;
             }
             let color = match cache.iter().find(|(k, _)| *k == t.kind) {
@@ -297,10 +433,15 @@ pub(super) fn paint_runs(
                     col
                 }
             };
+            let top = y + (m.row - m.text_h) * 0.5;
+            if let Some(row) = mixed {
+                row.paint(c, a..b, Point::new(x, top), m.size, color);
+                continue;
+            }
             let text = expand_tabs(seg, col, tab);
             c.draw_text(
                 &text,
-                Point::new(px, y + (m.row - m.text_h) * 0.5),
+                Point::new(px, top),
                 m.size,
                 FontWeight::Regular,
                 color,
