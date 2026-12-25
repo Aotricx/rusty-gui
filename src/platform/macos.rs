@@ -1019,7 +1019,11 @@ extern "C" fn drive(view: Id, _cmd: Sel, _timer: Id) {
     let Some(start) = DRIVE.with_borrow(|d| *d) else {
         return;
     };
-    let t = start.elapsed().as_secs_f32();
+    // `RUSTY_GUI_FRAME_DRIVE_WAIT` seconds without input first, for the frame after a rest.
+    let t = start.elapsed().as_secs_f32() - drive_env_f32("RUSTY_GUI_FRAME_DRIVE_WAIT", 0.0);
+    if t < 0.0 {
+        return;
+    }
     // Phases: idle, hover, scroll (4 s each), typing (`RUSTY_GUI_FRAME_DRIVE_TYPE_SECS`, default
     // 4 s), live resize (4 s).
     let type_secs = drive_env_f32("RUSTY_GUI_FRAME_DRIVE_TYPE_SECS", 4.0).max(1.0);
