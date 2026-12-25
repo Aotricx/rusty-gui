@@ -33,7 +33,8 @@ use std::cell::{Cell, Ref, RefCell};
 ///
 /// Work is counted in [`reuse::stats`]. With [`ReuseMode::verify`](reuse::ReuseMode::verify)
 /// everything is made anew as well and compared, and [`reuse::take_mismatches`] names each widget
-/// that changed without saying so. Tests that drive a whole screen should end with that.
+/// that changed without saying so, for as long as it does not. Tests that drive a whole screen
+/// should end with that.
 #[derive(Debug)]
 pub struct Kept<W> {
     inner: RefCell<W>,
@@ -255,9 +256,8 @@ impl<W: Widget> Widget for Kept<W> {
             if let Some(detail) = reuse::layout_difference(&node, &fresh) {
                 self.report(MismatchKind::Layout, &fresh, detail);
             }
-            // Something can begin to move while it is laid out.
+            // What is kept stays as it is, so that a difference is named until the widget says so.
             if !self.inner.get_mut().wants_tick() {
-                kept.node = fresh.clone();
                 self.laid = Some(kept);
             }
             return fresh;
@@ -324,6 +324,8 @@ impl<W: Widget> Widget for Kept<W> {
             if let Some(detail) = difference {
                 self.report(MismatchKind::Paint, &laid.node, detail);
             }
+            *slot = Some(drawn);
+            return;
         }
         *slot = Some(Drawn {
             content: self.content,
