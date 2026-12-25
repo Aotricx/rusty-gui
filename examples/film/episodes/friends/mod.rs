@@ -1130,7 +1130,7 @@ impl Film for Friends {
                 0.
             };
             let (px, py) = (pose.x, pose.y);
-            s.show(self.cast.all()[i], 1., move |_| pose);
+            s.show(self.cast.all()[i].seen(), 1., move |_| pose);
             if i == 0 || i == 18 || t > ALL + 0.2 || t < 8. {
                 continue;
             }

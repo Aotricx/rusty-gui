@@ -125,8 +125,13 @@ pub trait Play: Subject {
     fn wear(&mut self, theme: &Theme);
     /// The size of what is seen: the card, or the widget without one.
     fn body(&self) -> (f32, f32);
+    /// This actor as something the stage can show.
+    fn seen(&mut self) -> &mut dyn Subject;
 }
 impl<W: Widget> Play for Actor<W> {
+    fn seen(&mut self) -> &mut dyn Subject {
+        self
+    }
     fn go_on(&mut self, dt: f32) {
         self.tick(dt);
     }
