@@ -307,8 +307,8 @@ const STILL: u32 = 4;
 impl<W: Widget> PortableHost<W> {
     /// Creates a pending surface. Set dimensions with [Self::resize] before presentation.
     ///
-    /// Work on other threads reaches it through `host.handle()`, a [`WindowHandle`](crate::WindowHandle).
-    /// For an [`ApplicationHost`](crate::runtime::ApplicationHost) use [`Self::reactive`].
+    /// Work on other threads reaches it through `host.handle()`, a [`WindowHandle`].
+    /// For an [`ApplicationHost`] use [`Self::reactive`].
     pub fn new(widget: W, theme: Theme) -> Self {
         let host = HeadlessHost::new(widget, theme.clone(), 1, 1, 1., false);
         host.handle()
