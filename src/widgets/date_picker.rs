@@ -131,21 +131,28 @@ impl SimpleDate {
             day: self.day.clamp(1, Self::days_in_month(year, month)),
         }
     }
-    pub(super) fn today() -> Self {
+    /// The day on the clock of the person. Where the system does not tell its time zone, the day
+    /// in UTC.
+    #[must_use]
+    pub fn today() -> Self {
+        #[cfg(windows)]
+        if let Some(today) = crate::platform::locale::today() {
+            return today;
+        }
         #[cfg(target_arch = "wasm32")]
-        let days = crate::platform::portable::utc_days();
+        let days = crate::platform::portable::local_days();
         #[cfg(not(target_arch = "wasm32"))]
-        let days = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            / 86400;
+        let days = {
+            use crate::civil::{local_utc_offset_now, unix_now};
+            let now = unix_now() + i64::from(local_utc_offset_now());
+            now.div_euclid(86_400).max(0)
+        };
         Self {
             year: 1970,
             month: 1,
             day: 1,
         }
-        .add_days(days.min(i32::MAX as u64) as i32)
+        .add_days(i32::try_from(days).unwrap_or(i32::MAX))
     }
 }
 
@@ -181,7 +188,7 @@ impl Default for DatePicker {
     }
 }
 impl DatePicker {
-    /// Creates a blank field. The first calendar view defaults to today's UTC month.
+    /// Creates a blank field. The first calendar view is the present month.
     #[must_use]
     pub fn new() -> Self {
         let layer = Layer::new();

@@ -28,13 +28,14 @@ pub(crate) fn epoch_ms() -> f64 {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn utc_days() -> u64 {
+/// Whole days since 1970 on the clock of the person.
+pub(crate) fn local_days() -> i64 {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         fn rg_epoch_days() -> f64;
     }
     // SAFETY: synchronous clock import, no pointers or callbacks.
-    unsafe { rg_epoch_days() as u64 }
+    unsafe { rg_epoch_days() as i64 }
 }
 
 /// Most bytes a paste sent in pieces may total.

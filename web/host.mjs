@@ -95,7 +95,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 error=>answer(number,false,encoder.encode(error.message)));
         },
         rg_media:(id,what,value)=>media.act(id,what,value),
-        rg_epoch_days:()=>Math.floor(Date.now()/86400000),
+        // The day on the clock of the person.
+        rg_epoch_days:()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000),
         rg_epoch_ms:()=>Date.now(),
         rg_now_ms:()=>performance.now()
     }};
