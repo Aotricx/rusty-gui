@@ -73,7 +73,7 @@ Measure the actual size and weight with `font::measure_text`. Center short label
 
 ## Focus and overlays
 
-Show press feedback immediately on `PointerDown`. Use `Canvas::draw_focus_ring` when `ctx.is_focus_visible(self.id())` is true. A pointer-focused editor keeps its active border and caret. Non-text pointer clicks leave the keyboard ring hidden. Reveal focused controls above sticky headers and software keyboards. Aim to show the entire ring. See [focus not obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html).
+Show press feedback immediately on `PointerDown`. Use `Canvas::draw_focus_ring` when `ctx.is_focus_visible(self.id())` is true. A pointer-focused editor keeps its active border and caret. Non-text pointer clicks leave the keyboard ring hidden. Screen readers take the control under the last ring of a frame for the one with the keyboard, so never draw a ring as an ornament, and call `Canvas::mark_focus` when focus shows in another way. Reveal focused controls above sticky headers and software keyboards. Aim to show the entire ring. See [focus not obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html).
 
 Provide keyboard and pointer access to every action. Keep field labels visible when values replace placeholders. Register overlays with `LayerStack`, handle Escape and outside presses at the topmost layer, and restore focus to its opener on dismissal.
 
@@ -82,6 +82,10 @@ Provide keyboard and pointer access to every action. Keep field labels visible w
 Use `theme.motion` for 120ms local feedback, 180ms state changes and 240ms entrances or larger transitions. Interpolate from the current sample on reversal. Use elapsed time and bounded easing in `0.0..=1.0`. Keep hit regions stable. Keyboard focus, caret placement and text selection update immediately.
 
 Combine the application's reduced-motion choice with the system preference. Keep the user's choice when the system changes. Consult `motion.is_lively()` for enhanced transitions and `motion.reduced` for the immediate path. Finish in-flight transitions, hold the caret steady and keep activity legible with static icons or text. Request another tick only for visible work that still needs time. Verify that completed and hidden animations stop requesting frames. See [animation from interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html).
+
+## Zoom and contrast
+
+`platform::set_zoom` draws all windows larger or smaller. A window has fewer points then, so a layout that works in a small window works at 200 percent. Offer it in the settings with the usual keys. When `platform::more_contrast()` is true, wear `theme.with_more_contrast()` and leave out pictures behind words. Ask again when a window gets the focus, because the choice changes while a program runs.
 
 ## Browser and device checks
 

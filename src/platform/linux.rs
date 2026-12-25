@@ -2681,6 +2681,8 @@ mod x11 {
         a11y: Option<crate::platform::atspi::AtspiAdapter>,
         /// The adapter while it is still connecting on its own thread.
         a11y_pending: Option<Receiver<crate::platform::atspi::AtspiAdapter>>,
+        /// What `atspi::told` was when the adapter was last asked for.
+        a11y_told: u32,
         last: Option<(u32, Point, MouseButton, u8)>,
         cursor: CursorIcon,
         closing: bool,
@@ -2827,7 +2829,17 @@ mod x11 {
         }
 
         /// Takes over the accessibility adapter once its connection is up.
-        fn adopt_accessibility(&mut self) {
+        fn adopt_accessibility(&mut self, wake: &Arc<WakePipe>) {
+            use crate::platform::atspi::{AtspiAdapter, told};
+            // The person started a screen reader after the program.
+            if self.a11y.is_none() && self.a11y_pending.is_none() && self.a11y_told != told() {
+                self.a11y_told = told();
+                let ready = Arc::clone(wake);
+                let title = self.host.a11y_title();
+                self.a11y_pending = Some(AtspiAdapter::connect_in_background(&title, move || {
+                    ready.poke();
+                }));
+            }
             let Some(pending) = self.a11y_pending.as_ref() else {
                 return;
             };
@@ -3005,6 +3017,8 @@ mod x11 {
             let poke = Arc::clone(&wake);
             let mut typing = Typing::new(Arc::new(move || poke.poke()));
             typing.connect(0);
+            let poke = Arc::clone(&wake);
+            crate::platform::atspi::watch(move || poke.poke());
             Ok(Self {
                 conn,
                 slots: Vec::new(),
@@ -3068,6 +3082,7 @@ mod x11 {
                 handle.bind_native(Arc::new(move || wake.poke()));
             }
             let ready = Arc::clone(&self.wake);
+            let a11y_told = crate::platform::atspi::told();
             let a11y_pending = crate::platform::atspi::AtspiAdapter::connect_in_background(
                 &host.a11y_title(),
                 move || ready.poke(),
@@ -3077,6 +3092,7 @@ mod x11 {
                 window,
                 a11y: None,
                 a11y_pending: Some(a11y_pending),
+                a11y_told,
                 host,
                 last: None,
                 cursor: CursorIcon::Default,
@@ -3321,7 +3337,7 @@ mod x11 {
             let mut painted = false;
             for slot in &mut self.slots {
                 slot.host.pump_wakes();
-                slot.adopt_accessibility();
+                slot.adopt_accessibility(&self.wake);
                 let updates = slot.host.take_updates();
                 if let (Some(title), Some(adapter)) = (&updates.title, slot.a11y.as_mut()) {
                     adapter.set_title(title);

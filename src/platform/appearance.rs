@@ -41,8 +41,8 @@ fn contrast(read: impl Fn(&str, &str) -> Option<Value>) -> bool {
         || theme().unwrap_or(false)
 }
 
-/// Calls `changed` whenever the desktop may have switched between light and dark or to more contrast, for as long as
-/// the answer is kept. `None` when the desktop has nobody who would say so.
+/// Calls `changed` whenever the desktop may have switched between light and dark or to more
+/// contrast, for as long as the answer is kept. `None` when the desktop has nobody who would say so.
 ///
 /// `changed` runs on a thread of its own and must not wait: ask [`prefers_dark`] and
 /// [`super::more_contrast`] on another one.

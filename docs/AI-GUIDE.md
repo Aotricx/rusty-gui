@@ -289,7 +289,7 @@ let s = t.spacing;
 
 ### Motion and scheduling
 
-Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers for 120/180/240ms transitions. Check `t.motion.is_lively()` before extra effects. Merge system and application reductions without overwriting a saved preference. Snap in-flight work to its destination for reduced motion. On reversal resume from the current sample, keep the target fixed and request ticks only for visible, unfinished work. Browser [task wakes](PORTABLE-RUNTIME.md) remain independent of animation frames.
+Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers for 120/180/240ms transitions. Check `t.motion.is_lively()` before extra effects. Merge system and application reductions without overwriting a saved preference. Do the same for `platform::more_contrast()` with `theme.with_more_contrast()`. Snap in-flight work to its destination for reduced motion. On reversal resume from the current sample, keep the target fixed and request ticks only for visible, unfinished work. Browser [task wakes](PORTABLE-RUNTIME.md) remain independent of animation frames.
 
 ---
 

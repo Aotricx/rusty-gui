@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Screen readers on the web** get headings, lists, tables, dialogs, news and fields as such, go on to what lies below the edge of a scrolled view, and follow the keyboard into a screen that keeps its focus to itself. An open dialog with `with_focus_trap` is all there is to read, besides what tells news.
+- **The control with the keyboard** is the one with the focus ring, for every screen reader. A widget that draws many controls itself needs nothing more than `Canvas::draw_focus_ring`, or `Canvas::mark_focus` where the focus shows in another way. Do not use the ring as an ornament. `Tabs`, `Segmented`, lists and pickers name the chosen part.
+- **A screen reader started later on Linux** finds the windows that are already open. They stayed silent until the program was started again.
+- **Tab** goes into the page of a `Scrollable` and brings the control into view, and an `ActionStrip` passes it on after its last action.
+- **Zoom.** `platform::set_zoom` draws everything in all windows larger or smaller, from 0.5 to 3, as a browser zooms a page. Points stay the unit, so a window simply has fewer of them.
+- **More contrast.** `platform::more_contrast` tells whether the person asked the system for it, on every platform, and `Theme::with_more_contrast` is the look for it: strong words, clear lines and nothing to see through.
+- **`AccessRole::RadioGroup`** for a row of choices: **breaking** for exhaustive matches. `RichText` is named by its words.
 - **File dialogs on Linux** no longer wait for ever when the desktop's dialog service stops right after it answered.
 - **The free part of a screen on macOS and Windows.** `SystemScreen::work_area` leaves out the Dock, the menu bar and the taskbar there too. It was the whole screen.
 - **A list of rows in an `ActionStrip` scrolls by pixels.** What is added between `scroll_in(Some(view))` and `scroll_in(None)` is drawn and pressed inside the view only.
