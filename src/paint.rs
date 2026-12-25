@@ -42,6 +42,37 @@ pub struct Pixmap {
     pub data: Vec<u8>,
 }
 
+/// Appends zeros up to `len` bytes in blocks: one byte at a time is most of the work of a frame
+/// without optimization.
+pub(crate) fn fill_zero(data: &mut Vec<u8>, len: usize) {
+    const ZERO: [u8; 16 << 10] = [0; 16 << 10];
+    while data.len() < len {
+        data.extend_from_slice(&ZERO[..ZERO.len().min(len - data.len())]);
+    }
+}
+
+/// Makes every pixel of `run` the same. A long run repeats its beginning, which stays in the
+/// fastest cache.
+fn fill_pixels(run: &mut [u8], pixel: [u8; 4]) {
+    const START: usize = 64 * 4;
+    const BLOCK: usize = 8 << 10;
+    let single = if run.len() > START * 2 {
+        START
+    } else {
+        run.len()
+    };
+    for p in run[..single].chunks_exact_mut(4) {
+        p.copy_from_slice(&pixel);
+    }
+    let mut done = single;
+    while done < run.len() {
+        let (ready, rest) = run.split_at_mut(done);
+        let n = done.min(BLOCK).min(rest.len());
+        rest[..n].copy_from_slice(&ready[..n]);
+        done += n;
+    }
+}
+
 impl Pixmap {
     /// Allocates a new transparent pixmap sized for logical dimensions at `scale_factor`.
     ///
@@ -69,7 +100,7 @@ impl Pixmap {
         let data = ImageData::byte_len(width, height).and_then(|len| {
             let mut data = Vec::new();
             data.try_reserve_exact(len).ok()?;
-            data.resize(len, 0);
+            fill_zero(&mut data, len);
             Some(data)
         });
         match data {
@@ -448,12 +479,7 @@ impl<'a> Raster<'a> {
             }
             return;
         }
-        for chunk in self.pixmap.data.chunks_exact_mut(4) {
-            chunk[0] = color.r;
-            chunk[1] = color.g;
-            chunk[2] = color.b;
-            chunk[3] = color.a;
-        }
+        fill_pixels(&mut self.pixmap.data, [color.r, color.g, color.b, color.a]);
     }
 
     fn pixel_bounds(&self, bounds: Rect) -> Option<PixelBounds> {
@@ -493,11 +519,11 @@ impl<'a> Raster<'a> {
         let w = self.pixmap.width as usize;
         for y in r.y0..r.y1 {
             let row = y as usize * w;
-            for pixel in self.pixmap.data[(row + r.x0 as usize) * 4..(row + r.x1 as usize) * 4]
-                .chunks_exact_mut(4)
-            {
-                pixel.copy_from_slice(&[color.r, color.g, color.b, color.a]);
-            }
+            let run = (row + r.x0 as usize) * 4..(row + r.x1 as usize) * 4;
+            fill_pixels(
+                &mut self.pixmap.data[run],
+                [color.r, color.g, color.b, color.a],
+            );
         }
     }
 
@@ -1394,12 +1420,10 @@ impl<'a> Raster<'a> {
             let row = (y as usize) * (self.pixmap.width as usize);
             let start = (row + x0 as usize) * 4;
             let end = (row + x1 as usize) * 4;
-            for chunk in self.pixmap.data[start..end].chunks_exact_mut(4) {
-                chunk[0] = color.r;
-                chunk[1] = color.g;
-                chunk[2] = color.b;
-                chunk[3] = 255;
-            }
+            fill_pixels(
+                &mut self.pixmap.data[start..end],
+                [color.r, color.g, color.b, 255],
+            );
         } else if color.a > 0 {
             let row = (y as usize) * (self.pixmap.width as usize);
             let (start, end) = ((row + x0 as usize) * 4, (row + x1 as usize) * 4);
@@ -2539,5 +2563,32 @@ mod shaping_tests {
         direct.canvas().clear(Color::WHITE);
         paint(&mut direct.canvas());
         assert!(replayed.data == direct.data);
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    #[test]
+    fn a_fill_covers_its_run_and_nothing_beside_it() {
+        // Around the lengths where the way it copies changes, and the width of a large window.
+        for pixels in [0, 1, 63, 64, 65, 127, 128, 129, 300, 2_048, 2_049, 5_120] {
+            let mut data = vec![7; (pixels + 2) * 4];
+            fill_pixels(&mut data[4..(pixels + 1) * 4], [1, 2, 3, 4]);
+            let filled = &data[4..(pixels + 1) * 4];
+            assert!(filled.chunks(4).all(|p| p == [1, 2, 3, 4]), "{pixels}");
+            assert_eq!(data[..4], [7; 4], "{pixels}");
+            assert_eq!(data[(pixels + 1) * 4..], [7; 4], "{pixels}");
+        }
+    }
+
+    #[test]
+    fn a_new_picture_is_empty_to_its_last_pixel() {
+        for (w, h) in [(1, 1), (64, 64), (65, 64), (333, 77)] {
+            let picture = Pixmap::with_physical_size(w, h, 1.);
+            assert_eq!(picture.data.len(), (w * h * 4) as usize);
+            assert!(picture.data.iter().all(|b| *b == 0), "{w} by {h}");
+        }
     }
 }

@@ -252,7 +252,7 @@ impl Renderer for CpuRenderer {
         surface.pixmap.height = size.height;
         surface.pixmap.scale_factor = scale_factor.clamp(1.0, 4.0);
         surface.pixmap.data.clear();
-        surface.pixmap.data.resize(byte_len, 0);
+        crate::paint::fill_zero(&mut surface.pixmap.data, byte_len);
         Ok(())
     }
 
