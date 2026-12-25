@@ -49,7 +49,7 @@ pub(super) fn pictures(info: &[u8]) -> Result<(Pictures, (u32, u32)), String> {
         b"WMV1" | b"WMV2" | b"WMV3" | b"WVC1" => return Err("Windows Media Video".into()),
         b"CVID" => return Err("Cinepak".into()),
         b"IV31" | b"IV32" | b"IV41" | b"IV50" => return Err("Indeo".into()),
-        b"VP80" => return Err("VP8".into()),
+        b"VP80" => Pictures::Vp8,
         b"VP60" | b"VP61" | b"VP62" | b"VP6F" => return Err("VP6".into()),
         _ => return Err(printable(four)),
     };

@@ -480,6 +480,7 @@ impl Playback for Engine {
                     .filter(|d| !d.is_zero()),
                 size: self.size,
                 silent: self.size.is_some() && self.ask(39) == 0,
+                converted: None,
             }
         }
     }

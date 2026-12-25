@@ -525,11 +525,15 @@ impl MediaPlayer {
                 c.draw_shared_image(&image, place, place, radii, 1.);
             });
         }
+        let converted = self.converted();
         let kind = match &self.status.stage {
-            PlayerStage::Failed(_) => "",
-            PlayerStage::Opening => ", opening",
-            _ if self.waited > PATIENCE_MS => ", loading",
-            _ => "",
+            PlayerStage::Failed(_) => String::new(),
+            PlayerStage::Opening => match &converted {
+                Some(words) => format!(", {}", words.to_lowercase()),
+                None => ", opening".into(),
+            },
+            _ if self.waited > PATIENCE_MS => ", loading".into(),
+            _ => String::new(),
         };
         let name = format!("Video: {}{kind}", self.title);
         doc.stop(Stop::new(PICTURE, stage, name).passive(AccessRole::Image));
@@ -563,12 +567,22 @@ impl MediaPlayer {
             PlayerStage::Opening | PlayerStage::Playing if self.waited > PATIENCE_MS => {
                 self.disc(doc, disc, None, ctx);
                 doc.status(center, ActivityState::Working);
+                if let Some(words) = &converted {
+                    let top = disc.bottom() + t.spacing.s2;
+                    let line = Rect::new(stage.x, top, stage.width, m.row);
+                    doc.text_center(line, words, m.copy, t.palette.muted);
+                }
             }
             PlayerStage::Paused | PlayerStage::Ended if self.held.is_none() => {
                 self.disc(doc, disc, Some(IconName::Play), ctx);
             }
             _ => {}
         }
+    }
+    /// How far a film is that is made ready first, once that takes a while.
+    fn converted(&self) -> Option<String> {
+        let percent = self.status.converted?;
+        (self.waited > PATIENCE_MS).then(|| format!("Converting, {percent}%"))
     }
     /// The captions, below the middle, as large as the picture allows.
     fn draw_words(&self, doc: &mut Doc, stage: Rect, ctx: &UiContext<'_>) {
