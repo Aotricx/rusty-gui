@@ -2568,7 +2568,9 @@ mod memory_tests {
 
     #[test]
     fn a_pixmap_takes_memory_only_where_something_is_drawn() {
-        let mut pixmap = Pixmap::new(2000, 1000, 2.);
+        // Larger than what any other test frees: the allocator hands such memory out again, and
+        // clears it by writing to it.
+        let mut pixmap = Pixmap::new(2000, 7000, 2.);
         assert_eq!(pages_in_memory(&pixmap.data), 0);
         pixmap
             .canvas()
