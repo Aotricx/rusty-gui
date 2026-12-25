@@ -157,7 +157,9 @@ mod tests {
         let bus = FakeBus::start().expect("bus");
         let client = Connection::connect_address(&bus.address()).expect("client");
         let (tell, heard) = std::sync::mpsc::channel();
-        let watch = watch_on(client, move || drop(tell.send(())));
+        let watch = watch_on(client, move || {
+            let _ = tell.send(());
+        });
         assert!(watch.is_some());
         let says = |space: &str, key: &str| {
             let path = "/org/freedesktop/portal/desktop";

@@ -362,18 +362,25 @@ pub(super) fn work_area(bounds: Rect) -> Rect {
     let all = c.longs(c.root, "_NET_WORKAREA");
     let all = all.chunks_exact(4).nth(desktop as usize).unwrap_or(&[]);
     let told = c.longs(c.root, "_NET_DESKTOP_GEOMETRY");
-    let ratio = c
-        .geometry(c.root)
-        .map_or(1., |real| late(real.width, &told));
-    beside_panels(bounds, &areas(&each, ratio), &areas(all, ratio))
+    let width = c.geometry(c.root).map_or(0., |root| root.width);
+    let of = |values: &[u64]| areas(values, late(width, &told, values));
+    beside_panels(bounds, &of(&each), &of(all))
 }
 
-/// Pixels for each unit the desktop counts in. After a change of the scale, KWin tells the size
-/// of the desktop and its free area in the scale before it, until the next change.
-fn late(width: f32, told: &[u64]) -> f32 {
-    told.first()
-        .filter(|told| **told > 0)
-        .map_or(1., |told| width / *told as f32)
+/// Pixels for each unit `areas` are counted in, on a root window of `width` pixels. After a change
+/// of the scale, KWin tells the size of the desktop and its free area in the scale before it,
+/// until the next change. Until the first change its size is in points and the area, which then
+/// does not fit into it, in pixels.
+fn late(width: f32, told: &[u64], areas: &[u64]) -> f32 {
+    let Some(told) = told.first().copied().filter(|told| *told > 0) else {
+        return 1.;
+    };
+    let fits = |area: &[u64]| area[0].saturating_add(area[2]) <= told;
+    if width > 0. && areas.chunks_exact(4).all(fits) {
+        width / told as f32
+    } else {
+        1.
+    }
 }
 
 /// Left, top, width and height of each area, as points.
@@ -561,12 +568,19 @@ mod tests {
 
     #[test]
     fn the_free_area_is_right_after_a_change_of_the_scale() {
-        // What Plasma 6.8 says after a change from 150 to 100 percent.
-        let ratio = late(1920., &[2880, 1800]);
-        let free = areas(&[0, 0, 2880, 1731], ratio);
-        assert_eq!(free, areas(&[0, 0, 1920, 1154], 1.));
-        assert_eq!(late(1920., &[1920, 1200]), 1.);
-        assert_eq!(late(1920., &[]), 1.);
+        // The size and free area Plasma tells for a screen of 1920 x 1200 with a panel of 46.
+        let free = |told: [u64; 2], area: [u64; 4]| {
+            areas(&area, late(1920., &told, &area))[0].bottom().round()
+        };
+        let all = areas(&[0, 0, 1920, 1154], 1.)[0].bottom().round();
+        assert_eq!(free([1920, 1200], [0, 0, 1920, 1154]), all, "never changed");
+        assert_eq!(free([2880, 1800], [0, 0, 2880, 1731]), all, "150 to 100 %");
+        assert_eq!(free([1536, 960], [0, 0, 1536, 923]), all, "100 to 125 %");
+        assert_eq!(
+            free([1829, 1143], [0, 0, 1920, 1154]),
+            all,
+            "105 % at the start"
+        );
     }
 
     #[test]

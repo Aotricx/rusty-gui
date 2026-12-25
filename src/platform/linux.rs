@@ -1039,7 +1039,7 @@ pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
 #[cfg(target_os = "linux")]
 pub(in crate::platform) use x11::parent_window;
 #[cfg(target_os = "linux")]
-pub use x11::{X11WindowExecutor, run_window, run_windows};
+pub use x11::{X11WindowExecutor, finish_startup, run_window, run_windows};
 
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -1054,6 +1054,9 @@ mod x11 {
     mod drop;
     #[rustfmt::skip]
     mod shadow;
+    #[rustfmt::skip]
+    mod startup;
+    pub use startup::finish_startup;
 
     use super::{
         clamp_surface,
@@ -1627,12 +1630,16 @@ mod x11 {
                 // SAFETY: plain calls on a live connection.
                 let area = unsafe {
                     let name = (self.x.XInternAtom)(self.display, c"_NET_WORKAREA".as_ptr(), 0);
+                    let screen = (
+                        (self.x.XDisplayWidth)(self.display, self.screen),
+                        (self.x.XDisplayHeight)(self.display, self.screen),
+                    );
                     match self.longs(self.root, name).get(2..4) {
-                        Some(&[w, h]) if w > 0 && h > 0 => (w as i32, h as i32),
-                        _ => (
-                            (self.x.XDisplayWidth)(self.display, self.screen),
-                            (self.x.XDisplayHeight)(self.display, self.screen),
-                        ),
+                        // KWin may still count in an earlier, larger scale.
+                        Some(&[w, h]) if w > 0 && h > 0 => {
+                            (screen.0.min(w as i32), screen.1.min(h as i32))
+                        }
+                        _ => screen,
                     }
                 };
                 width = width.min(area.0.max(1));
@@ -1695,7 +1702,7 @@ mod x11 {
 
     impl Drop for Window {
         fn drop(&mut self) {
-            let _ = TYPED_IN.compare_exchange(self.id as u64, 0, Relaxed, Relaxed);
+            let _ = TYPED_IN.compare_exchange(self.id, 0, Relaxed, Relaxed);
             // Null/zero handles also cover partial initialization.
             unsafe {
                 if !self.gc.is_null() {
@@ -1803,7 +1810,11 @@ mod x11 {
                         window.set_input_hint(true);
                     }
                 }
+                let start = panel.is_none().then(|| window.take_start()).flatten();
                 (x.XMapWindow)(display, id);
+                if let Some(start) = start {
+                    window.end_start(start);
+                }
                 if settings.position.is_some() {
                     // Some window managers place a new window; ask again once it is mapped.
                     (x.XMoveWindow)(display, id, at.0, at.1);
@@ -3041,7 +3052,7 @@ mod x11 {
                         follow_focus(host, off_screen, event.kind);
                         // A window that only comes on the screen, such as a panel, has not got it.
                         if event.kind == FOCUS_IN && !host.input.blurred {
-                            TYPED_IN.store(window.id as u64, Relaxed);
+                            TYPED_IN.store(window.id, Relaxed);
                         }
                     }
                     MOTION => {
