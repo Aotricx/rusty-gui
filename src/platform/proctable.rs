@@ -9,7 +9,7 @@
 //! |---|---|---|---|---|---|---|---|
 //! | macOS (`proc_listpids`, `proc_pidinfo`, `KERN_PROCARGS2`) | all | all | all | own user | own user | own user | own user |
 //! | Linux (`/proc`) | all | all | all | all (unless `hidepid`) | own user | own user | own user |
-//! | Windows (toolhelp, `GetProcessTimes`, iphlpapi) | all | none | own user | none | none | none | all |
+//! | Windows (toolhelp, `GetProcessTimes`, process parameters, iphlpapi) | all | none | own user | own user | own user | own user | all |
 //!
 //! [`ProcessInfo::start_time_ms`] together with the pid identifies one process for good: a
 //! recycled pid has a different start time.
@@ -185,7 +185,7 @@ struct Origin {
     asked_at: Option<u32>,
     /// The leader of its session, itself included.
     session: Option<u32>,
-    /// The control group it runs in.
+    /// The control group it runs in (Linux), or its logon session (Windows).
     group: Option<String>,
     /// Nothing of it runs any more: only its exit code waits to be read.
     ended: bool,
@@ -202,8 +202,7 @@ pub struct Origins {
 /// the ones that cannot have been started by a given process.
 ///
 /// # Errors
-/// When the process list cannot be read, and always where the system keeps no such record
-/// (Windows): then nothing can be ruled out.
+/// When the process list cannot be read: then nothing can be ruled out.
 pub fn origins() -> io::Result<Origins> {
     Ok(Origins {
         rows: sys::origins()?,
@@ -976,6 +975,35 @@ mod windows_impl {
         fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
         fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn ReadProcessMemory(
+            process: Handle,
+            from: usize,
+            into: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn CommandLineToArgvW(line: *const u16, count: *mut i32) -> *mut *mut u16;
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process: Handle,
+            class: u32,
+            into: *mut c_void,
+            size: u32,
+            needed: *mut u32,
+        ) -> i32;
+        fn NtQuerySystemInformation(
+            class: u32,
+            into: *mut c_void,
+            size: u32,
+            needed: *mut u32,
+        ) -> i32;
     }
     #[link(name = "iphlpapi")]
     unsafe extern "system" {
@@ -995,14 +1023,210 @@ mod windows_impl {
     const AF_INET6: u32 = 23;
     const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
-    /// Windows hides the environment of every process, the wanted one included, so there is no
-    /// marker to complete with proofs.
+    /// `SystemProcessInformation`: everything the system knows about each process, without
+    /// asking for a handle.
     pub fn origins() -> io::Result<std::collections::HashMap<u32, Origin>> {
-        Err(io::ErrorKind::Unsupported.into())
+        const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+        const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+        let mut size = 256 * 1024_u32;
+        for _ in 0..8 {
+            // Aligned for the 64-bit fields of the records.
+            let mut buffer = vec![0u64; size as usize / 8];
+            let mut needed = 0;
+            // SAFETY: buffer is writable for `size` bytes.
+            let status = unsafe {
+                NtQuerySystemInformation(
+                    SYSTEM_PROCESS_INFORMATION,
+                    buffer.as_mut_ptr().cast(),
+                    size,
+                    &mut needed,
+                )
+            };
+            match status {
+                0 => {
+                    let bytes: Vec<u8> = buffer.iter().flat_map(|n| n.to_ne_bytes()).collect();
+                    return Ok(records(&bytes));
+                }
+                STATUS_INFO_LENGTH_MISMATCH => {
+                    size = (needed.max(size) + 64 * 1024).next_multiple_of(8);
+                }
+                other => return Err(io::Error::other(format!("status {other:#x}"))),
+            }
+        }
+        Err(io::Error::other("the process list kept growing"))
     }
 
-    pub fn has_ended(_: u32) -> bool {
-        false
+    /// The records of `SYSTEM_PROCESS_INFORMATION` (64-bit layout).
+    fn records(bytes: &[u8]) -> std::collections::HashMap<u32, Origin> {
+        let mut found = Vec::new();
+        let mut at = 0;
+        while let Some(row) = bytes.get(at..).filter(|row| row.len() >= 104) {
+            let started = u64_at(row, 32);
+            let (pid, parent) = (u64_at(row, 80) as u32, u64_at(row, 88) as u32);
+            found.push((pid, parent, started, u32_at(row, 100), u32_at(row, 4)));
+            match u32_at(row, 0) {
+                0 => break,
+                next => at += next as usize,
+            }
+        }
+        let starts: std::collections::HashMap<u32, u64> =
+            found.iter().map(|row| (row.0, row.2)).collect();
+        found
+            .into_iter()
+            .map(|(pid, parent, started, session, threads)| {
+                let origin = Origin {
+                    order: started,
+                    // The number of a parent that has gone may belong to a younger process.
+                    parent: starts.get(&parent).copied().filter(|p| *p < started),
+                    asked_at: None,
+                    session: None,
+                    group: Some(session.to_string()),
+                    ended: threads == 0,
+                };
+                (pid, origin)
+            })
+            .collect()
+    }
+
+    pub fn has_ended(pid: u32) -> bool {
+        origins().is_ok_and(|rows| rows.get(&pid).is_none_or(|row| row.ended))
+    }
+
+    /// What a process was started with, as it stands in its own memory.
+    struct Parameters {
+        argv: Option<Vec<String>>,
+        cwd: Option<PathBuf>,
+        /// `NAME=value` entries, each ended by a zero.
+        environment: Option<Vec<u16>>,
+    }
+
+    struct Opened(Handle);
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            // SAFETY: the handle is owned and closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    impl Opened {
+        fn read(&self, from: u64, size: usize) -> Option<Vec<u8>> {
+            let from = usize::try_from(from).ok().filter(|from| *from != 0)?;
+            let mut bytes = vec![0u8; size];
+            let mut read = 0;
+            // SAFETY: bytes is writable for `size` bytes; a bad address is an error, not a fault.
+            let ok = unsafe {
+                ReadProcessMemory(self.0, from, bytes.as_mut_ptr().cast(), size, &mut read)
+            };
+            (ok != 0 && read == size).then_some(bytes)
+        }
+
+        /// The text a `UNICODE_STRING` in `block` points to.
+        fn text(&self, block: &[u8], at: usize) -> Option<Vec<u16>> {
+            let len = usize::from(u16::from_ne_bytes([*block.get(at)?, *block.get(at + 1)?]));
+            if len == 0 {
+                return Some(Vec::new());
+            }
+            Some(wide(&self.read(u64_at(block, at + 8), len)?))
+        }
+    }
+
+    fn wide(bytes: &[u8]) -> Vec<u16> {
+        bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
+            .collect()
+    }
+
+    /// Reads the parameters of a process of this user. Its layout is the one of 64-bit Windows,
+    /// which has not changed since Vista; a 32-bit program has such a block too.
+    fn parameters(pid: u32) -> Option<Parameters> {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const PROCESS_VM_READ: u32 = 0x10;
+        const PARAMETERS: usize = 0x3F8;
+        if cfg!(not(target_pointer_width = "64")) {
+            return None;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ;
+        // SAFETY: plain call; the result is checked and owned.
+        let process = unsafe { OpenProcess(access, 0, pid) };
+        if process.is_null() {
+            return None;
+        }
+        let process = Opened(process);
+        let mut basic = [0u64; 6];
+        // SAFETY: basic has the size of PROCESS_BASIC_INFORMATION.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process.0,
+                0,
+                basic.as_mut_ptr().cast(),
+                std::mem::size_of_val(&basic) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 || basic[1] == 0 {
+            return None;
+        }
+        let block = process.read(u64_at(&process.read(basic[1] + 0x20, 8)?, 0), PARAMETERS)?;
+        let environment = usize::try_from(u64_at(&block, 0x3F0))
+            .ok()
+            .filter(|size| (2..=8 * 1024 * 1024).contains(size))
+            .and_then(|size| process.read(u64_at(&block, 0x80), size));
+        Some(Parameters {
+            argv: process.text(&block, 0x70).and_then(|line| split(&line)),
+            cwd: process
+                .text(&block, 0x38)
+                .and_then(|path| String::from_utf16(&path).ok())
+                .filter(|path| !path.is_empty())
+                .map(|path| PathBuf::from(folder(&path))),
+            environment: environment.map(|bytes| wide(&bytes)),
+        })
+    }
+
+    /// Windows keeps a folder with a separator at the end, which only a drive needs.
+    fn folder(path: &str) -> &str {
+        match path.strip_suffix('\\') {
+            Some(shorter) if !shorter.is_empty() && !shorter.ends_with(':') => shorter,
+            _ => path,
+        }
+    }
+
+    fn split(line: &[u16]) -> Option<Vec<String>> {
+        if line.is_empty() {
+            return None;
+        }
+        let line: Vec<u16> = line.iter().copied().chain([0]).collect();
+        let mut count = 0;
+        // SAFETY: line ends with a zero.
+        let list = unsafe { CommandLineToArgvW(line.as_ptr(), &mut count) };
+        if list.is_null() {
+            return None;
+        }
+        let words = (0..usize::try_from(count).unwrap_or_default())
+            .map(|i| {
+                // SAFETY: list holds `count` pointers to texts that end with a zero.
+                unsafe {
+                    let word = *list.add(i);
+                    let len = (0..).take_while(|n| *word.add(*n) != 0).count();
+                    String::from_utf16_lossy(std::slice::from_raw_parts(word, len))
+                }
+            })
+            .collect();
+        // SAFETY: the list was allocated for this call and is freed once.
+        unsafe { LocalFree(list.cast()) };
+        Some(words)
+    }
+
+    /// The value of `name` in an environment block. Names ignore case.
+    fn value(block: &[u16], name: &str) -> Option<String> {
+        block
+            .split(|unit| *unit == 0)
+            .take_while(|entry| !entry.is_empty())
+            .find_map(|entry| {
+                let entry = String::from_utf16_lossy(entry);
+                let (found, value) = entry.split_once('=')?;
+                found.eq_ignore_ascii_case(name).then(|| value.to_owned())
+            })
     }
 
     pub fn capabilities() -> Capabilities {
@@ -1010,15 +1234,14 @@ mod windows_impl {
             pid: Support::Full,
             pgid: Support::Unavailable,
             start_time: Support::SameUser,
-            argv: Support::Unavailable,
-            cwd: Support::Unavailable,
-            env: Support::Unavailable,
+            argv: Support::SameUser,
+            cwd: Support::SameUser,
+            env: Support::SameUser,
             ports: Support::Full,
             notes: &[
                 "the start time needs a process handle, which protected and other users' processes refuse: it is then None",
                 "Windows has no process groups; kill a tree through its job object instead",
-                "command line, working directory and environment need reading another process's memory, which this table does not do",
-                "listing a process's marker therefore always reports Unreadable",
+                "command line, working directory and environment are read from the process's memory: programs of other users and ones run as administrator refuse",
             ],
         }
     }
@@ -1041,18 +1264,25 @@ mod windows_impl {
                 .iter()
                 .position(|&c| c == 0)
                 .unwrap_or(entry.exe.len());
+            let started = parameters(entry.pid);
+            let (argv, cwd, environment) = match started {
+                Some(p) => (p.argv, p.cwd, p.environment),
+                None => (None, None, None),
+            };
             out.push(ProcessInfo {
                 pid: entry.pid,
                 ppid: entry.ppid,
                 pgid: None,
                 start_time_ms: crate::platform::metrics::process_start_time_ms(entry.pid),
                 name: String::from_utf16_lossy(&entry.exe[..end]),
-                argv: None,
-                cwd: None,
-                marker: if marker.is_some() {
-                    Marker::Unreadable
-                } else {
-                    Marker::Unset
+                argv,
+                cwd,
+                marker: match (marker, environment) {
+                    (None, _) => Marker::Unset,
+                    (Some(_), None) => Marker::Unreadable,
+                    (Some(name), Some(block)) => {
+                        value(&block, name).map_or(Marker::Unset, Marker::Value)
+                    }
                 },
             });
             // SAFETY: as above.
@@ -1095,6 +1325,12 @@ mod windows_impl {
         b.get(at..at + 4)
             .and_then(|s| s.try_into().ok())
             .map_or(0, u32::from_ne_bytes)
+    }
+
+    fn u64_at(b: &[u8], at: usize) -> u64 {
+        b.get(at..at + 8)
+            .and_then(|s| s.try_into().ok())
+            .map_or(0, u64::from_ne_bytes)
     }
 
     pub fn listening_ports() -> io::Result<Vec<ListeningPort>> {
