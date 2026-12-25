@@ -242,10 +242,15 @@ impl TagInput {
             x += wide + gap;
         }
         let words = font::measure_text(self.field.value(), size, FontWeight::Regular).width;
-        // While nothing is written, a cursor behind the last tag needs little room, but never less
-        // than a target of 24 points after the indent below, whatever the density.
+        // While nothing is written, a cursor behind the last tag needs little room, but always the
+        // smallest target after the indent below, whatever the density.
         let least = if self.field.value().is_empty() {
-            s.s6.max(24.) + s.s1
+            let target = if ctx.compact {
+                ctx.control_height()
+            } else {
+                24.
+            };
+            target.max(s.s6) + s.s1
         } else {
             (words + s.s8).max(s.s8 * 2.)
         };
