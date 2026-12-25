@@ -5,4 +5,6 @@
 *.png
 # Pictures the gallery shows, built into it.
 !/examples/gallery/shop/*.png
+# Icons of the apps for phones.
+!/mobile/icons/*.png
 .DS_Store
