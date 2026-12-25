@@ -62,6 +62,7 @@ impl SegmentOption {
 #[derive(Debug)]
 pub struct SegmentedControl {
     id: WidgetId,
+    label: Option<String>,
     options: Vec<SegmentOption>,
     ids: Vec<WidgetId>,
     active: Option<usize>,
@@ -86,6 +87,7 @@ impl SegmentedControl {
         let active = options.iter().position(|a| !a.disabled);
         Self {
             id: WidgetId::next(),
+            label: None,
             active,
             slide: slide_at(active.unwrap_or_default()),
             ids: options.iter().map(|_| WidgetId::next()).collect(),
@@ -96,6 +98,12 @@ impl SegmentedControl {
             bounds: Rect::ZERO,
             gap: 0.,
         }
+    }
+    /// Says what is chosen here, for a screen reader. The words stand nowhere on the control.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Selects an enabled initial value if present.
     #[must_use]
@@ -231,8 +239,12 @@ impl Widget for SegmentedControl {
                 .with_contrast(ink, bg, false)
             })
             .collect();
+        let mut group = Semantics::new(AccessRole::RadioGroup);
+        if let Some(label) = &self.label {
+            group = group.named(label);
+        }
         LayoutNode::new(self.id, "Segments", WidgetRole::Control, r)
-            .with_semantics(Semantics::new(AccessRole::RadioGroup))
+            .with_semantics(group)
             .with_interactive(self.active.is_some())
             .with_children(nodes)
     }
