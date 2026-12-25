@@ -170,3 +170,11 @@ fn the_first_letter_decides_the_direction() {
     assert_eq!(mirrored('('), ')');
     assert_eq!(mirrored('a'), 'a');
 }
+
+#[test]
+fn stale_line_breaks_after_an_edit_cannot_split_rtl_characters() {
+    let text = "aאב";
+    let paragraph = Paragraph::new(text, None);
+    assert!(paragraph.runs(text, 0..2).is_empty());
+    assert!(paragraph.runs(text, 0..6).is_empty());
+}
