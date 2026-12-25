@@ -261,6 +261,15 @@ impl DateRangePicker {
         let top = r.y + self.flow(row, ctx, |p| places.push(p));
         self.places = places;
         self.months = Default::default();
+        // A month without a day to choose is of no use beside one that has some.
+        if let Some(last) = self.limits[1] {
+            self.month = self
+                .month
+                .min(first_of(last).add_months(1 - columns as i32));
+        }
+        if let Some(first) = self.limits[0] {
+            self.month = self.month.max(first_of(first));
+        }
         for i in 0..columns {
             let x = left + i as f32 * (wide + s.s6);
             self.months[i] = Month {
@@ -294,13 +303,24 @@ impl DateRangePicker {
             d,
         )
     }
+    /// Whether there is a day to choose in the months before and after the ones that are shown.
+    fn turns(&self) -> [bool; 2] {
+        let last = self.months.iter().filter_map(|m| m.first).max();
+        let last = last.unwrap_or(self.month);
+        [
+            self.limits[0].is_none_or(|first| first < self.month),
+            self.limits[1].is_none_or(|day| first_of(day) > last),
+        ]
+    }
     fn hit(&self, p: Point) -> Option<Spot> {
         if let Some(i) = self.places.iter().position(|r| r.contains_half_open(p)) {
             return Some(Spot::Preset(i));
         }
         for (r, spot) in self.arrows.iter().zip([Spot::Before, Spot::After]) {
             if r.contains_half_open(p) {
-                return Some(spot);
+                let [before, after] = self.turns();
+                let on = if spot == Spot::Before { before } else { after };
+                return on.then_some(spot);
             }
         }
         let week = locale::current();
@@ -322,8 +342,9 @@ impl DateRangePicker {
     }
     fn act(&mut self, spot: Spot) {
         match spot {
-            Spot::Before => self.month = self.month.add_months(-1),
-            Spot::After => self.month = self.month.add_months(1),
+            Spot::Before if self.turns()[0] => self.month = self.month.add_months(-1),
+            Spot::After if self.turns()[1] => self.month = self.month.add_months(1),
+            Spot::Before | Spot::After => {}
             Spot::Preset(i) => {
                 if let Some((_, range)) = self.presets.get(i) {
                     let range = *range;
@@ -414,6 +435,9 @@ impl Widget for DateRangePicker {
             button(id.derived(1), "Previous month".into(), self.arrows[0]),
             button(id.derived(2), "Next month".into(), self.arrows[1]),
         ];
+        for (node, on) in nodes.iter_mut().zip(self.turns()) {
+            node.semantics = node.semantics.take().map(|s| s.disabled(!on));
+        }
         for (i, (name, _)) in self.presets.iter().enumerate() {
             nodes.push(button(
                 id.derived(10 + i as u32),
@@ -487,16 +511,18 @@ impl Widget for DateRangePicker {
             c.stroke_rounded_rect(*place, round, wide, edge);
             label(c, *place, name, small, p.text, true);
         }
-        for (place, spot, icon) in [
-            (self.arrows[0], Spot::Before, IconName::ChevronLeft),
-            (self.arrows[1], Spot::After, IconName::ChevronRight),
+        let [before, after] = self.turns();
+        for (place, spot, icon, on) in [
+            (self.arrows[0], Spot::Before, IconName::ChevronLeft, before),
+            (self.arrows[1], Spot::After, IconName::ChevronRight, after),
         ] {
             if let Some(fill) = fill(spot) {
                 c.fill_rounded_rect(place, round, fill);
             }
             let at = place.center();
             let icon_place = Rect::new(at.x - s.s2, at.y - s.s2, s.s4, s.s4);
-            draw_icon(c, icon_place, icon, t.focus_width, p.text);
+            let ink = if on { p.text } else { p.border_strong };
+            draw_icon(c, icon_place, icon, t.focus_width, ink);
         }
         let shown = self.shown();
         let copy = t.type_scale.copy;
