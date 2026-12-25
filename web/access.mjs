@@ -53,6 +53,8 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{}) {
             attr(el,'aria-live',n.live||n.role==='Terminal'?'off':null);
             attr(el,'aria-multiline',n.role==='MultilineTextBox'||null);
             attr(el,'tabindex',n.interactive&&!n.disabled?-1:null);
+            // A button cannot be selected on the web, such as a day of a calendar. It is pressed.
+            if(role==='button')n.pressed??=n.selected;
             for (const prop of ['checked','selected','expanded','pressed']) attr(el,'aria-'+prop,n[prop]);
             const text = n.value||(!role||heading?n.label:'');
             if(el.textContent!==text)el.textContent=text;

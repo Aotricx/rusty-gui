@@ -55,6 +55,8 @@ pub struct TextField<const MULTILINE: bool> {
     frameless: bool,
     hovered: bool,
     pub(super) embedded: bool,
+    /// What stands for a line break of pasted text in one line.
+    pub(super) joint: char,
     bounds: Rect,
     text_rect: Rect,
 }
@@ -87,6 +89,7 @@ impl<const M: bool> TextField<M> {
             frameless: false,
             hovered: false,
             embedded: false,
+            joint: ' ',
             bounds: Rect::ZERO,
             text_rect: Rect::ZERO,
         }
@@ -649,7 +652,7 @@ impl<const M: bool> TextField<M> {
                     }
                     'v' => {
                         if let Ok(Some(text)) = clipboard.read_text() {
-                            let value = if M { text } else { sanitize_single_line(&text) };
+                            let value = if M { text } else { one_line(&text, self.joint) };
                             if !value.is_empty() {
                                 self.editor.paste_text(&value);
                             }
@@ -1021,7 +1024,7 @@ impl<const M: bool> Widget for TextField<M> {
                 ..
             } if self.bounds.contains(*pos) => {
                 let marked = self.clipboard.0.borrow_mut().read_selection();
-                let value = marked.map(|t| if M { t } else { sanitize_single_line(&t) });
+                let value = marked.map(|t| if M { t } else { one_line(&t, self.joint) });
                 let (Some(value), Some(layout)) = (value.filter(|v| !v.is_empty()), &self.layout)
                 else {
                     return EventResponse::IGNORED;
@@ -1202,6 +1205,16 @@ impl<const M: bool> Widget for TextField<M> {
             ..EventResponse::HANDLED_REPAINT
         }
     }
+}
+
+/// The lines and columns of a pasted text in one line, with `joint` between them, so that the last
+/// word of one line does not grow together with the first of the next.
+fn one_line(input: &str, joint: char) -> String {
+    let parts = input.split(['\n', '\r', '\t']);
+    let parts = parts.map(sanitize_single_line).filter(|p| !p.is_empty());
+    parts
+        .collect::<Vec<_>>()
+        .join(joint.encode_utf8(&mut [0; 4]))
 }
 
 fn sanitize_single_line(input: &str) -> String {

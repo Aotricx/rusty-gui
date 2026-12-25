@@ -213,6 +213,8 @@ test('mirrored ranges, pressed state and terminals are described', t => {
     assert.equal(toggle.getAttribute('aria-pressed'),'mixed');
     assert.equal(toggle.getAttribute('aria-checked'),'mixed');
     assert.equal(terminal.getAttribute('aria-live'),'off');
+    sync([item(4,{selected:true})]);
+    assert.equal(tree.childNodes[0].getAttribute('aria-pressed'),'true');
 });
 
 test('news is said once, and what stands there from the start is not', t => {

@@ -69,6 +69,8 @@ impl TagInput {
             check: None,
             changed: false,
         };
+        // A column of a spreadsheet becomes one tag for every line.
+        input.field.joint = ',';
         for tag in tags {
             input.add(tag);
         }

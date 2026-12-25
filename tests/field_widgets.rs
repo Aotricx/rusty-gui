@@ -4,6 +4,7 @@ use kit::*;
 use rusty_gui::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, SimpleDate,
     StarRating, TagInput,
+    clipboard::{Clipboard, MemoryClipboard},
     locale::{self, Formats},
     prelude::*,
 };
@@ -69,6 +70,26 @@ fn tags_come_from_typing_pasting_and_the_offer() {
     assert_eq!(tags(&h), ["red", "green", "blue", "Grace"]);
     assert!(h.widget.take_changed());
     assert!(!h.widget.take_changed());
+}
+
+#[test]
+fn a_pasted_column_becomes_one_tag_for_every_line() {
+    let mut column = MemoryClipboard::new();
+    assert!(
+        column
+            .write_text("ada@example.com\r\ngrace@example.com\r\n")
+            .is_ok()
+    );
+    let mut h = host(TagInput::new([""; 0]).with_clipboard(column), 400, 200);
+    tab(&mut h);
+    let command = Modifiers {
+        ctrl: true,
+        meta: true,
+        ..Modifiers::default()
+    };
+    h.dispatch(&chord(Key::Character('v'), command));
+    press(&mut h, Key::Enter);
+    assert_eq!(tags(&h), ["ada@example.com", "grace@example.com"]);
 }
 
 #[test]
