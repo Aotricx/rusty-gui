@@ -30,8 +30,6 @@ impl Default for TouchFeel {
 }
 
 const OUTSIDE: Point = Point { x: -1., y: -1. };
-/// How long a finger rests before it holds.
-const HOLD: f64 = 500.;
 /// How long a quick tap stays visible as a press.
 const FLASH: f64 = 60.;
 const DOUBLE: f64 = 300.;
@@ -120,6 +118,8 @@ pub(super) struct Touch {
     press: Option<f64>,
     pressed: bool,
     hold: Option<f64>,
+    /// How long a finger rests before it holds.
+    rest: f64,
     /// The touch only stopped what moved.
     caught: bool,
     count: u8,
@@ -178,6 +178,7 @@ impl Default for Touch {
             press: None,
             pressed: false,
             hold: None,
+            rest: 500.,
             caught: false,
             count: 1,
             tap: None,
@@ -566,10 +567,17 @@ impl<W: Widget> PortableHost<W> {
         self.touch.bars.get_or_insert(0.);
     }
 
+    /// How many milliseconds a finger rests on something before that opens its menu, selects text or
+    /// is picked up. 500 at first. Android lets people choose it.
+    pub fn set_hold_time(&mut self, ms: f32) {
+        self.touch.rest = f64::from(ms).clamp(100., 10_000.);
+    }
+
     /// One finger: `id` names it while it is down, `phase` is 0 down, 1 moved, 2 up, 3 taken away by
     /// the system, and `time_ms` comes from the clock of the events. Phase 4 says that the menu
     /// for selected text closed, 5 stops all scrolling, 6 shows that menu, after everything was
-    /// selected from it, and 7 puts the caret here, as a finger on the space bar steers it. Flags as for [`Self::event`].
+    /// selected from it, and 7 puts the caret here, as a finger on the space bar steers it. Phase
+    /// 8 is [`Self::set_hold_time`] with `x`. Flags as for [`Self::event`].
     pub fn touch(&mut self, id: u32, phase: i32, x: f32, y: f32, time_ms: f64) -> i32 {
         if !x.is_finite() || !y.is_finite() || !time_ms.is_finite() {
             return self.flags();
@@ -593,6 +601,7 @@ impl<W: Widget> PortableHost<W> {
                 self.dirty = true;
             }
             7 => self.steer_caret(p),
+            8 => self.set_hold_time(x),
             _ => {}
         }
         self.touch.active = false;
@@ -900,7 +909,7 @@ impl<W: Widget> PortableHost<W> {
         };
         // What is typed in waits for a tap: scrolling or two fingers must not bring the keyboard.
         t.press = (!under.editor && !under.types && !t.caught).then_some(t.clock + wait);
-        t.hold = (!t.caught && under.slider.is_none()).then_some(t.clock + HOLD);
+        t.hold = (!t.caught && under.slider.is_none()).then_some(t.clock + t.rest);
         t.under = under;
         // Android has a gesture of its own for this.
         let edge = t.feel == TouchFeel::Ios && p.x <= EDGE;

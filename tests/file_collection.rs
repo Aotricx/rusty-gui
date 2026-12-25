@@ -46,7 +46,7 @@ fn host(compact: bool) -> HeadlessHost<FileCollection> {
 }
 
 #[test]
-fn hit_gaps_cancel_and_compact_repeated_click_opens() {
+fn a_tap_opens_on_a_phone_and_a_double_click_on_a_computer() {
     for compact in [true, false] {
         let mut h = host(compact);
         let root = h.layout();
@@ -59,18 +59,15 @@ fn hit_gaps_cancel_and_compact_repeated_click_opens() {
         assert_eq!(h.widget.selected(), None);
         click(&mut h, b.center(), b.center());
         assert_eq!(h.widget.selected(), Some(1));
-        assert_eq!(h.widget.take_opened(), None);
-        if compact {
-            click(&mut h, b.center(), b.center());
-        } else {
-            h.dispatch(&Event::MultiClick {
-                pos: b.center(),
-                button: MouseButton::Left,
-                count: 2,
-                modifiers: Modifiers::default(),
-            });
-        }
-        assert_eq!(h.widget.take_opened(), Some(1));
+        assert_eq!(h.widget.take_opened(), compact.then_some(1));
+        h.dispatch(&Event::MultiClick {
+            pos: b.center(),
+            button: MouseButton::Left,
+            count: 2,
+            modifiers: Modifiers::default(),
+        });
+        // On a phone the first tap opened it already.
+        assert_eq!(h.widget.take_opened(), (!compact).then_some(1));
         assert_eq!(h.widget.take_opened(), None);
         h.widget.set_disabled(true);
         click(&mut h, a.center(), a.center());

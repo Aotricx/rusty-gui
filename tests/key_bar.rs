@@ -129,6 +129,21 @@ fn a_finger_that_rests_on_a_word_of_a_terminal_selects_it() {
 }
 
 #[test]
+fn a_person_chooses_how_long_a_finger_has_to_rest() {
+    for (ms, held) in [(300., true), (1500., false)] {
+        let mut f = shell();
+        f.app.host.widget.child.feed_bytes(b"one second third");
+        f.app.host.layout();
+        f.app.touch(0, 8, ms, 0., 0.);
+        let word = f.app.host.widget.child.cell_rect(6, 0).center();
+        f.down(word.x, word.y);
+        f.wait(25);
+        assert_eq!(!f.app.host.widget.child.selected_text().is_empty(), held);
+        f.up();
+    }
+}
+
+#[test]
 fn two_fingers_change_the_text_size_without_asking_for_the_keyboard() {
     for feel in [TouchFeel::Ios, TouchFeel::Android] {
         let mut f = Finger::new(Terminal::new(), feel);

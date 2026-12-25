@@ -101,6 +101,8 @@ final class RustView extends View implements Choreographer.FrameCallback {
     void resume() {
         running = true;
         send(REDUCED, 0, 0, ValueAnimator.areAnimatorsEnabled() ? 0 : 1, 0, 0, null);
+        // People choose this one in the settings, under touch and hold delay.
+        Native.touch(0, 8, ViewConfiguration.getLongPressTimeout(), 0, 0);
         simple(FOCUS);
         invalidate();
     }

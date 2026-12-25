@@ -68,7 +68,7 @@ impl Columns {
 }
 
 /// Single-selection file browser surface. The default is an icon grid.
-/// Click to select, double-click to open, or tap a selected item again on
+/// Click to select, double-click to open. One tap opens on
 /// touch. Arrow keys navigate, Home and End jump, Enter or Space opens, and typing
 /// the beginning of a name goes to it.
 pub struct FileCollection {
@@ -387,6 +387,11 @@ fn name_label(c: &mut Canvas<'_>, r: Rect, name: &str, size: f32, ink: Color, ce
     let short = short_name(name, r.width, size);
     label(c, r, short.as_deref().unwrap_or(name), size, ink, center);
 }
+/// A finger opens with one tap, as everywhere on a phone. A mouse selects first.
+fn one_tap(ctx: &UiContext<'_>) -> bool {
+    ctx.compact || crate::input::pointer_info().kind.is_direct()
+}
+
 impl Widget for FileCollection {
     fn id(&self) -> WidgetId {
         self.id
@@ -595,7 +600,7 @@ impl Widget for FileCollection {
                 self.hover = self.hit(*pos);
                 if let Some(i) = self.pressed.take() {
                     if self.hover == Some(i) {
-                        if ctx.compact && self.selected == Some(i) {
+                        if one_tap(ctx) {
                             self.opened = Some(i);
                         }
                         self.select(Some(i));
@@ -610,6 +615,10 @@ impl Widget for FileCollection {
                 ..
             } => {
                 self.pressed = None;
+                if one_tap(ctx) {
+                    // The first tap opened it. This one would open what came in its place.
+                    return EventResponse::HANDLED_REPAINT;
+                }
                 if let Some(i) = self.hit(*pos) {
                     self.select(Some(i));
                     self.opened = Some(i);
