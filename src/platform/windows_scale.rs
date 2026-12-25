@@ -1,27 +1,77 @@
 //! Points and pixels on Windows.
 //!
-//! The app says once that it draws for high resolution itself. Before, Windows stretched its
-//! windows and all text was soft. The factor is the one of the main screen for the whole run:
-//! Windows adapts the windows on a screen with another one.
+//! A window draws with as many pixels for a point as its screen has, and follows when it moves to
+//! another screen or the person changes the setting. Everything that has a place on the desktop
+//! counts with the factor of the main screen instead: Windows hands out one steady set of places
+//! for that, in which screens with another factor neither overlap nor leave gaps. Panels live in
+//! it too, so what a program computes from a screen fits on that screen.
+//!
+//! Which of the two counts belongs to the thread, and Windows sets it to that of the window whose
+//! message it delivers. So code that asks for places says which one it means with [`Places`].
 #![allow(clashing_extern_declarations)]
 
 use crate::Point;
 use std::{ffi::c_void, ptr::null_mut, sync::OnceLock};
 
+type Handle = *mut c_void;
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SetProcessDPIAware() -> i32;
-    fn GetDC(hwnd: *mut c_void) -> *mut c_void;
-    fn ReleaseDC(hwnd: *mut c_void, dc: *mut c_void) -> i32;
+    fn SetThreadDpiAwarenessContext(context: Handle) -> Handle;
+    fn GetWindowDpiAwarenessContext(hwnd: Handle) -> Handle;
+    fn GetDpiForWindow(hwnd: Handle) -> u32;
+    fn GetDC(hwnd: Handle) -> Handle;
+    fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
 }
 
 #[link(name = "gdi32")]
 unsafe extern "system" {
-    fn GetDeviceCaps(dc: *mut c_void, which: i32) -> i32;
+    fn GetDeviceCaps(dc: Handle, which: i32) -> i32;
 }
 
-/// Pixels per point. The first call must come before the first window and before anything that
-/// asks for a place on the screen. A choice the program made before stays.
+/// Which places the calling thread counts with until this is dropped.
+pub(crate) struct Places(Handle);
+
+impl Places {
+    fn set(context: Handle) -> Self {
+        // The program must have said before that it draws for high resolution.
+        scale();
+        // SAFETY: a plain call. An unknown context answers null and changes nothing.
+        Self(unsafe { SetThreadDpiAwarenessContext(context) })
+    }
+
+    /// Those of the desktop, in which [`scale`] counts.
+    pub(crate) fn desktop() -> Self {
+        // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
+        Self::set(-2_isize as Handle)
+    }
+
+    /// Real pixels, for windows that follow their screen.
+    pub(crate) fn screen() -> Self {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        Self::set(-4_isize as Handle)
+    }
+
+    /// Those `hwnd` counts with.
+    pub(crate) fn of(hwnd: Handle) -> Self {
+        // SAFETY: a plain call, null for a window that is gone.
+        Self::set(unsafe { GetWindowDpiAwarenessContext(hwnd) })
+    }
+}
+
+impl Drop for Places {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: what the thread had before.
+            unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+}
+
+/// Pixels per point on the desktop, which is the factor of the main screen for the whole run. The
+/// first call must come before the first window and before anything that asks for a place on the
+/// screen. A choice the program made before stays.
 pub(crate) fn scale() -> f32 {
     const LOGPIXELSX: i32 = 88;
     static SCALE: OnceLock<f32> = OnceLock::new();
@@ -34,16 +84,30 @@ pub(crate) fn scale() -> f32 {
             ReleaseDC(null_mut(), screen);
             dots
         };
-        (dots as f32 / 96.).clamp(1., 4.)
+        factor(dots as f32)
     })
 }
 
-/// Whole pixels of a length or place in points.
+/// Pixels per point in `hwnd`.
+pub(crate) fn of(hwnd: Handle) -> f32 {
+    // SAFETY: a plain call, zero for a window that is gone.
+    match unsafe { GetDpiForWindow(hwnd) } {
+        0 => scale(),
+        dots => factor(dots as f32),
+    }
+}
+
+/// Pixels per point of so many dots per inch.
+pub(crate) fn factor(dots: f32) -> f32 {
+    (dots / 96.).clamp(1., 5.)
+}
+
+/// Whole pixels of a length or place on the desktop in points.
 pub(crate) fn pixels(points: f32) -> i32 {
     (points * scale()).round() as i32
 }
 
-/// A place in points.
+/// A place on the desktop in points.
 pub(crate) fn point(x: i32, y: i32) -> Point {
     Point::new(x as f32 / scale(), y as f32 / scale())
 }

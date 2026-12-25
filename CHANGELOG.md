@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Pictures in animated backdrops.** `Canvas::backdrop_textured_scene` gives a Metal shader up to two pictures. Other hosts request the app’s software painting. Existing shaders keep their signatures.
+- **Closing a Windows window can ask first.** Call `Win32WindowExecutor::set_close_guard` to receive `CLOSE_REQUESTED` and close with `WindowAction::Close` after confirmation. Existing callers need no changes.
+- **Copy, paste and drag on Windows.** The clipboard carries pictures, formatted text and file lists. Windows and panels receive drag events for files, text and pictures, including files offered as streams.
+- **Typing and moving between screens on Windows.** Input methods show candidates at the caret. Normal windows redraw at the new monitor’s scale and report changes to the desktop.
 
 - **A stopped download leaves nothing in the browser.** Chrome can still hold the file when it is to be taken away. It is asked again for a few seconds.
 - **Text size of a phone on the web.** An application in a browser grows with the text size set in iOS, and with the one Chrome tells on Android, as far as the smallest screen allows. The size stays the same while the keyboard is open. Pages with their own style sheet take the rule for `.rg-unit` from `web/gallery.css`.
