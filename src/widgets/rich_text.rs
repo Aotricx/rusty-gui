@@ -491,6 +491,20 @@ impl RichText {
     }
 }
 
+/// What a text is called: its own words, of a long one the first.
+fn opening(text: &str) -> &str {
+    const MOST: usize = 160;
+    let text = text.trim();
+    match text.char_indices().nth(MOST) {
+        Some((end, _)) => {
+            let cut = &text[..end];
+            cut.rsplit_once(char::is_whitespace).map_or(cut, |c| c.0)
+        }
+        None if text.is_empty() => "Empty text",
+        None => text,
+    }
+}
+
 impl Widget for RichText {
     fn id(&self) -> WidgetId {
         self.id
@@ -547,6 +561,9 @@ impl Widget for RichText {
                     let rect = Rect::new(origin.x + piece.x, y, piece.width, self.height);
                     if let Some(r) = rect.intersection(&bounds) {
                         let fg = ink(s.tone.map_or(t.palette.text, |tone| tone.color(t)), bg, t);
+                        // The whole text is heard from the node around them, not in pieces.
+                        let mut piece = Semantics::new(AccessRole::StaticText);
+                        piece.states.hidden = true;
                         children.push(
                             // Fragment order is stable, so the id survives a relayout.
                             LayoutNode::new(
@@ -555,6 +572,7 @@ impl Widget for RichText {
                                 WidgetRole::Text,
                                 r,
                             )
+                            .with_semantics(piece)
                             .with_interactive(false)
                             .with_contrast(fg, bg, false),
                         );
@@ -576,7 +594,7 @@ impl Widget for RichText {
         LayoutNode::new(self.id, "Selectable text", WidgetRole::Text, bounds)
             .with_semantics(
                 Semantics::new(AccessRole::Document)
-                    .named("Selectable text")
+                    .named(opening(&text))
                     .with_text_value(text)
                     .read_only(true),
             )

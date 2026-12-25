@@ -19,6 +19,8 @@ pub enum AccessRole {
     Switch,
     /// Radio button.
     Radio,
+    /// A row of radio buttons of which one is chosen. Tab reaches it as a whole.
+    RadioGroup,
     /// Slider with a numeric range.
     Slider,
     /// Single-line text input.

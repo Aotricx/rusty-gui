@@ -849,11 +849,12 @@ impl<W: Widget> PortableHost<W> {
         }
         self.surround();
         crate::input::marks::set_color(None);
-        let (((scene, changed), ring), marks) = crate::input::marks::with_bars(self.touch.bars(), || {
-            crate::input::marks::collect(|| {
-                crate::input::ring::of(|| self.host.record_with_changes())
-            })
-        });
+        let (((scene, changed), ring), marks) =
+            crate::input::marks::with_bars(self.touch.bars(), || {
+                crate::input::marks::collect(|| {
+                    crate::input::ring::of(|| self.host.record_with_changes())
+                })
+            });
         self.touch_marks(marks);
         let view = self.host.viewport();
         let above = (self.touch).paint(view.size(), self.host.scale_factor, &self.host.theme);
@@ -976,11 +977,7 @@ impl<W: Widget> PortableHost<W> {
                 s.push_str(",\"off\":true");
             }
             if let Some(v) = n.viewport.filter(|_| self.beyond) {
-                let _ = write!(
-                    s,
-                    ",\"view\":[{},{},{},{}]",
-                    v.x, v.y, v.width, v.height
-                );
+                let _ = write!(s, ",\"view\":[{},{},{},{}]", v.x, v.y, v.width, v.height);
             }
             for (key, text) in [
                 ("description", &n.description),
@@ -1062,7 +1059,16 @@ fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
         !n.interactive
             || matches!(
                 n.access_role,
-                TabList | ListBox | List | Menu | MenuBar | Tree | Table | Toolbar | ScrollArea
+                TabList
+                    | ListBox
+                    | List
+                    | Menu
+                    | MenuBar
+                    | RadioGroup
+                    | Tree
+                    | Table
+                    | Toolbar
+                    | ScrollArea
             )
     };
     let silent = |n: &AccessibilityNode| n.value.is_none() && n.description.is_none();

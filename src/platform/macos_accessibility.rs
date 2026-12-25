@@ -40,6 +40,7 @@ pub fn native_role(role: AccessRole) -> &'static str {
         AccessRole::Button => "AXButton",
         AccessRole::Checkbox | AccessRole::Switch => "AXCheckBox",
         AccessRole::Radio | AccessRole::Tab => "AXRadioButton",
+        AccessRole::RadioGroup => "AXRadioGroup",
         AccessRole::Slider => "AXSlider",
         AccessRole::TextBox | AccessRole::SearchBox => "AXTextField",
         AccessRole::MultilineTextBox | AccessRole::Terminal => "AXTextArea",

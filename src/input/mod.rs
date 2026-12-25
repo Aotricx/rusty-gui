@@ -11,9 +11,9 @@ mod key_context;
 mod keymap;
 mod keystroke;
 pub(crate) mod marks;
-pub(crate) mod ring;
 pub(crate) mod physical;
 mod pointer;
+pub(crate) mod ring;
 mod router;
 mod swipe;
 

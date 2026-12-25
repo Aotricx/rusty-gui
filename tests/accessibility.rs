@@ -1425,8 +1425,13 @@ fn a_node_that_becomes_live_is_announced() {
         } else {
             row
         };
-        let node = LayoutNode::new(WidgetId::from_raw(5), "row", WidgetRole::Control, Rect::ZERO)
-            .with_semantics(row);
+        let node = LayoutNode::new(
+            WidgetId::from_raw(5),
+            "row",
+            WidgetRole::Control,
+            Rect::ZERO,
+        )
+        .with_semantics(row);
         AccessibilityTree::from_layout(&node, None)
     };
     let said = |a, b| {

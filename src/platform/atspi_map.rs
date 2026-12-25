@@ -154,6 +154,7 @@ pub fn atspi_role(role: AccessRole) -> u32 {
         R::Checkbox => self::role::CHECK_BOX,
         R::Switch => self::role::TOGGLE_BUTTON,
         R::Radio => self::role::RADIO_BUTTON,
+        R::RadioGroup => self::role::GROUPING,
         R::Slider => self::role::SLIDER,
         R::TextBox | R::SearchBox => self::role::ENTRY,
         R::MultilineTextBox => self::role::TEXT,

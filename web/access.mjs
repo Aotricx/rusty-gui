@@ -4,7 +4,7 @@
 const roles={StaticText:null,TextBox:'textbox',MultilineTextBox:'textbox',SearchBox:'searchbox',ListBoxOption:'option',
     ScrollArea:'group',Terminal:'log',Image:'img',Document:'document',AlertDialog:'alertdialog'};
 // What may hold others. In everything else a browser hides what is inside of it.
-const holders=/^(Group|List|ListBox|ListItem|Menu|MenuBar|TabList|TabPanel|Dialog|AlertDialog|Table|Row|Cell|Tree|Toolbar|ScrollArea|Document|Status|Alert)$/;
+const holders=/^(Group|RadioGroup|List|ListBox|ListItem|Menu|MenuBar|TabList|TabPanel|Dialog|AlertDialog|Table|Row|Cell|Tree|Toolbar|ScrollArea|Document|Status|Alert)$/;
 // These mean something only inside of the other. A browser drops one that stands alone.
 const homes={ListItem:['List'],ListBoxOption:['ListBox'],MenuItem:['Menu','MenuBar'],TreeItem:['Tree'],Row:['Table'],
     Cell:['Row'],ColumnHeader:['Row']};
@@ -129,7 +129,8 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             attr(el,'role',role);
             const words=n.value||(!role||heading?n.label:'');
             // Text is its own name. Named again it would be read twice.
-            attr(el,'aria-label',(role&&!heading)||(n.value&&n.value!==n.label)||row.parts.length?n.label||null:null);
+            const own=n.role==='Document'&&n.value?.trimStart().startsWith(n.label);
+            attr(el,'aria-label',own?null:(role&&!heading)||(n.value&&n.value!==n.label)||row.parts.length?n.label||null:null);
             if(!role&&!heading&&el.hasAttribute('aria-label'))attr(el,'role','group');
             attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:null);
             attr(el,'aria-description',n.description);

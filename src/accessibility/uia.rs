@@ -289,7 +289,7 @@ pub fn control_type(role: AccessRole) -> i32 {
         c::SEPARATOR
     } else if matches!(role, R::Toolbar) {
         c::TOOL_BAR
-    } else if matches!(role, R::Group) {
+    } else if matches!(role, R::Group | R::RadioGroup) {
         c::GROUP
     } else {
         // Cell, Terminal, and any role without a closer native control type.

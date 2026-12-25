@@ -232,7 +232,7 @@ impl Widget for SegmentedControl {
             })
             .collect();
         LayoutNode::new(self.id, "Segments", WidgetRole::Control, r)
-            .with_semantics(Semantics::new(AccessRole::Group))
+            .with_semantics(Semantics::new(AccessRole::RadioGroup))
             .with_interactive(self.active.is_some())
             .with_children(nodes)
     }
