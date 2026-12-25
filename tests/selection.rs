@@ -509,3 +509,12 @@ fn visual_deletion_honors_wrap_affinity_and_selection() {
     e.apply(Edit::DeleteToLineStart, Some(&layout));
     assert_eq!(e.text(), "oe two three four five");
 }
+
+#[test]
+fn backspace_after_a_dangling_emoji_joiner_keeps_the_emoji() {
+    for ch in ['界', 'é', '한'] {
+        let mut editor = EditorState::single_line(format!("👩🏽\u{200d}{ch}"));
+        editor.apply(Edit::DeleteBackward, None);
+        assert_eq!(editor.text(), "👩🏽\u{200d}");
+    }
+}
