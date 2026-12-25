@@ -1462,3 +1462,18 @@ fn tab_goes_into_a_scrolled_page_and_brings_its_control_into_view() {
         assert!(top >= 0. && end <= 120., "Item {i} is at {top}..{end}");
     }
 }
+
+#[test]
+fn a_theme_for_more_contrast_has_clear_words_and_lines() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        let p = theme.with_more_contrast().palette;
+        for ground in [p.bg, p.surface, p.surface_raised, p.surface_overlay] {
+            for word in [p.text, p.muted, p.accent_ink, p.danger, p.warning] {
+                assert!(word.contrast_ratio(ground) >= 7.);
+            }
+            for line in [p.border, p.border_subtle, p.field_edge, p.focus] {
+                assert!(line.contrast_ratio(ground) >= 3.);
+            }
+        }
+    }
+}

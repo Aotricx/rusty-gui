@@ -475,6 +475,29 @@ mod win32 {
     const WM_SETTINGCHANGE: u32 = 0x1a;
     const WM_TIMER: u32 = 0x113;
 
+    /// Whether a contrast theme is on.
+    pub(in crate::platform) fn high_contrast() -> bool {
+        #[repr(C)]
+        struct HighContrast {
+            size: u32,
+            flags: u32,
+            scheme: *mut u16,
+        }
+        const SPI_GETHIGHCONTRAST: u32 = 0x42;
+        const ON: u32 = 1;
+        let size = size_of::<HighContrast>() as u32;
+        let mut found = HighContrast {
+            size,
+            flags: 0,
+            scheme: null_mut(),
+        };
+        // SAFETY: SPI_GETHIGHCONTRAST fills the structure, whose size it is told twice. The name of
+        // the scheme stays the system's.
+        let ok =
+            unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut found).cast(), 0) };
+        ok != 0 && found.flags & ON != 0
+    }
+
     fn reduced_motion() -> Option<bool> {
         const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
         let mut enabled = 1i32;

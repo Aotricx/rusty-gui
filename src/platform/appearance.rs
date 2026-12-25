@@ -23,10 +23,29 @@ pub fn prefers_dark() -> Option<bool> {
         .or_else(|| dark(gsettings))
 }
 
-/// Calls `changed` whenever the desktop may have switched between light and dark, for as long as
+/// Whether the desktop is set to high contrast.
+pub(super) fn prefers_contrast() -> bool {
+    let bus = Connection::session().ok();
+    bus.is_some_and(|bus| contrast(|space, key| portal(&bus, space, key))) || contrast(gsettings)
+}
+
+/// The answer from settings read with `read`.
+fn contrast(read: impl Fn(&str, &str) -> Option<Value>) -> bool {
+    let on = |value: &Value| value.as_u32() == Some(1) || value.as_str() == Some("true");
+    let theme = || {
+        let theme = read("org.gnome.desktop.interface", "gtk-theme")?;
+        Some(theme.as_str()?.to_lowercase().contains("highcontrast"))
+    };
+    read("org.freedesktop.appearance", "contrast").is_some_and(|v| on(&v))
+        || read("org.gnome.desktop.a11y.interface", "high-contrast").is_some_and(|v| on(&v))
+        || theme().unwrap_or(false)
+}
+
+/// Calls `changed` whenever the desktop may have switched between light and dark or to more contrast, for as long as
 /// the answer is kept. `None` when the desktop has nobody who would say so.
 ///
-/// `changed` runs on a thread of its own and must not wait: ask [`prefers_dark`] on another one.
+/// `changed` runs on a thread of its own and must not wait: ask [`prefers_dark`] and
+/// [`super::more_contrast`] on another one.
 #[must_use]
 pub fn watch(changed: impl Fn() + Send + Sync + 'static) -> Option<Watch> {
     watch_on(Connection::session().ok()?, changed)
@@ -49,7 +68,10 @@ fn watch_on(bus: Connection, changed: impl Fn() + Send + Sync + 'static) -> Opti
         let word = |i: usize| said.body.get(i).and_then(Value::as_str);
         if said.interface.as_deref() == Some(SETTINGS)
             && said.member.as_deref() == Some("SettingChanged")
-            && matches!(word(1), Some("color-scheme" | "gtk-theme"))
+            && matches!(
+                word(1),
+                Some("color-scheme" | "contrast" | "high-contrast" | "gtk-theme")
+            )
         {
             changed();
         }
@@ -124,6 +146,19 @@ mod tests {
     #![allow(clippy::expect_used)]
     use super::super::dbus::fake::{FakeBus, FakeReply};
     use super::*;
+
+    #[test]
+    fn a_desktop_asks_for_contrast_in_one_of_three_ways() {
+        let says = |wanted: &'static str, value: Value| {
+            contrast(move |_, key| (key == wanted).then(|| value.clone()))
+        };
+        assert!(says("contrast", Value::U32(1)));
+        assert!(!says("contrast", Value::U32(0)));
+        assert!(says("high-contrast", Value::str("true")));
+        assert!(!says("high-contrast", Value::str("false")));
+        assert!(says("gtk-theme", Value::str("HighContrastInverse")));
+        assert!(!says("gtk-theme", Value::str("Adwaita")));
+    }
 
     #[test]
     fn the_desktop_says_whether_it_is_dark() {

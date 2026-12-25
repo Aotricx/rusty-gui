@@ -6,6 +6,10 @@ mod address;
 pub mod appearance;
 pub mod capture;
 pub mod chrome;
+mod contrast;
+pub use contrast::more_contrast;
+#[doc(hidden)]
+pub use contrast::page_asks_for_contrast;
 #[cfg(any(unix, windows))]
 pub mod daemon;
 pub mod dbus;

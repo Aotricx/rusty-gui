@@ -509,6 +509,18 @@ fn workspace() -> Id {
     unsafe { msg_id(cls("NSWorkspace"), sel("sharedWorkspace")) }
 }
 
+pub(super) fn increase_contrast() -> bool {
+    // SAFETY: this property is a BOOL on both AppKit architectures.
+    unsafe {
+        let get: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        get(
+            workspace(),
+            sel("accessibilityDisplayShouldIncreaseContrast"),
+        ) != NO
+    }
+}
+
 fn reduce_motion() -> bool {
     // SAFETY: this property is a BOOL on both AppKit architectures.
     unsafe {
