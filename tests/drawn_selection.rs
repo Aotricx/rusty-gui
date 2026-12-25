@@ -213,7 +213,10 @@ fn a_selection_that_is_scrolled_away_has_no_menu_until_it_is_back() {
 
 #[test]
 fn drawn_text_with_a_selection_looks_right_in_both_themes_and_sizes() {
-    for (name, theme) in [("light", Theme::default_light()), ("dark", Theme::default_dark())] {
+    for (name, theme) in [
+        ("light", Theme::default_light()),
+        ("dark", Theme::default_dark()),
+    ] {
         for (width, compact) in [(390, true), (900, false)] {
             let mut host =
                 HeadlessHost::new(Letter::new(false), theme.clone(), width, 420, 2., compact);

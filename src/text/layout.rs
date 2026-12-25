@@ -943,13 +943,7 @@ impl TextLayout {
     /// the window its text shows in. An empty selection is the caret, for text that is `editable`.
     ///
     /// [`mark_selection`]: crate::text::mark_selection
-    pub fn mark(
-        &self,
-        selection: Selection,
-        origin: crate::Point,
-        clip: Rect,
-        editable: bool,
-    ) {
+    pub fn mark(&self, selection: Selection, origin: crate::Point, clip: Rect, editable: bool) {
         use crate::input::marks::{Marks, report, wanted};
         if !wanted() {
             return;
