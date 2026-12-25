@@ -140,6 +140,46 @@ fn a_thrown_list_goes_on_slows_down_and_a_touch_only_stops_it() {
     }
 }
 
+/// The end of a throw and of a spring is slower than anybody sees. A tap was lost in it.
+#[test]
+fn a_list_that_looks_still_takes_a_tap() {
+    for feel in BOTH {
+        for past_the_end in [false, true] {
+            let (mut f, log) = rows(feel);
+            f.down(100., 300.);
+            let far = if past_the_end { 200. } else { -120. };
+            f.drag(0., far, 8);
+            if past_the_end {
+                f.wait(8);
+            }
+            f.up();
+            let place = |f: &Finger<Scrollable<Rows>>| {
+                f.place("row 5").unwrap_or(0.) - f.app.host.widget.state().offset_y
+            };
+            let mut was = place(&f);
+            for _ in 0..200 {
+                f.wait(3);
+                let now = place(&f);
+                if (was - now).abs() < 1. {
+                    break;
+                }
+                was = now;
+            }
+            assert_eq!(
+                f.app.event(0, 0., 0., 0., 0., 0) & 4,
+                4,
+                "{feel:?} moves on"
+            );
+            log.take();
+            f.tap(100., 300.);
+            f.settle();
+            let log = log.take();
+            let clicked = log.iter().any(|l| l.starts_with("click"));
+            assert!(clicked, "{feel:?} {past_the_end} {log:?}");
+        }
+    }
+}
+
 /// A list with one row of buttons under it, as the tabs of an app.
 struct Tabbed(Scrollable<Rows>, Rows);
 impl Widget for Tabbed {
@@ -323,6 +363,33 @@ fn on_an_iphone_a_held_finger_moves_the_caret_under_a_magnifier() {
     assert!(after.start > before.start && after.is_empty(), "{after:?}");
     f.up();
     assert_eq!(f.app.touch_info(0), 5., "then the menu to paste");
+}
+
+/// The first tap only brings the keyboard. The next one at the same place asks to paste.
+#[test]
+fn on_an_iphone_the_tap_that_opens_the_keyboard_opens_no_menu() {
+    let field = TextBox::new().with_value("alpha");
+    let mut f = Finger::new(field, TouchFeel::Ios);
+    let node = f.app.host.layout();
+    let y = node.content_bounds.unwrap_or(node.bounds).center().y;
+    let menu = |f: &mut Finger<TextBox>| {
+        f.wait(40);
+        f.tap(300., y);
+        f.wait(3);
+        f.app.touch_info(0) as i32 & 1
+    };
+    assert_eq!([menu(&mut f), menu(&mut f)], [0, 1]);
+    for web in [true, false] {
+        for up in [true, false] {
+            if web {
+                let height = if up { 300. } else { 600. };
+                f.app.resize(390., height, 3., true);
+            } else {
+                f.app.insets(Insets::ZERO, if up { 300. } else { 0. });
+            }
+        }
+        assert_eq!([menu(&mut f), menu(&mut f)], [0, 1], "website {web}");
+    }
 }
 
 #[test]

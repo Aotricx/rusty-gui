@@ -160,6 +160,8 @@ pub(super) struct Touch {
     loupe: Option<Point>,
     /// The last touch was a tap on a field.
     typed: bool,
+    /// The last tap went into a field, and no keyboard was put away since.
+    into: bool,
     /// From the finger to the caret it drags.
     grip: Point,
     /// The caret before a tap on the editor that has it.
@@ -208,6 +210,7 @@ impl Default for Touch {
             menu: false,
             loupe: None,
             typed: false,
+            into: false,
             grip: Point::ZERO,
             asked: None,
             active: false,
@@ -312,6 +315,11 @@ impl TouchFeel {
     }
 }
 
+/// How much of a pull past the end Android shows, by stretching what is there.
+const STRETCH: f32 = 0.3;
+/// Slower than this in points a second looks as if it stood. A tap then counts.
+const STILL: f32 = 40.;
+
 /// How long a scroll bar stays when nothing scrolls any more, and then takes to go, in ms.
 const BARS_STAY: f32 = 600.;
 const BARS_FADE: f32 = 240.;
@@ -337,8 +345,8 @@ impl Touch {
             view,
             by: if stretch {
                 Point::new(
-                    self.over.x / view.width * 0.3,
-                    self.over.y / view.height * 0.3,
+                    self.over.x / view.width * STRETCH,
+                    self.over.y / view.height * STRETCH,
                 )
             } else {
                 mul(self.over, -1.)
@@ -727,6 +735,11 @@ impl<W: Widget> PortableHost<W> {
         t.color = crate::input::marks::color();
     }
 
+    /// The keyboard went away. The next tap brings it back and asks for nothing else.
+    pub(super) fn keyboard_went(&mut self) {
+        self.touch.into = false;
+    }
+
     /// Scrolls the place where a person types out from under the keyboard.
     pub(super) fn keep_caret(&mut self) {
         let Some(caret) = self.caret else {
@@ -867,17 +880,27 @@ impl<W: Widget> PortableHost<W> {
         t.carried = Point::ZERO;
         t.asked = None;
         if let Some(f) = t.fling.take() {
-            t.carried = mul(f.way, t.feel.speed_after(f.speed, f.elapsed));
+            let speed = t.feel.speed_after(f.speed, f.elapsed);
+            t.carried = mul(f.way, speed);
             // A button beside the list that still moves takes the tap.
             let moving = std::mem::take(&mut t.under.scrolls);
             let here = self.under(p).scrolls;
-            self.touch.caught = here.iter().any(|a| moving.iter().any(|b| a.0 == b.0));
+            self.touch.caught =
+                speed > STILL && here.iter().any(|a| moving.iter().any(|b| a.0 == b.0));
             self.phase(ScrollPhase::MomentumEnded);
         } else {
             t.caught = false;
         }
         let t = &mut self.touch;
-        // A finger holds on to what springs back.
+        // A finger holds on to what springs back. The last bit of the way nobody sees.
+        let shown = if t.feel == TouchFeel::Android {
+            STRETCH
+        } else {
+            1.
+        };
+        if length(t.over) * shown < 4. && length(t.over_speed) * shown < STILL {
+            (t.over, t.over_speed) = (Point::ZERO, Point::ZERO);
+        }
         let over = t.over != Point::ZERO;
         if let Some(view) = t.edge.filter(|view| over && view.contains(p)) {
             t.over_speed = Point::ZERO;
@@ -1291,11 +1314,12 @@ impl<W: Widget> PortableHost<W> {
         t.tap = Some((t.clock, t.aim, t.count));
         let (aim, editor, count) = (t.aim, t.under.editor, t.count);
         t.typed = t.under.types;
+        let into = std::mem::replace(&mut t.into, editor);
         let had = t.menu;
         t.menu = false;
         let caret = t
             .marks
-            .filter(|m| editor && count == 1 && t.marked && m.collapsed() && m.editable);
+            .filter(|m| editor && into && count == 1 && t.marked && m.collapsed() && m.editable);
         let shown = t.pressed;
         if !shown {
             self.press_now();

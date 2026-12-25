@@ -409,6 +409,9 @@ impl<W: Widget> PortableHost<W> {
         }
         if (self.safe, self.keyboard) != (safe, keyboard) {
             let rises = keyboard > self.keyboard;
+            if keyboard < self.keyboard {
+                self.keyboard_went();
+            }
             (self.safe, self.keyboard) = (safe, keyboard);
             let bottom = if keyboard > safe.bottom {
                 keyboard
@@ -538,6 +541,10 @@ impl<W: Widget> PortableHost<W> {
             width.round().clamp(1., 16384.) as u32,
             height.round().clamp(1., 16384.) as u32,
         );
+        // Where the page of a website ends above the keyboard, only its height tells.
+        if compact && self.host.width == w && h > self.host.height {
+            self.keyboard_went();
+        }
         self.host.width = w;
         self.host.height = h;
         self.host.scale_factor = scale.clamp(1., 4.);
