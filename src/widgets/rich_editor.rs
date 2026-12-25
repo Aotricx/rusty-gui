@@ -986,14 +986,14 @@ impl RichTextEditor {
                     return false;
                 }
             }
-            Key::Backspace if m.alt || m.ctrl => e.backspace_word(),
+            Key::Backspace if m.alt || (m.ctrl && !m.meta) => e.backspace_word(),
             Key::Backspace if m.meta => {
                 let h = e.selection().head;
                 let line = self.line_edge(true);
                 self.editor.delete_in_block(line.offset..h.offset);
             }
             Key::Backspace => e.backspace(),
-            Key::Delete if m.alt || m.ctrl => e.delete_word_forward(),
+            Key::Delete if m.alt || (m.ctrl && !m.meta) => e.delete_word_forward(),
             Key::Delete => e.delete_forward(),
             Key::ArrowLeft | Key::ArrowRight if m.alt || (m.ctrl && !m.meta) => {
                 let rtl = self.runs_left(self.editor.selection().head.block);

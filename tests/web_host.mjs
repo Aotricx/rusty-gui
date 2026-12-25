@@ -610,7 +610,7 @@ test('a dropped file reaches the application and never replaces the page', async
 // What a phone does with the page: fingers reach Rust, which says when a menu is wanted.
 async function phone(t,options={},extra={}){
     const touched=[], info=[0,100,300,40,20,0,0];
-    const f=await fixture(t,()=>1,options,'Linux armv8l',{
+    const f=await fixture(t,kind=>f?.reply?.(kind)??1,options,'Linux armv8l',{
         rg_touch_feel(){},rg_touch(...args){touched.push(args.slice(0,4));return 0;},
         rg_touch_info:n=>info[n],rg_frame:()=>2,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>-1,
         rg_editor_kind:()=>0,...extra
@@ -619,7 +619,7 @@ async function phone(t,options={},extra={}){
     const finger=(type,x,y,more={})=>f.canvas.handlers[type]({type,isTrusted:true,pointerType:'touch',
         pointerId:4,clientX:x,clientY:y,timeStamp:10,preventDefault(){},...more});
     const menu=()=>f.surface.childNodes.find(n=>n.attributes.role==='toolbar');
-    return {...f,touched,info,finger,menu};
+    return Object.assign(f,{touched,info,finger,menu});
 }
 
 test('a finger in a phone browser selects text and its menu copies it', async t => {
@@ -709,6 +709,33 @@ test('the elements are out of the way from the first ordinary touch on', async t
 
 test('the menu over a terminal never sends the shell a shortcut', async t => {
     assert.deepEqual(await over(t,{role:'Terminal'},1|4|8),['Copy','Paste']);
+});
+
+test('a right click on text offers what can be done with it', async t => {
+    const offer=async(node,clip)=>{
+        const snapshot=new TextEncoder().encode(JSON.stringify([{id:1,label:'It',x:0,y:0,w:400,h:600,...node}]));
+        const f=await phone(t,{readClipboard:async()=>'from elsewhere'},{snapshot,rg_access_revision:()=>0,
+            rg_access:()=>1<<20,rg_access_size:()=>snapshot.length});
+        // The application takes the keys and has no menu of its own.
+        f.reply=kind=>+(kind!==18);
+        f.setClip(clip);
+        let kept=false;
+        f.canvas.handlers.contextmenu({type:'contextmenu',isTrusted:true,clientX:20,clientY:30,preventDefault(){kept=true;}});
+        const menu=f.surface.childNodes.find(n=>n.attributes.role==='menu');
+        assert.equal(kept,!!menu,'the menu of the browser stays away only for ours');
+        return {f,menu,names:menu?.childNodes.map(n=>n.textContent)};
+    };
+    const field={role:'TextBox',value:'words'};
+    const {f,menu,names}=await offer(field,'words');
+    assert.deepEqual(names,['Cut','Copy','Paste','Select all']);
+    f.events.length=0;
+    menu.childNodes[1].handlers.click();
+    assert.deepEqual(f.written,['words']);
+    assert.ok(!f.surface.childNodes.includes(menu),'it closes');
+    assert.deepEqual((await offer(field,'')).names,['Paste','Select all']);
+    assert.deepEqual((await offer({role:'Document'},'a sentence')).names,['Copy']);
+    assert.deepEqual((await offer({role:'Terminal'},'ls')).names,['Copy','Paste']);
+    assert.equal((await offer({role:'Document'},'')).menu,undefined);
 });
 
 test('an empty field has nothing to select', async t => {

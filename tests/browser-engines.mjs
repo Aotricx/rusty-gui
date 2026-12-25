@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { checkMedia } from './browser-media.mjs';
+import { checkShadow } from './browser-shadow.mjs';
 
 const driver = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const [, , directory, ...engines] = process.argv;
@@ -115,6 +116,7 @@ async function run(name) {
             await page.screenshot({path: join(process.env.RG_SHOTS, name + '-' + step + '.png')});
             errors.length = before;
         };
+        await checkShadow(page);
         await checkMedia(page, base + 'index.html?section=media', picture);
         assert.deepEqual(errors, []);
         console.log(name, 'passed the website form and all gallery deep links');

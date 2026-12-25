@@ -64,6 +64,23 @@ fn word_wrapped_layout_splits_into_multiple_lines() {
 }
 
 #[test]
+fn a_box_made_for_its_text_keeps_the_last_word() {
+    for text in ["Plan it", "Fix the parser", "One more word"] {
+        let wide = TextLayout::single_line(text, 14., FontWeight::Regular)
+            .size
+            .width;
+        for step in 0..400 {
+            let place = 0.37 * step as f32;
+            let room = (place + wide) - place;
+            let lines = TextLayout::wrapped(text, 14., FontWeight::Regular, room)
+                .lines
+                .len();
+            assert_eq!(lines, 1, "{text} at {place}");
+        }
+    }
+}
+
+#[test]
 fn glyph_wrap_breaks_long_unbroken_word() {
     let text = "supercalifragilisticexpialidocious";
     let font_size = 14.0;
