@@ -156,6 +156,51 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
 | Tools and their permissions | `ToolCatalog` | `ToolCatalog::new(vec![CatalogTool::new("mail.send", "Mail", "Send mail")])`, `ToolPermission::{Allow, Ask, Block}`, `ToolCatalogEvent` |
 
+### Voice & Sound
+They open no microphone and play nothing: feed them, and take what the person asked for. Guide with tested examples: [voice.md](site/voice.md). See `examples/voice.rs` and the gallery's `voice` section.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| What a voice agent is doing | `Orb` | `Orb::new().with_size(OrbSize::Xl).with_style(OrbStyle::{Silk, Liquid, Threads, Dust})`, `set_state(OrbState::{Offline, Connecting, Idle, Listening, Thinking, Speaking, Muted, Error})`, `hear(&spectrum)` or `set_level(0.0..=1.0)`, `with_tint(OrbTint)` |
+| Loudness and frequency bands from samples | `media::Spectrum` | `Spectrum::new(rate)`, `push(&[f32])`, `push_i16`, `level()`, `bands()`; `media::peaks(samples, count)` for a whole recording |
+| A microphone or a voice, live | `Waveform` | `Waveform::new().with_style(WaveformStyle::{Bars, Mirrored, Line, Circular})`, `hear(&spectrum)` or `set_level`, `set_paused` |
+| A recording to play and seek in | `SoundTrack` | `SoundTrack::new(peaks, length)`, `take_event()` gives `SoundTrackEvent::{Play, Pause, Seek}` for a `media::Player`, `follow(&player.status())` |
+| Record a message | `RecordButton` | `with_mode(RecordMode::{Either, Toggle, Hold})`, `with_limit`, `RecordEvent::{Started, Stopped(length), Cancelled}` |
+| Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
+
+### Living Figures
+Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
+| Every day of a year by how busy it was | `ActivityCalendar` | `ActivityCalendar::new(last_day, counts)`, `with_unit("commit", "commits")`, `take_pressed()` |
+| A dial with zones and a goal | `Gauge` | `Gauge::new(min, max, value)`, `with_zones([GaugeZone::new(70., "Normal", ZoneTone::Good)])`, `with_goal` |
+| Light round whatever is being worked on | `GlowFrame::new(child)` | `set_active(true)`, `with_status("Summarizing")` |
+
+### Fields for More Than Text
+Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Labels, people, addresses as tags | `TagInput` | `TagInput::new(["design"])`, `with_suggestions`, `with_check(fn)`, `tags()`, `take_changed()` |
+| A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
+| A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
+| From and to on a scale | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_min_gap`, `range()` |
+| First and last day | `DateRangePicker` | `with_presets([("Last 7 days", DateRange::new(a, b))])`, `with_limits`, `range()` |
+| Up to eight commands round the pointer | `CommandDial::new(child, items)` | `DialItem::new("copy", "Copy", IconName::Copy)`, `take_action()`, `open()`. While `is_open()`, send it events first and paint it last |
+
+### Messages, Tours & Boards
+Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Messages with an undo, above a window | `ToastStack::new(root)` | `push(Toast::new("Archived").with_id("m1").with_action("Undo"))`, `Toast::working` then `update(id, toast)`, `ToastEvent::{Action, Closed}` |
+| A tour of a window | `GuidedTour::new(root, steps)` | `TourStep::new(title, text).at("label of a widget")`, `start()`, `take_ended()` |
+| The steps of a longer task | `Stepper` | `Stepper::new([Step::new("Cart")])`, `advance`, `back`, `set_error`, `with_vertical(true)`, `take_chosen()` |
+| Cards that move between columns | `KanbanBoard` | `KanbanColumn::new(id, title).with_cards(..).with_limit(2)`, `take_move()`, `take_opened()` |
+| Two pictures of the same thing | `CompareSlider` | `CompareSlider::new(before, after).with_labels("Raw", "Edited")` |
+
 ### Canvas layers, blur, civil time and routing
 
 | Need | API |

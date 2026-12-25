@@ -679,17 +679,20 @@ impl Orb {
             let count = ((TAU * from / (thin * 3.4)) as usize / 2 * 2).clamp(20, 96);
             for i in 0..count {
                 let turn = i as f32 / count as f32;
-                // Low notes at the bottom, high ones at the top, both sides alike.
+                // Low notes at one end, high ones at the other, both sides alike.
                 let at = (1. - 2. * (turn - 0.5).abs()) * (BANDS - 1) as f32;
                 let k = at as usize;
                 let next = (k + 1).min(BANDS - 1);
                 let band = self.shown_bands[k]
                     + (self.shown_bands[next] - self.shown_bands[k]) * at.fract();
+                // Two loud bands alone would pull the round crown into a square.
+                let band = 0.62 * band + 0.38 * self.shown;
+                let turn = turn + 0.5 + self.spin;
                 let long = room * (0.06 + 0.94 * band.powf(0.85)) * look.bars;
                 let ink = middle.mix(second, at / BANDS as f32);
                 c.draw_line(
-                    around(center, from, turn + 0.5),
-                    around(center, from + long, turn + 0.5),
+                    around(center, from, turn),
+                    around(center, from + long, turn),
                     thin * 1.25,
                     ink.with_alpha(look.bars * (0.55 + 0.45 * band)),
                 );

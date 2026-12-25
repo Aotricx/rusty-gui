@@ -203,4 +203,12 @@ mod guide_pages {
     struct AiWidgets;
     #[doc = include_str!("../docs/site/files-and-media.md")]
     struct FilesAndMedia;
+    #[doc = include_str!("../docs/site/voice.md")]
+    struct Voice;
+    #[doc = include_str!("../docs/site/figures.md")]
+    struct Figures;
+    #[doc = include_str!("../docs/site/fields.md")]
+    struct Fields;
+    #[doc = include_str!("../docs/site/guides.md")]
+    struct Guides;
 }

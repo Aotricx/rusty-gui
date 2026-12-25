@@ -156,6 +156,11 @@ impl Parts for Heard {
 }
 /// A loud moment of the voice, for pictures that stand still.
 const NOW: f32 = 22_270.;
+/// The parts of the sound at that moment.
+#[allow(dead_code)]
+pub fn loud() -> [f32; Spectrum::BANDS] {
+    sound::vowels(NOW)
+}
 fn heard(style: WaveformStyle) -> Stage<Heard> {
     // It opens in the middle of a sentence.
     let past = (0..256).map(|i| sound::speech(NOW - (255 - i) as f32 * 55.) * 0.8);

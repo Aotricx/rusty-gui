@@ -273,7 +273,7 @@ pub fn board() -> Box<dyn Widget> {
 }
 
 /// Hills in the evening. `graded` is the same picture after somebody worked on it.
-fn scene(graded: bool) -> Option<Arc<ImageData>> {
+pub fn scene(graded: bool) -> Option<Arc<ImageData>> {
     const W: usize = 1040;
     const H: usize = 600;
     let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);

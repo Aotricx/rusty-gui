@@ -120,7 +120,9 @@ impl<S: Parts> Widget for Stage<S> {
         (self.runs)(&self.parts) || self.parts.all().iter().any(|w| w.wants_tick())
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        c.constrain(self.place(Rect::new(0., 0., c.max_width, 0.), ctx, |_| {}))
+        let size = self.place(Rect::new(0., 0., c.max_width, 0.), ctx, |_| {});
+        // All of the width: what stands side by side depends on it.
+        c.constrain(Size::new(c.max_width, size.height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let mut rects = Vec::new();

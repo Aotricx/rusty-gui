@@ -18,17 +18,17 @@ mod sections;
 pub(crate) use sections::SECTIONS;
 // These are shared with the examples of the same names.
 #[path = "gallery/fields.rs"]
-mod fields;
+pub(crate) mod fields;
 #[path = "gallery/figures.rs"]
-mod figures;
+pub(crate) mod figures;
 #[path = "gallery/guides.rs"]
-mod guides;
+pub(crate) mod guides;
 #[path = "gallery/sound.rs"]
 mod sound;
 #[path = "gallery/stage.rs"]
 mod stage;
 #[path = "gallery/voice.rs"]
-mod voice;
+pub(crate) mod voice;
 
 type Layers = Rc<RefCell<LayerStack>>;
 
