@@ -377,11 +377,12 @@ fn collect_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             if depth > 0 {
                 collect_files(&path, depth - 1, out);
             }
-        } else if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "ttf" | "ttc"))
-        {
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "ttf" | "ttc" | "otf" | "otc"
+            )
+        }) {
             out.push(path);
         }
     }
@@ -444,6 +445,71 @@ pub fn refresh_installed_families() -> Arc<Vec<FontFamily>> {
     fresh
 }
 
+/// The first of `names` that is among `families` and passes `usable`, else any that does.
+fn preferred<'a>(
+    families: &'a [FontFamily],
+    names: &[&str],
+    usable: impl Fn(&FontFamily) -> bool,
+) -> Option<&'a FontFamily> {
+    let named = |name: &&str| {
+        let mut same = families
+            .iter()
+            .filter(|f| f.name.eq_ignore_ascii_case(name));
+        same.find(|f| usable(f))
+    };
+    names
+        .iter()
+        .find_map(named)
+        .or_else(|| families.iter().find(|f| usable(f)))
+}
+
+/// Whether the regular face of `family` has the letters and digits of plain text.
+fn writes_text(family: &FontFamily) -> bool {
+    let Some(face) = family.face(400, false) else {
+        return false;
+    };
+    crate::font_fallback::file_coverage(&face.path, u64::MAX)
+        .into_iter()
+        .filter(|(index, _)| *index == face.collection_index)
+        .any(|(_, ranges)| {
+            "AZaz09"
+                .chars()
+                .all(|ch| crate::font_fallback::covers(&ranges, ch))
+        })
+}
+
+/// The face for interface text on a system that keeps its fonts in none of the known places.
+pub(super) fn text_face(families: &[FontFamily]) -> Option<&FontFace> {
+    const NAMES: &[&str] = &[
+        "Adwaita Sans",
+        "Inter",
+        "Noto Sans",
+        "Open Sans",
+        "Roboto",
+        "Ubuntu",
+        "DejaVu Sans",
+        "Liberation Sans",
+        "Arimo",
+        "FreeSans",
+    ];
+    let family = preferred(families, NAMES, |f| !f.is_monospace() && writes_text(f))
+        .or_else(|| preferred(families, &[], writes_text))?;
+    family.face(400, false)
+}
+
+/// The fixed-pitch family on such a system.
+pub(super) fn mono_family(families: &[FontFamily]) -> Option<&FontFamily> {
+    const NAMES: &[&str] = &[
+        "DejaVu Sans Mono",
+        "Noto Sans Mono",
+        "Adwaita Mono",
+        "Liberation Mono",
+        "Hack",
+        "Cousine",
+    ];
+    preferred(families, NAMES, |f| f.is_monospace() && writes_text(f))
+}
+
 /// Finds an installed family by name, ignoring case.
 #[must_use]
 pub fn find_family(name: &str) -> Option<FontFamily> {
@@ -475,6 +541,18 @@ mod tests {
         italic: bool,
         fixed: bool,
     ) -> Vec<u8> {
+        synthetic_font_of(family, style, weight, italic, fixed, None)
+    }
+
+    /// The same with a `cmap` for the characters from the first to the last of `letters`.
+    fn synthetic_font_of(
+        family: &str,
+        style: &str,
+        weight: u16,
+        italic: bool,
+        fixed: bool,
+        letters: Option<(char, char)>,
+    ) -> Vec<u8> {
         let strings: Vec<(u16, &str)> = vec![(1, family), (2, style)];
         let mut storage = Vec::new();
         let mut records = Vec::new();
@@ -496,13 +574,27 @@ mod tests {
         os2[62..64].copy_from_slice(&u16::from(italic).to_be_bytes());
         let mut post = vec![0u8; 32];
         post[12..16].copy_from_slice(&u32::from(fixed).to_be_bytes());
-        let tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
             (b"OS/2", os2),
             (b"glyf", vec![0; 4]),
             (b"head", head),
             (b"name", name),
             (b"post", post),
         ];
+        if let Some((from, to)) = letters {
+            // One subtable of format 12 with one group.
+            let mut cmap: Vec<u8> = [0u16, 1, 3, 10, 0, 12, 12, 0]
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect();
+            for v in [28, 0, 1, from as u32, to as u32, 1] {
+                cmap.extend(v.to_be_bytes());
+            }
+            tables.insert(1, (b"cmap", cmap));
+            for name in [b"hhea", b"hmtx", b"loca", b"maxp"] {
+                tables.push((name, vec![0; 4]));
+            }
+        }
         let mut out = Vec::new();
         out.extend(0x0001_0000u32.to_be_bytes());
         out.extend((tables.len() as u16).to_be_bytes());
@@ -584,6 +676,41 @@ mod tests {
             Some("Italic")
         );
         assert_eq!(families[0].face(400, true).map(|f| f.italic), Some(false));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_has_letters_wherever_the_system_keeps_its_fonts() {
+        let dir = temp_dir("elsewhere");
+        let latin = Some((' ', '~'));
+        let font = |family, fixed, letters| {
+            synthetic_font_of(family, "Regular", 400, false, fixed, letters)
+        };
+        let write = |name: &str, bytes: Vec<u8>| assert!(fs::write(dir.join(name), bytes).is_ok());
+        let scan = || scan_font_dirs(std::slice::from_ref(&dir));
+        let text = |families: &[FontFamily]| text_face(families).map(|f| f.family.clone());
+        let mono = |families: &[FontFamily]| mono_family(families).map(|f| f.name.clone());
+
+        write(
+            "a.ttf",
+            font("Acme Signs", false, Some(('\u{2190}', '\u{21ff}'))),
+        );
+        assert_eq!((text(&scan()), mono(&scan())), (None, None));
+        write("b.ttf", font("Acme Mono", true, latin));
+        let found = scan();
+        assert_eq!(
+            text(&found).as_deref(),
+            Some("Acme Mono"),
+            "better than boxes"
+        );
+        write("c.otf", font("Book Sans", false, latin));
+        assert_eq!(text(&scan()).as_deref(), Some("Book Sans"));
+        // One made for interfaces comes before the first in the alphabet.
+        write("d.ttf", font("Noto Sans", false, latin));
+        write("e.ttf", font("Noto Sans Mono", true, latin));
+        let found = scan();
+        assert_eq!(text(&found).as_deref(), Some("Noto Sans"));
+        assert_eq!(mono(&found).as_deref(), Some("Noto Sans Mono"));
         let _ = fs::remove_dir_all(&dir);
     }
 
