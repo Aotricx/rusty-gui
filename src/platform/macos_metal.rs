@@ -136,6 +136,9 @@ fragment float4 image_fs(Vertex v [[stage_in]],constant Instance* instances [[bu
     float coverage=saturate(0.5f-sdf(v.pos.xy,i))*i.fill.a;
     return i.params.w>0 ? c*coverage : premul(c,coverage);
 }
+fragment float4 copy_fs(Vertex v [[stage_in]],texture2d<float> tex [[texture(0)]]) {
+    return tex.read(uint2(v.pos.xy));
+}
 struct Blur { float2 step; int taps; float centre; float4 pairs[64]; };
 fragment float4 blur_fs(Vertex v [[stage_in]],constant Blur &b [[buffer(0)]],
                         texture2d<float> tex [[texture(0)]]) {
@@ -208,7 +211,7 @@ fn pipeline(device: Id, library: Id, vertex: Id, name: &str) -> Option<Owned> {
         msg_void_bool(
             color,
             sel("setBlendingEnabled:"),
-            if matches!(name, "clear_fs" | "blur_fs") {
+            if matches!(name, "clear_fs" | "blur_fs" | "copy_fs") {
                 NO
             } else {
                 YES
@@ -1076,6 +1079,14 @@ struct Pipelines {
     glyph: Owned,
     image: Owned,
     blur: Owned,
+    copy: Owned,
+}
+
+unsafe fn scissor(encoder: Id, r: &PixelRect) {
+    #[repr(C)]
+    struct Scissor([usize; 4]);
+    let rect = Scissor([r.x, r.y, r.width, r.height].map(|v| v as usize));
+    unsafe { send!(encoder,"setScissorRect:",(),Scissor => rect) };
 }
 
 impl Pipelines {
@@ -1096,6 +1107,7 @@ impl Pipelines {
                 glyph: make("glyph_fs")?,
                 image: make("image_fs")?,
                 blur: make("blur_fs")?,
+                copy: make("copy_fs")?,
             })
         }
     }
@@ -1165,15 +1177,7 @@ impl Pipelines {
                     },
                 );
                 for r in pass.dirty {
-                    #[repr(C)]
-                    struct Scissor([usize; 4]);
-                    let scissor = Scissor([
-                        r.x as usize,
-                        r.y as usize,
-                        r.width as usize,
-                        r.height as usize,
-                    ]);
-                    send!(encoder,"setScissorRect:",(),Scissor => scissor);
+                    scissor(encoder, r);
                     self.draw(encoder, glyphs, &clear);
                     self.draw(encoder, glyphs, list);
                 }
@@ -1221,6 +1225,51 @@ impl Pipelines {
                 usize => 0);
             send!(encoder, "drawPrimitives:vertexStart:vertexCount:", (),
                 usize => 4, usize => 0, usize => 4); // Triangle strip
+            msg_void(encoder, sel("endEncoding"));
+        }
+        Some(())
+    }
+
+    /// Copies `rects` of `source` to the same place in `dest`, both of `size`. A render pass and
+    /// not a blit: for its first blit the system sets 129 MB aside, on top of the 170 MB it takes
+    /// for drawing, until the program has not used the GPU for a second.
+    fn copy(
+        &self,
+        command: Id,
+        source: Id,
+        dest: Id,
+        size: [f32; 2],
+        rects: &[PixelRect],
+    ) -> Option<()> {
+        let whole = Instance {
+            bounds: [0., 0., size[0], size[1]],
+            ..Default::default()
+        };
+        let all = |r: &PixelRect| [r.width as f32, r.height as f32] == size;
+        unsafe {
+            let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
+            let target = attachment(desc);
+            msg_void_id(target, sel("setTexture:"), dest);
+            // Nothing to keep when every pixel is replaced, otherwise Load.
+            send!(target, "setLoadAction:", (), usize => usize::from(!rects.iter().any(all)));
+            send!(target, "setStoreAction:", (), usize => 1); // Store
+            let encoder = send!(command, "renderCommandEncoderWithDescriptor:", Id, Id => desc);
+            if encoder.is_null() {
+                return None;
+            }
+            msg_void_id(encoder, sel("setRenderPipelineState:"), self.copy.0);
+            send!(encoder, "setFragmentTexture:atIndex:", (), Id => source, usize => 0);
+            send!(
+                encoder, "setVertexBytes:length:atIndex:", (),
+                *const f32 => size.as_ptr(), usize => 8, usize => 1);
+            send!(
+                encoder, "setVertexBytes:length:atIndex:", (),
+                *const Instance => &raw const whole, usize => size_of::<Instance>(), usize => 0);
+            for r in rects {
+                scissor(encoder, r);
+                send!(encoder, "drawPrimitives:vertexStart:vertexCount:", (),
+                    usize => 4, usize => 0, usize => 4); // Triangle strip
+            }
             msg_void(encoder, sel("endEncoding"));
         }
         Some(())
@@ -1313,27 +1362,6 @@ impl DamageHistory {
     }
 }
 
-fn blit_regions(command: Id, source: Id, dest: Id, rects: &[PixelRect]) -> Option<()> {
-    #[derive(Clone, Copy)]
-    #[repr(C)]
-    struct Triple(usize, usize, usize);
-    unsafe {
-        let blit = msg_id(command, sel("blitCommandEncoder"));
-        if blit.is_null() {
-            return None;
-        }
-        for r in rects {
-            let origin = Triple(r.x as usize, r.y as usize, 0);
-            let size = Triple(r.width as usize, r.height as usize, 1);
-            send!(blit,"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",(),
-                Id => source, usize => 0, usize => 0, Triple => origin, Triple => size,
-                Id => dest, usize => 0, usize => 0, Triple => origin);
-        }
-        msg_void(blit, sel("endEncoding"));
-    }
-    Some(())
-}
-
 #[derive(Default)]
 struct Uploads {
     slots: [Option<Owned>; COUNT],
@@ -1341,7 +1369,7 @@ struct Uploads {
 }
 
 // Drawables rotate and have undefined initial contents. Keep a GPU-owned
-// target on the same command queue, then blit it to the next drawable.
+// target on the same command queue, then copy it to the next drawable.
 struct Backing {
     target: Owned,
     size: [u32; 2],
@@ -1357,7 +1385,7 @@ impl Backing {
                 cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
                 usize => BGRA8, usize => width as usize, usize => height as usize, Bool => NO);
             send!(desc, "setStorageMode:", (), usize => 2); // Private
-            send!(desc, "setUsage:", (), usize => 4); // RenderTarget
+            send!(desc, "setUsage:", (), usize => 5); // ShaderRead | RenderTarget
             let target = Owned::new(send!(device,"newTextureWithDescriptor:", Id, Id => desc))?;
             Some(Self {
                 drawables: DamageHistory::default(),
@@ -2056,7 +2084,8 @@ impl MetalRenderer {
                     changed,
                 )
             };
-            blit_regions(command, backing.target.0, dest, &repairs)?;
+            self.pipelines
+                .copy(command, backing.target.0, dest, size, &repairs)?;
 
             self.flights.track(command, slot);
             if let Some(start) = start {
@@ -2431,7 +2460,7 @@ mod tests {
                     cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
                     usize => BGRA8, usize => 192, usize => 128, Bool => NO);
                 cpu_accessible(desc);
-                send!(desc, "setUsage:", (), usize => 4);
+                send!(desc, "setUsage:", (), usize => 5);
                 Owned::new(send!(device, "newTextureWithDescriptor:", Id, Id => desc))
                     .ok_or("target")
             };
@@ -2497,7 +2526,9 @@ mod tests {
                                 assert_ne!(repair, [full]);
                             }
                             let dest = rotated[index].0;
-                            blit_regions(command, texture, dest, &repair).ok_or("rotation")?;
+                            pipelines
+                                .copy(command, texture, dest, size, &repair)
+                                .ok_or("rotation")?;
                             dest
                         } else {
                             texture
