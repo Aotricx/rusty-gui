@@ -516,6 +516,8 @@ pub(crate) struct PaintEntry {
     pub fragment: SceneFragment,
     /// The selection a widget inside reported, for the handles of a touch surface.
     pub marks: Option<crate::input::marks::Marks>,
+    /// The ring around what has the keyboard, for screen readers.
+    pub ring: Option<crate::Rect>,
 }
 
 /// Per-node cache slot (see the module documentation).

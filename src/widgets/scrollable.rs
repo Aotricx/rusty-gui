@@ -454,7 +454,7 @@ impl<W: Widget> Scrollable<W> {
             focus_visible: true,
             ..*c
         };
-        let ((), ring) = crate::input::ring::of(|| {
+        let ring = crate::input::ring::ask(|| {
             let mut scene = crate::scene::SceneBuilder::new();
             let (w, h) = (view.right(), view.bottom());
             let mut canvas = Canvas::record_scaled(&mut scene, w, h, c.scale_factor);

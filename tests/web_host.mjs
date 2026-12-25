@@ -749,3 +749,21 @@ test('the back button of a phone closes what is open and then leaves the page', 
     assert.equal(past.length,0);
     assert.deepEqual(kinds(f.events),[]);
 });
+
+test('larger text of a phone enlarges the screen and stays with the keyboard open', async t => {
+    const sizes=[];
+    globalThis.getComputedStyle=()=>({});
+    t.after(()=>delete globalThis.getComputedStyle);
+    const f=await fixture(t,()=>0,{},'iPhone',{rg_resize:(...size)=>{sizes.push(size.slice(0,2));return 0;}});
+    const size=(width,height,letter)=>{
+        f.surface.clientWidth=width;f.surface.clientHeight=height;
+        f.surface.childNodes[4].getBoundingClientRect=()=>({left:0,top:0,width:letter});
+        f.media.matches=true;f.media.handlers.change();
+        return sizes.at(-1);
+    };
+    assert.deepEqual(size(402,800,16),[402,800]);
+    assert.deepEqual(size(402,800,20),[322,640]);
+    assert.deepEqual(size(402,350,20),[322,280],'the keyboard came');
+    assert.deepEqual(size(402,800,40),[320,637],'never narrower than the smallest phone');
+    assert.deepEqual(size(800,340,20),[753,320],'turned on its side');
+});

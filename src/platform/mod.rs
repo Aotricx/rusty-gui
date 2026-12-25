@@ -20,6 +20,7 @@ pub mod events;
 mod frame_stats;
 mod haptic;
 pub mod headless;
+pub mod helper;
 pub use address::open_address;
 pub use haptic::{Haptic, haptic};
 pub mod idle;
@@ -344,7 +345,7 @@ impl HostInput {
             focus_visible: true,
             ..*ctx
         };
-        let ((), ring) = crate::input::ring::of(|| {
+        let ring = crate::input::ring::ask(|| {
             let mut scene = crate::scene::SceneBuilder::new();
             let size = layout.bounds;
             let mut canvas = crate::Canvas::record_scaled(
