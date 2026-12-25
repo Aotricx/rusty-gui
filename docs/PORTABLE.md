@@ -132,7 +132,13 @@ Test actual touch contacts in the browser as well as widget-level pointer events
 A finger goes to Rust as it is, as on iOS and Android. It scrolls with the momentum of the system,
 and one that rests selects text. The host shows a menu to cut, copy and paste and a magnifier,
 because a browser has none for a canvas. Pass `labels: {cut, copy, paste, selectAll, menu}` for
-words in another language. While the keyboard is open the application ends above it.
+words in another language. While the keyboard is open the application ends above it. A pen does the
+same as a finger on a phone or tablet, and draws and selects like a mouse on a computer.
+
+A browser may refuse the clipboard, for example in a frame of another site. Pass
+`writeClipboard(text)` to copy in your own way then, and `readClipboard()` to ask for the words, such
+as with a field to paste into. It gives a promise of the text, or of nothing when the person changes
+their mind.
 
 With `back: true` the back button or gesture of the phone closes a dialog or a page before it leaves
 the site. The host adds an entry to the history of the page for that, so leave it out when a router

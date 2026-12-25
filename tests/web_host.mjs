@@ -49,17 +49,18 @@ function dom(t, platform='Linux x86_64') {
     global('document',Object.assign(new Node(),{createElement:()=>new Node()}));
     global('window',new Node());
     global('devicePixelRatio',1);
-    global('matchMedia',()=>new Node());
+    const media=new Node();
+    global('matchMedia',()=>media);
     global('ResizeObserver',class {observe(){} disconnect(){}});
     global('cancelAnimationFrame',()=>{});
     global('requestAnimationFrame',()=>1);
     global('navigator',{platform,clipboard:{writeText:async s=>{written.push(s);}}});
-    return {Node,written};
+    return {Node,written,media};
 }
 
 // `reply(kind)` is what the fake module answers to each event.
 async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot) {
-    const {Node,written}=dom(t,platform);
+    const {Node,written,media}=dom(t,platform);
     const events=[], memory={buffer:new ArrayBuffer(4<<20)};
     let clip=0, length=0;
     const api={
@@ -90,7 +91,7 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         surface.handlers.keydown({isTrusted:true,key,target:canvas,preventDefault(){prevented=true;},...more});
         return prevented;
     };
-    return {app,root,surface,canvas,tree,editor,help,events,press,setClip,written,memory,imports};
+    return {app,root,surface,canvas,tree,editor,help,events,press,setClip,written,media,memory,imports};
 }
 const kinds=events=>events.splice(0).map(e=>e.kind);
 
@@ -493,16 +494,16 @@ test('a dropped file reaches the application and never replaces the page', async
 });
 
 // What a phone does with the page: fingers reach Rust, which says when a menu is wanted.
-async function phone(t,options={}){
+async function phone(t,options={},extra={}){
     const touched=[], info=[0,100,300,40,20,0,0];
     const f=await fixture(t,()=>1,options,'Linux armv8l',{
         rg_touch_feel(){},rg_touch(...args){touched.push(args.slice(0,4));return 0;},
         rg_touch_info:n=>info[n],rg_frame:()=>2,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>-1,
-        rg_editor_kind:()=>0
-    });
+        rg_editor_kind:()=>0,...extra
+    },extra.snapshot);
     f.canvas.getContext=()=>({getImageData:()=>({data:[0,0,0,255]})});
-    const finger=(type,x,y)=>f.canvas.handlers[type]({type,isTrusted:true,pointerType:'touch',pointerId:4,
-        clientX:x,clientY:y,timeStamp:10,preventDefault(){}});
+    const finger=(type,x,y,more={})=>f.canvas.handlers[type]({type,isTrusted:true,pointerType:'touch',
+        pointerId:4,clientX:x,clientY:y,timeStamp:10,preventDefault(){},...more});
     const menu=()=>f.surface.childNodes.find(n=>n.attributes.role==='toolbar');
     return {...f,touched,info,finger,menu};
 }
@@ -522,6 +523,54 @@ test('a finger in a phone browser selects text and its menu copies it', async t 
     assert.deepEqual(kinds(f.events),[24]);
     assert.deepEqual(f.written,['a word']);
     assert.deepEqual(f.touched.at(-1),[0,4,0,0],'the menu is closed');
+});
+
+test('a page can bring its own clipboard for a browser that refuses', async t => {
+    let words='from the page';
+    const taken=[];
+    const f=await phone(t,{readClipboard:async()=>words,writeClipboard:async s=>{taken.push(s);}});
+    f.info[0]=1|4;
+    const paste=async()=>{
+        f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
+        const key=f.menu().childNodes[0];
+        assert.equal(key.textContent,'Paste');
+        f.events.length=0;key.handlers.click();
+        await new Promise(done=>setTimeout(done,0));
+        return f.events.filter(e=>e.kind===23).map(e=>e.text);
+    };
+    assert.deepEqual(await paste(),['from the page']);
+    words=null;
+    assert.deepEqual(await paste(),[],'the person gave nothing');
+    f.info[0]=1|8;f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
+    f.setClip('a word');
+    f.menu().childNodes[0].handlers.click();
+    assert.deepEqual([taken,f.written],[['a word'],[]]);
+});
+
+test('the menu over a terminal never sends the shell a shortcut', async t => {
+    const snapshot=new TextEncoder().encode(JSON.stringify(
+        [{id:1,role:'Terminal',label:'Shell',x:0,y:0,w:400,h:600}]));
+    const f=await phone(t,{},{snapshot,rg_access_revision:()=>0,rg_access:()=>1<<20,
+        rg_access_size:()=>snapshot.length});
+    f.info[0]=1|4|8;
+    f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
+    assert.deepEqual(f.menu().childNodes.map(n=>n.textContent),['Copy']);
+});
+
+test('a pen scrolls a phone and selects beside a mouse', async t => {
+    const f=await phone(t);
+    f.media.matches=true;
+    const pen={pointerType:'pen',isPrimary:true}, held=[];
+    Object.assign(f.canvas,{hasPointerCapture:()=>false,setPointerCapture:id=>held.push(id)});
+    f.finger('pointerdown',20,30,pen);f.finger('pointermove',20,60,pen);f.finger('pointerup',20,60,pen);
+    assert.deepEqual(f.touched.map(e=>e[1]),[0,1,2]);
+    assert.deepEqual(held,[4]);
+    f.touched.length=0;f.events.length=0;
+    f.finger('pointermove',20,70,pen);
+    assert.deepEqual(kinds(f.events),[1],'it hovers');
+    f.media.matches=false;
+    f.finger('pointerdown',20,30,pen);
+    assert.deepEqual(f.touched,[]);
 });
 
 test('the back button of a phone closes what is open and then leaves the page', async t => {
