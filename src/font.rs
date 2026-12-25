@@ -191,8 +191,27 @@ const MONO_CANDIDATES: &[&[&str]] = &[
     ],
 ];
 
-/// One more than the known places: the last one is looked for when none of them has a file.
-const PLACES: usize = CANDIDATES.len() + 1;
+/// Two more than the known places. The first of them is looked for when none of them has a file,
+/// and the second is the font a program brings along ([`set_last_resort`]).
+const PLACES: usize = CANDIDATES.len() + 2;
+const LAST_RESORT: usize = PLACES - 1;
+
+/// The font for a computer that has none.
+static OWN: OnceLock<&'static [u8]> = OnceLock::new();
+
+/// Gives the program a font of its own, as the bytes of a TrueType file, for a computer that has
+/// none at all: a small Linux desktop starts without one, and every letter is a box there. It is
+/// not looked at while the system has any font. Call it before the first text is measured.
+pub fn set_last_resort(font: &'static [u8]) {
+    let _ = OWN.set(font);
+}
+
+/// Whether the system has no font, so that text is written with the one of [`set_last_resort`] or,
+/// without that, in boxes.
+#[must_use]
+pub fn system_has_none() -> bool {
+    !(0..LAST_RESORT).any(|i| face(i).is_some())
+}
 
 static FACES: [OnceLock<Option<TrueTypeFont>>; PLACES] = [const { OnceLock::new() }; PLACES];
 
@@ -201,6 +220,9 @@ fn candidate(index: usize) -> Option<(&'static Path, usize)> {
     static FOUND: OnceLock<Option<(std::path::PathBuf, usize)>> = OnceLock::new();
     if let Some(path) = CANDIDATES.get(index) {
         return Some((Path::new(path), 0));
+    }
+    if index == LAST_RESORT {
+        return None;
     }
     // Every distribution has folders of its own, and text without a font is only boxes.
     FOUND
@@ -212,6 +234,10 @@ fn candidate(index: usize) -> Option<(&'static Path, usize)> {
         })
         .as_ref()
         .map(|(path, face)| (path.as_path(), *face))
+}
+
+fn own_face(needed: bool, own: Option<&[u8]>) -> Option<TrueTypeFont> {
+    TrueTypeFont::from_bytes(own.filter(|_| needed)?.to_vec(), 0)
 }
 
 #[inline(always)] // As for `resolve`.
@@ -228,6 +254,9 @@ fn face(index: usize) -> Option<&'static TrueTypeFont> {
     FACES
         .get(index)?
         .get_or_init(|| {
+            if index == LAST_RESORT {
+                return own_face(system_has_none(), OWN.get().copied());
+            }
             #[cfg(test)]
             FILE_READS.set(FILE_READS.get() + 1);
             let (path, face) = candidate(index)?;
@@ -254,6 +283,9 @@ fn candidate_may_draw(index: usize, ch: char) -> bool {
     static COVERAGE: [OnceLock<Vec<(u32, u32)>>; PLACES] = [const { OnceLock::new() }; PLACES];
     if FACES[index].get().is_some() {
         return true;
+    }
+    if index == LAST_RESORT {
+        return face(index).is_some();
     }
     let ranges = COVERAGE[index].get_or_init(|| {
         let Some((path, wanted)) = candidate(index) else {
@@ -1630,6 +1662,22 @@ mod tests {
         let run = shape_run("\u{1f680}\u{1f3a8}", 15., FontWeight::Regular);
         assert!(run.width > 0.);
         assert_eq!(FILE_READS.get(), before);
+    }
+
+    #[test]
+    fn a_font_of_the_program_writes_only_where_the_system_has_none() {
+        let own =
+            crate::ttf::testfont::build(&['A'], 1000, &[crate::ttf::testfont::square()], None);
+        assert!(own_face(false, Some(&own)).is_none());
+        assert!(own_face(true, None).is_none());
+        let face = own_face(true, Some(&own));
+        assert!(face.is_some_and(|f| f.glyph_index('A') != 0));
+        // Here it is the last to be asked, and only when nothing else is there.
+        assert_eq!(face_is_own(), system_has_none() && OWN.get().is_some());
+    }
+
+    fn face_is_own() -> bool {
+        primary() == Some(LAST_RESORT)
     }
 
     #[test]
