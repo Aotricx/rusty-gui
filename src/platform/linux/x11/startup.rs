@@ -6,6 +6,7 @@ use super::{CLIENT_MESSAGE, Client, Conn, Header, Window, XEvent, Xid};
 use std::ffi::{CStr, c_long};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Duration;
 
 /// The ID of this start, for as long as nobody used it.
 fn id() -> Option<&'static str> {
@@ -72,6 +73,83 @@ fn tell(c: &Conn, window: Xid, id: &str) {
     unsafe { (c.x.XFlush)(c.display) };
 }
 
+/// How far the desktop is with taking over a display that has just started.
+#[derive(Clone, Copy, PartialEq)]
+enum Desktop {
+    Missing,
+    /// It is there and may still be busy with its own start.
+    There,
+    Ready,
+}
+
+/// Looks every five milliseconds until the desktop is ready. One that stays missing or silent
+/// (it is not told to answer everywhere) holds the program up for two seconds, or half a second.
+fn until_ready(mut look: impl FnMut() -> Desktop, mut wait: impl FnMut(Duration)) {
+    const STEP: Duration = Duration::from_millis(5);
+    let (mut missing, mut there) = (0, 0);
+    while missing < 400 && there < 100 {
+        match look() {
+            Desktop::Missing => missing += 1,
+            Desktop::There => there += 1,
+            Desktop::Ready => return,
+        }
+        wait(STEP);
+    }
+}
+
+impl Conn {
+    /// Waits for the desktop to take over the display. A Wayland desktop starts XWayland for the
+    /// first program that wants it, so this program can be faster than the desktop. Its windows
+    /// would have no place and scale then, and XWayland 24.1.10 crashes when a see-through one
+    /// shows up, which takes the whole GNOME session along.
+    pub(super) fn wait_for_desktop(&self) {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty()) {
+            return;
+        }
+        // SAFETY: plain calls on a live connection. The window is never shown.
+        unsafe {
+            let atom = |name: &CStr| (self.x.XInternAtom)(self.display, name.as_ptr(), 0);
+            let manager = atom(c"_NET_SUPPORTING_WM_CHECK");
+            let supported = atom(c"_NET_SUPPORTED");
+            let ask = atom(c"_NET_REQUEST_FRAME_EXTENTS");
+            let answer = atom(c"_NET_FRAME_EXTENTS");
+            let window =
+                (self.x.XCreateSimpleWindow)(self.display, self.root, -9, -9, 1, 1, 0, 0, 0);
+            let look = || {
+                if self.longs(self.root, manager).is_empty() {
+                    return Desktop::Missing;
+                }
+                // GNOME says that it is there a moment before it is. Its answer comes after.
+                if !self.longs(self.root, supported).contains(&ask)
+                    || !self.longs(window, answer).is_empty()
+                {
+                    return Desktop::Ready;
+                }
+                let mut event = XEvent {
+                    client: Client {
+                        header: Header {
+                            kind: CLIENT_MESSAGE,
+                            serial: 0,
+                            sent: 1,
+                            display: self.display,
+                            window,
+                        },
+                        message_type: ask,
+                        format: 32,
+                        data: [0; 5],
+                    },
+                };
+                const MANAGER: c_long = (1 << 19) | (1 << 20);
+                (self.x.XSendEvent)(self.display, self.root, 0, MANAGER, &mut event);
+                (self.x.XFlush)(self.display);
+                Desktop::There
+            };
+            until_ready(look, std::thread::sleep);
+            (self.x.XDestroyWindow)(self.display, window);
+        }
+    }
+}
+
 impl Window {
     /// Marks the first window of the program as the one its start was for, before the window
     /// comes on the screen. Afterwards the start is over, see [`Window::end_start`].
@@ -116,6 +194,22 @@ pub fn finish_startup() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_is_faster_than_the_desktop_waits_for_it() {
+        let looks = |steps: &[Desktop], rest| {
+            let mut steps = steps.iter().copied();
+            let mut waited = Duration::ZERO;
+            until_ready(|| steps.next().unwrap_or(rest), |time| waited += time);
+            waited.as_millis()
+        };
+        use Desktop::{Missing, Ready, There};
+        assert_eq!(looks(&[], Ready), 0);
+        assert_eq!(looks(&[Missing, Missing, There, There], Ready), 20);
+        // A desktop without a window manager, or one that never answers, does not stop it.
+        assert_eq!(looks(&[], Missing), 2000);
+        assert_eq!(looks(&[Missing], There), 505);
+    }
 
     #[test]
     fn the_end_of_a_start_is_told_in_parts_of_twenty_bytes() {

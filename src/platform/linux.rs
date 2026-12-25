@@ -1606,8 +1606,7 @@ mod x11 {
                     (1 << 17) | (1 << 22),
                 );
                 let atom = |name: &std::ffi::CStr| (x.XInternAtom)(display, name.as_ptr(), 0);
-                x11_scale::refresh();
-                Ok(Rc::new(Self {
+                let conn = Self {
                     ping: atom(c"_NET_WM_PING"),
                     resources: atom(c"RESOURCE_MANAGER"),
                     work_area: atom(c"_NET_WORKAREA"),
@@ -1631,7 +1630,10 @@ mod x11 {
                     manager: std::cell::Cell::new(0),
                     display,
                     x,
-                }))
+                };
+                conn.wait_for_desktop();
+                x11_scale::refresh();
+                Ok(Rc::new(conn))
             }
         }
     }
