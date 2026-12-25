@@ -416,6 +416,14 @@ fn a_no_break_space_keeps_its_words_together() {
 }
 
 #[test]
+fn highlights_cover_the_emoji_even_when_byte_offsets_split_it() {
+    let layout = TextLayout::single_line("a🌊b", 14., FontWeight::Regular);
+    let pieces = layout.pieces(0, 2..4);
+    assert_eq!(pieces[0].text, "🌊");
+    assert_eq!(pieces[0].range, 1..5);
+}
+
+#[test]
 fn selecting_after_deletion_ignores_lines_that_disappeared() {
     let layout = TextLayout::single_line("a", 14., FontWeight::Regular);
     let selection = Selection::new(0, 1);
