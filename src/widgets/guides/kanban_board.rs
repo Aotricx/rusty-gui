@@ -1,5 +1,5 @@
 //! Cards in columns, to pull from one to the next.
-use super::Glide;
+use super::{Glide, Wrap};
 use crate::widgets::{icon::draw_icon, line_label};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
@@ -107,8 +107,8 @@ struct Slot {
     y: Glide,
     fresh: bool,
     height: f32,
-    /// The width the words are wrapped for, the title and the text.
-    words: Option<(f32, TextLayout, Option<TextLayout>)>,
+    /// What the words are wrapped for, the title and the text.
+    words: Option<(Wrap, TextLayout, Option<TextLayout>)>,
 }
 impl Slot {
     fn new(card: KanbanCard) -> Self {
@@ -282,12 +282,13 @@ impl KanbanBoard {
         let t = ctx.theme;
         let s = t.spacing;
         let room = (wide - s.s3 * 2.).max(1.);
-        if slot.words.as_ref().is_none_or(|w| w.0 != room) {
+        let key = Wrap::new(room, t);
+        if slot.words.as_ref().is_none_or(|w| w.0 != key) {
             let (copy, label) = (t.type_scale.copy, t.type_scale.label);
             let title = TextLayout::wrapped(&slot.card.title, copy, FontWeight::Medium, room);
             let text = (!slot.card.text.is_empty())
                 .then(|| TextLayout::wrapped(&slot.card.text, label, FontWeight::Regular, room));
-            slot.words = Some((room, title, text));
+            slot.words = Some((key, title, text));
         }
         slot.height = Self::tall(slot, ctx);
     }
@@ -699,7 +700,9 @@ impl Widget for KanbanBoard {
                 let room = lane - gap * 2.;
                 high += gap
                     + match &slot.words {
-                        Some(w) if w.0 == room - s.s3 * 2. => Self::tall(slot, ctx),
+                        Some(w) if w.0 == Wrap::new((room - s.s3 * 2.).max(1.), ctx.theme) => {
+                            Self::tall(slot, ctx)
+                        }
                         _ => {
                             let mut copy = Slot::new(slot.card.clone());
                             Self::write(&mut copy, room, ctx);

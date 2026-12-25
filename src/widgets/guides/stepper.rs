@@ -4,7 +4,8 @@ use crate::widgets::{Control, icon::draw_icon, line_label};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Key, LayoutNode, MouseButton, Point, Rect, Semantics,
-    Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
+    Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon, text::TextLayout,
+    untrusted::display_text,
 };
 
 /// A step of a [`Stepper`].
@@ -12,7 +13,7 @@ use crate::{
 pub struct Step {
     /// Its name.
     pub title: String,
-    /// What it asks for, shown when the steps are below each other.
+    /// What it asks for or what went wrong, shown when the steps are below each other.
     pub text: String,
     /// Whether something in it is wrong.
     pub error: bool,
@@ -66,6 +67,8 @@ pub struct Stepper {
     chosen: Option<usize>,
     /// The circle and the whole target of every step.
     places: Vec<(Rect, Rect)>,
+    /// The names and texts beside the circles, when the steps are below each other.
+    words: Vec<[TextLayout; 2]>,
     names: bool,
 }
 impl Stepper {
@@ -86,6 +89,7 @@ impl Stepper {
             pressed: None,
             chosen: None,
             places: Vec::new(),
+            words: Vec::new(),
             names: true,
         }
     }
@@ -161,9 +165,36 @@ impl Stepper {
     fn circle(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s8 - ctx.theme.spacing.s1
     }
-    fn line(ctx: &UiContext<'_>) -> (f32, f32) {
-        let t = ctx.theme.type_scale;
-        (font::line_height(t.copy), font::line_height(t.label))
+    fn line(ctx: &UiContext<'_>) -> f32 {
+        font::line_height(ctx.theme.type_scale.copy)
+    }
+    /// The names and texts of steps below each other, in as many lines as they need.
+    fn write(&self, width: f32, ctx: &UiContext<'_>) -> Vec<[TextLayout; 2]> {
+        let t = ctx.theme;
+        let room = (width - Self::circle(ctx) - t.spacing.s3).max(1.);
+        let (copy, label) = (t.type_scale.copy, t.type_scale.label);
+        let wrap =
+            |text: &str, size, weight| TextLayout::wrapped(&display_text(text), size, weight, room);
+        (self.steps.iter())
+            .map(|step| {
+                [
+                    wrap(&step.title, copy, FontWeight::SemiBold),
+                    wrap(&step.text, label, FontWeight::Regular),
+                ]
+            })
+            .collect()
+    }
+    /// How high the words of a step are.
+    fn high([title, text]: &[TextLayout; 2]) -> f32 {
+        let of = |words: &TextLayout| {
+            let lines = if words.text().is_empty() {
+                0
+            } else {
+                words.lines.len()
+            };
+            lines as f32 * font::line_height(words.font_size)
+        };
+        of(title) + of(text)
     }
     /// Whether all names fit below their circles.
     fn fits(&self, width: f32, ctx: &UiContext<'_>) -> bool {
@@ -212,16 +243,23 @@ impl Widget for Stepper {
         let s = ctx.theme.spacing;
         let n = self.steps.len() as f32;
         let circle = Self::circle(ctx);
-        let (title, text) = Self::line(ctx);
         if self.vertical {
-            let high: f32 = (self.steps.iter())
-                .map(|step| {
-                    let words = title + if step.text.is_empty() { 0. } else { text };
-                    words.max(circle) + s.s4
-                })
+            let wide = |words: &TextLayout| {
+                (words.lines.iter()).fold(0_f32, |most, line| most.max(line.bounds.width))
+            };
+            let all = self.write(f32::MAX, ctx);
+            let most = all
+                .iter()
+                .flatten()
+                .fold(0_f32, |most, words| most.max(wide(words)));
+            let most = (most.ceil() + 1. + circle + s.s3).max(s.s8 * 9.);
+            let width = most.min(c.max_width).max(c.min_width);
+            let high: f32 = (self.write(width, ctx).iter())
+                .map(|words| Self::high(words).max(circle) + s.s4)
                 .sum();
-            return c.constrain(Size::new(s.s8 * 9., (high - s.s4).max(0.)));
+            return c.constrain(Size::new(width, (high - s.s4).max(0.)));
         }
+        let title = Self::line(ctx);
         let wide = if c.max_width.is_finite() {
             c.max_width
         } else {
@@ -233,15 +271,18 @@ impl Widget for Stepper {
         self.control.bounds = r;
         let s = ctx.theme.spacing;
         let d = Self::circle(ctx);
-        let (title, text) = Self::line(ctx);
         let n = self.steps.len();
+        self.words = if self.vertical {
+            self.write(r.width, ctx)
+        } else {
+            Vec::new()
+        };
         self.names = self.vertical || self.fits(r.width, ctx);
         self.places.clear();
         let mut y = r.y;
-        for (i, step) in self.steps.iter().enumerate() {
-            let (circle, all) = if self.vertical {
-                let words = title + if step.text.is_empty() { 0. } else { text };
-                let high = words.max(d);
+        for i in 0..n {
+            let (circle, all) = if let Some(words) = self.words.get(i) {
+                let high = Self::high(words).max(d);
                 let circle = Rect::new(r.x, y, d, d);
                 let all = Rect::new(r.x, y, r.width, high);
                 y += high + s.s4;
@@ -348,7 +389,7 @@ impl Widget for Stepper {
             if ctx.is_focus_visible(self.id()) && i == self.cursor {
                 c.draw_focus_ring(*circle, round, t.focus_width, t.focus_offset, p.focus);
             }
-            let (title, text) = Self::line(ctx);
+            let title = Self::line(ctx);
             let weight = if i == self.current {
                 FontWeight::SemiBold
             } else {
@@ -362,24 +403,22 @@ impl Widget for Stepper {
                 p.muted
             };
             let size = t.type_scale.copy;
-            if self.vertical {
+            if let Some(words) = self.words.get(i) {
                 let x = circle.right() + s.s3;
-                let words = title + if step.text.is_empty() { 0. } else { text };
-                let y = all.y + (all.height - words) * 0.5;
-                let row = Rect::new(x, y, (all.right() - x).max(0.), title);
-                line_label(c, row, &step.title, size, weight, ink, false);
-                if !step.text.is_empty() {
-                    let row = Rect::new(x, y + title, row.width, text);
-                    let size = t.type_scale.label;
-                    line_label(
-                        c,
-                        row,
-                        &step.text,
-                        size,
-                        FontWeight::Regular,
-                        p.muted,
-                        false,
-                    );
+                let mut at = Point::new(x, all.y + (all.height - Self::high(words)) * 0.5);
+                for (words, ink) in words.iter().zip([ink, p.muted]) {
+                    if words.text().is_empty() {
+                        continue;
+                    }
+                    let weight = if words.font_size == size {
+                        weight
+                    } else {
+                        words.weight
+                    };
+                    for n in 0..words.lines.len() {
+                        c.draw_text(words.line_text(n), at, words.font_size, weight, ink);
+                        at.y += font::line_height(words.font_size);
+                    }
                 }
             } else if self.names {
                 let y = circle.bottom() + s.s1_5;
@@ -390,7 +429,7 @@ impl Widget for Stepper {
         if !self.names {
             let r = self.control.bounds;
             let y = r.y + Self::circle(ctx) + s.s1_5;
-            let row = Rect::new(r.x, y, r.width, Self::line(ctx).0);
+            let row = Rect::new(r.x, y, r.width, Self::line(ctx));
             let (size, weight) = (t.type_scale.copy, FontWeight::SemiBold);
             line_label(c, row, &self.summary(), size, weight, p.text, true);
         }

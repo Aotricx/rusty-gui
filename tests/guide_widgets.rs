@@ -154,6 +154,19 @@ fn messages_can_be_reached_from_the_keyboard() {
 }
 
 #[test]
+fn a_long_title_goes_on_in_a_second_line() {
+    let high = |title: &str| {
+        let toast = Toast::new(title).with_action("Undo");
+        let mut h = still(window([toast]), 520, 420);
+        let high = at(&mut h, title).height;
+        evidence(&mut h, "toast-long-title");
+        high
+    };
+    let long = "Three conversations were moved to the archive";
+    assert!(high(long) >= high("Archived") + 16.);
+}
+
+#[test]
 fn work_turns_into_its_result_in_the_same_place() {
     let mut h = host(window([Toast::working("up", "Sending")]), 520, 420);
     wait(&mut h, 30_000.);
@@ -257,6 +270,60 @@ fn a_tour_keeps_the_window_still_and_opens_only_what_it_shows() {
     assert!(clicked(&mut h, "Share"), "in the light, and open");
 }
 
+/// A window with a field and a slider, and a tour that lets the person try them.
+fn tried(at: &str) -> Host<GuidedTour<Column>> {
+    let window = Column::new()
+        .push(SearchField::new().with_placeholder("Search photos"))
+        .push(Slider::new(0., 100., 50.).with_label("Size"));
+    let step = TourStep::new("Try it", "Go on.")
+        .at(at)
+        .with_open_target(true);
+    let last = TourStep::new("That is all", "Close this.");
+    let mut h = still(GuidedTour::new(window, [step, last]), 520, 520);
+    h.widget.start();
+    h.layout();
+    h
+}
+fn value(h: &mut Host<GuidedTour<Column>>, name: &str) -> String {
+    let node = h.layout();
+    let node = find(&node, name).and_then(|n| n.semantics.clone());
+    format!("{:?}", node.map(|s| s.value))
+}
+
+#[test]
+fn a_field_in_the_light_can_be_typed_in() {
+    for keys in [false, true] {
+        let mut h = tried("Search");
+        if keys {
+            // From Next over Skip, or back from the first button.
+            press(&mut h, Key::Tab);
+        } else {
+            tap(&mut h, "Search");
+        }
+        h.dispatch(&Event::TextInput("lisbon".into()));
+        assert!(value(&mut h, "Search").contains("lisbon"), "{keys}");
+        assert_eq!(h.widget.step(), Some(0));
+        // Tab goes back to the buttons, where Enter goes on.
+        press(&mut h, Key::Tab);
+        press(&mut h, Key::Tab);
+        press(&mut h, Key::Enter);
+        assert_eq!(h.widget.step(), Some(1));
+    }
+}
+
+#[test]
+fn a_handle_can_be_pulled_out_of_the_light_and_let_go() {
+    let mut h = tried("Size");
+    let from = at(&mut h, "Size").center();
+    h.dispatch(&down(from));
+    h.dispatch(&Event::PointerMove(Point::new(from.x + 30., from.y + 200.)));
+    h.dispatch(&up(Point::new(from.x + 30., from.y + 200.)));
+    let moved = value(&mut h, "Size");
+    assert!(!moved.contains("50"), "{moved}");
+    h.dispatch(&Event::PointerMove(from));
+    assert_eq!(value(&mut h, "Size"), moved, "the handle was let go");
+}
+
 #[test]
 fn a_tour_scrolls_to_what_it_shows() {
     let mut page = Column::new();
@@ -309,6 +376,22 @@ fn steps_go_back_to_what_was_done_and_not_ahead() {
     let mut h = host(steps().with_free_order(true), 560, 120);
     tap(&mut h, "Payment, to do");
     assert_eq!(h.widget.current(), 2);
+}
+
+#[test]
+fn a_long_text_of_a_step_is_written_out() {
+    let text =
+        "The server did not know the key. Make a new one in your settings, then add it here.";
+    let make = || {
+        let step = Step::new("Connect the repository").with_text(text);
+        Stepper::new([step, Step::new("First build")]).with_vertical(true)
+    };
+    audit(280, 300, make);
+    let mut h = still(make(), 280, 300);
+    let room = |wide| Constraints::loose(Size::new(wide, f32::INFINITY));
+    let high = |h: &Host<Stepper>, wide| h.widget.measure(room(wide), &h.context()).height;
+    assert!(high(&h, 240.) >= high(&h, 900.) + 28.);
+    evidence(&mut h, "steps-long-text");
 }
 
 #[test]
