@@ -782,7 +782,15 @@ impl DiffView {
         if end - start > LONG_ROW {
             return None;
         }
-        MixedRow::new(text, start..end, base, TAB, self.m.size)
+        let tokens = || {
+            let row = self.map.row(&self.model, i);
+            let source = row.and_then(|row| source_of(&row, pane));
+            match source {
+                Some((index, new)) if self.lang != Lang::Markdown => self.line_tokens(new, index),
+                _ => Vec::new(),
+            }
+        };
+        MixedRow::new(text, start..end, base, TAB, self.m.size, tokens)
     }
 
     /// The text currently selected, if any.
@@ -992,14 +1000,8 @@ impl DiffView {
         let Some(text) = self.text_for(row, pane) else {
             return;
         };
-        let (line_index, new_side) = match (row, pane) {
-            (Row::Context { old, .. }, Pane::Left) => (old.index, false),
-            (Row::Context { new, .. }, _) => (new.index, true),
-            (Row::Removed { old, .. }, _) => (old.index, false),
-            (Row::Added { new, .. }, _) => (new.index, true),
-            (Row::Changed { old: Some(o), .. }, Pane::Left) => (o.index, false),
-            (Row::Changed { new: Some(n), .. }, _) => (n.index, true),
-            _ => return,
+        let Some((line_index, new_side)) = source_of(row, pane) else {
+            return;
         };
         let tokens = self.line_tokens(new_side, line_index);
         // Intra-line ranges for edited pairs.
@@ -1171,6 +1173,19 @@ struct Colors {
     del_text: Color,
     empty: Color,
     fold: Color,
+}
+
+/// The line a row shows in `pane`, and whether it is one of the new text.
+fn source_of(row: &Row, pane: Pane) -> Option<(usize, bool)> {
+    match (row, pane) {
+        (Row::Context { old, .. }, Pane::Left) => Some((old.index, false)),
+        (Row::Context { new, .. }, _) => Some((new.index, true)),
+        (Row::Removed { old, .. }, _) => Some((old.index, false)),
+        (Row::Added { new, .. }, _) => Some((new.index, true)),
+        (Row::Changed { old: Some(o), .. }, Pane::Left) => Some((o.index, false)),
+        (Row::Changed { new: Some(n), .. }, _) => Some((n.index, true)),
+        _ => None,
+    }
 }
 
 /// Byte ranges of the character ranges [`DiffModel::intra`] reports.

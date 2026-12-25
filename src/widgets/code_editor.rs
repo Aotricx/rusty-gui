@@ -620,7 +620,16 @@ impl CodeEditor {
             return None;
         }
         let base = self.wrap_map.row_start_col(line, sub);
-        MixedRow::new(doc.line(line), span, base, self.wrap_map.tab(), self.m.size)
+        // The marks of Markdown stand inside of sentences, which stay whole.
+        let prose = self.hl.borrow().lang() == Lang::Markdown;
+        let tokens = || {
+            if prose {
+                return Vec::new();
+            }
+            self.hl.borrow_mut().tokens(&Lines(&self.model), line)
+        };
+        let (text, tab) = (doc.line(line), self.wrap_map.tab());
+        MixedRow::new(text, span, base, tab, self.m.size, tokens)
     }
 
     /// Moves the caret one letter to the left or right as the eyes see it. False where that is

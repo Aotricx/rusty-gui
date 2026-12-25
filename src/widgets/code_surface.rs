@@ -252,19 +252,31 @@ pub(super) const LONG_ROW: usize = 64 * 1024;
 /// left, whatever its first letter is.
 pub(super) struct MixedRow {
     layout: Arc<TextLayout>,
-    /// Where bytes of the line are in the layout: from each pair on, one byte is one byte.
-    marks: Vec<(usize, usize)>,
+    marks: Vec<Mark>,
     end: usize,
+}
+
+/// Where a byte of the line is in the layout. Up to the next mark one byte is one byte.
+#[derive(Clone, Copy)]
+struct Mark {
+    line: usize,
+    /// The end of what stands before the byte, and its own place behind a mark of direction.
+    before: usize,
+    at: usize,
 }
 
 impl MixedRow {
     /// Bytes `row` of `line`, which start at cell `base`. `None` when it has no such letters.
+    ///
+    /// Each of `tokens` is ordered on its own, as Unicode advises for code (UTS #55): a string and
+    /// the comment behind it would change places otherwise. Without any the row is one sentence.
     pub(super) fn new(
         line: &str,
         row: Range<usize>,
         base: usize,
         tab: usize,
         size: f32,
+        tokens: impl FnOnce() -> Vec<Token>,
     ) -> Option<Self> {
         const LEFT: char = '\u{200E}';
         let text = &line[row.clone()];
@@ -273,15 +285,28 @@ impl MixedRow {
         }
         let mut shown = String::with_capacity(text.len() + 8);
         shown.push(LEFT);
-        let mut marks = vec![(row.start, shown.len())];
+        let mark = |i: usize, before: usize, shown: &str| Mark {
+            line: row.start + i,
+            before,
+            at: shown.len(),
+        };
+        let mut marks = vec![mark(0, 0, &shown)];
+        let tokens = tokens();
+        let mut starts = tokens.iter().map(|t| t.range.start).peekable();
         let mut col = base;
         for (i, c) in text.char_indices() {
             let next = advance(col, c, tab);
+            while starts.next_if(|&start| start < row.start + i).is_some() {}
+            if i > 0 && starts.peek() == Some(&(row.start + i)) {
+                let before = shown.len();
+                shown.push(LEFT);
+                marks.push(mark(i, before, &shown));
+            }
             if c == '\t' {
                 // What a tab divides is ordered on its own.
                 shown.push(LEFT);
                 shown.extend(std::iter::repeat_n(' ', next - col));
-                marks.push((row.start + i + 1, shown.len()));
+                marks.push(mark(i + 1, shown.len(), &shown));
             } else {
                 shown.push(c);
             }
@@ -300,39 +325,49 @@ impl MixedRow {
         })
     }
 
-    fn inside(&self, byte: usize) -> usize {
+    /// Where `byte` is in the layout: with the letter behind it, or with the one before it.
+    fn inside(&self, byte: usize, affinity: Affinity) -> usize {
         let byte = byte.min(self.end);
-        let at = self.marks.partition_point(|m| m.0 <= byte).max(1) - 1;
-        let (from, to) = self.marks[at];
-        to + byte.saturating_sub(from)
+        let at = self.marks.partition_point(|m| m.line <= byte).max(1) - 1;
+        let mark = self.marks[at];
+        if byte == mark.line && affinity == Affinity::Upstream && at > 0 {
+            return mark.before;
+        }
+        mark.at + byte.saturating_sub(mark.line)
+    }
+
+    fn position(&self, byte: usize, affinity: Affinity) -> TextPosition {
+        TextPosition::new(self.inside(byte, affinity), affinity)
+    }
+
+    fn seen(&self, range: Range<usize>) -> Range<usize> {
+        self.inside(range.start, Affinity::Downstream)..self.inside(range.end, Affinity::Upstream)
     }
 
     fn outside(&self, byte: usize) -> usize {
-        let at = self.marks.partition_point(|m| m.1 <= byte).max(1) - 1;
-        let (from, to) = self.marks[at];
-        let most = self.marks.get(at + 1).map_or(self.end, |next| next.0);
-        (from + byte.saturating_sub(to)).min(most)
+        let at = self.marks.partition_point(|m| m.before <= byte).max(1) - 1;
+        let mark = self.marks[at];
+        let most = self.marks.get(at + 1).map_or(self.end, |next| next.line);
+        (mark.line + byte.saturating_sub(mark.at)).min(most)
     }
 
     /// Where a caret stands, from the start of the row. Without `affinity` it stays with the
     /// letter before it, if that runs to the left: there the next one is typed.
     pub(super) fn caret(&self, byte: usize, affinity: Option<Affinity>) -> f32 {
         let affinity = affinity.unwrap_or_else(|| {
-            let at = self.inside(byte);
+            let at = self.inside(byte, Affinity::Upstream);
             let before = crate::text::prev_grapheme(self.layout.text(), at);
             match self.layout.pieces(0, before..at).first() {
                 Some(piece) if piece.rtl => Affinity::Upstream,
                 _ => Affinity::Downstream,
             }
         });
-        let pos = TextPosition::new(self.inside(byte), affinity);
-        self.layout.caret_rect(pos, 0.).x
+        (self.layout.caret_rect(self.position(byte, affinity), 0.)).x
     }
 
     /// Left edge and width of every part `range` is seen in.
     pub(super) fn spans(&self, range: Range<usize>) -> Vec<(f32, f32)> {
-        let range = self.inside(range.start)..self.inside(range.end);
-        let pieces = self.layout.pieces(0, range).into_iter();
+        let pieces = self.layout.pieces(0, self.seen(range)).into_iter();
         pieces.map(|p| (p.x, p.width)).collect()
     }
 
@@ -358,12 +393,13 @@ impl MixedRow {
             .into_iter()
             .find(|&a| (self.caret(byte, Some(a)) - x).abs() < 0.01)
             .unwrap_or_default();
-        let mut at = TextPosition::new(self.inside(byte), settled);
+        let mut at = self.position(byte, settled);
         loop {
             let next = self.layout.step(at, right).filter(|next| *next != at)?;
             let found = self.outside(next.byte);
-            // Several spaces stand for one tab.
-            if found != byte || next.byte == self.inside(found) {
+            // Several spaces stand for one tab, and a mark between two tokens has no width.
+            let moved = (self.caret(found, Some(next.affinity)) - x).abs() > 0.01;
+            if found != byte || moved && next == self.position(found, next.affinity) {
                 return Some((found, next.affinity));
             }
             at = next;
@@ -371,7 +407,7 @@ impl MixedRow {
     }
 
     fn paint(&self, c: &mut Canvas<'_>, range: Range<usize>, at: Point, size: f32, color: Color) {
-        for piece in (self.layout).pieces(0, self.inside(range.start)..self.inside(range.end)) {
+        for piece in self.layout.pieces(0, self.seen(range)) {
             let at = Point::new(at.x + piece.x, at.y);
             c.draw_text(&piece.text, at, size, FontWeight::Regular, color);
         }
