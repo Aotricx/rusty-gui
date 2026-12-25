@@ -150,6 +150,43 @@ pub trait Widget {
     }
 }
 
+/// A boxed widget is a widget, so wrappers such as [`Kept`](crate::widgets::Kept) can hold a
+/// `Box<dyn Widget>`.
+impl<W: Widget + ?Sized> Widget for Box<W> {
+    fn id(&self) -> WidgetId {
+        (**self).id()
+    }
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
+        (**self).measure(constraints, ctx)
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        (**self).layout(bounds, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        (**self).paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        (**self).handle_event(event, ctx)
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        (**self).ime_cursor_rect(ctx)
+    }
+    fn wants_tick(&self) -> bool {
+        (**self).wants_tick()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        (**self).tick_interval_ms()
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        (**self).handle_accessibility_action(target, action, ctx)
+    }
+}
+
 /// Replays `action` as the equivalent keyboard input when it targets `widget` itself.
 ///
 /// This is the default behavior of [`Widget::handle_accessibility_action`]; widgets that override

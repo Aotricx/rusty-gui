@@ -7,7 +7,7 @@ const bytes = (...all) => Uint8Array.from(all);
 const text = async blob => new TextDecoder().decode(await blob.arrayBuffer());
 
 // Private storage and its locks, as a browser gives them to every tab of a site.
-function storage({fails = false} = {}) {
+function storage({fails = false, busy = 0} = {}) {
     const disk = new Map(), held = new Set();
     const handle = name => ({
         async createWritable() {
@@ -24,7 +24,10 @@ function storage({fails = false} = {}) {
     });
     const folder = {
         async *keys() { yield* [...disk.keys()]; },
-        async removeEntry(name) { disk.delete(name); },
+        async removeEntry(name) {
+            if (busy-- > 0) throw new DOMException('in use', 'NoModificationAllowedError');
+            disk.delete(name);
+        },
         async getFileHandle(name) { disk.set(name, bytes()); return handle(name); },
     };
     const locks = {async request(name, options, work) {
@@ -41,7 +44,7 @@ function page(more = {}) {
         made, crypto: globalThis.crypto, setTimeout() {},
         URL: {createObjectURL: blob => { made.at(-1).blob = blob; return 'blob:1'; }},
         document: {createElement(kind) {
-            const node = Object.assign(new EventTarget(), {kind, clicked: 0, click() { this.clicked++; }});
+            const node = Object.assign(new EventTarget(), {kind, style: {}, clicked: 0, click() { this.clicked++; }, remove() {}});
             made.push(node);
             return node;
         }},
@@ -64,6 +67,33 @@ test('a chosen file is read in parts, and giving up chooses none', async () => {
     const none = store.choose();
     at.made[1].dispatchEvent(new Event('cancel'));
     assert.deepEqual(await none, []);
+});
+
+// iOS opens its menu where the field is. Without a place it came at the top of the screen, far from
+// the thumb.
+test('the dialog of a phone opens where the finger was, and leaves nothing in the page', async () => {
+    const at = Object.assign(new EventTarget(), page()), shown = new Set();
+    at.document.body = {append: node => shown.add(node)};
+    const store = fileStore(at);
+    at.dispatchEvent(Object.assign(new Event('pointerup'), {clientX: 40, clientY: 700}));
+    const chosen = store.pick({kinds: 'image/*', camera: true});
+    const [field] = at.made;
+    field.remove = () => shown.delete(field);
+    assert.ok(shown.has(field) && field.clicked === 1);
+    assert.match(field.style.cssText, /left:40px;top:700px/);
+    assert.equal(field.capture, 'environment');
+    field.files = [new File(['1'], 'a.png')];
+    field.dispatchEvent(new Event('change'));
+    assert.equal((await chosen)[0].name, 'a.png');
+    assert.equal(shown.size, 0);
+});
+
+// Chrome lets go of a file a moment after the last write to it was stopped.
+test('a stopped file goes although the browser still holds it at first', async () => {
+    const {disk, held, navigator} = storage({busy: 3});
+    const store = fileStore(page({navigator, setTimeout: globalThis.setTimeout}));
+    await store.discard(await store.open('film.mp4', {size: 1 << 30}));
+    assert.deepEqual([disk.size, held.size], [0, 0]);
 });
 
 test('a small file is collected in memory and downloaded once it is whole', async () => {

@@ -88,7 +88,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Subtree theme override | `Themer<W>` | `Themer::new(theme, child)` |
 | Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
-| Viewport & memoization | `Sensor`, `Lazy`, `Component` | Viewport observation, memoized subtrees, local component state |
+| Viewport & memoization | `Sensor`, `Lazy`, `Kept<W>`, `Component` | Viewport observation, memoized subtrees, kept panels of a window you draw yourself, local component state |
 
 ### Phones & Tablets
 | Need | Widget | Key Constructors & Methods |
@@ -422,6 +422,24 @@ let body = expanded.view(body, |open, local| match local {
     Local::Save(text) => Some(Msg::Save(text)),   // forwarded to the app
 });
 ```
+
+### Kept panels of a window you draw yourself
+
+`Lazy` needs a declarative tree. A host that owns its widgets and lays all of them out for every frame wraps the large ones in `Kept`:
+
+```rust
+let mut panel = Kept::new(Box::new(panel) as Box<dyn Widget>);
+// for every frame:
+panel.set_revision(model.changes_of(chat));   // what the panel reads from outside
+let node = panel.layout(rect, ctx);           // the kept one, if nothing changed
+panel.paint(canvas, ctx);                     // the same drawing again, moved if it moved
+```
+
+- It notices theme, scale, compact mode, size, focus, fonts, language and animations itself. Every event makes the panel anew, except ticks and pointer moves that it answered without `needs_repaint`.
+- The revision must change with **everything the panel reads from outside**: a shared model, a channel, a clock. If you cannot name it all, let one number change with every unknown cause, so that the panel is made anew once too often and never too rarely.
+- Change the widget through `edit()`, which also makes the next frame anew.
+- Work that `layout` does on the side, such as reading a channel, does not happen while the layout is kept. Wake the panel with a new revision when there is something to read.
+- Enter `ReuseMode { verify: true, .. }` with `reuse::ModeGuard` in the tests of your screens and check that `reuse::take_mismatches()` stays empty. See `tests/kept.rs`.
 
 ## 5. Golden Rules & Common AI Anti-Patterns
 
