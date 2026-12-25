@@ -435,6 +435,7 @@ impl<W: Widget> PortableHost<W> {
         } else {
             self.safe.bottom
         };
+        crate::overlay::set_keyboard_height((self.keyboard - self.safe.bottom).max(0.));
         crate::overlay::set_safe_area(if self.whole {
             Insets {
                 bottom,

@@ -2,7 +2,7 @@ use crate::{
     AccessAction, AccessRole, Animated, Canvas, Constraints, CornerRadii, Easing, Event,
     EventResponse, FontWeight, IconName, Insets, Key, LayoutNode, MouseButton, Pace, Point, Rect,
     Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
-    overlay::safe_area,
+    overlay::{keyboard_height, safe_area},
     widgets::{card::navigate, icon::symbol, line_label},
 };
 
@@ -139,7 +139,8 @@ impl Widget for TabBar {
             let wide = ctx.theme.spacing.s8 * 2.5 + safe.left;
             return c.constrain(Size::new(wide, high));
         }
-        c.constrain(Size::new(c.max_width, Self::thick(ctx) + safe.bottom))
+        let high = (Self::thick(ctx) + safe.bottom - keyboard_height()).max(0.);
+        c.constrain(Size::new(c.max_width, high))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -159,8 +160,14 @@ impl Widget for TabBar {
                 left: safe.left,
             }
         });
+        // The keyboard slides over it. It does not move out of the way, and is not squeezed.
+        let covered = !self.upright && keyboard_height() > 0.;
+        if covered {
+            self.inner.height = Self::thick(ctx);
+        }
         let p = &ctx.theme.palette;
-        let nodes = self.items.iter().enumerate().map(|(i, item)| {
+        let items = if covered { &[] } else { &self.items[..] };
+        let nodes = items.iter().enumerate().map(|(i, item)| {
             let slot = self.slot(i as f32, ctx);
             let on = i == self.active;
             let ink = if on { p.text } else { p.muted };
@@ -181,6 +188,10 @@ impl Widget for TabBar {
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);
         let (b, line) = (self.bounds, t.border_width());
+        if b.is_empty() {
+            return;
+        }
+        c.push_clip(b);
         c.fill_rect(b, p.surface);
         let edge = if self.upright {
             Rect::new(b.right() - line, b.y, line, b.height)
@@ -189,6 +200,7 @@ impl Widget for TabBar {
         };
         c.fill_rect(edge, p.border);
         if self.items.is_empty() {
+            c.pop_clip();
             return;
         }
         let round = CornerRadii::all(t.radii.pill);
@@ -240,6 +252,7 @@ impl Widget for TabBar {
                 );
             }
         }
+        c.pop_clip();
     }
     fn handle_accessibility_action(
         &mut self,

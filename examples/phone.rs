@@ -20,6 +20,8 @@ mod parts;
 mod places;
 #[path = "media_player/sample.rs"]
 mod sample;
+#[path = "phone/shell.rs"]
+mod shell;
 #[path = "gallery/sound.rs"]
 #[allow(dead_code)]
 mod sound;

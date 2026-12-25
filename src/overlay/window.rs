@@ -6,6 +6,7 @@ use std::cell::Cell;
 thread_local! {
     static WINDOW: Cell<Option<Rect>> = const { Cell::new(None) };
     static SAFE: Cell<Insets> = const { Cell::new(Insets::ZERO) };
+    static KEYBOARD: Cell<f32> = const { Cell::new(0.) };
     static VISIBLE: Cell<Option<Rect>> = const { Cell::new(None) };
 }
 
@@ -36,6 +37,17 @@ pub fn safe_area() -> Insets {
 }
 pub(crate) fn set_safe_area(area: Insets) {
     SAFE.set(area);
+}
+/// How far the keyboard on the screen of a phone reaches over the app, counted from the end of the
+/// [`safe_area`] without it. The window ends above the keyboard, so nothing has to keep clear of it.
+/// What belongs to the lower edge of the screen, such as a [`TabBar`](crate::TabBar), makes itself
+/// lower by as much, and so stays behind the keyboard.
+#[must_use]
+pub fn keyboard_height() -> f32 {
+    KEYBOARD.get()
+}
+pub(crate) fn set_keyboard_height(height: f32) {
+    KEYBOARD.set(height);
 }
 /// How much of the lower end of a scroll area at `bounds` the system draws over, so that its
 /// content can scroll out from there.

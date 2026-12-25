@@ -481,8 +481,8 @@ pub use navigation::{
 pub use pane_grid::PaneGrid;
 pub use pdf_view::{PdfView, PdfViewEvent, PdfZoom};
 pub use phone::{
-    PageStack, Pager, PullToRefresh, SwipeAction, SwipeActions, SwipeSide, SwipeTone, TabBar,
-    TabBarItem,
+    BarKey, KeyBar, PageStack, Pager, PullToRefresh, SwipeAction, SwipeActions, SwipeSide,
+    SwipeTone, TabBar, TabBarItem,
 };
 pub use pick_list::PickList;
 pub use popover::Popover;

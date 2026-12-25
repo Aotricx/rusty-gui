@@ -2,7 +2,7 @@
 use super::{
     chats::{Chat, Talk, chats, rows},
     parts::{Ask, Place, Post, Shared},
-    places,
+    places, shell,
 };
 use rusty_gui::{AccessAction, prelude::*};
 
@@ -13,14 +13,14 @@ struct Home {
     id: WidgetId,
     bar: TabBar,
     chats: Shared<List>,
-    others: [Box<dyn Widget>; 3],
+    others: [Box<dyn Widget>; 4],
     /// The chat beside the list.
     beside: Option<(usize, Shared<Talk>)>,
     /// What has the keyboard: the bar, the place or the chat beside it.
     on: usize,
     parts: [Rect; 3],
 }
-const PLACES: [&str; 4] = ["chats", "watch", "pictures", "settings"];
+const PLACES: [&str; 5] = ["chats", "terminal", "watch", "pictures", "settings"];
 /// Whether a chat stands beside the list. A phone on its side is wide too, but too low for a bar at
 /// the side of two columns.
 fn wide(size: Size) -> bool {
@@ -201,6 +201,8 @@ pub struct PhoneApp {
     /// It was open before, so it does not come in again.
     back_here: bool,
     size: Size,
+    /// The same for every layout, as a screen reader takes another one for another screen.
+    root: WidgetId,
 }
 
 impl PhoneApp {
@@ -212,6 +214,7 @@ impl PhoneApp {
         let list = Shared::new(Place::new("Chats", PullToRefresh::new(all)));
         let mut bar = TabBar::new([
             TabBarItem::new("Chats", IconName::Chat),
+            TabBarItem::new("Terminal", IconName::Laptop),
             TabBarItem::new("Watch", IconName::Play),
             TabBarItem::new("Pictures", IconName::Picture),
             TabBarItem::new("Settings", IconName::Settings),
@@ -222,6 +225,7 @@ impl PhoneApp {
             bar,
             chats: list.clone(),
             others: [
+                Box::new(shell::computer()),
                 Box::new(watching),
                 Box::new(places::pictures(&post)),
                 Box::new(places::settings(&post)),
@@ -248,9 +252,10 @@ impl PhoneApp {
             draft: String::new(),
             back_here: false,
             size: Size::ZERO,
+            root: WidgetId::next(),
         }
     }
-    /// Begins at `route`: `watch`, `pictures`, `settings`, `chat`, `album` or `ask`.
+    /// Begins at `route`: `terminal`, `watch`, `pictures`, `settings`, `chat`, `album` or `ask`.
     pub fn visit(&mut self, route: &str) {
         self.start = route.to_owned();
     }
@@ -407,7 +412,7 @@ impl Widget for PhoneApp {
             return self.film.layout(r, ctx);
         }
         self.size = r.size();
-        let mut root = LayoutNode::new(WidgetId::next(), "Pocket", WidgetRole::Container, r)
+        let mut root = LayoutNode::new(self.root, "Pocket", WidgetRole::Container, r)
             .with_children(vec![self.stack.layout(r, ctx)]);
         if self.ask.is_open() {
             root.children.push(self.ask.layout(r, ctx));

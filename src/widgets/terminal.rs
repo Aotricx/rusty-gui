@@ -143,6 +143,8 @@ pub struct Terminal {
     content: Rect,
     cell: Size,
     font_size: f32,
+    /// How large the person made the text, 1 for the size of other text.
+    zoom: f32,
     offset: usize,
     wheel: f32,
     selection: Option<Selection>,
@@ -216,6 +218,7 @@ impl Terminal {
             content: Rect::default(),
             cell: Size::default(),
             font_size: 0.,
+            zoom: 1.,
             offset: 0,
             wheel: 0.,
             selection: None,
@@ -236,6 +239,18 @@ impl Terminal {
             last_cell: None,
             fixed_pitch: true,
             advances: RefCell::new(Advances::default()),
+        }
+    }
+    /// How large the text is, 1 for the size of other text.
+    #[must_use]
+    pub fn text_scale(&self) -> f32 {
+        self.zoom
+    }
+    /// Makes the text larger or smaller, so that fewer or more columns fit. Two fingers do the same
+    /// on a phone or a trackpad. It stays between a half and three times the size of other text.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        if scale.is_finite() {
+            self.zoom = scale.clamp(0.5, 3.);
         }
     }
     /// Attach an owned byte transport.
@@ -782,6 +797,9 @@ impl Terminal {
                 self.drag = Some(Selection::new(at, kind));
                 self.selection = None;
             }
+            Event::Magnify { pos, delta } if self.bounds.contains_half_open(*pos) => {
+                self.set_text_scale(self.zoom * (1. + delta));
+            }
             Event::MultiClick {
                 pos,
                 button: MouseButton::Left,
@@ -1321,10 +1339,16 @@ impl Widget for Terminal {
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         font::with_text_style(FontRole::Mono, FontStyle::Normal, || {
             let t = ctx.theme;
-            let padding = Insets::all(t.spacing.s4);
+            // Every column counts on a phone.
+            let padding = Insets::all(if ctx.compact {
+                t.spacing.s2
+            } else {
+                t.spacing.s4
+            });
             self.bounds = bounds;
             self.content = bounds.inset(padding);
-            self.font_size = super::copy_size(ctx);
+            // In steps of half a point, as every step can change the size of the program's screen.
+            self.font_size = (super::copy_size(ctx) * self.zoom * 2.).round() * 0.5;
             self.cell = font::measure_text("M", self.font_size, FontWeight::Regular);
             let narrow = font::measure_text("iiiiiiii", self.font_size, FontWeight::Regular).width;
             let wide = font::measure_text("MMMMMMMM", self.font_size, FontWeight::Regular).width;

@@ -1,11 +1,13 @@
 //! Ways of getting around that a finger expects: swiping between pages, going back from the edge,
 //! pulling to refresh and swiping a row aside. A trackpad does the same with two fingers.
+mod key_bar;
 mod page_stack;
 mod pager;
 mod pull_to_refresh;
 mod swipe_actions;
 mod tab_bar;
 
+pub use key_bar::{BarKey, KeyBar};
 pub use page_stack::PageStack;
 pub use pager::Pager;
 pub use pull_to_refresh::PullToRefresh;
