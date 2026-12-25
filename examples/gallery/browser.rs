@@ -5,29 +5,42 @@ fn landscape(t: &Theme, variant: usize) -> FileContent {
     let [sky, sun, hill, water] = [0, 1, 6, 2].map(|i| data_color(t, i + variant));
     let (width, height) = (480, 300);
     let mut pixels = Vec::with_capacity(width * height * 4);
+    let disc = t.palette.surface.mix(sun, 0.4);
+    let (far, shore) = (hill.mix(sky, 0.5), water.mix(t.palette.surface, 0.48));
+    // Where the two hills begin depends on the column.
+    let columns: Vec<(f32, [f32; 2])> = (0..width)
+        .map(|i| {
+            let x = i as f32 / width as f32;
+            let phase = x * 8. + variant as f32;
+            let hills = [
+                0.47 + 0.12 * phase.sin(),
+                0.53 + 0.08 * (phase * 1.55).cos(),
+            ];
+            (x, hills)
+        })
+        .collect();
     for j in 0..height {
         let y = j as f32 / height as f32;
         let horizon = sky.mix(sun, y * 1.5);
-        for i in 0..width {
-            let x = i as f32 / width as f32;
-            let phase = x * 8. + variant as f32;
+        let lake = water.mix(sky, (y - 0.61) * 2.);
+        for &(x, hills) in &columns {
             let mut color = horizon;
             if ((x - 0.67) * 1.6).powi(2) + (y - 0.33).powi(2) < 0.016 {
-                color = t.palette.surface.mix(sun, 0.4);
+                color = disc;
             }
-            if y > 0.47 + 0.12 * phase.sin() {
+            if y > hills[0] {
                 color = hill;
             }
-            if y > 0.53 + 0.08 * (phase * 1.55).cos() {
-                color = hill.mix(sky, 0.5);
+            if y > hills[1] {
+                color = far;
             }
             if y > 0.61 {
-                color = water.mix(sky, (y - 0.61) * 2.);
+                color = lake;
             }
             if y > 0.38 + x * 0.83 || y > 0.49 + (1. - x) * 1.3 {
-                color = water.mix(t.palette.surface, 0.48);
+                color = shore;
             }
-            pixels.extend([color.r, color.g, color.b, color.a]);
+            pixels.extend_from_slice(&[color.r, color.g, color.b, color.a]);
         }
     }
     ImageData::new(width as u32, height as u32, pixels).map_or(FileContent::Unknown, |image| {

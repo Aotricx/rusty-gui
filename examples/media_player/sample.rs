@@ -4,7 +4,10 @@ use rusty_gui::{
     image::ImageData,
     media::{Playback, PlayerCommand, PlayerStage, PlayerStatus},
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 /// VP9 and Opus, which browsers, GStreamer and, once rewrapped, macOS play.
 pub fn film() -> PickedFile {
@@ -19,8 +22,12 @@ pub struct Still {
 }
 impl Still {
     pub fn new(sound: bool, failed: bool) -> Self {
-        let jpeg = include_bytes!("lagoon.jpg");
-        let picture = rusty_gui::image::decode(jpeg).ok().map(Arc::new);
+        static READ: OnceLock<Option<Arc<ImageData>>> = OnceLock::new();
+        let picture = READ.get_or_init(|| {
+            let jpeg = include_bytes!("lagoon.jpg");
+            rusty_gui::image::decode(jpeg).ok().map(Arc::new)
+        });
+        let picture = picture.clone();
         let picture = picture.filter(|_| !sound && !failed);
         Self {
             status: PlayerStatus {

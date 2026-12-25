@@ -26,20 +26,9 @@ use std::{
 };
 
 thread_local! {
-    static CONFIG: Cell<(usize, bool)> = const { Cell::new((0, true)) };
+    static CONFIG: Cell<(&'static str, bool)> = const { Cell::new(("themes", true)) };
     static SIZE: Cell<(u32, u32)> = const { Cell::new((1200, 840)) };
 }
-const SECTIONS: [&str; 9] = [
-    "themes",
-    "controls",
-    "surfaces",
-    "data",
-    "overlays",
-    "composers",
-    "files",
-    "calendar",
-    "email",
-];
 
 struct Gal;
 impl DeclarativeWidget<()> for Gal {
@@ -53,7 +42,7 @@ impl DeclarativeWidget<()> for Gal {
         } else {
             ThemeMode::Light
         };
-        Box::new(RefCell::new(GalleryApp::new(SECTIONS[section], mode)))
+        Box::new(RefCell::new(GalleryApp::new(section, mode)))
     }
     fn size(&self) -> Size {
         Size::ZERO
@@ -147,7 +136,7 @@ fn centers(node: &LayoutNode, out: &mut Vec<Point>) {
     }
 }
 
-fn run_section(section: usize, dark: bool, compact: bool) -> (Vec<String>, u64) {
+fn run_section(section: &'static str, dark: bool, compact: bool) -> (Vec<String>, u64) {
     CONFIG.with(|c| c.set((section, dark)));
     let (w, h) = if compact { (390, 840) } else { (1200, 840) };
     SIZE.with(|s| s.set((w, h)));
@@ -162,8 +151,7 @@ fn run_section(section: usize, dark: bool, compact: bool) -> (Vec<String>, u64) 
         host.scene(w, h, 1., compact).expect("scene");
         for m in host.take_reuse_mismatches() {
             offenders.push(format!(
-                "section {} dark={dark} compact={compact} after {what}: {:?} `{}`: {}",
-                SECTIONS[section],
+                "section {section} dark={dark} compact={compact} after {what}: {:?} `{}`: {}",
                 m.kind,
                 m.label,
                 m.detail.chars().take(160).collect::<String>()
@@ -230,18 +218,15 @@ fn run_section(section: usize, dark: bool, compact: bool) -> (Vec<String>, u64) 
     (offenders, host.reuse_stats().verified)
 }
 
-#[test]
-fn every_gallery_section_is_free_of_silent_appearance_changes() {
+fn assert_no_silent_change(section: &'static str) {
     let mut offenders = Vec::new();
-    for section in 0..SECTIONS.len() {
-        for (dark, compact) in [(true, false), (false, true)] {
-            let (found, checks) = run_section(section, dark, compact);
-            assert!(
-                checks > 20,
-                "verification ran only {checks}x for section {section}"
-            );
-            offenders.extend(found);
-        }
+    for (dark, compact) in [(true, false), (false, true)] {
+        let (found, checks) = run_section(section, dark, compact);
+        assert!(
+            checks > 20,
+            "verification ran only {checks}x for section {section}"
+        );
+        offenders.extend(found);
     }
     offenders.sort();
     offenders.dedup();
@@ -251,4 +236,28 @@ fn every_gallery_section_is_free_of_silent_appearance_changes() {
         offenders.len(),
         offenders.join("\n")
     );
+}
+
+/// One test for each section, so that they run beside each other.
+macro_rules! sections_free_of_silent_appearance_changes {
+    ($($section:ident)*) => {
+        $(#[test]
+        fn $section() {
+            assert_no_silent_change(stringify!($section));
+        })*
+
+        #[test]
+        fn a_new_gallery_section_is_checked_too() {
+            // These two move all the time, so nothing of them is ever kept for a later frame.
+            let mut known = vec!["voice", "figures"];
+            known.extend([$(stringify!($section)),*]);
+            for (route, _, _) in gallery::SECTIONS {
+                assert!(known.contains(&route), "{route} has no test here");
+            }
+        }
+    };
+}
+sections_free_of_silent_appearance_changes! {
+    themes controls surfaces data overlays composers files calendar email runs desktop code
+    browser characters workbench media fields guides
 }

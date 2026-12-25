@@ -1,7 +1,7 @@
 //! Working samples of the widgets for people who work with models. `ai_workbench.rs` shows the
 //! same ones. A script stands in for the model behind each of them.
 use rusty_gui::{scene::ImageData, *};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Time since the last thing the person asked for, while the script has something left to do.
 #[derive(Default)]
@@ -250,8 +250,16 @@ pub fn memory() -> MemoryList {
     .with_title("What the assistant remembers")
 }
 
-/// Mixes a scene pixel by pixel: sky, sun, sea, rock and the lighthouse with its beam.
+/// One of four pictures of a lighthouse, mixed once however often it is shown.
 fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
+    static MADE: [OnceLock<Option<Arc<ImageData>>>; 4] = [const { OnceLock::new() }; 4];
+    MADE[variant % 4]
+        .get_or_init(|| mix_lighthouse(variant % 4))
+        .clone()
+}
+
+/// Mixes a scene pixel by pixel: sky, sun, sea, rock and the lighthouse with its beam.
+fn mix_lighthouse(variant: usize) -> Option<Arc<ImageData>> {
     let (w, h) = (640_usize, 400_usize);
     // How much of a pixel lies inside an edge, from the distance in picture heights.
     let inside = |d: f32| (d * h as f32 + 0.5).clamp(0., 1.);
@@ -265,18 +273,31 @@ fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
     ][variant % 4]
         .map(hex);
     let lamp = hex("#fff3c9");
+    let red_paint = hex("#b8483f");
     let left = variant % 2 == 1;
-    let mut px = Vec::with_capacity(w * h * 4);
-    for j in 0..h {
-        for i in 0..w {
+    // Where each column is and where its shore begins.
+    let columns: Vec<(f32, f32)> = (0..w)
+        .map(|i| {
             let x = (i as f32 + 0.5) / w as f32;
             let x = if left { 1. - x } else { x };
-            let y = (j as f32 + 0.5) / h as f32;
-            let mut c = top.mix(low, (y / 0.62).powf(1.6).min(1.));
+            let shore = 0.72 - (x - 0.55).max(0.).powf(0.6) * 0.32 + (x * 70.).sin() * 0.006;
+            (x, shore)
+        })
+        .collect();
+    let mut px = Vec::with_capacity(w * h * 4);
+    for j in 0..h {
+        let y = (j as f32 + 0.5) / h as f32;
+        let sky = top.mix(low, (y / 0.62).powf(1.6).min(1.));
+        let (drift, layer) = ((y * 31.).sin() * 0.7, (y * 46. + variant as f32).sin());
+        let land = rock.mix(sea, ((y - 0.8) * 1.2).clamp(0., 0.3));
+        for &(x, shore) in &columns {
+            let mut c = sky;
             // Long clouds, brighter toward the horizon.
-            let cloud = (x * 9. + (y * 31.).sin() * 0.7).sin() * (y * 46. + variant as f32).sin();
-            if y < 0.6 && cloud > 0.45 {
-                c = c.mix(lamp, (cloud - 0.45) * 0.5 * (y / 0.6));
+            if y < 0.6 {
+                let cloud = (x * 9. + drift).sin() * layer;
+                if cloud > 0.45 {
+                    c = c.mix(lamp, (cloud - 0.45) * 0.5 * (y / 0.6));
+                }
             }
             let sun = ((x - 0.3) * 1.6).hypot(y - 0.56);
             c = c.mix(lamp, (0.5 - sun * 1.9).clamp(0., 0.5));
@@ -295,10 +316,13 @@ fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
                 let edge = 1. - dy.abs() / (0.012 + dx * 0.16);
                 c = c.mix(lamp, edge * 0.55 * (1. - dx * 1.2).max(0.));
             }
-            let shore = 0.72 - (x - 0.55).max(0.).powf(0.6) * 0.32 + (x * 70.).sin() * 0.006;
-            let land = rock.mix(sea, ((y - 0.8) * 1.2).clamp(0., 0.3));
             c = c.mix(land, inside((x - 0.55) * wide) * inside(y - shore));
             let across = (x - 0.735).abs();
+            if across > 0.1 {
+                // Far from the tower, whose widest part is half of that.
+                px.extend_from_slice(&[c.r, c.g, c.b, 255]);
+                continue;
+            }
             let half = 0.022 + (y - 0.28).max(0.) * 0.035;
             // A box of the tower: how far up, how far down and how wide.
             let part = |from: f32, to: f32, half: f32| {
@@ -309,7 +333,7 @@ fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
                 let turn = inside((band.fract() - 0.5).abs() * 0.064 - 0.032 + 0.5 / h as f32);
                 let even = band.max(0.) as usize % 2 == 0;
                 let red = if even { 1. - turn } else { turn };
-                let paint = lamp.mix(hex("#b8483f"), red);
+                let paint = lamp.mix(red_paint, red);
                 let paint = paint.mix(
                     rock,
                     (0.1 + (x - 0.735 + half) / half * 0.22).clamp(0., 0.6),
@@ -319,7 +343,7 @@ fn lighthouse(variant: usize) -> Option<Arc<ImageData>> {
             c = c.mix(rock, part(0.262, 0.28, 0.032));
             c = c.mix(lamp, part(0.21, 0.262, 0.016));
             c = c.mix(rock, part(0.17, 0.21, (y - 0.17) * 0.6));
-            px.extend([c.r, c.g, c.b, 255]);
+            px.extend_from_slice(&[c.r, c.g, c.b, 255]);
         }
     }
     ImageData::new(w as u32, h as u32, px).map(Arc::new)
@@ -463,7 +487,10 @@ const SHOP: [&[u8]; 5] = [
     include_bytes!("shop/refunded.png"),
 ];
 fn order_page(step: usize) -> Option<Arc<ImageData>> {
-    decode_image(SHOP.get(step)?).ok().map(Arc::new)
+    static READ: [OnceLock<Option<Arc<ImageData>>>; 5] = [const { OnceLock::new() }; 5];
+    READ.get(step)?
+        .get_or_init(|| decode_image(SHOP[step]).ok().map(Arc::new))
+        .clone()
 }
 
 pub fn steps() -> Live<ComputerSteps> {

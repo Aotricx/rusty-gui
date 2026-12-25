@@ -841,8 +841,12 @@ fn run_seed(seed: u64, steps: usize, verify: bool) -> rusty_gui::tree::ReuseStat
                 "focus order differs: {}\n{fa:?}\n{fb:?}",
                 context()
             );
-            let first = a.iter().zip(&b).position(|(x, y)| x != y);
-            assert!(a == b, "pixels differ at byte {first:?}: {}", context());
+            assert!(
+                a == b,
+                "pixels differ at byte {:?}: {}",
+                a.iter().zip(&b).position(|(x, y)| x != y),
+                context()
+            );
             assert_eq!(
                 cand.redraw_request() == rusty_gui::core::RedrawRequest::None,
                 refr.full.redraw_request() == rusty_gui::core::RedrawRequest::None,
@@ -852,6 +856,29 @@ fn run_seed(seed: u64, steps: usize, verify: bool) -> rusty_gui::tree::ReuseStat
         }
     }
     cand.reuse_stats()
+}
+
+/// Runs every seed, several beside each other, and adds up what was reused.
+fn run_seeds(seeds: &[u64], steps: usize, verify: bool) -> rusty_gui::tree::ReuseStats {
+    let run = |seeds: &[u64]| {
+        seeds
+            .iter()
+            .fold(rusty_gui::tree::ReuseStats::default(), |total, seed| {
+                total.plus(run_seed(*seed, steps, verify))
+            })
+    };
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = seeds
+            .chunks(seeds.len().div_ceil(4).max(1))
+            .map(|part| scope.spawn(|| run(part)))
+            .collect();
+        parts
+            .into_iter()
+            .map(|part| part.join().expect("a seed failed, see above"))
+            .fold(rusty_gui::tree::ReuseStats::default(), |total, part| {
+                total.plus(part)
+            })
+    })
 }
 
 #[test]
@@ -870,10 +897,7 @@ fn randomized_reuse_matches_full_refresh() {
             (1..=n).map(|i| i * 7919).collect()
         }
     };
-    let mut total = rusty_gui::tree::ReuseStats::default();
-    for seed in seeds {
-        total = total.plus(run_seed(seed, steps, false));
-    }
+    let total = run_seeds(&seeds, steps, false);
     eprintln!("randomized reuse totals: {total:?}");
     assert!(
         total.paints_reused > 0,
@@ -908,10 +932,8 @@ fn randomized_verification_reports_no_mismatch() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(10);
-    let mut total = rusty_gui::tree::ReuseStats::default();
-    for i in 1..=n {
-        total = total.plus(run_seed(i * 104_729, steps, true));
-    }
+    let seeds: Vec<u64> = (1..=n).map(|i| i * 104_729).collect();
+    let total = run_seeds(&seeds, steps, true);
     eprintln!("verification totals: {total:?}");
     assert!(total.verified > 0, "nothing was verified: {total:?}");
 }

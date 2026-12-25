@@ -95,55 +95,62 @@ fn scroll(host: &mut Host, delta_y: f32) {
     host.layout();
 }
 
-#[test]
-fn every_page_reflows_and_audits_at_both_scroll_limits() {
+fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
     for mode in [ThemeMode::Dark, ThemeMode::Light] {
-        for compact in [false, true] {
-            for (section, example) in [
-                ("themes", "ThemeSelector"),
-                ("controls", "Slider"),
-                ("surfaces", "Table"),
-                ("data", "ActivityRail"),
-                ("overlays", "Open dialog"),
-                ("composers", "Composer"),
-                ("files", "ArtifactCard"),
-                ("calendar", "Agenda"),
-                ("email", "EmailView"),
-                ("runs", "AgentRuns"),
-                ("desktop", "DesktopView"),
-                ("code", "ThreadSidebar"),
-                ("browser", "FileBrowser"),
-                ("characters", "Companion"),
-                ("workbench", "ResponseCompare"),
-                ("media", "PDF document"),
-                ("voice", "Orb"),
-                ("figures", "AnimatedNumber"),
-                ("fields", "TagInput"),
-                ("guides", "KanbanBoard"),
-            ] {
-                let mut host = mount(section, mode, compact);
-                if compact && matches!(section, "runs" | "desktop" | "browser") {
-                    // This shorter example fits a tall phone. Exercise both
-                    // scroll limits on a shorter screen as well.
-                    host.height = 540;
-                }
-                let top = bounds(&mut host, example);
-                let nav = bounds(&mut host, "Tabs");
-                for delta in [0., 10000.] {
-                    scroll(&mut host, delta);
-                    let findings = host.audit();
-                    assert!(
-                        findings.is_empty(),
-                        "{section} {mode:?} {compact}: {findings:#?}"
-                    );
-                    assert_eq!(bounds(&mut host, "Tabs"), nav);
-                }
-                if compact {
-                    assert!(bounds(&mut host, example).y < top.y, "{section}");
-                }
+        for (section, example) in [
+            ("themes", "ThemeSelector"),
+            ("controls", "Slider"),
+            ("surfaces", "Table"),
+            ("data", "ActivityRail"),
+            ("overlays", "Open dialog"),
+            ("composers", "Composer"),
+            ("files", "ArtifactCard"),
+            ("calendar", "Agenda"),
+            ("email", "EmailView"),
+            ("runs", "AgentRuns"),
+            ("desktop", "DesktopView"),
+            ("code", "ThreadSidebar"),
+            ("browser", "FileBrowser"),
+            ("characters", "Companion"),
+            ("workbench", "ResponseCompare"),
+            ("media", "PDF document"),
+            ("voice", "Orb"),
+            ("figures", "AnimatedNumber"),
+            ("fields", "TagInput"),
+            ("guides", "KanbanBoard"),
+        ] {
+            let mut host = mount(section, mode, compact);
+            if compact && matches!(section, "runs" | "desktop" | "browser") {
+                // This shorter example fits a tall phone. Exercise both
+                // scroll limits on a shorter screen as well.
+                host.height = 540;
+            }
+            let top = bounds(&mut host, example);
+            let nav = bounds(&mut host, "Tabs");
+            for delta in [0., 10000.] {
+                scroll(&mut host, delta);
+                let findings = host.audit();
+                assert!(
+                    findings.is_empty(),
+                    "{section} {mode:?} {compact}: {findings:#?}"
+                );
+                assert_eq!(bounds(&mut host, "Tabs"), nav);
+            }
+            if compact {
+                assert!(bounds(&mut host, example).y < top.y, "{section}");
             }
         }
     }
+}
+
+#[test]
+fn every_page_reflows_and_audits_at_both_scroll_limits_on_a_desktop() {
+    every_page_reflows_and_audits_at_both_scroll_limits(false);
+}
+
+#[test]
+fn every_page_reflows_and_audits_at_both_scroll_limits_on_a_phone() {
+    every_page_reflows_and_audits_at_both_scroll_limits(true);
 }
 
 #[test]
@@ -644,46 +651,43 @@ fn inspect_document_search() {
     }
 }
 
-#[test]
-fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
+fn every_page_audits_in_both_densities(width: u32, compact: bool) {
     let mut failures = vec![];
     for mode in [ThemeMode::Dark, ThemeMode::Light] {
-        for (width, compact) in [(320, true), (390, true), (900, false)] {
-            for density in [Density::Compact, Density::Comfortable] {
-                for section in [
-                    "themes",
-                    "controls",
-                    "surfaces",
-                    "data",
-                    "overlays",
-                    "composers",
-                    "files",
-                    "calendar",
-                    "email",
-                    "runs",
-                    "code",
-                    "desktop",
-                    "browser",
-                    "characters",
-                    "workbench",
-                    "media",
-                    "voice",
-                    "figures",
-                    "fields",
-                    "guides",
-                ] {
-                    let mut host = mount(section, mode, compact);
-                    host.width = width;
-                    host.widget.active_theme.spacing = Spacing::for_density(density);
-                    for delta in [0., 380., 10000.] {
-                        scroll(&mut host, delta);
-                        let findings = host.audit();
-                        if !findings.is_empty() {
-                            failures.push(format!(
-                                "{mode:?} {width} {density:?} {section} {delta} {:?}",
-                                findings[0]
-                            ));
-                        }
+        for density in [Density::Compact, Density::Comfortable] {
+            for section in [
+                "themes",
+                "controls",
+                "surfaces",
+                "data",
+                "overlays",
+                "composers",
+                "files",
+                "calendar",
+                "email",
+                "runs",
+                "code",
+                "desktop",
+                "browser",
+                "characters",
+                "workbench",
+                "media",
+                "voice",
+                "figures",
+                "fields",
+                "guides",
+            ] {
+                let mut host = mount(section, mode, compact);
+                host.width = width;
+                host.widget.active_theme.spacing = Spacing::for_density(density);
+                for delta in [0., 380., 10000.] {
+                    scroll(&mut host, delta);
+                    let findings = host.audit();
+                    if !findings.is_empty() {
+                        failures.push(format!(
+                            "{mode:?} {width} {density:?} {section} {delta} {:?}",
+                            findings[0]
+                        ));
                     }
                 }
             }
@@ -695,6 +699,21 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn gallery_audits_a_narrow_phone_in_both_densities() {
+    every_page_audits_in_both_densities(320, true);
+}
+
+#[test]
+fn gallery_audits_a_phone_in_both_densities() {
+    every_page_audits_in_both_densities(390, true);
+}
+
+#[test]
+fn gallery_audits_a_small_window_in_both_densities() {
+    every_page_audits_in_both_densities(900, false);
 }
 
 #[test]

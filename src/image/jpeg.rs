@@ -376,12 +376,26 @@ fn idct(block: &[f32; 64], out: &mut [u8; 64]) {
         }
         t
     });
+    // Most blocks of a photo hold a few values near the start. The rest adds nothing.
+    let (mut rows, mut columns) = (0, 0);
+    for (i, v) in block.iter().enumerate() {
+        if *v != 0. {
+            rows = i / 8 + 1;
+            columns = columns.max(i % 8 + 1);
+        }
+    }
+    let pixel = |s: f32| (s + 128.).round().clamp(0., 255.) as u8;
+    if rows <= 1 && columns <= 1 {
+        out.fill(pixel(cos[0][0] * (cos[0][0] * block[0])));
+        return;
+    }
     let mut tmp = [0f32; 64];
-    for y in 0..8 {
+    for y in 0..rows {
+        let values = &block[y * 8..y * 8 + columns];
         for x in 0..8 {
             let mut s = 0.;
-            for u in 0..8 {
-                s += cos[x][u] * block[y * 8 + u];
+            for (c, v) in cos[x].iter().zip(values) {
+                s += c * v;
             }
             tmp[y * 8 + x] = s;
         }
@@ -389,10 +403,10 @@ fn idct(block: &[f32; 64], out: &mut [u8; 64]) {
     for x in 0..8 {
         for y in 0..8 {
             let mut s = 0.;
-            for v in 0..8 {
+            for v in 0..rows {
                 s += cos[y][v] * tmp[v * 8 + x];
             }
-            out[y * 8 + x] = (s + 128.).round().clamp(0., 255.) as u8;
+            out[y * 8 + x] = pixel(s);
         }
     }
 }
@@ -413,8 +427,14 @@ fn segment<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8]> {
 /// Decodes a baseline or progressive JPEG into opaque RGBA pixels.
 pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
     let samples = decode_samples(bytes, None)?;
-    let mut rgba = buffer(length(samples.width as u32, samples.height as u32)?)?;
-    for p in samples.data.chunks_exact(samples.count) {
+    let size = length(samples.width as u32, samples.height as u32)?;
+    let mut rgba = buffer(size)?;
+    crate::paint::fill_zero(&mut rgba, size);
+    let pixels = samples.data.chunks_exact(samples.count);
+    if pixels.len() != size / 4 {
+        return Err(Invalid);
+    }
+    for (to, p) in rgba.chunks_exact_mut(4).zip(pixels) {
         let rgb = match *p {
             [v] => [v; 3],
             [r, g, b] => [r, g, b],
@@ -425,7 +445,7 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
             }),
             _ => return Err(Invalid),
         };
-        rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        to.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
     }
     ImageData::new(samples.width as u32, samples.height as u32, rgba).ok_or(Invalid)
 }
@@ -608,37 +628,47 @@ pub(crate) fn decode_samples(bytes: &[u8], transform: Option<bool>) -> Result<Sa
         (None, 3) => transform.unwrap_or(!letters),
         (None, _) => transform.unwrap_or(false),
     };
-    let byte = |v: f32| v.round().clamp(0., 255.) as u8;
-    let mut pixel = [0u8; 4];
+    // A row of each component, as wide as the picture.
+    let mut lines = vec![vec![0u8; width]; count];
     for y in 0..height {
-        let rows: Vec<(&[u8], usize)> = comps
-            .iter()
-            .zip(&planes)
-            .map(|(c, plane)| (&plane[(y * c.v / vmax) * c.blocks_w * 8..], c.h))
-            .collect();
-        for x in 0..width {
-            for (to, (row, h)) in pixel.iter_mut().zip(&rows) {
-                *to = row[x * h / hmax];
+        for ((c, plane), line) in comps.iter().zip(&planes).zip(&mut lines) {
+            let row = &plane[(y * c.v / vmax) * c.blocks_w * 8..];
+            if c.h == hmax {
+                line.copy_from_slice(&row[..width]);
+            } else if c.h * 2 == hmax {
+                for (two, v) in line.chunks_mut(2).zip(row) {
+                    two.fill(*v);
+                }
+            } else {
+                for (x, to) in line.iter_mut().enumerate() {
+                    *to = row[x * c.h / hmax];
+                }
             }
-            if mixed && count >= 3 {
-                let (light, blue, red) = (
-                    f32::from(pixel[0]),
-                    f32::from(pixel[1]) - 128.,
-                    f32::from(pixel[2]) - 128.,
-                );
-                let rgb = [
-                    byte(light + 1.402 * red),
-                    byte(light - 0.344_136 * blue - 0.714_136 * red),
-                    byte(light + 1.772 * blue),
-                ];
-                // Inks are what the light lacks.
-                pixel[..3].copy_from_slice(&if count == 4 {
-                    rgb.map(|v| 255 - v)
-                } else {
-                    rgb
-                });
+        }
+        if let (true, [first, second, third, ink @ ..]) = (mixed, &mut lines[..]) {
+            // Inks are what the light lacks.
+            let flip = if ink.is_empty() { 0 } else { 255 };
+            for ((a, b), c) in first.iter_mut().zip(second).zip(third) {
+                [*a, *b, *c] = rgb([*a, *b, *c]).map(|v| v ^ flip);
             }
-            data.extend_from_slice(&pixel[..count]);
+        }
+        let start = data.len();
+        crate::paint::fill_zero(&mut data, start + width * count);
+        let out = &mut data[start..];
+        match &lines[..] {
+            [only] => out.copy_from_slice(only),
+            [r, g, b] => {
+                for (((to, r), g), b) in out.chunks_exact_mut(3).zip(r).zip(g).zip(b) {
+                    to.copy_from_slice(&[*r, *g, *b]);
+                }
+            }
+            _ => {
+                for (x, to) in out.chunks_exact_mut(count).enumerate() {
+                    for (to, line) in to.iter_mut().zip(&lines) {
+                        *to = line[x];
+                    }
+                }
+            }
         }
     }
     Ok(Samples {
@@ -796,6 +826,23 @@ fn decode_scan(
     Ok(dec.bits.pos)
 }
 
+/// Red, green and blue from light and the two color differences.
+#[inline]
+fn rgb([light, blue, red]: [u8; 3]) -> [u8; 3] {
+    let (light, blue, red) = (
+        f32::from(light),
+        f32::from(blue) - 128.,
+        f32::from(red) - 128.,
+    );
+    // To the nearest number. No sum lies so close below a half that this rounds it up.
+    let byte = |v: f32| (v + 0.5) as u8;
+    [
+        byte(light + 1.402 * red),
+        byte(light - 0.344_136 * blue - 0.714_136 * red),
+        byte(light + 1.772 * blue),
+    ]
+}
+
 /// Dequantizes and inverse-transforms a component into a plane of `blocks_w * 8` columns.
 fn reconstruct(c: &Component) -> Result<Vec<u8>> {
     let table = c.table.ok_or(Invalid)?;
@@ -823,6 +870,51 @@ fn reconstruct(c: &Component) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The transform as its definition reads, without leaving anything out.
+    fn plain_idct(block: &[f32; 64]) -> [u8; 64] {
+        let cos = |x: usize, u: usize| {
+            let c = if u == 0 {
+                std::f32::consts::FRAC_1_SQRT_2
+            } else {
+                1.
+            };
+            0.5 * c * ((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI / 16.).cos()
+        };
+        let row = |y: usize, x: usize| (0..8).fold(0., |s, u| s + cos(x, u) * block[y * 8 + u]);
+        std::array::from_fn(|i| {
+            let s: f32 = (0..8).fold(0., |s, v| s + cos(i / 8, v) * row(v, i % 8));
+            (s + 128.).round().clamp(0., 255.) as u8
+        })
+    }
+
+    #[test]
+    fn blocks_with_few_values_decode_like_full_ones() {
+        // Where the last value of the block stands: none, the first one, along each edge, inside
+        // and at the far corner.
+        for last in [
+            None,
+            Some(0),
+            Some(3),
+            Some(24),
+            Some(18),
+            Some(7),
+            Some(56),
+            Some(63),
+        ] {
+            for seed in 1..40_i32 {
+                let mut block = [0.; 64];
+                for (i, v) in block.iter_mut().enumerate() {
+                    if last.is_some_and(|l| i % 8 <= l % 8 && i / 8 <= l / 8) {
+                        *v = ((i as i32 * 37 + seed * 101) % 211 - 105) as f32;
+                    }
+                }
+                let mut quick = [0; 64];
+                idct(&block, &mut quick);
+                assert_eq!(quick, plain_idct(&block), "last value at {last:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_header_alone_reserves_no_coefficients() {
