@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **New Folder in the folder dialog on macOS.** `FileDialog::pick_folder` and its variants let a person make the folder on the spot, as on Windows.
 - **macOS in a virtual machine** shows every frame. After a click the old picture could stay until something else on the screen changed.
 - **File dialogs on Linux** no longer wait for ever when the desktop's dialog service stops right after it answered.
 - **The free part of a screen on macOS and Windows.** `SystemScreen::work_area` leaves out the Dock, the menu bar and the taskbar there too. It was the whole screen.
