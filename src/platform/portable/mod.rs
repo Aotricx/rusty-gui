@@ -1051,6 +1051,19 @@ impl<W: Widget> PortableHost<W> {
     }
 }
 
+/// Whether a text says more than the links and other parts in it.
+fn tells(node: &AccessibilityNode) -> bool {
+    let text = matches!(
+        node.access_role,
+        AccessRole::StaticText | AccessRole::Heading(_)
+    );
+    let mut rest = node.label.clone();
+    for part in &node.children {
+        rest = rest.replacen(&part.label, "", 1);
+    }
+    text && rest.chars().any(char::is_alphanumeric)
+}
+
 /// Finds what a person who goes from one thing to the next would hear twice: what only holds other
 /// things, and words that repeat the name of what they are in.
 fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
@@ -1080,7 +1093,7 @@ fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
     };
     if node.children.iter().all(echo) {
         hushed.extend(node.children.iter().map(|c| c.id));
-    } else if holder(node) && silent(node) {
+    } else if holder(node) && silent(node) && !tells(node) {
         hushed.insert(node.id);
     }
     for child in &node.children {

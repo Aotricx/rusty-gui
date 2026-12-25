@@ -104,7 +104,7 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
                 if(news&&n.news&&news.get(n.id)!==n.news)fresh.set(n.live,[...fresh.get(n.live)??[],n.news]);
             }
             // What only repeats the control it is in, and frames that say nothing.
-            const holds=holders.test(n.role);
+            const holds=holders.test(n.role)||(full.has(n.id)&&/^(StaticText|Heading)/.test(n.role)&&!n.interactive&&!n.hush);
             const plain=n.hush&&(!holds||/^(Group|ScrollArea)$/.test(n.role)||!full.has(n.id));
             if(plain||(!n.label&&!n.value&&!n.interactive&&/^(Group|StaticText|Separator|Image|ScrollArea)$/.test(n.role))){
                 rows.set(n.id,up);
@@ -130,7 +130,10 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             const words=n.value||(!role||heading?n.label:'');
             // Text is its own name. Named again it would be read twice.
             const own=n.role==='Document'&&n.value?.trimStart().startsWith(n.label);
-            attr(el,'aria-label',own?null:(role&&!heading)||(n.value&&n.value!==n.label)||row.parts.length?n.label||null:null);
+            // A group with words of its own is passed over on a phone, so they stand in it as text.
+            const renamed=n.value&&n.value!==n.label;
+            row.told=row.parts.length&&(!role||heading)&&!renamed?words:'';
+            attr(el,'aria-label',own||row.told?null:(role&&!heading)||renamed||row.parts.length?n.label||null:null);
             if(!role&&!heading&&el.hasAttribute('aria-label'))attr(el,'role','group');
             attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:null);
             attr(el,'aria-description',n.description);
@@ -162,6 +165,28 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             if(role==='menuitem'&&n.checked!=null){attr(el,'role','menuitemcheckbox');can.includes('checked')||(has.shown=true);}
             for(const prop of states)attr(el,'aria-'+prop,can.includes(prop)||(prop==='checked'&&has.shown)?has[prop]:null);
             if(!row.parts.length&&el.textContent!==words)el.textContent=words;
+        }
+        /** The words of a text around the links and controls in it, each in its place. */
+        function woven(row,list) {
+            const spans=row.el.spans??=[], out=[], others=[];
+            let rest=row.told, count=0;
+            const tell=words=>{
+                if(!words.trim())return;
+                const span=spans[count]??=document.createElement('span');
+                count++;
+                if(span.textContent!==words)span.textContent=words;
+                out.push(span);
+            };
+            for(const el of list) {
+                const label=row.parts.find(part=>part.el===el)?.n.label;
+                const at=label?rest.indexOf(label):-1;
+                if(at<0){others.push(el);continue;}
+                tell(rest.slice(0,at));
+                out.push(el);
+                rest=rest.slice(at+label.length);
+            }
+            tell(rest);
+            return [...out,...others];
         }
         function build(row) {
             const list=[], areas=new Map();
@@ -203,7 +228,7 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
                 rest(there.el);
             }
             // A text has words in it, not elements.
-            if(row.parts.length||row.el.firstElementChild||row===top)fill(row.el,list);
+            if(row.parts.length||row.el.firstElementChild||row===top)fill(row.el,row.told?woven(row,list):list);
         }
         const before=document.activeElement;
         build(top);

@@ -295,6 +295,20 @@ test('a screen reader finds what belongs together, and hears nothing twice', t =
     assert.equal(name.getAttribute('tabindex'),null,'standing on a field opens no keyboard');
 });
 
+test('a sentence with a link in it is read as words, link, words', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    const nodes=label=>[item(1,{role:'StaticText',label,interactive:false}),item(2,{role:'Link',label:'the notes',in:1})];
+    sync(nodes('See the notes, please.'));
+    const [text]=tree.childNodes, read=()=>text.childNodes.map(n=>(n.getAttribute('role')??'')+n.textContent+(n.getAttribute('aria-label')??''));
+    assert.deepEqual([text.getAttribute('role'),text.getAttribute('aria-label')],[null,null]);
+    assert.deepEqual(read(),['See ','linkthe notes',', please.']);
+    const link=text.childNodes[1];
+    sync(nodes('Read the notes'));
+    assert.deepEqual(read(),['Read ','linkthe notes']);
+    assert.equal(text.childNodes[1],link,'a reader keeps its place');
+});
+
 test('reading on past the edge of a list scrolls the application', t => {
     const {Node}=dom(t), sent=[];
     const tree=new Node(), sync=accessibility(tree,(...event)=>sent.push(event));

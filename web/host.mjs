@@ -273,6 +273,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 sync(nodes);revision=current;
             }
             editing=!!(flags&8);
+            // Without a field it is an empty box that nobody can use.
+            if(editing)editor.removeAttribute('aria-hidden');else editor.setAttribute('aria-hidden','true');
             fingers?.follow();
             const at=here();
             if(editing) {
@@ -383,6 +385,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         else if(was.length-end>from)key(7,'Backspace');
         heard=shared=now;
     }
+    // The editor holds the text for a reader. What comes next is put into it, so it has to be right.
+    function catchUp(){if(reading&&editing&&!disposed)draw();}
     function forget(){
         if(reading&&editing)return;
         heard=editor.value='';
@@ -579,7 +583,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             escapes=e.key==='Escape'?escapes+1:0;
             escapeTab=e.key==='Escape'&&(!(r&1)||escapes>1);
         }
-        if(r&1)e.preventDefault();
+        if(r&1){e.preventDefault();catchUp();}
         if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
     });
     on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,e.key,e);});
@@ -597,6 +601,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             send(7,0,0,0,0,+(command==='Enter'&&kind===2&&covered>0),command);
         }
         else if(e.inputType==='insertText'&&signs(e.data??'').length===1){e.preventDefault();text(e.data);}
+        else return;
+        catchUp();
     });
     // A screen reader moves the caret in the editor.
     on(document,'selectionchange',()=>{
