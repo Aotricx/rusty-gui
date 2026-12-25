@@ -154,6 +154,12 @@ export function renderer(ctx,decode,paintings) {
                     break;
                 }
                 case 8: {
+                    const film=paintings?.film?.(u(22));
+                    if(film){
+                        ctx.save();path();ctx.clip();ctx.globalAlpha=f(20);
+                        ctx.drawImage(film,f(16),f(17),f(18),f(19));ctx.restore();
+                        break;
+                    }
                     // Pixel on pixel, or it would no longer be what was looked at.
                     const picture=paintings?.get(u(22));
                     if(!picture)break;

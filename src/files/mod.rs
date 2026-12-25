@@ -308,12 +308,15 @@ impl PickedFile {
             _ => None,
         }
     }
-    pub(crate) fn bytes(&self) -> Option<&Arc<[u8]>> {
-        match &self.0.origin {
-            Origin::Bytes(bytes) => Some(bytes),
-            _ => None,
+    /// Whether the player of this system, or of this browser, can open it as it is.
+    pub(crate) fn is_where_players_read(&self) -> bool {
+        match self.0.origin {
+            Origin::Path(_) | Origin::Kept(_) => true,
+            Origin::Host(_) => cfg!(target_arch = "wasm32"),
+            Origin::Bytes(_) => false,
         }
     }
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn host_id(&self) -> Option<u32> {
         match self.0.origin {
             Origin::Host(id) => Some(id),
@@ -442,6 +445,20 @@ impl SaveFile {
                 answer.send(part.map(|part| Self::new(name, Place::Disk(Mutex::new(part)))));
             });
         }
+        reply
+    }
+    /// One for this program alone, to be [kept](Self::keep).
+    pub(crate) fn temporary(name: &str, size: u64) -> Reply<Self> {
+        if calls::hosted() {
+            return Self::in_downloads(name, Some(size));
+        }
+        let name = safe_file_name(name);
+        let (answer, reply) = reply();
+        disk::work(move || {
+            let end = Path::new(&name).extension().and_then(|e| e.to_str());
+            let part = disk::Part::temporary(end.unwrap_or("part"));
+            answer.send(part.map(|part| Self::new(name, Place::Disk(Mutex::new(part)))));
+        });
         reply
     }
     /// Its name. A person may have given it another one in a browser, which does not say.
@@ -663,4 +680,25 @@ impl crate::DropPayload {
             Self::Text(_) => Vec::new(),
         }
     }
+}
+
+/// Lets `make` write a file of this program, on a thread of its own. `None` when it made none.
+#[cfg(target_os = "macos")]
+pub(crate) fn in_temporary_file(
+    end: &'static str,
+    make: impl FnOnce(&mut std::fs::File) -> Result<bool, FileError> + Send + 'static,
+) -> Reply<Option<PickedFile>> {
+    let (answer, reply) = reply();
+    disk::work(move || {
+        let made = disk::Part::temporary(end).and_then(|mut part| {
+            if !make(part.file()?)? {
+                return Ok(None);
+            }
+            let (path, size) = part.keep()?;
+            let file = PickedFile::new(String::new(), size, String::new(), Origin::Kept(path));
+            Ok(Some(file))
+        });
+        answer.send(made);
+    });
+    reply
 }

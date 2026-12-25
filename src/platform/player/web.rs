@@ -1,0 +1,121 @@
+//! The `<video>` of a page. The host draws its picture where the scene says, so no pixel comes here.
+use crate::{
+    image::ImageData,
+    media::{Playback, PlayerCommand, PlayerSource as Source, PlayerStage, PlayerStatus},
+    platform::portable::calls::{self, Ask},
+};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    /// Does or asks `what` of player `id`. The numbers are part of `mobile/ABI.md`.
+    fn rg_media(id: u32, what: i32, value: f64) -> f64;
+}
+const PLAY: i32 = 1;
+const PAUSE: i32 = 2;
+const SEEK: i32 = 3;
+const VOLUME: i32 = 4;
+const RATE: i32 = 5;
+const CLOSE: i32 = 6;
+/// 1 ready, 2 running, 4 waiting, 8 at the end, 16 failed.
+const FLAGS: i32 = 10;
+const AT: i32 = 11;
+/// Seconds, negative when unknown.
+const LENGTH: i32 = 12;
+const WIDTH: i32 = 13;
+const HEIGHT: i32 = 14;
+/// Another number for each new picture.
+const FRAME: i32 = 15;
+
+pub(super) struct Element {
+    id: u32,
+    /// Until the file is open, and what went wrong with it.
+    failed: Rc<RefCell<Option<String>>>,
+    /// Keeps the file of the page.
+    _source: Source,
+    shown: Option<(f64, Arc<ImageData>)>,
+}
+impl Element {
+    pub fn open(source: &Source) -> Self {
+        let id = calls::number();
+        let failed = Rc::new(RefCell::new(None));
+        let (file, address) = match source {
+            Source::File(file) => (file.host_id().unwrap_or(0), ""),
+            Source::Address(address) => (0, address.as_str()),
+        };
+        let why = failed.clone();
+        calls::ask(
+            Ask::Media,
+            id,
+            f64::from(file),
+            0.,
+            address.as_bytes(),
+            move |answer| *why.borrow_mut() = answer.err(),
+        );
+        Self {
+            id,
+            failed,
+            _source: source.clone(),
+            shown: None,
+        }
+    }
+    fn call(&self, what: i32, value: f64) -> f64 {
+        // SAFETY: a synchronous import that takes numbers and never calls back.
+        unsafe { rg_media(self.id, what, value) }
+    }
+    fn size(&self) -> Option<(u32, u32)> {
+        let (w, h) = (self.call(WIDTH, 0.) as u32, self.call(HEIGHT, 0.) as u32);
+        (w > 0 && h > 0).then_some((w, h))
+    }
+}
+impl Drop for Element {
+    fn drop(&mut self) {
+        self.call(CLOSE, 0.);
+    }
+}
+impl Playback for Element {
+    fn command(&mut self, command: PlayerCommand) {
+        match command {
+            PlayerCommand::Play => self.call(PLAY, 0.),
+            PlayerCommand::Pause => self.call(PAUSE, 0.),
+            PlayerCommand::Seek(to) => self.call(SEEK, to.as_secs_f64()),
+            PlayerCommand::Volume(v) => self.call(VOLUME, f64::from(v)),
+            PlayerCommand::Rate(v) => self.call(RATE, f64::from(v)),
+            // The browser scales it.
+            PlayerCommand::Shown(..) => 0.,
+        };
+    }
+    fn status(&mut self) -> PlayerStatus {
+        let flags = self.call(FLAGS, 0.) as u32;
+        let time = |v: f64| Duration::try_from_secs_f64(v).unwrap_or_default();
+        let length = self.call(LENGTH, 0.);
+        let stage = if flags & 16 != 0 {
+            let why = self.failed.borrow().clone();
+            PlayerStage::Failed(why.unwrap_or("This browser cannot play the file.".into()))
+        } else if flags & 1 == 0 {
+            PlayerStage::Opening
+        } else if flags & 8 != 0 {
+            PlayerStage::Ended
+        } else if flags & 2 != 0 {
+            PlayerStage::Playing
+        } else {
+            PlayerStage::Paused
+        };
+        PlayerStatus {
+            stage,
+            waiting: flags & 4 != 0,
+            at: time(self.call(AT, 0.)),
+            length: (length > 0.).then(|| time(length)),
+            size: self.size(),
+        }
+    }
+    fn picture(&mut self) -> Option<Arc<ImageData>> {
+        let frame = self.call(FRAME, 0.);
+        if self.shown.as_ref().is_none_or(|(was, _)| *was != frame) {
+            // A new number tells the scene that there is something new to show.
+            let (w, h) = self.size()?;
+            self.shown = Some((frame, Arc::new(ImageData::hosted(w, h, self.id))));
+        }
+        self.shown.as_ref().map(|(_, image)| image.clone())
+    }
+}

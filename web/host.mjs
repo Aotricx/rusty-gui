@@ -2,6 +2,7 @@
 import { renderer, paintings, font } from './scene.mjs';
 import { accessibility } from './access.mjs';
 import { fileStore, fileRequests } from './files.mjs';
+import { mediaStore } from './media.mjs';
 
 let nextHelpId=0;
 // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
@@ -34,10 +35,12 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const measure=document.createElement('canvas').getContext('2d');
     const encoder=new TextEncoder(), decoder=new TextDecoder();
     const decode=bytes=>decoder.decode(bytes);
-    const pictures=paintings(decode), paint=renderer(ctx,decode,pictures);
+    const pictures=paintings(decode);
     const ownFiles=!files;
     files??=fileStore();
-    const requested=fileRequests(files,(number,ok,data)=>send(30,+ok,0,number,0,0,data));
+    const answer=(number,ok,data)=>send(30,+ok,0,number,0,0,data);
+    const requested=fileRequests(files,answer), media=mediaStore(files,()=>send(28));
+    const paint=renderer(ctx,decode,{get:pictures.get,film:media.picture});
     let api;
     const string=(ptr,n)=>decode(new Uint8Array(api.memory.buffer,ptr,n));
     let wake, due=Infinity;
@@ -61,8 +64,12 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         rg_painting_drop:id=>pictures.drop(id),
         // The data is copied, since the memory of the module changes before the work is done.
         rg_request(number,what,id,a,b,ptr,len) {
-            requested(number,what,id,a,b,new Uint8Array(api.memory.buffer,ptr,len).slice());
+            const data=new Uint8Array(api.memory.buffer,ptr,len).slice();
+            if(what!==9)return requested(number,what,id,a,b,data);
+            media.open(id,a,decode(data)).then(()=>answer(number,true,data),
+                error=>answer(number,false,encoder.encode(error.message)));
         },
+        rg_media:(id,what,value)=>media.act(id,what,value),
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),
         rg_epoch_ms:()=>Date.now(),
         rg_now_ms:()=>performance.now()
@@ -398,7 +405,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         disposed=true;clearTimeout(wake);events.abort();observer.disconnect();clearTimeout(wheelEnd);
         cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
-        finally{pictures.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
+        finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
     try {resize();observer.observe(surface);observer.observe(unit);}
     catch(error){try{destroy();}catch{}throw error;}

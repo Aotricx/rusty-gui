@@ -15,7 +15,8 @@ const moduleURL=source=>'data:text/javascript;base64,'+Buffer.from(source).toStr
 const host=load('host.mjs').toString()
     .replace('./scene.mjs',moduleURL(load('scene.mjs')))
     .replace('./access.mjs',moduleURL(load('access.mjs')))
-    .replace('./files.mjs',moduleURL(load('files.mjs')));
+    .replace('./files.mjs',moduleURL(load('files.mjs')))
+    .replace('./media.mjs',moduleURL(load('media.mjs')));
 // The static site runs as a separate, no-script document. srcdoc keeps
 // same-origin test access and avoids touching the developer's browser profile.
 const site=load('site.html').toString().replace('<link rel="stylesheet" href="./site.css">','<style>'+load('site.css')+'</style>');

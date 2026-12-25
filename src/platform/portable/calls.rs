@@ -27,7 +27,7 @@ pub(crate) enum Ask {
     /// Answer after `a` milliseconds.
     Pause = 8,
     /// Open sound or video `id` from file `a`, or from the address in the data when `a` is 0.
-    /// `b` 1: only good with pictures.
+    #[cfg(target_arch = "wasm32")]
     Media = 9,
 }
 

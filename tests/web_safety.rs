@@ -26,7 +26,13 @@ fn browser_modules_never_turn_text_into_markup_or_code() {
             checked.push(path.file_name().unwrap().to_string_lossy().into_owned());
         }
     }
-    for name in ["host.mjs", "access.mjs", "scene.mjs", "files.mjs"] {
+    for name in [
+        "host.mjs",
+        "access.mjs",
+        "scene.mjs",
+        "files.mjs",
+        "media.mjs",
+    ] {
         assert!(checked.iter().any(|c| c == name), "{name} was not checked");
     }
 }

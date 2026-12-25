@@ -13,7 +13,7 @@ const assets = new Map();
 for (const [contentType, files] of [
     ['text/html', ['index.html', 'site.html']],
     ['text/css', ['site.css', 'gallery.css']],
-    ['text/javascript', ['gallery.mjs', 'host.mjs', 'scene.mjs', 'access.mjs', 'files.mjs']],
+    ['text/javascript', ['gallery.mjs', 'host.mjs', 'scene.mjs', 'access.mjs', 'files.mjs', 'media.mjs']],
     ['application/wasm', ['portable.wasm']],
 ]) {
     for (const file of files) {

@@ -76,11 +76,23 @@ pub(super) struct Part {
 }
 impl Part {
     pub fn beside(folder: &Path) -> Result<Self, FileError> {
+        Self::with_end(folder, "part")
+    }
+    /// One for this program alone. Players go by the end of a name.
+    pub fn temporary(end: &str) -> Result<Self, FileError> {
+        Self::with_end(&std::env::temp_dir(), end)
+    }
+    fn with_end(folder: &Path, end: &str) -> Result<Self, FileError> {
         static LAST: AtomicU64 = AtomicU64::new(0);
         loop {
             let n = LAST.fetch_add(1, Ordering::Relaxed);
-            let path = folder.join(format!(".{}-{n}.part", std::process::id()));
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            let path = folder.join(format!(".{}-{n}.{end}", std::process::id()));
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
                 Ok(file) => {
                     return Ok(Self {
                         file: Some(file),
@@ -102,10 +114,14 @@ impl Part {
         Ok(part)
     }
     pub fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<(), FileError> {
-        let file = self.file.as_mut().ok_or(FileError::Stopped)?;
+        let file = self.file()?;
         file.seek(SeekFrom::Start(offset))?;
         file.write_all(bytes)?;
         Ok(())
+    }
+    /// The open file itself.
+    pub fn file(&mut self) -> Result<&mut File, FileError> {
+        self.file.as_mut().ok_or(FileError::Stopped)
     }
     fn close(&mut self) -> Result<u64, FileError> {
         let file = self.file.take().ok_or(FileError::Stopped)?;
