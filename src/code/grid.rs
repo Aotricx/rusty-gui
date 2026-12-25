@@ -98,6 +98,8 @@ pub(crate) fn row_starts(line: &str, cols: usize, tab: usize) -> Vec<(usize, usi
     let mut breaks = Vec::new();
     let (mut col, mut row_start_col, mut row_start) = (0usize, 0usize, 0usize);
     let mut soft: Option<(usize, usize)> = None;
+    // A break inside the indent would leave a row with nothing on it.
+    let indent = line.len() - line.trim_start().len();
     for (i, c) in line.char_indices() {
         let next = advance(col, c, tab);
         if next - row_start_col > cols && i > row_start {
@@ -108,7 +110,7 @@ pub(crate) fn row_starts(line: &str, cols: usize, tab: usize) -> Vec<(usize, usi
             soft = None;
         }
         col = next;
-        if c == ' ' || c == '-' {
+        if i >= indent && (c == ' ' || c == '-') {
             soft = Some((i + c.len_utf8(), col));
         }
     }
