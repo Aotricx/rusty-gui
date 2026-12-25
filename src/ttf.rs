@@ -1068,6 +1068,17 @@ fn rasterize_contours(contours: Vec<Vec<Line>>, advance: f32, extra_weight_px: f
     }
 }
 
+/// How much of each pixel an outline in pixels covers, from 0 to 255. `at` is the corner of the
+/// picture with `y` pointing down, and the `y` of the outline points up.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn coverage_of(
+    outline: &[Step],
+    at: (i32, i32),
+    (width, height): (usize, usize),
+) -> Vec<u8> {
+    rasterize_edges_analytical(&flatten_steps(outline, 1.), at.0, at.1, width, height)
+}
+
 /// Analytical scanline non-zero winding area coverage rasterizer (FreeType / stb_truetype method).
 fn rasterize_edges_analytical(
     edges: &[(f32, f32, f32, f32)],

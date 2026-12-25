@@ -523,9 +523,15 @@ impl HostInput {
         event: &Event,
         mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
-        // A tray action or a file drag arrives while another program is in front, which is
-        // where it began. Deliver it without taking the focus or losing the pending restore.
-        if self.blurred && matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)) {
+        // A tray action, a file drag or the answer of a file dialog arrives while another program
+        // is in front, which is where it began. Deliver it without taking the focus or losing the
+        // pending restore.
+        if self.blurred
+            && matches!(
+                event,
+                Event::FileDrop { .. } | Event::MenuAction(_) | Event::FileDialog(_)
+            )
+        {
             return (widget.handle_event(event, &ctx), ctx.focused);
         }
         // Inactive windows ignore input but keep animating: running transitions (including
@@ -537,6 +543,7 @@ impl HostInput {
                 Event::FocusGained
                     | Event::Resize(_)
                     | Event::Tick { .. }
+                    | Event::ScreensChanged
                     | Event::Wake
                     | Event::User(_)
             )
