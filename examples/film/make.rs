@@ -62,6 +62,19 @@ pub struct Episode {
     pub film: fn(Format) -> Box<dyn Film>,
     /// Text that is said, for a file of captions: from, to, words.
     pub said: fn() -> Vec<(f32, f32, String)>,
+    /// Parts of the film in rising order, from and to, for a shorter cut of it. Empty is all.
+    pub cuts: &'static [(f32, f32)],
+}
+impl Episode {
+    /// The parts that are shown, for `--from` and `--to` too.
+    fn parts(&self, from: f32, to: f32) -> Vec<(f32, f32)> {
+        let whole = [(0., self.seconds)];
+        let all = if self.cuts.is_empty() { &whole } else { self.cuts };
+        (all.iter())
+            .map(|(a, b)| (a.max(from), b.min(to)))
+            .filter(|(a, b)| a < b)
+            .collect()
+    }
 }
 
 fn value(name: &str) -> Option<String> {
@@ -203,6 +216,21 @@ fn sheet(pictures: &[Pixmap], columns: usize) -> Pixmap {
     out.data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
     out
 }
+/// What is said, at the times of a shorter cut.
+fn told(episode: &Episode) -> Vec<(f32, f32, String)> {
+    let mut out = Vec::new();
+    let mut at = 0.;
+    for (from, to) in episode.parts(0., episode.seconds) {
+        for (a, b, text) in (episode.said)() {
+            // Only what is heard from its beginning.
+            if a >= from - 0.01 && a < to - 0.2 {
+                out.push((at + a - from, at + b.min(to) - from, text));
+            }
+        }
+        at += to - from;
+    }
+    out
+}
 fn srt(said: &[(f32, f32, String)]) -> String {
     let clock = |s: f32| {
         let ms = (s * 1000.) as u64;
@@ -216,8 +244,32 @@ fn srt(said: &[(f32, f32, String)]) -> String {
         .collect()
 }
 
+/// A picture that moves without a player, for a README.
+fn small_loop(episode: &Episode, format: Format, score: &Score, wanted: &[usize], out: &str) -> Result<(), Fault> {
+    let mut command = Command::new("ffmpeg");
+    (command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"]))
+        .args(["-s", &format!("{}x{}", format.w, format.h)])
+        .args(["-r", &format.fps.to_string(), "-i", "-"]);
+    if out.ends_with(".gif") {
+        command.args(["-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"]);
+    } else {
+        let quality = value("--quality").unwrap_or_else(|| "70".into());
+        command.args(["-c:v", "libwebp_anim", "-quality", &quality, "-compression_level", "6"]);
+    }
+    let mut ffmpeg = (command.args(["-loop", "0", out]).stdin(Stdio::piped()).spawn())
+        .map_err(|e| format!("ffmpeg does not start: {e}"))?;
+    let mut pipe = ffmpeg.stdin.take().ok_or("ffmpeg takes no pictures")?;
+    frames(episode, format, score, wanted, |_, p| Ok(pipe.write_all(&p)?))?;
+    drop(pipe);
+    if !ffmpeg.wait()?.success() {
+        return Err("ffmpeg could not write the loop".into());
+    }
+    println!("{out}: {} frames", wanted.len());
+    Ok(())
+}
+
 pub fn run() -> Result<(), Fault> {
-    let all = episodes::all();
+    let all = episodes::all()?;
     let name = env::args().nth(1).unwrap_or_default();
     let Some(episode) = all.iter().find(|e| e.name == name) else {
         let names: Vec<_> = all.iter().map(|e| e.name).collect();
@@ -228,12 +280,12 @@ pub fn run() -> Result<(), Fault> {
         fs::create_dir_all(parent)?;
     }
     if out.ends_with(".srt") {
-        fs::write(&out, srt(&(episode.said)()))?;
+        fs::write(&out, srt(&told(episode)))?;
         return Ok(());
     }
     let score = (episode.score)();
     if out.ends_with(".wav") {
-        fs::write(&out, score.mix.wav())?;
+        fs::write(&out, score.mix.cut(&episode.parts(0., episode.seconds)).wav())?;
         for (name, part) in &score.parts {
             let one = Track {
                 left: part.clone(),
@@ -247,6 +299,9 @@ pub fn run() -> Result<(), Fault> {
         return Ok(());
     }
     let format = format()?;
+    if episode.name == "takes" {
+        episodes::takes::warnings(format).iter().for_each(|w| eprintln!("{w}"));
+    }
     let last = (episode.seconds * format.fps).round() as usize;
     if let Some(at) = value("--still") {
         let at: Vec<f32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
@@ -287,16 +342,19 @@ pub fn run() -> Result<(), Fault> {
         println!("{out}");
         return Ok(());
     }
-    let from = (number("--from", 0.)? * format.fps) as usize;
-    let to = ((number("--to", episode.seconds)? * format.fps).round() as usize).min(last);
-    let wanted: Vec<usize> = (from..to).collect();
+    let parts = episode.parts(number("--from", 0.)?, number("--to", episode.seconds)?);
+    let at = |t: f32| (t * format.fps).round() as usize;
+    let wanted: Vec<usize> = parts.iter().flat_map(|(a, b)| at(*a)..at(*b).min(last)).collect();
+    if out.ends_with(".gif") || out.ends_with(".webp") {
+        return small_loop(episode, format, &score, &wanted, &out);
+    }
     let wav = format!("{out}.wav");
-    fs::write(&wav, score.mix.wav())?;
+    fs::write(&wav, score.mix.cut(&parts).wav())?;
     let mut ffmpeg = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
         .args(["-s", &format!("{}x{}", format.w, format.h)])
         .args(["-r", &format.fps.to_string(), "-i", "-"])
-        .args(["-ss", &(from as f32 / format.fps).to_string(), "-i", &wav])
+        .args(["-i", &wav])
         .args(["-map", "0:v", "-map", "1:a", "-shortest"])
         .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"])
         .args(["-c:v", "libx264", "-profile:v", "high", "-preset"])

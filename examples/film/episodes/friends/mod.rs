@@ -551,10 +551,11 @@ impl Film for Friends {
         };
         let to = hears.level();
         self.loud += (to - self.loud) * if to > self.loud { 0.5 } else { 0.12 };
-        // Red is for recording, and for nothing else.
+        // Red is for recording, and for nothing else. The orb itself takes a moment to change its
+        // color, so it is told a little early.
         let o = orb_at(&self.route, t);
         let red = (RECORD.0..RECORD.1).contains(&t);
-        let (a, b) = cast::tint(if red { "record" } else { MOODS[self.mood(o.x, o.y, t)].theme });
+        let (a, b) = cast::tint(if red { "record" } else { MOODS[self.mood(o.x, o.y, t + 0.14)].theme });
         let quick = 1. - (-dt / 0.07).exp();
         self.tint = [self.tint[0].mix(a, quick), self.tint[1].mix(b, quick)];
         self.orb.get().set_tint(OrbTint::Blend(self.tint[0], self.tint[1]));
@@ -962,6 +963,12 @@ fn film(format: Format) -> Box<dyn Film> {
     let _ = rusty_gui::font::set_family(rusty_gui::font::FontRole::Mono, Some("Adwaita Mono"));
     Box::new(Friends::new(format))
 }
-pub fn episode() -> Episode {
-    Episode { name: "friends", seconds: LONG, score: sound, film, said: score::said }
+/// The whole film, a teaser, and a loop for the README. All of them begin and end on a beat.
+pub fn episodes() -> [Episode; 3] {
+    let one = |name, cuts| Episode { name, seconds: LONG, score: sound, film, said: score::said, cuts };
+    [
+        one("friends", &[]),
+        one("friends-teaser", &[(0., 2.), (7.5, 12.), (18.5, 20.), (25., LONG)]),
+        one("friends-loop", &[(FRIENDS, 12.), (25., END)]),
+    ]
 }

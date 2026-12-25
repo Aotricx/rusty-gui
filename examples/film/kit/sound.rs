@@ -68,6 +68,22 @@ impl Track {
             self.right[i] *= g;
         }
     }
+    /// Parts of it one after the other, with ends too short to hear.
+    pub fn cut(&self, parts: &[(f32, f32)]) -> Self {
+        let mut out = Self::default();
+        let at = |t: f32| ((t * R).round() as usize).min(self.len());
+        for (from, to) in parts {
+            let (from, to) = (at(*from), at(*to));
+            let soft = |i: usize| {
+                let a = if from == 0 { 1. } else { (i - from) as f32 / 240. };
+                let b = if to == self.len() { 1. } else { (to - i) as f32 / 240. };
+                a.min(b).min(1.)
+            };
+            out.left.extend((from..to).map(|i| self.left[i] * soft(i)));
+            out.right.extend((from..to).map(|i| self.right[i] * soft(i)));
+        }
+        out
+    }
     pub fn middle(&self) -> Vec<f32> {
         (self.left.iter().zip(&self.right))
             .map(|(a, b)| (a + b) * 0.5)
