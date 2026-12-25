@@ -86,6 +86,8 @@ pub mod role {
     pub const TREE_ITEM: u32 = 91;
     /// `ATSPI_ROLE_LIST_BOX`
     pub const LIST_BOX: u32 = 98;
+    /// `ATSPI_ROLE_GROUPING`
+    pub const GROUPING: u32 = 99;
 }
 
 /// `AtspiStateType` bit positions.
@@ -208,6 +210,7 @@ pub fn role_name(role: u32) -> &'static str {
         self::role::PASSWORD_TEXT => "password text",
         self::role::PAGE_TAB => "page tab",
         self::role::PAGE_TAB_LIST => "page tab list",
+        self::role::GROUPING => "grouping",
         self::role::PANEL => "panel",
         self::role::POPUP_MENU => "popup menu",
         self::role::PROGRESS_BAR => "progress bar",
