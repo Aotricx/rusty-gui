@@ -123,10 +123,15 @@ pub(super) fn colors(tint: OrbTint, state: OrbState, t: &Theme) -> Colors {
         None if state == OrbState::Error => (chroma, h + 22.),
         None => (chroma, h + aside(h)),
     };
+    // On a middle tone no ink reads well, so a ball with a sign is a little deeper.
+    let deep = match state {
+        OrbState::Muted | OrbState::Error => 0.86,
+        _ => 1.,
+    };
     [
         light(0.36, chroma, h + 0.45 * (second_h - h)),
-        light(0.62, chroma * 1.05, h),
-        light(0.74, second_c * 0.95, second_h),
+        light(0.62 * deep, chroma * 1.05, h),
+        light(0.74 * deep, second_c * 0.95, second_h),
         light(0.95, chroma * 0.22, h - 8.),
     ]
 }

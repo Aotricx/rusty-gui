@@ -28,7 +28,7 @@ final class Native {
         KEY_DOWN = 7, KEY_UP = 8, INPUT = 9, IME_START = 10, PREEDIT = 11, COMMIT = 12,
         CANCEL = 13, BLUR = 14, FOCUS = 15, PRESS = 16, SET_TEXT = 17, CONTEXT = 18,
         MULTI = 19, REDUCED = 20, ACCESS_FOCUS = 21, MAGNIFY = 22, PASTE = 23, COPY = 24, CUT = 25,
-        PASTE_PIECE = 29;
+        PASTE_PIECE = 29, HOLD = 32;
 
     private static final Paint metrics = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     // Indexed by weight step 0..3, plus 4 for monospaced and 8 for italic.
