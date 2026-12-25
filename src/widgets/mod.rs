@@ -343,6 +343,7 @@ pub mod themer;
 pub mod thread_sidebar;
 pub mod title_bar;
 pub mod toggle;
+mod type_ahead;
 pub mod tooltip;
 pub mod transition;
 pub mod vertical_slider;

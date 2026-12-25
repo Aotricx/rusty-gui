@@ -5,6 +5,7 @@ use super::{
     ContentFit,
     agent::{file_tree::draw_explorer_icon, kit::RowList},
     label, line_label,
+    type_ahead::TypeAhead,
 };
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, ClipPolicy, Color, Constraints,
@@ -65,7 +66,8 @@ impl Columns {
 
 /// Single-selection file browser surface. The default is an icon grid.
 /// Click to select, double-click to open, or tap a selected item again on
-/// touch. Arrow keys navigate, Home and End jump, Enter or Space opens.
+/// touch. Arrow keys navigate, Home and End jump, Enter or Space opens, and typing
+/// the beginning of a name goes to it.
 pub struct FileCollection {
     id: WidgetId,
     items: Vec<FileItem>,
@@ -78,6 +80,9 @@ pub struct FileCollection {
     hover: Option<usize>,
     pressed: Option<usize>,
     opened: Option<usize>,
+    typed: TypeAhead,
+    /// Where the scroll bar is held, from the top of its thumb.
+    pulled: Option<f32>,
     reveal: bool,
     disabled: bool,
     tab_entry: bool,
@@ -98,6 +103,8 @@ impl FileCollection {
             hover: None,
             pressed: None,
             opened: None,
+            typed: TypeAhead::default(),
+            pulled: None,
             reveal: false,
             disabled: false,
             tab_entry: false,
@@ -110,7 +117,19 @@ impl FileCollection {
         self.hover = None;
         self.pressed = None;
         self.opened = None;
+        self.pulled = None;
+        self.typed.clear();
         self.list.scroll = 0.;
+    }
+    /// Shows what became of the same directory, such as after a file was added. The place that is
+    /// looked at stays, and so does the selection while a file of its name is there.
+    pub fn update_items(&mut self, items: Vec<FileItem>) {
+        let scroll = self.list.scroll;
+        let name = self.selected.and_then(|i| self.items.get(i));
+        let selected = name.and_then(|old| items.iter().position(|new| new.name == old.name));
+        self.set_items(items);
+        self.selected = selected;
+        self.list.scroll = scroll;
     }
     /// Switches display mode, keeping the selected item visible on relayout.
     pub fn set_layout(&mut self, layout: FileLayout) {
@@ -213,6 +232,22 @@ impl FileCollection {
             draw_explorer_icon(c, frame, &item.name, item.folder, t);
         }
     }
+    /// The list with its scroll bar, which has the margin beside the items to itself.
+    fn bar(&self, t: &Theme) -> RowList {
+        let mut bar = self.list;
+        bar.bounds.width += t.spacing.s2;
+        bar
+    }
+    /// Moves the thumb of the scroll bar to a height, held at a place on it.
+    fn pull(&mut self, y: f32, held: f32, t: &Theme) {
+        let rows = self.rows();
+        if let Some(thumb) = self.bar(t).thumb_rect(rows, self.height, t) {
+            let travel = (self.list.bounds.height - thumb.height).max(1.);
+            let part = (y - held - self.list.bounds.y) / travel;
+            self.list.scroll = part * self.list.max_scroll(rows, self.height);
+            self.list.clamp(rows, self.height);
+        }
+    }
     fn draw_header(&self, c: &mut Canvas<'_>, t: &Theme) {
         let p = &t.palette;
         let r = Rect::new(
@@ -277,7 +312,7 @@ impl FileCollection {
                     r.width - s.s2,
                     font::line_height(t.type_scale.copy),
                 );
-                label(c, title, &item.name, t.type_scale.copy, text, true);
+                name_label(c, title, &item.name, t.type_scale.copy, text, true);
                 if !item.detail.is_empty() {
                     let detail = Rect::new(
                         title.x,
@@ -328,7 +363,7 @@ impl FileCollection {
                         false,
                     );
                 }
-                label(c, title, &item.name, t.type_scale.copy, text, false);
+                name_label(c, title, &item.name, t.type_scale.copy, text, false);
                 line_label(
                     c,
                     cols.size,
@@ -342,9 +377,39 @@ impl FileCollection {
         }
     }
 }
+/// A file name. One that is too long loses its middle, because its end tells what kind of file it
+/// is and which of several.
+fn name_label(c: &mut Canvas<'_>, r: Rect, name: &str, size: f32, ink: Color, center: bool) {
+    let name = &*crate::untrusted::display_text(name);
+    let fits = |text: &str| font::measure_text(text, size, FontWeight::Medium).width <= r.width;
+    let back = |from: usize, letters: usize| {
+        (0..letters).fold(from, |at, _| crate::text::prev_grapheme(name, at))
+    };
+    let ending = name.rfind('.').filter(|at| name.len() - at <= 6);
+    let tail = &name[back(ending.unwrap_or(name.len()), 4)..];
+    if fits(name) || !fits(&format!("……{tail}")) {
+        label(c, r, name, size, ink, center);
+        return;
+    }
+    let short = |end: usize| format!("{}…{tail}", name[..end].trim_end());
+    let (mut start, mut end) = (0, name.len() - tail.len());
+    while start < end {
+        let middle = crate::text::clamp_to_grapheme_boundary(name, start + (end - start) / 2);
+        let next = crate::text::next_grapheme(name, middle);
+        if fits(&short(next)) {
+            start = next;
+        } else {
+            end = middle;
+        }
+    }
+    label(c, r, &short(start), size, ink, center);
+}
 impl Widget for FileCollection {
     fn id(&self) -> WidgetId {
         self.id
+    }
+    fn wants_tick(&self) -> bool {
+        self.typed.is_active()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let unit = ctx.theme.spacing.s8;
@@ -459,9 +524,7 @@ impl Widget for FileCollection {
             self.draw_item(c, i, ctx);
         }
         c.pop_clip();
-        let mut thumb = self.list;
-        thumb.bounds.width += s.s2;
-        thumb.thumb(c, self.rows(), self.height, t);
+        self.bar(t).thumb(c, self.rows(), self.height, t);
         c.pop_clip();
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
@@ -473,8 +536,58 @@ impl Widget for FileCollection {
             request_focus: true,
             ..EventResponse::HANDLED_REPAINT
         };
+        if matches!(event, Event::KeyDown { key, .. } if !matches!(key, Key::Character(_))) {
+            self.typed.clear();
+        }
+        if let Some(ch) = (self.typed.letter(event)).filter(|_| ctx.is_focused(self.id)) {
+            let from = self.selected.unwrap_or(self.items.len() - 1);
+            let items = &self.items;
+            let found = (self.typed).find(ch, from, items.len(), |i| &items[i].name);
+            if found.is_some() {
+                self.select(found);
+            }
+            return EventResponse {
+                request_tick: true,
+                ..EventResponse::HANDLED_REPAINT
+            };
+        }
         match event {
-            Event::PointerMove(pos) => self.hover = self.hit(*pos),
+            Event::Tick { dt_ms } => return self.typed.tick(*dt_ms),
+            Event::PointerMove(pos) => {
+                if let Some(held) = self.pulled {
+                    self.pull(pos.y, held, ctx.theme);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                self.hover = self.hit(*pos);
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if pos.x >= self.list.bounds.right()
+                && self.bar(ctx.theme).bounds.contains_half_open(*pos) =>
+            {
+                let bar = self.bar(ctx.theme);
+                if let Some(thumb) = bar.thumb_rect(self.rows(), self.height, ctx.theme) {
+                    let on = (thumb.y..thumb.bottom()).contains(&pos.y);
+                    // A press beside the thumb brings it there.
+                    let held = if on {
+                        pos.y - thumb.y
+                    } else {
+                        thumb.height * 0.5
+                    };
+                    self.pulled = Some(held);
+                    self.pull(pos.y, held, ctx.theme);
+                    return focus;
+                }
+            }
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } if self.pulled.is_some() => {
+                self.pulled = None;
+                return EventResponse::HANDLED_REPAINT;
+            }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
@@ -517,6 +630,8 @@ impl Widget for FileCollection {
             }
             Event::FocusLost => {
                 self.pressed = None;
+                self.pulled = None;
+                self.typed.clear();
                 self.hover = None;
             }
             Event::Scroll { pos, delta_y, .. } if self.bounds.contains_half_open(*pos) => {

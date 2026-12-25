@@ -130,11 +130,11 @@ impl RowList {
         self.clamp(count, h);
         old != self.scroll
     }
-    /// Thin neutral thumb along the right edge while content overflows.
-    pub fn thumb(&self, c: &mut Canvas<'_>, count: usize, h: f32, t: &Theme) {
+    /// Where the thumb is while content overflows.
+    pub fn thumb_rect(&self, count: usize, h: f32, t: &Theme) -> Option<Rect> {
         let content = Self::height(count, h, self.gap);
         if content <= self.bounds.height || self.bounds.height <= 0. {
-            return;
+            return None;
         }
         let w = t.spacing.s1;
         let th = (self.bounds.height * self.bounds.height / content)
@@ -142,8 +142,14 @@ impl RowList {
             .min(self.bounds.height);
         let travel = self.bounds.height - th;
         let y = self.bounds.y + travel * (self.scroll / self.max_scroll(count, h).max(1.));
-        let r = Rect::new(self.bounds.right() - w - t.spacing.s0_5, y, w, th);
-        c.fill_rounded_rect(r, CornerRadii::all(t.radii.pill), t.palette.border_strong);
+        let x = self.bounds.right() - w - t.spacing.s0_5;
+        Some(Rect::new(x, y, w, th))
+    }
+    /// Thin neutral thumb along the right edge.
+    pub fn thumb(&self, c: &mut Canvas<'_>, count: usize, h: f32, t: &Theme) {
+        if let Some(r) = self.thumb_rect(count, h, t) {
+            c.fill_rounded_rect(r, CornerRadii::all(t.radii.pill), t.palette.border_strong);
+        }
     }
 }
 
