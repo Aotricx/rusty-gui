@@ -164,6 +164,17 @@ fn a_code_can_be_corrected() {
 }
 
 #[test]
+fn an_error_longer_than_its_boxes_is_written_out() {
+    let mut code = CodeInput::new(4);
+    let error = "This is not the right code. Try it again.";
+    code.set_error(error);
+    let mut h = still(Column::new().push(code), 400, 200);
+    let place = at(&mut h, error);
+    assert!(place.height > 34., "{place:?}");
+    evidence(&mut h, "code-long-error");
+}
+
+#[test]
 fn a_hidden_code_is_not_told() {
     let mut h = host(CodeInput::new(4).with_masked(true), 420, 160);
     h.widget.set_code("4321");
@@ -558,6 +569,22 @@ fn a_dial_has_room_for_eight_commands() {
             press(&mut h, Key::ArrowRight);
         }
         evidence(&mut h, &format!("dial-{dark}-{compact}"));
+    }
+}
+
+#[test]
+fn a_click_in_a_corner_opens_a_dial_and_chooses_nothing() {
+    // The circle moves away from the corner, so the pointer lies on one of its commands.
+    for corner in [(26., 26.), (454., 26.), (454., 394.), (26., 394.)] {
+        let mut h = Host::new(dial(), theme(true), 480, 420, 1., false);
+        let corner = Point::new(corner.0, corner.1);
+        h.dispatch(&nudge());
+        h.layout();
+        h.dispatch(&menu(corner));
+        h.dispatch(&Event::PointerMove(Point::new(corner.x + 2., corner.y)));
+        h.dispatch(&up(corner));
+        assert_eq!(h.widget.take_action(), None, "{corner:?}");
+        assert!(h.widget.is_open());
     }
 }
 
