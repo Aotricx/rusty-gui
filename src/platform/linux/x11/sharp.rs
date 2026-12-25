@@ -1,13 +1,17 @@
-//! Sharp windows beside a monitor with a larger scale. Plasma has X11 programs draw for the
-//! largest scale of all monitors and shrinks their windows on the others, so text got soft there.
+//! Sharp windows beside a monitor with a larger scale. Plasma and GNOME have X11 programs draw for
+//! the largest scale of all monitors and shrink their windows on the others, so text got soft there.
 //! KWin shrinks in a way that can be told beforehand: it puts the edges of the window on whole
 //! pixels and mixes the two pixels beside each point it needs (the bilinear filter). So such a
 //! window is drawn with the scale of its own monitor and enlarged to the pixels that KWin shrinks
 //! back to that drawing. At twice the scale the result is exact. At steps between, the hardest
 //! edges lose a little, because no pixel is darker than black.
 //!
-//! X11 knows how large the monitors are for its programs and nothing of the real pixels. KWin tells
-//! those to every program over Wayland.
+//! Mutter (GNOME) has X11 programs draw with the next whole scale and shrinks in steps of a half
+//! first, so only half the size is told beforehand there. That is what a plain monitor gets beside
+//! one with any scale up to two. Other steps are left as they are.
+//!
+//! X11 knows how large the monitors are for its programs and nothing of the real pixels. The
+//! desktop tells those to every program over Wayland.
 
 use super::{Conn, Handle, Xid};
 use crate::platform::synth::dl::Library;
@@ -35,6 +39,8 @@ pub(super) struct Screen {
     pub(super) edges: [i32; 4],
     /// How many of them become one of the monitor.
     pub(super) shrink: f32,
+    /// Whether a window with half a pixel of the monitor at its end stays as it is.
+    pub(super) whole: bool,
 }
 
 /// How a window is drawn on its monitor: the real pixels it gets, and by how much X11 has more.
@@ -55,6 +61,10 @@ pub(super) fn fit(screens: &[Screen], at: (i32, i32), size: (u32, u32)) -> Optio
     let screen = on.next()?;
     let shrink = screen.shrink;
     if shrink < LEAST || on.any(|other| (other.shrink - shrink).abs() > 0.001) {
+        return None;
+    }
+    let uneven = |n: u32| n as f32 % shrink > 0.001;
+    if screen.whole && (uneven(size.0) || uneven(size.1)) {
         return None;
     }
     // KWin puts both edges on whole pixels.
@@ -350,7 +360,7 @@ fn band(
     }
 }
 
-/// What KWin says about a monitor: its name and its real pixels.
+/// What the desktop says about a monitor: its name and its real pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Output {
     name: String,
@@ -463,17 +473,33 @@ struct Monitor {
     list: *mut c_ulong,
 }
 
-/// The monitors of a Plasma desktop where some show X11 programs smaller than they draw. Empty
-/// anywhere else.
+/// The monitors of a Plasma or GNOME desktop where some show X11 programs smaller than they draw.
+/// Empty anywhere else.
 pub(super) fn screens(conn: &Conn) -> Vec<Screen> {
-    if !conn.is_kwin() {
+    let mutter = conn.is_mutter();
+    if !mutter && !conn.is_kwin() {
         return Vec::new();
     }
     let seen = monitors(conn).unwrap_or_default();
     if seen.len() < 2 {
         return Vec::new();
     }
-    outputs().map_or_else(Vec::new, |all| join(&seen, &all))
+    let all = outputs().map_or_else(Vec::new, |all| join(&seen, &all));
+    if mutter { halves(all) } else { all }
+}
+
+/// The monitors as Mutter fills them: what is not half the size keeps the pixels of X11.
+fn halves(mut all: Vec<Screen>) -> Vec<Screen> {
+    for screen in &mut all {
+        screen.whole = true;
+        if (screen.shrink - 2.).abs() > 0.001 {
+            screen.shrink = 1.;
+        }
+    }
+    if all.iter().all(|s| s.shrink < LEAST) {
+        all.clear();
+    }
+    all
 }
 
 fn join(seen: &[(String, [i32; 4])], outputs: &[Output]) -> Vec<Screen> {
@@ -494,6 +520,7 @@ fn join(seen: &[(String, [i32; 4])], outputs: &[Output]) -> Vec<Screen> {
         all.push(Screen {
             edges: *edges,
             shrink,
+            whole: false,
         });
     }
     if all.iter().all(|s| s.shrink < LEAST) {
@@ -694,6 +721,42 @@ mod tests {
         // The same everywhere, or one that nobody knows.
         assert_eq!(join(&seen[1..], &known), []);
         assert_eq!(join(&seen, &known[..1]), []);
+    }
+
+    #[test]
+    fn gnome_gets_two_pixels_for_one_and_nothing_between() {
+        let output = |name: &str, size| Output {
+            name: name.into(),
+            size,
+            turned: false,
+        };
+        // As GNOME 51 tells X11 of a plain monitor beside a laptop at 125 %.
+        let seen = [
+            ("DP-1".to_owned(), [0, 0, 3840, 2160]),
+            ("eDP-1".to_owned(), [3840, 0, 8448, 2880]),
+        ];
+        let known = [
+            output("DP-1", (1920, 1080)),
+            output("eDP-1", (2880, 1800)),
+        ];
+        let screens = halves(join(&seen, &known));
+        let half = Some(Fit {
+            size: (500, 400),
+            shrink: 2.,
+        });
+        assert_eq!(fit(&screens, (101, 100), (1000, 800)), half);
+        assert_eq!(fit(&screens, (100, 100), (1001, 800)), None);
+        assert_eq!(fit(&screens, (4000, 100), (1000, 800)), None);
+        assert_eq!(halves(join(&seen[1..], &known)), []);
+        // The picture has every pixel twice, whatever filter shrinks it.
+        let few = (120, 90);
+        let drawing = strokes(few, true);
+        let mut all = Enlarged::new(few, (240, 180));
+        all.take(&drawing, &[(0, 0, few.0, few.1)]);
+        for (i, pixel) in all.pixels.chunks_exact(4).enumerate() {
+            let at = (i / 240 / 2 * 120 + i % 240 / 2) * 4;
+            assert_eq!(pixel, &drawing[at..at + 4], "{i}");
+        }
     }
 
     /// A desktop that says what it has once it is asked.
