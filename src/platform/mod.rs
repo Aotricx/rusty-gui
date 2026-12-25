@@ -16,6 +16,7 @@ pub mod events;
 mod frame_stats;
 mod haptic;
 pub mod headless;
+pub mod helper;
 pub use address::open_address;
 pub use haptic::{Haptic, haptic};
 pub mod idle;
