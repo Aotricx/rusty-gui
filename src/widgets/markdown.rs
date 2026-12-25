@@ -16,7 +16,9 @@ use crate::{
     text::{Direction, WrapMode, bidi, layout::StyleRun},
     untrusted::is_safe_link,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
+mod select;
 
 #[derive(Clone, Copy, Default)]
 struct Style {
@@ -33,6 +35,8 @@ struct Fragment {
     size: f32,
     style: Style,
     inset: f32,
+    /// Its part of the text of the page. Empty for the mark of a list.
+    bytes: Range<usize>,
 }
 
 #[derive(PartialEq)]
@@ -57,6 +61,10 @@ struct Setting {
 
 #[derive(Default)]
 struct Page {
+    /// Everything there is to read, as it is copied.
+    text: String,
+    /// The part of `text` each block of code has.
+    code: Vec<Range<usize>>,
     fills: Vec<(Rect, Color)>,
     fragments: Vec<Fragment>,
     actions: Vec<Action>,
@@ -183,6 +191,8 @@ impl Page {
                 font: None,
             });
         }
+        let from = self.text.len();
+        self.text.push_str(&text);
         let layout = crate::text::with_shared_line_cache(|cache| {
             cache.styled(
                 &text,
@@ -203,14 +213,14 @@ impl Page {
         for (i, line) in layout.lines.iter().enumerate() {
             let rtl = layout.line_direction(i).is_rtl();
             // The white space that ends a line from right to left hangs over its left edge.
-            let from = if rtl { layout.line_x(i) } else { 0. };
+            let hang = if rtl { layout.line_x(i) } else { 0. };
             let wide = if rtl {
-                line.bounds.right() - from
+                line.bounds.right() - hang
             } else {
                 line.bounds.width
             };
             let gap = (area.width - wide).max(0.);
-            let left = area.x - from
+            let left = area.x - hang
                 + match align {
                     Alignment::Left if rtl => gap,
                     Alignment::Left => 0.,
@@ -277,6 +287,7 @@ impl Page {
                     size,
                     style,
                     inset: piece.inset(&run.range, run.padding),
+                    bytes: from + piece.range.start..from + piece.range.end,
                     text: piece.text.into_owned(),
                 });
             }
@@ -306,10 +317,12 @@ impl Page {
             .enumerate()
         {
             let top = y;
+            self.between(if index > 0 { "\n" } else { "" });
             for (band, chunk) in cells.chunks(cols).enumerate() {
                 let mut height = target(ctx);
                 let mut set = Vec::with_capacity(chunk.len());
                 for (i, cell) in chunk.iter().enumerate() {
+                    self.between(if band * cols + i > 0 { "\t" } else { "" });
                     // The first column is where the table begins to be read.
                     let place = if self.rtl { cols - 1 - i } else { i };
                     let slot = Rect::new(area.x + place as f32 * col + s.s2, y, col - s.s4, 0.);
@@ -373,6 +386,9 @@ pub struct MarkdownView {
     activated: Option<String>,
     toggled: Option<(usize, bool)>,
     clipboard: Option<Rc<RefCell<dyn Clipboard>>>,
+    /// What the person chose to copy, and whether the pointer still moves its end.
+    chosen: Option<select::Chosen>,
+    choosing: bool,
 }
 
 /// The direction of the first letter in `block`. Code has none.
@@ -447,6 +463,8 @@ struct Setter<'a, 'c> {
     code: &'a mut [CodeBlock],
     code_rects: Vec<Rect>,
     tasks: usize,
+    /// How many lists this is in.
+    lists: usize,
     ctx: &'a UiContext<'c>,
 }
 
@@ -462,6 +480,7 @@ impl Setter<'_, '_> {
         for (i, block) in blocks.iter().enumerate() {
             if i > 0 {
                 y += gap;
+                self.page.between("\n\n");
             }
             y += self.block(block, x, y, w);
         }
@@ -548,6 +567,9 @@ impl Setter<'_, '_> {
                 let copy = child.copy_bounds();
                 self.page.first_line.get_or_insert(copy.center().y);
                 self.code_rects.push(rect);
+                let from = self.page.text.len();
+                self.page.text.push_str(child.source());
+                self.page.code.push(from..self.page.text.len());
                 let action = self.page.action(Action::Copy(index));
                 self.page.hits.push((copy, action));
                 rect.height
@@ -587,7 +609,18 @@ impl Setter<'_, '_> {
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
                 y += item_gap;
+                self.page.between(if tight { "\n" } else { "\n\n" });
             }
+            let sign = match (item.checked, start) {
+                (Some(true), _) => "- [x] ".to_owned(),
+                (Some(false), _) => "- [ ] ".to_owned(),
+                (None, Some(n)) => number(n, i) + " ",
+                (None, None) => "- ".to_owned(),
+            };
+            let depth = self.lists * 2;
+            self.page.text.push_str(&" ".repeat(depth));
+            self.page.text.push_str(&sign);
+            self.lists += 1;
             let top = y;
             // A task is a target, so its first line sits in the middle of one.
             let mut hit = None;
@@ -603,6 +636,7 @@ impl Setter<'_, '_> {
             for (j, block) in item.blocks.iter().enumerate() {
                 if j > 0 {
                     y += block_gap;
+                    self.page.between("\n");
                 }
                 let text = matches!(block, Block::Paragraph(_) | Block::Heading { .. });
                 let at = if text || nests {
@@ -617,6 +651,7 @@ impl Setter<'_, '_> {
                 };
                 y += self.block(block, at.x, y, at.width);
             }
+            self.lists -= 1;
             let middle = self.page.first_line.unwrap_or(y + row * 0.5);
             self.page.first_line = outer.or(Some(middle));
             y = y.max(middle + row * 0.5);
@@ -649,6 +684,7 @@ impl Setter<'_, '_> {
                     text: marker,
                     size,
                     inset: 0.,
+                    bytes: 0..0,
                 });
             }
         }
@@ -687,6 +723,8 @@ impl MarkdownView {
             activated: None,
             toggled: None,
             clipboard: None,
+            chosen: None,
+            choosing: false,
         }
     }
     /// Swaps in a newer version of the document, keeping the reader's focus, press, scroll
@@ -879,6 +917,7 @@ impl MarkdownView {
             code: &mut self.code,
             code_rects: Vec::new(),
             tasks: 0,
+            lists: 0,
             ctx,
         };
         let gap = ctx.theme.spacing.s3;
@@ -889,8 +928,9 @@ impl MarkdownView {
         for held in [&mut self.active, &mut self.hover, &mut self.pressed] {
             *held = held.filter(|&i| self.page.actions.get(i) == page.actions.get(i));
         }
-        self.page = page;
+        let before = std::mem::replace(&mut self.page, page).text;
         self.code_rects = code_rects;
+        self.keep_chosen(&before);
         height
     }
 
@@ -974,26 +1014,78 @@ impl MarkdownView {
                 self.hover = None;
                 self.pressed = None;
                 self.active = None;
+                self.choosing = false;
+                self.chosen = None;
+                self.tell_code();
                 repaint
             }
             Event::PointerMove(pos) => {
+                if let Some(chosen) = self.chosen.filter(|_| self.choosing) {
+                    // Beyond an edge the page follows.
+                    let edge = pos.y - pos.y.clamp(self.bounds.y, self.bounds.bottom());
+                    self.scroll(self.offset + edge.clamp(-24., 24.), ctx);
+                    let head = self.byte_at(pos, ctx);
+                    self.choose(chosen.anchor, head);
+                    if head != chosen.anchor {
+                        self.pressed = None;
+                    }
+                    return EventResponse {
+                        cursor: Some(CursorIcon::Text),
+                        ..repaint
+                    };
+                }
                 let hit = self.hit(pos);
                 let changed = hit != self.hover;
                 self.hover = hit;
+                let cursor = match hit {
+                    Some(_) => Some(CursorIcon::Pointer),
+                    None => self.over_text(pos).then_some(CursorIcon::Text),
+                };
                 EventResponse {
-                    cursor: hit.map(|_| CursorIcon::Pointer),
+                    cursor,
                     needs_repaint: changed,
                     ..ignored
+                }
+            }
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count,
+                ..
+            } if self.over_text(pos) => {
+                self.active = None;
+                self.pressed = None;
+                self.choosing = false;
+                match self.link_text(pos).filter(|_| ctx.compact && count == 2) {
+                    // A finger that rests on a link means all of it.
+                    Some(link) => self.choose(link.start, link.end),
+                    None => self.choose_around(self.byte_at(pos, ctx), count),
+                }
+                self.offer_chosen();
+                EventResponse {
+                    request_focus: true,
+                    ..repaint
                 }
             }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
+                modifiers,
                 ..
             } => {
                 self.active = self.hit(pos);
                 self.pressed = self.active;
                 self.hover = self.active;
+                let words = self.over_text(pos);
+                let from = self.chosen.filter(|_| modifiers.shift).map(|c| c.anchor);
+                self.choosing = words || from.is_some() && self.bounds.contains_half_open(pos);
+                if self.choosing {
+                    let head = self.byte_at(pos, ctx);
+                    self.choose(from.unwrap_or(head), head);
+                } else {
+                    self.chosen = None;
+                    self.tell_code();
+                }
                 if self.bounds.contains_half_open(pos) {
                     EventResponse {
                         request_focus: true,
@@ -1012,6 +1104,10 @@ impl MarkdownView {
                 button: MouseButton::Left,
                 ..
             } => {
+                if std::mem::take(&mut self.choosing) && self.pressed.is_none() {
+                    self.offer_chosen();
+                    return repaint;
+                }
                 if let Some(a) = self.pressed.take() {
                     if self.hit(pos) == Some(a) {
                         self.activate(a)
@@ -1038,9 +1134,31 @@ impl MarkdownView {
                 modifiers,
                 ..
             } => self.visit(modifiers.shift, ctx),
-            Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 let step = ctx.theme.spacing.s8;
+                let command = crate::event::is_shortcut(modifiers);
+                if let (Key::Character(ch), true) = (key, command) {
+                    let done = match ch.to_ascii_lowercase() {
+                        'a' => {
+                            self.choose(0, self.page.text.len());
+                            true
+                        }
+                        'c' => self.copy_chosen(),
+                        _ => false,
+                    };
+                    return if done { repaint } else { ignored };
+                }
+                let chosen = self.chosen.filter(|c| c.anchor != c.head);
                 let next = match key {
+                    Key::ArrowLeft | Key::ArrowRight if modifiers.shift && chosen.is_some() => {
+                        self.extend(key == Key::ArrowLeft);
+                        return repaint;
+                    }
+                    Key::Escape if chosen.is_some() => {
+                        self.chosen = None;
+                        self.tell_code();
+                        return repaint;
+                    }
                     Key::ArrowLeft | Key::ArrowRight if self.focused_code().is_none() => {
                         return self.visit(key == Key::ArrowLeft, ctx);
                     }
@@ -1162,6 +1280,18 @@ impl Widget for MarkdownView {
                 }
             }
         }
+        // Code in a line has a ground of its own, below what is chosen.
+        for f in self.page.fragments.iter().filter(|f| f.style.code) {
+            if f.rect.intersection(&self.bounds).is_some() {
+                let h = font::measure_text(&f.text, f.size, f.style.weight).height;
+                let y = f.rect.center().y - h * 0.5;
+                let ground = Rect::new(f.rect.x, y, f.rect.width, h);
+                c.fill_rounded_rect(ground, radius, p.surface_raised);
+            }
+        }
+        if ctx.is_focused(self.id) {
+            self.paint_chosen(c, ctx);
+        }
         for f in &self.page.fragments {
             if f.rect.intersection(&self.bounds).is_none() {
                 continue;
@@ -1173,13 +1303,6 @@ impl Widget for MarkdownView {
                 m.width,
                 m.height,
             );
-            if f.style.code {
-                c.fill_rounded_rect(
-                    Rect::new(f.rect.x, r.y, f.rect.width, r.height),
-                    radius,
-                    p.surface_raised,
-                );
-            }
             let color = if f.style.link.is_some() {
                 ink(p.accent_ink, p.bg, t)
             } else {

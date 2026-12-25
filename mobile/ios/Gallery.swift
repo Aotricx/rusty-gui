@@ -174,17 +174,20 @@ final class Surface: UIView {
         active = true
         if !initialized {
             connect()
-            begin(at: link ?? UserDefaults.standard.string(forKey: "route") ?? "")
+            let start = link ?? UserDefaults.standard.string(forKey: "route") ?? ""
+            begin(at: start)
             rg_init(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
                     UIAccessibility.isReduceMotionEnabled ? 1 : 0)
             rg_touch_feel(0)
             initialized = true
             if let saved { send(.restore, text: saved) }
-            saved = nil
             watchKeyboard()
             appear()
             resize()
             surround()
+            // A link goes to its page, also when the app was somewhere else before.
+            if saved != nil, !start.isEmpty { send(.route, text: start) }
+            saved = nil
         } else if lookChanged {
             appear()
         }

@@ -80,6 +80,8 @@ pub struct Conversation {
     jump_pressed: bool,
     focus: Option<Focus>,
     hover: Option<usize>,
+    /// The message a press began in, until it ends.
+    held: Option<usize>,
     empty_title: String,
     empty_message: String,
     max_offset: f32,
@@ -121,6 +123,7 @@ impl Conversation {
             jump_pressed: false,
             focus: None,
             hover: None,
+            held: None,
             empty_title: "No messages yet".into(),
             empty_message: "Start a conversation below.".into(),
             max_offset: 0.,
@@ -615,7 +618,10 @@ impl Widget for Conversation {
                     ..EventResponse::IGNORED
                 };
                 let old = std::mem::replace(&mut self.hover, hit);
-                for i in [old, hit].into_iter().flatten() {
+                // A selection goes on in its message when the pointer leaves it.
+                let held = self.held.filter(|&i| old != Some(i) && hit != Some(i));
+                let once = old.filter(|_| old != hit);
+                for i in [held, once, hit].into_iter().flatten() {
                     if i < self.items.len() {
                         let ic = self.item_ctx(ctx, i);
                         resp = resp.merge(self.items[i].handle_event(e, &ic));
@@ -642,6 +648,7 @@ impl Widget for Conversation {
                     ic.focused = Some(self.items[i].id());
                     let r = self.items[i].handle_event(e, &ic);
                     if r.handled || r.request_focus {
+                        self.held = Some(i);
                         self.focus = Some(Focus::Message(i));
                         return EventResponse {
                             request_focus: true,
@@ -669,6 +676,7 @@ impl Widget for Conversation {
                 button: MouseButton::Left,
                 ..
             } => {
+                self.held = None;
                 if std::mem::take(&mut self.jump_pressed) {
                     if self.jump.contains_half_open(pos) {
                         self.scroll_to_bottom();
@@ -684,6 +692,7 @@ impl Widget for Conversation {
                 return resp;
             }
             Event::FocusLost => {
+                self.held = None;
                 self.focus = None;
                 self.jump_hover = false;
                 self.jump_pressed = false;

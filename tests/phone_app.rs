@@ -4,7 +4,11 @@
 #[path = "../examples/phone.rs"]
 mod phone;
 use phone::app::PhoneApp;
-use rusty_gui::{platform::portable::PortableHost, theme::ThemeMode, *};
+use rusty_gui::{
+    platform::portable::{PortableHost, set_requests},
+    theme::ThemeMode,
+    *,
+};
 
 type Phone = PortableHost<PhoneApp>;
 
@@ -136,4 +140,37 @@ fn it_follows_the_look_and_the_text_size_of_the_system() {
     let after = place(&mut app, "Chats").expect("the title");
     assert!(after.height > before.height, "{before:?} {after:?}");
     assert!(app.host.audit().is_empty(), "{:?}", app.host.audit());
+}
+
+#[test]
+fn a_held_word_of_an_answer_can_be_copied() {
+    use std::cell::Cell;
+    thread_local!(static OPENED: Cell<u32> = const { Cell::new(0) });
+    set_requests(Some(|_, what, _, _, _, _| {
+        OPENED.set(OPENED.get() + u32::from(what == 12));
+    }));
+    let mut app = start("chat 0\n", PHONE);
+    let mut now = 1000.;
+    let mut hold = |app: &mut Phone, x: f32, y: f32| {
+        app.touch(1, 0, x, y, now);
+        for _ in 0..40 {
+            now += 16.;
+            app.event(0, 0., 0., 16., 0., 0);
+            app.frame();
+        }
+        app.touch(1, 2, x, y, now);
+        app.frame();
+        now += 1000.;
+    };
+    let field = place(&mut app, "Your message").expect("the chat");
+    let mut words = vec![];
+    for y in (120..field.y as i32 - 10).step_by(12) {
+        hold(&mut app, 170., y as f32);
+        app.event(24, 0., 0., 0., 0., 0);
+        words.push(String::from_utf8_lossy(app.copied()).into_owned());
+    }
+    assert!(
+        words.iter().any(|w| w == "you" || w == "write"),
+        "{words:?}"
+    );
 }

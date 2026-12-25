@@ -98,9 +98,11 @@ struct Under {
     scrolls: Vec<(Rect, bool, bool)>,
     editor: bool,
     slider: Option<Rect>,
-    /// A small control that may show only a picture, with its name.
     /// A tap here asks for the keyboard.
     types: bool,
+    /// The words of a link.
+    link: bool,
+    /// A small control that may show only a picture, with its name.
     named: Option<(Rect, String)>,
     /// Content that moves in both directions at once, as a page or picture.
     free: bool,
@@ -772,7 +774,9 @@ impl<W: Widget> PortableHost<W> {
                 out.scrolls.push((n.bounds, x, y));
             }
         }
-        use AccessRole::{ComboBox, Document, Image, MultilineTextBox, SearchBox, Slider, TextBox};
+        use AccessRole::{
+            ComboBox, Document, Image, Link, MultilineTextBox, SearchBox, Slider, TextBox,
+        };
         if let Some(n) = found.iter().find(|n| n.interactive) {
             out.editor = matches!(n.role, TextBox | MultilineTextBox | SearchBox);
             // A list that opens is pressed. One that is typed in has a caret.
@@ -780,6 +784,7 @@ impl<W: Widget> PortableHost<W> {
                 n.role == ComboBox && self.caret.is_some_and(|c| n.bounds.contains(c.center()));
             // A terminal is typed in too, though it is no field.
             out.types = out.editor || self.caret.is_some_and(|c| n.bounds.contains(c.center()));
+            out.link = n.role == Link;
             out.slider = (n.role == Slider).then_some(n.bounds);
             let b = n.bounds;
             if b.width <= 64. && b.height <= 64. && !n.name.trim().is_empty() && !out.editor {
@@ -1423,7 +1428,8 @@ impl<W: Widget> PortableHost<W> {
             return;
         }
         self.put(1, aim, 0., 0.);
-        let text = self.touch.under.editor || self.host.cursor() == CursorIcon::Text;
+        let link = self.touch.under.link && self.host.cursor() == CursorIcon::Pointer;
+        let text = link || self.touch.under.editor || self.host.cursor() == CursorIcon::Text;
         let editor = self.touch.under.editor;
         if !editor && self.put(18, aim, 0., 0.) {
             haptic(Haptic::Pickup);
@@ -1440,8 +1446,10 @@ impl<W: Widget> PortableHost<W> {
             } else {
                 haptic(Haptic::Pickup);
                 self.touch.mode = Mode::Word;
-                self.put(2, p, 0., 0.);
-                self.put(19, p, 0., 2.);
+                // The words of a link are taken whole, and a near finger means them.
+                let at = if link { aim } else { p };
+                self.put(2, at, 0., 0.);
+                self.put(19, at, 0., 2.);
             }
             return;
         }

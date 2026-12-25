@@ -11,9 +11,9 @@ use crate::{
     font,
     input::CursorIcon,
     markdown::{HighlightSpan, Language, highlight, token_color},
-    text::{Direction, bidi},
+    text::{Direction, TextLayout, bidi},
 };
-use std::{borrow::Cow, cell::RefCell, collections::HashMap, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
 /// Code starts on the left, whatever the first letter of a comment is.
 fn from_left(text: &str) -> Cow<'_, str> {
@@ -48,6 +48,8 @@ pub struct CodeBlock {
     pub(super) clipboard: Rc<RefCell<dyn Clipboard>>,
     feedback_ms: f32,
     failed: bool,
+    /// Bytes of the source that the page around this block shows as chosen.
+    pub(super) chosen: Option<Range<usize>>,
 }
 
 impl CodeBlock {
@@ -80,6 +82,7 @@ impl CodeBlock {
             clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
             feedback_ms: 0.,
             failed: false,
+            chosen: None,
         }
     }
     /// Sets whether the gutter displays one-based line numbers.
@@ -111,6 +114,93 @@ impl CodeBlock {
     }
     pub(super) fn feedback(&self) -> bool {
         self.feedback_ms > 0.
+    }
+    pub(super) fn source(&self) -> &str {
+        &self.source
+    }
+    /// Whether `p` is on the lines and not on the header.
+    pub(super) fn lines_contain(&self, p: Point) -> bool {
+        self.bounds.contains_half_open(p) && p.y >= self.body.y
+    }
+    /// Each line of the source as bytes, without what ends it.
+    fn line_bytes(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        let mut at = 0;
+        self.source.split('\n').map(move |line| {
+            let from = at;
+            at += line.len() + 1;
+            from..from + line.strip_suffix('\r').unwrap_or(line).len()
+        })
+    }
+    /// A line as it is shown, laid out.
+    fn shown(&self, line: Range<usize>, size: f32) -> TextLayout {
+        let text = self.source[line].replace('\t', "    ");
+        TextLayout::single_line(&from_left(&text), size, FontWeight::Regular)
+    }
+    /// The byte of the source nearest to `p`.
+    pub(super) fn byte_at(&self, p: Point, ctx: &UiContext<'_>) -> usize {
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            let row = (p.y - self.body.y + self.offset.y) / Self::row(ctx);
+            let count = self.line_bytes().count();
+            let row = (row.max(0.) as usize).min(count.saturating_sub(1));
+            let line = self.line_bytes().nth(row).unwrap_or_default();
+            let layout = self.shown(line.clone(), copy_size(ctx));
+            let x = p.x - self.body.x + self.offset.x;
+            // The mark that keeps mixed text on its side is no part of the source.
+            let extra = layout.text().len() - self.width_of(&line);
+            let to = layout.hit_test(Point::new(x, 0.)).byte;
+            let to = to.saturating_sub(extra);
+            let mut seen = 0;
+            for (at, ch) in self.source[line.clone()].char_indices() {
+                let wide = if ch == '\t' { 4 } else { ch.len_utf8() };
+                if seen + wide > to {
+                    // Within a tab the nearer side counts.
+                    let past = usize::from((to - seen) * 2 > wide) * ch.len_utf8();
+                    return line.start + at + past;
+                }
+                seen += wide;
+            }
+            line.end
+        })
+    }
+    /// Bytes of a line as it is shown.
+    fn width_of(&self, line: &Range<usize>) -> usize {
+        let text = &self.source[line.clone()];
+        text.len() + text.matches('\t').count() * 3
+    }
+    /// Where the chosen part of line `i` lies.
+    fn chosen_in(&self, i: usize, ctx: &UiContext<'_>) -> Vec<Rect> {
+        let (Some(chosen), Some(line)) = (&self.chosen, self.line_bytes().nth(i)) else {
+            return Vec::new();
+        };
+        let part = chosen.start.max(line.start)..chosen.end.min(line.end);
+        if part.start >= part.end {
+            return Vec::new();
+        }
+        let layout = self.shown(line.clone(), copy_size(ctx));
+        let extra = layout.text().len() - self.width_of(&line);
+        let at = |byte: usize| extra + self.width_of(&(line.start..byte));
+        let row = Self::row(ctx);
+        let y = self.body.y + row * i as f32 - self.offset.y;
+        let left = self.body.x - self.offset.x;
+        let pieces = layout.pieces(0, at(part.start)..at(part.end)).into_iter();
+        pieces
+            .map(|p| Rect::new(left + p.x, y, p.width, row))
+            .collect()
+    }
+    /// The two ends of the chosen part, as carets.
+    pub(super) fn chosen_ends(&self, ctx: &UiContext<'_>) -> Option<(Rect, Rect)> {
+        self.chosen.as_ref()?;
+        font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, || {
+            let count = self.line_bytes().count();
+            let first = (0..count).find_map(|i| self.chosen_in(i, ctx).first().copied())?;
+            let last = (0..count)
+                .rev()
+                .find_map(|i| self.chosen_in(i, ctx).last().copied())?;
+            Some((
+                Rect::new(first.x, first.y, 0., first.height),
+                Rect::new(last.right(), last.y, 0., last.height),
+            ))
+        })
     }
     fn row(ctx: &UiContext<'_>) -> f32 {
         font::line_height(copy_size(ctx)) + ctx.theme.spacing.s1
@@ -384,6 +474,9 @@ impl Widget for CodeBlock {
                     );
                 }
                 c.push_clip(body);
+                for chosen in self.chosen_in(i, ctx) {
+                    c.fill_rect(chosen, p.selected);
+                }
                 let mut x = body.x - self.offset.x;
                 for (span, &advance) in self.lines[i].iter().zip(&widths.spans[i]) {
                     if x >= body.right() {

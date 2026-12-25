@@ -700,6 +700,29 @@ impl Widget for RichText {
                     ..handled
                 }
             }
+            Event::MultiClick {
+                pos,
+                button: MouseButton::Left,
+                count,
+                modifiers,
+            } if self.bounds.contains_half_open(pos) => {
+                let at = self.local(pos);
+                (self.editor).pointer_down(at, count, modifiers.shift, &self.layout);
+                self.dragging = true;
+                if let Some(i) = self.link_at(pos).filter(|_| ctx.compact && count == 2) {
+                    // A finger that rests on a link means all of it.
+                    let before = |n: usize| self.spans[..n].iter().map(|s| s.text.len()).sum();
+                    let (anchor, head) = (before(i), before(i + 1));
+                    self.editor.selection = Selection { anchor, head };
+                    self.dragging = false;
+                }
+                self.pressed = None;
+                self.active = None;
+                EventResponse {
+                    request_focus: true,
+                    ..handled
+                }
+            }
             Event::PointerMove(pos) => {
                 let old = self.hover;
                 self.hover = self.link_at(pos);
