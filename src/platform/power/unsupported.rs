@@ -6,9 +6,19 @@ pub(super) const MECHANISM: Mechanism = Mechanism::SystemdInhibit;
 pub(super) struct Hold;
 
 impl Hold {
+    pub(super) fn acquire_lid(_reason: &str) -> Result<Self, PowerError> {
+        Err(PowerError::Unavailable(
+            "this platform has no sleep inhibitor".into(),
+        ))
+    }
+
     pub(super) fn acquire(_reason: &str) -> Result<Self, PowerError> {
         Err(PowerError::Unavailable(
             "this platform has no sleep inhibitor".into(),
         ))
     }
+}
+
+pub(super) fn supply() -> Option<super::Supply> {
+    None
 }

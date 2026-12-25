@@ -1,4 +1,5 @@
-//! AES-256 block encryption (FIPS 197), encrypt direction only (GCM needs nothing else).
+//! AES block encryption (FIPS 197) with keys of 256 and 128 bits, encrypt direction only (GCM
+//! needs nothing else).
 //!
 //! Two interchangeable engines are selected once per key:
 //!
@@ -11,8 +12,11 @@
 //!
 //! The key schedule always uses the portable S-box, since it runs once per key.
 
-pub(crate) struct Aes256 {
+pub(crate) struct Aes {
+    /// Eleven for a key of 128 bits. The rest stays empty and unused.
     round_keys: [[u8; 16]; 15],
+    /// 14 or 10.
+    rounds: usize,
     hardware: bool,
 }
 
@@ -110,16 +114,26 @@ fn xor16(a: &mut [u8; 16], b: &[u8; 16]) {
     }
 }
 
-impl Aes256 {
+impl Aes {
     pub(crate) fn new(key: &[u8; 32]) -> Self {
+        Self::expand(key)
+    }
+
+    pub(crate) fn new_128(key: &[u8; 16]) -> Self {
+        Self::expand(key)
+    }
+
+    fn expand(key: &[u8]) -> Self {
+        let long = key.len() / 4;
+        let rounds = long + 6;
         let mut words = [[0u8; 4]; 60];
-        for (i, w) in words.iter_mut().take(8).enumerate() {
-            w.copy_from_slice(&key[4 * i..4 * i + 4]);
+        for (w, part) in words.iter_mut().zip(key.chunks_exact(4)) {
+            w.copy_from_slice(part);
         }
         let mut rcon = 1u8;
-        for i in 8..60 {
+        for i in long..4 * (rounds + 1) {
             let mut t = words[i - 1];
-            if i % 8 == 0 {
+            if i % long == 0 {
                 t = [t[1], t[2], t[3], t[0]];
                 let mut lane = [0u8; 16];
                 lane[..4].copy_from_slice(&t);
@@ -127,14 +141,14 @@ impl Aes256 {
                 t.copy_from_slice(&lane[..4]);
                 t[0] ^= rcon;
                 rcon = xtime(rcon);
-            } else if i % 8 == 4 {
+            } else if long == 8 && i % 8 == 4 {
                 let mut lane = [0u8; 16];
                 lane[..4].copy_from_slice(&t);
                 sub_bytes(&mut lane);
                 t.copy_from_slice(&lane[..4]);
             }
             for j in 0..4 {
-                words[i][j] = words[i - 8][j] ^ t[j];
+                words[i][j] = words[i - long][j] ^ t[j];
             }
         }
         let mut round_keys = [[0u8; 16]; 15];
@@ -148,6 +162,7 @@ impl Aes256 {
         }
         Self {
             round_keys,
+            rounds,
             hardware: hardware_available(),
         }
     }
@@ -163,7 +178,7 @@ impl Aes256 {
     /// Portable bitsliced engine (always available; used by tests to cross-check hardware).
     pub(crate) fn encrypt_portable(&self, block: &mut [u8; 16]) {
         xor16(block, &self.round_keys[0]);
-        for rk in &self.round_keys[1..14] {
+        for rk in &self.round_keys[1..self.rounds] {
             sub_bytes(block);
             shift_rows(block);
             mix_columns(block);
@@ -171,7 +186,7 @@ impl Aes256 {
         }
         sub_bytes(block);
         shift_rows(block);
-        xor16(block, &self.round_keys[14]);
+        xor16(block, &self.round_keys[self.rounds]);
     }
 
     /// Reports whether the hardware engine is in use (for diagnostics and tests).
@@ -183,13 +198,13 @@ impl Aes256 {
         #[cfg(target_arch = "x86_64")]
         {
             // SAFETY: `hardware` is only true after `is_x86_feature_detected!("aes")`.
-            unsafe { x86::encrypt(&self.round_keys, block) };
+            unsafe { x86::encrypt(&self.round_keys, self.rounds, block) };
             true
         }
         #[cfg(target_arch = "aarch64")]
         {
             // SAFETY: `hardware` is only true after runtime detection of the `aes` feature.
-            unsafe { arm::encrypt(&self.round_keys, block) };
+            unsafe { arm::encrypt(&self.round_keys, self.rounds, block) };
             true
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -200,7 +215,7 @@ impl Aes256 {
     }
 }
 
-impl Drop for Aes256 {
+impl Drop for Aes {
     fn drop(&mut self) {
         for rk in self.round_keys.iter_mut() {
             super::zeroize(rk);
@@ -228,15 +243,15 @@ mod x86 {
     use std::arch::x86_64::*;
 
     #[target_feature(enable = "aes,sse2")]
-    pub(super) unsafe fn encrypt(rks: &[[u8; 16]; 15], block: &mut [u8; 16]) {
+    pub(super) unsafe fn encrypt(rks: &[[u8; 16]; 15], rounds: usize, block: &mut [u8; 16]) {
         // SAFETY: all pointers come from valid 16-byte arrays; loads and stores are unaligned.
         unsafe {
             let mut s = _mm_loadu_si128(block.as_ptr().cast());
             s = _mm_xor_si128(s, _mm_loadu_si128(rks[0].as_ptr().cast()));
-            for rk in &rks[1..14] {
+            for rk in &rks[1..rounds] {
                 s = _mm_aesenc_si128(s, _mm_loadu_si128(rk.as_ptr().cast()));
             }
-            s = _mm_aesenclast_si128(s, _mm_loadu_si128(rks[14].as_ptr().cast()));
+            s = _mm_aesenclast_si128(s, _mm_loadu_si128(rks[rounds].as_ptr().cast()));
             _mm_storeu_si128(block.as_mut_ptr().cast(), s);
         }
     }
@@ -247,15 +262,15 @@ mod arm {
     use std::arch::aarch64::*;
 
     #[target_feature(enable = "aes,neon")]
-    pub(super) unsafe fn encrypt(rks: &[[u8; 16]; 15], block: &mut [u8; 16]) {
+    pub(super) unsafe fn encrypt(rks: &[[u8; 16]; 15], rounds: usize, block: &mut [u8; 16]) {
         // SAFETY: all pointers come from valid 16-byte arrays.
         unsafe {
             let mut s = vld1q_u8(block.as_ptr());
-            for rk in &rks[..13] {
+            for rk in &rks[..rounds - 1] {
                 s = vaesmcq_u8(vaeseq_u8(s, vld1q_u8(rk.as_ptr())));
             }
-            s = vaeseq_u8(s, vld1q_u8(rks[13].as_ptr()));
-            s = veorq_u8(s, vld1q_u8(rks[14].as_ptr()));
+            s = vaeseq_u8(s, vld1q_u8(rks[rounds - 1].as_ptr()));
+            s = veorq_u8(s, vld1q_u8(rks[rounds].as_ptr()));
             vst1q_u8(block.as_mut_ptr(), s);
         }
     }
@@ -273,7 +288,7 @@ mod tests {
             0x8e, 0xa2, 0xb7, 0xca, 0x51, 0x67, 0x45, 0xbf, 0xea, 0xfc, 0x49, 0x90, 0x4b, 0x49,
             0x60, 0x89,
         ];
-        let aes = Aes256::new(&key);
+        let aes = Aes::new(&key);
         let mut b = pt;
         aes.encrypt_portable(&mut b);
         assert_eq!(b, expected);
@@ -285,6 +300,20 @@ mod tests {
             assert!(aes.encrypt_hardware(&mut b));
             assert_eq!(b, expected);
         }
+    }
+
+    #[test]
+    fn fips197_appendix_c1_short_key() {
+        let key: [u8; 16] = core::array::from_fn(|i| i as u8);
+        let block: [u8; 16] = core::array::from_fn(|i| (i * 0x11) as u8);
+        let expected = 0x69c4_e0d8_6a7b_0430_d8cd_b780_70b4_c55a_u128.to_be_bytes();
+        let aes = Aes::new_128(&key);
+        let mut b = block;
+        aes.encrypt_portable(&mut b);
+        assert_eq!(b, expected);
+        let mut b = block;
+        aes.encrypt_block(&mut b);
+        assert_eq!(b, expected);
     }
 
     #[test]
@@ -309,7 +338,7 @@ mod tests {
             let Ok(block) = super::super::SecureRandom::bytes::<16>(&mut rng) else {
                 return;
             };
-            let aes = Aes256::new(&key);
+            let aes = Aes::new(&key);
             let mut portable = block;
             aes.encrypt_portable(&mut portable);
             let mut dispatched = block;
@@ -320,7 +349,7 @@ mod tests {
 
     #[test]
     fn portable_engine_throughput_report() {
-        let aes = Aes256::new(&[3; 32]);
+        let aes = Aes::new(&[3; 32]);
         let mut block = [0u8; 16];
         let start = std::time::Instant::now();
         for _ in 0..4096 {

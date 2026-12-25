@@ -255,6 +255,20 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)/zoomX,(e.clientY-r.top)/zoomY];};
     const key=(k,name,e)=>send(k,0,0,0,0,e?mods(e):0,name);
     const text=s=>send(9,0,0,0,0,0,s);
+    // A phone that takes dictation puts whole words into the editor and changes the last ones as
+    // it understands more. They stay there until a key, a finger or the focus ends it, and only
+    // what is different goes on. In an emptied editor each change would come as new words.
+    let heard='';
+    const signs=s=>globalThis.Intl?.Segmenter?[...new Intl.Segmenter().segment(s)].map(l=>l.segment):[...s];
+    function hear(){
+        const was=signs(heard), now=signs(editor.value);
+        let same=0;
+        while(same<was.length&&was[same]===now[same])same++;
+        for(let left=was.length;left>same;left--)key(7,'Backspace');
+        if(now.length>same)text(now.slice(same).join(''));
+        heard=editor.value;
+    }
+    function forget(){heard=editor.value='';}
     function stopInertia(){
         if(inertia) {cancelAnimationFrame(inertia);inertia=0;send(6);}
     }
@@ -266,7 +280,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     on(canvas,'pointerdown',e=>{
         if(!e.isPrimary)return;
-        e.preventDefault();stopInertia();
+        e.preventDefault();stopInertia();forget();
         const [x,y]=point(e);
         const touch=e.pointerType==='touch';
         const hit=n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h;
@@ -367,6 +381,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     },{passive:false});
     on(surface,'keydown',e=>{
         if(e.isComposing||composition)return;
+        forget();
         // Leave the browser's own clipboard shortcuts to raise clipboard events. On a Mac
         // those use Command, so Control+C, V and X are ordinary keys.
         if(/^[cvx]$/i.test(e.key)&&(e.metaKey||(!mac&&e.ctrlKey))){
@@ -391,16 +406,18 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
     });
     on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,e.key,e);});
-    on(editor,'compositionstart',()=>{composition=true;send(10);});
+    on(editor,'compositionstart',()=>{composition=true;heard='';send(10);});
     on(editor,'compositionupdate',e=>send(11,0,0,0,0,0,e.data));
     on(editor,'compositionend',e=>{if(!composition)return;composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
     on(editor,'beforeinput',e=>{
         if(e.isComposing||composition||!e.cancelable)return;
         const command={deleteContentBackward:'Backspace',deleteContentForward:'Delete',insertLineBreak:'Enter',insertParagraph:'Enter'}[e.inputType];
-        if(command){e.preventDefault();key(7,command);}
-        else if(e.inputType==='insertText'&&e.data){e.preventDefault();text(e.data);}
+        // What was heard is changed in the editor first.
+        if(heard&&command!=='Enter')return;
+        if(command){forget();e.preventDefault();key(7,command);}
+        else if(e.inputType==='insertText'&&signs(e.data??'').length===1){e.preventDefault();text(e.data);}
     });
-    on(editor,'input',e=>{if(!composition&&!e.isComposing){if(editor.value)text(editor.value);editor.value='';}});
+    on(editor,'input',e=>{if(!composition&&!e.isComposing)hear();});
     for(const op of ['copy','cut','paste'])on(surface,op,e=>{
         if(!e.clipboardData)return;
         const typed=op==='paste'?0:chord;
@@ -440,7 +457,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     });
     on(surface,'focusin',e=>{if(!surface.contains(e.relatedTarget))send(15);});
     on(surface,'focusout',e=>{if(!surface.contains(e.relatedTarget)){
-        if(composition){composition=false;editor.value='';send(13);}
+        if(composition){composition=false;send(13);}
+        forget();
         stopInertia();drag=null;send(14);
     }});
     on(document,'visibilitychange',()=>{

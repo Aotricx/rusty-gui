@@ -52,8 +52,9 @@ fn drawing_a_part_alone_takes_the_room_it_has_in_the_line() {
                     let alone = font::measure_text(&piece.text, SIZE, FontWeight::Regular).width;
                     // Half of a ligature cannot be drawn, and is as wide as its letters.
                     if !text.contains("لا") {
+                        // The letters at a cut lose their kerning, which depends on the font.
                         assert!(
-                            (alone - piece.width).abs() < 0.6,
+                            (alone - piece.width).abs() < SIZE * 0.05,
                             "{text} {:?}: {alone} {}",
                             piece.text,
                             piece.width

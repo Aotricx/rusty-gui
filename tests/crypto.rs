@@ -245,6 +245,35 @@ fn gcm_specification_test_cases_13_to_16() -> R {
 }
 
 #[test]
+fn gcm_with_a_short_key_matches_specification_test_cases_1_to_4() -> R {
+    let sealed = aes128_gcm_seal(&[0; 16], &[0; 12], &[], &[])?;
+    assert_eq!(hex_encode(&sealed), "58e2fccefa7e3061367f1d57a4e7455a");
+    let sealed = aes128_gcm_seal(&[0; 16], &[0; 12], &[], &[0; 16])?;
+    assert_eq!(
+        hex_encode(&sealed),
+        "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
+    );
+    let key = arr::<16>("feffe9928665731c6d6a8f9467308308");
+    let iv = arr::<12>("cafebabefacedbaddecaf888");
+    let pt = h(
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72
+                1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+    );
+    let aad = h("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+    let mut sealed = aes128_gcm_seal(&key, &iv, &aad, &pt)?;
+    assert_eq!(
+        hex_encode(&sealed),
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e\
+         21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091\
+         5bc94fbc3221a5db94fae95ae7121a47"
+    );
+    assert_eq!(aes128_gcm_open(&key, &iv, &aad, &sealed)?, pt);
+    sealed[3] ^= 1;
+    assert!(aes128_gcm_open(&key, &iv, &aad, &sealed).is_err());
+    Ok(())
+}
+
+#[test]
 fn gcm_rejects_tampering_truncation_and_extension() -> R {
     let key = [7u8; 32];
     let nonce = [9u8; 12];

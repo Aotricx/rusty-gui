@@ -73,7 +73,13 @@ try {
     }
     const editor=root.querySelector('textarea');
     const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
-    const commit=data=>editor.dispatchEvent(new InputEvent('beforeinput',{data,inputType:'insertText',cancelable:true,bubbles:true}));
+    // As a browser does it: what the page does not cancel is put into the field, then announced.
+    const commit=data=>{
+        const init={data,inputType:'insertText',bubbles:true};
+        if(!editor.dispatchEvent(new InputEvent('beforeinput',{...init,cancelable:true})))return;
+        editor.value+=data;
+        editor.dispatchEvent(new InputEvent('input',init));
+    };
     await next();
     assert(getComputedStyle(canvas).touchAction.includes('pinch-zoom'),'pinch zoom disabled');
     function checkPalette(){

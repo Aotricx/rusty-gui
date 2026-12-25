@@ -1993,7 +1993,7 @@ fn text_after_an_emoji_is_drawn_where_it_was_measured() {
     for text in [
         "\u{2b07}\u{fe0f} After",
         "\u{1f600} After",
-        "\u{5d0}\u{5d1} After",
+        "\u{915}\u{93f} After",
     ] {
         for size in [11., 14., 16., 30.] {
             for scale in [1., 2.] {
