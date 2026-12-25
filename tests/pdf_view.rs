@@ -467,6 +467,39 @@ fn a_file_that_is_no_document_says_so() {
     assert!(format!("{:?}", h.layout()).contains("cannot be shown"));
 }
 
+/// Its connection is away for the first password.
+struct Away(Desk, bool);
+impl PdfSource for Away {
+    fn ask(&mut self, ask: PdfAsk) {
+        if matches!(ask, PdfAsk::Unlock(_)) && !std::mem::replace(&mut self.1, true) {
+            return self.0.news.push_back(PdfNews::Locked { wrong: false });
+        }
+        self.0.ask(ask);
+    }
+    fn news(&mut self) -> Option<PdfNews> {
+        self.0.news()
+    }
+}
+
+#[test]
+fn a_password_that_was_not_tried_is_not_typed_again() {
+    let mut h = mount(
+        PdfView::new(Away(Desk::new(LOCKED), false)),
+        Theme::default_dark(),
+        (640, 480),
+        false,
+    );
+    write(&mut h, "user");
+    key(&mut h, Key::Enter);
+    assert_eq!(h.widget.page_count(), 0);
+    key(&mut h, Key::Enter);
+    assert!(h.widget.page_count() > 0);
+    h.widget.open_search();
+    h.layout();
+    write(&mut h, "zz-nowhere");
+    assert!(format!("{:?}", h.layout()).contains("Nothing found"));
+}
+
 /// The reader that apps use, with its own thread.
 #[test]
 fn the_reader_opens_reads_draws_and_searches() {
