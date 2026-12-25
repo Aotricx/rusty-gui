@@ -246,3 +246,15 @@ fn a_posted_event_reaches_a_plain_widget() {
     assert_ne!(app.event(28, 0., 0., 0., 0., 0) & 2, 0);
     connect(None, None, None);
 }
+
+#[test]
+fn a_reader_of_the_screen_hears_each_thing_once() {
+    let _turn = alone();
+    connect(None, None, None);
+    let mut app = PortableHost::new(Button::new("Send"), Theme::default_dark());
+    app.resize(200., 80., 1., true);
+    app.frame();
+    let nodes = std::str::from_utf8(app.semantics()).expect("text").to_owned();
+    let heard = nodes.split("},{").filter(|n| !n.contains("\"hush\":true"));
+    assert_eq!(heard.filter(|n| n.contains("\"label\":\"Send\"")).count(), 1);
+}

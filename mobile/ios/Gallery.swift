@@ -34,6 +34,8 @@ final class Controller: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // The pictures of films lie under the surface, which has holes for them.
+        view.addSubview(surface.films)
         view.addSubview(surface)
         surface.translatesAutoresizingMaskIntoConstraints = false
         let safe = view.safeAreaLayoutGuide
@@ -56,6 +58,8 @@ final class Controller: UIViewController {
 final class Surface: UIView {
     let renderer = Renderer()
     let editor = TextInput()
+    let films = Films()
+    let files = Files()
     private var display: CADisplayLink?
     private var lastTime: CFTimeInterval?
     private var initialized = false
@@ -66,6 +70,8 @@ final class Surface: UIView {
     private var flags: Int32 = 0
     private var dirty = true
     private var elements = [Int: Element]()
+    private var ordered = [Element]()
+    private var said: [Int: String]?
     private var nodeRevision, elementsRevision: UInt32?
     private var cachedNodes: [Node] = []
     private var pendingEditorTaps: Int?
@@ -93,6 +99,8 @@ final class Surface: UIView {
         isOpaque = true
         isAccessibilityElement = false
         editor.owner = self
+        files.surface = self
+        films.changed = { [weak self] in self?.send(.wake) }
         editor.tintColor = .clear
         editor.backgroundColor = .clear
         editor.textColor = .clear
@@ -123,11 +131,6 @@ final class Surface: UIView {
         wheel.allowedScrollTypesMask = .all
         wheel.allowedTouchTypes = []
         addGestureRecognizer(wheel)
-        for event in [UIAccessibility.voiceOverStatusDidChangeNotification,
-                      UIAccessibility.switchControlStatusDidChangeNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(accessChanged),
-                                                  name: event, object: nil)
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(motionChanged),
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
@@ -136,6 +139,8 @@ final class Surface: UIView {
     func resume() {
         active = true
         if !initialized {
+            connect()
+            begin(at: UserDefaults.standard.string(forKey: "route") ?? "")
             rg_init(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
                     UIAccessibility.isReduceMotionEnabled ? 1 : 0)
             initialized = true
@@ -163,17 +168,41 @@ final class Surface: UIView {
         pause()
         initialized = false
         rg_destroy()
+        films.clear()
+        files.clear()
         renderer.trim()
         cachedNodes.removeAll()
         nodeRevision = nil
         elementsRevision = nil
-        accessibilityElements = nil
         elements.removeAll()
+        ordered.removeAll()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         resize()
+    }
+
+    // Where the application starts, such as the page of a link. For a test it is a launch argument.
+    private func begin(at route: String) {
+        let bytes = Array(route.utf8)
+        if !bytes.isEmpty, let to = rg_route(UInt32(bytes.count)) {
+            bytes.withUnsafeBufferPointer { from in
+                if let data = from.baseAddress { to.update(from: data, count: from.count) }
+            }
+        }
+    }
+
+    // Only a view with holes costs the blending of every pixel.
+    private func showFilms() {
+        films.frame = frame
+        films.place(renderer.films)
+        let whole = renderer.films.isEmpty
+        guard whole != isOpaque else { return }
+        DispatchQueue.main.async { [self] in
+            isOpaque = whole
+            setNeedsDisplay()
+        }
     }
 
     private func resize() {
@@ -196,20 +225,62 @@ final class Surface: UIView {
         return cachedNodes
     }
 
-    private func refreshElements() {
-        guard elementsRevision != rg_access_revision() else { return }
-        updateElements(visibleNodes())
-        elementsRevision = nodeRevision
+    // Built when somebody asks: VoiceOver, Voice Control, a keyboard for the whole screen or a test.
+    // Until then they cost nothing.
+    override var accessibilityElements: [Any]? {
+        get {
+            guard initialized else { return nil }
+            if elementsRevision != rg_access_revision() {
+                updateElements(visibleNodes())
+                elementsRevision = nodeRevision
+            }
+            return ordered
+        }
+        set {}
     }
 
-    @objc private func accessChanged() {
-        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
-            refreshElements()
-        } else {
-            elementsRevision = nil
-            elements.removeAll()
-            accessibilityElements = nil
+    // Tells the one that listens that something came or went.
+    private func announceElements() {
+        guard UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning else { return }
+        // What stands there from the start is no news.
+        let now = Dictionary(visibleNodes().compactMap { n in n.news.map { (n.id, ($0, n.live)) } }, uniquingKeysWith: { $1 })
+        if let said {
+            for (id, (words, how)) in now where !words.isEmpty && said[id] != words {
+                UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
+                    string: words, attributes: [.accessibilitySpeechQueueAnnouncement: how != "assertive"]))
+            }
         }
+        said = now.mapValues(\.0)
+        let before = ordered.map(ObjectIdentifier.init)
+        _ = accessibilityElements
+        if before != ordered.map(ObjectIdentifier.init) { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
+    }
+
+    // Two fingers drawn as a Z leave whatever is open.
+    override func accessibilityPerformEscape() -> Bool {
+        let handled = send(.keyDown, text: "Escape")
+        send(.keyUp, text: "Escape")
+        return handled
+    }
+
+    // Three fingers move by most of a screen.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        scrollPage(direction, at: CGPoint(x: bounds.midX, y: bounds.midY))
+    }
+    func scrollPage(_ direction: UIAccessibilityScrollDirection, at point: CGPoint) -> Bool {
+        let by: CGVector
+        switch direction {
+        case .up, .previous: by = CGVector(dx: 0, dy: -0.8 * bounds.height)
+        case .down, .next: by = CGVector(dx: 0, dy: 0.8 * bounds.height)
+        case .right: by = CGVector(dx: 0.8 * bounds.width, dy: 0)
+        case .left: by = CGVector(dx: -0.8 * bounds.width, dy: 0)
+        @unknown default: return false
+        }
+        send(.beginScroll, point)
+        let moved = send(.scroll, point, a: by.dx, b: by.dy)
+        send(.endScroll, point)
+        if moved { UIAccessibility.post(notification: .pageScrolled, argument: nil) }
+        return moved
     }
 
     @objc private func motionChanged() {
@@ -247,6 +318,11 @@ final class Surface: UIView {
         if result & 16 != 0 { publishCopy() }
         receive(result)
         return result & 1 != 0
+    }
+
+    func send(_ input: Input, _ number: UInt32, _ done: Bool, _ data: Data) {
+        guard initialized, fill(ArraySlice(data)) else { return }
+        receive(rg_event(input.rawValue, done ? 1 : 0, 0, Float(number), 0, 0))
     }
 
     private func fill(_ bytes: ArraySlice<UInt8>) -> Bool {
@@ -324,8 +400,7 @@ final class Surface: UIView {
             }
         }
         let editing = flags & 8 != 0
-        let needsAccess = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-        if needsAccess { refreshElements() }
+        announceElements()
         if editing {
             // Fields without a shareable document, such as secrets, get secure entry.
             let secure = rg_editor_id() == 0
@@ -348,6 +423,7 @@ final class Surface: UIView {
     override func draw(_ rect: CGRect) {
         guard initialized, let ctx = UIGraphicsGetCurrentContext() else { return }
         prepare()
+        defer { showFilms() }
         if !renderer.draw(ctx, in: rect) {
             let message = "The app received an invalid drawing command."
             UIColor.systemBackground.setFill()
@@ -358,23 +434,14 @@ final class Surface: UIView {
 
     func updateElements(_ nodes: [Node]) {
         var next = [Int: Element]()
-        var ordered = [Element]()
-        for node in nodes where node.rect.intersects(bounds) && !node.label.isEmpty {
+        ordered.removeAll(keepingCapacity: true)
+        for node in nodes where node.rect.intersects(bounds) && !node.label.isEmpty && node.hush != true {
             let element = elements[node.id] ?? Element(accessibilityContainer: self)
             element.update(node, owner: self)
             next[node.id] = element
             ordered.append(element)
         }
         elements = next
-        accessibilityElements = ordered
-    }
-
-    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        guard direction == .up || direction == .down else { return false }
-        let delta = bounds.height * (direction == .down ? 0.5 : -0.5)
-        let handled = send(.scroll, CGPoint(x: bounds.midX, y: bounds.midY), b: delta)
-        if handled { UIAccessibility.post(notification: .pageScrolled, argument: nil) }
-        return handled
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -425,6 +492,7 @@ final class Surface: UIView {
     func beginInteraction(_ point: CGPoint, type: UITouch.TouchType, time: TimeInterval, taps: Int) {
         cancelScroll()
         touchStart = point
+        files.touched = point
         previousTime = time
         previous = point
         let hit = visibleNodes().last { $0.interactive && $0.rect.contains(point) }

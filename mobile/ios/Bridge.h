@@ -1,5 +1,6 @@
 // Rusty GUI portable ABI v1. Numerical arguments are logical points.
 #include <stdint.h>
+uint8_t *rg_route(uint32_t length);
 void rg_init(int32_t dark, int32_t reduced);
 int32_t rg_resize(float width, float height, float scale, int32_t compact);
 uint8_t *rg_buffer(int32_t length);
@@ -17,3 +18,10 @@ const uint8_t *rg_texture(uint32_t id);
 uint32_t rg_access_revision(void);
 uint32_t rg_editor_id(void);
 int32_t rg_texture_size(uint32_t id);
+
+// What the program asks of this app, and how a thread of the program wakes it. Before rg_init.
+typedef void (*rg_request)(uint32_t number, int32_t what, uint32_t id, double a, double b,
+                           const uint8_t *data, uint32_t length);
+typedef double (*rg_media)(uint32_t id, int32_t what, double value);
+typedef void (*rg_wake)(void);
+void rg_connect(rg_request request, rg_media media, rg_wake wake);

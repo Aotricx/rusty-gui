@@ -13,6 +13,9 @@
     <key>MinimumOSVersion</key><string>16.0</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+    <key>UIBackgroundModes</key><array><string>audio</string></array>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Save a picture or video from the app.</string>
+    <key>NSCameraUsageDescription</key><string>Take a photo to use in the app.</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
     <key>UISupportedInterfaceOrientations</key>

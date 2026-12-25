@@ -5,7 +5,7 @@ mod exports;
 mod scene;
 use super::headless::HeadlessHost;
 use crate::{
-    accessibility::announcement_text,
+    accessibility::{AccessibilityNode, announcement_text},
     ipc::{JsonValue, to_json_string},
     *,
 };
@@ -14,7 +14,7 @@ pub use calls::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::Write,
 };
 
@@ -640,6 +640,8 @@ impl<W: Widget> PortableHost<W> {
         s.clear();
         s.push('[');
         let old = std::mem::take(&mut self.ids);
+        let mut hushed = HashSet::new();
+        hush(&tree.root, &mut hushed);
         for n in tree.iter() {
             let Some(r) = n.bounds.intersection(&self.host.viewport()) else {
                 continue;
@@ -699,6 +701,9 @@ impl<W: Widget> PortableHost<W> {
                 let news = quote(announcement_text(n));
                 let _ = write!(s, ",\"live\":\"{live}\",\"news\":{news}");
             }
+            if hushed.contains(&n.id) {
+                s.push_str(",\"hush\":true");
+            }
             if let Some(kind) = &n.role_description {
                 let _ = write!(s, ",\"kind\":{}", quote(kind.clone()));
             }
@@ -728,6 +733,30 @@ impl<W: Widget> PortableHost<W> {
             s.push('}');
         }
         s.push(']');
+    }
+}
+
+/// Finds what a person who goes from one thing to the next would hear twice: what only holds other
+/// things, and words that repeat the name of what they are in.
+fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
+    let holder = |n: &AccessibilityNode| {
+        use AccessRole::*;
+        !n.interactive
+            || matches!(
+                n.access_role,
+                TabList | ListBox | List | Menu | MenuBar | Tree | Table | Toolbar | ScrollArea
+            )
+    };
+    let echo = |c: &AccessibilityNode| {
+        holder(c) && c.children.is_empty() && (c.label == node.label || c.label.is_empty())
+    };
+    if node.children.iter().all(echo) {
+        hushed.extend(node.children.iter().map(|c| c.id));
+    } else if holder(node) {
+        hushed.insert(node.id);
+    }
+    for child in &node.children {
+        hush(child, hushed);
     }
 }
 

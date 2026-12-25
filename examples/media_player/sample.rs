@@ -9,10 +9,14 @@ use std::{
     time::Duration,
 };
 
-/// VP9 and Opus, which browsers, GStreamer and, once rewrapped, macOS play.
+/// VP9 and Opus, which browsers, Android, GStreamer and, once rewrapped, macOS play. An iPhone wants
+/// H.264 and AAC.
 pub fn film() -> PickedFile {
-    let bytes: &[u8] = include_bytes!("lagoon.webm");
-    PickedFile::from_bytes("lagoon.webm", bytes)
+    #[cfg(not(target_os = "ios"))]
+    let (name, bytes): (_, &[u8]) = ("lagoon.webm", include_bytes!("lagoon.webm"));
+    #[cfg(target_os = "ios")]
+    let (name, bytes): (_, &[u8]) = ("lagoon.mp4", include_bytes!("lagoon.mp4"));
+    PickedFile::from_bytes(name, bytes)
 }
 
 /// Shows one picture of the film without a decoder.

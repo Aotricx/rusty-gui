@@ -5,7 +5,7 @@ enum Input: Int32 {
     case keyDown, keyUp, text, imeStart, preedit, commit, cancel
     case blur, focus, activate, setText, context, multiClick, reduceMotion
     case focusNode, magnify, paste, copy, cut, increment, decrement
-    case pastePiece = 29
+    case wake = 28, pastePiece, answer
     case hold = 32
 }
 
@@ -165,6 +165,10 @@ struct Node: Decodable {
     let interactive, disabled, focused: Bool
     let checked, pressed: Toggle?
     let selected, expanded: Bool?
+    // Would be heard twice, because it only holds or repeats something else.
+    let hush: Bool?
+    // What it says by itself when it changes, and whether that may interrupt.
+    let live, news: String?
 
     var rect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
     var editor: Bool { ["TextBox", "MultilineTextBox", "SearchBox", "ComboBox"].contains(role) }
@@ -213,6 +217,12 @@ final class Element: UIAccessibilityElement {
             owner.send(.up, point)
         }
         return true
+    }
+
+    override func accessibilityPerformEscape() -> Bool { owner?.accessibilityPerformEscape() ?? false }
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let frame = accessibilityFrameInContainerSpace
+        return owner?.scrollPage(direction, at: CGPoint(x: frame.midX, y: frame.midY)) ?? false
     }
 
     private func adjust(_ key: String) {

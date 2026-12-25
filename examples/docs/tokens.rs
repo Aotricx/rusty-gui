@@ -216,7 +216,7 @@ pub fn stylesheet() -> String {
 }
 
 /// Every icon with the name used on the reference page.
-pub const ICONS: [IconName; 52] = [
+pub const ICONS: [IconName; 53] = [
     IconName::Plus,
     IconName::Minus,
     IconName::Close,

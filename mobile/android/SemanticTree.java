@@ -20,6 +20,7 @@ final class SemanticTree extends AccessibilityNodeProvider {
     private final int[] origin = new int[2];
     // Snapshot order is reading and paint order. Ids say nothing about either.
     private int[] order = new int[0];
+    private SparseArray<String> said;
     private int revision;
     private float scale;
     private boolean stale;
@@ -62,7 +63,21 @@ final class SemanticTree extends AccessibilityNodeProvider {
             throw new IllegalStateException("Invalid Rust accessibility snapshot", e);
         }
         if (children.get(focus) == null) focus = HOST_VIEW_ID;
+        announce();
         return true;
+    }
+
+    // Says what changed by itself. What stands there from the start is no news.
+    private void announce() {
+        SparseArray<String> next = new SparseArray<>();
+        for (int id : order) {
+            JSONObject n = children.get(id);
+            if (!n.has("live")) continue;
+            String words = n.optString("news");
+            next.put(id, words);
+            if (said != null && !words.isEmpty() && !words.equals(said.get(id))) view.announceForAccessibility(words);
+        }
+        said = next;
     }
 
     private Rect bounds(JSONObject n) {
@@ -124,7 +139,9 @@ final class SemanticTree extends AccessibilityNodeProvider {
             host.setScrollable(true);
             host.addAction(ACTION_SCROLL_BACKWARD);
             host.addAction(ACTION_SCROLL_FORWARD);
-            for (int child : order) host.addChild(view, child);
+            // Without what only holds or repeats something else, so that nothing is heard twice.
+            for (int child : order)
+                if (!children.get(child).optBoolean("hush")) host.addChild(view, child);
             return host;
         }
         JSONObject n = children.get(id);

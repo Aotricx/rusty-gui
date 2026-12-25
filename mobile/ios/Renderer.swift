@@ -113,6 +113,8 @@ final class Renderer {
     private let textures = NSCache<NSNumber, CGImage>()
     private let space = CGColorSpaceCreateDeviceRGB()
     private var colors = [UInt32: CGColor]()
+    // The films of the last drawing and where their pictures belong.
+    private(set) var films = [UInt32: CGRect]()
 
     init() {
         textures.totalCostLimit = 16 * 1024 * 1024
@@ -170,6 +172,7 @@ final class Renderer {
     func draw(_ context: CGContext, in bounds: CGRect) -> Bool {
         guard let ptr = rg_data(), let background else { return false }
         let bytes = UnsafeRawBufferPointer(start: ptr, count: Int(rg_size()))
+        films.removeAll(keepingCapacity: true)
         context.setFillColor(background.cgColor)
         context.fill(bounds)
         var i = 4
@@ -243,6 +246,14 @@ final class Renderer {
                 context.translateBy(x: dst.minX, y: dst.maxY)
                 context.scaleBy(x: 1, y: -1)
                 context.draw(image, in: CGRect(origin: .zero, size: dst.size))
+            case 8:
+                // A hole. The picture of the film lies under this view.
+                films[cmd.word(22)] = cmd.rect(16)
+                context.addPath(cmd.path())
+                context.clip()
+                context.setBlendMode(.destinationOut)
+                context.setFillColor(gray: 0, alpha: cmd.f(20))
+                context.fill(cmd.rect(16))
             default: return false
             }
         }
