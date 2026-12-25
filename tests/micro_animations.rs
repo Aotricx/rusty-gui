@@ -432,3 +432,19 @@ fn reduced_motion_applies_even_before_the_next_hover_tick() {
     assert!(!button.handle_event(&enter, &ctx).request_tick);
     idle(&mut button, &ctx);
 }
+
+#[test]
+fn a_disabled_choice_leaves_the_surface_behind_it_alone() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        let ctx = context(&t);
+        let choices: [Box<dyn Widget>; 3] = [
+            Box::new(Switch::new("").with_disabled(true)),
+            Box::new(Checkbox::new("").with_disabled(true)),
+            Box::new(Radio::new("").with_disabled(true)),
+        ];
+        for mut choice in choices {
+            let pix = render(choice.as_mut(), &ctx);
+            assert_eq!(pix.pixel(40, 112), t.palette.surface);
+        }
+    }
+}
