@@ -71,7 +71,7 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         rg_clip:()=>1<<21,rg_clip_size:()=>clip,
         rg_event(kind,x,y,a,b,mods){
             const text=new TextDecoder().decode(new Uint8Array(memory.buffer,8,length));
-            events.push({kind,mods,length,text});length=0;return reply(kind);
+            events.push({kind,mods,length,text});length=0;return reply(kind,x,y);
         },
         ...extra
     };
@@ -374,6 +374,28 @@ test('a new line in a field that a screen reader reads stands there before the n
     assert.equal(f.editor.value,'Hello');
     f.editor.handlers.beforeinput({isTrusted:true,inputType:'insertParagraph',cancelable:true,preventDefault(){}});
     assert.equal(f.editor.value,'Hello\n');
+});
+
+test('dictation that corrects a word leaves the caret behind all of it, and a wheel over the elements scrolls', async t => {
+    const words=new TextEncoder().encode('add too tests');
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1,{role:'TextBox',label:'City',focused:true})]));
+    const sent=[];
+    const f=await fixture(t,(kind,x,y)=>{sent.push([kind,x,y]);return 0;},{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length,
+        rg_document:()=>1<<19,rg_document_size:()=>words.length,rg_selection:()=>-1
+    },snapshot);
+    new Uint8Array(f.memory.buffer,1<<19,words.length).set(words);
+    const el=f.tree.childNodes[0];
+    el.after=()=>{};
+    el.handlers.click({isTrusted:true,target:el});
+    Object.assign(f.editor,{value:'add two tests',selectionStart:13,selectionEnd:13});
+    sent.length=0;
+    f.editor.handlers.input({isTrusted:true});
+    assert.deepEqual(sent.map(([kind,x,y])=>kind===34?[kind,x,y]:[kind]),[[34,5,6],[9],[34,13,13]]);
+    sent.length=0;
+    f.tree.handlers.wheel({isTrusted:true,clientX:5,clientY:5,deltaX:0,deltaY:30,preventDefault(){}});
+    assert.ok(sent.some(([kind])=>kind===4));
 });
 
 test('trustedInput also covers synthetic events on mirrored nodes', async t => {

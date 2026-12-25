@@ -383,6 +383,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         send(34,from,was.length-end);
         if(now.length-end>from)text(now.slice(from,now.length-end));
         else if(was.length-end>from)key(7,'Backspace');
+        // Only a part of a word may have changed, and the caret stands behind all of it.
+        const {selectionStart:at,selectionEnd:to}=editor;
+        if(at!==now.length-end||to!==at)send(34,at,to);
         heard=shared=now;
     }
     // The editor holds the text for a reader. What comes next is put into it, so it has to be right.
@@ -546,7 +549,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag?.wait){if(hold(drag))e.preventDefault();return;}
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
     });
-    on(canvas,'wheel',e=>{
+    for(const under of [canvas,tree])on(under,'wheel',e=>{
         if(e.ctrlKey)return; // preserve browser zoom
         const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight/zoomY:1/zoomY;
         if(!wheelEnd)send(5,x,y);
