@@ -38,7 +38,7 @@ impl NumberSize {
 ///
 /// Every digit takes the shorter way in the direction the number moves, and only digits that
 /// change move at all. A number that stands still asks for no frames. With reduced motion the
-/// new number is simply there.
+/// new number is simply there. One that is wider than its place is written smaller.
 ///
 /// ```
 /// use rusty_gui::AnimatedNumber;
@@ -72,6 +72,8 @@ pub struct AnimatedNumber {
     old_places: usize,
     motion: bool,
     visible: bool,
+    /// How much smaller it is written to fit its place, one when it is not.
+    fit: f32,
 }
 impl AnimatedNumber {
     /// Shows `value` without decimals. A value that is not finite counts as zero.
@@ -96,6 +98,7 @@ impl AnimatedNumber {
             old_places: 0,
             motion: true,
             visible: true,
+            fit: 1.,
         };
         number.arrive();
         number
@@ -196,7 +199,12 @@ impl AnimatedNumber {
     fn write(&mut self) {
         let number = write_number(self.value, self.decimals, self.signs);
         self.text.clear();
-        for part in [&self.prefix, &number, &self.suffix] {
+        // The minus stands before a currency: −$12, not $−12.
+        let (sign, number) = match number.strip_prefix('\u{2212}') {
+            Some(rest) => ("\u{2212}", rest),
+            None => ("", number.as_str()),
+        };
+        for part in [sign, &self.prefix, number, &self.suffix] {
             self.text.push_str(part);
         }
         self.places = digits(&self.text).count().min(PLACES);
@@ -214,8 +222,7 @@ impl AnimatedNumber {
             && self.visible
             && (self.grown < 1. || self.wheels[..self.places].iter().any(|(a, b)| a != b))
     }
-    fn width(&self, t: &Theme) -> f32 {
-        let size = self.size.px(t);
+    fn width(&self, size: f32) -> f32 {
         let digit = self.digit(size);
         let mut buffer = [0; 4];
         (self.text.chars())
@@ -256,10 +263,22 @@ impl Widget for AnimatedNumber {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let size = self.size.px(ctx.theme);
-        c.constrain(Size::new(self.width(ctx.theme), font::line_height(size)))
+        c.constrain(Size::new(self.width(size), font::line_height(size)))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        // Smaller in a narrow place. With digits cut off it would be another number.
+        let size = self.size.px(ctx.theme);
+        let least = (12. / size).min(1.);
+        self.fit = 1.;
+        // Letters do not shrink evenly, so once is not always enough.
+        for _ in 0..4 {
+            let wide = self.width(size * self.fit);
+            if wide <= r.width || self.fit <= least {
+                break;
+            }
+            self.fit = (self.fit * r.width / wide * 0.995).max(least);
+        }
         self.visible = is_visible(r);
         self.motion = !ctx.theme.motion.reduced;
         let p = &ctx.theme.palette;
@@ -282,7 +301,7 @@ impl Widget for AnimatedNumber {
         if r.is_empty() || c.current_clip().intersection(&r).is_none() {
             return;
         }
-        let size = self.size.px(t);
+        let size = self.size.px(t) * self.fit;
         let line = font::line_height(size);
         let cell = self.digit(size);
         let top = r.y + (r.height - line) * 0.5;
