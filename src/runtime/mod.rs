@@ -51,3 +51,11 @@ pub use subscription::{
 pub use task::{AbortHandle, BoxFuture, Task, TaskSender};
 pub use timer::{ReadyTimer, TimerId, TimerQueue, TimerThread};
 pub use worker::BlockingPool;
+
+// The last owner may be the callback running on this very thread. It will leave
+// the loop on return because shutdown already set the stop flag.
+fn join_other_thread(handle: std::thread::JoinHandle<()>) {
+    if handle.thread().id() != std::thread::current().id() {
+        let _ = handle.join();
+    }
+}

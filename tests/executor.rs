@@ -584,3 +584,61 @@ fn executor_and_blocking_pool_drop_cleanly_without_hanging() {
         "executor and pool drop should join promptly"
     );
 }
+
+#[test]
+fn a_stopped_timer_rejects_late_requests() {
+    use rusty_gui::runtime::TimerId;
+    let timer = TimerThread::new();
+    timer.shutdown();
+    let delay = Duration::from_secs(1);
+    assert_eq!(timer.schedule_after(delay, |_| {}), TimerId::DISABLED);
+    assert_eq!(
+        timer.schedule_repeating(Instant::now(), delay, |_| true),
+        TimerId::DISABLED
+    );
+    assert_eq!(timer.active_count(), 0);
+}
+
+#[test]
+fn workers_can_shut_down_their_own_runtime() {
+    let executor = Arc::new(Executor::with_workers(1));
+    let worker = executor.clone();
+    let (done, result) = mpsc::channel();
+    executor.spawn(async move {
+        worker.shutdown();
+        let _ = done.send(());
+    });
+    assert!(result.recv().is_ok());
+
+    let timer = Arc::new(TimerThread::new());
+    let worker = timer.clone();
+    let (done, result) = mpsc::channel();
+    timer.schedule_after(Duration::ZERO, move |_| {
+        worker.shutdown();
+        let _ = done.send(());
+    });
+    assert!(result.recv().is_ok());
+}
+
+#[test]
+fn dropping_a_pending_callback_can_cancel_its_companion_timer() {
+    struct Guard(Arc<TimerThread>, rusty_gui::runtime::TimerId);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.cancel(self.1);
+        }
+    }
+
+    for shutdown in [false, true] {
+        let timer = Arc::new(TimerThread::new());
+        let later = Duration::from_secs(3600);
+        let guard = Guard(timer.clone(), timer.schedule_after(later, |_| {}));
+        let id = timer.schedule_after(later, move |_| drop(guard));
+        if shutdown {
+            timer.shutdown();
+        } else {
+            assert!(timer.cancel(id));
+        }
+        assert_eq!(timer.active_count(), 0);
+    }
+}

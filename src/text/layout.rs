@@ -775,7 +775,8 @@ impl TextLayout {
     /// The parts that `range` has on visual line `line`, from left to right. Each is drawn, filled
     /// and underlined on its own, because a range of bytes can stand in several places where text
     /// from left to right meets text from right to left. In other text there is one part, and the
-    /// text of it is the slice itself.
+    /// text of it is the slice itself. An endpoint inside a UTF-8 character expands
+    /// to include the whole grapheme.
     #[must_use]
     pub fn pieces(&self, line: usize, range: Range<usize>) -> Vec<TextPiece<'_>> {
         let Some(row) = self.lines.get(line) else {
@@ -784,6 +785,13 @@ impl TextLayout {
         let range = range.start.max(row.range.start)..range.end.min(row.range.end);
         if range.start >= range.end {
             return Vec::new();
+        }
+        let mut range = range;
+        if !self.text.is_char_boundary(range.start) {
+            range.start = row.range.start + self.stops[line][self.column(line, range.start)].0;
+        }
+        if !self.text.is_char_boundary(range.end) {
+            range.end = row.range.start + self.stops[line][self.column(line, range.end) + 1].0;
         }
         let Some(mixed) = &self.mixed[line] else {
             let x = self.x_for_byte(line, range.start);
@@ -991,7 +999,7 @@ impl TextLayout {
         let first = visible
             .start
             .max(self.line_index_for_position(TextPosition::at(start)));
-        for i in first..visible.end {
+        for i in first..visible.end.min(self.lines.len()) {
             let line = &self.lines[i];
             let l_start = line.range.start;
             let l_end = line.range.end;

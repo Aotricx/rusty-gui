@@ -486,3 +486,65 @@ fn a_reader_still_knows_which_control_has_the_keyboard_when_the_drawing_is_kept(
     }
     assert!(h.widget.times_reused() > 0, "nothing was kept");
 }
+
+#[test]
+fn an_open_list_in_a_kept_panel_stays_in_the_window() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut panel = Kept::new(PickList::new(["One", "Two", "Three"]));
+            let ctx = UiContext {
+                theme: &theme,
+                focused: Some(panel.id()),
+                scale_factor: 2.,
+                compact,
+                focus_visible: true,
+            };
+            let trigger = Rect::new(24., 270., 210., ctx.control_height());
+            let large = Rect::new(0., 0., 390., 640.);
+            let small = Rect::new(0., 0., 390., 360.);
+            overlay::with_window_viewport(large, || {
+                panel.layout(trigger, &ctx);
+                panel.handle_event(
+                    &Event::KeyDown {
+                        key: Key::ArrowDown,
+                        keypad: false,
+                        modifiers: Modifiers::default(),
+                    },
+                    &ctx,
+                );
+                let open = panel.layout(trigger, &ctx);
+                assert!(open.children[0].bounds.y > trigger.bottom());
+            });
+            // A software keyboard leaves the trigger in place but covers the menu.
+            overlay::with_window_viewport(small, || {
+                let open = panel.layout(trigger, &ctx);
+                assert!(open.children[0].bounds.bottom() < trigger.y);
+                assert!(probe::audit_tree(&open, small, compact).is_empty());
+            });
+        }
+    }
+}
+
+#[test]
+fn revealing_a_kept_waveform_resumes_its_animation() {
+    let mut wave = Waveform::new();
+    wave.set_level(0.7);
+    let mut panel = Kept::new(wave);
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 2.,
+        compact: false,
+        focus_visible: false,
+    };
+    let bounds = Rect::new(20., 90., 200., 48.);
+    overlay::with_visible_area(Rect::new(0., 0., 320., 80.), || {
+        panel.layout(bounds, &ctx);
+        assert!(!panel.wants_tick());
+    });
+    overlay::with_visible_area(Rect::new(0., 0., 320., 200.), || {
+        panel.layout(bounds, &ctx);
+        assert!(panel.wants_tick());
+    });
+}

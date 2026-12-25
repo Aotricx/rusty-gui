@@ -406,16 +406,9 @@ impl CompanionCrew {
     fn note_height(ctx: &UiContext<'_>) -> f32 {
         font::line_height(ctx.theme.type_scale.label) + ctx.theme.spacing.s2
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            ctx.theme.spacing.s1
-        }
-    }
     fn plan(&self, origin: Point, width: f32, ctx: &UiContext<'_>) -> (Vec<Rect>, Size) {
         let cell = Self::cell(ctx);
-        let gap = Self::gap(ctx);
+        let gap = crate::widgets::option_gap(ctx);
         let n = self.places.len();
         if n == 0 {
             return (

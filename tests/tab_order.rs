@@ -474,3 +474,17 @@ fn a_roving_group_keeps_its_member_across_a_rebuild() {
     press(&mut h, Key::Tab, true);
     assert_eq!(focused_label(&h).as_deref(), Some("t2"));
 }
+
+#[test]
+fn moving_an_action_between_toolbars_removes_its_old_arrow_stop() {
+    let mut f = grouped();
+    f.focus(id(3));
+    f.define_group(id(200), GroupOrientation::Vertical);
+    f.add_to_group(id(3), id(200));
+    f.add_to_group(id(5), id(200));
+    assert_eq!(order(&mut f), [1, 2, 3, 6]);
+    f.focus(id(2));
+    assert_eq!(f.group_key(Key::ArrowRight), Some(id(4)));
+    assert_eq!(f.tab_next(), Some(id(3)));
+    assert_eq!(f.group_key(Key::ArrowDown), Some(id(5)));
+}

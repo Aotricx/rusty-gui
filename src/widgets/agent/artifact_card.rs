@@ -207,7 +207,8 @@ impl ArtifactCard {
         self.copier.set(clipboard);
         self
     }
-    /// Sets the preview height in logical pixels (default: eight spacing steps of 32).
+    /// Sets the preview height in logical pixels. On an unbounded compact page
+    /// text and tables grow past this minimum to scroll with the page.
     #[must_use]
     pub fn with_preview_height(mut self, height: f32) -> Self {
         self.preview_height = height.max(0.);
@@ -343,9 +344,22 @@ impl Widget for ArtifactCard {
         let s = ctx.theme.spacing;
         let width = (s.s8 * 14.).clamp(c.min_width, c.max_width);
         let (_, height) = self.header(Rect::new(0., 0., width, 0.), ctx);
+        let mut preview = self.preview_h(ctx);
+        if ctx.compact && !c.max_height.is_finite() {
+            let inner = (width - 2. * s.s1 - s.s6).max(0.);
+            let natural = match &self.preview {
+                Preview::Markdown(view) => view.natural_height(inner, ctx),
+                Preview::Other(_) if self.kind == ArtifactKind::Image => preview,
+                Preview::Other(view) => {
+                    let limits = Constraints::loose(Size::new(inner, f32::INFINITY));
+                    view.measure(limits, ctx).height
+                }
+            };
+            preview = preview.max(natural.ceil());
+        }
         c.constrain(Size::new(
             width,
-            s.s1 * 2. + s.s2 + height + s.s2 + self.preview_h(ctx) + s.s3,
+            s.s1 * 2. + s.s2 + height + s.s2 + preview + s.s3,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {

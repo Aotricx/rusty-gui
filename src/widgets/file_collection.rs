@@ -171,6 +171,48 @@ impl FileCollection {
     pub fn take_opened(&mut self) -> Option<usize> {
         self.opened.take()
     }
+    fn metrics(&self, r: Rect, ctx: &UiContext<'_>) -> (Rect, usize, f32) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let header = if self.layout == FileLayout::List {
+            t.control_heights.md
+        } else {
+            0.
+        };
+        let body = Rect::new(r.x, r.y + header, r.width, (r.height - header).max(0.));
+        let viewport = body.inset(Insets::symmetric(s.s2, t.focus_offset + t.focus_width));
+        let mut cols = 1;
+        let height = match self.layout {
+            FileLayout::Grid => {
+                let cell = s.s8 * 3. + s.s4;
+                cols = (((viewport.width + s.touch_gap) / (cell + s.touch_gap)).floor() as usize)
+                    .max(1);
+                s.s2 + s.s8 * 2.
+                    + s.s1_5
+                    + font::line_height(t.type_scale.copy)
+                    + s.s0_5
+                    + font::line_height(t.type_scale.meta)
+                    + s.s1
+            }
+            FileLayout::List => {
+                if Columns::new(viewport, t).modified.is_none() {
+                    t.control_heights.touch
+                } else {
+                    ctx.control_height().max(t.control_heights.lg)
+                }
+            }
+        };
+        (viewport, cols, height)
+    }
+
+    pub(super) fn content_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        let r = Rect::new(0., 0., width, 0.);
+        let (viewport, cols, height) = self.metrics(r, ctx);
+        let rows = self.items.len().div_ceil(cols);
+        let inset = ctx.theme.focus_offset + ctx.theme.focus_width;
+        viewport.y + RowList::height(rows, height, ctx.theme.spacing.touch_gap) + inset
+    }
+
     fn rows(&self) -> usize {
         self.items.len().div_ceil(self.cols)
     }
@@ -406,39 +448,13 @@ impl Widget for FileCollection {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
         let s = t.spacing;
-        let header = if self.layout == FileLayout::List {
-            t.control_heights.md
-        } else {
-            0.
-        };
-        let body = Rect::new(r.x, r.y + header, r.width, (r.height - header).max(0.));
-        let viewport = body.inset(Insets::symmetric(s.s2, t.focus_offset + t.focus_width));
+        let (viewport, cols, height) = self.metrics(r, ctx);
         let old = (self.list.bounds.size(), self.height, self.cols);
         self.bounds = r;
         self.list.bounds = viewport;
         self.list.gap = s.touch_gap;
-        self.cols = 1;
-        self.height = match self.layout {
-            FileLayout::Grid => {
-                let cell = s.s8 * 3. + s.s4;
-                self.cols = (((viewport.width + self.list.gap) / (cell + self.list.gap)).floor()
-                    as usize)
-                    .max(1);
-                s.s2 + s.s8 * 2.
-                    + s.s1_5
-                    + font::line_height(t.type_scale.copy)
-                    + s.s0_5
-                    + font::line_height(t.type_scale.meta)
-                    + s.s1
-            }
-            FileLayout::List => {
-                if Columns::new(viewport, t).modified.is_none() {
-                    t.control_heights.touch
-                } else {
-                    ctx.control_height().max(t.control_heights.lg)
-                }
-            }
-        };
+        self.cols = cols;
+        self.height = height;
         if self.reveal || old != (viewport.size(), self.height, self.cols) {
             self.reveal_selection();
         }

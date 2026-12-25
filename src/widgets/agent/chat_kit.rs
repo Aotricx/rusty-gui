@@ -25,13 +25,7 @@ pub(super) fn child_ctx<'a>(
 }
 
 /// Minimum gap between adjacent interactive targets.
-pub(super) fn gap(ctx: &UiContext<'_>) -> f32 {
-    if ctx.compact {
-        ctx.theme.spacing.touch_gap
-    } else {
-        ctx.theme.spacing.s1
-    }
-}
+pub(super) use crate::widgets::option_gap as gap;
 
 /// Width of `text` at `size`.
 pub(super) fn text_w(text: &str, size: f32, weight: FontWeight) -> f32 {

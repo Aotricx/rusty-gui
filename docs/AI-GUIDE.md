@@ -447,7 +447,8 @@ let node = panel.layout(rect, ctx);           // the kept one, if nothing change
 panel.paint(canvas, ctx);                     // the same drawing again, moved if it moved
 ```
 
-- It notices theme, scale, compact mode, size, focus, fonts, language and animations itself. Every event makes the panel anew, except ticks and pointer moves that it answered without `needs_repaint`.
+- It notices theme, scale, compact mode, size, visibility, focus, fonts, language and animations itself. Every event makes the panel anew, except ticks and pointer moves that it answered without `needs_repaint`.
+- While a panel has an open overlay it lays out and draws afresh so the popup follows its trigger and fits above the keyboard.
 - The revision must change with **everything the panel reads from outside**: a shared model, a channel, a clock. If you cannot name it all, let one number change with every unknown cause, so that the panel is made anew once too often and never too rarely.
 - Change the widget through `edit()`, which also makes the next frame anew.
 - Work that `layout` does on the side, such as reading a channel, does not happen while the layout is kept. Wake the panel with a new revision when there is something to read.

@@ -24,7 +24,7 @@ pub(super) fn recurring_deadline(now: Instant, interval: Duration) -> Option<Ins
 pub struct TimerId(pub u64);
 
 impl TimerId {
-    /// No timer was armed because the requested delay was unrepresentable or interval zero.
+    /// No timer was armed because the timer stopped, the delay overflowed or the interval was zero.
     pub const DISABLED: Self = Self(0);
 }
 
@@ -439,24 +439,7 @@ impl TimerThread {
         deadline: Instant,
         callback: impl FnOnce(Instant) + Send + 'static,
     ) -> TimerId {
-        let (id, should_wake) = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let prev_earliest = state.queue.next_deadline();
-            let id = state.queue.schedule_at(deadline, callback);
-            let earlier = match prev_earliest {
-                None => true,
-                Some(prev) => deadline < prev,
-            };
-            (id, earlier)
-        };
-        if should_wake {
-            self.inner.wakeup.notify_one();
-        }
-        id
+        self.schedule(deadline, |queue| queue.schedule_at(deadline, callback))
     }
 
     /// Schedules a repeating callback starting at `first_deadline` every `interval`.
@@ -466,19 +449,30 @@ impl TimerThread {
         interval: Duration,
         callback: impl FnMut(Instant) -> bool + Send + 'static,
     ) -> TimerId {
+        self.schedule(first_deadline, |queue| {
+            queue.schedule_repeating(first_deadline, interval, callback)
+        })
+    }
+
+    fn schedule(
+        &self,
+        deadline: Instant,
+        register: impl FnOnce(&mut TimerQueue) -> TimerId,
+    ) -> TimerId {
         let (id, should_wake) = {
             let mut state = self
                 .inner
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            if self.inner.stopping.load(Ordering::Acquire) {
+                return TimerId::DISABLED;
+            }
             let prev_earliest = state.queue.next_deadline();
-            let id = state
-                .queue
-                .schedule_repeating(first_deadline, interval, callback);
+            let id = register(&mut state.queue);
             let earlier = match prev_earliest {
                 None => true,
-                Some(prev) => first_deadline < prev,
+                Some(prev) => deadline < prev,
             };
             (id, earlier)
         };
@@ -495,11 +489,13 @@ impl TimerThread {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let removed = state.queue.cancel(id);
-        if !removed && state.in_flight_repeating.contains(&id) {
+        // A callback can own a guard that cancels another timer on drop.
+        let payload = state.queue.payloads.remove(&id);
+        if payload.is_none() && state.in_flight_repeating.contains(&id) {
             state.cancelled_in_flight.insert(id);
         }
-        removed
+        drop(state);
+        payload.is_some()
     }
 
     /// Returns the number of currently active pending timers.
@@ -513,20 +509,21 @@ impl TimerThread {
             .len()
     }
 
-    /// Stops the timer thread and joins it cleanly without waiting for pending future deadlines.
+    /// Stops the timer and joins its thread unless called from a timer callback.
     pub fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
-        {
+        let pending = {
             let mut state = self
                 .inner
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            state.queue.clear();
             state.in_flight_repeating.clear();
             state.cancelled_in_flight.clear();
-        }
+            std::mem::take(&mut state.queue)
+        };
         self.inner.wakeup.notify_all();
+        drop(pending);
 
         let handle = self
             .handle
@@ -534,7 +531,7 @@ impl TimerThread {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(h) = handle {
-            let _ = h.join();
+            super::join_other_thread(h);
         }
     }
 }
@@ -704,10 +701,14 @@ impl TimerBackend {
     pub(crate) fn cancel(&self, id: TimerId) -> bool {
         match self {
             Self::Threaded(thread) => thread.cancel(id),
-            Self::Deterministic(queue) => queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .cancel(id),
+            Self::Deterministic(queue) => {
+                let payload = queue
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .payloads
+                    .remove(&id);
+                payload.is_some()
+            }
         }
     }
 

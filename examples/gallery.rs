@@ -1087,14 +1087,26 @@ impl Panel {
                     let mut c = constraints;
                     // The selector has its own roving Tab stops and scrolls the
                     // active group into view when the complete grid cannot fit.
-                    if widget.id() == samples.selector.id() {
+                    // A finger scrolls the whole page. Keep the bounded viewport
+                    // for keyboard traversal, including the final Reset stop.
+                    if widget.id() == samples.selector.id()
+                        && (!ctx.compact || (ctx.focus_visible && ctx.focused.is_some()))
+                    {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
                     if matches!(item, Item::Browser(_)) || widget.id() == samples.media.paper.id() {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
-                        c.max_height =
-                            (viewport_height - 2. * s.s5).max(t.control_heights.touch * 12.);
+                        let available = viewport_height - 2. * s.s5;
+                        let minimum = t.control_heights.touch * 12.;
+                        // On shorter phones the header already has to scroll.
+                        // Give the file grid room to move with the page.
+                        if !ctx.compact
+                            || available + s.s5 >= minimum
+                            || !matches!(item, Item::Browser(_))
+                        {
+                            c.max_height = available.max(minimum);
+                        }
                     }
                     widget.measure(c, ctx)
                 })

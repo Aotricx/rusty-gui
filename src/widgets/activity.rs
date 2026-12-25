@@ -525,15 +525,8 @@ impl ActivityRail {
     pub fn take_stop_requested(&mut self) -> bool {
         std::mem::take(&mut self.requested)
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            ctx.theme.spacing.s1
-        }
-    }
     fn pitch(ctx: &UiContext<'_>) -> f32 {
-        ctx.control_height() + Self::gap(ctx)
+        ctx.control_height() + super::option_gap(ctx)
     }
     fn extra(&self, t: &Theme) -> f32 {
         self.expanded.map_or(0., |i| {

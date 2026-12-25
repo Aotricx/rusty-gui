@@ -288,11 +288,14 @@ impl Paragraph {
     }
 
     /// The parts of `line`, a range of the paragraph `text` that is shown on one line, from the
-    /// left edge to the right one.
+    /// left edge to the right one. Returns no runs for an invalid UTF-8 range.
     #[must_use]
     pub fn runs(&self, text: &str, line: Range<usize>) -> Vec<LevelRun> {
         // Rule L1: white space at the end of a line goes to the end the paragraph has.
-        let shown = text[line.clone()]
+        let Some(slice) = text.get(line.clone()) else {
+            return Vec::new();
+        };
+        let shown = slice
             .trim_end_matches(|c: char| {
                 let class = class_of(c);
                 class.is_removed() || class.opens_isolate() || matches!(class, WS | PDI | S | B)

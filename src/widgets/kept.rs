@@ -21,7 +21,8 @@ use std::cell::{Cell, Ref, RefCell};
 ///
 /// Both are used again while all of this holds, and made anew otherwise:
 ///
-/// * its rectangle, theme, scale, compact mode, focus, fonts and language are the same;
+/// * its size, visible part, theme, scale, compact mode, focus, fonts and language are the same;
+/// * it has no open overlay, whose place also depends on the window;
 /// * no event reached it, except ticks and pointer moves it left alone;
 /// * it is not animating ([`Widget::wants_tick`]), and was not in the frame before;
 /// * nobody called [`Self::invalidate`] or [`Self::edit`];
@@ -94,6 +95,17 @@ struct Laid {
     revision: u64,
     bounds: Rect,
     node: LayoutNode,
+    visible: Rect,
+}
+
+// Visibility is a layout input. A scroll area can change it without moving its
+// child, and a panel can move under a stationary clip. Compare in panel space.
+fn visible_part(bounds: Rect) -> Rect {
+    let area = crate::overlay::visible_area().unwrap_or(bounds);
+    match bounds.intersection(&area) {
+        Some(r) => Rect::new(r.x - bounds.x, r.y - bounds.y, r.width, r.height),
+        None => Rect::ZERO,
+    }
 }
 
 #[derive(Debug)]
@@ -187,6 +199,7 @@ impl<W: Widget> Kept<W> {
             kept.revision == self.revision
                 && kept.bounds.width == bounds.width
                 && kept.bounds.height == bounds.height
+                && kept.visible == visible_part(bounds)
                 && kept.seen.is(ctx)
         }) && !self.inner.borrow().wants_tick()
     }
@@ -199,7 +212,9 @@ impl<W: Widget> Kept<W> {
         let inner = self.inner.get_mut();
         let node = inner.layout(bounds, ctx);
         reuse::count(|s| s.layouts_computed += 1);
-        if mode.enabled && !inner.wants_tick() {
+        // A menu may need to flip even when the trigger stayed put. Its layer also
+        // needs the actual hit rectangles after a move, not a translated picture.
+        if mode.enabled && !inner.wants_tick() && !node.has_overlay(false) {
             self.laid = Some(Laid {
                 seen: Seen {
                     theme: ctx.theme.clone(),
@@ -208,6 +223,7 @@ impl<W: Widget> Kept<W> {
                 revision: self.revision,
                 bounds,
                 node: node.clone(),
+                visible: visible_part(bounds),
             });
         }
         node

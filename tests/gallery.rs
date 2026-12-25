@@ -977,3 +977,47 @@ fn a_held_finger_opens_the_commands_of_the_card_below_it() {
     let root = host.layout();
     assert!(opened && find(&root, "Favorite").is_some(), "held {held}");
 }
+
+fn compact_scroll_over(section: &str, label: &str) {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for width in [320, 390] {
+            let mut host = mount(section, mode, true);
+            host.width = width;
+            host.height = 540;
+            let top = bounds(&mut host, label).y;
+            scroll(&mut host, (top - 380.).max(0.));
+            let before = bounds(&mut host, label);
+            let pos = Point::new(before.center().x, before.y + 80.);
+            assert!(host.viewport().contains(pos), "{label}: {before:?}");
+            host.dispatch(&Event::Scroll {
+                pos,
+                delta_y: 48.,
+                delta_x: 0.,
+                modifiers: Modifiers::default(),
+            });
+            let after = bounds(&mut host, label);
+            assert!(after.y < before.y, "{label} trapped the scroll at {width}");
+            assert!(host.audit().is_empty(), "{:?}", host.audit());
+        }
+    }
+}
+
+#[test]
+fn compact_theme_choices_scroll_with_the_page() {
+    compact_scroll_over("themes", "ThemeSelector");
+}
+
+#[test]
+fn compact_mail_scrolls_with_the_page() {
+    compact_scroll_over("email", "MarkdownView");
+}
+
+#[test]
+fn compact_station_rows_scroll_with_the_page() {
+    compact_scroll_over("files", "Table");
+}
+
+#[test]
+fn compact_grid_scrolls_with_the_short_page() {
+    compact_scroll_over("browser", "FileCollection");
+}

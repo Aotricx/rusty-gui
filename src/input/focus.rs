@@ -180,15 +180,27 @@ impl FocusManager {
     }
 
     /// Adds a registered control to `group` (document order = call order).
-    /// Ignored when the group was not defined.
+    /// Moves it out of its previous group. Ignored when the new group was not defined.
     pub fn add_to_group(&mut self, id: WidgetId, group: WidgetId) {
-        if let Some(g) = self.groups.get_mut(&group) {
-            if !g.members.contains(&id) {
-                g.members.push(id);
-            }
-            self.member_of.insert(id, group);
-            self.order = None;
+        if !self.groups.contains_key(&group) {
+            return;
         }
+        if let Some(old) = self.member_of.insert(id, group) {
+            if old == group {
+                return;
+            }
+            if let Some(previous) = self.groups.get_mut(&old) {
+                previous.members.retain(|&member| member != id);
+                previous.active = previous.active.filter(|&active| active != id);
+            }
+        }
+        if let Some(g) = self.groups.get_mut(&group) {
+            g.members.push(id);
+            if self.focused == Some(id) {
+                g.active = Some(id);
+            }
+        }
+        self.order = None;
     }
 
     /// Carries each roving group's last focused member over from the registry of the previous
