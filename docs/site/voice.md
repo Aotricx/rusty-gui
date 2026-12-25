@@ -230,9 +230,18 @@ if let Some(to) = captions.take_seek() {
 
 Paint times of a release build on an Apple laptop, for one frame at 2× scale. A display with 120 frames a second leaves 8.3 ms for each.
 
-COST_TABLE
+| Widget | For the graphics card | Software renderer |
+| --- | --- | --- |
+| Orb, 240 px, `Silk` | 0.6 ms | 3.9 ms, speaking 4.6 ms |
+| Orb, 240 px, `Liquid` | 1.2 ms | 4.9 ms, speaking 6.0 ms |
+| Orb, 240 px, `Threads` | 0.5 ms | 5.7 ms, speaking 7.0 ms |
+| Orb, 240 px, `Dust` | 0.04 ms | 3.7 ms, speaking 4.3 ms |
+| Orb, 900 px, `Silk` | 1.4 ms | about 20 ms |
+| Waveform, 48 bars | 0.003 ms | 0.06 ms |
+| Waveform as a line | 0.02 ms | 0.5 ms |
+| Waveform in a circle | 0.002 ms | 0.2 ms |
 
-An orb is one picture and a few shapes, so a window that is drawn by the graphics card only pays the first column. The second column is the software renderer, as in a headless run or on Linux.
+An orb is one picture and a few shapes, so a window that is drawn by the graphics card only pays the first column. The second column is the software renderer, as in a headless run or on Linux. There an orb that fills a screen moves at about 50 frames a second, and a smaller one is the better choice.
 
 ## See it in an example
 
