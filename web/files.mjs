@@ -87,7 +87,15 @@ export function fileStore(page = globalThis) {
         });
         locks.add(free);
         const remove = async () => {
-            await folder.removeEntry(name).catch(() => {});
+            // A browser may hold the file for a moment after its last write. What still stays after
+            // five seconds goes with the next sweep.
+            for (let tries = 50; tries; tries--) {
+                try { await folder.removeEntry(name); break; }
+                catch (error) {
+                    if (error?.name === 'NotFoundError' || tries === 1) break;
+                    await new Promise(again => page.setTimeout(again, 100));
+                }
+            }
             locks.delete(free);
             free();
         };
