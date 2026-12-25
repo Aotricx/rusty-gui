@@ -9,7 +9,7 @@ mod paint;
 use crate::image::decode_png;
 use crate::scene::ImageData;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 /// Largest font file read, in bytes.

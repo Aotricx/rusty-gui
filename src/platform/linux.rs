@@ -1478,6 +1478,7 @@ mod x11 {
         ping: Xid,
         /// Settings of the whole screen, the scale among them.
         resources: Xid,
+        work_area: Xid,
         state: Xid,
         maximized: [Xid; 2],
         fullscreen: Xid,
@@ -1579,6 +1580,7 @@ mod x11 {
                 Ok(Rc::new(Self {
                     ping: atom(c"_NET_WM_PING"),
                     resources: atom(c"RESOURCE_MANAGER"),
+                    work_area: atom(c"_NET_WORKAREA"),
                     state: atom(c"_NET_WM_STATE"),
                     maximized: [
                         atom(c"_NET_WM_STATE_MAXIMIZED_VERT"),
@@ -2943,7 +2945,21 @@ mod x11 {
                     slot.host.update_motion(reduced);
                     if scale != before {
                         slot.rescale(scale)?;
+                        slot.host.dispatch(Event::ScreensChanged);
                     }
+                }
+                return Ok(());
+            }
+            // Desktops write it again for every screen and panel that comes, goes or moves.
+            // SAFETY: the kind says which event it is.
+            let moved = unsafe {
+                event.kind == PROPERTY_NOTIFY
+                    && target == self.conn.root
+                    && event.property.atom == self.conn.work_area
+            };
+            if moved {
+                for slot in &mut self.slots {
+                    slot.host.dispatch(Event::ScreensChanged);
                 }
                 return Ok(());
             }

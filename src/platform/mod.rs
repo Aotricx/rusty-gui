@@ -539,6 +539,7 @@ impl HostInput {
                 Event::FocusGained
                     | Event::Resize(_)
                     | Event::Tick { .. }
+                    | Event::ScreensChanged
                     | Event::Wake
                     | Event::User(_)
             )
