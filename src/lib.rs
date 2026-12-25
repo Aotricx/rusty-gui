@@ -24,6 +24,7 @@ pub mod diagram;
 pub mod diff;
 pub mod error;
 pub mod event;
+pub mod files;
 pub mod font;
 mod font_fallback;
 pub mod geometry;
@@ -42,6 +43,7 @@ pub mod offscreen;
 pub mod overlay;
 pub mod paint;
 mod pairs;
+pub mod pdf;
 pub mod platform;
 pub mod png;
 pub mod prelude;
@@ -146,24 +148,25 @@ pub use widgets::{
     FileChange, FileCollection, FileContent, FileItem, FileLayout, FileNode, FilePreview, FileTree,
     FormRow, Grid, Heatmap, Highlight, HighlightKind, Hover, Icon, IconButton, IconButtonSize,
     IconButtonVariant, IconName, Image, IndicatorSize, IndicatorStyle, InlineCitation, KeyValue,
-    KeyValueItem, Lazy, List, ListRow, ListRowItem, ListVariant, MarkdownView, Meeting, Menu,
-    MenuBar, MenuButton, MenuItem, Message, MessageAction, MessageActionEvent, MessageActions,
-    MessageRole, Meter, MeterPart, ModelOption, ModelPicker, ModelRoute, ModelSelection,
-    ModelSelector, MouseAction, MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState,
-    Overlay, OverlayTone, PageHeader, PaneGrid, PickList, Plan, PlanStep, PointerStyle, Popover,
-    ProgressBar, ProgressRing, ProgressTone, PromptCard, PromptInput, QrCode, Queue, QueueItem,
-    QueueMove, QueueSection, Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile,
-    ReviewLine, RichText, RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable,
-    SearchField, SectionTitle, SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet,
-    SheetSide, SimpleDate, Skeleton, SkeletonText, Slide, SlideDirection, Slider, SortDirection,
-    Sources, Space, Sparkline, SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot,
-    StatusFilter, StatusPill, StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint,
-    Switch, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode,
-    TaskItem, TaskList, Terminal, TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text,
-    TextBox, TextEditor, TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind,
-    ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline,
-    TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition, UptimeStatus,
-    UptimeStrip, UsageLevel, VerticalSlider, VirtualList, VoiceCaption, VoiceEvent, VoiceSession,
+    KeyValueItem, Lazy, List, ListRow, ListRowItem, ListVariant, MarkdownView, MediaPlayer,
+    MediaPlayerEvent, Meeting, Menu, MenuBar, MenuButton, MenuItem, Message, MessageAction,
+    MessageActionEvent, MessageActions, MessageRole, Meter, MeterPart, ModelOption, ModelPicker,
+    ModelRoute, ModelSelection, ModelSelector, MouseAction, MouseArea, Notice, Observation, Opaque,
+    Orb, OrbSize, OrbState, Overlay, OverlayTone, PageHeader, PaneGrid, PdfView, PdfViewEvent,
+    PdfZoom, PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing,
+    ProgressTone, PromptCard, PromptInput, QrCode, Queue, QueueItem, QueueMove, QueueSection,
+    Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText,
+    RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle,
+    SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
+    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline,
+    SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill,
+    StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint, Switch, TabItem, Table,
+    TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal,
+    TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
+    TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
+    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
+    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
+    VirtualList, VoiceCaption, VoiceEvent, VoiceSession,
 };
 // Characters and reactions.
 pub use widgets::{
@@ -180,4 +183,6 @@ mod guide_pages {
     struct Characters;
     #[doc = include_str!("../docs/site/ai-widgets.md")]
     struct AiWidgets;
+    #[doc = include_str!("../docs/site/files-and-media.md")]
+    struct FilesAndMedia;
 }

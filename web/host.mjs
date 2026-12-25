@@ -1,11 +1,13 @@
 // Framework entry. A mount owns one isolated WASM instance, scene and event loop.
 import { renderer, paintings, font } from './scene.mjs';
 import { accessibility } from './access.mjs';
+import { fileStore, fileRequests } from './files.mjs';
+import { mediaStore } from './media.mjs';
 
 let nextHelpId=0;
 // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
 const CHUNK=1<<20, PASTE_LIMIT=16<<20;
-export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false}={}) {
+export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false,files}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
     surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
@@ -31,9 +33,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const ctx=canvas.getContext('2d',{alpha:false});
     if (!ctx) throw Error('Canvas 2D unavailable');
     const measure=document.createElement('canvas').getContext('2d');
+    let letters;
     const encoder=new TextEncoder(), decoder=new TextDecoder();
     const decode=bytes=>decoder.decode(bytes);
-    const pictures=paintings(decode), paint=renderer(ctx,decode,pictures);
+    const pictures=paintings(decode);
+    const ownFiles=!files;
+    files??=fileStore();
+    const answer=(number,ok,data)=>send(30,+ok,0,number,0,0,data);
+    const requested=fileRequests(files,answer), media=mediaStore(files,()=>send(28));
+    const paint=renderer(ctx,decode,{get:pictures.get,film:media.picture});
     let api;
     const string=(ptr,n)=>decode(new Uint8Array(api.memory.buffer,ptr,n));
     let wake, due=Infinity;
@@ -49,12 +57,31 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             measure.font=font(size,face);
             return measure.measureText(string(ptr,len)).width;
         },
+        rg_letter(letter,face,em,left,above,width,height,out) {
+            const text=String.fromCodePoint(letter);
+            if(!out){measure.font=font(em,face);return measure.measureText(text).width;}
+            const paper=letters??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+            Object.assign(paper.canvas,{width,height});
+            paper.font=font(em,face);paper.fillText(text,left,above);
+            const pixels=paper.getImageData(0,0,width,height).data;
+            const covered=new Uint8Array(api.memory.buffer,out,width*height);
+            for(let i=0;i<covered.length;i++)covered[i]=pixels[i*4+3];
+            return paper.measureText(text).width;
+        },
         rg_painting_paint(id,w,h,scale,start,ptr,len) {
             pictures.paint(id,w,h,scale,start,api.memory.buffer,ptr,len,api,systemPalette);
         },
         rg_painting_light:(id,part,wide,high,out)=>
             +pictures.light(id,part,wide,high,new Uint8Array(api.memory.buffer,out,wide*high*4)),
         rg_painting_drop:id=>pictures.drop(id),
+        // The data is copied, since the memory of the module changes before the work is done.
+        rg_request(number,what,id,a,b,ptr,len) {
+            const data=new Uint8Array(api.memory.buffer,ptr,len).slice();
+            if(what!==9)return requested(number,what,id,a,b,data);
+            media.open(id,a,decode(data)).then(()=>answer(number,true,data),
+                error=>answer(number,false,encoder.encode(error.message)));
+        },
+        rg_media:(id,what,value)=>media.act(id,what,value),
         rg_epoch_days:()=>Math.floor(Date.now()/86400000),
         rg_epoch_ms:()=>Date.now(),
         rg_now_ms:()=>performance.now()
@@ -117,7 +144,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     function dispatch(kind,x,y,a,b,mods,text){
         if(disposed)return 0;
         if(text){
-            let bytes=encoder.encode(text);
+            let bytes=typeof text==='string'?encoder.encode(text):text;
             if(kind===23&&bytes.length>CHUNK){
                 if(bytes.length>PASTE_LIMIT)return refuse(kind,bytes.length);
                 for(;bytes.length>CHUNK;bytes=bytes.subarray(CHUNK)){
@@ -344,6 +371,28 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             e.preventDefault();
         }
     });
+    // A browser leaves the page to show a dropped file unless the page takes it.
+    let dragged=false;
+    function dragging(e,phase){
+        const holds=e.dataTransfer?.types??[], own=[...holds].includes('Files');
+        if(!own&&![...holds].includes('text/plain'))return;
+        const taken=send(31,...point(e),phase)&1;
+        if(taken||own)e.preventDefault();
+        e.dataTransfer.dropEffect=taken?'copy':'none';
+    }
+    on(surface,'dragenter',e=>{dragging(e,+dragged);dragged=true;});
+    on(surface,'dragover',e=>dragging(e,1));
+    on(surface,'dragleave',e=>{
+        if(surface.contains(e.relatedTarget))return;
+        dragged=false;send(31,-1,-1,2);
+    });
+    on(surface,'drop',e=>{
+        dragged=false;
+        const rows=files.dropped(e.dataTransfer), words=rows.length?'':e.dataTransfer.getData('text/plain');
+        const data=encoder.encode(JSON.stringify({files:rows,text:words}));
+        const own=[...e.dataTransfer.types??[]].includes('Files');
+        if((send(31,...point(e),3,0,0,data)&1)||own)e.preventDefault();
+    });
     on(surface,'focusin',e=>{if(!surface.contains(e.relatedTarget))send(15);});
     on(surface,'focusout',e=>{if(!surface.contains(e.relatedTarget)){
         if(composition){composition=false;editor.value='';send(13);}
@@ -368,7 +417,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         disposed=true;clearTimeout(wake);events.abort();observer.disconnect();clearTimeout(wheelEnd);
         cancelAnimationFrame(scheduled);cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
-        finally{pictures.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
+        finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
     try {resize();observer.observe(surface);observer.observe(unit);}
     catch(error){try{destroy();}catch{}throw error;}

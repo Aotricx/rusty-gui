@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { checkMedia } from './browser-media.mjs';
 
 const driver = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const [, , directory, ...engines] = process.argv;
@@ -13,7 +14,7 @@ const assets = new Map();
 for (const [contentType, files] of [
     ['text/html', ['index.html', 'site.html']],
     ['text/css', ['site.css', 'gallery.css']],
-    ['text/javascript', ['gallery.mjs', 'host.mjs', 'scene.mjs', 'access.mjs']],
+    ['text/javascript', ['gallery.mjs', 'host.mjs', 'scene.mjs', 'access.mjs', 'files.mjs', 'media.mjs']],
     ['application/wasm', ['portable.wasm']],
 ]) {
     for (const file of files) {
@@ -47,7 +48,7 @@ async function checkLinks(page) {
     const sections = {
         controls: 'Input', themes: 'Style', surfaces: 'Cards', data: 'Data', overlays: 'Layers',
         composers: 'Chat', files: 'Files', calendar: 'Dates', email: 'Mail', runs: 'Runs',
-        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI',
+        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI', media: 'Media',
     };
     async function selected(label) {
         await page.waitForSelector('#gallery[data-ready="true"]');
@@ -91,7 +92,8 @@ async function run(name) {
         await page.exposeFunction('rgViolation', text => errors.push(text));
         await page.addInitScript(() => addEventListener('securitypolicyviolation',
             event => globalThis.rgViolation(event.violatedDirective + ' ' + event.blockedURI)));
-        await page.route('**/*', respond);
+        // Chosen files play from blob: addresses, which WebKit shows to the driver as well.
+        await page.route(url => url.protocol !== 'blob:', respond);
         for (const adaptive of [false, true]) {
             await page.emulateMedia({
                 reducedMotion: adaptive ? 'reduce' : 'no-preference',
@@ -104,6 +106,15 @@ async function run(name) {
             assert.match(result, /^PASS browser gallery/);
         }
         await checkLinks(page);
+        // RG_SHOTS names a folder for pictures of the run.
+        const picture = async step => {
+            if (!process.env.RG_SHOTS) return;
+            // For a picture the driver adds a style of its own, which the policy refuses.
+            const before = errors.length;
+            await page.screenshot({path: join(process.env.RG_SHOTS, name + '-' + step + '.png')});
+            errors.length = before;
+        };
+        await checkMedia(page, base + 'index.html?section=media', picture);
         assert.deepEqual(errors, []);
         console.log(name, 'passed the website form and all gallery deep links');
     } finally {

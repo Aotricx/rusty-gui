@@ -216,7 +216,7 @@ pub fn stylesheet() -> String {
 }
 
 /// Every icon with the name used on the reference page.
-pub const ICONS: [IconName; 49] = [
+pub const ICONS: [IconName; 52] = [
     IconName::Plus,
     IconName::Minus,
     IconName::Close,
@@ -244,6 +244,9 @@ pub const ICONS: [IconName; 49] = [
     IconName::Menu,
     IconName::MoreHorizontal,
     IconName::Play,
+    IconName::Pause,
+    IconName::Volume,
+    IconName::VolumeOff,
     IconName::Stop,
     IconName::Sparkles,
     IconName::Microphone,
@@ -298,6 +301,9 @@ pub const fn icon_name(icon: IconName) -> &'static str {
         IconName::Menu => "Menu",
         IconName::MoreHorizontal => "MoreHorizontal",
         IconName::Play => "Play",
+        IconName::Pause => "Pause",
+        IconName::Volume => "Volume",
+        IconName::VolumeOff => "VolumeOff",
         IconName::Stop => "Stop",
         IconName::Sparkles => "Sparkles",
         IconName::Microphone => "Microphone",

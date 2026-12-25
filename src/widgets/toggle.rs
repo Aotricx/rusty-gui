@@ -237,7 +237,7 @@ fn paint_choice(
     let gap = t.spacing.s2;
     let (ink, bg) = colors(state, ctx);
     state.focus(c, ctx);
-    if state.hovered || state.disabled {
+    if state.hovered && !state.disabled {
         c.fill_rounded_rect(r, CornerRadii::all(t.radii.md), bg);
     }
     let size = indicator_size(kind, ctx);

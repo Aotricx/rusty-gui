@@ -90,6 +90,8 @@ alt: A terminal emulator printing colored output
 caption: `terminal` is a VT100 emulator with 256 and true colors, scrollback, selection and a real shell on a POSIX pseudo-terminal.
 ```
 
+`media_player` plays a film or a sound, and `pdf_view` shows a document. Both take a file, and bring a sample without one. The [guide to files, media and documents](files-and-media.md) has them in the browser as well.
+
 ## Graphics, text and input
 
 ```video
@@ -129,6 +131,8 @@ cargo run --release --example ai_workbench
 cargo run --release --example composable_workspace
 cargo run --release --example terminal
 cargo run --release --example markdown
+cargo run --release --example media_player
+cargo run --release --example pdf_view
 ```
 
 The [gallery](/gallery/) runs in the browser as well. To add an example of your own, give it `--snapshot` and `--light`, audit the layout before saving, and add a test. The [contributor rules](../../AGENTS.md) have the details.

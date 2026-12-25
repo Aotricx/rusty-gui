@@ -23,6 +23,7 @@ mod motion;
 pub mod notify;
 pub mod permissions;
 pub mod pictures;
+pub(crate) mod player;
 pub mod portable;
 pub mod power;
 pub mod process;

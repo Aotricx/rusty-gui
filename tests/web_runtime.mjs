@@ -2,6 +2,8 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 
+// This app plays no media and moves no files, so it must never ask the page for either.
+const unused = (name) => () => assert.fail(`${name} is not used here`);
 let now = 0;
 let next = Infinity;
 let wakes = 0;
@@ -11,6 +13,9 @@ const { instance } = await WebAssembly.instantiate(await readFile(
   rg_now_ms: () => now,
   rg_epoch_days: () => 20000,
   rg_epoch_ms: () => 20000 * 86400000,
+  rg_request: unused("rg_request"),
+  rg_media: unused("rg_media"),
+  rg_letter: unused("rg_letter"),
   rg_wake_after(ms) {
     assert.ok(ms >= 0 && Number.isFinite(ms), "finite wake request");
     wakes += 1;

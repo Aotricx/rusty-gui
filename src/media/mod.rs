@@ -1,4 +1,7 @@
-//! Videos and sounds the system could decode, in files its player does not take.
+//! Playing sound and video, on a computer and in a browser: [`Player`]. A view of it is
+//! [`MediaPlayer`](crate::widgets::MediaPlayer).
+//!
+//! # Files the player of macOS does not take
 //!
 //! The player of macOS (AVFoundation) knows more codecs than files. A Matroska film with H.264
 //! and AAC is refused only because of the file around them. [`rewrap`] moves the coded pictures
@@ -53,7 +56,11 @@ mod matroska;
 mod mov;
 mod mp4;
 mod mux;
+mod player;
 mod source;
+
+pub(crate) use player::Source as PlayerSource;
+pub use player::{Playback, Player, PlayerCommand, PlayerStage, PlayerStatus};
 
 use mux::Mux;
 use source::Source;

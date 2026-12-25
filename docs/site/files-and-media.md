@@ -1,0 +1,113 @@
+# Files, media and documents
+
+Choose a file, read it in parts, play it, show it as a document and save a result. The same Rust runs on macOS, Windows, Linux and in a browser.
+
+```demo
+route: media
+title: Files, media and documents
+size: l
+caption: Running here, in your browser. Choose a film, a sound or a PDF of your own. It stays on your computer.
+```
+
+## Play video and sound
+
+`MediaPlayer` has the picture, a time line, volume, speed and, when the app wants it, a button for full screen. The decoders are those of the system or the browser. The picture is part of the widget, so a menu or a dialog lies over it as over any other.
+
+```rust
+use rusty_gui::{MediaPlayer, files::PickedFile, media::Player};
+
+fn film(file: &PickedFile) -> MediaPlayer {
+    MediaPlayer::open(file.name(), file).with_full_screen()
+}
+fn broadcast() -> MediaPlayer {
+    MediaPlayer::new("Reef radio", Player::open_address("https://media.example.com/reef.mp3")).sound_only()
+}
+```
+
+Space or K plays and pauses, the arrows move by five seconds and change the volume, and M mutes. `take_event()` tells you when the person asks for full screen; the window or the page then does it, and `set_full_screen` tells the player.
+
+| System | Plays |
+| --- | --- |
+| macOS | What AVFoundation plays, and MKV, WebM, AVI and FLV files after the library rewrapped them |
+| Windows | What Media Foundation plays, with the codecs of the Store that are installed |
+| Linux | What GStreamer plays. Without it the player says what to install |
+| Browser | What the browser plays. MP4 with H.264 and AAC, and WebM with VP9 and Opus, work nearly everywhere |
+
+A player of your own, for example for frames that come from another computer, implements `media::Playback`: it takes commands and gives a status and the current picture.
+
+## Show a PDF
+
+`PdfView` reads the file in Rust, in a browser as well, and draws only the pages on the screen.
+
+```rust
+use rusty_gui::{PdfView, PdfViewEvent, files::PickedFile, untrusted::is_safe_web_link};
+
+fn show(file: &PickedFile) -> PdfView {
+    PdfView::open(file)
+}
+fn after_each_event(view: &mut PdfView) {
+    while let Some(event) = view.take_event() {
+        match event {
+            // Somebody else wrote the address. Look at it before you open it.
+            PdfViewEvent::Address(to) if is_safe_web_link(&to) => println!("open {to}"),
+            PdfViewEvent::Failed(why) => println!("{why}"),
+            _ => {}
+        }
+    }
+}
+```
+
+| Keys | |
+| --- | --- |
+| Arrows, Space, Page Up and Down, Home, End | Move |
+| `+` `-` `0` `9` | Larger, smaller, fit the width, fit the page |
+| R | Turn the pages |
+| Tab, Enter | Go through the links and follow one |
+| Command or Ctrl with F, G, A, C | Search, next place, select all, copy |
+
+Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
+
+```rust,no_run
+use rusty_gui::pdf::{PdfDocument, PdfPart};
+
+fn first_page(bytes: Vec<u8>) -> Option<(rusty_gui::image::ImageData, String)> {
+    let document = PdfDocument::open(bytes).ok()?;
+    let part = PdfPart::whole(0, document.page_size(0)?, 2.0);
+    Some((document.draw(part)?, document.text(0)?.text().to_owned()))
+}
+```
+
+When the document lies on another computer, implement `PdfSource`: it gets questions such as "draw this part" or "find this" and answers when it can.
+
+Documents encrypted for a certificate instead of a password do not open. Chinese, Japanese and Korean text whose font is not in the file is only found when the document uses Unicode names for it. Form fields without a picture of their own stay empty.
+
+## Choose, read, save
+
+```rust,no_run
+use rusty_gui::{FileDialog, files::{FileError, PartError, SaveFile, Transfer, TransferOptions}};
+
+/// Call it while a press is handled. Browsers open their dialog only then.
+async fn copy(progress: Transfer) -> Result<(), FileError> {
+    for file in FileDialog::new().choose_files().await? {
+        let to = SaveFile::in_downloads(file.name(), Some(file.size())).await?;
+        // Each part could as well come from your server.
+        let part = |at, len| {
+            let read = file.read(at, len);
+            async move { read.await.map_err(PartError::from) }
+        };
+        progress.receive(&to, file.size(), TransferOptions::default(), part).await?;
+        to.finish().await?;
+    }
+    Ok(())
+}
+```
+
+Keep a clone of the `Transfer` beside the task. `progress()` says how far it is and whether it waits for the connection, `cancel()` ends it and leaves no half file. `Transfer::send` does the same in the other direction. A dropped file is the same `PickedFile`: take it from a `DropZone` with `take_dropped()` and `into_files()`.
+
+| | Chrome, Edge | Firefox | Safari |
+| --- | --- | --- | --- |
+| Ask where to save | Yes | Saves as a download | Saves as a download |
+| A large download without holding it in memory | Yes | Yes | From version 26. Before that it is held in memory |
+| Volume | Yes | Yes | On iPhones only mute. The buttons at the side have the volume |
+
+A page needs `media-src 'self' blob:` in its [policy](../PORTABLE.md#serve-it-with-a-policy) to play a chosen file.

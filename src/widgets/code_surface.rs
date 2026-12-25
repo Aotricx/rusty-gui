@@ -88,6 +88,15 @@ impl ScrollPane {
         self.state.clamp();
     }
 
+    /// Another size of what is shown in the same viewport.
+    pub(super) fn reshape(&mut self, content: Size) {
+        self.state.content_size = Size::new(
+            content.width.max(self.viewport.width),
+            content.height.max(self.viewport.height),
+        );
+        self.state.clamp();
+    }
+
     pub(super) fn offset(&self) -> Point {
         Point::new(self.state.offset_x, self.state.offset_y)
     }

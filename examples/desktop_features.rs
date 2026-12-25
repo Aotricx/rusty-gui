@@ -105,6 +105,7 @@ impl Desktop {
         self.status = match payload {
             DropPayload::Png(bytes) => format!("Received a PNG ({} bytes)", bytes.len()),
             DropPayload::Files(files) => format!("Received {} file(s)", files.len()),
+            DropPayload::Picked(files) => format!("Received {} file(s)", files.len()),
             DropPayload::Text(text) => format!(
                 "Received text  ·  {}",
                 text.lines().next().unwrap_or_default()

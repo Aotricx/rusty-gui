@@ -1,31 +1,14 @@
 //! The Windows Imaging Component. Windows 11 and most Windows 10 come with its WebP decoder. The
 //! one for AVIF is a free extension of the Microsoft Store. Windows Server knows both formats by
 //! name, but has nothing behind the names that could decode them.
+use super::com::{Com, Guid, Hresult, Scope, factory};
 use crate::image::{
     ImageData,
     ImageError::{self, Invalid, TooLarge, Unsupported},
 };
 use std::ffi::c_void;
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 
-type Hresult = i32;
-
-#[repr(C)]
-#[derive(PartialEq)]
-struct Guid(u32, u16, u16, [u8; 8]);
-
-const CLSID_FACTORY: Guid = Guid(
-    0xcaca_f262,
-    0x9370,
-    0x4615,
-    [0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a],
-);
-const IID_FACTORY: Guid = Guid(
-    0xec5e_c8a9,
-    0xc395,
-    0x4314,
-    [0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70],
-);
 /// `GUID_WICPixelFormat32bppRGBA`: straight alpha.
 const RGBA: Guid = Guid(
     0xf5c7_ad2d,
@@ -47,7 +30,6 @@ const CONTAINER_HEIF: Guid = Guid(
     [0xa3, 0x39, 0x50, 0x07, 0x15, 0xb5, 0x76, 0x3f],
 );
 
-const CLSCTX_INPROC_SERVER: u32 = 1;
 const DECODE_ON_DEMAND: u32 = 0;
 const COMPONENT_NOT_FOUND: u32 = 0x8898_2f50;
 const UNKNOWN_FORMAT: u32 = 0x8898_2f07;
@@ -55,18 +37,6 @@ const UNKNOWN_FORMAT: u32 = 0x8898_2f07;
 /// WebP and AVIF file, good or broken.
 const COMPONENT_CANNOT_START: u32 = 0x8898_2f8b;
 
-#[link(name = "ole32")]
-unsafe extern "system" {
-    fn CoInitializeEx(reserved: *const c_void, flags: u32) -> Hresult;
-    fn CoUninitialize();
-    fn CoCreateInstance(
-        class: *const Guid,
-        outer: *mut c_void,
-        context: u32,
-        iid: *const Guid,
-        out: *mut *mut c_void,
-    ) -> Hresult;
-}
 #[link(name = "windowscodecs")]
 unsafe extern "system" {
     fn WICConvertBitmapSource(
@@ -76,62 +46,8 @@ unsafe extern "system" {
     ) -> Hresult;
 }
 
-/// Leaves COM as this thread had it.
-struct Scope(bool);
-impl Scope {
-    fn enter() -> Self {
-        // SAFETY: balanced on drop. A thread with another model keeps it, which works as well.
-        Self(unsafe { CoInitializeEx(null(), 0) } >= 0)
-    }
-}
-impl Drop for Scope {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: once for the successful call above.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
-/// An interface pointer that is released on drop.
-struct Com(*mut c_void);
-impl Com {
-    /// # Safety
-    /// `make` writes an interface pointer when it succeeds.
-    unsafe fn new(make: impl FnOnce(*mut *mut c_void) -> Hresult) -> Result<Self, ImageError> {
-        let mut out = null_mut();
-        let answer = make(&raw mut out);
-        let com = Self(out);
-        ok(answer)?;
-        if out.is_null() { Err(Invalid) } else { Ok(com) }
-    }
-    /// The function at `index` of the table, where `QueryInterface`, `AddRef` and `Release` are 0
-    /// to 2.
-    ///
-    /// # Safety
-    /// `F` is the signature of that function, with the interface first.
-    unsafe fn method<F: Copy>(&self, index: usize) -> F {
-        // SAFETY: a live interface begins with a pointer to its table.
-        unsafe {
-            let table = *self.0.cast::<*const *const c_void>();
-            std::mem::transmute_copy::<*const c_void, F>(&*table.add(index))
-        }
-    }
-}
-impl Drop for Com {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: the one reference this value owns.
-            unsafe {
-                let release: unsafe extern "system" fn(*mut c_void) -> u32 = self.method(2);
-                release(self.0);
-            }
-        }
-    }
-}
-
 /// `Unsupported` when this computer has no working decoder, `Invalid` when the file is at fault.
-fn ok(answer: Hresult) -> Result<(), ImageError> {
+pub(super) fn ok(answer: Hresult) -> Result<(), ImageError> {
     match answer as u32 {
         COMPONENT_NOT_FOUND | UNKNOWN_FORMAT | COMPONENT_CANNOT_START => Err(Unsupported),
         _ if answer < 0 => Err(Invalid),
@@ -164,15 +80,7 @@ pub(super) fn decode(bytes: &[u8], max_pixels: usize) -> Result<ImageData, Image
     // SAFETY: every index and signature is the one of `wincodec.h`. `bytes` outlives the stream,
     // which is released at the end of this function, before `_scope`.
     unsafe {
-        let factory = Com::new(|out| {
-            CoCreateInstance(
-                &CLSID_FACTORY,
-                null_mut(),
-                CLSCTX_INPROC_SERVER,
-                &IID_FACTORY,
-                out,
-            )
-        })?;
+        let factory = factory()?;
         let create_stream: Get = factory.method(14);
         let stream = Com::new(|out| create_stream(factory.0, out))?;
         let from_memory: FromMemory = stream.method(16);

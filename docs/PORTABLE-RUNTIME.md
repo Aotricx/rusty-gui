@@ -31,6 +31,14 @@ Code that uses `offscreen::Painting` also imports these three. The host keeps a 
 
 Draw command 8 puts the canvas on the screen, pixel on pixel.
 
+Code that uses `files`, `media::Player` or `pdf` also imports these. The [portable ABI](../mobile/ABI.md#requests) has their numbers.
+
+| Import | Contract |
+| --- | --- |
+| `rg_request(number, what, id, a: f64, b: f64, ptr, len)` | Begin work on files, or wait, or open a film. Copy the data, return at once and answer later with event 30 |
+| `rg_media(id, what, value: f64) -> f64` | Tell a player what to do, or ask it one number |
+| `rg_letter(letter, face, em, left, above, width, height, out) -> f32` | Paint one letter in a font of the browser, `em` pixels large, on a line `above` pixels below the top, and write how much of each pixel it covers, one byte each. Return its width. Only measure when `out` is 0. A PDF whose fonts are not in the file asks for this |
+
 The supplied host sends event 28 for a runtime wake, including when animation is idle. The driver rechecks deadlines so an early wake cannot fire a timer early. When a turn finishes with nothing ready, it requests only the next deadline. With no remaining deadlines it stops requesting work. Presentation uses the browser's frame clock and only runs for invalidated surfaces.
 
 ## Verification

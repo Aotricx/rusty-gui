@@ -548,7 +548,8 @@ impl Doc {
                                 d,
                             );
                             let ink = if s.disabled {
-                                p.border_strong
+                                // High contrast knows ink and paper only. Pale ink stays ink.
+                                p.muted.with_alpha(0.5)
                             } else if hot {
                                 p.text
                             } else {

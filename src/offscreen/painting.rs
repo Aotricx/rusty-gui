@@ -72,14 +72,12 @@ impl Painting {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            use std::sync::atomic::{AtomicU32, Ordering};
-            static NEXT: AtomicU32 = AtomicU32::new(1);
             Some(Self {
                 size,
                 width,
                 height,
                 scale,
-                id: NEXT.fetch_add(1, Ordering::Relaxed),
+                id: crate::platform::portable::calls::number(),
                 image: RefCell::new(None),
             })
         }

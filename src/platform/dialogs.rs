@@ -323,6 +323,21 @@ impl FileDialog {
         request
     }
 
+    /// [`Self::start`] for the plain result.
+    pub(crate) fn start_with(
+        &self,
+        kind: DialogKind,
+        deliver: impl FnOnce(DialogResult) + Send + 'static,
+    ) {
+        self.start(kind, |event| {
+            deliver(match event.outcome {
+                DialogOutcome::Picked(paths) => Ok(Some(paths)),
+                DialogOutcome::Cancelled => Ok(None),
+                DialogOutcome::Failed(error) => Err(error),
+            });
+        });
+    }
+
     fn start_for(&self, kind: DialogKind, target: &WindowHandle) -> DialogRequestId {
         let target = target.clone();
         self.start(kind, move |event| {
