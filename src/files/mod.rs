@@ -355,6 +355,7 @@ impl PickedFile {
             }
             Origin::Path(_) | Origin::Kept(_) => disk::work(move || {
                 let read = file.path().map(|path| disk::read(path, offset, len));
+                drop(file);
                 done(read.unwrap_or(Err(FileError::Stopped)));
             }),
         }
@@ -482,9 +483,14 @@ impl SaveFile {
             Place::Disk(_) => {
                 let to = self.clone();
                 disk::work(move || {
-                    if let Place::Disk(part) = &to.0.place {
-                        answer.send(lock(part).write(offset, &bytes));
-                    }
+                    let wrote = match &to.0.place {
+                        Place::Disk(part) => lock(part).write(offset, &bytes),
+                        Place::Host(_) => return,
+                    };
+                    // Before the answer: whoever gives up after it is then the last to hold this,
+                    // and nothing stays in the folder.
+                    drop(to);
+                    answer.send(wrote);
                 });
             }
         }
