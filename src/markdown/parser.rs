@@ -22,11 +22,11 @@ pub struct Document {
 /// Horizontal alignment within a table column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
-    /// Leading or unspecified.
+    /// Unspecified, or where the text begins: left, or right for text from right to left.
     Left,
     /// Centered.
     Center,
-    /// Trailing.
+    /// At the right edge.
     Right,
 }
 

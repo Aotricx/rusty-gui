@@ -149,7 +149,7 @@ impl LineLayoutCache {
     }
 
     /// Returns the layout of `text`, shaping it only if it is not cached.
-    /// Identical to [`TextLayout::layout`]. `scale` is the display scale
+    /// Identical to [`TextLayout::layout`], [`TextLayout::aligned`] to `limit`. `scale` is the display scale
     /// factor; it is part of the key so per-scale caches never mix.
     pub fn layout(
         &mut self,
@@ -212,9 +212,8 @@ impl LineLayoutCache {
             }
         }
         self.stats.misses += 1;
-        let layout = Arc::new(TextLayout::styled(
-            text, font_size, weight, wrap, limit, styles,
-        ));
+        let layout = TextLayout::styled(text, font_size, weight, wrap, limit, styles);
+        let layout = Arc::new(layout.aligned());
         if self.current.len() >= self.capacity {
             self.finish_frame();
         }

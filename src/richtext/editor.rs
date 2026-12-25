@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Mark, Marks, Pos, Run};
+use crate::text::segmentation::backspace;
 use crate::text::{next_grapheme, next_word, prev_grapheme, prev_word, word_range_at};
 
 /// An anchor and a head position; the head is the end that moves.
@@ -598,7 +599,7 @@ impl Editor {
             let mut from = if word {
                 prev_word(&text, h.offset)
             } else {
-                prev_grapheme(&text, h.offset)
+                backspace(&text, h.offset)
             };
             // A mention goes as a whole.
             let mut at = 0;

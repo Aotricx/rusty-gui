@@ -9,12 +9,14 @@ use crate::text::TextLayout;
 /// Horizontal alignment of each wrapped line inside its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
-    /// Lines start at the left edge.
+    /// Lines start at the left edge, or at the right one in a paragraph that runs from right to
+    /// left.
     #[default]
     Start,
     /// Lines are centered.
     Center,
-    /// Lines end at the right edge.
+    /// Lines end at the right edge, or at the left one in a paragraph that runs from right to
+    /// left.
     End,
 }
 
@@ -96,6 +98,24 @@ pub fn measure_wrapped(text: &str, font_size: f32, weight: FontWeight, max_width
 }
 
 impl Canvas<'_> {
+    /// Draws [`TextLayout::line_text`] of one line of `layout` in a column whose left edge is at
+    /// `at.x`, with the top of the line at `at.y`. Draw the lines of a layout with this instead of
+    /// [`Canvas::draw_text`]: a line cut out of its paragraph can no longer tell where letters from
+    /// right to left belong. See [`TextLayout::aligned`] for lines that end at the right edge.
+    pub fn draw_text_line(&mut self, layout: &TextLayout, line: usize, at: Point, color: Color) {
+        let (size, weight) = (layout.font_size, layout.weight);
+        let text = layout.line_text(line);
+        if !layout.is_mixed(line) {
+            self.draw_text(text, at, size, weight, color);
+            return;
+        }
+        let start = layout.lines[line].range.start;
+        for piece in layout.pieces(line, start..start + text.len()) {
+            let at = Point::new(at.x + piece.x, at.y);
+            self.draw_text(&piece.text, at, size, weight, color);
+        }
+    }
+
     /// Word-wraps `text` to `rect.width` and draws it aligned inside `rect`, clipped to it.
     /// Returns the rectangle the text block actually occupies (it may be taller than
     /// `rect` when the text overflows; the overflow is clipped, not drawn).
@@ -119,27 +139,25 @@ impl Canvas<'_> {
         };
         let mut widest = 0.0_f32;
         let mut lines = Vec::with_capacity(layout.lines.len());
-        for line in &layout.lines {
+        for (i, line) in layout.lines.iter().enumerate() {
             let content = layout.text()[line.range.clone()].trim_end();
             let w = font::measure_text(content, font_size, weight).width;
             widest = widest.max(w);
-            lines.push((content, w, line.bounds.y));
+            lines.push((i, w, line.bounds.y));
         }
         self.push_clip(rect);
-        for (content, w, y) in &lines {
-            let x = match align {
-                TextAlign::Start => rect.x,
-                TextAlign::Center => rect.x + (rect.width - w) * 0.5,
-                TextAlign::End => rect.right() - w,
-            };
-            self.draw_text(content, Point::new(x, top + y), font_size, weight, color);
+        let place = |line: usize, w: f32| match (align, layout.line_direction(line).is_rtl()) {
+            (TextAlign::Start, false) | (TextAlign::End, true) => rect.x,
+            (TextAlign::Center, _) => rect.x + (rect.width - w) * 0.5,
+            (TextAlign::End, false) | (TextAlign::Start, true) => rect.right() - w,
+        };
+        for &(i, w, y) in &lines {
+            let left = place(i, w) - layout.line_x(i);
+            self.draw_text_line(&layout, i, Point::new(left, top + y), color);
         }
         self.pop_clip();
-        let x = match align {
-            TextAlign::Start => rect.x,
-            TextAlign::Center => rect.x + (rect.width - widest) * 0.5,
-            TextAlign::End => rect.right() - widest,
-        };
+        let x = lines.iter().map(|&(i, w, _)| place(i, w));
+        let x = x.fold(f32::INFINITY, f32::min);
         Rect::new(x, top, widest, block_h)
     }
 

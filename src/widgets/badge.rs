@@ -3,12 +3,12 @@ use super::button::{animate_hover, fast_animation, sample};
 use super::{
     Control,
     card::{child_ctx, focus, full, ink, text_node, width},
-    copy_size, label,
+    copy_size, label, paragraph_line,
 };
 use crate::{
     AccessRole, Animated, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse,
     FontWeight, Insets, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, Theme, UiContext,
-    Widget, WidgetId, WidgetRole, font, text::TextLayout,
+    Widget, WidgetId, WidgetRole, font, text::TextLayout, untrusted::display_text,
 };
 
 /// Semantic emphasis for status surfaces.
@@ -357,7 +357,7 @@ impl Message {
     }
     fn wrap(&self, w: f32, t: &Theme) -> TextLayout {
         TextLayout::wrapped(
-            &self.body,
+            &display_text(&self.body),
             t.type_scale.copy,
             FontWeight::Medium,
             w.max(t.spacing.s1),
@@ -404,14 +404,15 @@ impl Message {
             let r = self.body_rect;
             c.push_clip(r);
             for (i, line) in lines.lines.iter().enumerate() {
-                label(
-                    c,
-                    Rect::new(r.x, r.y + line.bounds.y, r.width, line.bounds.height),
-                    lines.line_text(i),
-                    lines.font_size,
-                    ink(t.palette.muted, bg, t),
-                    center,
-                );
+                let row = Rect::new(r.x, r.y + line.bounds.y, r.width, line.bounds.height);
+                let (text, size) = (lines.line_text(i), lines.font_size);
+                let ink = ink(t.palette.muted, bg, t);
+                if center {
+                    label(c, row, text, size, ink, true);
+                } else {
+                    let side = lines.line_direction(i);
+                    paragraph_line(c, row, text, size, FontWeight::Medium, ink, side);
+                }
             }
             c.pop_clip();
         }

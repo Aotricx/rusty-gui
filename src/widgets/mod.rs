@@ -3,6 +3,8 @@
 use crate::{
     Canvas, Color, CornerRadii, Event, EventResponse, FontWeight, Key, MouseButton, Point, Rect,
     UiContext, WidgetId, font,
+    text::{Direction, TextLayout, bidi},
+    untrusted::display_text,
 };
 
 /// Common state for controls activated by clicking or pressing Enter/Space.
@@ -200,7 +202,18 @@ fn line_label(
         return;
     }
     // Labels name files, tools and hosts: nothing in them may reorder or hide what is read.
-    let text = &*crate::untrusted::display_text(text);
+    label_line(c, r, &display_text(text), size, weight, ink, center);
+}
+
+fn label_line(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    ink: Color,
+    center: bool,
+) {
     let mut measured = font::measure_text(text, size, weight);
     let mut short = String::new();
     let display = if measured.width > r.width + f32::EPSILON * r.right().abs() {
@@ -243,6 +256,36 @@ fn line_label(
         ink,
     );
     c.pop_clip();
+}
+
+/// Draws line `line` of `words` in `row` with an ellipsis, because more lines follow it that are
+/// not shown.
+fn cut_line(c: &mut Canvas<'_>, row: Rect, words: &TextLayout, line: usize, ink: Color) {
+    let (size, weight) = (words.font_size, words.weight);
+    let text = format!("{}\u{2026}", words.line_text(line).trim_end());
+    let side = words.line_direction(line);
+    paragraph_line(c, row, &text, size, weight, ink, side);
+}
+
+/// Like [`line_label`] for a line cut out of a paragraph that starts from `side`.
+fn paragraph_line(
+    c: &mut Canvas<'_>,
+    mut row: Rect,
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    ink: Color,
+    side: Direction,
+) {
+    if !side.is_rtl() && !bidi::has_rtl(text) {
+        return line_label(c, row, text, size, weight, ink, false);
+    }
+    let text = bidi::on_side(&display_text(text), side);
+    if side.is_rtl() {
+        let wide = font::measure_text(&text, size, weight).width;
+        row.x += (row.width - wide).max(0.);
+    }
+    label_line(c, row, &text, size, weight, ink, false);
 }
 
 /// Whether a hosted widget took an accessibility action. A wrapper offers the action to its

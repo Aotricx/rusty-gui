@@ -5,7 +5,9 @@
 use super::{
     Button, ButtonVariant, IconButton, SearchField, TextBox,
     card::focus,
-    code_surface::{Metrics, ScrollPane, metrics, mono, paint_runs, visible, visible_cells},
+    code_surface::{
+        LONG_ROW, Metrics, MixedRow, ScrollPane, metrics, mono, paint_runs, visible, visible_cells,
+    },
     copy_size,
 };
 use crate::accessibility::AccessActionKind::{Focus, SetSelectedText, SetTextSelection, SetValue};
@@ -24,6 +26,7 @@ use crate::{
     input::CursorIcon,
     layout_engine::ScrollAxes,
     syntax::{Highlighter, Kind, Lang, LineSource},
+    text::Affinity,
     widgets::icon::{IconButtonVariant, IconName},
 };
 use std::{
@@ -100,6 +103,8 @@ pub struct CodeEditor {
     text_w: f32,
     wrap_cols: Option<usize>,
     max_cols: Cell<usize>,
+    /// Which letter the caret at an offset belongs to, where two directions meet.
+    side: Option<(usize, Affinity)>,
     /// Lines already counted into `max_cols`, at one document revision.
     measured: RefCell<(u64, HashSet<usize>)>,
     blink_ms: f32,
@@ -175,6 +180,7 @@ impl CodeEditor {
             text_w: 0.,
             wrap_cols: None,
             max_cols: Cell::new(0),
+            side: None,
             measured: RefCell::default(),
             blink_ms: 0.,
             ticking: false,
@@ -335,9 +341,9 @@ impl CodeEditor {
     /// outside the laid-out viewport rows.
     #[must_use]
     pub fn point_of(&self, offset: usize) -> Option<Point> {
-        let (row, col) = self.wrap_map.row_col(self.model.doc(), offset);
+        let (row, x) = self.place_of(offset);
         let y = self.pane.viewport.y + row as f32 * self.m.row - self.pane.offset().y;
-        let x = self.text_x + col as f32 * self.m.cw - self.scroll_x();
+        let x = self.text_x + x - self.scroll_x();
         let v = self.pane.viewport;
         (y >= v.y - self.m.row && y <= v.bottom() && x >= v.x && x <= v.right())
             .then(|| Point::new(x, y))
@@ -497,8 +503,7 @@ impl CodeEditor {
 
     fn reveal_caret(&mut self) {
         self.reveal = false;
-        let doc = self.model.doc();
-        let (row, col) = self.wrap_map.row_col(doc, self.model.primary().head);
+        let (row, cx) = self.place_of(self.model.primary().head);
         let top = row as f32 * self.m.row;
         let v = self.pane.viewport;
         let (ox, oy) = (self.pane.offset().x, self.pane.offset().y);
@@ -510,7 +515,6 @@ impl CodeEditor {
         }
         let mut x = ox;
         if !self.wrap {
-            let cx = col as f32 * self.m.cw;
             let margin = self.m.cw * 4.;
             if cx < ox + margin {
                 x = (cx - margin).max(0.);
@@ -593,7 +597,89 @@ impl CodeEditor {
 
     // ---- hit testing --------------------------------------------------------
 
-    fn hit(&self, pos: Point) -> usize {
+    /// The row of byte `offset` and how far from its start a caret there stands.
+    fn place_of(&self, offset: usize) -> (usize, f32) {
+        let doc = self.model.doc();
+        let (row, col) = self.wrap_map.row_col(doc, offset);
+        let (line, sub) = self.wrap_map.line_at_row(row);
+        let x = match self.mixed_row(line, sub) {
+            Some(mixed) => mixed.caret(offset - doc.line_start(line), self.side_of(offset)),
+            None => col as f32 * self.m.cw,
+        };
+        (row, x)
+    }
+
+    fn side_of(&self, offset: usize) -> Option<Affinity> {
+        self.side.filter(|s| s.0 == offset).map(|s| s.1)
+    }
+
+    fn mixed_row(&self, line: usize, sub: usize) -> Option<MixedRow> {
+        let doc = self.model.doc();
+        let span = self.wrap_map.row_span(doc, line, sub);
+        if span.len() > LONG_ROW {
+            return None;
+        }
+        let base = self.wrap_map.row_start_col(line, sub);
+        // The marks of Markdown stand inside of sentences, which stay whole.
+        let prose = self.hl.borrow().lang() == Lang::Markdown;
+        let tokens = || {
+            if prose {
+                return Vec::new();
+            }
+            self.hl.borrow_mut().tokens(&Lines(&self.model), line)
+        };
+        let (text, tab) = (doc.line(line), self.wrap_map.tab());
+        MixedRow::new(text, span, base, tab, self.m.size, tokens)
+    }
+
+    /// Moves the caret one letter to the left or right as the eyes see it. False where that is
+    /// the order of the text.
+    fn step_mixed(&mut self, right: bool, extend: bool) -> bool {
+        let caret = self.model.primary();
+        if self.model.selections().len() > 1 {
+            return false;
+        }
+        let doc = self.model.doc();
+        let (row, _) = self.wrap_map.row_col(doc, caret.head);
+        let (line, sub) = self.wrap_map.line_at_row(row);
+        let start = doc.line_start(line);
+        let Some(mixed) = self.mixed_row(line, sub) else {
+            return false;
+        };
+        let to = if extend || caret.is_empty() {
+            let side = self.side_of(caret.head);
+            let Some(to) = mixed.step(caret.head - start, side, right) else {
+                return false;
+            };
+            to
+        } else {
+            let range = caret.range();
+            if range.start < start || range.end > start + doc.line(line).len() {
+                return false;
+            }
+            let ends = [
+                (range.start - start, Affinity::Downstream),
+                (range.end - start, Affinity::Upstream),
+            ];
+            let [from, to] = ends.map(|(byte, side)| mixed.caret(byte, Some(side)));
+            if right == (to >= from) {
+                ends[1]
+            } else {
+                ends[0]
+            }
+        };
+        self.side = Some((start + to.0, to.1));
+        self.model.place(start + to.0, extend);
+        true
+    }
+
+    fn hit(&mut self, pos: Point) -> usize {
+        let (offset, side) = self.hit_side(pos);
+        self.side = side.map(|side| (offset, side));
+        offset
+    }
+
+    fn hit_side(&self, pos: Point) -> (usize, Option<Affinity>) {
         let v = self.pane.viewport;
         let doc = self.model.doc();
         let y = (pos.y - v.y + self.pane.offset().y).max(0.);
@@ -602,7 +688,12 @@ impl CodeEditor {
         let text = doc.line(line);
         let span = self.wrap_map.row_span(doc, line, sub);
         let base = self.wrap_map.row_start_col(line, sub);
-        let col = (pos.x - self.text_x + self.scroll_x()) / self.m.cw;
+        let x = pos.x - self.text_x + self.scroll_x();
+        if let Some(mixed) = self.mixed_row(line, sub) {
+            let (byte, side) = mixed.hit(x);
+            return (doc.line_start(line) + byte, Some(side));
+        }
+        let col = x / self.m.cw;
         let tab = self.wrap_map.tab();
         let row_text = &text[span.clone()];
         let mut b = span.start + byte_at_col_from(row_text, base, base as f32 + col, tab);
@@ -613,7 +704,7 @@ impl CodeEditor {
                 .map_or(span.start, |(i, _)| i)
                 .max(span.start);
         }
-        doc.line_start(line) + b
+        (doc.line_start(line) + b, None)
     }
 
     fn drag_to(&mut self, offset: usize) {
@@ -920,6 +1011,15 @@ impl Widget for CodeEditor {
                 walked.set((b, col));
                 self.text_x - ox + (col - row_col) as f32 * self.m.cw
             };
+            let mixed = self.mixed_row(line, sub);
+            // Left edge and width of what is between two bytes.
+            let spans = |a: usize, b: usize| match &mixed {
+                Some(row) => {
+                    let spans = row.spans(a..b).into_iter();
+                    spans.map(|(x, w)| (self.text_x - ox + x, w)).collect()
+                }
+                None => vec![(x_of(a), x_of(b) - x_of(a))],
+            };
             let line_start = doc.line_start(line);
             let abs = span.start + line_start..span.end + line_start;
             let shown = vis.start + line_start..vis.end + line_start;
@@ -978,15 +1078,17 @@ impl Widget for CodeEditor {
                     m.end.min(abs.end) - line_start,
                 );
                 let cur = current_find.as_ref() == Some(m);
-                let rect = Rect::new(x_of(a), y, x_of(b) - x_of(a), self.m.row);
-                c.fill_rect(rect, base.mix(p.warning, if cur { 0.5 } else { 0.28 }));
-                if cur {
-                    c.stroke_rounded_rect(
-                        rect,
-                        CornerRadii::all(0.),
-                        t.focus_width * 0.5,
-                        p.warning,
-                    );
+                for (x, w) in spans(a, b) {
+                    let rect = Rect::new(x, y, w, self.m.row);
+                    c.fill_rect(rect, base.mix(p.warning, if cur { 0.5 } else { 0.28 }));
+                    if cur {
+                        c.stroke_rounded_rect(
+                            rect,
+                            CornerRadii::all(0.),
+                            t.focus_width * 0.5,
+                            p.warning,
+                        );
+                    }
                 }
             }
             // Selections.
@@ -1000,15 +1102,29 @@ impl Widget for CodeEditor {
                     r.end.min(abs.end) - line_start,
                 );
                 let past_end = r.end > abs.end && sub + 1 == self.wrap_map.rows_in(line);
-                let w = x_of(b) - x_of(a) + if past_end { self.m.cw * 0.5 } else { 0. };
-                c.fill_rect(Rect::new(x_of(a), y, w.max(0.), self.m.row), p.accent_soft);
+                let more = if past_end { self.m.cw * 0.5 } else { 0. };
+                if let Some(row) = &mixed {
+                    for (x, w) in spans(a, b) {
+                        c.fill_rect(Rect::new(x, y, w, self.m.row), p.accent_soft);
+                    }
+                    let end = self.text_x - ox + row.width();
+                    c.fill_rect(Rect::new(end, y, more, self.m.row), p.accent_soft);
+                } else {
+                    let w = x_of(b) - x_of(a) + more;
+                    c.fill_rect(Rect::new(x_of(a), y, w.max(0.), self.m.row), p.accent_soft);
+                }
             }
             if let Some((a, b)) = bracket {
                 for o in [a, b] {
                     if shown.contains(&o) {
-                        let x = x_of(o - line_start);
+                        let at = o - line_start;
+                        let place = match &mixed {
+                            Some(_) => spans(at, at + 1).first().copied(),
+                            None => Some((x_of(at), self.m.cw)),
+                        };
+                        let (x, w) = place.unwrap_or_default();
                         c.stroke_rounded_rect(
-                            Rect::new(x, y, self.m.cw, self.m.row),
+                            Rect::new(x, y, w, self.m.row),
                             CornerRadii::all(0.),
                             t.focus_width * 0.5,
                             p.border_strong,
@@ -1030,15 +1146,27 @@ impl Widget for CodeEditor {
                 ctx,
                 &self.m,
                 text,
-                vis.clone(),
+                mixed.as_ref().map_or(vis.clone(), |_| span.clone()),
                 vis_col,
                 &tokens,
-                x_of(vis.start),
+                if mixed.is_some() {
+                    self.text_x - ox
+                } else {
+                    x_of(vis.start)
+                },
                 y,
                 tab,
                 bg,
                 cache_ref,
+                mixed.as_ref(),
             );
+            let caret_x = |byte: usize| match &mixed {
+                Some(row) => {
+                    let side = self.side_of(line_start + byte);
+                    self.text_x - ox + row.caret(byte, side)
+                }
+                None => x_of(byte),
+            };
             // Carets.
             if self.caret_visible(ctx) {
                 for s in sels {
@@ -1047,7 +1175,7 @@ impl Widget for CodeEditor {
                         && h <= shown.end
                         && (h < abs.end || (h == abs.end && sub + 1 == self.wrap_map.rows_in(line)))
                     {
-                        let x = x_of(h - line_start);
+                        let x = caret_x(h - line_start);
                         c.fill_rect(
                             Rect::new(x, y, (t.focus_width * 0.75).max(1.), self.m.row),
                             p.text,
@@ -1059,7 +1187,7 @@ impl Widget for CodeEditor {
             if let Some((pre, caret)) = &self.preedit {
                 let r = primary.range();
                 if r.start >= shown.start && r.start <= shown.end {
-                    let x = x_of(r.start - line_start);
+                    let x = caret_x(r.start - line_start);
                     let rest = r.end.min(shown.end) - line_start;
                     let w = self.composed_width(pre);
                     c.fill_rect(Rect::new(x, y, band.right() - x, self.m.row), bg);
@@ -1076,6 +1204,7 @@ impl Widget for CodeEditor {
                         tab,
                         bg,
                         cache_ref,
+                        None,
                     );
                     mono(|| {
                         c.draw_text(
@@ -1726,6 +1855,7 @@ impl CodeEditor {
             Key::ArrowRight if m.meta => self.model.move_by(Movement::LineEnd, ext),
             Key::ArrowLeft if word_mod(m) => self.model.move_by(Movement::WordLeft, ext),
             Key::ArrowRight if word_mod(m) => self.model.move_by(Movement::WordRight, ext),
+            Key::ArrowLeft | Key::ArrowRight if self.step_mixed(key == Key::ArrowRight, ext) => {}
             Key::ArrowLeft => self.model.move_by(Movement::Left, ext),
             Key::ArrowRight => self.model.move_by(Movement::Right, ext),
             Key::ArrowUp if m.meta => self.model.move_by(Movement::DocStart, ext),

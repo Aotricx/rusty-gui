@@ -6,7 +6,7 @@ use rusty_gui::{
 
 #[test]
 fn shaped_clusters_match_carets_and_hit_testing() {
-    let text = "AV e\u{301} 日 אב 👩🏽‍💻";
+    let text = "AV e\u{301} 日 Жд 👩🏽‍💻";
     let weight = FontWeight::SemiBold;
     let run = font::shape_run(text, 15., weight);
     let layout = TextLayout::single_line(text, 15., weight);

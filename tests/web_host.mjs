@@ -67,7 +67,10 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         rg_cursor:()=>0,
         rg_buffer(n){length=n;return 8;},
         rg_clip:()=>1<<21,rg_clip_size:()=>clip,
-        rg_event(kind,x,y,a,b,mods){events.push({kind,mods,length});length=0;return reply(kind);},
+        rg_event(kind,x,y,a,b,mods){
+            const text=new TextDecoder().decode(new Uint8Array(memory.buffer,8,length));
+            events.push({kind,mods,length,text});length=0;return reply(kind);
+        },
         ...extra
     };
     const setClip=text=>{
@@ -123,6 +126,47 @@ test('a widget copy during a press reaches the system clipboard', async t => {
     f.setClip('from a button');
     f.press('Enter');
     assert.deepEqual(f.written,['from a button']);
+});
+
+// Speech arrives as whole words, and a phone changes the last ones as it understands more.
+test('words a phone hears and then changes stand in the text once', async t => {
+    const f=await fixture(t), e=f.editor;
+    let words='';
+    const read=()=>{
+        for(const event of f.events.splice(0)){
+            if(event.kind===9)words+=event.text;
+            if(event.kind===7&&event.text==='Backspace')words=words.slice(0,-1);
+        }
+        return words;
+    };
+    const insert=(data,whole)=>{
+        let kept=true;
+        e.handlers.beforeinput({inputType:'insertText',data,cancelable:true,preventDefault(){kept=false;}});
+        if(!kept)return;
+        e.value=whole;
+        e.handlers.input({});
+    };
+    e.value='';
+    insert('Fix the','Fix the');
+    assert.equal(read(),'Fix the');
+    insert('Fix the parse','Fix the parse');
+    insert('Fix the parser','Fix the parser');
+    insert('.','Fix the parser.');
+    assert.equal(read(),'Fix the parser.');
+    // The phone takes a word back before it puts the right one there.
+    e.handlers.beforeinput({inputType:'deleteContentBackward',cancelable:true,preventDefault(){assert.fail('the phone deletes it');}});
+    e.value='Fix the ';
+    e.handlers.input({});
+    insert('parsers','Fix the parsers');
+    assert.equal(read(),'Fix the parsers');
+    // A key, a finger or leaving the page ends it: the text may be elsewhere now.
+    f.press(' ');
+    assert.equal(e.value,'');
+    insert('a','a');
+    assert.equal(read(),'Fix the parsers a');
+    insert('later words','later words');
+    f.surface.handlers.focusout({relatedTarget:null});
+    assert.equal(e.value,'');
 });
 
 test('the hidden editor never capitalises or corrects', async t => {
@@ -336,6 +380,21 @@ test('text is measured in the same font it is drawn with', async t => {
     });
     renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{});
     assert.deepEqual(drawn,FACES.map(([,css])=>css));
+});
+
+test('a text is ordered by its own direction, whatever the page around it is', () => {
+    const drawn=[];
+    const ctx=new Proxy({canvas:{width:100,height:100},direction:'rtl',textAlign:'start',
+        fillText(text,x){drawn.push([this.direction,this.textAlign,x]);}},
+        {get:(target,name)=>name in target?target[name]:()=>{}});
+    const buffer=new ArrayBuffer(4+3*96), view=new DataView(buffer);
+    [0,1,0].forEach((fromRight,n)=>{
+        const at=4+n*96;
+        view.setUint32(at,3,true);view.setUint32(at+4,96,true);
+        view.setFloat32(at+6*4,10*n,true);view.setUint32(at+23*4,fromRight,true);
+    });
+    renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{});
+    assert.deepEqual(drawn,[['ltr','left',0],['rtl','left',10],['ltr','left',20]]);
 });
 
 // One area with three corners, as the runtime packs it.

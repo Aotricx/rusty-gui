@@ -169,34 +169,15 @@ impl DragList {
         (p.text, bg)
     }
 }
-fn row_text(
-    c: &mut Canvas<'_>,
-    rect: Rect,
-    text: &str,
-    size: f32,
-    ink: Color,
-    ctx: &UiContext<'_>,
-) {
+fn row_text(c: &mut Canvas<'_>, rect: Rect, text: &str, size: f32, ink: Color) {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        c.push_clip(rect);
+    if !crate::text::bidi::has_rtl(text) && font::needs_fallback(text) {
         let origin = Point::new(rect.x, rect.center().y - font::line_height(size) * 0.5);
-        let painted = font::draw_fallback_line(
-            c,
-            text,
-            origin,
-            size,
-            FontWeight::Medium,
-            ink,
-            ctx.scale_factor,
-        );
+        c.push_clip(rect);
+        c.draw_text(text, origin, size, FontWeight::Medium, ink);
         c.pop_clip();
-        if painted {
-            return;
-        }
+        return;
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let _ = ctx;
     label(c, rect, text, size, ink, false);
 }
 impl Widget for DragList {
@@ -293,10 +274,9 @@ impl Widget for DragList {
                     detail,
                     t.type_scale.label,
                     p.muted,
-                    ctx,
                 );
             }
-            row_text(c, text, &item.title, copy_size(ctx), fg, ctx);
+            row_text(c, text, &item.title, copy_size(ctx), fg);
             c.pop_clip();
             if active && ctx.is_focus_visible(self.id()) {
                 c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);

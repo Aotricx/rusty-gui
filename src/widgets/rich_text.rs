@@ -16,7 +16,7 @@ use crate::{
         layout::StyleRun, next_grapheme,
     },
 };
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 /// A styled substring of a rich text document. A cluster crossing a style
 /// boundary inherits the style of its first scalar.
@@ -121,6 +121,8 @@ struct Fragment {
     bytes: Range<usize>,
     bounds: Rect,
     inset: f32,
+    /// What to draw where it is not just the text of `bytes`; see [`TextPiece`].
+    alone: Option<String>,
 }
 
 /// Selectable read-only text. Tab and arrow keys visit links, Enter and Space
@@ -380,9 +382,22 @@ impl RichText {
                 return (full, styles);
             }
             let room = width - font::measure_text("…", size, weight).width;
-            let mut end = full.hit_test(Point::new(room, 0.)).byte;
-            if full.x_for_byte(0, end) > room {
-                end = crate::text::prev_grapheme(first, end);
+            let mut end;
+            if full.has_rtl() {
+                end = full.fitting(room);
+                // The last letter can be wider without the one it was joined to.
+                let wide = |end| {
+                    let cut = format!("{}…", &first[..end]);
+                    font::measure_text(&cut, size, weight).width > width
+                };
+                while end > 0 && wide(end) {
+                    end = crate::text::prev_grapheme(first, end);
+                }
+            } else {
+                end = full.hit_test(Point::new(room, 0.)).byte;
+                if full.x_for_byte(0, end) > room {
+                    end = crate::text::prev_grapheme(first, end);
+                }
             }
             let truncated = if room >= 0. {
                 format!("{}…", &first[..end])
@@ -432,7 +447,14 @@ impl RichText {
         let origin = self.text_origin();
         let mut x = p.x - origin.x;
         if self.ellipsis {
-            x = x.min(self.layout.x_for_byte(0, self.visible_end()));
+            let end = self.visible_end();
+            let dots = self.layout.pieces(0, end..self.layout.text().len());
+            x = match dots.first() {
+                Some(dots) if dots.rtl => x.max(dots.x + dots.width),
+                Some(dots) => x.min(dots.x),
+                None if self.layout.has_rtl() => x,
+                None => x.min(self.layout.x_for_byte(0, end)),
+            };
         }
         Point::new(x, (p.y - origin.y) * lh / self.height)
     }
@@ -485,6 +507,10 @@ impl Widget for RichText {
         self.bounds = bounds;
         let (layout, styles) = self.shape(bounds.width, ctx);
         self.layout = layout;
+        // A label stays where the interface has it. Text takes the side it is read from.
+        if !self.ellipsis && !(self.center_single_line && self.layout.lines.len() == 1) {
+            self.layout.align_to(bounds.width);
+        }
         self.height = self.row_height(ctx);
         self.fragments.clear();
         let t = ctx.theme;
@@ -505,9 +531,6 @@ impl Widget for RichText {
                 if end <= start {
                     continue;
                 }
-                let x = self.layout.x_for_byte(i, start);
-                let width = self.layout.x_for_byte(i, end) - x;
-                let rect = Rect::new(origin.x + x, y, width, self.height);
                 let s = &self.spans[span];
                 let hl = self
                     .highlights_in(start..end)
@@ -520,30 +543,33 @@ impl Widget for RichText {
                 } else {
                     t.palette.bg
                 };
-                if let Some(r) = rect.intersection(&bounds) {
-                    let fg = ink(s.tone.map_or(t.palette.text, |tone| tone.color(t)), bg, t);
-                    children.push(
-                        // Fragment order is stable, so the id survives a relayout.
-                        LayoutNode::new(
-                            self.id.derived(self.fragments.len() as u32),
-                            "Span",
-                            WidgetRole::Text,
-                            r,
-                        )
-                        .with_interactive(false)
-                        .with_contrast(fg, bg, false),
-                    );
+                for piece in self.layout.pieces(i, start..end) {
+                    let rect = Rect::new(origin.x + piece.x, y, piece.width, self.height);
+                    if let Some(r) = rect.intersection(&bounds) {
+                        let fg = ink(s.tone.map_or(t.palette.text, |tone| tone.color(t)), bg, t);
+                        children.push(
+                            // Fragment order is stable, so the id survives a relayout.
+                            LayoutNode::new(
+                                self.id.derived(self.fragments.len() as u32),
+                                "Span",
+                                WidgetRole::Text,
+                                r,
+                            )
+                            .with_interactive(false)
+                            .with_contrast(fg, bg, false),
+                        );
+                    }
+                    self.fragments.push(Fragment {
+                        span,
+                        bounds: rect,
+                        inset: piece.inset(&style.range, style.padding),
+                        bytes: piece.range,
+                        alone: match piece.text {
+                            Cow::Borrowed(_) => None,
+                            Cow::Owned(text) => Some(text),
+                        },
+                    });
                 }
-                self.fragments.push(Fragment {
-                    span,
-                    bytes: start..end,
-                    bounds: rect,
-                    inset: if start == style.range.start {
-                        style.padding
-                    } else {
-                        0.
-                    },
-                });
             }
         }
         let text: String = self.spans.iter().map(|s| s.text.as_str()).collect();
@@ -600,10 +626,11 @@ impl Widget for RichText {
                     h.range.end.min(f.bytes.end),
                 );
                 if hs < he {
-                    let x = self.layout.x_for_byte(line, hs);
-                    let w = self.layout.x_for_byte(line, he) - x;
                     under = h.background(t);
-                    c.fill_rounded_rect(Rect::new(origin.x + x, y, w, lh), radii, under);
+                    for piece in self.layout.pieces(line, hs..he) {
+                        let place = Rect::new(origin.x + piece.x, y, piece.width, lh);
+                        c.fill_rounded_rect(place, radii, under);
+                    }
                 }
             }
             if under != bg {
@@ -612,15 +639,14 @@ impl Widget for RichText {
             let start = selection.start.max(f.bytes.start);
             let end = selection.end.min(f.bytes.end);
             if start < end {
-                let x = self.layout.x_for_byte(line, start);
-                c.fill_rect(
-                    Rect::new(origin.x + x, y, self.layout.x_for_byte(line, end) - x, lh),
-                    p.selected,
-                );
+                for piece in self.layout.pieces(line, start..end) {
+                    let place = Rect::new(origin.x + piece.x, y, piece.width, lh);
+                    c.fill_rect(place, p.selected);
+                }
                 fg = ink(fg, p.selected, t);
             }
             c.draw_text(
-                &self.layout.text()[f.bytes.clone()],
+                (f.alone.as_deref()).unwrap_or(&self.layout.text()[f.bytes.clone()]),
                 Point::new(r.x + f.inset, y),
                 self.layout.font_size,
                 s.weight,

@@ -4,7 +4,7 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
     Theme, UiContext, Widget, WidgetId, WidgetRole, font,
-    text::TextLayout,
+    text::{Direction, TextLayout, bidi},
     untrusted::display_text,
     widgets::{
         activity::{ActivityState, draw_status},
@@ -373,6 +373,10 @@ impl TestResults {
         }
         (out, lines)
     }
+    fn message(&self, suite: usize, test: usize) -> &str {
+        let failure = self.suites[suite].tests[test].failure.as_ref();
+        failure.map_or("", |f| &f.message)
+    }
     fn row_text(&self, row: Row) -> String {
         match row {
             Row::Suite(si) => {
@@ -649,9 +653,14 @@ impl TestResults {
                     false,
                 );
             }
-            Row::Detail(_, _, d, _, first) => {
+            Row::Detail(si, ti, d, _, first) => {
                 let x = r.x + s.s8 + s.s6;
                 let text = self.row_text(row);
+                // An error starts from its own side. The values have an English word before them.
+                let side = match d {
+                    Detail::Message => bidi::direction(self.message(si, ti)),
+                    Detail::Expected | Detail::Actual => Direction::LeftToRight,
+                };
                 let (mark, ink) = match d {
                     Detail::Message => (None, p.muted),
                     Detail::Expected => (Some(false), p.success),
@@ -675,14 +684,9 @@ impl TestResults {
                     }
                 }
                 let off = if mark.is_some() { s.s4 } else { 0. };
-                label(
-                    c,
-                    Rect::new(x + off, r.y, (r.right() - x - off - s.s3).max(0.), r.height),
-                    &text,
-                    small,
-                    p.text,
-                    false,
-                );
+                let row = Rect::new(x + off, r.y, (r.right() - x - off - s.s3).max(0.), r.height);
+                let weight = FontWeight::Medium;
+                crate::widgets::paragraph_line(c, row, &text, small, weight, p.text, side);
             }
         }
     }

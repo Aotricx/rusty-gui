@@ -181,10 +181,14 @@ impl Stepper {
             |text: &str, size, weight| TextLayout::wrapped(&display_text(text), size, weight, room);
         (self.steps.iter())
             .map(|step| {
-                [
+                let mut words = [
                     wrap(&step.title, copy, FontWeight::SemiBold),
                     wrap(&step.text, label, FontWeight::Regular),
-                ]
+                ];
+                // Both stay beside the circle.
+                let wide = words[0].size.width.max(words[1].size.width);
+                words.iter_mut().for_each(|w| w.align_to(wide));
+                words
             })
             .collect()
     }

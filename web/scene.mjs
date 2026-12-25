@@ -90,6 +90,9 @@ export function renderer(ctx,decode,paintings) {
         ctx.setTransform(scale,0,0,scale,0,0);
         ctx.lineCap='round';
         ctx.textBaseline='middle';
+        // The page may run from the right. Every text says for itself where it begins.
+        ctx.textAlign='left';
+        ctx.direction='ltr';
         let i=4;
         const u=n=>view.getUint32(i+n*4,true);
         const f=n=>view.getFloat32(i+n*4,true);
@@ -134,7 +137,9 @@ export function renderer(ctx,decode,paintings) {
                 }
                 case 3:
                     ctx.font=font(f(16),f(17));ctx.fillStyle=css(u(14));
+                    if(u(23))ctx.direction='rtl';
                     ctx.fillText(decode(new Uint8Array(buffer,ptr+i+96,u(22))),f(6),f(7)+f(9)/2);
+                    if(u(23))ctx.direction='ltr';
                     break;
                 case 4:
                     ctx.beginPath();ctx.moveTo(f(6),f(7));ctx.lineTo(f(8),f(9));

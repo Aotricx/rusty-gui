@@ -55,6 +55,7 @@ pub mod renderer;
 pub mod richtext;
 pub mod runtime;
 pub mod scene;
+mod shaping;
 pub mod svg;
 pub mod syntax;
 pub mod terminal;

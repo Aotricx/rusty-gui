@@ -2182,7 +2182,7 @@ Primary specifications:
 
 Use versioned Unicode data and conformance fixtures with appropriate redistribution notices. Implement the algorithms in-house.
 
-Full multilingual shaping is one of the largest engineering commitments under Rule 0. The existing `cmap`, `glyf` and `kern` support gives the library a starting point. Contextual glyph substitution, positioning and script shaping require substantial additional work.
+Full multilingual shaping is one of the largest engineering commitments under Rule 0. Done are the order of mixed directions (`src/text/bidi.rs`, checked against the test files of Unicode) and Hebrew, Arabic and the scripts related to them (`src/shaping.rs`, with `GSUB` and `GPOS`). The tables they need are made by `scripts/unicode-tables.py`. The scripts of India and Southeast Asia, whose letters change places inside a syllable, still need their own rules.
 
 ### 13.4 Editing model
 

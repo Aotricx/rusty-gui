@@ -1257,6 +1257,65 @@ impl<'a> Raster<'a> {
         });
     }
 
+    /// Paints glyphs whose places count from `origin`.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn paint_glyphs(
+        &mut self,
+        glyphs: &[font::RasterPlacement],
+        origin: Point,
+        color: Color,
+    ) {
+        let origin = self.rel_pt(origin);
+        self.place_glyphs(glyphs, origin, color);
+    }
+
+    fn place_glyphs(&mut self, glyphs: &[font::RasterPlacement], origin: Point, color: Color) {
+        let scale = self.pixmap.scale_factor;
+        let clip = self.local_clip();
+        let clip_x0 = (clip.x * scale).floor().max(0.0) as i32;
+        let clip_y0 = (clip.y * scale).floor().max(0.0) as i32;
+        let clip_x1 = (clip.right() * scale).ceil().min(self.pixmap.width as f32) as i32;
+        let clip_y1 = (clip.bottom() * scale)
+            .ceil()
+            .min(self.pixmap.height as f32) as i32;
+        if clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
+            return;
+        }
+
+        let base_x = origin.x * scale;
+        let base_y = origin.y * scale;
+        for sg in glyphs {
+            let g = &sg.raster;
+            if g.width == 0 || g.height == 0 {
+                continue;
+            }
+            let gx0 = (base_x + sg.x_px).round() as i32 + g.offset_x;
+            let gy0 = (base_y + sg.baseline_y_px).round() as i32 + g.offset_y;
+            let gx1 = gx0 + g.width as i32;
+            let gy1 = gy0 + g.height as i32;
+
+            let vx0 = gx0.max(clip_x0);
+            let vy0 = gy0.max(clip_y0);
+            let vx1 = gx1.min(clip_x1);
+            let vy1 = gy1.min(clip_y1);
+            if vx0 >= vx1 || vy0 >= vy1 {
+                continue;
+            }
+
+            for py in vy0..vy1 {
+                let sy = (py - gy0) as usize;
+                let src_row = sy * (g.width as usize);
+                for px in vx0..vx1 {
+                    let sx = (px - gx0) as usize;
+                    let cov_u8 = g.coverage[src_row + sx];
+                    if cov_u8 > 0 {
+                        self.blend_pixel(px as u32, py as u32, color, f32::from(cov_u8) / 255.0);
+                    }
+                }
+            }
+        }
+    }
+
     /// Renders a single line of anti-aliased text starting at top-left `origin`.
     pub fn draw_text(
         &mut self,
@@ -1319,53 +1378,7 @@ impl<'a> Raster<'a> {
         let visible =
             (clip.x - origin.x) * scale - margin..(clip.right() - origin.x) * scale + margin;
         if let Some(glyphs) = font::shape_truetype_span(text, font_size, scale, weight, visible) {
-            let clip_x0 = (clip.x * scale).floor().max(0.0) as i32;
-            let clip_y0 = (clip.y * scale).floor().max(0.0) as i32;
-            let clip_x1 = (clip.right() * scale).ceil().min(self.pixmap.width as f32) as i32;
-            let clip_y1 = (clip.bottom() * scale)
-                .ceil()
-                .min(self.pixmap.height as f32) as i32;
-            if clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
-                return;
-            }
-
-            let base_x = origin.x * scale;
-            let base_y = origin.y * scale;
-            for sg in glyphs {
-                let g = &sg.raster;
-                if g.width == 0 || g.height == 0 {
-                    continue;
-                }
-                let gx0 = (base_x + sg.x_px).round() as i32 + g.offset_x;
-                let gy0 = (base_y + sg.baseline_y_px).round() as i32 + g.offset_y;
-                let gx1 = gx0 + g.width as i32;
-                let gy1 = gy0 + g.height as i32;
-
-                let vx0 = gx0.max(clip_x0);
-                let vy0 = gy0.max(clip_y0);
-                let vx1 = gx1.min(clip_x1);
-                let vy1 = gy1.min(clip_y1);
-                if vx0 >= vx1 || vy0 >= vy1 {
-                    continue;
-                }
-
-                for py in vy0..vy1 {
-                    let sy = (py - gy0) as usize;
-                    let src_row = sy * (g.width as usize);
-                    for px in vx0..vx1 {
-                        let sx = (px - gx0) as usize;
-                        let cov_u8 = g.coverage[src_row + sx];
-                        if cov_u8 > 0 {
-                            self.blend_pixel(
-                                px as u32,
-                                py as u32,
-                                color,
-                                f32::from(cov_u8) / 255.0,
-                            );
-                        }
-                    }
-                }
-            }
+            self.place_glyphs(&glyphs, origin, color);
             return;
         }
 
@@ -2293,50 +2306,6 @@ impl<'a> Canvas<'a> {
                 }
             }
         }
-    }
-}
-
-/// The subset of drawing calls used by mixed-font text painting, implemented by both the
-/// rasterizer and [`Canvas`] so fallback glyph runs work for pixmap and recording targets.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) trait TextSink {
-    /// Draws one single-font text span.
-    fn draw_text(&mut self, text: &str, origin: Point, size: f32, weight: FontWeight, color: Color);
-    /// Draws a shared color-glyph bitmap over `rect`.
-    fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32);
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-impl TextSink for Raster<'_> {
-    fn draw_text(
-        &mut self,
-        text: &str,
-        origin: Point,
-        size: f32,
-        weight: FontWeight,
-        color: Color,
-    ) {
-        Raster::draw_text(self, text, origin, size, weight, color);
-    }
-    fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32) {
-        self.draw_image(data, rect, rect, CornerRadii::ZERO, opacity);
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-impl TextSink for Canvas<'_> {
-    fn draw_text(
-        &mut self,
-        text: &str,
-        origin: Point,
-        size: f32,
-        weight: FontWeight,
-        color: Color,
-    ) {
-        Canvas::draw_text(self, text, origin, size, weight, color);
-    }
-    fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32) {
-        Canvas::draw_shared_image(self, data, rect, rect, CornerRadii::ZERO, opacity);
     }
 }
 
