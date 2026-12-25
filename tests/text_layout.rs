@@ -414,3 +414,13 @@ fn a_no_break_space_keeps_its_words_together() {
     let layout = TextLayout::wrapped(text, 14., FontWeight::Regular, limit);
     assert_eq!(&text[layout.lines[1].range.clone()], "10\u{A0}EUR");
 }
+
+#[test]
+fn selecting_after_deletion_ignores_lines_that_disappeared() {
+    let layout = TextLayout::single_line("a", 14., FontWeight::Regular);
+    let selection = Selection::new(0, 1);
+    assert_eq!(
+        layout.selection_on_lines(selection, 0..3),
+        layout.selection_rects(selection)
+    );
+}

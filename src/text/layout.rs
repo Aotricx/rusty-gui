@@ -986,7 +986,7 @@ impl TextLayout {
         let first = visible
             .start
             .max(self.line_index_for_position(TextPosition::at(start)));
-        for i in first..visible.end {
+        for i in first..visible.end.min(self.lines.len()) {
             let line = &self.lines[i];
             let l_start = line.range.start;
             let l_end = line.range.end;
