@@ -47,3 +47,11 @@ Each entry is **median / p95 / maximum in microseconds**, rounded to whole micro
 | Typing | After | 1241/1580/2331 | 658/862/1003 | 2/3/3 | 503/633/802 | 0/0/0 | 8/12/13 | 17/25/33 |
 | Animation | Before | 399/446/553 | 270/306/360 | 22/30/33 | 155/172/210 | 34/44/53 | 3/3/4 | 7/10/12 |
 | Animation | After | 1175/1462/2512 | 703/922/1125 | 2/3/20 | 506/666/716 | 0/0/0 | 10/15/25 | 16/25/38 |
+
+## Memory of a window
+
+`footprint PID` names what a window holds. Three parts matter on macOS:
+
+- The system sets memory aside for the kinds of GPU work a program does, on one large Mac 170 MB for render passes and 129 MB for blits, whatever the size of the window. It takes it back after about a second without work of that kind. So the renderer uses render passes only, and a window that has nothing to show must not draw.
+- The layer keeps up to five drawables of the window's size, whatever `maximumDrawableCount` says. After ten seconds without a frame the renderer marks all but the shown one as empty and drops its own render target. `vmmap` lists them with `PURGE=E`.
+- A view that implements `drawRect:` gets a picture from AppKit, which nobody sees behind the Metal layer. The view answers `wantsUpdateLayer` with yes while Metal shows it, so AppKit makes none.
