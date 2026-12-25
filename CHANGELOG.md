@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **File dialogs on Linux have a title** when the program gives none.
 - **A computer without any font.** A small Linux desktop starts without one, and every letter was a box. `font::set_last_resort` gives a program a font of its own for it, and `font::system_has_none` tells whether that is the case.
 - **New Folder in the folder dialog on macOS.** `FileDialog::pick_folder` and its variants let a person make the folder on the spot, as on Windows.
 - **macOS in a virtual machine** shows every frame. After a click the old picture could stay until something else on the screen changed.
