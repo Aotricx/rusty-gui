@@ -526,6 +526,7 @@ impl Playback for Pipeline {
             },
             length,
             size: self.size,
+            silent: false,
             waiting: self.ready && (self.moving || self.filling),
             stage,
         }

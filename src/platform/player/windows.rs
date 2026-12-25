@@ -211,6 +211,8 @@ pub(super) struct Engine {
     size: Option<(u32, u32)>,
     shown: (u32, u32),
     picture: Option<Arc<ImageData>>,
+    /// The engine said once that a picture is there. Until then it hands out a black one.
+    begun: bool,
     /// Where it was told to go before it was ready.
     seek: Option<f64>,
     moving: bool,
@@ -269,6 +271,7 @@ impl Engine {
                 size: None,
                 shown: (1920, 1920),
                 picture: None,
+                begun: false,
                 seek: None,
                 moving: false,
                 _source: source.clone(),
@@ -310,6 +313,10 @@ impl Engine {
             let tick: unsafe extern "system" fn(This, *mut i64) -> Hresult = self.engine.method(44);
             tick(self.engine.0, &raw mut time)
         } == 0;
+        self.begun |= new;
+        if !self.begun {
+            return;
+        }
         let need = fit(size, self.shown);
         // Not another one for every pixel while somebody pulls at a window.
         let near = self.place.as_ref().is_some_and(|(_, (have, _))| {
@@ -447,12 +454,16 @@ impl Playback for Engine {
                     (_, true) => PlayerStage::Paused,
                     _ => PlayerStage::Playing,
                 },
-                waiting: seeking || ready < 2 || (!paused && !ended && ready < 3),
+                waiting: seeking
+                    || ready < 2
+                    || (!paused && !ended && ready < 3)
+                    || (self.size.is_some() && self.picture.is_none()),
                 at: Duration::try_from_secs_f64(self.at()).unwrap_or_default(),
                 length: Duration::try_from_secs_f64(length)
                     .ok()
                     .filter(|d| !d.is_zero()),
                 size: self.size,
+                silent: self.size.is_some() && self.ask(39) == 0,
             }
         }
     }
