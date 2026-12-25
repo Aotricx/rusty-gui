@@ -127,3 +127,27 @@ fn a_finger_that_rests_on_a_word_of_a_terminal_selects_it() {
     f.up();
     assert_eq!(f.app.host.widget.child.selected_text(), "second");
 }
+
+#[test]
+fn two_fingers_change_the_text_size_without_asking_for_the_keyboard() {
+    for feel in [TouchFeel::Ios, TouchFeel::Android] {
+        let mut f = Finger::new(Terminal::new(), feel);
+        let before = f.app.host.widget.text_scale();
+        f.app.touch(1, 0, 120., 300., 1000.);
+        f.app.touch(2, 0, 220., 300., 1000.);
+        f.app.frame();
+        for n in 1..=20u8 {
+            let (d, t) = (f32::from(n) * 3., 1000. + f64::from(n) * 16.);
+            f.app.touch(1, 1, 120. - d, 300., t);
+            f.app.touch(2, 1, 220. + d, 300., t);
+            f.app.frame();
+        }
+        f.app.touch(1, 2, 60., 300., 1340.);
+        f.app.frame();
+        f.app.touch(2, 2, 280., 300., 1341.);
+        f.app.frame();
+        assert!(f.app.host.widget.text_scale() > before * 1.5);
+        assert_eq!(f.app.touch_info(0) as i32 & 16, 0, "it was no tap");
+        assert_eq!(f.app.host.focused, None, "nothing is typed in");
+    }
+}

@@ -779,7 +779,7 @@ impl<W: Widget> PortableHost<W> {
             }
         }
         use AccessRole::{
-            ComboBox, Document, Image, Link, MultilineTextBox, SearchBox, Slider, TextBox,
+            ComboBox, Document, Image, Link, MultilineTextBox, SearchBox, Slider, Terminal, TextBox,
         };
         if let Some(n) = found.iter().find(|n| n.interactive) {
             out.editor = matches!(n.role, TextBox | MultilineTextBox | SearchBox);
@@ -787,7 +787,9 @@ impl<W: Widget> PortableHost<W> {
             out.editor |=
                 n.role == ComboBox && self.caret.is_some_and(|c| n.bounds.contains(c.center()));
             // A terminal is typed in too, though it is no field.
-            out.types = out.editor || self.caret.is_some_and(|c| n.bounds.contains(c.center()));
+            out.types = out.editor
+                || n.role == Terminal
+                || self.caret.is_some_and(|c| n.bounds.contains(c.center()));
             out.link = n.role == Link;
             out.slider = (n.role == Slider).then_some(n.bounds);
             let b = n.bounds;
@@ -896,7 +898,8 @@ impl<W: Widget> PortableHost<W> {
         } else {
             t.feel.press_delay()
         };
-        t.press = (!under.editor && !t.caught).then_some(t.clock + wait);
+        // What is typed in waits for a tap: scrolling or two fingers must not bring the keyboard.
+        t.press = (!under.editor && !under.types && !t.caught).then_some(t.clock + wait);
         t.hold = (!t.caught && under.slider.is_none()).then_some(t.clock + HOLD);
         t.under = under;
         // Android has a gesture of its own for this.
