@@ -1,7 +1,7 @@
 //! What the examples with many samples share: a list of names, a window and audited pictures.
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{AccessAction, prelude::*};
-use std::env;
+use std::{env, time::Instant};
 
 /// Samples by name.
 pub type Samples = [(&'static str, fn() -> Box<dyn Widget>)];
@@ -107,4 +107,38 @@ pub fn run(title: &str, samples: &Samples) -> Result<(), Box<dyn std::error::Err
     host.render_to_png(&path)?;
     println!("{path}");
     Ok(())
+}
+
+/// Prints the middle and the slowest of 200 frames of `widget`: the step in time, the recording
+/// a graphics card draws from, and the painting by the software renderer. `feed` gets the time in
+/// milliseconds before each frame.
+#[allow(dead_code)]
+pub fn time<W: Widget>(name: &str, widget: W, w: u32, h: u32, feed: fn(&mut W, f32)) {
+    let mut host = HeadlessHost::new(widget, Theme::default_dark(), w, h, 2., false)
+        .with_padding(Insets::all(0.));
+    let mut canvas = Pixmap::new(w, h, 2.);
+    host.render();
+    let mut spent = [Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..200 {
+        feed(&mut host.widget, i as f32 * 16.);
+        let from = Instant::now();
+        host.dispatch(&Event::Tick { dt_ms: 16. });
+        spent[0].push(from.elapsed());
+        host.layout();
+        let from = Instant::now();
+        // Making the picture of an orb happens here, once a frame.
+        host.record_scene();
+        spent[1].push(from.elapsed());
+        let from = Instant::now();
+        let ctx = host.context();
+        host.widget.paint(&mut canvas.canvas(), &ctx);
+        spent[2].push(from.elapsed());
+    }
+    let mut line = format!("{name:<26}");
+    for (what, all) in ["tick", "record", "raster"].iter().zip(&mut spent) {
+        all.sort();
+        let ms = |i: usize| all[i].as_secs_f64() * 1000.;
+        line += &format!("  {what} {:.3} ms (slowest {:.3})", ms(100), ms(199));
+    }
+    println!("{line}");
 }

@@ -233,7 +233,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     function hold(d){
         clearTimeout(d.wait);
         if(drag!==d||d.scroll)return false;
-        return d.held??=!!(send(29,d.x,d.y)&1);
+        return d.held??=!!(send(32,d.x,d.y)&1);
     }
     on(canvas,'pointerdown',e=>{
         if(!e.isPrimary)return;

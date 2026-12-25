@@ -198,13 +198,16 @@ impl VoiceSession {
     pub fn is_ended(&self) -> bool {
         self.ended
     }
-    /// State shown by the orb: listening while the user talks, otherwise the agent's state.
+    /// State shown by the orb: listening while the user talks, muted while the agent waits for a
+    /// closed microphone, otherwise the agent's state.
     #[must_use]
     pub fn orb_state(&self) -> OrbState {
         if self.ended {
             OrbState::Idle
         } else if self.talking {
             OrbState::Listening
+        } else if self.muted && matches!(self.agent, OrbState::Idle | OrbState::Listening) {
+            OrbState::Muted
         } else {
             self.agent
         }

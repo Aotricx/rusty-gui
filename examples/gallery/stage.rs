@@ -1,5 +1,16 @@
 //! What the samples that do something share: widgets below each other, and a script.
 use rusty_gui::{AccessAction, Router, input::RouteItem, prelude::*};
+use std::cell::Cell;
+
+thread_local! {
+    /// The stage with something open that reaches over what is around it.
+    static RAISED: Cell<Option<WidgetId>> = const { Cell::new(None) };
+}
+/// The stage that must hear of everything first and be painted last, until it is closed.
+#[allow(dead_code)]
+pub fn raised() -> Option<WidgetId> {
+    RAISED.get()
+}
 
 /// Widgets below each other, and the script that ties them together.
 pub struct Stage<S> {
@@ -17,6 +28,10 @@ pub trait Parts {
     /// The one that has something open above the others.
     fn front(&self) -> Option<usize> {
         None
+    }
+    /// Whether that reaches over the other samples too.
+    fn reaches(&self) -> bool {
+        false
     }
 }
 impl<S: Parts> Stage<S> {
@@ -45,13 +60,56 @@ impl<S: Parts> Stage<S> {
     fn after(&mut self, mut r: EventResponse, dt: f32) -> EventResponse {
         r.needs_repaint |= (self.play)(&mut self.parts, dt);
         r.request_tick |= self.wants_tick();
+        self.tell();
         r
     }
-    fn sizes(&self, width: f32, ctx: &UiContext<'_>) -> Vec<Size> {
-        let room = Constraints::loose(Size::new(width, f32::INFINITY));
-        (self.parts.all().iter())
+    fn tell(&self) {
+        if self.parts.front().is_some() && self.parts.reaches() {
+            RAISED.set(Some(self.id));
+        } else if RAISED.get() == Some(self.id) {
+            RAISED.set(None);
+        }
+    }
+    /// Places the parts below each other, small ones such as buttons side by side, and returns
+    /// the size of it all.
+    fn place(&self, r: Rect, ctx: &UiContext<'_>, mut put: impl FnMut(Rect)) -> Size {
+        let gap = ctx.theme.spacing.s4;
+        let room = Constraints::loose(Size::new(r.width, f32::INFINITY));
+        let sizes: Vec<_> = (self.parts.all().iter())
             .map(|w| w.measure(room, ctx))
-            .collect()
+            .collect();
+        let small =
+            |s: &Size| s.height <= ctx.theme.control_heights.touch && s.width <= r.width * 0.45;
+        let (mut i, mut y, mut most) = (0, r.y, 0_f32);
+        while i < sizes.len() {
+            let (from, mut wide) = (i, sizes[i].width);
+            i += 1;
+            while i < sizes.len()
+                && small(&sizes[i - 1])
+                && small(&sizes[i])
+                && wide + gap + sizes[i].width <= r.width
+            {
+                wide += gap + sizes[i].width;
+                i += 1;
+            }
+            let high = sizes[from..i].iter().fold(0_f32, |m, s| m.max(s.height));
+            let mut x = r.x + (r.width - wide) * 0.5;
+            for size in &sizes[from..i] {
+                let y = y + (high - size.height) * 0.5;
+                put(Rect::new(x, y, size.width, size.height));
+                x += size.width + gap;
+            }
+            most = most.max(wide);
+            y += high + gap;
+        }
+        Size::new(most, (y - gap - r.y).max(0.))
+    }
+}
+impl<S> Drop for Stage<S> {
+    fn drop(&mut self) {
+        if RAISED.get() == Some(self.id) {
+            RAISED.set(None);
+        }
     }
 }
 impl<S: Parts> Widget for Stage<S> {
@@ -62,20 +120,14 @@ impl<S: Parts> Widget for Stage<S> {
         (self.runs)(&self.parts) || self.parts.all().iter().any(|w| w.wants_tick())
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        let sizes = self.sizes(c.max_width, ctx);
-        let gap = ctx.theme.spacing.s4 * sizes.len().saturating_sub(1) as f32;
-        let wide = sizes.iter().fold(0_f32, |m, s| m.max(s.width));
-        let high = sizes.iter().map(|s| s.height).sum::<f32>();
-        c.constrain(Size::new(wide, high + gap))
+        let size = self.place(Rect::new(0., 0., c.max_width, 0.), ctx, |_| {});
+        // All of the width: what stands side by side depends on it.
+        c.constrain(Size::new(c.max_width, size.height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let mut y = r.y;
-        self.rects.clear();
-        for size in self.sizes(r.width, ctx) {
-            let x = r.x + (r.width - size.width) * 0.5;
-            self.rects.push(Rect::new(x, y, size.width, size.height));
-            y += size.height + ctx.theme.spacing.s4;
-        }
+        let mut rects = Vec::new();
+        self.place(r, ctx, |r| rects.push(r));
+        self.rects = rects;
         let child = self.child(ctx);
         let nodes = (self.parts.all_mut().into_iter().zip(&self.rects))
             .map(|(w, r)| w.layout(*r, &child))

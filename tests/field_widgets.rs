@@ -506,6 +506,28 @@ fn dial_items() -> [DialItem; 3] {
 }
 
 #[test]
+fn a_dial_opened_at_the_edge_is_drawn_where_it_can_be_used() {
+    // A small thing in a large window: the circle stays inside the window, not inside the thing.
+    let open = |y| {
+        let mut h = Host::new(dial(), theme(true), 480, 420, 1., false).with_padding(Insets {
+            top: 340.,
+            ..Insets::all(20.)
+        });
+        h.widget.open_at(Point::new(240., y));
+        h.dispatch(&nudge());
+        wait(&mut h, 300.);
+        let copy = at(&mut h, "Copy");
+        h.render();
+        // Beside the sign, where the ground of the circle shows.
+        let ground = h.read_pixel(Point::new(copy.x + 2., copy.y + 2.));
+        assert_eq!(ground, Some(theme(true).palette.surface_overlay), "{y}");
+        copy
+    };
+    // The lowest place where all of the circle is in the window.
+    assert_eq!(open(415.), open(292.));
+}
+
+#[test]
 fn a_dial_has_room_for_eight_commands() {
     let names = [
         ("Copy", IconName::Copy),

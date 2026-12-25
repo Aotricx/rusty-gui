@@ -18,6 +18,8 @@ pub struct Song {
     pub track: SoundTrack,
     player: Option<Player>,
     sound: Spectrum,
+    /// Somebody has just pressed play.
+    started: bool,
 }
 impl Song {
     fn new() -> Self {
@@ -26,6 +28,7 @@ impl Song {
         Self {
             track: SoundTrack::new(media::peaks(&samples, 240), length).with_label("Small tune"),
             player: None,
+            started: false,
             sound: Spectrum::new(sound::RATE),
             samples,
         }
@@ -35,6 +38,7 @@ impl Song {
         let mut changed = false;
         while let Some(event) = self.track.take_event() {
             changed = true;
+            self.started |= event == SoundTrackEvent::Play;
             let player = self.player.get_or_insert_with(|| {
                 Player::open(&PickedFile::from_bytes(
                     "tune.wav",
@@ -118,14 +122,13 @@ pub fn studio() -> Stage<Studio> {
             s.orb.set_style(to.unwrap_or_default());
             changed = true;
         }
-        let before = s.song.track.is_playing();
         changed |= s.song.go_on();
+        if std::mem::take(&mut s.song.started) {
+            s.orb.set_state(OrbState::Speaking);
+            s.states = state_tabs(OrbState::Speaking);
+        }
         if s.song.track.is_playing() {
             s.orb.hear(&s.song.sound);
-            if !before && s.orb.state() != OrbState::Speaking {
-                s.orb.set_state(OrbState::Speaking);
-                s.states = state_tabs(OrbState::Speaking);
-            }
         } else {
             s.orb.set_level(sound::speech(s.ms));
             s.orb.set_bands(&sound::vowels(s.ms));
@@ -153,6 +156,11 @@ impl Parts for Heard {
 }
 /// A loud moment of the voice, for pictures that stand still.
 const NOW: f32 = 22_270.;
+/// The parts of the sound at that moment.
+#[allow(dead_code)]
+pub fn loud() -> [f32; Spectrum::BANDS] {
+    sound::vowels(NOW)
+}
 fn heard(style: WaveformStyle) -> Stage<Heard> {
     // It opens in the middle of a sentence.
     let past = (0..256).map(|i| sound::speech(NOW - (255 - i) as f32 * 55.) * 0.8);

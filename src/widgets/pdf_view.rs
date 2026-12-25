@@ -380,6 +380,12 @@ impl PdfView {
         }
         self.search(what);
     }
+    /// Shows the search field with the keyboard in it, for a search command of your own.
+    pub fn open_search(&mut self) {
+        if matches!(self.stage, Stage::Open) {
+            self.open_find();
+        }
+    }
     /// What is selected, as far as the letters of its pages are here.
     #[must_use]
     pub fn selected_text(&self) -> String {
@@ -749,7 +755,9 @@ impl PdfView {
                         lock.trying = false;
                         lock.wrong = wrong;
                         lock.on_button = false;
-                        lock.input.clear();
+                        if wrong {
+                            lock.input.clear();
+                        }
                     }
                     stage => {
                         *stage = Stage::Locked(Box::new(Lock {

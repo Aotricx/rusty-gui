@@ -15,7 +15,7 @@
 
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{Waveform, WaveformStyle, prelude::*};
-use std::{env, time::Instant};
+use std::env;
 
 #[path = "gallery/sheet.rs"]
 mod sheet;
@@ -138,38 +138,8 @@ fn orb_sheet(path: &str) -> Result<(), Fault> {
     Ok(())
 }
 
-/// The middle and the slowest of 200 frames, painted as a window without a GPU paints them, and
-/// recorded as one with a GPU does.
+/// How long a frame of each takes.
 fn measure() {
-    fn time<W: Widget>(name: &str, widget: W, w: u32, h: u32, feed: fn(&mut W, f32)) {
-        let mut host = HeadlessHost::new(widget, Theme::default_dark(), w, h, 2., false)
-            .with_padding(Insets::all(0.));
-        let mut canvas = Pixmap::new(w, h, 2.);
-        host.render();
-        let mut spent = [Vec::new(), Vec::new(), Vec::new()];
-        for i in 0..200 {
-            feed(&mut host.widget, i as f32 * 16.);
-            let from = Instant::now();
-            host.dispatch(&Event::Tick { dt_ms: 16. });
-            spent[0].push(from.elapsed());
-            host.layout();
-            let from = Instant::now();
-            // Making the picture happens here, once a frame.
-            host.record_scene();
-            spent[1].push(from.elapsed());
-            let from = Instant::now();
-            let ctx = host.context();
-            host.widget.paint(&mut canvas.canvas(), &ctx);
-            spent[2].push(from.elapsed());
-        }
-        let mut line = format!("{name:<26}");
-        for (what, all) in ["tick", "record", "raster"].iter().zip(&mut spent) {
-            all.sort();
-            let ms = |i: usize| all[i].as_secs_f64() * 1000.;
-            line += &format!("  {what} {:.3} ms (slowest {:.3})", ms(100), ms(199));
-        }
-        println!("{line}");
-    }
     let feed = |orb: &mut Orb, ms: f32| {
         orb.set_level(sound::speech(ms));
         orb.set_bands(&sound::vowels(ms));
@@ -179,12 +149,12 @@ fn measure() {
             let orb = Orb::new().with_style(style).with_caption(false);
             let orb = orb.with_size(OrbSize::Xl).with_state(state);
             let name = format!("orb 240 {} {}", style.label(), state.label());
-            time(&name, orb, 240, 240, feed);
+            sheet::time(&name, orb, 240, 240, feed);
         }
     }
     let orb = Orb::new().with_size(OrbSize::Fill).with_caption(false);
     let orb = orb.with_state(OrbState::Speaking);
-    time("orb 900 Silk Speaking", orb, 900, 900, feed);
+    sheet::time("orb 900 Silk Speaking", orb, 900, 900, feed);
     for style in WaveformStyle::ALL {
         let wave = Waveform::new().with_style(style);
         let (w, h) = if style == WaveformStyle::Circular {
@@ -192,7 +162,7 @@ fn measure() {
         } else {
             (560, 64)
         };
-        time(
+        sheet::time(
             &format!("waveform {}", style.label()),
             wave,
             w,

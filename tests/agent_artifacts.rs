@@ -1037,6 +1037,7 @@ fn voice_arrow_keys_reach_every_control_and_mute_blocks_the_mic() {
     h.dispatch(&key_up(Key::Enter));
     assert!(h.widget.is_muted());
     assert_eq!(h.widget.take_events(), vec![VoiceEvent::Muted(true)]);
+    assert_eq!(h.widget.orb_state(), OrbState::Muted, "the orb says so too");
     // Muted: the mic cannot start; the level meter reads empty.
     h.dispatch(&key(Key::Home));
     h.dispatch(&key(Key::Enter));

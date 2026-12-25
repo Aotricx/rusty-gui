@@ -254,7 +254,17 @@ impl Ball {
             let w3 = (0.035 + 0.05 * self.stir + 0.12 * mid) * calm;
             let w5 = 0.10 * high * calm;
             let thick = 0.011 + 0.010 * (low + mid) + 1.1 / side as f32;
-            let colors = self.colors;
+            // Light threads on a dark page, dark ones on a light page.
+            let [deep, _, _, bright] = self.colors;
+            let colors: Colors = std::array::from_fn(|c| {
+                std::array::from_fn(|m| {
+                    let own = self.colors[c][m];
+                    own + (deep[m] - own) * 0.45 * (1. - self.shine)
+                })
+            });
+            let to: [f32; 3] =
+                std::array::from_fn(|m| deep[m] + (bright[m] - deep[m]) * self.shine);
+            let around = 0.07 + 0.13 * self.shine;
             let mut row = [[0.; ROW]; 4];
             for (j, line) in rgba.chunks_exact_mut(n * 4).enumerate() {
                 let y = (j as f32 + 0.5) * step - DROP_ROOM;
@@ -281,9 +291,8 @@ impl Ball {
                         let d = (far - edge) / thick;
                         let core = 1. / (1. + d * d);
                         let haze = 1. / (1. + 0.035 * d * d);
-                        let i = unit(core + 0.20 * haze);
+                        let i = unit(core + around * haze);
                         let from = colors[1 + k % 2];
-                        let to = colors[3];
                         let white = core * core * 0.45;
                         let mut m = 0;
                         while m < 3 {

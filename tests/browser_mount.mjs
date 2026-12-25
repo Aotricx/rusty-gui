@@ -119,7 +119,7 @@ test('touchDrag delivers one contact, cancels safely and coasts only vertical re
     contact('pointermove',18,221);
     contact('pointermove',80,240);
     contact('pointerup',90,240);
-    assert.deepEqual(take(),[[29,15,220],[1,80,240],[3,90,240]]);
+    assert.deepEqual(take(),[[32,15,220],[1,80,240],[3,90,240]]);
     contact('pointerdown',15,220);
     contact('pointerup',15,220);
     t.mock.timers.tick(600);

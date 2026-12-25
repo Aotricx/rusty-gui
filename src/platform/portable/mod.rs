@@ -518,7 +518,7 @@ impl<W: Widget> PortableHost<W> {
                     14 => Event::FocusLost,
                     15 => Event::FocusGained,
                     18 => Event::ContextMenu { pos },
-                    29 => Event::LongPress { pos },
+                    32 => Event::LongPress { pos },
                     19 => Event::MultiClick {
                         pos,
                         button,
@@ -547,7 +547,7 @@ impl<W: Widget> PortableHost<W> {
                     _ => return self.flags(),
                 };
                 let mut response = self.host.dispatch(&event);
-                if kind == 29 && !response.handled {
+                if kind == 32 && !response.handled {
                     // As on every other system: a long press nobody takes is a right click.
                     response = response.merge(self.host.dispatch(&Event::ContextMenu { pos }));
                 }

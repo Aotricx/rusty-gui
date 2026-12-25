@@ -113,7 +113,20 @@ function checkBrowser(compact){
     key('Escape');
     assert(option().selected);
 }
-const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media'];
+// What the page sends for a finger that is held, and then moves or lets go.
+function checkHeld(){
+    api.rg_event(4,8,600,0,10000,0);api.rg_frame();
+    const card=find('harbor-at-dusk.png');
+    const x=card.x+card.w/2,y=card.y+card.h/2;
+    assert(api.rg_event(32,x,y,0,0,0)&1);
+    api.rg_frame();
+    const copy=find('Copy','MenuItem');
+    api.rg_event(1,copy.x+copy.w/2,copy.y+copy.h/2,0,0,0);
+    api.rg_event(3,copy.x+copy.w/2,copy.y+copy.h/2,0,0,0);
+    api.rg_frame();
+    assert(nodes().some(n=>n.label.includes('copy')&&n.label.includes('You chose')));
+}
+const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides'];
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
     for(const page of pages){
@@ -172,6 +185,7 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
         if(page==='desktop')checkDesktop();
         if(page==='code')checkCode(compact);
         if(page==='browser')checkBrowser(compact);
+        if(page==='fields')checkHeld();
         api.rg_destroy();
         cases++;
     }

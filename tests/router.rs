@@ -51,6 +51,7 @@ impl Widget for Probe {
             Event::KeyDown { .. } => "key".into(),
             Event::TextInput(t) => format!("text:{t}"),
             Event::FocusLost => "focuslost".into(),
+            Event::LongPress { .. } => "hold".into(),
             _ => "other".into(),
         };
         self.log.borrow_mut().push(format!(
@@ -463,4 +464,14 @@ fn window_events_are_broadcast_and_pointer_position_is_exposed() {
         down(3.0, 4.0).pointer_position(),
         Some(Point::new(3.0, 4.0))
     );
+}
+
+#[test]
+fn a_held_finger_reaches_only_what_is_under_it() {
+    let mut f = Fixture::new();
+    let hold = Event::LongPress {
+        pos: Point::new(12., 5.),
+    };
+    f.route(&hold, false, false, false);
+    assert_eq!(f.take(), ["b:hold:-"]);
 }

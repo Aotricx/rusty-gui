@@ -84,6 +84,8 @@ struct Opened {
 pub struct CommandDial<W> {
     child: W,
     bounds: Rect,
+    /// The window at the last layout, which the circle stays inside.
+    window: Rect,
     items: Vec<DialItem>,
     layer: Layer,
     opened: Option<Opened>,
@@ -97,6 +99,7 @@ impl<W: Widget> CommandDial<W> {
         Self {
             child,
             bounds: Rect::ZERO,
+            window: Rect::ZERO,
             items: items.into_iter().take(MOST).collect(),
             layer: Layer::new(),
             opened: None,
@@ -173,7 +176,7 @@ impl<W: Widget> CommandDial<W> {
         let Some(open) = &self.opened else {
             return Point::ZERO;
         };
-        let room = window_viewport().unwrap_or(self.bounds);
+        let room = self.window;
         let need = Self::radius(ctx) + ctx.theme.spacing.s2;
         let fit = |v: f32, from: f32, long: f32| {
             if long < need * 2. {
@@ -328,6 +331,7 @@ impl<W: Widget> Widget for CommandDial<W> {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        self.window = window_viewport().unwrap_or(r);
         let mut node = self.child.layout(r, ctx);
         if self.opened.is_none() {
             return node;

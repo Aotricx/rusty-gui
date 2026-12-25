@@ -138,14 +138,18 @@ impl Parts for Dial {
     fn front(&self) -> Option<usize> {
         self.card.is_open().then_some(0)
     }
+    fn reaches(&self) -> bool {
+        true
+    }
 }
 fn picture(said: &str) -> Card {
     Card::new()
         .with_title("harbor-at-dusk.png")
         .with_subtitle(said)
 }
-pub fn dial() -> Stage<Dial> {
-    let items = [
+/// The commands of a picture, clockwise from the top.
+pub fn commands() -> [DialItem; 8] {
+    [
         DialItem::new("copy", "Copy", IconName::Copy),
         DialItem::new("share", "Share", IconName::ExternalLink),
         DialItem::new("star", "Favorite", IconName::Star),
@@ -154,9 +158,11 @@ pub fn dial() -> Stage<Dial> {
         DialItem::new("info", "Details", IconName::Info),
         DialItem::new("edit", "Edit", IconName::Edit),
         DialItem::new("undo", "Restore", IconName::Refresh).disabled(true),
-    ];
+    ]
+}
+pub fn dial() -> Stage<Dial> {
     let parts = Dial {
-        card: CommandDial::new(picture("Right click or hold a finger here."), items),
+        card: CommandDial::new(picture("Right click or hold a finger here."), commands()),
         button: Button::new("Open the commands").with_variant(ButtonVariant::Secondary),
     };
     let play = |s: &mut Dial, _| {

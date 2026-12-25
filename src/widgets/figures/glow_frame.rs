@@ -164,6 +164,18 @@ fn along(r: Rect, radius: f32, part: f32) -> Point {
     }
     Point::new(r.x + radius, r.y)
 }
+/// Where the light is brightest, from the end of its tail to its head.
+const PEAK: f32 = 0.8;
+/// How bright the light is `k` of the way from its tail to its head: a long rise and a short,
+/// soft fall, so that neither end is an edge.
+fn bright(k: f32) -> f32 {
+    let x = if k < PEAK {
+        k / PEAK
+    } else {
+        (1. - k) / (1. - PEAK)
+    };
+    x * x * (3. - 2. * x)
+}
 /// A soft round light.
 fn halo(color: Color) -> Option<Arc<ImageData>> {
     let mut rgba = Vec::with_capacity((HALO * HALO * 4) as usize);
@@ -256,7 +268,13 @@ impl<W: Widget> Widget for GlowFrame<W> {
                 let k = i as f32 / count as f32;
                 let at = along(inner, radius, self.at - tail_part * (1. - k));
                 let place = Rect::new(at.x - d, at.y - d, d * 2., d * 2.);
-                c.draw_shared_image(halo, place, place, CornerRadii::ZERO, 0.5 * k * k * seen);
+                c.draw_shared_image(
+                    halo,
+                    place,
+                    place,
+                    CornerRadii::ZERO,
+                    0.55 * bright(k) * seen,
+                );
             }
             c.pop_clip();
         }
@@ -266,23 +284,25 @@ impl<W: Widget> Widget for GlowFrame<W> {
             c.stroke_rounded_rect(inner, CornerRadii::all(radius), thick, light);
             return;
         }
-        let edge = inner.inset(Insets::all(thick * 0.5));
-        let radius = (radius - thick * 0.5).max(0.);
         let ground = t.palette.border.with_alpha(1.);
-        let mut from = along(edge, radius, self.at - tail_part);
+        let thin = t.border_width().min(thick);
         // Short enough for round corners.
         let parts = ((tail_part * all / 4.) as usize).clamp(16, 120);
         for i in 1..=parts {
             let k = i as f32 / parts as f32;
-            let to = along(edge, radius, self.at - tail_part * (1. - k));
-            // Opaque, so that no joint shows: out of the border, through the tail, to the light.
-            let ink = if k < 0.6 {
-                ground.mix(tail, k / 0.6)
-            } else {
-                tail.mix(light, (k - 0.6) / 0.4)
+            let near = bright(k);
+            // As thin as the border at both ends, and always on its outer edge.
+            let wide = thin + (thick - thin) * near.sqrt();
+            let edge = inner.inset(Insets::all(wide * 0.5));
+            let point = |k: f32| {
+                let part = self.at - tail_part * (1. - k);
+                along(edge, (radius - wide * 0.5).max(0.), part)
             };
-            c.draw_line(from, to, thick, ink.with_alpha(seen));
-            from = to;
+            // Opaque, so that no joint shows: out of the border, from the tail to the light, and
+            // back into the border.
+            let ink = ground.mix(tail.mix(light, (k / PEAK).min(1.)), near);
+            let from = point(k - 1. / parts as f32);
+            c.draw_line(from, point(k), wide, ink.with_alpha(seen));
         }
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
