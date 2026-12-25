@@ -92,7 +92,8 @@ async function run(name) {
         await page.exposeFunction('rgViolation', text => errors.push(text));
         await page.addInitScript(() => addEventListener('securitypolicyviolation',
             event => globalThis.rgViolation(event.violatedDirective + ' ' + event.blockedURI)));
-        await page.route('**/*', respond);
+        // Chosen files play from blob: addresses, which WebKit shows to the driver as well.
+        await page.route(url => url.protocol !== 'blob:', respond);
         for (const adaptive of [false, true]) {
             await page.emulateMedia({
                 reducedMotion: adaptive ? 'reduce' : 'no-preference',
@@ -106,8 +107,13 @@ async function run(name) {
         }
         await checkLinks(page);
         // RG_SHOTS names a folder for pictures of the run.
-        const picture = async step => process.env.RG_SHOTS
-            && page.screenshot({path: join(process.env.RG_SHOTS, name + '-' + step + '.png')});
+        const picture = async step => {
+            if (!process.env.RG_SHOTS) return;
+            // For a picture the driver adds a style of its own, which the policy refuses.
+            const before = errors.length;
+            await page.screenshot({path: join(process.env.RG_SHOTS, name + '-' + step + '.png')});
+            errors.length = before;
+        };
         await checkMedia(page, base + 'index.html?section=media', picture);
         assert.deepEqual(errors, []);
         console.log(name, 'passed the website form and all gallery deep links');

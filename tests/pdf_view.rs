@@ -212,7 +212,8 @@ fn events(h: &mut Host) -> Vec<PdfViewEvent> {
 
 #[test]
 fn every_state_fits_in_every_look_and_width() {
-    let states: [(&str, fn() -> Desk); 5] = [
+    type Start = fn() -> Desk;
+    let states: [(&str, Start); 5] = [
         ("open", || Desk::new(SAMPLE)),
         ("search", || Desk::new(SAMPLE)),
         ("locked", || Desk::new(LOCKED)),
