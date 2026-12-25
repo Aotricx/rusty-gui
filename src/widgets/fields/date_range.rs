@@ -1,5 +1,10 @@
 //! Months to choose a span of days in.
-use crate::widgets::{Control, icon::draw_icon, label, line_label};
+use crate::widgets::{
+    Control,
+    icon::draw_icon,
+    label, line_label,
+    phone::{Leaf, turned},
+};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
@@ -92,6 +97,7 @@ pub struct DateRangePicker {
     arrows: [Rect; 2],
     places: Vec<Rect>,
     foot: Rect,
+    leaf: Leaf,
 }
 impl Default for DateRangePicker {
     fn default() -> Self {
@@ -120,6 +126,7 @@ impl DateRangePicker {
             arrows: [Rect::ZERO; 2],
             places: Vec::new(),
             foot: Rect::ZERO,
+            leaf: Leaf::default(),
         }
     }
     /// The day that is marked as today, when the clock of the device is not the one that counts.
@@ -672,6 +679,21 @@ impl Widget for DateRangePicker {
         crate::widget::keyboard_action(self, target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let days = Rect::new(
+            self.control.bounds.x,
+            self.months[0].weekdays.y,
+            self.control.bounds.width,
+            self.months[0].grid.bottom() - self.months[0].weekdays.y,
+        );
+        if let Some(by) = self.leaf.swipe(e, days) {
+            let [before, after] = self.turns();
+            match by {
+                1 if after => self.act(Spot::After),
+                -1 if before => self.act(Spot::Before),
+                _ => {}
+            }
+            return turned(by);
+        }
         match e {
             Event::PointerMove(pos) => {
                 let old = self.hover;

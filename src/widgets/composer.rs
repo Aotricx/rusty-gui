@@ -461,13 +461,16 @@ impl Composer {
                 &actions,
                 ctx,
             );
-            plan.hint = Some(Rect::new(
-                r.x + s.s4,
-                y + s.s1,
-                r.width - 2. * s.s4,
-                t.control_heights.xs,
-            ));
-            y += s.s1 + t.control_heights.xs;
+            // The keyboard on the screen has no such keys.
+            if !ctx.compact {
+                plan.hint = Some(Rect::new(
+                    r.x + s.s4,
+                    y + s.s1,
+                    r.width - 2. * s.s4,
+                    t.control_heights.xs,
+                ));
+                y += s.s1 + t.control_heights.xs;
+            }
         } else {
             let mut lead = vec![Attach];
             if self.style == ComposerStyle::Workspace {

@@ -753,7 +753,8 @@ impl Model for ResponseCompare {
         }
         // The state on the left, the switch on the right.
         let toggle = "Mark differences";
-        let toggle_w = button_width(toggle, &m, ctx) + m.icon;
+        let side = if ctx.compact { s.s6 } else { m.icon };
+        let toggle_w = button_width(toggle, &m, ctx) + side;
         let status = self.progress();
         let settled = n > 1 && !self.running();
         let bar = Rect::new(o.x, y, w, m.row);
@@ -775,7 +776,6 @@ impl Model for ResponseCompare {
                     .labelled("")
                     .arrow(),
             );
-            let side = m.icon;
             let check = Rect::new(r.x + s.s2, r.center().y - side * 0.5, side, side);
             if self.marks {
                 d.rect(check, t.radii.xs, Some(p.accent), None);

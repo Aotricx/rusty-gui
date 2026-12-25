@@ -12,7 +12,10 @@ pub use pull_to_refresh::PullToRefresh;
 pub use swipe_actions::{SwipeAction, SwipeActions, SwipeSide, SwipeTone};
 pub use tab_bar::{TabBar, TabBarItem};
 
-use crate::{Event, ScrollPhase};
+use crate::{
+    Event, EventResponse, Rect, ScrollPhase,
+    platform::{Haptic, haptic},
+};
 
 /// Whose gesture it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,6 +90,70 @@ impl Glide {
                 mine.then_some(0.)
             }
         }
+    }
+}
+
+/// How far fingers go sideways to turn a leaf.
+const LEAF: f32 = 48.;
+
+/// Turns one leaf of a calendar with each swipe to the side.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Leaf {
+    glide: Glide,
+    way: f32,
+    turned: bool,
+}
+impl Leaf {
+    /// Follows a swipe that begins in `area`. Returns `None` for what is not part of one, and
+    /// otherwise how many leaves it turned: -1, 0 or 1.
+    pub(crate) fn swipe(&mut self, e: &Event, area: Rect) -> Option<i32> {
+        let mut by = 0.;
+        match *e {
+            Event::ScrollPhase { pos, .. } => {
+                if area.contains_half_open(pos) || self.glide.mine() || self.glide.tail() {
+                    by = self.glide.phase(e, false)?;
+                }
+            }
+            Event::Scroll { .. } if self.glide.tail() => {}
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                ..
+            } => {
+                if !self.glide.mine() {
+                    if !self.glide.open() || !area.contains_half_open(pos) {
+                        return None;
+                    }
+                    if delta_y.abs() >= delta_x.abs() {
+                        self.glide.leave_inside();
+                        return None;
+                    }
+                    self.glide.take();
+                    (self.way, self.turned) = (0., false);
+                }
+                self.glide.moved(delta_x);
+                self.way += delta_x;
+                if self.way.abs() >= LEAF {
+                    by = self.way;
+                }
+            }
+            _ => return None,
+        }
+        if by == 0. || std::mem::replace(&mut self.turned, true) {
+            return Some(0);
+        }
+        haptic(Haptic::Selection);
+        Some(by.signum() as i32)
+    }
+}
+
+/// What a widget answers to a swipe that turned `by` leaves.
+pub(crate) fn turned(by: i32) -> EventResponse {
+    EventResponse {
+        handled: true,
+        needs_repaint: by != 0,
+        ..EventResponse::IGNORED
     }
 }
 

@@ -524,7 +524,8 @@ impl Widget for Table {
                     );
                 }
                 let text = self.rows[i].value(j);
-                if col.align == ColumnAlign::End {
+                // Beside their names the values stand in one column, numbers too.
+                if col.align == ColumnAlign::End && field.is_none() {
                     let w = width(text, copy_size(ctx)).min(value.width);
                     value.x = value.right() - w;
                     value.width = w;

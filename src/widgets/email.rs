@@ -132,6 +132,8 @@ impl EmailView {
         view
     }
     fn compose(&mut self) {
+        // The time goes to the next line as a whole.
+        let time = self.timestamp.replace(' ', "\u{a0}");
         let mut header = vec![
             Block::Heading {
                 level: 2,
@@ -139,7 +141,7 @@ impl EmailView {
             },
             Block::Paragraph(vec![
                 Inline::Bold(vec![Inline::Text(self.sender.clone())]),
-                Inline::Text(format!("    {}", self.timestamp)),
+                Inline::Text(format!("    {time}")),
             ]),
         ];
         if !self.recipients.is_empty() {

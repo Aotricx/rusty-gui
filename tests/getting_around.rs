@@ -367,3 +367,27 @@ fn nothing_overlaps_or_gets_too_small() {
         }
     }
 }
+
+#[test]
+fn a_swipe_over_a_calendar_shows_the_month_beside_it() {
+    let june = SimpleDate::new(2026, 6, 18).expect("a day");
+    let calendar = Calendar::new().with_date(june);
+    let mut f = Finger::new(calendar, TouchFeel::Ios);
+    for (dx, month) in [(-120., 7), (120., 6), (120., 5)] {
+        f.down(200., 300.);
+        f.drag(dx, 4., 8);
+        f.up();
+        f.wait(40);
+        assert_eq!(f.app.host.widget.cursor().month, month);
+        assert_eq!(f.app.host.widget.date(), june, "a swipe takes no day");
+    }
+    let picker = DateRangePicker::new().with_range(DateRange::new(june, june));
+    let mut f = Finger::new(picker, TouchFeel::Android);
+    assert!(found(&f, "June 2026").is_some());
+    f.down(200., 200.);
+    f.drag(-120., 4., 8);
+    f.up();
+    f.wait(40);
+    f.app.frame();
+    assert!(found(&f, "July 2026").is_some());
+}

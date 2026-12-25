@@ -3,6 +3,7 @@ use super::{
     Control, copy_size,
     dialog::{Layer, place, surface},
     label,
+    phone::{Leaf, turned},
 };
 use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
@@ -179,6 +180,9 @@ pub struct DatePicker {
     header: Rect,
     marked: Vec<SimpleDate>,
     chosen: Option<SimpleDate>,
+    leaf: Leaf,
+    /// Where the month stands.
+    month: Rect,
     /// The [`locale::revision`] the field was written under.
     written: u64,
 }
@@ -212,6 +216,8 @@ impl DatePicker {
             header: Rect::ZERO,
             marked: vec![],
             chosen: None,
+            leaf: Leaf::default(),
+            month: Rect::ZERO,
             written: locale::revision(),
         }
     }
@@ -349,6 +355,7 @@ impl DatePicker {
         )
     }
     fn arrange_month(&mut self, r: Rect, ctx: &UiContext<'_>) -> bool {
+        self.month = r;
         let h = ctx.control_height();
         let pad = ctx.theme.spacing.s2;
         let weekday_h = ctx.theme.control_heights.xs;
@@ -442,6 +449,12 @@ impl DatePicker {
             focused: None,
             ..*ctx
         };
+        if let Some(by) = self.leaf.swipe(e, self.month) {
+            if by != 0 {
+                self.navigate(if by < 0 { Key::PageUp } else { Key::PageDown }, ctx);
+            }
+            return turned(by);
+        }
         let (mut response, prev) = self.prev.handle(e, &inactive);
         let (next_response, next) = self.next.handle(e, &inactive);
         response = response.merge(next_response);

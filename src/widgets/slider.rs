@@ -45,6 +45,11 @@ fn visible_on_track(color: Color, ctx: &UiContext<'_>) -> Color {
     }
 }
 
+/// How far the thumb reaches around its place. A finger hides a small one.
+pub(super) fn reach(ctx: &UiContext<'_>) -> f32 {
+    ctx.theme.spacing.s2 * if ctx.compact { 1.5 } else { 1. }
+}
+
 /// The rail filled up to `fraction`, and the thumb.
 pub(super) fn draw<const VERTICAL: bool>(
     c: &mut Canvas<'_>,
@@ -57,7 +62,7 @@ pub(super) fn draw<const VERTICAL: bool>(
     let p = &t.palette;
     let fill = if disabled { p.muted } else { p.accent };
     track::<VERTICAL>(c, ctx, rail, fraction, visible_on_track(fill, ctx));
-    let radius = t.spacing.s2;
+    let radius = reach(ctx);
     let thumb = Rect::new(
         if VERTICAL {
             rail.center().x
@@ -159,9 +164,9 @@ impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
 
     fn rail(&self, ctx: &UiContext<'_>) -> Rect {
         self.control.bounds.inset(if VERTICAL {
-            Insets::symmetric(0., ctx.theme.spacing.s2)
+            Insets::symmetric(0., reach(ctx))
         } else {
-            Insets::symmetric(ctx.theme.spacing.s2, 0.)
+            Insets::symmetric(reach(ctx), 0.)
         })
     }
     fn update(&mut self, pos: crate::Point, ctx: &UiContext<'_>) {

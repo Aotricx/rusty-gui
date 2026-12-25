@@ -708,7 +708,7 @@ impl MediaPlayer {
             right -= level;
             let r = Rect::new(right, y, level, h);
             let part = if silent { 0. } else { self.volume };
-            let inner = r.inset(crate::Insets::symmetric(s.s2, 0.));
+            let inner = r.inset(crate::Insets::symmetric(slider::reach(ctx), 0.));
             self.draw_line(doc, inner, part, VOLUME, usable);
             let percent = (part * 100.).round();
             doc.stop(
@@ -747,7 +747,7 @@ impl MediaPlayer {
             self.at().as_secs_f32() / length.as_secs_f32().max(f32::EPSILON)
         });
         let movable = usable && length.is_some();
-        let inner = line.inset(crate::Insets::symmetric(s.s2, 0.));
+        let inner = line.inset(crate::Insets::symmetric(slider::reach(ctx), 0.));
         self.draw_line(doc, inner, part, TRACK, movable);
         let length = length.unwrap_or_default();
         doc.stop(

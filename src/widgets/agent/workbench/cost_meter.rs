@@ -572,7 +572,11 @@ impl Model for CostMeter {
         // The switch first, then the button; they wrap on a narrow card.
         let gap = target_gap(ctx).max(s.s2);
         let toggle = "Stop at the limit";
-        let track = Rect::new(0., 0., s.s8, s.s4 + s.s0_5);
+        let track = if ctx.compact {
+            Rect::new(0., 0., t.control_heights.touch, s.s6)
+        } else {
+            Rect::new(0., 0., s.s8, s.s4 + s.s0_5)
+        };
         let tw = track.width + s.s2 + width_of(toggle, m.copy, FontWeight::Medium) + s.s2;
         let r = Rect::new(x, y, tw.min(iw), m.row);
         let on = self.hard;
@@ -601,7 +605,7 @@ impl Model for CostMeter {
             }
             c.fill_circle(Point::new(at, track.center().y), k, thumb);
         });
-        let lx = r.x + s.s8 + s.s2;
+        let lx = r.x + track.width + s.s2;
         let label = Rect::new(lx, r.y, (r.right() - lx).max(0.), r.height);
         d.text(label, toggle, m.copy, p.text);
         let change = if self.limit > 0. {
