@@ -452,3 +452,27 @@ fn an_open_list_in_a_kept_panel_stays_in_the_window() {
         }
     }
 }
+
+#[test]
+fn revealing_a_kept_waveform_resumes_its_animation() {
+    let mut wave = Waveform::new();
+    wave.set_level(0.7);
+    let mut panel = Kept::new(wave);
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 2.,
+        compact: false,
+        focus_visible: false,
+    };
+    let bounds = Rect::new(20., 90., 200., 48.);
+    overlay::with_visible_area(Rect::new(0., 0., 320., 80.), || {
+        panel.layout(bounds, &ctx);
+        assert!(!panel.wants_tick());
+    });
+    overlay::with_visible_area(Rect::new(0., 0., 320., 200.), || {
+        panel.layout(bounds, &ctx);
+        assert!(panel.wants_tick());
+    });
+}
