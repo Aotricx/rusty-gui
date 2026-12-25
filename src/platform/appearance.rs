@@ -164,8 +164,11 @@ mod tests {
             let interface = "org.freedesktop.portal.Settings";
             let value = Value::variant(Value::U32(1));
             bus.emit(
-                Message::signal(path, interface, "SettingChanged")
-                    .with_body(vec![Value::str(space), Value::str(key), value]),
+                Message::signal(path, interface, "SettingChanged").with_body(vec![
+                    Value::str(space),
+                    Value::str(key),
+                    value,
+                ]),
             );
         };
         says("org.gnome.desktop.interface", "clock-format");
