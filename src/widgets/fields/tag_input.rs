@@ -46,7 +46,7 @@ pub struct TagInput {
     disabled: bool,
     limit: usize,
     label: String,
-    check: Option<fn(&str) -> bool>,
+    check: Option<super::Own<dyn Fn(&str) -> bool>>,
     changed: bool,
 }
 impl TagInput {
@@ -103,11 +103,11 @@ impl TagInput {
     /// Marks tags that do not pass, such as an address without an @. They stay in the field so
     /// that they can be put right: ask [`Self::is_valid`] before going on.
     #[must_use]
-    pub fn with_check(mut self, check: fn(&str) -> bool) -> Self {
-        self.check = Some(check);
+    pub fn with_check(mut self, check: impl Fn(&str) -> bool + 'static) -> Self {
         for tag in &mut self.tags {
             tag.valid = check(&tag.text);
         }
+        self.check = Some(super::Own(Box::new(check)));
         self
     }
     /// Pastes from this clipboard instead of the one of the system.
@@ -145,7 +145,7 @@ impl TagInput {
         }
         self.tags.push(Tag {
             id: WidgetId::next(),
-            valid: self.check.is_none_or(|check| check(tag)),
+            valid: self.check.as_ref().is_none_or(|check| (check.0)(tag)),
             text: tag.into(),
             place: Rect::ZERO,
         });
@@ -158,6 +158,12 @@ impl TagInput {
         }
         (self.cursor, self.hover, self.pressed) = (None, None, None);
         Some(self.tags.remove(index).text)
+    }
+    /// Takes all tags away, and what is written and not a tag yet.
+    pub fn clear(&mut self) {
+        (self.cursor, self.hover, self.pressed) = (None, None, None);
+        self.tags.clear();
+        self.field.set_value("");
     }
     /// Whether the person added or removed tags since the last call.
     pub fn take_changed(&mut self) -> bool {

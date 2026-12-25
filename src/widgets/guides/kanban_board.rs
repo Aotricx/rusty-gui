@@ -226,9 +226,16 @@ impl KanbanBoard {
     }
     /// Puts a card below the others of a column. Whether there is such a column.
     pub fn push_card(&mut self, column: &str, card: KanbanCard) -> bool {
+        self.insert_card(column, usize::MAX, card)
+    }
+    /// Puts a card at a place of a column, or below the others when it has fewer. With
+    /// [`Self::remove_card`] it moves one, for example back when the person undoes a move.
+    /// Whether there is such a column.
+    pub fn insert_card(&mut self, column: &str, index: usize, card: KanbanCard) -> bool {
+        self.put_back();
         let lane = self.lanes.iter_mut().find(|l| l.id == column);
         lane.is_some_and(|l| {
-            l.cards.push(Slot::new(card));
+            l.cards.insert(index.min(l.cards.len()), Slot::new(card));
             true
         })
     }

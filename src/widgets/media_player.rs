@@ -174,6 +174,23 @@ impl MediaPlayer {
             self.tell_volume();
         }
     }
+    /// Makes it silent, or as loud as before. A browser lets a film start by itself only when it is
+    /// silent.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.tell_volume();
+    }
+    /// How fast it plays, 1 as it was made. From a quarter to four times.
+    pub fn set_speed(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.set_rate(speed.clamp(0.25, 4.));
+        }
+    }
+    /// How fast it plays, also after the person changed it.
+    #[must_use]
+    pub fn speed(&self) -> f32 {
+        self.rate
+    }
     /// The volume that is set, also while it is muted.
     #[must_use]
     pub fn volume(&self) -> f32 {

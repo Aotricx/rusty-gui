@@ -60,3 +60,11 @@ pub(super) fn danger_text(t: &Theme) -> crate::Color {
         p.text
     }
 }
+
+/// A function of the owner. It may bring what it needs, such as the currency of the person.
+struct Own<F: ?Sized>(Box<F>);
+impl<F: ?Sized> std::fmt::Debug for Own<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fn")
+    }
+}

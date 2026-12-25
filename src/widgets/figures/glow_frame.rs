@@ -72,6 +72,10 @@ impl<W: Widget> GlowFrame<W> {
         self.status = status.into();
         self
     }
+    /// Says something else from now on, such as the next part of the work.
+    pub fn set_status(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+    }
     /// The corners of the child, when they are not those of a card.
     #[must_use]
     pub fn with_radius(mut self, radius: f32) -> Self {

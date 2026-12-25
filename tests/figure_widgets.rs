@@ -266,6 +266,8 @@ fn a_glow_frame_shines_while_there_is_work() {
     let root = h.layout();
     let said = find(&root, "Summarizing").and_then(|n| n.semantics.as_ref());
     assert_eq!(said.map(|s| s.live), Some(LivePoliteness::Polite));
+    h.widget.set_status("Writing");
+    assert!(find(&h.layout(), "Writing").is_some());
     wait(&mut h, 500.);
     let one = h.render();
     wait(&mut h, 300.);

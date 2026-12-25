@@ -609,6 +609,14 @@ fn a_held_finger_lifts_a_card_and_a_quick_one_scrolls() {
 }
 
 #[test]
+fn an_app_can_put_a_card_back_where_it_was() {
+    let mut h = host(board(), 760, 420);
+    let card = h.widget.remove_card("b");
+    assert!(card.is_some_and(|card| h.widget.insert_card("todo", 1, card)));
+    assert_eq!(ids(&h, "todo"), "abc");
+}
+
+#[test]
 fn a_card_that_goes_while_it_is_pulled_does_no_harm() {
     let mut h = host(board(), 760, 420);
     let from = at(&mut h, "Card a").center();

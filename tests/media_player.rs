@@ -174,6 +174,17 @@ fn a_press_on_the_button_or_the_picture_starts_and_stops() {
 }
 
 #[test]
+fn the_app_can_start_it_silent_and_at_the_speed_somebody_likes() {
+    let film = Fake::film();
+    let mut h = desktop(&film);
+    h.widget.set_muted(true);
+    h.widget.set_speed(1.5);
+    let told = [PlayerCommand::Volume(0.), PlayerCommand::Rate(1.5)];
+    assert_eq!(film.told(), told);
+    assert!(h.widget.is_muted() && h.widget.speed() == 1.5);
+}
+
+#[test]
 fn the_keyboard_does_everything() {
     let film = Fake::film();
     let mut h = desktop(&film);
