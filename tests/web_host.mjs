@@ -51,6 +51,7 @@ function dom(t, platform='Linux x86_64') {
     global('devicePixelRatio',1);
     const media=new Node();
     global('matchMedia',()=>media);
+    global('getComputedStyle',()=>new Proxy({},{get:()=>'0px'}));
     global('ResizeObserver',class {observe(){} disconnect(){}});
     global('cancelAnimationFrame',()=>{});
     global('requestAnimationFrame',()=>1);
@@ -603,6 +604,40 @@ async function over(t,node,state){
     f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
     return f.menu().childNodes.map(n=>n.textContent);
 }
+
+test('a finger that explores finds the elements, and an ordinary one the picture', async t => {
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
+    const f=await phone(t,{},{snapshot,rg_access_revision:()=>0,rg_access:()=>1<<20,rg_access_size:()=>snapshot.length});
+    f.canvas.setPointerCapture=()=>{};
+    assert.ok(!f.tree.style.pointerEvents,'a mouse works on the picture');
+    f.media.matches=true;f.media.handlers.change();
+    assert.equal(f.tree.style.pointerEvents,'auto');
+    const el=f.tree.childNodes[0];
+    el.getBoundingClientRect=()=>({left:0,top:0,right:80,bottom:40});
+    const touch=(x,y,timeStamp)=>f.tree.handlers.pointerdown({type:'pointerdown',isTrusted:true,target:el,
+        pointerType:'touch',pointerId:4,clientX:x,clientY:y,timeStamp,preventDefault(){}});
+    // VoiceOver acts with a touch in the very middle.
+    touch(40,20,1000);
+    assert.equal(f.tree.style.pointerEvents,'auto','the next one is found as well');
+    f.touched.length=0;f.events.length=0;
+    touch(12,9,3000);
+    assert.deepEqual(f.touched,[[5,0,12,9]],'the picture gets what met an element');
+    el.handlers.click({type:'click',isTrusted:true,target:el,timeStamp:3100});
+    assert.deepEqual(kinds(f.events),[],'one tap is one press');
+    el.handlers.click({type:'click',isTrusted:true,target:el,timeStamp:9000});
+    assert.deepEqual(kinds(f.events),[16]);
+});
+
+test('the elements are out of the way from the first ordinary touch on', async t => {
+    const f=await phone(t);
+    f.canvas.setPointerCapture=()=>{};
+    f.media.matches=true;f.media.handlers.change();
+    const target={getBoundingClientRect:()=>({left:0,top:0,right:80,bottom:40})};
+    f.tree.handlers.pointerdown({type:'pointerdown',isTrusted:true,target,pointerType:'touch',pointerId:4,
+        clientX:12,clientY:9,timeStamp:1000,preventDefault(){}});
+    assert.deepEqual(f.touched,[[5,0,12,9]]);
+    assert.equal(f.tree.style.pointerEvents,'');
+});
 
 test('the menu over a terminal never sends the shell a shortcut', async t => {
     assert.deepEqual(await over(t,{role:'Terminal'},1|4|8),['Copy','Paste']);

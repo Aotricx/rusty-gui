@@ -141,7 +141,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     const on=(target,name,f,opts={})=>target.addEventListener(name,e=>{
         if(disposed || (!trusted(e) &&
-            (target===canvas || target===editor || target===surface)))return;
+            (target===canvas || target===editor || target===surface || target===tree)))return;
         try{f(e);}catch(error){fail(error);}
     },{...opts,signal:events.signal});
     // A film takes the whole screen: 1 a wide one, 2 another, 0 when it is over. Where a browser has
@@ -217,7 +217,13 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         // A phone opens its keyboard only inside of the press.
         if(event[0]===16&&!disposed)draw();
         return result;
-    },trusted,say,()=>{reading=true;});
+    },e=>trusted(e)&&!(e.type==='click'&&e.timeStamp-touched<700),say,()=>{reading=true;reachable(true);});
+    // A reader finds what is under an exploring finger as a touch would, and only the elements have
+    // words. So on a touch screen they lie over the picture for whoever has a reader, and for
+    // everybody until the first touch without one. A touch that meets them goes to the picture.
+    let touched=-Infinity;
+    function reachable(yes){tree.style.pointerEvents=yes&&coarse.matches?'auto':'';}
+    reachable(true);
     /** Puts the editor where its field is and gives it the words and states of that. */
     function lend(n){
         const place=n&&sync.element(n.id);
@@ -405,7 +411,18 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // A pen scrolls on a phone or tablet like a finger. Beside a mouse it draws and selects.
     const finger=e=>fingers&&(e.pointerType==='touch'||e.pointerType==='pen'&&coarse.matches&&
         (e.type==='pointerdown'||fingers.has(e)));
-    on(canvas,'pointerdown',e=>{
+    on(tree,'pointerdown',e=>{
+        touched=e.timeStamp;
+        // A reader that acts with a touch puts it in the very middle.
+        const at=e.target.getBoundingClientRect();
+        if(Math.hypot(e.clientX-(at.left+at.right)/2,e.clientY-(at.top+at.bottom)/2)<1)reading=true;
+        if(!reading)reachable(false);
+        canvas.setPointerCapture(e.pointerId);
+        press(e);
+    });
+    on(tree,'pointermove',e=>{if(e.pointerType==='mouse'&&!reading)reachable(false);});
+    on(canvas,'pointerdown',press);
+    function press(e){
         if(finger(e)){
             e.preventDefault();stopInertia();forget();
             // The frame around the application is for people who come here with a key.
@@ -435,7 +452,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             click={x,y,button:e.button,at:e.timeStamp,count:repeat?click.count+1:1};
             if(click.count>1)send(19,x,y,e.button,click.count,mods(e));
         }
-    });
+    }
     on(canvas,'pointermove',e=>{
         if(finger(e))return void fingers.pass(e,1);
         if(!e.isPrimary)return;
@@ -512,10 +529,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // iOS sends a tap's mouse events after pointerup, to whatever is under the finger by then.
     // Their default action would take focus from the field the tap opened and close the keyboard.
     let pressed=false;
-    on(window,'pointerdown',e=>{pressed=e.target===canvas;},{capture:true});
+    on(window,'pointerdown',e=>{pressed=e.target===canvas||tree.contains(e.target);},{capture:true});
     on(window,'mousedown',e=>{if(pressed)e.preventDefault();},{capture:true});
     on(canvas,'pointerleave',e=>{if(!drag&&!finger(e))send(1,-1,-1);});
-    on(canvas,'contextmenu',e=>{
+    for(const under of [canvas,tree])on(under,'contextmenu',e=>{
         if(fingers&&(fingers.down()||finger(e)))return void e.preventDefault();
         if(drag?.wait){if(hold(drag))e.preventDefault();return;}
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
@@ -654,7 +671,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         send(20,0,0,+motion.matches);
     });
     on(forced,'change',resize);
-    on(coarse,'change',resize);
+    on(coarse,'change',()=>{reachable(true);resize();});
     const observer=new ResizeObserver(()=>{try{resize();}catch(error){fail(error);}});
     const previous=[...root.childNodes];
     root.replaceChildren(surface);
