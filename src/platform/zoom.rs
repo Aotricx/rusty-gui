@@ -42,9 +42,29 @@ pub(crate) fn least(points: f32, zoom: f32) -> f32 {
     (points * zoom).min(FITS).max(points)
 }
 
+/// Pixels per point for one Windows window. A missing DPI uses the desktop
+/// factor. Neither the cached desktop scale nor a previous frame includes zoom here.
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn window_scale(dpi: u32, desktop: f32, zoom: f32) -> f32 {
+    let system = if dpi == 0 {
+        desktop
+    } else {
+        (dpi as f32 / 96.).clamp(1., 5.)
+    };
+    system * zoom
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_between_monitors_keeps_the_requested_zoom() {
+        // A window at 200% moves from a 150% screen to a 100% one and back.
+        for (dpi, expected) in [(144, 3.), (96, 2.), (144, 3.), (0, 2.5)] {
+            assert_eq!(window_scale(dpi, 1.25, 2.), expected);
+        }
+    }
 
     #[test]
     fn the_least_size_grows_with_the_zoom_until_a_small_screen_is_full() {

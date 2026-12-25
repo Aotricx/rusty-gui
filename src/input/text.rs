@@ -248,7 +248,7 @@ pub fn set_ime_kind(kind: TextKind) {
 }
 
 /// The caret `query` answers with, and whether it stands in a field with a secret.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) fn query_caret(
     query: impl FnOnce() -> Option<crate::Rect>,
 ) -> Option<(crate::Rect, bool)> {

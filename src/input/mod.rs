@@ -36,7 +36,7 @@ pub use swipe::{Swipe, SwipeDirection, SwipeEvent};
 
 mod text;
 pub use physical::{shortcut_character, us_character, us_character_mac};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) use text::query_caret;
 #[cfg(target_os = "macos")]
 pub(crate) use text::query_document;
