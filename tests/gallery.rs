@@ -1003,6 +1003,11 @@ fn compact_scroll_over(section: &str, label: &str) {
 }
 
 #[test]
+fn compact_theme_choices_scroll_with_the_page() {
+    compact_scroll_over("themes", "ThemeSelector");
+}
+
+#[test]
 fn compact_mail_scrolls_with_the_page() {
     compact_scroll_over("email", "MarkdownView");
 }

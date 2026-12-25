@@ -1087,7 +1087,11 @@ impl Panel {
                     let mut c = constraints;
                     // The selector has its own roving Tab stops and scrolls the
                     // active group into view when the complete grid cannot fit.
-                    if widget.id() == samples.selector.id() {
+                    // A finger scrolls the whole page. Keep the bounded viewport
+                    // for keyboard traversal, including the final Reset stop.
+                    if widget.id() == samples.selector.id()
+                        && (!ctx.compact || (ctx.focus_visible && ctx.focused.is_some()))
+                    {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
                     if matches!(item, Item::Browser(_)) || widget.id() == samples.media.paper.id() {
