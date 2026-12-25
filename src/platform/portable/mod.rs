@@ -654,7 +654,8 @@ impl<W: Widget> PortableHost<W> {
                 if let Some(route) = self.route {
                     route(&mut self.host.widget, &text);
                 }
-                EventResponse::HANDLED_REPAINT
+                // It goes there now, and not with whatever happens next.
+                EventResponse::HANDLED_REPAINT.merge(self.host.dispatch(&Event::Wake))
             }
             36 => {
                 if let Some(restore) = self.restore {

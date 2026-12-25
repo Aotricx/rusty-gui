@@ -422,7 +422,14 @@ impl Widget for PhoneApp {
         self.stack.id()
     }
     fn wants_tick(&self) -> bool {
-        !self.start.is_empty()
+        // The window was turned, and the open chat belongs elsewhere now.
+        let elsewhere = if wide(self.size) {
+            self.talk.is_some()
+        } else {
+            self.home.with(|h| h.beside.is_some())
+        };
+        elsewhere
+            || !self.start.is_empty()
             || self.loading.is_some()
             || self.film.wants_tick()
             || self.stack.wants_tick()
