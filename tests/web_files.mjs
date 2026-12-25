@@ -7,7 +7,7 @@ const bytes = (...all) => Uint8Array.from(all);
 const text = async blob => new TextDecoder().decode(await blob.arrayBuffer());
 
 // Private storage and its locks, as a browser gives them to every tab of a site.
-function storage({fails = false} = {}) {
+function storage({fails = false, busy = 0} = {}) {
     const disk = new Map(), held = new Set();
     const handle = name => ({
         async createWritable() {
@@ -24,7 +24,10 @@ function storage({fails = false} = {}) {
     });
     const folder = {
         async *keys() { yield* [...disk.keys()]; },
-        async removeEntry(name) { disk.delete(name); },
+        async removeEntry(name) {
+            if (busy-- > 0) throw new DOMException('in use', 'NoModificationAllowedError');
+            disk.delete(name);
+        },
         async getFileHandle(name) { disk.set(name, bytes()); return handle(name); },
     };
     const locks = {async request(name, options, work) {
@@ -83,6 +86,14 @@ test('the dialog of a phone opens where the finger was, and leaves nothing in th
     field.dispatchEvent(new Event('change'));
     assert.equal((await chosen)[0].name, 'a.png');
     assert.equal(shown.size, 0);
+});
+
+// Chrome lets go of a file a moment after the last write to it was stopped.
+test('a stopped file goes although the browser still holds it at first', async () => {
+    const {disk, held, navigator} = storage({busy: 3});
+    const store = fileStore(page({navigator, setTimeout: globalThis.setTimeout}));
+    await store.discard(await store.open('film.mp4', {size: 1 << 30}));
+    assert.deepEqual([disk.size, held.size], [0, 0]);
 });
 
 test('a small file is collected in memory and downloaded once it is whole', async () => {

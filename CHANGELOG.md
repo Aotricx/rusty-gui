@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A stopped download leaves nothing in the browser.** Chrome can still hold the file when it is to be taken away. It is asked again for a few seconds.
 - **Choosing files on an iPhone.** The menu of the system opens at the finger. It came at the top of the screen. The store of `web/files.mjs` has `pick`, which gives the chosen files themselves and can take a picture with the camera.
 - **A window on Linux opens although the display is busy.** An X server that is only just starting, or starts over, turns programs away for a moment. The program asks again for up to five seconds before it gives up. Without `DISPLAY` it still says at once that there is none.
 - **New Folder in the folder dialog on macOS.** `FileDialog::pick_folder` and its variants let a person make the folder on the spot, as on Windows.
