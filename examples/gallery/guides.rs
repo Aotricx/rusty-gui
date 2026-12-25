@@ -1,53 +1,45 @@
 //! What leads through work: messages, a tour, steps, a board and two pictures.
 use super::stage::{Parts, Stage};
 use rusty_gui::{
-    CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, Step, Stepper, Toast,
-    ToastEvent, ToastStack, Tone, TourStep, prelude::*, scene::ImageData,
+    CompareSlider, ContentFit, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, List,
+    ListRowItem, Step, Stepper, Toast, ToastEvent, ToastStack, Tone, TourStep, prelude::*,
+    scene::ImageData,
 };
 use std::sync::Arc;
 
-/// An empty window of a fixed height, to show what lies above one.
-pub struct Pane {
-    id: WidgetId,
-    bounds: Rect,
-    high: f32,
-}
-impl Pane {
-    fn new(high: f32) -> Self {
-        Self {
-            id: WidgetId::next(),
-            bounds: Rect::ZERO,
-            high,
-        }
-    }
-}
-impl Widget for Pane {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
-        c.constrain(Size::new(c.max_width, self.high))
-    }
-    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
-        self.bounds = r;
-        LayoutNode::new(self.id, "Pane", WidgetRole::Surface, r)
-    }
-    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let (t, r) = (ctx.theme, self.bounds);
-        let round = CornerRadii::all(t.radii.xl);
-        c.fill_rounded_rect(r, round, t.palette.surface_sunken);
-        c.stroke_rounded_rect(r, round, t.border_width(), t.palette.border_subtle);
-    }
-    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
-        EventResponse::IGNORED
-    }
+/// What is left in the inbox when the first `gone` messages are in the archive.
+fn inbox(gone: usize) -> List {
+    let mails = [
+        ("Maren Holt", "The boat leaves at nine, not at ten", "08:12"),
+        (
+            "Tomás Ribeiro",
+            "Three rooms with a view of the river",
+            "07:40",
+        ),
+        ("Yuki Tanaka", "Photos from the workshop", "Tue"),
+        ("Library", "Your book is ready to be picked up", "Mon"),
+        ("Ines Duarte", "Dinner on Friday?", "Mon"),
+        ("Bike shop", "The new wheel is in", "Sun"),
+        ("Oskar Lind", "Notes about the garden", "Sat"),
+        ("Amara Obi", "The recipe you asked for", "Sat"),
+        ("Theater", "Two tickets for the evening", "Fri"),
+        ("Paul Weiss", "Keys are under the pot", "Fri"),
+    ];
+    let row = |i: usize| {
+        let (who, what, when) = mails[i % mails.len()];
+        ListRowItem::new(format!("mail-{i}"), who)
+            .with_description(what)
+            .with_meta(when)
+    };
+    List::new((gone..gone + 5).map(row).collect()).with_label("Inbox")
 }
 
 /// Buttons that send messages.
 pub struct Mail {
-    pub stack: ToastStack<Pane>,
+    pub stack: ToastStack<List>,
     buttons: [Button; 3],
-    count: u32,
+    /// How many messages are in the archive.
+    gone: usize,
     /// Milliseconds until the photo is sent.
     sending: Option<f32>,
 }
@@ -64,7 +56,7 @@ impl Parts for Mail {
     }
 }
 pub fn toasts() -> Stage<Mail> {
-    let mut stack = ToastStack::new(Pane::new(290.));
+    let mut stack = ToastStack::new(inbox(1));
     stack.push(
         Toast::new("Draft saved")
             .with_tone(Tone::Success)
@@ -90,21 +82,24 @@ pub fn toasts() -> Stage<Mail> {
             button("Send a photo"),
             button("Fail"),
         ],
-        count: 0,
+        gone: 1,
         sending: None,
     };
     let play = |s: &mut Mail, dt: f32| {
         let mut changed = false;
         while let Some(event) = s.stack.take_event() {
             if let ToastEvent::Action(_) = event {
+                s.gone = s.gone.saturating_sub(1);
+                *s.stack.child_mut() = inbox(s.gone);
                 s.stack.push(Toast::new("Back in the inbox"));
                 changed = true;
             }
         }
         if s.buttons[0].was_clicked() {
-            s.count += 1;
             let toast = Toast::new("Message archived").with_action("Undo");
-            s.stack.push(toast.with_id(format!("mail-{}", s.count)));
+            s.stack.push(toast.with_id(format!("mail-{}", s.gone)));
+            s.gone += 1;
+            *s.stack.child_mut() = inbox(s.gone);
             changed = true;
         }
         if s.buttons[1].was_clicked() {
@@ -152,6 +147,14 @@ impl Parts for Tour {
 }
 pub fn tour() -> Stage<Tour> {
     let fill = || Sizing::new(Length::Fill, Length::Shrink);
+    let mut photos = Row::new().with_gap(8.);
+    let names = ["The bay", "Above the river", "On the way home"];
+    for (i, name) in names.into_iter().enumerate() {
+        if let Some(photo) = hills(320, 214, 0.9 * i as f32, true) {
+            let photo = Image::new(photo).with_fit(ContentFit::Cover).with_alt(name);
+            photos = photos.push_sized(photo, Sizing::new(Length::Fill, Length::Fixed(104.)));
+        }
+    }
     let window = Column::new()
         .with_gap(12.)
         .push_sized(SearchField::new().with_placeholder("Search photos"), fill())
@@ -161,7 +164,7 @@ pub fn tour() -> Stage<Tour> {
                 .with_subtitle("128 photos, 3 people"),
             fill(),
         )
-        .push_sized(Pane::new(170.), fill())
+        .push_sized(photos, fill())
         .push(Button::new("Share album").with_variant(ButtonVariant::Secondary));
     let steps = [
         TourStep::new(
@@ -274,24 +277,26 @@ pub fn board() -> Box<dyn Widget> {
 
 /// Hills in the evening. `graded` is the same picture after somebody worked on it.
 pub fn scene(graded: bool) -> Option<Arc<ImageData>> {
-    const W: usize = 1040;
-    const H: usize = 600;
+    hills(1040, 600, 0., graded)
+}
+/// Such a picture of another size, `along` the way to the next valley.
+fn hills(wide: usize, high: usize, along: f32, graded: bool) -> Option<Arc<ImageData>> {
     let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
     let soft = |a: f32, b: f32, x: f32| {
         let k = ((x - a) / (b - a)).clamp(0., 1.);
         k * k * (3. - 2. * k)
     };
-    let mut pixels = Vec::with_capacity(W * H * 4);
-    for j in 0..H {
-        for i in 0..W {
-            let (x, y) = (i as f32 / W as f32, j as f32 / H as f32);
-            let far = (x - 0.68).hypot((y - 0.42) * 0.58);
+    let mut pixels = Vec::with_capacity(wide * high * 4);
+    for j in 0..high {
+        for i in 0..wide {
+            let (x, y) = (i as f32 / wide as f32, j as f32 / high as f32);
+            let far = (x - 0.68 + along * 0.2).hypot((y - 0.42) * high as f32 / wide as f32);
             let mut color = mix([0.16, 0.24, 0.46], [0.98, 0.62, 0.38], soft(0., 0.62, y));
             color = mix(color, [1., 0.86, 0.6], (-far * 7.).exp() * 0.9);
             color = mix(color, [1., 0.97, 0.88], 1. - soft(0.043, 0.047, far));
             // Hills behind each other, darker toward the front, with fog between them.
             for k in 0..5 {
-                let f = k as f32;
+                let (f, x) = (k as f32, x + along);
                 let top = 0.5
                     + f * 0.1
                     + 0.05 * (x * (5. + f * 2.3) + f * 1.9).sin()
@@ -314,7 +319,7 @@ pub fn scene(graded: bool) -> Option<Arc<ImageData>> {
             pixels.push(255);
         }
     }
-    ImageData::new(W as u32, H as u32, pixels).map(Arc::new)
+    ImageData::new(wide as u32, high as u32, pixels).map(Arc::new)
 }
 pub fn compare() -> Box<dyn Widget> {
     match (scene(false), scene(true)) {
