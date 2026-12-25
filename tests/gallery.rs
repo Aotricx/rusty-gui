@@ -422,8 +422,12 @@ fn active_theme_reaches_every_page_and_window_gutter() {
 #[test]
 fn desktop_chart_samples_fit_the_first_frame() {
     let mut h = mount("data", ThemeMode::Dark, false);
+    // A wide system font puts the sections in two rows, which moves the page down by one.
+    let tree = h.layout();
+    let tabs = find(&tree, "Tabs").unwrap();
+    let extra = tabs.bounds.height - tabs.children[0].bounds.height;
     for name in ["Sparkline", "Bars", "UptimeStrip", "Stop"] {
-        assert!(bounds(&mut h, name).bottom() < 840., "{name}");
+        assert!(bounds(&mut h, name).bottom() < 840. + extra, "{name}");
     }
     scroll(&mut h, 5000.);
     assert!(bounds(&mut h, "Heatmap").bottom() < 840.);
@@ -853,12 +857,26 @@ fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
             host.width = width;
             let tree = host.layout();
             let tabs = find(&tree, "Tabs").unwrap();
-            assert!(
-                tabs.children
-                    .iter()
-                    .all(|tab| tab.bounds.y == tabs.bounds.y),
-                "unneeded second row at {width}"
-            );
+            let t = &host.widget.active_theme;
+            let s = t.spacing;
+            let widest = gallery::SECTIONS
+                .iter()
+                .map(|(_, _, short)| {
+                    font::measure_text(short, t.type_scale.copy, FontWeight::Medium).width
+                })
+                .fold(0., f32::max);
+            let count = gallery::SECTIONS.len() as f32;
+            let slot = (width as f32 - 2. * s.s8 + s.s1) / count - s.s1;
+            let rows = tabs
+                .children
+                .iter()
+                .filter(|tab| tab.bounds.x == tabs.children[0].bounds.x)
+                .count();
+            if widest + 2. * (s.s1 + s.s0_5) <= slot {
+                assert_eq!(rows, 1, "unneeded second row at {width}");
+            } else {
+                assert_eq!((width, rows), (1200, 2), "a wide font needs two even rows");
+            }
             assert!(host.audit().is_empty());
         }
         key(&mut host, Key::ArrowRight);

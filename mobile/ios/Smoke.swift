@@ -131,7 +131,7 @@ extension Surface {
             print("2x scroll (\(samples) frames), p50 \(times[samples/2]) ms p95 \(times[57]) ms")
             send(.endScroll, start)
             fflush(stdout)
-            for label in ["Tree", "Runs", "Code", "Desk", "Mail", "Dates", "Files", "Chat", "Layers", "Data", "Cards", "Style", "Input"] {
+            for label in ["Tree", "Runs", "Code", "Desk", "Mail", "Dates", "Files", "Chat", "Float", "Data", "Cards", "Style", "Input"] {
                 try record("Testing gallery tab " + label)
                 print("Testing gallery tab", label)
                 fflush(stdout)
