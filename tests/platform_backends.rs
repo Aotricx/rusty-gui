@@ -3,7 +3,7 @@
 #[allow(unused_imports)] // the files below name these from the root of their crate
 use rusty_gui::{Key, Modifiers, input};
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use rusty_gui::{MouseButton, Point};
+use rusty_gui::{MouseButton, Pixmap, Point, Size};
 
 #[cfg(target_os = "linux")]
 use rusty_gui::platform::linux;

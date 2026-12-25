@@ -23,7 +23,7 @@ pub(super) fn xsettings_reduced(data: &[u8]) -> Option<bool> {
 }
 
 /// The whole number an XSETTINGS property holds for `wanted`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 pub(super) fn xsettings_integer(mut data: &[u8], wanted: &[u8]) -> Option<i32> {
     let big = match data.first()? {
         0 => false,

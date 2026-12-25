@@ -338,7 +338,7 @@ impl Model {
     }
 
     fn extents(&self, info: &Info<'_>, coord: u32) -> (i32, i32, i32, i32) {
-        // The bus counts in pixels.
+        // The bus counts in pixels. Elsewhere this file is only built for its tests.
         #[cfg(target_os = "linux")]
         let scale = super::x11_scale::scale();
         #[cfg(not(target_os = "linux"))]

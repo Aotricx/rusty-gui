@@ -140,6 +140,25 @@ fn a_download_shows_progress_and_waits_for_a_lost_connection() {
 }
 
 #[test]
+fn a_question_before_a_transfer_waits_for_a_lost_connection_too() {
+    let transfer = Transfer::new();
+    let tries = AtomicUsize::new(0);
+    let patience = TransferOptions::default().patience;
+    let size = wait(transfer.ask(patience, || async {
+        match tries.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(PartError::Lost("offline".into())),
+            _ if transfer.progress().waiting => Ok(2500),
+            _ => Err(PartError::Failed("not shown as waiting".into())),
+        }
+    }));
+    assert_eq!((size, transfer.progress().waiting), (Ok(2500), false));
+
+    transfer.cancel();
+    let stopped = wait(transfer.ask(patience, std::future::pending::<Result<(), PartError>>));
+    assert_eq!(stopped, Err(FileError::Stopped));
+}
+
+#[test]
 fn an_upload_goes_on_from_what_the_other_side_has() {
     let whole: Vec<u8> = (0..3300u32).map(|n| n as u8).collect();
     let file = PickedFile::from_bytes("up.bin", whole.clone());

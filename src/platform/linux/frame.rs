@@ -77,8 +77,8 @@ pub(super) fn icon_words(icons: &[crate::Pixmap]) -> Vec<std::ffi::c_ulong> {
         {
             continue;
         }
-        words.push(icon.width.into());
-        words.push(icon.height.into());
+        words.push(std::ffi::c_ulong::from(icon.width));
+        words.push(std::ffi::c_ulong::from(icon.height));
         words.extend(
             icon.data
                 .chunks_exact(4)

@@ -27,7 +27,8 @@ pub enum PdfNews {
     Opened(PdfSummary),
     /// It needs a password. `wrong` when one was tried that is not it.
     Locked {
-        /// Whether a password was tried.
+        /// Whether a password was tried and refused. False after one was sent says that it could
+        /// not be tried, so what the person typed stays.
         wrong: bool,
     },
     /// It cannot be shown, for a reason a person can read.

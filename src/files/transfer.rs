@@ -141,7 +141,7 @@ impl Transfer {
             waiting: self.0.lost.load(Ordering::Acquire) > 0,
         }
     }
-    /// Ends it. [`Self::receive`] and [`Self::send`] then answer [`FileError::Stopped`].
+    /// Ends it. [`Self::ask`], [`Self::receive`] and [`Self::send`] then answer [`FileError::Stopped`].
     pub fn cancel(&self) {
         self.0.stopped.store(true, Ordering::Release);
         if let Some(waker) = lock(&self.0.waker).take() {
@@ -156,6 +156,33 @@ impl Transfer {
     fn begin(&self, total: u64) {
         self.0.total.store(total, Ordering::Release);
         self.0.done.store(0, Ordering::Release);
+    }
+
+    /// Asks for something it needs before the parts, such as the size of the file, with the same
+    /// patience, and shown as [`Progress::waiting`] in the same way.
+    ///
+    /// ```no_run
+    /// use rusty_gui::files::{FileError, PartError, SaveFile, Transfer, TransferOptions};
+    /// # async fn size() -> Result<u64, PartError> { Ok(0) }
+    /// # async fn part(at: u64, len: usize) -> Result<Vec<u8>, PartError> { Ok(vec![0; len]) }
+    /// async fn download(transfer: Transfer) -> Result<(), FileError> {
+    ///     let options = TransferOptions::default();
+    ///     let size = transfer.ask(options.patience, size).await?;
+    ///     let to = SaveFile::in_downloads("survey.csv", Some(size)).await?;
+    ///     transfer.receive(&to, size, options, part).await?;
+    ///     to.finish().await?;
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// The first [`PartError`] that does not go away, or [`FileError::Stopped`].
+    pub async fn ask<T, F, P>(&self, patience: Duration, question: F) -> Result<T, FileError>
+    where
+        F: Fn() -> P,
+        P: Future<Output = Result<T, PartError>>,
+    {
+        self.unless_stopped(self.kept(patience, question)).await
     }
 
     /// Fills `to` with `size` bytes. `fetch(offset, len)` gets one part. Finish `to` afterwards.
@@ -291,9 +318,9 @@ impl Transfer {
     }
 
     /// Runs `work` until [`Self::cancel`].
-    fn unless_stopped<'a, W>(&'a self, work: W) -> UnlessStopped<'a, W>
+    fn unless_stopped<'a, T, W>(&'a self, work: W) -> UnlessStopped<'a, W>
     where
-        W: Future<Output = Result<(), FileError>>,
+        W: Future<Output = Result<T, FileError>>,
     {
         UnlessStopped {
             state: &self.0,
@@ -320,8 +347,8 @@ struct UnlessStopped<'a, W> {
     state: &'a State,
     work: Pin<Box<W>>,
 }
-impl<W: Future<Output = Result<(), FileError>>> Future for UnlessStopped<'_, W> {
-    type Output = Result<(), FileError>;
+impl<T, W: Future<Output = Result<T, FileError>>> Future for UnlessStopped<'_, W> {
+    type Output = Result<T, FileError>;
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         *lock(&self.state.waker) = Some(cx.waker().clone());
         if self.state.stopped.load(Ordering::Acquire) {
