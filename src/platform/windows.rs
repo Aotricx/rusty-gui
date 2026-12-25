@@ -535,6 +535,23 @@ mod win32 {
         }
     }
 
+    /// Gives a visible window the frame of `chrome`. It stays maximized, minimized or, behind a
+    /// dialog, disabled.
+    fn restyle(hwnd: Handle, chrome: &WindowChrome) {
+        // WS_VISIBLE, then WS_MINIMIZE | WS_DISABLED | WS_MAXIMIZE.
+        const VISIBLE: u32 = 0x1000_0000;
+        const KEPT: u32 = 0x2900_0000;
+        // SAFETY: plain calls on a window of this thread.
+        unsafe {
+            let kept = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & KEPT;
+            let style = style_for(chrome) | VISIBLE | kept;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
+            // SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
+            SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
+        }
+        tint_caption(hwnd, chrome);
+    }
+
     /// Tints the system caption (`DWMWA_CAPTION_COLOR`, Windows 11). Older systems ignore it.
     fn tint_caption(hwnd: Handle, chrome: &WindowChrome) {
         // COLORREF is 0x00BBGGRR; 0xFFFFFFFF is DWMWA_COLOR_DEFAULT.
@@ -1234,6 +1251,9 @@ mod win32 {
                 WM_SIZE => {
                     if w != 1 {
                         // SIZE_MINIMIZED
+                        if let Some(handle) = self.host.handle() {
+                            handle.set_maximized(w == 2); // SIZE_MAXIMIZED
+                        }
                         if let Err(error) =
                             self.host.resize(l as u16 as u32, (l >> 16) as u16 as u32)
                         {
@@ -1370,10 +1390,7 @@ mod win32 {
                 SetWindowTextW(hwnd, wide(&title).as_ptr());
             }
             if let Some(chrome) = updates.chrome {
-                // SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
-                SetWindowLongPtrW(hwnd, GWL_STYLE, (style_for(&chrome) | 0x1000_0000) as isize);
-                SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
-                tint_caption(hwnd, &chrome);
+                restyle(hwnd, &chrome);
             }
             for control in updates.controls {
                 match control {
@@ -1871,13 +1888,7 @@ mod win32 {
                             window.host.kind() == WindowKind::Normal
                         })?;
                         if normal {
-                            SetWindowLongPtrW(
-                                hwnd,
-                                GWL_STYLE,
-                                (style_for(&chrome) | 0x1000_0000) as isize,
-                            );
-                            SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
-                            tint_caption(hwnd, &chrome);
+                            restyle(hwnd, &chrome);
                         }
                     }
                     WindowAction::Minimize => {

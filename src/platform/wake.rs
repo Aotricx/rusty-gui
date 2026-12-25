@@ -45,6 +45,7 @@ struct State {
     pending: WindowUpdates,
     capture: bool,
     frame: Option<Arc<Pixmap>>,
+    maximized: bool,
 }
 
 #[derive(Default)]
@@ -319,6 +320,18 @@ impl WindowHandle {
     #[must_use]
     pub fn wake_count(&self) -> u64 {
         self.shared.requests.load(Ordering::Relaxed)
+    }
+
+    /// Whether the system shows the window maximized, so its size is not the one it goes back to.
+    /// Known before the layout in the new size. Only Windows says so: elsewhere this is `false`.
+    #[must_use]
+    pub fn is_maximized(&self) -> bool {
+        self.lock().maximized
+    }
+
+    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
+    pub(crate) fn set_maximized(&self, maximized: bool) {
+        self.lock().maximized = maximized;
     }
 
     /// Whether requests are still accepted (the window has not closed).
