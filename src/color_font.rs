@@ -488,22 +488,27 @@ fn installed() -> Option<&'static ColorFont> {
             "/usr/share/fonts/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+            "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf",
         ];
         usual
             .iter()
             .find_map(|path| open(Path::new(path)))
             .or_else(|| {
-                let named = |path: &PathBuf| {
-                    path.file_name()
-                        .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("emoji"))
-                };
                 crate::font_fallback::system_font_files()
                     .iter()
-                    .filter(|path| named(path))
+                    .filter(|path| may_hold_emoji(path))
                     .find_map(|path| open(path))
             })
     })
     .as_ref()
+}
+
+/// Whether the names say so, of the file or of its folder: Fedora's font is `Noto-COLRv1.ttf`.
+fn may_hold_emoji(path: &Path) -> bool {
+    path.iter()
+        .rev()
+        .take(2)
+        .any(|name| name.to_string_lossy().to_lowercase().contains("emoji"))
 }
 
 fn open(path: &Path) -> Option<ColorFont> {
@@ -628,6 +633,20 @@ mod tests {
             if let Some(font) = ColorFont::read(wrong) {
                 let _ = font.draw("AB", 12.);
             }
+        }
+    }
+
+    #[test]
+    fn an_emoji_font_is_found_by_its_name_or_that_of_its_folder() {
+        for (path, is) in [
+            ("/usr/share/fonts/noto/NotoColorEmoji.ttf", true),
+            (
+                "/home/me/.fonts/noto-color-emoji-fonts/Noto-COLRv1.ttf",
+                true,
+            ),
+            ("/usr/share/fonts/noto/NotoSans-Regular.ttf", false),
+        ] {
+            assert_eq!(may_hold_emoji(Path::new(path)), is, "{path}");
         }
     }
 

@@ -3006,7 +3006,8 @@ mod x11 {
                             *last = None;
                         }
                         follow_focus(host, off_screen, event.kind);
-                        if !host.input.blurred {
+                        // A window that only comes on the screen, such as a panel, has not got it.
+                        if event.kind == FOCUS_IN && !host.input.blurred {
                             TYPED_IN.store(window.id as u64, Relaxed);
                         }
                     }
