@@ -75,12 +75,21 @@ impl Track {
         for (from, to) in parts {
             let (from, to) = (at(*from), at(*to));
             let soft = |i: usize| {
-                let a = if from == 0 { 1. } else { (i - from) as f32 / 240. };
-                let b = if to == self.len() { 1. } else { (to - i) as f32 / 240. };
+                let a = if from == 0 {
+                    1.
+                } else {
+                    (i - from) as f32 / 240.
+                };
+                let b = if to == self.len() {
+                    1.
+                } else {
+                    (to - i) as f32 / 240.
+                };
                 a.min(b).min(1.)
             };
             out.left.extend((from..to).map(|i| self.left[i] * soft(i)));
-            out.right.extend((from..to).map(|i| self.right[i] * soft(i)));
+            out.right
+                .extend((from..to).map(|i| self.right[i] * soft(i)));
         }
         out
     }
@@ -146,7 +155,13 @@ impl Track {
     /// Loudness as broadcasters measure it (ITU-R BS.1770), in LUFS.
     pub fn loudness(&self) -> f32 {
         let weigh = |x: &[f32]| {
-            let a = Biquad::new([1.535_124_9, -2.691_696_2, 1.198_392_8, -1.690_659_3, 0.732_480_8]);
+            let a = Biquad::new([
+                1.535_124_9,
+                -2.691_696_2,
+                1.198_392_8,
+                -1.690_659_3,
+                0.732_480_8,
+            ]);
             let b = Biquad::new([1., -2., 1., -1.990_047_5, 0.990_072_25]);
             b.run(&a.run(x))
         };
@@ -184,10 +199,9 @@ impl Track {
             let (a, b, c, d) = (at(-1), at(0), at(1), at(2));
             let mut most = b.abs();
             for t in [0.25_f32, 0.5, 0.75] {
-                let q = b
-                    + 0.5
-                        * t
-                        * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)));
+                let q = b + 0.5
+                    * t
+                    * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)));
                 most = most.max(q.abs());
             }
             most * 1.02
@@ -214,7 +228,9 @@ impl Track {
             }
             let to = hold.front().map_or(1., |j| need[*j]);
             gain = if to < gain {
-                (gain + (to - gain) * 0.035).max(to.min(gain)).min(need[now].max(to))
+                (gain + (to - gain) * 0.035)
+                    .max(to.min(gain))
+                    .min(need[now].max(to))
             } else {
                 gain + (to - gain) * back
             };
@@ -345,7 +361,9 @@ pub fn snap() -> Vec<f32> {
 pub fn hat(long: f32, seed: u32) -> Vec<f32> {
     let mut n = Noise(seed);
     let mut a = Biquad::high(8_200., 0.8);
-    make(long * 3., |t| a.step(n.next()) * (-t / long * 3.).exp() * 0.5)
+    make(long * 3., |t| {
+        a.step(n.next()) * (-t / long * 3.).exp() * 0.5
+    })
 }
 /// A plucked note of glass and wood: struck, bright, soon gone.
 pub fn pluck(note: f32, long: f32, bright: f32) -> Vec<f32> {
@@ -363,7 +381,8 @@ pub fn bell(note: f32, long: f32) -> Vec<f32> {
     let f = hz(note);
     make(long * 2.2, |t| {
         let part = |k: f32, a: f32, d: f32| (TAU * f * k * t).sin() * a * (-t / long * d).exp();
-        let all = part(1., 0.6, 1.8) + part(2.003, 0.3, 3.) + part(3.98, 0.16, 5.) + part(6.77, 0.07, 9.);
+        let all =
+            part(1., 0.6, 1.8) + part(2.003, 0.3, 3.) + part(3.98, 0.16, 5.) + part(6.77, 0.07, 9.);
         all * (t * 500.).min(1.) * unit((long * 2.2 - t) * 12.)
     })
 }
@@ -377,7 +396,8 @@ pub fn bass(note: f32, long: f32) -> Vec<f32> {
         let saw = phase * 2. - 1.;
         let sub = (TAU * phase).sin();
         low.turn(Biquad::low(180. + 900. * (-t * 14.).exp(), 0.9));
-        let env = (t * 260.).min(1.) * unit((long + 0.08 - t) * 14.) * (0.75 + 0.25 * (-t * 6.).exp());
+        let env =
+            (t * 260.).min(1.) * unit((long + 0.08 - t) * 14.) * (0.75 + 0.25 * (-t * 6.).exp());
         warm(low.step(saw * 0.5) + sub * 0.7, 1.4) * env
     })
 }

@@ -4,8 +4,9 @@ use rusty_gui::{
     ActivityCalendar, AnimatedNumber, CodeInput, CommandDial, CompareSlider, DateRange,
     DateRangePicker, DialItem, Gauge, GaugeZone, GlowFrame, GuidedTour, KanbanBoard, KanbanCard,
     KanbanColumn, LiveCaptions, NumberSize, RangeSlider, RecordButton, SimpleDate, SoundTrack,
-    StarRating, Step, Stepper, TagInput, ToastStack, TourStep, Waveform, WaveformStyle,
-    ZoneTone, prelude::*, scene::ImageData,
+    StarRating, Step, Stepper, TagInput, ToastStack, TourStep, Waveform, WaveformStyle, ZoneTone,
+    prelude::*,
+    scene::ImageData,
     theme_presets::{BUILTIN_PRESETS, ThemeSelection},
 };
 use std::{sync::Arc, time::Duration};
@@ -15,7 +16,11 @@ pub fn theme(id: &str, light: bool) -> Theme {
     let preset_index = BUILTIN_PRESETS.iter().position(|p| p.id == id).unwrap_or(0);
     let mut theme = ThemeSelection {
         preset_index,
-        mode: if light { ThemeMode::Light } else { ThemeMode::Dark },
+        mode: if light {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        },
         corners: CornerStyle::Soft,
         density: Density::Comfortable,
         ..ThemeSelection::default()
@@ -48,7 +53,9 @@ pub fn orb(theme: &Theme) -> Actor<Orb> {
     Actor::with_room(orb, theme, 300., 300., 4.)
 }
 pub fn wave() -> Waveform {
-    Waveform::new().with_style(WaveformStyle::Mirrored).with_height(76.)
+    Waveform::new()
+        .with_style(WaveformStyle::Mirrored)
+        .with_height(76.)
 }
 fn day(year: i32, month: u8, day: u8) -> SimpleDate {
     SimpleDate { year, month, day }
@@ -100,8 +107,14 @@ pub const NAMES: [&str; 19] = [
 impl Cast {
     /// Where a price is on the range slider.
     pub fn range_at(&mut self, price: f32) -> Point {
-        let (a, b) = (self.range.place(0., 0.).x + 9., self.range.place(1., 0.).x - 9.);
-        Point::new(a + (b - a) * price / 500., self.range.part("RangeSliderHandle", 0).y)
+        let (a, b) = (
+            self.range.place(0., 0.).x + 9.,
+            self.range.place(1., 0.).x - 9.,
+        );
+        Point::new(
+            a + (b - a) * price / 500.,
+            self.range.part("RangeSliderHandle", 0).y,
+        )
     }
     pub fn all(&mut self) -> [&mut dyn Play; 19] {
         [
@@ -132,28 +145,25 @@ impl Cast {
         let t = &theme("lagoon", false);
         Self {
             number: Actor::new(
-                AnimatedNumber::new(0.).with_size(NumberSize::Hero).with_weight(FontWeight::SemiBold),
+                AnimatedNumber::new(0.)
+                    .with_size(NumberSize::Hero)
+                    .with_weight(FontWeight::SemiBold),
                 t,
                 90.,
                 64.,
             ),
-            wave: Actor::new(
-                wave(),
-                t,
-                by(320., 360.),
-                76.,
-            )
-            .on_card(18., 24.)
-            .airy(14.),
-            record: Actor::new(RecordButton::new(), t, 156., 128.).on_card(14., 28.).airy(22.),
+            wave: Actor::new(wave(), t, by(320., 360.), 76.)
+                .on_card(18., 24.)
+                .airy(14.),
+            record: Actor::new(RecordButton::new(), t, 156., 128.)
+                .on_card(14., 28.)
+                .airy(22.),
             gauge: Actor::new(
-                Gauge::new(0., 100., 0.)
-                    .with_label("Sound")
-                    .with_zones([
-                        GaugeZone::new(50., "Quiet", ZoneTone::Good),
-                        GaugeZone::new(85., "Lively", ZoneTone::Good),
-                        GaugeZone::new(100., "Loud", ZoneTone::Warning),
-                    ]),
+                Gauge::new(0., 100., 0.).with_label("Sound").with_zones([
+                    GaugeZone::new(50., "Quiet", ZoneTone::Good),
+                    GaugeZone::new(85., "Lively", ZoneTone::Good),
+                    GaugeZone::new(100., "Loud", ZoneTone::Warning),
+                ]),
                 t,
                 168.,
                 160.,
@@ -171,7 +181,9 @@ impl Cast {
             compare: Actor::new(compare(340., 256.), t, 340., 256.),
             code: Actor::new(CodeInput::new(4), t, 210., 52.).on_card(36., 28.),
             tags: Actor::new(
-                TagInput::new(["calm"]).with_label("Tags").with_placeholder("Add a tag"),
+                TagInput::new(["calm"])
+                    .with_label("Tags")
+                    .with_placeholder("Add a tag"),
                 t,
                 300.,
                 36.,
@@ -181,7 +193,9 @@ impl Cast {
             stars: Actor::new(StarRating::new(0.).with_label("Rating"), t, 150., 30.)
                 .on_card(26., 24.)
                 .airy(22.),
-            range: Actor::new(prices(), t, 296., 128.).on_card(18., 24.).airy(16.),
+            range: Actor::new(prices(), t, 296., 128.)
+                .on_card(18., 24.)
+                .airy(16.),
             steps: Actor::new(
                 Stepper::new(["Name", "Code", "Team"].map(Step::new)).with_current(1),
                 t,
@@ -232,7 +246,9 @@ impl Cast {
             board: Actor::new(board(), t, 432., 236.).on_card(8., 26.),
             toasts: Actor::new(ToastStack::new(Blank::new()), t, 380., 178.),
             tour: Actor::new(tour(), t, 330., 290.).on_card(14., 24.),
-            captions: Actor::new(words.with_lines(1), t, 372., 40.).on_card(24., 26.).airy(26.),
+            captions: Actor::new(words.with_lines(1), t, 372., 40.)
+                .on_card(24., 26.)
+                .airy(26.),
         }
     }
 }
@@ -244,7 +260,10 @@ pub struct Blank {
 }
 impl Blank {
     fn new() -> Self {
-        Self { id: WidgetId::next(), bounds: Rect::ZERO }
+        Self {
+            id: WidgetId::next(),
+            bounds: Rect::ZERO,
+        }
     }
 }
 impl Widget for Blank {
@@ -280,7 +299,11 @@ fn year() -> ActivityCalendar {
     let counts = (0..371_u32).map(|d| {
         let mixed = d.wrapping_mul(2_654_435_761) >> 24;
         let season = 6. + 5. * (d as f32 / 58.).sin();
-        if mixed % 13 == 0 { 0 } else { 1 + (season * (mixed % 16) as f32 / 9.) as u32 }
+        if mixed % 13 == 0 {
+            0
+        } else {
+            1 + (season * (mixed % 16) as f32 / 9.) as u32
+        }
     });
     ActivityCalendar::new(day(2026, 12, 24), counts).with_unit("take", "takes")
 }
@@ -299,13 +322,20 @@ fn tour() -> GuidedTour<Column> {
     let fill = || Sizing::new(Length::Fill, Length::Shrink);
     let window = Column::new()
         .with_gap(12.)
-        .push_sized(SearchField::new().with_placeholder("Search widgets"), fill())
         .push_sized(
-            Card::new().with_title("The orb").with_subtitle("Listens, thinks, speaks"),
+            SearchField::new().with_placeholder("Search widgets"),
             fill(),
         )
         .push_sized(
-            Card::new().with_title("Its friends").with_subtitle("19 widgets"),
+            Card::new()
+                .with_title("The orb")
+                .with_subtitle("Listens, thinks, speaks"),
+            fill(),
+        )
+        .push_sized(
+            Card::new()
+                .with_title("Its friends")
+                .with_subtitle("19 widgets"),
             fill(),
         );
     GuidedTour::new(
@@ -321,7 +351,9 @@ fn compare(w: f32, h: f32) -> CompareSlider {
     let picture = |light: bool| {
         let t = theme("lagoon", light);
         let fill = || Sizing::new(Length::Fill, Length::Shrink);
-        let app = Card::new().with_title("Good evening").with_subtitle("Three things for today");
+        let app = Card::new()
+            .with_title("Good evening")
+            .with_subtitle("Three things for today");
         let app = Column::new()
             .with_gap(14.)
             .push_sized(app, fill())
@@ -333,8 +365,9 @@ fn compare(w: f32, h: f32) -> CompareSlider {
                     .push(Switch::new("Sound").with_checked(true)),
                 fill(),
             );
-        let mut host = rusty_gui::platform::headless::HeadlessHost::new(app, t, w as u32, h as u32, 4., false)
-            .with_padding(Insets::all(22.));
+        let mut host =
+            rusty_gui::platform::headless::HeadlessHost::new(app, t, w as u32, h as u32, 4., false)
+                .with_padding(Insets::all(22.));
         let map = host.render();
         ImageData::new(map.width, map.height, map.data).map(Arc::new)
     };

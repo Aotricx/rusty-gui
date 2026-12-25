@@ -136,7 +136,10 @@ impl<W: Widget> Play for Actor<W> {
     fn body(&self) -> (f32, f32) {
         let more = self.card.map_or((0., 0.), |c| c.room);
         let long = |v: u32, more: f32| v as f32 + 2. * (more - self.around);
-        (long(self.host.width, more.0), long(self.host.height, more.1))
+        (
+            long(self.host.width, more.0),
+            long(self.host.height, more.1),
+        )
     }
 }
 impl<W: Widget> Subject for Actor<W> {

@@ -19,22 +19,44 @@ pub struct Chapter {
     pub wide: &'static [&'static [usize]],
 }
 const fn one(at: f32, rows: &'static [&'static [usize]]) -> Chapter {
-    Chapter { at, tall: rows, wide: rows }
+    Chapter {
+        at,
+        tall: rows,
+        wide: rows,
+    }
 }
 pub const CHAPTERS: [Chapter; 9] = [
     one(FRIENDS, &[&[5]]),
     one(10.75, &[&[12]]),
-    Chapter { at: 12.5, tall: &[&[2, 3], &[1], &[4]], wide: &[&[2, 1, 3], &[4]] },
+    Chapter {
+        at: 12.5,
+        tall: &[&[2, 3], &[1], &[4]],
+        wide: &[&[2, 1, 3], &[4]],
+    },
     one(15.0, &[&[10], &[6]]),
-    Chapter { at: 16.5, tall: &[&[7], &[8], &[9]], wide: &[&[7], &[8, 9]] },
-    Chapter { at: 18.5, tall: &[&[15], &[16]], wide: &[&[15, 16]] },
+    Chapter {
+        at: 16.5,
+        tall: &[&[7], &[8], &[9]],
+        wide: &[&[7], &[8, 9]],
+    },
+    Chapter {
+        at: 18.5,
+        tall: &[&[15], &[16]],
+        wide: &[&[15, 16]],
+    },
     one(20.5, &[&[11]]),
-    Chapter { at: 21.5, tall: &[&[13], &[14]], wide: &[&[13, 14]] },
+    Chapter {
+        at: 21.5,
+        tall: &[&[13], &[14]],
+        wide: &[&[13, 14]],
+    },
     one(22.75, &[&[17]]),
 ];
 /// The chapter a friend is in. The first and the last friend are in none.
 pub fn chapter(friend: usize) -> Option<usize> {
-    CHAPTERS.iter().position(|c| c.tall.iter().any(|r| r.contains(&friend)))
+    CHAPTERS
+        .iter()
+        .position(|c| c.tall.iter().any(|r| r.contains(&friend)))
 }
 
 pub const WIPE: (f32, f32) = (9.35, 10.0);
@@ -71,26 +93,55 @@ pub struct Mood {
     pub over: f32,
 }
 const fn mood(at: f32, from: usize, side: f32, theme: &'static str, light: bool) -> Mood {
-    Mood { at, from: Some((from, side)), theme, light, fast: 1., over: 0.7 }
+    Mood {
+        at,
+        from: Some((from, side)),
+        theme,
+        light,
+        fast: 1.,
+        over: 0.7,
+    }
 }
 const fn pulse(at: f32, theme: &'static str) -> Mood {
-    Mood { at, from: None, theme, light: false, fast: 1.3, over: 0.5 }
+    Mood {
+        at,
+        from: None,
+        theme,
+        light: false,
+        fast: 1.3,
+        over: 0.5,
+    }
 }
 pub const MOODS: [Mood; 10] = [
-    Mood { at: -9., from: None, theme: "lagoon", light: false, fast: 1., over: 0. },
+    Mood {
+        at: -9.,
+        from: None,
+        theme: "lagoon",
+        light: false,
+        fast: 1.,
+        over: 0.,
+    },
     mood(WIPE.1 - 0.08, 5, 0.5, "lagoon", true),
     mood(DIAL.1, 12, 0., "iris", false),
     mood(DIGITS[3], 6, 0.4, "honey", false),
     mood(CARRY.1, 15, 0.25, "ocean", true),
-    Mood { fast: 1.4, over: 0.4, ..mood(TOUR[1], 17, 0.2, "lagoon", false) },
+    Mood {
+        fast: 1.4,
+        over: 0.4,
+        ..mood(TOUR[1], 17, 0.2, "lagoon", false)
+    },
     pulse(PULSES[0], "iris"),
-    pulse(PULSES[1], "honey"),
-    pulse(PULSES[2], "ocean"),
+    pulse(PULSES[1], "ocean"),
+    pulse(PULSES[2], "honey"),
     pulse(PULSES[3], "lagoon"),
 ];
 /// Whether most of the room is light at `t`.
 pub fn is_day(t: f32) -> bool {
-    MOODS.iter().rev().find(|m| m.at <= t).is_some_and(|m| m.light)
+    MOODS
+        .iter()
+        .rev()
+        .find(|m| m.at <= t)
+        .is_some_and(|m| m.light)
 }
 
 /// The words the orb is made with.
@@ -129,7 +180,10 @@ pub fn cues() -> Vec<Cue> {
             add(typed(i), Sound::Type, i);
         }
     }
-    CHAPTERS.iter().enumerate().for_each(|(i, c)| add(c.at, Sound::Fly, i));
+    CHAPTERS
+        .iter()
+        .enumerate()
+        .for_each(|(i, c)| add(c.at, Sound::Fly, i));
     for m in &MOODS[1..] {
         let what = match (m.from, m.light) {
             (None, _) => Sound::Pulse,
@@ -156,10 +210,19 @@ pub fn cues() -> Vec<Cue> {
     ] {
         add(at, Sound::Press, step);
     }
-    DIGITS.iter().enumerate().for_each(|(i, t)| add(*t, Sound::Note, i));
+    DIGITS
+        .iter()
+        .enumerate()
+        .for_each(|(i, t)| add(*t, Sound::Note, i));
     (0..TAG.len()).for_each(|i| add(letter(i), Sound::Type, i));
-    STARS.iter().enumerate().for_each(|(i, t)| add(*t, Sound::Note, i));
+    STARS
+        .iter()
+        .enumerate()
+        .for_each(|(i, t)| add(*t, Sound::Note, i));
     add(CARRY.1, Sound::Drop, 0);
-    TOASTS.iter().enumerate().for_each(|(i, t)| add(*t, Sound::Note, i + 2));
+    TOASTS
+        .iter()
+        .enumerate()
+        .for_each(|(i, t)| add(*t, Sound::Note, i + 2));
     out
 }

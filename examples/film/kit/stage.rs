@@ -63,10 +63,7 @@ impl Format {
     /// Half of the width and height in thousandths.
     pub fn room(&self) -> (f32, f32) {
         let short = self.w.min(self.h) as f32;
-        (
-            self.w as f32 / short * 500.,
-            self.h as f32 / short * 500.,
-        )
+        (self.w as f32 / short * 500., self.h as f32 / short * 500.)
     }
     pub fn wide(&self) -> bool {
         self.w as f32 > self.h as f32 * 1.2
@@ -481,10 +478,7 @@ impl Stage {
         for y in 0..h {
             for x in 0..w {
                 let p = sum[y * w + x];
-                let (dx, dy) = (
-                    x as f32 / w as f32 * 2. - 1.,
-                    y as f32 / h as f32 * 2. - 1.,
-                );
+                let (dx, dy) = (x as f32 / w as f32 * 2. - 1., y as f32 / h as f32 * 2. - 1.);
                 let edge = 1. - self.corners * ((dx * dx + dy * dy) * 0.5).powf(1.6);
                 let k = edge * self.shown;
                 let top = p[0].max(p[1]).max(p[2]) * k;

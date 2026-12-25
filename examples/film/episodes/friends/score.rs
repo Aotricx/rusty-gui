@@ -8,11 +8,16 @@ use rusty_gui::CaptionWord;
 use std::collections::BTreeMap;
 
 type Part = (f32, f32, f32, F, V, V);
+/// When a sentence begins, and its words.
+type Sentence = (f32, Vec<(&'static str, Vec<Part>)>);
 /// Everything the orb says: where it begins, and each word with its syllables as
 /// (seconds after the beginning, length, note, how it starts, vowel, vowel it ends on).
-pub fn lines() -> Vec<(f32, Vec<(&'static str, Vec<Part>)>)> {
+pub fn lines() -> Vec<Sentence> {
     vec![
-        (0.03, vec![("Hi.", vec![(0., 0.42, 64., F::Breath, V::Ah, V::Ee)])]),
+        (
+            0.03,
+            vec![("Hi.", vec![(0., 0.42, 64., F::Breath, V::Ah, V::Ee)])],
+        ),
         (
             HOOK,
             vec![
@@ -85,7 +90,13 @@ pub fn lines() -> Vec<(f32, Vec<(&'static str, Vec<Part>)>)> {
         (
             ALL,
             vec![
-                ("Every", vec![(0., 0.16, 64., F::None, V::Eh, V::Eh), (0.17, 0.14, 62., F::None, V::Er, V::Ee)]),
+                (
+                    "Every",
+                    vec![
+                        (0., 0.16, 64., F::None, V::Eh, V::Eh),
+                        (0.17, 0.14, 62., F::None, V::Er, V::Ee),
+                    ],
+                ),
                 ("one", vec![(0.34, 0.24, 60., F::None, V::Oo, V::Uh)]),
                 ("of", vec![(0.6, 0.12, 60., F::None, V::Uh, V::Uh)]),
                 ("us", vec![(0.74, 0.26, 64., F::None, V::Uh, V::Uh)]),
@@ -104,7 +115,11 @@ pub fn words() -> Vec<CaptionWord> {
         for (word, parts) in words {
             let from = at + parts.first().map_or(0., |p| p.0);
             let to = at + parts.last().map_or(0., |p| p.0 + p.1);
-            out.push(CaptionWord::new(*word, (from * 1000.) as u64, (to * 1000.) as u64));
+            out.push(CaptionWord::new(
+                *word,
+                (from * 1000.) as u64,
+                (to * 1000.) as u64,
+            ));
         }
     }
     out
@@ -124,11 +139,25 @@ pub fn score() -> Score {
     let mut syllables = Vec::new();
     for (at, words) in lines() {
         for (from, long, note, front, a, b) in words.into_iter().flat_map(|w| w.1) {
-            syllables.push(Syllable { at: at + from, long, note: note - 5., front, from: a, to: b });
+            syllables.push(Syllable {
+                at: at + from,
+                long,
+                note: note - 5.,
+                front,
+                from: a,
+                to: b,
+            });
         }
     }
     // The last breath: it hums while the name is on screen.
-    syllables.push(Syllable { at: END + 0.1, long: 1.5, note: 60., front: F::None, from: V::Mm, to: V::Oh });
+    syllables.push(Syllable {
+        at: END + 0.1,
+        long: 1.5,
+        note: 60.,
+        front: F::None,
+        from: V::Mm,
+        to: V::Oh,
+    });
     let voice = sing(&syllables, LONG);
 
     let mut speech = Track::new(LONG);
@@ -160,14 +189,25 @@ pub fn score() -> Score {
     for bar in 0..(LONG / 2.).ceil() as usize {
         let t = bar as f32 * 2.;
         let (notes, root) = chord(t + 0.1);
-        let bright = if t < NUMBER { 900. } else if is_day(t + 0.5) { 3_200. } else { 1_900. };
+        let bright = if t < NUMBER {
+            900.
+        } else if is_day(t + 0.5) {
+            3_200.
+        } else {
+            1_900.
+        };
         let (l, r) = pad(&notes, 2.35, bright * 0.5, bright, bar as u32 + 5);
         let gain = if t < 0.5 { 0.10 } else { 0.13 };
         for (side, x) in [(-0.8, &l), (0.8, &r)] {
             band.put(t, x, gain, side);
         }
-        if t >= NUMBER - 0.1 && t < ALL - 0.1 {
-            for (at, up, long) in [(0., 0., 0.42), (0.75, 0., 0.2), (1.25, 12., 0.16), (1.5, 7., 0.32)] {
+        if (NUMBER - 0.1..ALL - 0.1).contains(&t) {
+            for (at, up, long) in [
+                (0., 0., 0.42),
+                (0.75, 0., 0.2),
+                (1.25, 12., 0.16),
+                (1.5, 7., 0.32),
+            ] {
                 low.put(t + at, &bass(root + up, long), 0.30, 0.);
             }
         } else if t >= 0.5 || bar == 0 {
@@ -188,7 +228,12 @@ pub fn score() -> Score {
         for (i, gain) in [(0, 0.10), (1, 0.20), (2, 0.14), (3, 0.09)] {
             let late = if i % 2 == 1 { 0.012 } else { 0. };
             let seed = (half * 4 + i) as u32 * 97 + 3;
-            drums.put(t + i as f32 * 0.125 + late, &hat(0.04, seed), gain, if i % 2 == 0 { -0.35 } else { 0.4 });
+            drums.put(
+                t + i as f32 * 0.125 + late,
+                &hat(0.04, seed),
+                gain,
+                if i % 2 == 0 { -0.35 } else { 0.4 },
+            );
         }
         half += 1;
     }
@@ -205,7 +250,12 @@ pub fn score() -> Score {
         beats.push(t);
         for i in 0..4 {
             let seed = (t * 40.) as u32 + i * 13;
-            drums.put(t + i as f32 * 0.125, &hat(0.05, seed), 0.13, if i % 2 == 0 { -0.35 } else { 0.4 });
+            drums.put(
+                t + i as f32 * 0.125,
+                &hat(0.05, seed),
+                0.13,
+                if i % 2 == 0 { -0.35 } else { 0.4 },
+            );
         }
     }
 
@@ -217,7 +267,12 @@ pub fn score() -> Score {
         let figure = [0, 2, 3, 1, 2, 0, 3, 2];
         if [0, 1, 3, 4, 6].contains(&(sixteenth % 8)) {
             let n = notes[figure[sixteenth % 8]] + 12.;
-            band.put(t, &pluck(n, 0.24, 0.5), 0.085, if sixteenth % 2 == 0 { -0.5 } else { 0.5 });
+            band.put(
+                t,
+                &pluck(n, 0.24, 0.5),
+                0.085,
+                if sixteenth % 2 == 0 { -0.5 } else { 0.5 },
+            );
         }
         sixteenth += 1;
     }
@@ -232,26 +287,46 @@ pub fn score() -> Score {
                 touch.put(c.at, &tick(tone(0)), 0.42, 0.);
                 touch.put(c.at, &pluck(tone(c.step) + 12., 0.35, 0.8), 0.20, 0.15);
             }
-            Sound::Note => touch.put(c.at, &bell(tone(c.step) + 12., 0.5), 0.17, -0.2 + 0.1 * c.step as f32),
+            Sound::Note => touch.put(
+                c.at,
+                &bell(tone(c.step) + 12., 0.5),
+                0.17,
+                -0.2 + 0.1 * c.step as f32,
+            ),
             Sound::Drop => {
                 touch.put(c.at, &kick(0.9), 0.30, 0.);
                 touch.put(c.at, &pluck(tone(1), 0.5, 0.3), 0.24, 0.3);
             }
             Sound::Fly => {
                 let side = if c.step % 2 == 0 { 0.5 } else { -0.5 };
-                touch.put(c.at - 0.16, &rush(0.42, 500., 2_600., 0.45, c.step as u32 * 31 + 9), 0.10, side);
+                touch.put(
+                    c.at - 0.16,
+                    &rush(0.42, 500., 2_600., 0.45, c.step as u32 * 31 + 9),
+                    0.10,
+                    side,
+                );
             }
             Sound::Open => {
                 touch.put(c.at - 0.9, &rush(1.3, 240., 5_200., 0.72, 5), 0.24, 0.);
                 for (i, n) in notes.iter().enumerate() {
-                    touch.put(c.at + i as f32 * 0.035, &bell(n + 12., 1.4), 0.13, -0.6 + 0.4 * i as f32);
+                    touch.put(
+                        c.at + i as f32 * 0.035,
+                        &bell(n + 12., 1.4),
+                        0.13,
+                        -0.6 + 0.4 * i as f32,
+                    );
                 }
             }
             Sound::Pulse => {
                 let i = PULSES.iter().position(|p| *p == c.at).unwrap_or(0);
                 for (k, n) in notes.iter().enumerate() {
                     let n = n + 12. + [0., 3., 5., 7.][i];
-                    touch.put(c.at + k as f32 * 0.02, &bell(n, 0.9), 0.12, -0.6 + 0.4 * k as f32);
+                    touch.put(
+                        c.at + k as f32 * 0.02,
+                        &bell(n, 0.9),
+                        0.12,
+                        -0.6 + 0.4 * k as f32,
+                    );
                     touch.put(c.at, &pluck(n - 12., 0.4, 0.8), 0.10, 0.5 - 0.3 * k as f32);
                 }
             }

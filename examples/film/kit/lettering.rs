@@ -38,7 +38,11 @@ impl Words {
         self
     }
     fn set<R>(&self, f: impl FnOnce() -> R) -> R {
-        let role = if self.mono { FontRole::Mono } else { FontRole::Ui };
+        let role = if self.mono {
+            FontRole::Mono
+        } else {
+            FontRole::Ui
+        };
         font::with_text_style(role, FontStyle::Normal, || {
             font::with_letter_spacing(self.track, f)
         })
@@ -61,8 +65,7 @@ impl Words {
             }
             let mut one = self.clone();
             one.text = std::mem::take(word);
-            let start =
-                self.set(|| font::char_x_offset(&self.text, from, SIZE, self.weight));
+            let start = self.set(|| font::char_x_offset(&self.text, from, SIZE, self.weight));
             let at = start + one.width() * 0.5 - full * 0.5;
             out.push((one, at));
         };

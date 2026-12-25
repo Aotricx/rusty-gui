@@ -4,8 +4,8 @@
 //! shown in a window that a camera moves over, with real motion blur, never larger than recorded.
 use crate::{
     kit::{
-        lettering::Words,
         lens::Pose,
+        lettering::Words,
         motion::*,
         picture::{Level, Picture},
         sound::*,
@@ -64,18 +64,29 @@ fn plan() -> &'static Plan {
 }
 
 fn word(v: &JsonValue, key: &str) -> String {
-    v.get(key).and_then(JsonValue::as_str).unwrap_or_default().to_owned()
+    v.get(key)
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 fn number(v: &JsonValue, key: &str, other: f32) -> f32 {
-    v.get(key).and_then(JsonValue::as_f64).map_or(other, |n| n as f32)
+    v.get(key)
+        .and_then(JsonValue::as_f64)
+        .map_or(other, |n| n as f32)
 }
 /// Rows of `N` numbers.
 fn rows<const N: usize>(v: &JsonValue, key: &str) -> Result<Vec<[f32; N]>, Fault> {
     let mut out = Vec::new();
     for row in v.get(key).and_then(JsonValue::as_array).unwrap_or_default() {
         let all = row.as_array().unwrap_or_default();
-        let numbers: Vec<f32> = all.iter().filter_map(|n| n.as_f64()).map(|n| n as f32).collect();
-        let row = numbers.try_into().map_err(|_| format!("Every row of \"{key}\" has {N} numbers"))?;
+        let numbers: Vec<f32> = all
+            .iter()
+            .filter_map(|n| n.as_f64())
+            .map(|n| n as f32)
+            .collect();
+        let row = numbers
+            .try_into()
+            .map_err(|_| format!("Every row of \"{key}\" has {N} numbers"))?;
         out.push(row);
     }
     Ok(out)
@@ -85,7 +96,8 @@ fn load(path: &Path) -> Result<Plan, Fault> {
     let beside = path.parent().unwrap_or(Path::new("."));
     let color = |key: &str, other: &str| {
         let hex = word(&v, key);
-        Color::from_hex(if hex.is_empty() { other } else { &hex }).ok_or(format!("\"{key}\" is no color"))
+        Color::from_hex(if hex.is_empty() { other } else { &hex })
+            .ok_or(format!("\"{key}\" is no color"))
     };
     let mut out = Plan {
         light: v.get("light").and_then(JsonValue::as_bool).unwrap_or(false),
@@ -94,7 +106,11 @@ fn load(path: &Path) -> Result<Plan, Fault> {
     };
     let mut names: Vec<String> = Vec::new();
     let beat = 60. / number(&v, "bpm", 120.);
-    for s in v.get("shots").and_then(JsonValue::as_array).ok_or("The plan has no \"shots\"")? {
+    for s in v
+        .get("shots")
+        .and_then(JsonValue::as_array)
+        .ok_or("The plan has no \"shots\"")?
+    {
         let name = word(s, "take");
         let take = if name.is_empty() {
             None
@@ -107,10 +123,16 @@ fn load(path: &Path) -> Result<Plan, Fault> {
                 .filter(|p| p.extension().is_some_and(|e| e == "png"))
                 .collect();
             pictures.sort();
-            let first = pictures.first().ok_or(format!("{name} has no PNG pictures"))?;
+            let first = pictures
+                .first()
+                .ok_or(format!("{name} has no PNG pictures"))?;
             let map = decode_png(&fs::read(first)?)?;
             let size = (map.width() as f32, map.height() as f32);
-            out.takes.push(Take { pictures, fps: number(s, "fps", 60.), size });
+            out.takes.push(Take {
+                pictures,
+                fps: number(s, "fps", 60.),
+                size,
+            });
             names.push(name);
             Some(names.len() - 1)
         };
@@ -120,7 +142,11 @@ fn load(path: &Path) -> Result<Plan, Fault> {
             camera.push([0., size.0 * 0.5, size.1 * 0.5, size.0]);
         }
         // The same recording goes on: the camera flies there from where it was.
-        if let Some(last) = out.shots.last().filter(|l: &&Shot| take.is_some() && l.take == take) {
+        if let Some(last) = out
+            .shots
+            .last()
+            .filter(|l: &&Shot| take.is_some() && l.take == take)
+        {
             let k = last.camera[last.camera.len() - 1];
             let first: Key = camera[0];
             camera[0][0] = first[0].max(0.6);
@@ -153,12 +179,29 @@ pub fn episode(path: &str) -> Result<Episode, Fault> {
     let plan = load(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
     let seconds = plan.seconds;
     let _ = PLAN.set(plan);
-    Ok(Episode { name: "takes", seconds, score, film, said, cuts: &[] })
+    Ok(Episode {
+        name: "takes",
+        seconds,
+        score,
+        film,
+        said,
+        cuts: &[],
+    })
 }
 fn said() -> Vec<(f32, f32, String)> {
     (plan().shots.iter())
         .filter(|s| !s.say.is_empty() || !s.title.is_empty())
-        .map(|s| (s.at, s.at + s.long - 0.05, if s.say.is_empty() { s.title.clone() } else { s.say.clone() }))
+        .map(|s| {
+            (
+                s.at,
+                s.at + s.long - 0.05,
+                if s.say.is_empty() {
+                    s.title.clone()
+                } else {
+                    s.say.clone()
+                },
+            )
+        })
         .collect()
 }
 
@@ -185,8 +228,14 @@ impl Subject for Window<'_> {
         let share = 1. / self.seen.len() as f32;
         for y in 0..level.h {
             for x in 0..level.w {
-                let (px, py) = (view.x + (x as f32 + 0.5) / scale - EDGE, view.y + (y as f32 + 0.5) / scale - EDGE);
-                let (qx, qy) = ((px - w * 0.5).abs() - w * 0.5 + ROUND, (py - h * 0.5).abs() - h * 0.5 + ROUND);
+                let (px, py) = (
+                    view.x + (x as f32 + 0.5) / scale - EDGE,
+                    view.y + (y as f32 + 0.5) / scale - EDGE,
+                );
+                let (qx, qy) = (
+                    (px - w * 0.5).abs() - w * 0.5 + ROUND,
+                    (py - h * 0.5).abs() - h * 0.5 + ROUND,
+                );
                 let out = qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - ROUND;
                 let inside = unit(0.5 - out * scale);
                 if inside <= 0. {
@@ -197,13 +246,18 @@ impl Subject for Window<'_> {
                 let mut c = [0.; 4];
                 for [mx, my, wide] in &self.seen {
                     let k = wide / w;
-                    let p = self.source.sample(mx + (px - w * 0.5) * k, my + (py - h * 0.5) * k, k / scale);
+                    let p = self.source.sample(
+                        mx + (px - w * 0.5) * k,
+                        my + (py - h * 0.5) * k,
+                        k / scale,
+                    );
                     (0..4).for_each(|i| c[i] += p[i] * share);
                 }
                 if let Some([mx, my, wide]) = self.seen.first() {
                     let k = wide / w;
                     for (cx, cy, since) in &self.rings {
-                        let far = ((cx - mx) / k + w * 0.5 - px).hypot((cy - my) / k + h * 0.5 - py);
+                        let far =
+                            ((cx - mx) / k + w * 0.5 - px).hypot((cy - my) / k + h * 0.5 - py);
                         let r = 14. + 46. * arrive(since / 0.45);
                         let ring = unit(1. - (far - r).abs() / 3.) * (1. - unit(since / 0.45));
                         (0..3).for_each(|i| c[i] += (self.color[i] * 1.6 - c[i]) * ring);
@@ -212,7 +266,11 @@ impl Subject for Window<'_> {
                 level.px[y * level.w + x] = c.map(|v| mix(v, 1., rim) * inside);
             }
         }
-        Picture { view, scale, levels: vec![level] }
+        Picture {
+            view,
+            scale,
+            levels: vec![level],
+        }
     }
     fn edge(&self) -> Option<(Rect, f32)> {
         Some((Rect::new(EDGE, EDGE, self.size.0, self.size.1), ROUND))
@@ -241,7 +299,10 @@ impl Takes {
         let (x, y, w, h) = self.stand(!shot.say.is_empty());
         // Never more than was recorded: the window becomes lower instead.
         let same = plan().shots.iter().filter(|o| o.take == shot.take);
-        let widest = same.flat_map(|o| &o.camera).map(|k| k[3]).fold(1., f32::max);
+        let widest = same
+            .flat_map(|o| &o.camera)
+            .map(|k| k[3])
+            .fold(1., f32::max);
         (x, y, w, h.min(w * take.size.1 / widest))
     }
     fn picture(&mut self, take: usize, index: usize, soft: f32) -> Option<usize> {
@@ -272,8 +333,18 @@ fn eye(shot: &Shot, take: &Take, high: f32, t: f32) -> [f32; 3] {
         }
     }
     let (w, h) = (now[2], now[2] * high);
-    let hold = |v: f32, half: f32, all: f32| if half * 2. >= all { all * 0.5 } else { v.clamp(half, all - half) };
-    [hold(now[0], w * 0.5, take.size.0), hold(now[1], h * 0.5, take.size.1), w]
+    let hold = |v: f32, half: f32, all: f32| {
+        if half * 2. >= all {
+            all * 0.5
+        } else {
+            v.clamp(half, all - half)
+        }
+    };
+    [
+        hold(now[0], w * 0.5, take.size.0),
+        hold(now[1], h * 0.5, take.size.1),
+        w,
+    ]
 }
 /// Breaks a text into lines no wider than `wide` at `size`.
 fn lines(text: &str, wide: f32, size: f32) -> Vec<String> {
@@ -300,7 +371,11 @@ impl Film for Takes {
         let plan = plan();
         let t = s.now;
         let tint = plan.colors.map(Color::to_linear_rgb);
-        let ink = if plan.light { Color::rgb(24, 28, 34) } else { Color::rgb(244, 248, 250) };
+        let ink = if plan.light {
+            Color::rgb(24, 28, 34)
+        } else {
+            Color::rgb(244, 248, 250)
+        };
         (s.wall, s.gives) = if plan.light {
             (std::array::from_fn(|i| 0.78 + 0.05 * tint[0][i]), 0.10)
         } else {
@@ -314,13 +389,23 @@ impl Film for Takes {
         for (i, color) in tint.into_iter().enumerate() {
             let a = t * 0.35 + i as f32 * std::f32::consts::PI;
             let power = 0.35 + 0.55 * self.loud;
-            s.lights.push(Light { x: a.cos() * hw * 0.8, y: a.sin() * hh * 0.7, color, power, reach: 300. });
+            s.lights.push(Light {
+                x: a.cos() * hw * 0.8,
+                y: a.sin() * hh * 0.7,
+                color,
+                power,
+                reach: 300.,
+            });
         }
         for (i, shot) in plan.shots.iter().enumerate() {
             let end = shot.at + shot.long;
-            let same = |o: Option<&Shot>| o.is_some_and(|o| o.take.is_some() && o.take == shot.take);
+            let same =
+                |o: Option<&Shot>| o.is_some_and(|o| o.take.is_some() && o.take == shot.take);
             // The same recording goes on in the same window. Another one pushes it out.
-            let (before, after) = (same(i.checked_sub(1).and_then(|i| plan.shots.get(i))), same(plan.shots.get(i + 1)));
+            let (before, after) = (
+                same(i.checked_sub(1).and_then(|i| plan.shots.get(i))),
+                same(plan.shots.get(i + 1)),
+            );
             if t < shot.at - 0.2 || t > end + 0.35 {
                 continue;
             }
@@ -346,7 +431,8 @@ impl Takes {
         let at = |t: f32| eye(shot, take, h / w, t);
         let (a, b) = (at(since - open * 0.5), at(since + open * 0.5));
         let pixel = self.format.w.min(self.format.h) as f32 / 1000.;
-        let moved = ((a[0] - b[0]).hypot(a[1] - b[1]) + (a[2] - b[2]).abs() * 0.5) * w / a[2] * pixel;
+        let moved =
+            ((a[0] - b[0]).hypot(a[1] - b[1]) + (a[2] - b[2]).abs() * 0.5) * w / a[2] * pixel;
         let moments = ((moved * 0.7) as usize).clamp(1, 16);
         let seen: Vec<_> = (0..moments)
             .map(|m| at(since + open * ((m as f32 + 0.5) / moments as f32 - 0.5)))
@@ -364,15 +450,39 @@ impl Takes {
             }
             let [mx, my, wide] = seen[0];
             let place = (x + (cx - mx) * w / wide, y + (cy - my) * w / wide);
-            s.lights.push(Light { x: place.0, y: place.1, color: light, power: 1.3 * hit(ago, 0.25), reach: 170. });
+            s.lights.push(Light {
+                x: place.0,
+                y: place.1,
+                color: light,
+                power: 1.3 * hit(ago, 0.25),
+                reach: 170.,
+            });
         }
-        let mut window = Window { source: &self.kept[i].1, size: (w, h), seen, rings, color: light };
+        let mut window = Window {
+            source: &self.kept[i].1,
+            size: (w, h),
+            seen,
+            rings,
+            color: light,
+        };
         let far = self.format.room().0 * 2.3;
         let from = shot.at;
         s.show(&mut window, 0.5, move |t| {
-            let come = if before { 1. } else { spring(t - from + 0.2, 1.7, 0.9) };
-            let go = if after { 0. } else { leave(span(t, end - 0.2, end + 0.15)) };
-            Pose::at(x + far * (1. - come) - far * go, y, 1.).leaning(1., -3. + 6. * (1. - come) + 6. * go, 0.)
+            let come = if before {
+                1.
+            } else {
+                spring(t - from + 0.2, 1.7, 0.9)
+            };
+            let go = if after {
+                0.
+            } else {
+                leave(span(t, end - 0.2, end + 0.15))
+            };
+            Pose::at(x + far * (1. - come) - far * go, y, 1.).leaning(
+                1.,
+                -3. + 6. * (1. - come) + 6. * go,
+                0.,
+            )
         });
     }
     /// The words of a shot, or the last card.
@@ -380,37 +490,82 @@ impl Takes {
         let (hw, hh) = self.format.room();
         let end = shot.at + shot.long;
         let wide = self.format.wide();
-        let mut put = |line: &str, x: f32, y: f32, size: f32, late: f32, kind: (bool, bool), color: Color| {
-            let (left, mono) = kind;
-            let mut all = Words::new(line, color).weight(FontWeight::SemiBold);
-            if mono {
-                all = all.mono();
-            }
-            let shift = if left { all.width() * 0.5 * size } else { 0. };
-            for (i, (mut word, dx)) in all.split(true).into_iter().enumerate() {
-                // The first frame is the cover: everything is there already.
-                let on = if shot.at <= 0. { 0. } else { shot.at + late + i as f32 * 0.07 };
-                s.show(&mut word, 0., move |t| {
-                    let up = if on <= 0.02 { 1. } else { spring(t - on, 2.2, 0.85) };
-                    let off = leave(span(t, end - 0.18, end - 0.02));
-                    Pose::at(x + shift + dx * size, y + 60. * (1. - up) - 70. * off, size)
-                        .seen(unit(up * 1.6) * (1. - off))
-                });
-            }
-        };
+        let mut put =
+            |line: &str, x: f32, y: f32, size: f32, late: f32, kind: (bool, bool), color: Color| {
+                let (left, mono) = kind;
+                let mut all = Words::new(line, color).weight(FontWeight::SemiBold);
+                if mono {
+                    all = all.mono();
+                }
+                let shift = if left { all.width() * 0.5 * size } else { 0. };
+                for (i, (mut word, dx)) in all.split(true).into_iter().enumerate() {
+                    // The first frame is the cover: everything is there already.
+                    let on = if shot.at <= 0. {
+                        0.
+                    } else {
+                        shot.at + late + i as f32 * 0.07
+                    };
+                    s.show(&mut word, 0., move |t| {
+                        let up = if on <= 0.02 {
+                            1.
+                        } else {
+                            spring(t - on, 2.2, 0.85)
+                        };
+                        let off = leave(span(t, end - 0.18, end - 0.02));
+                        Pose::at(x + shift + dx * size, y + 60. * (1. - up) - 70. * off, size)
+                            .seen(unit(up * 1.6) * (1. - off))
+                    });
+                }
+            };
         let accent = plan().colors[0];
         if !shot.title.is_empty() {
             let fit = |text: &str, mono: bool, size: f32| {
                 let w = Words::new(text, ink);
                 size.min(hw * 1.8 / if mono { w.mono() } else { w }.width())
             };
-            put(&shot.title, 0., -70., fit(&shot.title, false, 1.9), 0., (false, false), ink);
-            put(&shot.text, 0., 90., fit(&shot.text, false, 0.56), 0.12, (false, false), ink);
-            put(&shot.link, 0., 185., fit(&shot.link, true, 0.52), 0.24, (false, true), accent);
+            put(
+                &shot.title,
+                0.,
+                -70.,
+                fit(&shot.title, false, 1.9),
+                0.,
+                (false, false),
+                ink,
+            );
+            put(
+                &shot.text,
+                0.,
+                90.,
+                fit(&shot.text, false, 0.56),
+                0.12,
+                (false, false),
+                ink,
+            );
+            put(
+                &shot.link,
+                0.,
+                185.,
+                fit(&shot.link, true, 0.52),
+                0.24,
+                (false, true),
+                accent,
+            );
         } else if !shot.say.is_empty() {
             let alone = shot.take.is_none();
-            let room = if alone { hw * 1.8 } else if wide { hw * 0.60 } else { hw * 1.84 };
-            let mut size = if alone { 1.5 } else if wide { 0.95 } else { 0.92 };
+            let room = if alone {
+                hw * 1.8
+            } else if wide {
+                hw * 0.60
+            } else {
+                hw * 1.84
+            };
+            let mut size = if alone {
+                1.5
+            } else if wide {
+                0.95
+            } else {
+                0.92
+            };
             let mut all = lines(&shot.say, room, size);
             while all.len() > if wide || alone { 4 } else { 2 } && size > 0.4 {
                 size *= 0.94;
@@ -457,29 +612,59 @@ fn score() -> Score {
                 0 => {
                     drums.put(t, &kick(0.5), 0.70, 0.);
                     beats.push(t);
-                    band.put(t, &bass(root + if n % 8 == 4 { 12. } else { 0. }, 0.38), 0.30, 0.);
+                    band.put(
+                        t,
+                        &bass(root + if n % 8 == 4 { 12. } else { 0. }, 0.38),
+                        0.30,
+                        0.,
+                    );
                 }
                 2 => drums.put(t, &snap(), 0.36, 0.1),
                 _ => {}
             }
             for half in 0..2 {
                 let gain = [0.10, 0.16][n % 2] * [1., 0.8][half];
-                drums.put(t + half as f32 * 0.125, &hat(0.04, (i * 97 + n * 7 + half) as u32), gain, 0.3);
+                drums.put(
+                    t + half as f32 * 0.125,
+                    &hat(0.04, (i * 97 + n * 7 + half) as u32),
+                    gain,
+                    0.3,
+                );
             }
             if [0, 1, 3, 6].contains(&(n % 8)) {
-                band.put(t, &pluck(notes[(n * 3 + i) % 4] + 12., 0.24, 0.5), 0.09, if n % 2 == 0 { -0.5 } else { 0.5 });
+                band.put(
+                    t,
+                    &pluck(notes[(n * 3 + i) % 4] + 12., 0.24, 0.5),
+                    0.09,
+                    if n % 2 == 0 { -0.5 } else { 0.5 },
+                );
             }
         }
         if i > 0 {
-            touch.put(shot.at - 0.25, &rush(0.5, 500., 2_800., 0.5, i as u32 * 31), 0.13, 0.3);
+            touch.put(
+                shot.at - 0.25,
+                &rush(0.5, 500., 2_800., 0.5, i as u32 * 31),
+                0.13,
+                0.3,
+            );
         }
         for (n, [at, ..]) in shot.clicks.iter().enumerate() {
             touch.put(shot.at + at, &tick(notes[n % 4]), 0.42, 0.);
-            touch.put(shot.at + at, &bell(notes[(n + 1) % 4] + 12., 0.6), 0.16, 0.2);
+            touch.put(
+                shot.at + at,
+                &bell(notes[(n + 1) % 4] + 12., 0.6),
+                0.16,
+                0.2,
+            );
         }
         if last {
             for (n, note) in notes.iter().enumerate() {
-                touch.put(shot.at + n as f32 * 0.03, &bell(note + 12., 1.6), 0.13, -0.6 + 0.4 * n as f32);
+                touch.put(
+                    shot.at + n as f32 * 0.03,
+                    &bell(note + 12., 1.6),
+                    0.13,
+                    -0.6 + 0.4 * n as f32,
+                );
             }
         }
     }
@@ -498,15 +683,26 @@ fn score() -> Score {
     mix.each(|i, s| s * ((n - i) as f32 / fade).min(1.));
     mix.master(-14., 0.84);
     let all = mix.middle();
-    Score { mix, parts: BTreeMap::from([("all", all)]) }
+    Score {
+        mix,
+        parts: BTreeMap::from([("all", all)]),
+    }
 }
 fn film(format: Format) -> Box<dyn Film> {
-    Box::new(Takes { format, loud: 0., kept: Vec::new() })
+    Box::new(Takes {
+        format,
+        loud: 0.,
+        kept: Vec::new(),
+    })
 }
 
 /// Says where a recording would be shown larger than it is, which makes it soft.
 pub fn warnings(format: Format) -> Vec<String> {
-    let takes = Takes { format, loud: 0., kept: Vec::new() };
+    let takes = Takes {
+        format,
+        loud: 0.,
+        kept: Vec::new(),
+    };
     let pixel = format.w.min(format.h) as f32 / 1000.;
     let mut out = Vec::new();
     for (i, shot) in plan().shots.iter().enumerate() {

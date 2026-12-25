@@ -122,7 +122,10 @@ impl Picture {
     }
     /// The color at a logical place, `blur` pixels of the picture soft.
     pub fn sample(&self, x: f32, y: f32, blur: f32) -> [f32; 4] {
-        let (x, y) = ((x - self.view.x) * self.scale, (y - self.view.y) * self.scale);
+        let (x, y) = (
+            (x - self.view.x) * self.scale,
+            (y - self.view.y) * self.scale,
+        );
         let deep = blur.max(1.).log2().min((self.levels.len() - 1) as f32);
         let (low, k) = (deep as usize, deep.fract());
         let get = |l: usize| {

@@ -75,18 +75,48 @@ struct Hero {
 }
 fn hero(f: Format) -> Hero {
     if f.wide() {
-        Hero { x: -430., y: 0., r: 275., text: (-20., 0.), size: 1.32, left: true, wave: (330., 215., 1.7) }
+        Hero {
+            x: -430.,
+            y: 0.,
+            r: 275.,
+            text: (-20., 0.),
+            size: 1.32,
+            left: true,
+            wave: (330., 215., 1.7),
+        }
     } else if f.tall() {
         let (_, hh) = f.room();
-        Hero { x: 0., y: -0.27 * hh, r: 285., text: (0., 0.46 * hh), size: 1.42, left: false, wave: (0., 0.79 * hh, 1.15) }
+        Hero {
+            x: 0.,
+            y: -0.27 * hh,
+            r: 285.,
+            text: (0., 0.46 * hh),
+            size: 1.42,
+            left: false,
+            wave: (0., 0.79 * hh, 1.15),
+        }
     } else {
-        Hero { x: 0., y: -125., r: 235., text: (0., 270.), size: 1.36, left: false, wave: (0., 416., 0.8) }
+        Hero {
+            x: 0.,
+            y: -125.,
+            r: 235.,
+            text: (0., 270.),
+            size: 1.36,
+            left: false,
+            wave: (0., 416., 0.8),
+        }
     }
 }
 
 /// The middle of the picture of everybody: the orb, and what it says.
 fn center(f: Format) -> (Stop, (f32, f32), f32) {
-    let stop = |x, y, r| Stop { go: 0., at: 0., x, y, r };
+    let stop = |x, y, r| Stop {
+        go: 0.,
+        at: 0.,
+        x,
+        y,
+        r,
+    };
     if f.wide() {
         (stop(0., -70., 135.), (0., 165.), 400.)
     } else {
@@ -103,8 +133,15 @@ fn columns(f: Format, bodies: &[(f32, f32)]) -> Vec<Pose> {
     const GAP: f32 = 18.;
     let (hw, hh) = f.room();
     let (c, said, wide) = center(f);
-    let (count, pair) = if f.wide() { (5, false) } else if f.tall() { (3, true) } else { (4, false) };
-    let edge = 24.;
+    let (count, pair) = if f.wide() {
+        (5, false)
+    } else if f.tall() {
+        (3, true)
+    } else {
+        (4, false)
+    };
+    // Room for the camera, which comes closer all the time.
+    let edge = 38.;
     let w = (hw * 2. - 2. * edge - GAP * (count - 1) as f32) / count as f32;
     // Free from the top of the orb to the bottom of what it says.
     let high = bodies[18].1 * wide / bodies[18].0;
@@ -148,12 +185,21 @@ fn columns(f: Format, bodies: &[(f32, f32)]) -> Vec<Pose> {
         // What does not fill its column stays close to the orb.
         let free = s.2 - s.1 - used * fit - gap * many.saturating_sub(1) as f32;
         let mut y = s.1
-            + if s.2 < 0. { free } else if s.1 > -hh * 0.5 { 0. } else { free * 0.5 };
+            + if s.2 < 0. {
+                free
+            } else if s.1 > -hh * 0.5 {
+                0.
+            } else {
+                free * 0.5
+            };
         for i in &s.3 {
             let high = tall(*i) * fit;
             let at = |x: f32, i: usize| Pose::at(x, y + high * 0.5, high / bodies[i].1);
             if pair && *i == 2 {
-                let (a, b) = (high * bodies[2].0 / bodies[2].1, high * bodies[3].0 / bodies[3].1);
+                let (a, b) = (
+                    high * bodies[2].0 / bodies[2].1,
+                    high * bodies[3].0 / bodies[3].1,
+                );
                 out[2] = at(s.0 - (b + GAP) * 0.5, 2);
                 out[3] = at(s.0 + (a + GAP) * 0.5, 3);
             } else {
@@ -168,7 +214,17 @@ fn columns(f: Format, bodies: &[(f32, f32)]) -> Vec<Pose> {
 fn stand(f: Format, chapter: usize) -> (f32, f32) {
     let (hw, hh) = f.room();
     // It ends beside the place where it began.
-    let at = [(1., 0.), (1., 1.), (2., 1.), (2., 2.), (1., 2.), (0., 2.), (-1., 2.), (-1., 1.), (0., 1.)][chapter];
+    let at = [
+        (1., 0.),
+        (1., 1.),
+        (2., 1.),
+        (2., 2.),
+        (1., 2.),
+        (0., 2.),
+        (-1., 2.),
+        (-1., 1.),
+        (0., 1.),
+    ][chapter];
     (at.0 * hw * 2.5, at.1 * hh * 2.4)
 }
 /// Rows of widgets as large as the frame allows, all with letters of the same size.
@@ -200,7 +256,10 @@ fn stack(f: Format, chapter: usize, bodies: &[(f32, f32)]) -> Vec<(usize, Pose)>
         let mut x = at.0 - (wide(row) * k + gap * (row.len() - 1) as f32) * 0.5;
         for i in *row {
             let w = body(*i).0 * k;
-            out.push((*i, Pose::at(x + w * 0.5, y + high(row) * k * 0.5, k * grown(*i))));
+            out.push((
+                *i,
+                Pose::at(x + w * 0.5, y + high(row) * k * 0.5, k * grown(*i)),
+            ));
             x += w + gap;
         }
         y += high(row) * k + NAME;
@@ -214,9 +273,19 @@ fn last(f: Format) -> Hero {
     if f.wide() {
         me
     } else if f.tall() {
-        Hero { y: -0.34 * f.room().1, r: 210., text: (0., me.text.1 - 50.), ..me }
+        Hero {
+            y: -0.34 * f.room().1,
+            r: 210.,
+            text: (0., me.text.1 - 50.),
+            ..me
+        }
     } else {
-        Hero { y: -205., r: 185., text: (0., 175.), ..me }
+        Hero {
+            y: -205.,
+            r: 185.,
+            text: (0., 175.),
+            ..me
+        }
     }
 }
 
@@ -247,20 +316,31 @@ struct Friends {
 impl Friends {
     fn new(format: Format) -> Self {
         let samples = PEAKS.get().cloned().unwrap_or_default();
-        let mut cast = Cast::new(samples, LONG, LiveCaptions::new(score::words()), !format.wide());
+        let mut cast = Cast::new(
+            samples,
+            LONG,
+            LiveCaptions::new(score::words()),
+            !format.wide(),
+        );
         let bodies: Vec<_> = cast.all().iter().map(|a| a.body()).collect();
         let homes = columns(format, &bodies);
         let me = hero(format);
         let mut spots: Vec<Spot> = (bodies.iter().enumerate())
             .map(|(i, (w, h))| {
                 let home = homes[i];
-                Spot { near: home, home, w: *w, h: *h, enters: 0. }
+                Spot {
+                    near: home,
+                    home,
+                    w: *w,
+                    h: *h,
+                    enters: 0.,
+                }
             })
             .collect();
-        for c in 0..CHAPTERS.len() {
+        for (c, chapter) in CHAPTERS.iter().enumerate() {
             for (n, (i, near)) in stack(format, c, &bodies).into_iter().enumerate() {
                 spots[i].near = near;
-                spots[i].enters = CHAPTERS[c].at - 0.26 + 0.07 * n as f32;
+                spots[i].enters = chapter.at - 0.26 + 0.07 * n as f32;
             }
         }
         // The track is what was recorded, so it comes when that ends.
@@ -280,7 +360,10 @@ impl Friends {
             route: Rc::new(Vec::new()),
             views: Rc::new(Vec::new()),
             spots: Rc::new(spots),
-            themes: MOODS.iter().map(|m| cast::theme(m.theme, m.light)).collect(),
+            themes: MOODS
+                .iter()
+                .map(|m| cast::theme(m.theme, m.light))
+                .collect(),
             worn: [usize::MAX; 19],
             tint: [lagoon.0, lagoon.1],
             card: {
@@ -294,7 +377,9 @@ impl Friends {
         // It is in the middle of a word when the film begins: the first frame is the cover.
         for i in 0..70 {
             film.orb.get().set_tint(OrbTint::Blend(lagoon.0, lagoon.1));
-            film.orb.get().set_level(0.72 + 0.25 * (i as f32 * 0.31).sin());
+            film.orb
+                .get()
+                .set_level(0.72 + 0.25 * (i as f32 * 0.31).sin());
             film.orb.tick(1. / 60.);
         }
         film.route = Rc::new(film.fly(me));
@@ -303,7 +388,9 @@ impl Friends {
     }
     /// The place in the room of a point of friend `i`.
     fn on(&self, i: usize, plane: (f32, f32), p: Point) -> (f32, f32) {
-        let at = self.spots[i].near.place((plane.0 * 0.5, plane.1 * 0.5), (p.x, p.y));
+        let at = self.spots[i]
+            .near
+            .place((plane.0 * 0.5, plane.1 * 0.5), (p.x, p.y));
         (at[0], at[1])
     }
     /// What the orb touches: friend, when it sets out, when it is there, and the point.
@@ -314,7 +401,12 @@ impl Friends {
             (5, first(5), WIPE.0, c.compare.place(0.012, 0.5)),
             (5, WIPE.0 + 0.03, WIPE.1, c.compare.place(0.988, 0.5)),
             (12, first(12), DIAL.0, c.dial.place(0.5, 0.5)),
-            (12, DIAL.0 + 0.2, DIAL.1 - 0.12, c.dial.place(0.5, 0.5 - 1.32)),
+            (
+                12,
+                DIAL.0 + 0.2,
+                DIAL.1 - 0.12,
+                c.dial.place(0.5, 0.5 - 1.32),
+            ),
             (2, first(2), RECORD.0, c.record.place(0.5, 0.31)),
             (4, RECORD.1 + 0.08, PLAY, c.track.part("Play", 0)),
             (6, first(6), DIGITS[0] - 0.05, c.code.place(0.12, 0.95)),
@@ -323,7 +415,11 @@ impl Friends {
             (7, letter(3), TAG_IN, c.tags.place(0.92, 0.5)),
         ];
         for (i, t) in STARS.iter().enumerate() {
-            let go = if i == 0 { TAG_IN + 0.02 } else { STARS[i - 1] + 0.02 };
+            let go = if i == 0 {
+                TAG_IN + 0.02
+            } else {
+                STARS[i - 1] + 0.02
+            };
             out.push((8, go, *t, c.stars.place(0.1 + 0.2 * i as f32, 0.8)));
         }
         // A little above, so that the prices can be read.
@@ -334,7 +430,12 @@ impl Friends {
         out.push((9, STARS[4] + 0.01, RANGE.0, over(460.)));
         out.push((9, RANGE.0 + 0.01, RANGE.1, over(330.)));
         out.push((15, first(15), CARRY.0, self.card));
-        out.push((15, CARRY.0 + 0.04, CARRY.1 - 0.02, Point::new(self.card.x + 222., self.card.y + 58.)));
+        out.push((
+            15,
+            CARRY.0 + 0.04,
+            CARRY.1 - 0.02,
+            Point::new(self.card.x + 222., self.card.y + 58.),
+        ));
         out.push((16, CARRY.1 + 0.03, TOASTS[1], c.toasts.place(0.86, 0.80)));
         out.push((11, first(11), DAYS.0, c.dates.place(0.36, 0.47)));
         out.push((11, DAYS.0 + 0.05, DAYS.1, c.dates.place(0.79, 0.62)));
@@ -345,75 +446,202 @@ impl Friends {
         out
     }
     fn fly(&mut self, me: Hero) -> Vec<Stop> {
-        let me = |go: f32, at: f32| Stop { go, at, x: me.x, y: me.y, r: me.r };
+        let me = |go: f32, at: f32| Stop {
+            go,
+            at,
+            x: me.x,
+            y: me.y,
+            r: me.r,
+        };
         let mut out = vec![me(0., 0.), me(0., NUMBER - 0.45)];
-        let (x, y) = if self.format.wide() { (-400., -230.) } else { (-265., -300.) };
-        out.push(Stop { go: NUMBER - 0.45, at: NUMBER, x, y, r: 92. });
+        let (x, y) = if self.format.wide() {
+            (-400., -230.)
+        } else {
+            (-265., -300.)
+        };
+        out.push(Stop {
+            go: NUMBER - 0.45,
+            at: NUMBER,
+            x,
+            y,
+            r: 92.,
+        });
         let planes: Vec<_> = self.cast.all().iter().map(|a| a.plane()).collect();
         for (i, go, at, p) in self.touches() {
             let (x, y) = self.on(i, planes[i], p);
             // Beside what it touches, like a finger that does not hide it.
             let r = FINGER;
-            out.push(Stop { go, at, x: x + r * 0.85, y: y + r * 0.95, r });
+            out.push(Stop {
+                go,
+                at,
+                x: x + r * 0.85,
+                y: y + r * 0.95,
+                r,
+            });
         }
         // The tour is told where its button is only when it runs.
         let big = hero(self.format);
         let (c, ..) = center(self.format);
         let end = last(self.format);
-        out.push(Stop { go: ALL - 0.3, at: ALL + 0.2, x: 0., y: if self.format.wide() { -110. } else { big.y }, r: big.r * 0.86 });
-        out.push(Stop { go: PULSES[0] - 1.0, at: PULSES[0] - 0.1, ..c });
-        out.push(Stop { go: END - 0.05, at: END + 0.45, x: end.x, y: end.y, r: end.r });
+        out.push(Stop {
+            go: ALL - 0.3,
+            at: ALL + 0.2,
+            x: 0.,
+            y: if self.format.wide() { -110. } else { big.y },
+            r: big.r * 0.86,
+        });
+        out.push(Stop {
+            go: PULSES[0] - 1.0,
+            at: PULSES[0] - 0.1,
+            ..c
+        });
+        out.push(Stop {
+            go: END - 0.05,
+            at: END + 0.45,
+            x: end.x,
+            y: end.y,
+            r: end.r,
+        });
         out.push(me(LONG - 0.42, LONG - 0.01));
         out
     }
     fn look(&self) -> Vec<View> {
-        let still = View { at: 0., x: 0., y: 0., zoom: 1., tip: 0., turn: 0., roll: 0., pace: 1. };
+        let still = View {
+            at: 0.,
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+            tip: 0.,
+            turn: 0.,
+            roll: 0.,
+            pace: 1.,
+        };
         let mut out = vec![
             still,
-            View { at: LISTEN - 0.05, zoom: 1.03, turn: -5., ..still },
-            View { at: THINK - 0.05, zoom: 1.06, turn: 5., roll: 0.6, ..still },
-            View { at: SPEAK - 0.05, zoom: 1.10, roll: -0.6, ..still },
-            View { at: BROUGHT - 0.1, ..still },
+            View {
+                at: LISTEN - 0.05,
+                zoom: 1.03,
+                turn: -5.,
+                ..still
+            },
+            View {
+                at: THINK - 0.05,
+                zoom: 1.06,
+                turn: 5.,
+                roll: 0.6,
+                ..still
+            },
+            View {
+                at: SPEAK - 0.05,
+                zoom: 1.10,
+                roll: -0.6,
+                ..still
+            },
+            View {
+                at: BROUGHT - 0.1,
+                ..still
+            },
         ];
         // From one group to the next it is quick, and it is there before anything happens.
         for (i, c) in CHAPTERS.iter().enumerate() {
             let (x, y) = stand(self.format, i);
             let side = if i % 2 == 0 { 1. } else { -1. };
-            let there = View { at: c.at - 0.36, x, y, tip: side, turn: -side * 3.5, pace: 2.4, ..still };
+            let there = View {
+                at: c.at - 0.36,
+                x,
+                y,
+                tip: side,
+                turn: -side * 3.5,
+                pace: 2.4,
+                ..still
+            };
             // Closer to what matters, then back to see what it did.
             let near = |friend: usize, zoom: f32, at: f32| {
                 let p = self.spots[friend].near;
-                View { at, x: mix(x, p.x, 0.8), y: mix(y, p.y, 0.8), zoom, pace: 1.5, ..there }
+                View {
+                    at,
+                    x: mix(x, p.x, 0.8),
+                    y: mix(y, p.y, 0.8),
+                    zoom,
+                    pace: 1.5,
+                    ..there
+                }
             };
             match i {
                 2 => {
-                    out.push(View { pace: 2.4, ..near(2, 1.5, there.at) });
-                    out.push(View { at: RECORD.0 + 0.12, pace: 1.5, ..there });
+                    out.push(View {
+                        pace: 2.4,
+                        ..near(2, 1.5, there.at)
+                    });
+                    out.push(View {
+                        at: RECORD.0 + 0.12,
+                        pace: 1.5,
+                        ..there
+                    });
                 }
                 4 if !self.format.wide() => {
-                    out.push(View { pace: 2.4, ..near(7, 1.06, there.at) });
+                    out.push(View {
+                        pace: 2.4,
+                        ..near(7, 1.06, there.at)
+                    });
                     out.push(near(8, 1.06, STARS[0] - 0.25));
-                    out.push(View { at: RANGE.0 - 0.3, pace: 1.8, ..there });
+                    out.push(View {
+                        at: RANGE.0 - 0.3,
+                        pace: 1.8,
+                        ..there
+                    });
                 }
                 5 => {
                     let zoom = if self.format.wide() { 1.35 } else { 1.0 };
-                    out.push(View { pace: 2.4, ..near(15, zoom, there.at) });
-                    out.push(View { at: CARRY.1 - 0.12, pace: 1.5, ..there });
+                    out.push(View {
+                        pace: 2.4,
+                        ..near(15, zoom, there.at)
+                    });
+                    out.push(View {
+                        at: CARRY.1 - 0.12,
+                        pace: 1.5,
+                        ..there
+                    });
                 }
                 _ => out.push(there),
             }
         }
-        out.push(View { at: ALL - 0.34, pace: 2.0, ..still });
-        out.push(View { at: PULSES[0] - 0.8, tip: 3., turn: -5., pace: 0.6, ..still });
-        out.push(View { at: PULSES[2], tip: -1., turn: 5., pace: 0.6, ..still });
-        out.push(View { at: END - 0.1, pace: 1.0, ..still });
+        out.push(View {
+            at: ALL - 0.34,
+            pace: 2.0,
+            ..still
+        });
+        out.push(View {
+            at: PULSES[0] - 0.8,
+            tip: 3.,
+            turn: -5.,
+            pace: 0.6,
+            ..still
+        });
+        out.push(View {
+            at: PULSES[2],
+            tip: -1.,
+            turn: 5.,
+            pace: 0.6,
+            ..still
+        });
+        out.push(View {
+            at: END - 0.1,
+            pace: 1.0,
+            ..still
+        });
         out
     }
     /// Where a mood begins in the room.
     fn source(&self, m: &Mood) -> (f32, f32) {
         m.from.map_or_else(
             || (center(self.format).0.x, center(self.format).0.y),
-            |(i, side)| (self.spots[i].near.x + self.spots[i].w * side, self.spots[i].near.y),
+            |(i, side)| {
+                (
+                    self.spots[i].near.x + self.spots[i].w * side,
+                    self.spots[i].near.y,
+                )
+            },
         )
     }
     /// The mood at a place in the room.
@@ -436,9 +664,14 @@ impl Friends {
         p.size *= 0.82 + 0.18 * up;
         p.seen = unit(up * 2.5);
         if i == 0 {
-            let (x, y, k) = if self.format.wide() { (-330., 20., 4.9) } else { (0., -70., 5.6) };
+            let (x, y, k) = if self.format.wide() {
+                (-330., 20., 4.9)
+            } else {
+                (0., -70., 5.6)
+            };
             let up = spring(t - NUMBER + 0.05, 2.0, 0.72);
-            p = Pose::at(x, y + 120. * (1. - up), k * (0.7 + 0.3 * up)).seen(unit((t - NUMBER + 0.05) * 9.));
+            p = Pose::at(x, y + 120. * (1. - up), k * (0.7 + 0.3 * up))
+                .seen(unit((t - NUMBER + 0.05) * 9.));
         }
 
         // Then all of them come to one picture, from every side.
@@ -453,11 +686,20 @@ impl Friends {
         }
         if i == 18 {
             let k = glide(span(t, PULSES[0] - 1.0, PULSES[0] - 0.1));
-            p = Pose::at(mix(p.x, home.x, k), mix(p.y, home.y, k), mix(p.size.ln(), home.size.ln(), k).exp()).seen(p.seen);
+            p = Pose::at(
+                mix(p.x, home.x, k),
+                mix(p.y, home.y, k),
+                mix(p.size.ln(), home.size.ln(), k).exp(),
+            )
+            .seen(p.seen);
         } else {
             let k = spring(t - on, 1.25, 0.82);
             let away = 1. + 1.5 * (1. - k);
-            p = Pose::at(home.x * away, c.y + (home.y - c.y) * away, home.size * (1.5 - 0.5 * k));
+            p = Pose::at(
+                home.x * away,
+                c.y + (home.y - c.y) * away,
+                home.size * (1.5 - 0.5 * k),
+            );
             p.seen = unit((t - on) * 5.);
             // Every beat goes through them as a wave from the orb.
             for m in MOODS.iter().filter(|m| m.from.is_none() && m.at > 0.) {
@@ -492,7 +734,11 @@ fn camera(views: &[View], t: f32) -> Camera {
         now.roll += (b.roll - a.roll) * k;
     }
     // Never quite still: it always comes a little closer.
-    let since = views.iter().rev().find(|v| v.at <= t).map_or(0., |v| t - v.at);
+    let since = views
+        .iter()
+        .rev()
+        .find(|v| v.at <= t)
+        .map_or(0., |v| t - v.at);
     Camera {
         x: now.x,
         y: now.y,
@@ -502,6 +748,40 @@ fn camera(views: &[View], t: f32) -> Camera {
         roll: now.roll,
         open: 14.,
         focus: 0.,
+    }
+}
+/// Words that spring up one by one, and leave together.
+fn say(
+    s: &mut Stage,
+    text: &str,
+    at: &[f32],
+    place: (f32, f32),
+    size: f32,
+    left: bool,
+    until: f32,
+) {
+    let t = s.now;
+    if t < at.first().copied().unwrap_or(0.) - 0.05 || t > until + 0.02 {
+        return;
+    }
+    let line = Words::new(text, SNOW);
+    let shift = if left { line.width() * 0.5 * size } else { 0. };
+    for (i, (mut word, x)) in line.split(true).into_iter().enumerate() {
+        let on = at.get(i).copied().unwrap_or(0.);
+        s.show(&mut word, 0., move |t| {
+            let up = if on <= 0. {
+                1.
+            } else {
+                spring(t - on + 0.04, 2.3, 0.8)
+            };
+            let off = leave(span(t, until - 0.17, until));
+            Pose::at(
+                place.0 + shift + x * size,
+                place.1 + (1. - up) * 70. - off * 90.,
+                size * (0.86 + 0.14 * up),
+            )
+            .seen(unit(up * 1.6) * (1. - off))
+        });
     }
 }
 /// The orb flies in arcs, and is a little early everywhere.
@@ -519,7 +799,11 @@ fn orb_at(route: &[Stop], t: f32) -> Stop {
     let k = glide((t - (b.at - fly)) / fly);
     let far = (b.x - a.x).hypot(b.y - a.y);
     let bow = (k * std::f32::consts::PI).sin() * far * 0.10;
-    let (nx, ny) = if far > 1. { ((b.y - a.y) / far, -(b.x - a.x) / far) } else { (0., 0.) };
+    let (nx, ny) = if far > 1. {
+        ((b.y - a.y) / far, -(b.x - a.x) / far)
+    } else {
+        (0., 0.)
+    };
     Stop {
         go: t,
         at: t,
@@ -544,7 +828,10 @@ impl Film for Friends {
         let all = ears.part("all");
         let to = all.level();
         self.all += (to - self.all) * if to > self.all { 0.35 } else { 0.10 };
-        let hears = if (FRIENDS..ALL).contains(&t) || (LISTEN..THINK).contains(&t) || (PULSES[0] - 0.2..END).contains(&t) {
+        let hears = if (FRIENDS..ALL).contains(&t)
+            || (LISTEN..THINK).contains(&t)
+            || (PULSES[0] - 0.2..END).contains(&t)
+        {
             ears.part("music")
         } else {
             ears.part("voice")
@@ -555,10 +842,16 @@ impl Film for Friends {
         // color, so it is told a little early.
         let o = orb_at(&self.route, t);
         let red = (RECORD.0..RECORD.1).contains(&t);
-        let (a, b) = cast::tint(if red { "record" } else { MOODS[self.mood(o.x, o.y, t + 0.14)].theme });
+        let (a, b) = cast::tint(if red {
+            "record"
+        } else {
+            MOODS[self.mood(o.x, o.y, t + 0.14)].theme
+        });
         let quick = 1. - (-dt / 0.07).exp();
         self.tint = [self.tint[0].mix(a, quick), self.tint[1].mix(b, quick)];
-        self.orb.get().set_tint(OrbTint::Blend(self.tint[0], self.tint[1]));
+        self.orb
+            .get()
+            .set_tint(OrbTint::Blend(self.tint[0], self.tint[1]));
         self.orb.get().set_state(state);
         self.orb.get().hear(hears);
         self.orb.tick(dt);
@@ -594,19 +887,27 @@ impl Film for Friends {
             }
         }
         c.record.get().set_level(all.level());
-        c.gauge.get().set_value(f64::from(if t >= RECORD.0 { ((self.all - 0.66) / 0.34 * 100.).clamp(4., 100.) } else { 0. }));
+        c.gauge.get().set_value(f64::from(if t >= RECORD.0 {
+            ((self.all - 0.66) / 0.34 * 100.).clamp(4., 100.)
+        } else {
+            0.
+        }));
         if now(t, dt, PLAY) {
             let on = c.track.part("Play", 0);
             c.track.click(on);
         }
-        c.track.get().set_position(Duration::from_secs_f32(t.min(LONG)));
+        c.track
+            .get()
+            .set_position(Duration::from_secs_f32(t.min(LONG)));
         // The handle is held and carried across, as a finger does it.
         let across = |k: f32| 0.012 + 0.976 * k;
         if now(t, dt, WIPE.0) {
             let p = c.compare.place(across(0.), 0.5);
             c.compare.press(p);
         } else if t > WIPE.0 && t < WIPE.1 {
-            let p = c.compare.place(across(glide((t - WIPE.0) / (WIPE.1 - WIPE.0))), 0.5);
+            let p = c
+                .compare
+                .place(across(glide((t - WIPE.0) / (WIPE.1 - WIPE.0))), 0.5);
             c.compare.point(p);
         } else if now(t, dt, WIPE.1) {
             let p = c.compare.place(1., 0.5);
@@ -667,7 +968,11 @@ impl Film for Friends {
                 c.range.press(p);
             } else {
                 let p = c.range_at(mix(460., 330., glide(span(t, RANGE.0, RANGE.1))));
-                if now(t, dt, RANGE.1) { c.range.release(p) } else { c.range.point(p) }
+                if now(t, dt, RANGE.1) {
+                    c.range.release(p)
+                } else {
+                    c.range.point(p)
+                }
             }
         }
         if (CARRY.0 - dt..CARRY.1 + dt).contains(&t) {
@@ -762,7 +1067,11 @@ impl Film for Friends {
         let i = MOODS.iter().rposition(|m| m.at <= t).unwrap_or(0);
         let m = &MOODS[i];
         let since = t - m.at;
-        let was = if since < m.over { &MOODS[i.saturating_sub(1)] } else { m };
+        let was = if since < m.over {
+            &MOODS[i.saturating_sub(1)]
+        } else {
+            m
+        };
         (s.wall, s.gives) = wall(was);
         if since < m.over {
             let from = self.source(m);
@@ -783,7 +1092,11 @@ impl Film for Friends {
         // The orb lights the room as loudly as it speaks.
         let o = orb_at(&route, t);
         let light = self.tint[0].mix(self.tint[1], 0.25).to_linear_rgb();
-        let beat = MOODS.iter().filter(|m| m.from.is_none()).map(|m| hit(t - m.at, 0.2)).fold(0., f32::max);
+        let beat = MOODS
+            .iter()
+            .filter(|m| m.from.is_none())
+            .map(|m| hit(t - m.at, 0.2))
+            .fold(0., f32::max);
         s.lights.push(Light {
             x: o.x,
             y: o.y,
@@ -798,15 +1111,23 @@ impl Film for Friends {
             if i == 1 && t < NUMBER {
                 let up = spring(t - LISTEN - 0.1, 1.8, 0.8);
                 let away = leave(span(t, THINK - 0.2, THINK));
-                pose = Pose::at(me.wave.0, me.wave.1 + 160. * (1. - up) + 200. * away, me.wave.2)
-                    .seen(unit((t - LISTEN - 0.1) * 7.) * (1. - away));
+                pose = Pose::at(
+                    me.wave.0,
+                    me.wave.1 + 160. * (1. - up) + 200. * away,
+                    me.wave.2,
+                )
+                .seen(unit((t - LISTEN - 0.1) * 7.) * (1. - away));
             } else if t < if i == 0 { NUMBER - 0.05 } else { spot.enters } {
                 continue;
             }
             if pose.seen <= 0.01 {
                 continue;
             }
-            let on = if i == 12 { unit((t - DIAL.0) * 8.) * unit((DIAL.1 - t) * 8. + 1.) } else { 0. };
+            let on = if i == 12 {
+                unit((t - DIAL.0) * 8.) * unit((DIAL.1 - t) * 8. + 1.)
+            } else {
+                0.
+            };
             let (px, py) = (pose.x, pose.y);
             s.show(self.cast.all()[i], 1., move |_| pose);
             if i == 0 || i == 18 || t > ALL + 0.2 || t < 8. {
@@ -814,13 +1135,22 @@ impl Film for Friends {
             }
             let mut name = Words::new(NAMES[i], SNOW).mono();
             let size = 0.62_f32.min((spot.w + 20.) / name.width());
-            let half = if i == 12 { mix(spot.h * 0.5, 131. * spot.near.size, on) } else { spot.h * 0.5 };
+            let half = if i == 12 {
+                mix(spot.h * 0.5, 131. * spot.near.size, on)
+            } else {
+                spot.h * 0.5
+            };
             let y = py + half + 46.;
             if MOODS[self.mood(px, y, t)].light {
                 name.color = INK;
             }
             let seen = pose.seen;
-            s.show(&mut name, 0., move |_| Pose { y, size, seen, ..pose });
+            s.show(&mut name, 0., move |_| Pose {
+                y,
+                size,
+                seen,
+                ..pose
+            });
         }
 
         // The orb is in front of everybody.
@@ -831,7 +1161,11 @@ impl Film for Friends {
         let small = unit((160. - o.r) / 60.);
         s.show(&mut self.orb, 0., move |t| {
             let o = orb_at(&route, t);
-            Pose::at(o.x, o.y, o.r / BALL * (1. - 0.16 * press * small + 0.10 * beat))
+            Pose::at(
+                o.x,
+                o.y,
+                o.r / BALL * (1. - 0.16 * press * small + 0.10 * beat),
+            )
         });
         self.letters(s, me);
     }
@@ -839,69 +1173,115 @@ impl Film for Friends {
 impl Friends {
     /// Whether the camera has left this friend behind.
     fn passed(&self, i: usize, t: f32) -> bool {
-        let next = chapter(i).map_or(Some(&CHAPTERS[0]), |c| CHAPTERS.get(c + 1)).map_or(ALL, |c| c.at);
+        let next = chapter(i)
+            .map_or(Some(&CHAPTERS[0]), |c| CHAPTERS.get(c + 1))
+            .map_or(ALL, |c| c.at);
         t > next + 0.4
-    }
-    /// Words that spring up one by one, and leave together.
-    fn say(
-        &self,
-        s: &mut Stage,
-        text: &str,
-        at: &[f32],
-        place: (f32, f32),
-        size: f32,
-        left: bool,
-        until: f32,
-    ) {
-        let t = s.now;
-        if t < at.first().copied().unwrap_or(0.) - 0.05 || t > until + 0.02 {
-            return;
-        }
-        let line = Words::new(text, SNOW);
-        let shift = if left { line.width() * 0.5 * size } else { 0. };
-        for (i, (mut word, x)) in line.split(true).into_iter().enumerate() {
-            let on = at.get(i).copied().unwrap_or(0.);
-            s.show(&mut word, 0., move |t| {
-                let up = if on <= 0. { 1. } else { spring(t - on + 0.04, 2.3, 0.8) };
-                let off = leave(span(t, until - 0.17, until));
-                Pose::at(
-                    place.0 + shift + x * size,
-                    place.1 + (1. - up) * 70. - off * 90.,
-                    size * (0.86 + 0.14 * up),
-                )
-                .seen(unit(up * 1.6) * (1. - off))
-            });
-        }
     }
     fn letters(&mut self, s: &mut Stage, me: Hero) {
         let t = s.now;
         let lines = score::lines();
         let times = |i: usize| -> Vec<f32> {
             let (at, words) = &lines[i];
-            words.iter().map(|w| at + w.1.first().map_or(0., |p| p.0)).collect()
+            words
+                .iter()
+                .map(|w| at + w.1.first().map_or(0., |p| p.0))
+                .collect()
         };
         let high = me.size * 100. * 1.08;
         if me.left {
-            self.say(s, "Hi.", &[0.], (me.text.0, me.text.1 - high * 0.5), me.size, true, CODE);
-            self.say(s, "I\u{2019}m a widget.", &times(1), (me.text.0, me.text.1 + high * 0.5), me.size, true, CODE);
+            say(
+                s,
+                "Hi.",
+                &[0.],
+                (me.text.0, me.text.1 - high * 0.5),
+                me.size,
+                true,
+                CODE,
+            );
+            say(
+                s,
+                "I\u{2019}m a widget.",
+                &times(1),
+                (me.text.0, me.text.1 + high * 0.5),
+                me.size,
+                true,
+                CODE,
+            );
         } else {
-            self.say(s, "Hi.", &[0.], me.text, me.size * 1.25, false, HOOK - 0.03);
-            self.say(s, "I\u{2019}m a widget.", &times(1), me.text, me.size, false, CODE);
+            say(s, "Hi.", &[0.], me.text, me.size * 1.25, false, HOOK - 0.03);
+            say(
+                s,
+                "I\u{2019}m a widget.",
+                &times(1),
+                me.text,
+                me.size,
+                false,
+                CODE,
+            );
         }
         let up = me.text;
-        self.say(s, "I listen.", &times(2), up, me.size * 1.12, me.left, THINK - 0.04);
-        self.say(s, "I think.", &times(3), up, me.size * 1.12, me.left, SPEAK - 0.04);
-        self.say(s, "I speak.", &times(4), up, me.size * 1.12, me.left, BROUGHT - 0.04);
-        self.say(s, "And I brought", &times(5), up, me.size, me.left, NUMBER - 0.06);
+        say(
+            s,
+            "I listen.",
+            &times(2),
+            up,
+            me.size * 1.12,
+            me.left,
+            THINK - 0.04,
+        );
+        say(
+            s,
+            "I think.",
+            &times(3),
+            up,
+            me.size * 1.12,
+            me.left,
+            SPEAK - 0.04,
+        );
+        say(
+            s,
+            "I speak.",
+            &times(4),
+            up,
+            me.size * 1.12,
+            me.left,
+            BROUGHT - 0.04,
+        );
+        say(
+            s,
+            "And I brought",
+            &times(5),
+            up,
+            me.size,
+            me.left,
+            NUMBER - 0.06,
+        );
         let friends = times(6).get(1).copied().unwrap_or(NUMBER);
-        let at = if me.left { (-20., 20.) } else { (0., me.text.1 * 0.86) };
-        self.say(s, "friends.", &[friends], at, me.size * 1.3, me.left, FRIENDS - 0.10);
+        let at = if me.left {
+            (-20., 20.)
+        } else {
+            (0., me.text.1 * 0.86)
+        };
+        say(
+            s,
+            "friends.",
+            &[friends],
+            at,
+            me.size * 1.3,
+            me.left,
+            FRIENDS - 0.10,
+        );
 
         // The line of code it is made with.
         if t > CODE && t < LISTEN {
             let line = Words::new(LINE, Color::WHITE).mono();
             let size = if me.left { 0.70 } else { 0.76 };
-            let shift = if me.left { line.width() * 0.5 * size } else { 0. };
+            let shift = if me.left {
+                line.width() * 0.5 * size
+            } else {
+                0.
+            };
             let kinds = |i: usize| match i {
                 0..=2 => Color::rgb(168, 146, 255),
                 9..=11 => Color::rgb(64, 226, 206),
@@ -909,7 +1289,11 @@ impl Friends {
                 7 | 12 | 13 | 17..=19 => Color::rgb(150, 168, 172),
                 _ => SNOW,
             };
-            let ends: Vec<usize> = LINE.char_indices().filter(|c| c.1 != ' ').map(|c| c.0).collect();
+            let ends: Vec<usize> = LINE
+                .char_indices()
+                .filter(|c| c.1 != ' ')
+                .map(|c| c.0)
+                .collect();
             for ((mut one, x), i) in line.split(false).into_iter().zip(ends) {
                 let on = typed(i);
                 if t < on {
@@ -919,8 +1303,12 @@ impl Friends {
                 s.show(&mut one, 0., move |t| {
                     let up = spring(t - on + 0.02, 3.2, 0.8);
                     let off = leave(span(t, LISTEN - 0.24, LISTEN - 0.05));
-                    Pose::at(me.text.0 + shift + x * size, me.text.1 - off * 90., size * (0.7 + 0.3 * up))
-                        .seen(unit(up * 2.) * (1. - off))
+                    Pose::at(
+                        me.text.0 + shift + x * size,
+                        me.text.1 - off * 90.,
+                        size * (0.7 + 0.3 * up),
+                    )
+                    .seen(unit(up * 2.) * (1. - off))
                 });
             }
         }
@@ -931,9 +1319,17 @@ impl Friends {
             let me = last(self.format);
             let (x, y) = me.text;
             let left = me.left;
-            let room = if left { self.format.room().0 - x - 60. } else { 900. };
+            let room = if left {
+                self.format.room().0 - x - 60.
+            } else {
+                900.
+            };
             let mut put = |text: &str, mono: bool, size: f32, dy: f32, late: f32, color: Color| {
-                let mut w = Words::new(text, color).weight(if mono { FontWeight::SemiBold } else { FontWeight::Bold });
+                let mut w = Words::new(text, color).weight(if mono {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Bold
+                });
                 if mono {
                     w = w.mono();
                 }
@@ -945,8 +1341,22 @@ impl Friends {
                 });
             };
             put("rusty-gui", false, me.size * 1.25, -52., 0., SNOW);
-            put("Native UI in Rust. Zero dependencies.", false, 0.50, 82., 0.12, Color::rgb(206, 222, 224));
-            put("github.com/Aotricx/rusty-gui", true, 0.54, 172., 0.24, Color::rgb(64, 226, 206));
+            put(
+                "Native UI in Rust. Zero dependencies.",
+                false,
+                0.50,
+                82.,
+                0.12,
+                Color::rgb(206, 222, 224),
+            );
+            put(
+                "github.com/Aotricx/rusty-gui",
+                true,
+                0.54,
+                172.,
+                0.24,
+                Color::rgb(64, 226, 206),
+            );
         }
     }
 }
@@ -965,10 +1375,20 @@ fn film(format: Format) -> Box<dyn Film> {
 }
 /// The whole film, a teaser, and a loop for the README. All of them begin and end on a beat.
 pub fn episodes() -> [Episode; 3] {
-    let one = |name, cuts| Episode { name, seconds: LONG, score: sound, film, said: score::said, cuts };
+    let one = |name, cuts| Episode {
+        name,
+        seconds: LONG,
+        score: sound,
+        film,
+        said: score::said,
+        cuts,
+    };
     [
         one("friends", &[]),
-        one("friends-teaser", &[(0., 2.), (7.5, 12.), (18.5, 20.), (25., LONG)]),
+        one(
+            "friends-teaser",
+            &[(0., 2.), (7.5, 12.), (18.5, 20.), (25., LONG)],
+        ),
         one("friends-loop", &[(FRIENDS, 12.), (25., END)]),
     ]
 }
