@@ -147,7 +147,7 @@ impl Widget for TabBar {
         let safe = safe_area();
         self.inner = r.inset(if self.upright {
             Insets {
-                top: ctx.theme.spacing.s4,
+                top: safe.top.max(ctx.theme.spacing.s2) + ctx.theme.spacing.s2,
                 right: 0.,
                 bottom: safe.bottom,
                 left: safe.left,

@@ -45,6 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match arg.as_str() {
             "--light" => look = ThemeMode::Light,
             "--tablet" => size = (1100, 820),
+            "--landscape" => size = (844, 390),
             "--large-text" => text = 1.5,
             "--icon" => icon = Some(args.next().ok_or("Missing name")? == "gallery"),
             "--page" => page = args.next().ok_or("Missing page")?,

@@ -15,16 +15,18 @@ struct Home {
     chats: Shared<List>,
     others: [Box<dyn Widget>; 4],
     /// The chat beside the list.
-    beside: Option<(usize, Shared<Talk>)>,
+    beside: Option<(usize, Place<Shared<Talk>>)>,
+    nothing: EmptyState,
     /// What has the keyboard: the bar, the place or the chat beside it.
     on: usize,
     parts: [Rect; 3],
 }
 const PLACES: [&str; 5] = ["chats", "terminal", "watch", "pictures", "settings"];
 /// Whether a chat stands beside the list. A phone on its side is wide too, but too low for a bar at
-/// the side of two columns.
+/// the side of two columns. The keyboard does not count: a tablet stays one while a person types.
 fn wide(size: Size) -> bool {
-    size.width >= 700. && size.height >= 500.
+    let height = size.height + rusty_gui::overlay::keyboard_height();
+    size.width >= 700. && height >= 500.
 }
 
 impl Home {
@@ -33,7 +35,10 @@ impl Home {
             (0, _) => Some(&mut self.bar),
             (1, 0) => Some(&mut self.chats),
             (1, n) => self.others.get_mut(n - 1).map(|w| w.as_mut() as _),
-            (_, 0) => self.beside.as_mut().map(|b| &mut b.1 as _),
+            (_, 0) => Some(match &mut self.beside {
+                Some(b) => &mut b.1,
+                None => &mut self.nothing,
+            }),
             _ => None,
         }
     }
@@ -42,7 +47,10 @@ impl Home {
             (0, _) => Some(&self.bar),
             (1, 0) => Some(&self.chats),
             (1, n) => self.others.get(n - 1).map(|w| w.as_ref()),
-            (_, 0) => self.beside.as_ref().map(|b| &b.1 as _),
+            (_, 0) => Some(match &self.beside {
+                Some(b) => &b.1,
+                None => &self.nothing,
+            }),
             _ => None,
         }
     }
@@ -210,7 +218,7 @@ impl PhoneApp {
         let post = Post::default();
         let (film, watching) = places::watching(plays);
         let chats: Vec<_> = chats().into_iter().enumerate().collect();
-        let all = Scrollable::new(rows(&chats, &post));
+        let all = Scrollable::new(rows(&chats, None, &post));
         let list = Shared::new(Place::new("Chats", PullToRefresh::new(all)));
         let mut bar = TabBar::new([
             TabBarItem::new("Chats", IconName::Chat),
@@ -231,6 +239,7 @@ impl PhoneApp {
                 Box::new(places::settings(&post)),
             ],
             beside: None,
+            nothing: EmptyState::new("No chat open", "Choose one from the list."),
             on: 0,
             parts: [Rect::ZERO; 3],
         });
@@ -262,7 +271,9 @@ impl PhoneApp {
     /// The page that is open and what is typed on it, for the next start.
     #[allow(dead_code)]
     pub fn save(&mut self) -> String {
-        let beside = self.home.with(|h| h.beside.clone());
+        let beside = self
+            .home
+            .with(|h| h.beside.as_ref().map(|b| (b.0, b.1.child.clone())));
         if let Some((key, talk)) = self.talk.clone().or(beside) {
             return format!("chat {key}\n{}", talk.with(|t| t.draft().to_owned()));
         }
@@ -302,7 +313,8 @@ impl PhoneApp {
     }
     fn relist(&mut self) {
         let news = self.chats.iter().filter(|c| c.1.unread).count();
-        let all = rows(&self.chats, &self.post);
+        let open = self.home.with(|h| h.beside.as_ref().map(|b| b.0));
+        let all = rows(&self.chats, open, &self.post);
         self.list.with(|l| l.child.child.child = all);
         self.home.with(|h| h.bar.set_badge(0, news as u32));
     }
@@ -323,9 +335,9 @@ impl PhoneApp {
                     chat.unread = false;
                     let (name, talk) = (chat.name, Shared::new(Talk::new(chat)));
                     talk.with(|t| t.set_draft(&std::mem::take(&mut self.draft)));
-                    self.relist();
                     if wide(self.size) {
-                        self.home.with(|h| h.beside = Some((key, talk)));
+                        self.home
+                            .with(|h| h.beside = Some((key, Place::new(name, talk))));
                     } else {
                         self.talk = Some((key, talk.clone()));
                         response = response.merge(self.stack.push(name, talk, ctx));
@@ -333,6 +345,7 @@ impl PhoneApp {
                             self.stack.handle_event(&Event::Tick { dt_ms: 1000. }, ctx);
                         }
                     }
+                    self.relist();
                 }
                 Ask::Mark(key) => {
                     if let Some(chat) = self.chat(key) {
@@ -353,12 +366,23 @@ impl PhoneApp {
                 Ask::SignOut => response = response.merge(self.ask.open_animated(ctx)),
             }
         }
-        // Turned upright, the chat beside the list becomes a page of its own.
-        if self.size.width > 0. && !wide(self.size) {
-            if let Some((key, talk)) = self.home.with(|h| h.beside.take()) {
+        // Turned upright, the chat beside the list becomes a page of its own, and back.
+        if wide(self.size) {
+            if let Some((key, talk)) = self.talk.take() {
+                let name = self.chat(key).map_or("", |c| c.name);
+                self.home
+                    .with(|h| h.beside = Some((key, Place::new(name, talk))));
+                response = response.merge(self.stack.pop(ctx));
+                self.stack.handle_event(&Event::Tick { dt_ms: 1000. }, ctx);
+                self.stack.take_change();
+                self.relist();
+            }
+        } else if self.size.width > 0. {
+            if let Some((key, Place { child: talk, .. })) = self.home.with(|h| h.beside.take()) {
                 let name = self.chat(key).map_or("", |c| c.name);
                 self.talk = Some((key, talk.clone()));
                 response = response.merge(self.stack.push(name, talk, ctx));
+                self.relist();
             }
         }
         if self.stack.take_change() == Some(1) {

@@ -68,6 +68,7 @@ struct Row {
     last: String,
     time: &'static str,
     unread: bool,
+    open: bool,
     bounds: Rect,
     pressed: bool,
     clicked: bool,
@@ -100,17 +101,19 @@ impl Widget for Row {
         let face = Rect::new(r.x + s.s4, r.center().y - side * 0.5, side, side);
         self.avatar.layout(face, ctx);
         let news = if self.unread { "Unread. " } else { "" };
-        LayoutNode::new(self.id, self.name, WidgetRole::Control, r).with_semantics(
-            Semantics::new(AccessRole::Button)
-                .named(self.name)
-                .described(format!("{news}{}, {}", self.last, self.time)),
-        )
+        let mut said = Semantics::new(AccessRole::Button)
+            .named(self.name)
+            .described(format!("{news}{}, {}", self.last, self.time));
+        said.states.selected = self.open.then_some(true);
+        LayoutNode::new(self.id, self.name, WidgetRole::Control, r).with_semantics(said)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, s, p) = (ctx.theme, ctx.theme.spacing, &ctx.theme.palette);
         let r = self.bounds;
         if self.pressed {
             c.fill_rect(r, p.press);
+        } else if self.open {
+            c.fill_rect(r, p.selected);
         }
         if ctx.is_focus_visible(self.id) {
             let radii = CornerRadii::all(t.radii.sm);
@@ -138,8 +141,9 @@ impl Widget for Row {
             FontWeight::Medium
         };
         let fit = |text: &str, size: f32, weight, room: f32| {
+            let text = text.lines().next().unwrap_or_default();
             let whole = font::measure_text(text, size, weight).width <= room;
-            let mut short = text.replace('\n', " ");
+            let mut short = text.to_owned();
             while !whole && !short.is_empty() {
                 short.pop();
                 if font::measure_text(&format!("{short}…"), size, weight).width <= room {
@@ -191,8 +195,16 @@ impl Widget for Row {
 }
 
 /// The rows that are left, with what a swipe and a held finger do to them.
-pub fn rows(chats: &[(usize, Chat)], post: &Post) -> Column {
+///
+/// `open` is the one that stands beside the list.
+pub fn rows(chats: &[(usize, Chat)], open: Option<usize>, post: &Post) -> Column {
     let mut all = Column::new().with_gap(0.);
+    if chats.is_empty() {
+        return all.push(EmptyState::new(
+            "No chats",
+            "Archived chats come back with the next message.",
+        ));
+    }
     for (key, chat) in chats {
         let (key, post) = (*key, post.clone());
         let mark = if chat.unread { "Read" } else { "Unread" };
@@ -203,6 +215,7 @@ pub fn rows(chats: &[(usize, Chat)], post: &Post) -> Column {
             last: chat.last.clone(),
             time: chat.time,
             unread: chat.unread,
+            open: open == Some(key),
             bounds: Rect::ZERO,
             pressed: false,
             clicked: false,

@@ -212,7 +212,7 @@ impl Widget for Picture {
 }
 
 pub fn pictures(post: &Post) -> impl Widget + use<> {
-    let mut grid = Grid::new(2).with_gap(12.);
+    let mut grid = Grid::fitting(160.).with_gap(12.);
     for n in 0..PICTURES.len() {
         grid = grid.push(Picture::new(n, Some(post.clone())));
     }

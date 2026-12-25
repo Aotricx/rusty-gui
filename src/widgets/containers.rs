@@ -29,6 +29,8 @@ impl Item {
 enum Flow {
     Flex(Axis),
     Grid(usize),
+    /// As many columns as fit when none is narrower than this.
+    Fit(f32),
     Stack,
 }
 struct Group {
@@ -79,8 +81,16 @@ impl Group {
             .collect();
         (spec, items)
     }
-    fn grid(&self, n: usize, l: Constraints, c: &UiContext<'_>) -> (GridSpec, Vec<GridItem>) {
+    fn grid(&self, room: f32, l: Constraints, c: &UiContext<'_>) -> (GridSpec, Vec<GridItem>) {
         let gap = self.gap(c);
+        let n = match self.flow {
+            Flow::Grid(n) => n,
+            Flow::Fit(least) => {
+                let fit = ((room + gap) / (least + gap).max(1.)).floor() as usize;
+                fit.clamp(1, self.items.len().max(1))
+            }
+            _ => 1,
+        };
         let spec = GridSpec::fixed(n).with_gap(gap);
         let width = ((l.max_width - gap * (n - 1) as f32) / n as f32).max(0.);
         let items = self
@@ -135,8 +145,8 @@ impl Widget for Group {
                 let (spec, items) = self.flex(a, loose, c);
                 measure_flex(&spec, Limits::loose(max), &items).unwrap_or_default()
             }
-            Flow::Grid(n) => {
-                let (spec, items) = self.grid(n, loose, c);
+            Flow::Grid(_) | Flow::Fit(_) => {
+                let (spec, items) = self.grid(l.max_width, loose, c);
                 measure_grid(&spec, l.max_width, &items).unwrap_or_default()
             }
             Flow::Stack => self.items.iter().fold(Size::ZERO, |s, i| {
@@ -155,8 +165,8 @@ impl Widget for Group {
                 let (spec, items) = self.flex(a, l, &ctx);
                 solve_flex(self.id, "Flex", &spec, r, &items).map(|o| o.item_rects)
             }
-            Flow::Grid(n) => {
-                let (spec, items) = self.grid(n, l, &ctx);
+            Flow::Grid(_) | Flow::Fit(_) => {
+                let (spec, items) = self.grid(r.width, l, &ctx);
                 solve_grid(self.id, "Grid", &spec, r, &items).map(|o| o.item_rects)
             }
             Flow::Stack => {
@@ -389,6 +399,11 @@ impl Grid {
     /// Creates a grid with at least one column.
     pub fn new(columns: usize) -> Self {
         Self(Group::new(Flow::Grid(columns.max(1))))
+    }
+    /// Creates a grid with as many columns as fit when none is narrower than `least`. A phone gets
+    /// more of them when it is turned on its side, and a tablet more than a phone.
+    pub fn fitting(least: f32) -> Self {
+        Self(Group::new(Flow::Fit(least.max(1.))))
     }
 }
 

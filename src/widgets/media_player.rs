@@ -839,7 +839,16 @@ impl Model for MediaPlayer {
         let top = if self.has_picture() {
             let (w, h) = self.status.size.unwrap_or((16, 9));
             // A film of a phone is not higher than it would be wide.
-            (width * h as f32 / w.max(1) as f32).min(width)
+            let high = (width * h as f32 / w.max(1) as f32).min(width);
+            // On a phone that lies on its side the picture and its controls fit the screen.
+            match crate::overlay::window_viewport().filter(|_| ctx.compact) {
+                Some(window) => {
+                    let safe = crate::overlay::safe_area();
+                    let room = window.height - safe.top - safe.bottom - self.below(width, ctx);
+                    high.min(room.max(ctx.theme.control_heights.touch * 2.))
+                }
+                None => high,
+            }
         } else {
             self.heading(width, ctx)
         };

@@ -3,7 +3,10 @@
 #[path = "common/finger.rs"]
 mod finger;
 use finger::Finger;
-use rusty_gui::{platform::portable::TouchFeel, *};
+use rusty_gui::{
+    platform::{headless::HeadlessHost, portable::TouchFeel},
+    *,
+};
 
 /// Lines of text, one of which is a button.
 fn page(name: &str, lines: usize) -> Column {
@@ -395,4 +398,23 @@ fn a_swipe_over_a_calendar_shows_the_month_beside_it() {
     f.wait(40);
     f.app.frame();
     assert!(found(&f, "July 2026").is_some());
+}
+
+#[test]
+fn a_grid_gets_more_columns_when_a_phone_is_turned() {
+    let mut grid = Grid::fitting(160.).with_gap(12.);
+    for n in 0..6 {
+        grid = grid.push(Text::new(format!("cell {n}")));
+    }
+    let mut host = HeadlessHost::new(grid, Theme::default_light(), 390, 844, 1., true);
+    let columns = |host: &mut HeadlessHost<Grid>| {
+        let cells = &host.layout().children;
+        let top = cells[0].bounds.y;
+        cells.iter().filter(|c| c.bounds.y == top).count()
+    };
+    host.dispatch(&Event::Resize(Size::new(390., 844.)));
+    assert_eq!(columns(&mut host), 2);
+    host.width = 844;
+    host.dispatch(&Event::Resize(Size::new(844., 390.)));
+    assert_eq!(columns(&mut host), 4);
 }
