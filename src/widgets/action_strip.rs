@@ -1,6 +1,8 @@
 //! Keyed toolbar controls for standalone and composite widgets.
 
-use crate::{AccessRole, FontWeight, Semantics, WidgetRole, prelude::*, widgets::draw_icon};
+use crate::{
+    AccessRole, ClipPolicy, FontWeight, Semantics, WidgetRole, prelude::*, widgets::draw_icon,
+};
 use std::collections::HashMap;
 
 struct Part {
@@ -9,6 +11,8 @@ struct Part {
     icon: Option<IconName>,
     rect: Rect,
     on: bool,
+    /// Whether it scrolls inside the view.
+    rolls: bool,
 }
 /// A keyed row of buttons. Use the action builder for a standalone toolbar.
 /// Composite widgets can call start, add, nodes and event for custom placement.
@@ -18,6 +22,8 @@ pub struct ActionStrip {
     pending: Option<String>,
     items: Vec<(String, String, Option<IconName>, bool)>,
     parts: Vec<Part>,
+    view: Rect,
+    rolls: bool,
     ids: HashMap<String, WidgetId>,
     /// Current key, including an optional external field.
     pub focus: String,
@@ -40,6 +46,8 @@ impl ActionStrip {
             pending: None,
             items: vec![],
             parts: vec![],
+            view: Rect::ZERO,
+            rolls: false,
             ids: HashMap::new(),
             focus: String::new(),
             keyboard: false,
@@ -70,7 +78,16 @@ impl ActionStrip {
 
     /// Clear placement for a new layout pass, retaining stable control IDs.
     pub fn start(&mut self) {
-        self.parts.clear()
+        self.parts.clear();
+        self.view = Rect::ZERO;
+        self.rolls = false;
+    }
+    /// Place what follows in a list that scrolls inside `view`, until `None` ends it. Rows may stand
+    /// partly outside: only what is inside is drawn and pressed, and [`nodes`](Self::nodes) puts
+    /// them in a node that says it scrolls. A strip has one such list.
+    pub fn scroll_in(&mut self, view: Option<Rect>) {
+        self.rolls = view.is_some();
+        self.view = view.unwrap_or(self.view);
     }
     /// Place a keyed button or an unkeyed label in a custom rectangle.
     pub fn add(&mut self, key: &str, label: &str, rect: Rect, icon: Option<IconName>, on: bool) {
@@ -84,6 +101,7 @@ impl ActionStrip {
             icon,
             rect,
             on,
+            rolls: self.rolls,
         });
     }
     /// Place as many trailing icon buttons as fit and return the remaining right edge.
@@ -103,9 +121,21 @@ impl ActionStrip {
     }
     /// Interactive layout nodes for the current placement.
     pub fn nodes(&self) -> Vec<LayoutNode> {
+        let mut nodes = self.nodes_of(false);
+        if !self.view.is_empty() {
+            let list = WidgetRole::Container;
+            nodes.push(
+                LayoutNode::new(self.id.derived(0), "List", list, self.view)
+                    .with_clip_policy(ClipPolicy::ScrollViewport)
+                    .with_children(self.nodes_of(true)),
+            );
+        }
+        nodes
+    }
+    fn nodes_of(&self, rolls: bool) -> Vec<LayoutNode> {
         self.parts
             .iter()
-            .filter(|p| !p.key.is_empty())
+            .filter(|p| !p.key.is_empty() && p.rolls == rolls)
             .map(|p| {
                 let node = LayoutNode::new(
                     self.ids[&p.key],
@@ -135,6 +165,9 @@ impl ActionStrip {
         let p = &t.palette;
         for part in &self.parts {
             let r = part.rect;
+            if part.rolls {
+                c.push_clip(self.view)
+            }
             let corner = CornerRadii::all(t.radii.md);
             let live = !part.key.is_empty();
             let ink = if part.on { p.accent_ink } else { p.text };
@@ -189,13 +222,18 @@ impl ActionStrip {
                     false,
                 );
             }
-            c.pop_clip()
+            c.pop_clip();
+            if part.rolls {
+                c.pop_clip()
+            }
         }
     }
     fn hit(&self, pos: Point) -> String {
         self.parts
             .iter()
-            .find(|p| p.rect.contains_half_open(pos))
+            .find(|p| {
+                p.rect.contains_half_open(pos) && (!p.rolls || self.view.contains_half_open(pos))
+            })
             .map_or_else(String::new, |p| p.key.clone())
     }
     /// Route a composite event with optional external field keys after the buttons. An empty returned key requests a repaint.

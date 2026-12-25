@@ -114,3 +114,80 @@ fn a_column_moves_on_past_a_strip() {
         column.handle_event(&key(Key::Tab), &c);
     }
 }
+
+/// A button over a list whose first and last rows stand partly outside.
+struct Rows(ActionStrip, String);
+const VIEW: Rect = Rect {
+    x: 0.,
+    y: 48.,
+    width: 300.,
+    height: 100.,
+};
+impl Widget for Rows {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        Size::new(c.max_width, c.max_height)
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        self.0.start();
+        self.0
+            .add("top", "Top", Rect::new(0., 0., 300., 44.), None, false);
+        self.0.scroll_in(Some(VIEW));
+        for i in 0..4 {
+            let row = Rect::new(0., 20. + i as f32 * 48., 300., 44.);
+            self.0.add(&format!("row {i}"), "Row", row, None, true);
+        }
+        self.0.scroll_in(None);
+        LayoutNode::new(WidgetId::next(), "Rows", WidgetRole::Container, r)
+            .with_children(self.0.nodes())
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        c.fill_rect(Rect::new(0., 0., 300., 200.), ctx.theme.palette.bg);
+        self.0.paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        if let Some(key) = self.0.event(e, &[]).filter(|k| !k.is_empty()) {
+            self.1 = key;
+        }
+        EventResponse::HANDLED_REPAINT
+    }
+}
+
+#[test]
+fn rows_that_scroll_are_drawn_and_pressed_inside_their_view_only() {
+    for compact in [false, true] {
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let (bg, lit) = (theme.palette.bg, theme.palette.selected);
+            let rows = Rows(ActionStrip::new(), String::new());
+            let mut h =
+                HeadlessHost::new(rows, theme, 300, 200, 1., compact).with_padding(Insets::all(0.));
+            let tree = h.layout();
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let list = &tree.children[1];
+            assert_eq!(list.clip_policy, ClipPolicy::ScrollViewport);
+            assert_eq!((list.bounds, list.children.len()), (VIEW, 4));
+            let frame = h.render();
+            for (y, color) in [(46, bg), (54, lit), (142, lit), (150, bg)] {
+                assert_eq!(frame.pixel(290, y), color, "{y}");
+            }
+            for (y, key) in [(30., "top"), (50., "row 0"), (152., "")] {
+                let (pos, button) = (Point::new(20., y), MouseButton::Left);
+                let modifiers = Modifiers::default();
+                h.widget.1.clear();
+                h.dispatch(&Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                });
+                h.dispatch(&Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                });
+                assert_eq!(h.widget.1, key);
+            }
+        }
+    }
+}
