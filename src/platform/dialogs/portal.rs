@@ -56,7 +56,7 @@ fn ask(
         member,
     )
     .with_body(vec![
-        Value::str(""),
+        Value::str(crate::platform::linux::parent_window()),
         Value::str(dialog.title.as_deref().unwrap_or_default()),
         options(kind, dialog, token),
     ]);

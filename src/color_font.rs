@@ -1,11 +1,10 @@
-//! Color emoji from a font that holds them as pictures (`CBDT` and `CBLC`), such as Noto Color
-//! Emoji, which Linux desktops install.
+//! Color emoji from the font of a Linux desktop. Noto Color Emoji holds them as pictures (`CBDT`
+//! and `CBLC`) on most systems and as colored outlines (`COLR`, see `paint`) on Fedora.
 //!
 //! A cluster such as a flag, a skin tone or a family becomes one glyph through the ligatures of
 //! the font's `GSUB` table. The picture nearest above the size asked for is made smaller.
-//!
-//! Fonts that draw their emoji from colored outlines only (`COLR`) are not read. There the
-//! one-color fallback faces stay in use.
+
+mod paint;
 
 use crate::image::decode_png;
 use crate::scene::ImageData;
@@ -21,15 +20,25 @@ const MAX_RULES: usize = 1 << 16;
 /// Glyphs that follow the first one, and the glyph all of them become.
 type Rule = (Vec<u16>, u16);
 
-/// A picture font, with its rules read out.
+/// An emoji font, with its rules read out.
 pub(crate) struct ColorFont {
-    data: Vec<u8>,
+    look: Look,
     /// Where the `cmap` subtable for all of Unicode is.
     cmap: usize,
-    cblc: usize,
-    cbdt: usize,
     /// One map for each lookup of the font, in its order. The longest rule comes first.
     ligatures: Vec<HashMap<u16, Vec<Rule>>>,
+}
+
+/// What a font holds of its emoji.
+enum Look {
+    Pictures(Pictures),
+    Outlines(Box<paint::Outlined>),
+}
+
+struct Pictures {
+    data: Vec<u8>,
+    cblc: usize,
+    cbdt: usize,
     /// The strikes: pixels per em, and where each one's `BitmapSize` record is.
     strikes: Vec<(u8, usize)>,
 }
@@ -78,70 +87,50 @@ fn near(d: &[u8], base: usize, o: usize) -> Option<usize> {
     base.checked_add(u16_at(d, o)?.into())
 }
 
-impl ColorFont {
-    pub(crate) fn read(data: Vec<u8>) -> Option<Self> {
+impl Look {
+    fn has(&self, glyph: u16) -> bool {
+        match self {
+            Self::Pictures(pictures) => pictures.picture(glyph, 1.).is_some(),
+            Self::Outlines(outlines) => outlines.has(glyph),
+        }
+    }
+
+    fn draw(&self, glyph: u16, px: f32) -> Option<Emoji> {
+        match self {
+            Self::Pictures(pictures) => pictures.draw(glyph, px),
+            Self::Outlines(outlines) => outlines.draw(glyph, px),
+        }
+    }
+}
+
+impl Pictures {
+    fn read(data: Vec<u8>, cblc: usize, cbdt: usize) -> Option<Self> {
         let d = &data[..];
-        let table = |tag: &[u8; 4]| {
-            (0..usize::from(u16_at(d, 4)?))
-                .map(|i| 12 + i * 16)
-                .find(|&at| d.get(at..at + 4) == Some(&tag[..]))
-                .and_then(|at| far(d, 0, at + 8))
-        };
-        let (map, cblc, cbdt) = (table(b"cmap")?, table(b"CBLC")?, table(b"CBDT")?);
-        let cmap = (0..usize::from(u16_at(d, map + 2)?))
-            .filter_map(|i| far(d, map, map + 8 + i * 8))
-            .find(|&at| u16_at(d, at) == Some(12))?;
         let strikes = (0..u32_at(d, cblc + 4)?.min(64) as usize)
             .map(|i| cblc + 8 + i * 48)
             // Color pictures have 32 bits for each pixel.
             .filter(|at| u8_at(d, at + 46) == Some(32))
             .filter_map(|at| Some((u8_at(d, at + 45).filter(|p| *p > 0)?, at)))
             .collect::<Vec<_>>();
-        if strikes.is_empty() {
-            return None;
-        }
-        let ligatures = table(b"GSUB")
-            .and_then(|gsub| ligatures(d, gsub))
-            .unwrap_or_default();
-        Some(Self {
-            cmap,
+        (!strikes.is_empty()).then_some(Self {
+            data,
             cblc,
             cbdt,
-            ligatures,
             strikes,
-            data,
         })
     }
 
-    /// The glyph of one character. 0 stands for none.
-    fn glyph(&self, ch: char) -> u16 {
-        crate::ttf::lookup_cmap_format12(&self.data, self.cmap, ch.into()).unwrap_or(0)
-    }
-
-    /// The glyphs of a cluster, joined by the rules of the font. `None` when it has not all.
-    fn glyphs(&self, cluster: &str) -> Option<Vec<u16>> {
-        let mut glyphs = Vec::new();
-        for ch in cluster.chars().filter(|c| *c != '\u{fe0f}') {
-            glyphs.push(Some(self.glyph(ch)).filter(|g| *g != 0)?);
-        }
-        for lookup in &self.ligatures {
-            let mut at = 0;
-            while at < glyphs.len() {
-                let rule = lookup.get(&glyphs[at]).and_then(|rules| {
-                    rules
-                        .iter()
-                        .find(|(rest, _)| glyphs[at + 1..].starts_with(rest))
-                });
-                if let Some((rest, whole)) = rule {
-                    glyphs.splice(at..=at + rest.len(), [*whole]);
-                }
-                at += 1;
-            }
-        }
-        // Parts that do not join stand side by side, without the joiner.
-        let joiner = self.glyph('\u{200d}');
-        glyphs.retain(|g| *g != joiner);
-        (!glyphs.is_empty()).then_some(glyphs)
+    fn draw(&self, glyph: u16, px: f32) -> Option<Emoji> {
+        let picture = self.picture(glyph, px)?;
+        let scale = px / picture.ppem;
+        let image = decode_png(picture.png).ok()?;
+        let side = |pixels: u32| ((pixels as f32 * scale).round() as u32).max(1);
+        Some(Emoji {
+            image: resize(&image, side(image.width()), side(image.height()))?,
+            left: (picture.left * scale).round() as i32,
+            top: (picture.top * scale).round() as i32,
+            advance: picture.advance * scale,
+        })
     }
 
     fn picture(&self, glyph: u16, px: f32) -> Option<Picture<'_>> {
@@ -218,11 +207,77 @@ impl ColorFont {
             advance: u8_at(d, measures + 4)?.into(),
         })
     }
+}
+
+impl ColorFont {
+    pub(crate) fn read(data: Vec<u8>) -> Option<Self> {
+        let d = &data[..];
+        let table = |tag: &[u8; 4]| {
+            (0..usize::from(u16_at(d, 4)?))
+                .map(|i| 12 + i * 16)
+                .find(|&at| d.get(at..at + 4) == Some(&tag[..]))
+                .and_then(|at| far(d, 0, at + 8))
+        };
+        let map = table(b"cmap")?;
+        let cmap = (0..usize::from(u16_at(d, map + 2)?))
+            .filter_map(|i| far(d, map, map + 8 + i * 8))
+            .find(|&at| u16_at(d, at) == Some(12))?;
+        let ligatures = table(b"GSUB")
+            .and_then(|gsub| ligatures(d, gsub))
+            .unwrap_or_default();
+        let look = match (table(b"CBLC"), table(b"CBDT")) {
+            (Some(cblc), Some(cbdt)) => Look::Pictures(Pictures::read(data, cblc, cbdt)?),
+            _ => Look::Outlines(Box::new(paint::Outlined::read(data)?)),
+        };
+        Some(Self {
+            look,
+            cmap,
+            ligatures,
+        })
+    }
+
+    fn data(&self) -> &[u8] {
+        match &self.look {
+            Look::Pictures(pictures) => &pictures.data,
+            Look::Outlines(outlines) => outlines.data(),
+        }
+    }
+
+    /// The glyph of one character. 0 stands for none.
+    fn glyph(&self, ch: char) -> u16 {
+        crate::ttf::lookup_cmap_format12(self.data(), self.cmap, ch.into()).unwrap_or(0)
+    }
+
+    /// The glyphs of a cluster, joined by the rules of the font. `None` when it has not all.
+    fn glyphs(&self, cluster: &str) -> Option<Vec<u16>> {
+        let mut glyphs = Vec::new();
+        for ch in cluster.chars().filter(|c| *c != '\u{fe0f}') {
+            glyphs.push(Some(self.glyph(ch)).filter(|g| *g != 0)?);
+        }
+        for lookup in &self.ligatures {
+            let mut at = 0;
+            while at < glyphs.len() {
+                let rule = lookup.get(&glyphs[at]).and_then(|rules| {
+                    rules
+                        .iter()
+                        .find(|(rest, _)| glyphs[at + 1..].starts_with(rest))
+                });
+                if let Some((rest, whole)) = rule {
+                    glyphs.splice(at..=at + rest.len(), [*whole]);
+                }
+                at += 1;
+            }
+        }
+        // Parts that do not join stand side by side, without the joiner.
+        let joiner = self.glyph('\u{200d}');
+        glyphs.retain(|g| *g != joiner);
+        (!glyphs.is_empty()).then_some(glyphs)
+    }
 
     /// Whether the font has pictures for all of `cluster`.
     pub(crate) fn has(&self, cluster: &str) -> bool {
         self.glyphs(cluster)
-            .is_some_and(|glyphs| glyphs.iter().all(|g| self.picture(*g, 1.).is_some()))
+            .is_some_and(|glyphs| glyphs.iter().all(|g| self.look.has(*g)))
     }
 
     /// Draws `cluster` at `px` pixels per em.
@@ -234,18 +289,13 @@ impl ColorFont {
         let (mut pen, mut left, mut top) = (0f32, i32::MAX, i32::MIN);
         let (mut right, mut bottom) = (i32::MIN, i32::MAX);
         for glyph in self.glyphs(cluster)? {
-            let picture = self.picture(glyph, px)?;
-            let scale = px / picture.ppem;
-            let image = decode_png(picture.png).ok()?;
-            let side = |pixels: u32| ((pixels as f32 * scale).round() as u32).max(1);
-            let image = resize(&image, side(image.width()), side(image.height()))?;
-            let x = (pen + picture.left * scale).round() as i32;
-            let y = (picture.top * scale).round() as i32;
+            let part = self.look.draw(glyph, px)?;
+            let (image, x, y) = (part.image, pen.round() as i32 + part.left, part.top);
             left = left.min(x);
             top = top.max(y);
             right = right.max(x + image.width() as i32);
             bottom = bottom.min(y - image.height() as i32);
-            pen += picture.advance * scale;
+            pen += part.advance;
             parts.push((x, y, image));
         }
         let image = match parts.len() {

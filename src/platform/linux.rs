@@ -1026,6 +1026,8 @@ pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
 }
 
 #[cfg(target_os = "linux")]
+pub(in crate::platform) use x11::parent_window;
+#[cfg(target_os = "linux")]
 pub use x11::{X11WindowExecutor, run_window, run_windows};
 
 #[cfg(any(target_os = "linux", test))]
@@ -1039,6 +1041,8 @@ mod x11 {
     // module: format it by its name.
     #[rustfmt::skip]
     mod drop;
+    #[rustfmt::skip]
+    mod shadow;
 
     use super::{
         clamp_surface,
@@ -1061,10 +1065,12 @@ mod x11 {
         scene::Scene,
         window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
     };
+    use std::cell::RefCell;
     use std::ffi::{CString, c_char, c_int, c_long, c_ulong, c_void};
     use std::ptr::{null, null_mut};
     use std::rc::Rc;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::mpsc::{Receiver, TryRecvError};
 
     type Handle = *mut c_void;
@@ -1304,6 +1310,8 @@ mod x11 {
         XMapWindow(Handle, Xid) -> i32;
         XCreateGC(Handle, Xid, c_ulong, Handle) -> Handle;
         XFreeGC(Handle, Handle) -> i32;
+        XCreatePixmap(Handle, Xid, u32, u32, u32) -> Xid;
+        XFreePixmap(Handle, Xid) -> i32;
         XCreateImage(Handle, Handle, u32, i32, i32, *mut c_char, u32, u32, i32, i32) -> *mut Image;
         XPutImage(Handle, Xid, Handle, *mut Image, i32, i32, i32, i32, u32, u32) -> i32;
         XDestroyImage(*mut Image) -> i32;
@@ -1631,6 +1639,8 @@ mod x11 {
         colormap: Xid,
         /// Whether the window is cut to what it draws ([`Window::cut_out`]).
         cut: std::cell::Cell<bool>,
+        /// The shadow handed to the window manager while the window has no frame of its.
+        shadow: RefCell<Option<shadow::Shadow>>,
     }
 
     /// The parts of a picture that are more seen than seen through, as `XRectangle`s. Equal rows
@@ -1672,6 +1682,7 @@ mod x11 {
 
     impl Drop for Window {
         fn drop(&mut self) {
+            let _ = TYPED_IN.compare_exchange(self.id as u64, 0, Relaxed, Relaxed);
             // Null/zero handles also cover partial initialization.
             unsafe {
                 if !self.gc.is_null() {
@@ -1719,6 +1730,7 @@ mod x11 {
                     depth: (x.XDefaultDepth)(display, c.screen) as u32,
                     colormap: 0,
                     cut: std::cell::Cell::new(false),
+                    shadow: RefCell::new(None),
                 };
                 let id = if panel.is_some() {
                     let mut info = std::mem::zeroed::<VisualInfo>();
@@ -1774,7 +1786,7 @@ mod x11 {
                         window.set_click_through(style.click_through);
                     }
                     None => {
-                        window.decorate(settings.chrome.is_custom());
+                        window.frame(settings.chrome.is_custom());
                         window.set_input_hint(true);
                     }
                 }
@@ -2068,6 +2080,15 @@ mod x11 {
             }
         }
 
+        /// Leaves the frame to the window manager, or takes it over with its shadow.
+        fn frame(&self, custom: bool) {
+            self.decorate(custom);
+            let mut shadow = self.shadow.borrow_mut();
+            if custom && shadow.is_none() {
+                *shadow = self.cast_shadow();
+            }
+        }
+
         fn client_message(&self, target: Xid, kind: &std::ffi::CStr, data: [c_long; 5]) {
             let mut event = XEvent {
                 client: Client {
@@ -2121,7 +2142,7 @@ mod x11 {
                 self.set_title(&title);
             }
             if let Some(chrome) = updates.chrome {
-                self.decorate(chrome.is_custom());
+                self.frame(chrome.is_custom());
             }
             let mut close = false;
             for control in updates.controls {
@@ -2358,6 +2379,18 @@ mod x11 {
     const PROPERTY_NOTIFY: i32 = 28;
     const SELECTION_NOTIFY: i32 = 31;
     const CLIENT_MESSAGE: i32 = 33;
+    /// The window of this program that had the keyboard last, 0 when it is gone.
+    static TYPED_IN: AtomicU64 = AtomicU64::new(0);
+
+    /// What a dialog of the desktop is told about the window it belongs to, so that it stays in
+    /// front of it (`parent_window` of the portals). Empty without a window.
+    pub(in crate::platform) fn parent_window() -> String {
+        match TYPED_IN.load(Relaxed) {
+            0 => String::new(),
+            id => format!("x11:{id:x}"),
+        }
+    }
+
     /// Tells the widgets whether typing goes to their window. A window that leaves the screen under
     /// the pointer hears that it has the focus because the pointer is there, just before it leaves
     /// or just after. So leaving counts as losing the focus, and none comes until it is back.
@@ -2973,6 +3006,9 @@ mod x11 {
                             *last = None;
                         }
                         follow_focus(host, off_screen, event.kind);
+                        if !host.input.blurred {
+                            TYPED_IN.store(window.id as u64, Relaxed);
+                        }
                     }
                     MOTION => {
                         host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
@@ -3213,7 +3249,7 @@ mod x11 {
                     );
                 }
                 WindowAction::SetChrome(chrome) => {
-                    slot.window.decorate(chrome.is_custom());
+                    slot.window.frame(chrome.is_custom());
                     slot.host.set_chrome(chrome);
                     flush();
                 }

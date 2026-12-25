@@ -350,6 +350,41 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
     Ok(displays)
 }
 
+/// The part of the screen at `bounds` beside its panels, in points.
+pub(super) fn work_area(bounds: Rect) -> Rect {
+    let Ok(c) = Connection::open() else {
+        return bounds;
+    };
+    let desktop = c.longs(c.root, "_NET_CURRENT_DESKTOP");
+    let desktop = desktop.first().copied().unwrap_or(0);
+    // Mutter says it for each screen, the others once for all of them.
+    let each = c.longs(c.root, &format!("_GTK_WORKAREAS_D{desktop}"));
+    let all = c.longs(c.root, "_NET_WORKAREA");
+    let all = all.chunks_exact(4).nth(desktop as usize).unwrap_or(&[]);
+    beside_panels(bounds, &areas(&each), &areas(all))
+}
+
+/// Left, top, width and height of each area, as points.
+fn areas(values: &[u64]) -> Vec<Rect> {
+    values
+        .chunks_exact(4)
+        .map(|v| {
+            let [x, y, w, h] = [v[0], v[1], v[2], v[3]].map(|v| v as i64 as f32);
+            points(Rect::new(x, y, w, h))
+        })
+        .collect()
+}
+
+/// `screen` without its panels, from the free area of each screen or else of all together.
+fn beside_panels(screen: Rect, each: &[Rect], all: &[Rect]) -> Rect {
+    let size = |r: &Rect| r.width * r.height;
+    each.iter()
+        .chain(all.iter().filter(|_| each.is_empty()))
+        .filter_map(|area| screen.intersection(area))
+        .max_by(|a, b| size(a).total_cmp(&size(b)))
+        .unwrap_or(screen)
+}
+
 /// The screens, in pixels.
 fn monitors() -> Result<Vec<DisplayInfo>, CaptureError> {
     let c = Connection::open()?;
@@ -495,6 +530,22 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_are_left_out_of_the_screen_they_are_on() {
+        let left = Rect::new(0., 0., 1920., 1200.);
+        let right = Rect::new(1920., 0., 1280., 1024.);
+        let each = [
+            Rect::new(0., 32., 1920., 1168.),
+            Rect::new(1920., 0., 1280., 1024.),
+        ];
+        assert_eq!(beside_panels(left, &each, &[left]), each[0]);
+        assert_eq!(beside_panels(right, &each, &[left]), right);
+        let all = [Rect::new(0., 0., 3200., 1154.)];
+        assert_eq!(beside_panels(left, &[], &all).height, 1154.);
+        assert_eq!(beside_panels(right, &[], &all), right);
+        assert_eq!(beside_panels(right, &[], &[]), right);
+    }
 
     #[test]
     fn the_screens_can_be_asked_for_again_and_again() {

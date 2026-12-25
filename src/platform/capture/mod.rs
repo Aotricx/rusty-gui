@@ -243,6 +243,17 @@ impl SystemScreen {
         Self
     }
 
+    /// The part of `display` that its panels and docks leave free, in the points of
+    /// [`DisplayInfo::bounds`]. The whole display where the desktop does not say, and on systems
+    /// other than Linux.
+    #[must_use]
+    pub fn work_area(&self, display: &DisplayInfo) -> Rect {
+        #[cfg(target_os = "linux")]
+        return x11::work_area(display.bounds);
+        #[cfg(not(target_os = "linux"))]
+        display.bounds
+    }
+
     /// Captures `target` ([`capture_with`] over the system backend). On a Wayland session
     /// without X the portal captures the whole desktop in one image: [`CaptureTarget::Screen`]
     /// and [`CaptureTarget::Region`] work (at scale 1), displays and windows are
