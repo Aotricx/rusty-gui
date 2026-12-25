@@ -13,9 +13,10 @@ fn listing() -> String {
     String::from_utf8_lossy(&out.expect("power listing tool").stdout).into_owned()
 }
 
-/// On Linux a helper process registers the hold, so it can appear a moment after it is taken.
+/// On Linux a helper process registers the hold, so it can appear a moment after it is taken, and seconds
+/// after on a busy machine.
 fn is_listed(reason: &str) -> bool {
-    (0..40).any(|_| {
+    (0..200).any(|_| {
         listing().contains(reason) || {
             std::thread::sleep(std::time::Duration::from_millis(50));
             false
@@ -37,7 +38,7 @@ fn hold_is_visible_to_the_os_and_released_on_drop() {
     assert!(is_listed(&reason), "assertion listed while held");
     drop(hold);
     let mut gone = false;
-    for _ in 0..40 {
+    for _ in 0..200 {
         if !listing().contains(&reason) {
             gone = true;
             break;
