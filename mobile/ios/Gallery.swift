@@ -125,6 +125,7 @@ final class Surface: UIView {
     private lazy var fingers = Fingers(self)
     // How far the keyboard and the bars of the system reach in, and until when that is moving.
     private let keyboardLine = Line()
+    private var keyboardThere = false
     private var insets = [Float]()
     private var movingUntil: CFTimeInterval = 0
     private var armedEditor = false
@@ -550,8 +551,12 @@ final class Surface: UIView {
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil,
                                                queue: .main) { [weak self] note in
             let time = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
-            self?.movingUntil = CACurrentMediaTime() + time + 0.05
-            self?.schedule()
+            guard let self, let view = self.superview else { return }
+            if let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                self.keyboardThere = view.convert(end, from: nil).intersection(view.bounds).height > 0
+            }
+            self.movingUntil = CACurrentMediaTime() + time + 0.05
+            self.schedule()
         }
     }
 
@@ -560,8 +565,9 @@ final class Surface: UIView {
         let moving = CACurrentMediaTime() < movingUntil
         let line = moving ? keyboardLine.layer.presentation()?.frame.minY ?? keyboardLine.frame.minY : keyboardLine.frame.minY
         let safe = view.safeAreaInsets
+        // Without a keyboard the line rests near the lower edge, after a turn not always at the safe area.
         // Until it has its place there is no keyboard.
-        let covered = keyboardLine.frame.minY <= 0 ? 0 : max(0, view.bounds.maxY - line)
+        let covered = !(keyboardThere || moving) || keyboardLine.frame.minY <= 0 ? 0 : max(0, view.bounds.maxY - line)
         let next = [safe.top, safe.right, safe.bottom, safe.left, covered > safe.bottom + 1 ? covered : 0].map { Float($0) }
         guard next != insets else { return }
         insets = next

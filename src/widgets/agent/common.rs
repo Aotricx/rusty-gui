@@ -980,6 +980,10 @@ pub(crate) trait Model {
     fn build_bounded(&self, origin: Point, width: f32, _height: f32, ctx: &UiContext<'_>) -> Doc {
         self.build(origin, width, ctx)
     }
+    /// A theme of its own instead of the one of the app.
+    fn dress(&self, _ctx: &UiContext<'_>) -> Option<Theme> {
+        None
+    }
     /// Records geometry from the document that was just laid out.
     fn laid_out(&mut self, _doc: &Doc) {}
     fn semantics(&self) -> Semantics;
@@ -1031,7 +1035,16 @@ pub(crate) fn model_measure<M: Model>(m: &M, c: Constraints, ctx: &UiContext<'_>
     c.constrain(Size::new(width, doc.height))
 }
 
+fn dressed<'a>(own: Option<&'a Theme>, ctx: &UiContext<'a>) -> UiContext<'a> {
+    UiContext {
+        theme: own.unwrap_or(ctx.theme),
+        ..*ctx
+    }
+}
+
 pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+    let dress = m.dress(ctx);
+    let ctx = &dressed(dress.as_ref(), ctx);
     let doc = m.build_bounded(Point::new(r.x, r.y), r.width, r.height, ctx);
     m.laid_out(&doc);
     let animating = m.animating(ctx);
@@ -1121,6 +1134,8 @@ pub(crate) fn model_layout<M: Model>(m: &mut M, r: Rect, ctx: &UiContext<'_>) ->
 }
 
 pub(crate) fn model_paint<M: Model>(m: &M, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+    let dress = m.dress(ctx);
+    let ctx = &dressed(dress.as_ref(), ctx);
     let b = m.shell().bounds;
     let doc = m.build_bounded(Point::new(b.x, b.y), b.width, b.height, ctx);
     let nav = &m.shell().nav;

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     AccessActionKind, AccessRole, AccessValue, Canvas, Color, CornerRadii, Event, EventResponse,
-    IconName, Key, MouseButton, Point, Rect, Semantics, UiContext,
+    IconName, Key, MouseButton, Point, Rect, Semantics, Theme, ThemeMode, UiContext,
     files::PickedFile,
     image::ImageData,
     input::CursorIcon,
@@ -882,6 +882,14 @@ impl Model for MediaPlayer {
         self.controls(&mut doc, area, ctx);
         doc.height = y - o.y + below;
         doc
+    }
+    // A film on the whole screen is dark all around, also in a light app.
+    fn dress(&self, ctx: &UiContext<'_>) -> Option<Theme> {
+        (self.immersed(ctx) && ctx.theme.mode == ThemeMode::Light).then(|| Theme {
+            mode: ThemeMode::Dark,
+            palette: Theme::default_dark().palette,
+            ..ctx.theme.clone()
+        })
     }
     fn laid_out(&mut self, doc: &Doc) {
         let of = |key| doc.stops().find(|s| s.key == key).map(|s| s.rect);
