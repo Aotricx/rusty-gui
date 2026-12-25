@@ -1713,6 +1713,18 @@ mod x11 {
             }
             (width as u32, height as u32)
         }
+
+        /// Whether the window manager is Mutter (GNOME) or made from it: only those tell a window
+        /// at which edges it is snapped.
+        fn is_mutter(&self) -> bool {
+            // SAFETY: plain calls on a live connection.
+            unsafe {
+                let atom =
+                    |name: &std::ffi::CStr| (self.x.XInternAtom)(self.display, name.as_ptr(), 0);
+                self.longs(self.root, atom(c"_NET_SUPPORTED"))
+                    .contains(&atom(c"_GTK_EDGE_CONSTRAINTS"))
+            }
+        }
     }
 
     /// How small and large a window can get, in points.
@@ -2838,11 +2850,16 @@ mod x11 {
     }
 
     /// Where a window pressed at `press` is held while the pointer is at `now`, and how far it must
-    /// go first to have that place under the pointer. Mutter only moves a window when the pointer is
-    /// within 64 pixels of the place, and the pointer goes on while the request is on its way. After
-    /// a quick pull the window therefore catches up by itself and follows from `now` on.
-    fn hold(press: (i32, i32), now: (i32, i32)) -> ((i32, i32), Option<(i32, i32)>) {
-        if apart(press, now) <= 24 {
+    /// go first to have that place under the pointer. `near` is for Mutter: it only moves a window
+    /// when the pointer is within 64 pixels of the place, and the pointer goes on while the request
+    /// is on its way. After a quick pull the window therefore catches up by itself and follows from
+    /// `now` on. Others take any place, and Plasma would forget the size a snapped window had.
+    fn hold(
+        press: (i32, i32),
+        now: (i32, i32),
+        near: impl FnOnce() -> bool,
+    ) -> ((i32, i32), Option<(i32, i32)>) {
+        if apart(press, now) <= 24 || !near() {
             return (press, None);
         }
         (now, Some((now.0 - press.0, now.1 - press.1)))
@@ -2866,7 +2883,8 @@ mod x11 {
                             let now = (input.root_x, input.root_y);
                             if apart((x, y), now) > x11_scale::pixels(3.) {
                                 self.grip = None;
-                                let (at, behind) = hold((x, y), now);
+                                let mutter = || self.window.c.is_mutter();
+                                let (at, behind) = hold((x, y), now, mutter);
                                 // The window manager gives a maximized one its place.
                                 if let Some((dx, dy)) = behind.filter(|_| !self.maximized) {
                                     let c = &self.window.c;
@@ -3642,14 +3660,19 @@ mod x11 {
         #[test]
         fn a_quick_pull_at_the_title_bar_moves_the_window_too() {
             assert_eq!(
-                hold((700, 60), (706, 61)),
+                hold((700, 60), (706, 61), || true),
                 ((700, 60), None),
                 "where it was pressed"
             );
             assert_eq!(
-                hold((700, 60), (820, 54)),
+                hold((700, 60), (820, 54), || true),
                 ((820, 54), Some((120, -6))),
                 "under the pointer, with the window as far along"
+            );
+            assert_eq!(
+                hold((700, 60), (820, 54), || false),
+                ((700, 60), None),
+                "Plasma moves it by itself, and a snapped one gets its size back"
             );
         }
 
