@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **File dialogs on Linux** no longer wait for ever when the desktop's dialog service stops right after it answered.
 - **The free part of a screen on macOS and Windows.** `SystemScreen::work_area` leaves out the Dock, the menu bar and the taskbar there too. It was the whole screen.
 - **A list of rows in an `ActionStrip` scrolls by pixels.** What is added between `scroll_in(Some(view))` and `scroll_in(None)` is drawn and pressed inside the view only.
 - **Phones and tablets.** iOS and Android are first class now. A finger scrolls, selects and holds as in the apps of the system it runs on: its momentum and the end of a list, handles, the menu for selected text, the magnifier, the back gesture and the taps a finger feels. The keyboard never covers a field and shows the keys it needs, corrects words and moves the caret. Light, dark and the text size follow the phone. An app comes back where it was after the system ended it (`PortableHost::on_save`), follows links (`on_route`) and may draw under the bars (`edge_to_edge`, `overlay::safe_area`). With nothing moving the phone sleeps, also between two blinks of a caret. A tap beside a list that still moves counts at once. `examples/phone` is an app to start from. See [Build for a phone](docs/PORTABLE.md#build-for-a-phone). A host of your own keeps working with events alone; the [portable ABI](mobile/ABI.md) has what is new.

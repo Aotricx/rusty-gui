@@ -95,9 +95,7 @@ export async function checkMedia(page, address, picture = async () => {}) {
     await click('Save a copy', 'button');
     await click('Cancel', 'button');
     await says('Stopped');
-    await page.waitForTimeout(300);
-    assert(!came, 'a stopped file was saved');
-    const left = await page.evaluate(async () => {
+    const shelf = () => page.evaluate(async () => {
         const all = [];
         try {
             const root = await navigator.storage.getDirectory();
@@ -105,5 +103,10 @@ export async function checkMedia(page, address, picture = async () => {}) {
         } catch { /* no private storage here */ }
         return all;
     });
+    // The browser needs a moment to take its parts away, on a busy machine a longer one.
+    await page.waitForTimeout(300);
+    let left = await shelf();
+    for (const end = Date.now() + 10_000; left.length && Date.now() < end; left = await shelf()) await page.waitForTimeout(100);
+    assert(!came, 'a stopped file was saved');
     assert.deepEqual(left, [], 'parts of a stopped file stay');
 }

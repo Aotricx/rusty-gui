@@ -75,7 +75,9 @@ fn ask(
         }
         _ => expected,
     };
-    let portal = owner(bus);
+    // Who answered. Asking only now would miss a portal that stopped right after its answer.
+    let portal = reply.sender.filter(|name| name.starts_with(':'));
+    let portal = portal.or_else(|| owner(bus).ok().flatten());
     let mut gone = false;
     loop {
         match answers.recv_timeout(Duration::from_secs(1)) {
@@ -87,13 +89,13 @@ fn ask(
             // A portal that stopped or started again knows nothing of this dialog any more. Its
             // last answer may still be on the way, so look once more before asking differently.
             Err(_) if gone => return None,
-            Err(_) => gone = portal.is_some() && owner(bus) != portal,
+            Err(_) => gone = owner(bus).is_ok_and(|now| now.is_none() || now != portal),
         }
     }
 }
 
-/// The program that is the portal at this moment.
-fn owner(bus: &Connection) -> Option<String> {
+/// The program that is the portal at this moment, or none. An error when the bus did not say.
+fn owner(bus: &Connection) -> Result<Option<String>, DbusError> {
     let reply = bus.call_method(
         "org.freedesktop.DBus",
         "/org/freedesktop/DBus",
@@ -102,7 +104,15 @@ fn owner(bus: &Connection) -> Option<String> {
         vec![Value::str(SERVICE)],
         Duration::from_secs(5),
     );
-    reply.ok()?.body.first()?.as_str().map(str::to_owned)
+    match reply {
+        Ok(reply) => Ok(reply
+            .body
+            .first()
+            .and_then(Value::as_str)
+            .map(str::to_owned)),
+        Err(DbusError::Remote { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn options(kind: DialogKind, dialog: &FileDialog, token: &str) -> Value {
@@ -204,6 +214,8 @@ mod tests {
             )]),
             _ => FakeReply::Return(vec![]),
         });
+        let portal = Connection::connect_address(&bus.address()).expect("portal");
+        assert!(portal.request_name(SERVICE).expect("name"));
         let client = Connection::connect_address(&bus.address()).expect("client");
         std::thread::scope(|scope| {
             let running = scope.spawn(|| run(&client, kind, dialog));
@@ -297,5 +309,17 @@ mod tests {
             drop(portal);
             assert_eq!(running.join().expect("no panic"), None);
         });
+    }
+
+    #[test]
+    fn a_portal_that_stops_right_after_its_answer_leaves_it_to_the_helpers() {
+        let bus = FakeBus::start().expect("bus");
+        bus.set_handler(|_| {
+            FakeReply::Return(vec![Value::path(
+                "/org/freedesktop/portal/desktop/request/old/1",
+            )])
+        });
+        let client = Connection::connect_address(&bus.address()).expect("client");
+        assert_eq!(run(&client, DialogKind::OpenFile, &FileDialog::new()), None);
     }
 }
