@@ -155,8 +155,11 @@ impl FileBrowser {
     pub fn supply_folder(&mut self, path: &str, entries: Vec<BrowserEntry>) {
         self.loading.remove(path);
         self.clear_notice(path);
-        let nodes = entries.iter().map(BrowserEntry::node).collect();
         if self.root.fill(path, entries) {
+            let filled = self.root.lookup(path).and_then(BrowserEntry::children);
+            let nodes = (filled.unwrap_or_default().iter())
+                .map(BrowserEntry::node)
+                .collect();
             self.tree.set_children(path, nodes);
             if self.path == path
                 || path
@@ -231,7 +234,6 @@ impl FileBrowser {
             .filter(|e| query.is_empty() || e.item.name.to_lowercase().contains(&query))
             .map(|e| e.item.clone())
             .collect();
-        items.sort_by_cached_key(|item| (!item.folder, model::Order::of(&item.name)));
         if self.reverse {
             let n = items.partition_point(|item| item.folder);
             items[..n].reverse();
@@ -456,18 +458,13 @@ impl FileBrowser {
         self.parts.push((Mode, Rect::new(x, y, m, mode.height)));
         x += m + gap;
         if x >= b.right() {
+            // A line of its own has room for more letters.
             y += mode.height + gap;
             x = b.x;
+        } else {
+            x = x.max(b.right() - s.s8 * 8.);
         }
-        self.parts.push((
-            Search,
-            Rect::new(
-                x.max(b.right() - s.s8 * 8.),
-                y,
-                b.right() - x.max(b.right() - s.s8 * 8.),
-                h,
-            ),
-        ));
+        self.parts.push((Search, Rect::new(x, y, b.right() - x, h)));
         y += h.max(mode.height) + gap;
         let mut space = b.width;
         let mut shown = vec![];

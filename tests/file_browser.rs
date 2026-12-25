@@ -306,6 +306,10 @@ fn files_are_listed_as_people_count_and_going_back_returns_to_the_folder() {
     };
     let first: Vec<String> = shown(&mut h).into_iter().map(|x| x.0).take(3).collect();
     assert_eq!(first, ["Week 1", "Week 2", "Week 3"]);
+    // The tree beside the list has the same order.
+    let tree = h.layout();
+    let y = |name| find(&tree, name).map(|n| n.bounds.y);
+    assert!(y("Week 1") < y("Week 2"), "{:?}", y("Week 2"));
     key(&mut h, Key::End);
     let end = shown(&mut h);
     assert_eq!(end[end.len() - 2].0, "Scan 9.png");

@@ -65,6 +65,13 @@ pub(super) fn count(n: usize) -> String {
     format!("{n} item{}", if n == 1 { "" } else { "s" })
 }
 
+/// The usable entries of a folder in the order the tree and the list show them.
+fn sorted(entries: Vec<BrowserEntry>) -> Vec<BrowserEntry> {
+    let mut entries = unique_components(entries, |e| &e.item.name);
+    entries.sort_by_cached_key(|e| (!e.item.folder, Order::of(&e.item.name)));
+    entries
+}
+
 impl BrowserEntry {
     fn build(name: String, detail: String, source: Source) -> Self {
         let thumbnail = match &source {
@@ -87,7 +94,7 @@ impl BrowserEntry {
     }
     /// A folder with known children.
     pub fn folder(name: impl Into<String>, children: Vec<Self>) -> Self {
-        let children = unique_components(children, |e| &e.item.name);
+        let children = sorted(children);
         Self::build(
             name.into(),
             count(children.len()),
@@ -166,7 +173,7 @@ impl BrowserEntry {
         if !matches!(parent.source, Source::Folder(None)) {
             return false;
         }
-        let entries = unique_components(entries, |e| &e.item.name);
+        let entries = sorted(entries);
         parent.item.detail = count(entries.len());
         parent.source = Source::Folder(Some(entries));
         true

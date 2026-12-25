@@ -3,7 +3,10 @@
 //! to navigate folders or open a file without giving the widget filesystem access.
 use super::{
     ContentFit,
-    agent::{file_tree::draw_explorer_icon, kit::RowList},
+    agent::{
+        file_tree::{draw_explorer_icon, short_name},
+        kit::RowList,
+    },
     label, line_label,
     type_ahead::TypeAhead,
 };
@@ -381,28 +384,8 @@ impl FileCollection {
 /// is and which of several.
 fn name_label(c: &mut Canvas<'_>, r: Rect, name: &str, size: f32, ink: Color, center: bool) {
     let name = &*crate::untrusted::display_text(name);
-    let fits = |text: &str| font::measure_text(text, size, FontWeight::Medium).width <= r.width;
-    let back = |from: usize, letters: usize| {
-        (0..letters).fold(from, |at, _| crate::text::prev_grapheme(name, at))
-    };
-    let ending = name.rfind('.').filter(|at| name.len() - at <= 6);
-    let tail = &name[back(ending.unwrap_or(name.len()), 4)..];
-    if fits(name) || !fits(&format!("……{tail}")) {
-        label(c, r, name, size, ink, center);
-        return;
-    }
-    let short = |end: usize| format!("{}…{tail}", name[..end].trim_end());
-    let (mut start, mut end) = (0, name.len() - tail.len());
-    while start < end {
-        let middle = crate::text::clamp_to_grapheme_boundary(name, start + (end - start) / 2);
-        let next = crate::text::next_grapheme(name, middle);
-        if fits(&short(next)) {
-            start = next;
-        } else {
-            end = middle;
-        }
-    }
-    label(c, r, &short(start), size, ink, center);
+    let short = short_name(name, r.width, size);
+    label(c, r, short.as_deref().unwrap_or(name), size, ink, center);
 }
 impl Widget for FileCollection {
     fn id(&self) -> WidgetId {
