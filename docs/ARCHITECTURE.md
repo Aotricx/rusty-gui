@@ -18,7 +18,7 @@ Use the following architectural influences:
 
 These are behavioral and architectural references. Implement every component independently under Rule 0. The project explicitly requires this approach in `AGENTS.md:5–10`.
 
-Primary references include the [GPUI window API](https://docs.rs/gpui/latest/gpui/struct.Window.html), [Zed's GPU rendering architecture](https://zed.dev/blog/videogame), [Makepad draw lists](https://raw.githubusercontent.com/makepad/makepad/dev/platform/src/draw_list.rs), and [Makepad Metal backend](https://raw.githubusercontent.com/makepad/makepad/dev/platform/src/os/apple/metal.rs).
+Primary references include the [GPUI window API](https://docs.rs/gpui/latest/gpui/struct.Window.html), [Zed's GPU rendering architecture](https://zed.dev/blog/videogame), [Makepad draw lists](https://raw.githubusercontent.com/makepad/makepad/main/platform/src/draw_list.rs), and [Makepad Metal backend](https://raw.githubusercontent.com/makepad/makepad/main/platform/hal/src/backend/apple/metal/mod.rs).
 
 ### Target architecture
 
@@ -1762,7 +1762,7 @@ cannot be globally reordered by primitive type without changing the result.
 
 Initially merge consecutive compatible primitives. Later permit reordering only when nonoverlap or other compositing invariants prove equivalence.
 
-This combines the primitive-specialized GPUI approach with Makepad's recorded draw-list concept. See [Zed's rendering explanation](https://zed.dev/blog/videogame) and [Makepad draw-list implementation](https://raw.githubusercontent.com/makepad/makepad/dev/platform/src/draw_list.rs).
+This combines the primitive-specialized GPUI approach with Makepad's recorded draw-list concept. See [Zed's rendering explanation](https://zed.dev/blog/videogame) and [Makepad draw-list implementation](https://raw.githubusercontent.com/makepad/makepad/main/platform/src/draw_list.rs).
 
 ### 10.4 Renderer contract
 
