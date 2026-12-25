@@ -83,6 +83,44 @@ When the document lies on another computer, implement `PdfSource`: it gets quest
 
 Documents encrypted for a certificate instead of a password do not open. Chinese, Japanese and Korean text whose font is not in the file is only found when the document uses Unicode names for it. Form fields without a picture of their own stay empty.
 
+## Show a folder
+
+`FileBrowser` has a folder tree, a grid and a list, a search, and a preview of pictures, text and code. It never touches a disk by itself: it asks, and you answer when you can.
+
+```demo
+route: browser
+title: A folder
+size: l
+caption: Running here, in your browser. Open a file, or type the beginning of its name
+```
+
+```rust
+use rusty_gui::{BrowserEntry, BrowserRequest, FileBrowser, FileContent};
+
+fn after_each_event(browser: &mut FileBrowser) {
+    while let Some(request) = browser.take_request() {
+        match request {
+            BrowserRequest::Folder(path) => browser.supply_folder(&path, vec![
+                BrowserEntry::lazy_folder("Photos"),
+                BrowserEntry::lazy_file("Notes.txt", "2 KB").with_modified("Today"),
+            ]),
+            BrowserRequest::Preview(path) => {
+                browser.supply_preview(&path, FileContent::Text("Bring the tent.".into()));
+            }
+        }
+    }
+}
+
+let mut browser = FileBrowser::lazy("Home");
+after_each_event(&mut browser);
+assert_eq!(browser.visible_count(), 2);
+```
+
+- **Answer later** from another thread or a server just as well. `fail_folder` and `fail_preview` say why something did not come.
+- **Order.** Folders come first, and `Scan 9` comes before `Scan 10`.
+- **Keyboard.** The arrows move, Enter opens, typing the beginning of a name goes to it, and Alt with Left goes back.
+- **Only the files.** `FileCollection` is the grid or the list alone, for files you sorted yourself. `update_items` shows what changed in the folder and leaves the place and the selection as they are. `FilePreview` is the preview alone.
+
 ## Choose, read, save
 
 ```rust,no_run
