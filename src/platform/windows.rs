@@ -1744,6 +1744,11 @@ mod win32 {
             }
             let passive = matches!(kind, WindowKind::Panel(p) if !p.focusable);
             ShowWindow(hwnd, if passive { 4 } else { 5 }); // SW_SHOWNOACTIVATE / SW_SHOW
+            if kind != WindowKind::Normal && !passive {
+                // Opened by a click on a window that takes no focus, the program is still behind
+                // another one. Without the keyboard the panel would never hear that it lost it.
+                SetForegroundWindow(hwnd);
+            }
             UpdateWindow(hwnd);
             if kind != WindowKind::Normal {
                 // Layered windows get no WM_PAINT: draw the first frame now.
