@@ -256,7 +256,7 @@ impl Widget for Asker {
         Size::new(c.max_width, c.max_height)
     }
     fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
-        LayoutNode::new(self.0, "Asker", WidgetRole::Group, bounds)
+        LayoutNode::new(self.0, "Asker", WidgetRole::Container, bounds)
     }
     fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
     fn handle_event(&mut self, event: &Event, _: &UiContext<'_>) -> EventResponse {
@@ -271,8 +271,11 @@ impl Widget for Asker {
 fn an_answer_that_comes_before_the_window_is_in_front_again_arrives() {
     let mut host = rusty_gui::platform::headless::HeadlessHost::new(
         Asker(WidgetId::next(), Vec::new()),
+        Theme::default_dark(),
         200,
         100,
+        1.0,
+        false,
     );
     host.dispatch(&Event::FocusLost);
     host.dispatch(&Event::FileDialog(FileDialogEvent {
