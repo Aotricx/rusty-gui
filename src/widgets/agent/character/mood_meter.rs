@@ -593,13 +593,8 @@ impl Widget for MoodMeter {
                     );
                 }
                 for n in 0..layout.lines.len() {
-                    c.draw_text(
-                        layout.line_text(n),
-                        Point::new(x, y + layout.lines[n].bounds.y),
-                        t.type_scale.copy,
-                        FontWeight::Regular,
-                        p.text,
-                    );
+                    let at = Point::new(x, y + layout.lines[n].bounds.y);
+                    c.draw_text_line(&layout, n, at, p.text);
                 }
             }
             c.pop_clip();

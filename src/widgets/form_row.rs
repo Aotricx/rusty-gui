@@ -52,8 +52,10 @@ impl Copy {
         ink: Color,
         ctx: &UiContext<'_>,
     ) -> LayoutNode {
-        let lines = self.wrap(style, width);
+        let mut lines = self.wrap(style, width);
         let size = Size::new(lines.size.width.ceil().min(width), Self::height(&lines));
+        // The row does not change sides, so its words stay where the row begins.
+        lines.align_to(size.width);
         self.lines = Some(lines);
         self.at = at;
         let bounds = Rect::from_origin_size(at, size);
@@ -68,7 +70,7 @@ impl Copy {
         let step = font::line_height(lines.font_size);
         for i in 0..lines.lines.len() {
             let at = Point::new(self.at.x, self.at.y + i as f32 * step);
-            canvas.draw_text(lines.line_text(i), at, lines.font_size, lines.weight, ink);
+            canvas.draw_text_line(lines, i, at, ink);
         }
     }
 }

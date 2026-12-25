@@ -162,6 +162,23 @@ pub fn direction(paragraph: &str) -> Direction {
     }
 }
 
+/// The direction of the first letter of `text`, if it has one.
+pub(crate) fn strong(text: &str) -> Option<Direction> {
+    let found = text.chars().find_map(|c| match class_of(c) {
+        L => Some(Direction::LeftToRight),
+        R | AL => Some(Direction::RightToLeft),
+        _ => None,
+    });
+    // Rare controls can take a letter out of the count.
+    found.map(|plain| {
+        if has_rtl(text) {
+            direction(text)
+        } else {
+            plain
+        }
+    })
+}
+
 /// Rules P2 and P3. `inside` an isolate, the end of that isolate ends the search.
 fn first_strong(classes: impl Iterator<Item = Class>, inside: bool) -> Direction {
     let mut depth = 0_usize;
@@ -740,6 +757,16 @@ pub(crate) fn alone(text: &str, range: Range<usize>, rtl: bool) -> Cow<'_, str> 
         out.push(mark);
     }
     Cow::Owned(out)
+}
+
+/// `line`, cut out of a paragraph that starts from `side`, as a text that starts from there too.
+pub(crate) fn on_side(line: &str, side: Direction) -> String {
+    let mark = if side.is_rtl() {
+        '\u{200F}'
+    } else {
+        '\u{200E}'
+    };
+    format!("{mark}{line}")
 }
 
 /// Whether `c` only changes the direction of the text around it.

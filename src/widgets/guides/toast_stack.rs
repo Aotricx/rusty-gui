@@ -381,10 +381,11 @@ impl<W: Widget> ToastStack<W> {
                     let (copy, label) = (t.type_scale.copy, t.type_scale.label);
                     let room = room.max(s.s8);
                     let title = display_text(&item.toast.title);
-                    let title = TextLayout::wrapped(&title, copy, FontWeight::SemiBold, room);
+                    let title =
+                        TextLayout::wrapped(&title, copy, FontWeight::SemiBold, room).aligned();
                     let text = (!item.toast.text.is_empty()).then(|| {
                         let text = display_text(&item.toast.text);
-                        TextLayout::wrapped(&text, label, FontWeight::Regular, room)
+                        TextLayout::wrapped(&text, label, FontWeight::Regular, room).aligned()
                     });
                     (key, title, text)
                 };
@@ -647,17 +648,14 @@ impl<W: Widget> ToastStack<W> {
             ];
             for (words, y, most, ink) in parts {
                 let Some(words) = words else { continue };
-                let (size, weight) = (words.font_size, words.weight);
-                let high = font::line_height(size);
+                let high = font::line_height(words.font_size);
                 for n in 0..words.lines.len().min(most) {
                     let at = Point::new(x, y + n as f32 * high);
-                    let line = words.line_text(n);
                     if n + 1 == most && words.lines.len() > most {
                         let row = Rect::new(at.x, at.y, (end - s.s1 - x).max(0.), high);
-                        let rest = format!("{}\u{2026}", line.trim_end());
-                        line_label(c, row, &rest, size, weight, ink, false);
+                        crate::widgets::cut_line(c, row, words, n, ink);
                     } else {
-                        c.draw_text(line, at, size, weight, ink);
+                        c.draw_text_line(words, n, at, ink);
                     }
                 }
             }

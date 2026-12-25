@@ -101,7 +101,7 @@ fn printable(text: &str) -> String {
         .replace('\t', "    ")
 }
 fn wrapped(text: &str, size: f32, width: f32) -> TextLayout {
-    TextLayout::wrapped(&printable(text), size, FontWeight::Medium, width.max(1.))
+    TextLayout::wrapped(&printable(text), size, FontWeight::Medium, width.max(1.)).aligned()
 }
 /// Draws the lines of `text` `step` apart, centred in `area` when they do not fill it. Only
 /// lines inside the current clip are emitted.
@@ -116,13 +116,7 @@ fn draw_lines(c: &mut Canvas<'_>, text: &TextLayout, area: Rect, step: f32, ink:
         if y >= clip.bottom() {
             break;
         }
-        c.draw_text(
-            text.line_text(i),
-            Point::new(area.x, y),
-            text.font_size,
-            text.weight,
-            ink,
-        );
+        c.draw_text_line(text, i, Point::new(area.x, y), ink);
     }
 }
 pub(super) fn shifted(r: Rect, delta: Point) -> Rect {

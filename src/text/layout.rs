@@ -100,6 +100,8 @@ pub struct TextLayout {
     mixed: Vec<Option<Box<MixedLine>>>,
     /// The width whose right edge lines from right to left end at.
     align: Option<f32>,
+    /// The side an empty text starts from.
+    side: Direction,
     widths: BTreeMap<u32, usize>,
     wrap: WrapMode,
     limit: Option<f32>,
@@ -249,6 +251,15 @@ impl MixedLine {
         }
     }
 
+    fn empty(direction: Direction) -> Self {
+        Self {
+            direction,
+            letters: Vec::new(),
+            order: Vec::new(),
+            seen: 0.,
+        }
+    }
+
     fn width(&self) -> f32 {
         self.letters.iter().map(|l| l.width).sum()
     }
@@ -375,6 +386,7 @@ impl TextLayout {
             stops: Vec::new(),
             mixed: Vec::new(),
             align: None,
+            side: Direction::LeftToRight,
             widths: BTreeMap::new(),
             wrap,
             limit,
@@ -436,8 +448,9 @@ impl TextLayout {
                 }
             }
         }
-        let align = self.align;
+        let (align, side) = (self.align, self.side);
         *self = Self::layout(buffer.text(), size, weight, wrap, limit);
+        self.side = side;
         if let Some(width) = align {
             self.align_to(width);
         }
@@ -669,8 +682,9 @@ impl TextLayout {
     }
 
     /// Makes lines that run from right to left end at the right edge of a box of `width`, also
-    /// after later calls of [`Self::update`]. All positions of the layout follow. Other lines, and
-    /// every line until this is called, begin at zero.
+    /// after later calls of [`Self::update`]. All positions of the layout follow, and a line that
+    /// is wider begins left of zero. Other lines, and every line until this is called, begin at
+    /// zero.
     pub fn align_to(&mut self, width: f32) {
         if self.align != Some(width) {
             self.align = Some(width);
@@ -678,10 +692,40 @@ impl TextLayout {
         }
     }
 
+    /// The side an empty text starts from, once lines are [aligned](Self::align_to).
+    pub(crate) fn begin_from(&mut self, side: Direction) {
+        if self.side != side {
+            self.side = side;
+            self.place_lines(0..self.lines.len());
+        }
+    }
+
+    /// [`Self::align_to`] the width the text was wrapped to, for text that fills a column.
+    #[must_use]
+    pub fn aligned(mut self) -> Self {
+        if let Some(width) = self.limit {
+            self.align_to(width);
+        }
+        self
+    }
+
     fn place_lines(&mut self, which: Range<usize>) {
         let Some(width) = self.align else { return };
-        for (line, mixed) in self.lines[which.clone()].iter_mut().zip(&self.mixed[which]) {
-            if mixed.as_ref().is_some_and(|m| m.direction.is_rtl()) {
+        for i in which.start..self.lines.len() {
+            let line = &mut self.lines[i];
+            if line.range.is_empty() {
+                // An empty line goes on like the one before it, so that the caret does not jump
+                // with the first letter typed there.
+                let rtl = match i.checked_sub(1).map(|i| self.mixed[i].as_ref()) {
+                    Some(before) => before.is_some_and(|m| m.direction.is_rtl()),
+                    None => self.side.is_rtl(),
+                };
+                self.mixed[i] = rtl.then(|| Box::new(MixedLine::empty(Direction::RightToLeft)));
+                line.bounds.x = 0.;
+            } else if i >= which.end {
+                break;
+            }
+            if self.mixed[i].as_ref().is_some_and(|m| m.direction.is_rtl()) {
                 line.bounds.x = width - line.bounds.width;
             }
         }
@@ -691,6 +735,11 @@ impl TextLayout {
     #[must_use]
     pub fn has_rtl(&self) -> bool {
         self.mixed.iter().any(Option::is_some)
+    }
+
+    /// Whether a visual line has letters from right to left.
+    pub(crate) fn is_mixed(&self, line: usize) -> bool {
+        self.mixed.get(line).is_some_and(Option::is_some)
     }
 
     /// The side the paragraph of a visual line starts from.

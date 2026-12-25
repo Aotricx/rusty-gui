@@ -287,7 +287,7 @@ impl TokenView {
                 ranges.push(start..text.len());
             }
         }
-        let layout = TextLayout::wrapped(&text, size, FontWeight::Regular, width.max(1.));
+        let layout = TextLayout::wrapped(&text, size, FontWeight::Regular, width.max(1.)).aligned();
         let mut rects = Vec::with_capacity(ranges.len());
         let mut line = 0;
         for range in &ranges {
@@ -791,6 +791,7 @@ fn paint_tokens(
         if line <= 0. {
             continue;
         }
+        let rtl = runs_left(placed, i);
         for r in rects
             .iter()
             .map(|r| offset(*r, body))
@@ -802,7 +803,8 @@ fn paint_tokens(
             } else {
                 0.
             };
-            let r = Rect::new(r.x + lead, r.y, r.width - lead - 1., r.height);
+            let left = if rtl { 0. } else { lead };
+            let r = Rect::new(r.x + left, r.y, r.width - lead - 1., r.height);
             if r.width > 0. {
                 c.fill_rect(r, fill);
                 c.fill_rect(Rect::new(r.x, r.bottom() - line, r.width, line), color);
@@ -810,11 +812,9 @@ fn paint_tokens(
         }
     }
     for (i, l) in placed.layout.lines.iter().enumerate() {
-        let r = offset(l.bounds, body);
-        if visible(r) {
-            let text = placed.layout.line_text(i);
-            let at = Point::new(r.x, r.y);
-            c.draw_text(text, at, placed.layout.font_size, FontWeight::Regular, ink);
+        if visible(offset(l.bounds, body)) {
+            let at = Point::new(body.x, body.y + l.bounds.y);
+            c.draw_text_line(&placed.layout, i, at, ink);
         }
     }
     let picked = current.and_then(|i| Some((i, placed.rects.get(i)?)));
@@ -828,7 +828,8 @@ fn paint_tokens(
         } else {
             0.
         };
-        let frame = Rect::new(r.x + lead, r.y, r.width - lead, r.height).inflate(0.5);
+        let left = if runs_left(placed, i) { 0. } else { lead };
+        let frame = Rect::new(r.x + left, r.y, r.width - lead, r.height).inflate(0.5);
         c.stroke_rounded_rect(
             frame,
             CornerRadii::all(t.radii.xs),
@@ -836,6 +837,12 @@ fn paint_tokens(
             t.palette.text,
         );
     }
+}
+
+/// Whether the first letter of a token stands on its right.
+fn runs_left(placed: &Placed, i: usize) -> bool {
+    let range = placed.ranges.get(i).cloned().unwrap_or_default();
+    crate::text::bidi::direction(&placed.text[range]).is_rtl()
 }
 
 fn starts_with_space(placed: &Placed, i: usize) -> bool {

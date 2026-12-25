@@ -14,7 +14,7 @@ use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::input::{CursorIcon, Os};
 use crate::text::{
-    Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
+    Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, bidi, clamp_to_grapheme_boundary,
 };
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
@@ -472,11 +472,31 @@ impl<const M: bool> TextField<M> {
         .height
     }
     fn reflow(&mut self, size: f32) {
-        let limit = M.then_some((self.text_rect.width - self.caret_width).max(0.));
+        let width = self.line_width();
+        let limit = M.then_some(width);
         let wrap = if M { WrapMode::Word } else { WrapMode::None };
-        self.layout
-            .get_or_insert_with(|| TextLayout::single_line("", size, FontWeight::Regular))
-            .update(&self.editor.buffer, size, FontWeight::Regular, wrap, limit);
+        let layout = self
+            .layout
+            .get_or_insert_with(|| TextLayout::single_line("", size, FontWeight::Regular));
+        layout.update(&self.editor.buffer, size, FontWeight::Regular, wrap, limit);
+        layout.begin_from(bidi::direction(&self.placeholder));
+        layout.align_to(width);
+    }
+
+    /// The room for text beside the caret.
+    fn line_width(&self) -> f32 {
+        (self.text_rect.width - self.caret_width).max(0.)
+    }
+
+    /// How far a single line can be scrolled. It is at zero where the text begins, so a text from
+    /// right to left scrolls to the other side.
+    fn scroll_limits(&self, layout: &TextLayout) -> (f32, f32) {
+        let over = (layout.size.width + self.caret_width - self.text_rect.width).max(0.);
+        if layout.line_direction(0).is_rtl() {
+            (-over, 0.)
+        } else {
+            (0., over)
+        }
     }
 
     /// A text area's placeholder on as many lines as it needs, or `None` when one line does or
@@ -485,9 +505,10 @@ impl<const M: bool> TextField<M> {
         if !M || self.text_rect.height < 2. * layout.size.height {
             return None;
         }
-        let limit = Some((self.text_rect.width - self.caret_width).max(0.));
+        let width = self.line_width();
         let (size, weight) = (layout.font_size, layout.weight);
-        let hint = TextLayout::layout(&self.placeholder, size, weight, WrapMode::Word, limit);
+        let mut hint = TextLayout::wrapped(&self.placeholder, size, weight, width);
+        hint.align_to(width);
         (hint.lines.len() > 1).then_some(hint)
     }
 
@@ -495,27 +516,23 @@ impl<const M: bool> TextField<M> {
         let Some(layout) = &self.layout else { return };
         self.follows = true;
         let caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
-        let (start, extent, total, available, scroll) = if M {
-            (
-                caret.y,
-                caret.height,
-                layout.size.height,
-                self.text_rect.height,
-                &mut self.scroll_y,
-            )
+        let (start, extent, available, limits) = if M {
+            let available = self.text_rect.height;
+            let over = (layout.size.height - available).max(0.);
+            (caret.y, caret.height, available, (0., over))
         } else {
-            (
-                caret.x,
-                caret.width,
-                layout.size.width + caret.width,
-                self.text_rect.width,
-                &mut self.scroll_x,
-            )
+            let limits = self.scroll_limits(layout);
+            (caret.x, caret.width, self.text_rect.width, limits)
+        };
+        let scroll = if M {
+            &mut self.scroll_y
+        } else {
+            &mut self.scroll_x
         };
         *scroll = scroll
             .min(start)
             .max(start + extent - available)
-            .clamp(0., (total - available).max(0.));
+            .clamp(limits.0, limits.1);
     }
 
     fn origin(&self, layout: &TextLayout) -> Point {
@@ -577,9 +594,8 @@ impl<const M: bool> TextField<M> {
             (pos.y < r.y && self.scroll_y > 0.)
                 || (pos.y > r.bottom() && self.scroll_y < layout.size.height - r.height)
         } else {
-            (pos.x < r.x && self.scroll_x > 0.)
-                || (pos.x > r.right()
-                    && self.scroll_x < layout.size.width + self.caret_width - r.width)
+            let (first, last) = self.scroll_limits(layout);
+            (pos.x < r.x && self.scroll_x > first) || (pos.x > r.right() && self.scroll_x < last)
         }
     }
 
@@ -601,25 +617,15 @@ impl<const M: bool> TextField<M> {
         // Scroll in pixels before hit testing. A tiny per-frame delta may never
         // cross the midpoint of a wide glyph if each tick snaps to the caret.
         let r = self.text_rect;
-        let (pointer, start, end, limit, offset) = if M {
-            (
-                pos.y,
-                r.y,
-                r.bottom(),
-                layout.size.height - r.height,
-                &mut self.scroll_y,
-            )
+        let limits = self.scroll_limits(layout);
+        let (pointer, start, end, limits, offset) = if M {
+            let over = (layout.size.height - r.height).max(0.);
+            (pos.y, r.y, r.bottom(), (0., over), &mut self.scroll_y)
         } else {
-            (
-                pos.x,
-                r.x,
-                r.right(),
-                layout.size.width + self.caret_width - r.width,
-                &mut self.scroll_x,
-            )
+            (pos.x, r.x, r.right(), limits, &mut self.scroll_x)
         };
         let distance = pointer - pointer.clamp(start, end);
-        *offset = (*offset + distance.clamp(-step, step)).clamp(0., limit.max(0.));
+        *offset = (*offset + distance.clamp(-step, step)).clamp(limits.0, limits.1);
         let origin = self.origin(layout);
         let point = Point::new(
             pos.x.clamp(r.x, r.right()) - origin.x,
@@ -886,10 +892,9 @@ impl<const M: bool> Widget for TextField<M> {
             let (size, weight) = (layout.font_size, layout.weight);
             match self.wrapped_placeholder(layout) {
                 Some(hint) => {
-                    for line in &hint.lines {
-                        let at = Point::new(origin.x + line.bounds.x, origin.y + line.bounds.y);
-                        let text = &self.placeholder[line.range.clone()];
-                        canvas.draw_text(text, at, size, weight, color);
+                    for (i, line) in hint.lines.iter().enumerate() {
+                        let at = Point::new(origin.x, origin.y + line.bounds.y);
+                        canvas.draw_text_line(&hint, i, at, color);
                     }
                 }
                 // One that is too long ends with an ellipsis, not in the middle of a letter.
@@ -905,18 +910,20 @@ impl<const M: bool> Widget for TextField<M> {
                     );
                     super::line_label(canvas, row, &self.placeholder, size, weight, color, false);
                 }
-                None => canvas.draw_text(&self.placeholder, origin, size, weight, color),
+                None => {
+                    let mut at = origin;
+                    if bidi::direction(&self.placeholder).is_rtl() {
+                        let width = font::measure_text(&self.placeholder, size, weight).width;
+                        at.x += self.line_width() - width;
+                    }
+                    canvas.draw_text(&self.placeholder, at, size, weight, color);
+                }
             }
         } else {
-            for line in &layout.lines[visible.clone()] {
-                let rect = offset(line.bounds);
-                canvas.draw_text(
-                    &self.value()[line.range.clone()],
-                    Point::new(rect.x, rect.y),
-                    layout.font_size,
-                    layout.weight,
-                    self.text_color(ctx),
-                );
+            for i in visible.clone() {
+                let line = &layout.lines[i];
+                let at = Point::new(origin.x, origin.y + line.bounds.y);
+                canvas.draw_text_line(layout, i, at, self.text_color(ctx));
             }
         }
         if let Some(mark) = self.composition() {

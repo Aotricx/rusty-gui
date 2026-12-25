@@ -199,10 +199,10 @@ impl Widget for Speech {
                 continue;
             }
             let end = line.range.end.min(self.shown);
-            if let Some(words) = self.text.get(line.range.start..end) {
+            for piece in layout.pieces(n, line.range.start..end) {
                 c.draw_text(
-                    words,
-                    Point::new(self.bounds.x, y),
+                    &piece.text,
+                    Point::new(self.bounds.x + piece.x, y),
                     size,
                     FontWeight::Regular,
                     t.palette.text,

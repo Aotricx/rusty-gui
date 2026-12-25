@@ -66,12 +66,14 @@ pub(super) fn line_count(text: &str, size: f32, w: f32) -> usize {
     wrapped(text, size, w).lines.len()
 }
 
-/// Width of the words on line `n`, without the space the line ends with.
-pub(super) fn line_width(text: &str, size: f32, w: f32, n: usize) -> f32 {
+/// Where the words on line `n` begin and end from the left, without the space the line ends with.
+pub(super) fn line_ends(text: &str, size: f32, w: f32, n: usize) -> (f32, f32) {
     let layout = wrapped(text, size, w);
-    layout.lines.get(n).map_or(0., |line| {
+    layout.lines.get(n).map_or((0., 0.), |line| {
         let shown = text[line.range.clone()].trim_end();
-        font::measure_text(shown, size, crate::FontWeight::Medium).width
+        let left = layout.line_x(n);
+        let wide = font::measure_text(shown, size, crate::FontWeight::Medium).width;
+        (left, left + wide)
     })
 }
 

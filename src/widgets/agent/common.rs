@@ -607,9 +607,8 @@ pub(crate) fn paragraph(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink:
         if top + line.bounds.height < view.y || top > view.bottom() {
             continue;
         }
-        let s = layout.line_text(i);
-        if !s.is_empty() {
-            c.draw_text(s, Point::new(r.x, top), size, FontWeight::Regular, ink);
+        if !layout.line_text(i).is_empty() {
+            c.draw_text_line(&layout, i, Point::new(r.x, top), ink);
         }
     }
     c.pop_clip();

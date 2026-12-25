@@ -12,7 +12,7 @@ use crate::text::buffer::TextBuffer;
 use crate::text::history::{EditKind, History, Transaction};
 use crate::text::layout::{Affinity, TextLayout, TextPosition};
 use crate::text::segmentation::{
-    clamp_to_grapheme_boundary, grapheme_count, line_range_at, next_grapheme, next_word,
+    backspace, clamp_to_grapheme_boundary, grapheme_count, line_range_at, next_grapheme, next_word,
     prev_grapheme, prev_word, word_range_at,
 };
 
@@ -809,12 +809,10 @@ impl EditorState {
         let head = self.selection.head;
         if self.selection.is_collapsed() {
             let start = self.local_point(head, prev_grapheme);
-            let letter = self.buffer.slice(start..head).into_owned();
-            // Vowel marks are typed one by one, and corrected one by one.
-            if let Some((last, _)) = letter.char_indices().next_back() {
-                if last > 0 && bidi::has_rtl(&letter) {
-                    return self.apply_replace(start..head, &letter[..last], EditKind::Delete);
-                }
+            let rest = self.local_point(head, backspace);
+            if rest > start {
+                let rest = self.buffer.slice(start..rest).into_owned();
+                return self.apply_replace(start..head, &rest, EditKind::Delete);
             }
         }
         self.delete_to(|e, at| e.local_point(at, prev_grapheme))

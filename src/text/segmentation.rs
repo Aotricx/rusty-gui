@@ -75,6 +75,18 @@ pub fn prev_grapheme(text: &str, byte_offset: usize) -> usize {
     last_start
 }
 
+/// Where the text before `byte_offset` ends after one press of Backspace: at
+/// [`prev_grapheme`], or past a Hebrew or Arabic letter that only loses its last mark. Vowel marks
+/// are typed one by one, and corrected one by one.
+pub(crate) fn backspace(text: &str, byte_offset: usize) -> usize {
+    let start = prev_grapheme(text, byte_offset);
+    let letter = &text[start..clamp_to_char_boundary(text, byte_offset)];
+    match letter.char_indices().next_back() {
+        Some((last, _)) if last > 0 && bidi::has_rtl(letter) => start + last,
+        _ => start,
+    }
+}
+
 /// Returns the byte offset of the next grapheme cluster boundary strictly after
 /// `byte_offset`, or `text.len()` if already at the end of `text`.
 #[must_use]
