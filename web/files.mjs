@@ -27,19 +27,35 @@ export function fileStore(page = globalThis) {
         return found;
     }
 
+    // A phone opens its menu beside the field, so the field goes where the finger was.
+    let finger = [0, 0];
+    const lifted = e => { finger = [e.clientX, e.clientY]; };
+    page.addEventListener?.('pointerup', lifted, {capture: true, passive: true});
+
+    // The files a person picks, before the store has them. `camera` takes a picture instead.
     // Browsers show the dialog only while a press or key counts, so nothing is waited for before it.
-    function choose({many = true, kinds = ''} = {}) {
+    function pick({many = true, kinds = '', camera = false} = {}) {
+        field?.remove();
         // Kept here, or a browser may forget the field while the person still chooses.
-        field = doc.createElement('input');
-        field.type = 'file';
-        field.multiple = many;
-        field.accept = kinds;
-        const one = field;
+        const one = field = doc.createElement('input');
+        one.type = 'file';
+        one.multiple = many && !camera;
+        one.accept = kinds;
+        if (camera) one.capture = 'environment';
+        one.tabIndex = -1;
+        one.ariaHidden = 'true';
+        const [x, y] = finger;
+        one.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:1px;height:1px;opacity:0;pointer-events:none`;
+        doc.body?.append(one);
         return new Promise((done, fail) => {
-            one.addEventListener('change', () => done([...one.files].map(file => add(file))));
-            one.addEventListener('cancel', () => done([]));
-            try { one.click(); } catch (error) { fail(error); }
+            const end = all => { one.remove(); done(all); };
+            one.addEventListener('change', () => end([...one.files]));
+            one.addEventListener('cancel', () => end([]));
+            try { one.click(); } catch (error) { one.remove(); fail(error); }
         });
+    }
+    async function choose(options) {
+        return (await pick(options)).map(file => add(file));
     }
     async function read(id, at, length) {
         const bytes = await named(files, id).slice(at, at + length).arrayBuffer();
@@ -196,9 +212,11 @@ export function fileStore(page = globalThis) {
         for (const id of [...files.keys()]) forget(id);
         for (const free of locks) free();
         locks.clear();
+        page.removeEventListener?.('pointerup', lifted, {capture: true});
+        field?.remove();
         field = undefined;
     }
-    return {add, forget, get: id => files.get(id), choose, read, open, write, finish, discard, dropped, clear};
+    return {add, forget, get: id => files.get(id), pick, choose, read, open, write, finish, discard, dropped, clear};
 }
 
 // Answers what the application asks about files. `reply(number, ok, data)` is never called before

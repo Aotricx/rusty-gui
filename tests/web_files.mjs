@@ -41,7 +41,7 @@ function page(more = {}) {
         made, crypto: globalThis.crypto, setTimeout() {},
         URL: {createObjectURL: blob => { made.at(-1).blob = blob; return 'blob:1'; }},
         document: {createElement(kind) {
-            const node = Object.assign(new EventTarget(), {kind, clicked: 0, click() { this.clicked++; }});
+            const node = Object.assign(new EventTarget(), {kind, style: {}, clicked: 0, click() { this.clicked++; }, remove() {}});
             made.push(node);
             return node;
         }},
@@ -64,6 +64,25 @@ test('a chosen file is read in parts, and giving up chooses none', async () => {
     const none = store.choose();
     at.made[1].dispatchEvent(new Event('cancel'));
     assert.deepEqual(await none, []);
+});
+
+// iOS opens its menu where the field is. Without a place it came at the top of the screen, far from
+// the thumb.
+test('the dialog of a phone opens where the finger was, and leaves nothing in the page', async () => {
+    const at = Object.assign(new EventTarget(), page()), shown = new Set();
+    at.document.body = {append: node => shown.add(node)};
+    const store = fileStore(at);
+    at.dispatchEvent(Object.assign(new Event('pointerup'), {clientX: 40, clientY: 700}));
+    const chosen = store.pick({kinds: 'image/*', camera: true});
+    const [field] = at.made;
+    field.remove = () => shown.delete(field);
+    assert.ok(shown.has(field) && field.clicked === 1);
+    assert.match(field.style.cssText, /left:40px;top:700px/);
+    assert.equal(field.capture, 'environment');
+    field.files = [new File(['1'], 'a.png')];
+    field.dispatchEvent(new Event('change'));
+    assert.equal((await chosen)[0].name, 'a.png');
+    assert.equal(shown.size, 0);
 });
 
 test('a small file is collected in memory and downloaded once it is whole', async () => {
