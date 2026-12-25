@@ -456,6 +456,36 @@ fn captions_show_the_spoken_word_and_move_on() {
 }
 
 #[test]
+fn a_phrase_wider_than_the_captions_goes_on_in_the_next_line() {
+    // What a source that tells no single words sends, and a language without spaces.
+    let phrases = [
+        "So the whole coast lay in front of us and nobody said a word for a while",
+        "\u{6d77}\u{5cb8}\u{304c}\u{76ee}\u{306e}\u{524d}\u{306b}\u{5e83}\u{304c}\u{308a}\u{3001}\u{8ab0}\u{3082}\u{4f55}\u{3082}\u{8a00}\u{308f}\u{306a}\u{304b}\u{3063}\u{305f}\u{3002}",
+    ];
+    for phrase in phrases {
+        let words = [
+            CaptionWord::new(phrase, 0, 4_000),
+            CaptionWord::new("Then everybody laughed", 4_000, 4_300),
+        ];
+        let mut h = still(LiveCaptions::new(words).with_lines(2), 260, 120);
+        h.layout();
+        // The second line belongs to the phrase too.
+        click(&mut h, Point::new(40., 34. + 34.));
+        assert_eq!(h.widget.take_seek(), Some(Duration::ZERO), "{phrase}");
+        // Near its end the captions have moved on to the lines that are said now.
+        let start = h.render();
+        h.widget.set_time(Duration::from_millis(3_900));
+        h.dispatch(&nudge());
+        assert_ne!(h.render().data, start.data);
+        // Down from the phrase is the next word, not the same one again.
+        tab(&mut h);
+        h.dispatch(&key(Key::ArrowDown));
+        h.dispatch(&key(Key::Enter));
+        assert_eq!(h.widget.take_seek(), Some(Duration::from_millis(4_000)));
+    }
+}
+
+#[test]
 fn a_word_takes_the_sound_to_its_place() {
     let mut h = host(captions(), 420, 140);
     h.layout();
