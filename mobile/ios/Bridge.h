@@ -8,6 +8,7 @@ int32_t rg_event(int32_t kind, float x, float y, float a, float b, int32_t modif
 // Fingers, with the time of their events in milliseconds. See Touch in mobile/ABI.md.
 int32_t rg_touch(uint32_t finger, int32_t phase, float x, float y, double time);
 float rg_touch_info(int32_t what);
+void rg_touch_feel(int32_t android);
 int32_t rg_insets(float top, float right, float bottom, float left, float keyboard);
 int32_t rg_frame(void);
 int32_t rg_size(void);

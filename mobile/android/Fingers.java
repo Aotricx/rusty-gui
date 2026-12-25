@@ -104,6 +104,7 @@ final class Fingers {
             view.setSystemGestureExclusionRects(!handles ? Collections.emptyList()
                 : Collections.singletonList(new Rect(0, rect.top - reach, view.getWidth(), rect.bottom + reach)));
         }
+        view.back.possible((now & 32) != 0);
         state = now;
         if ((now & 2) != 0) {
             if (glass == null) glass = Build.VERSION.SDK_INT >= 29 ? new Magnifier.Builder(view).build() : new Magnifier(view);

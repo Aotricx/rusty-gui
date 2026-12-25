@@ -35,6 +35,8 @@ const HOLD: f64 = 500.;
 /// How long a quick tap stays visible as a press.
 const FLASH: f64 = 60.;
 const DOUBLE: f64 = 300.;
+/// How far from the edge a finger comes in to go back.
+const EDGE: f32 = 24.;
 /// Half the square around a handle that takes the finger.
 const GRAB: f32 = 22.;
 
@@ -65,6 +67,8 @@ enum Mode {
     Word,
     /// Drags one end of the selection.
     Handle,
+    /// Pulls the page aside to go back.
+    Back,
     Multi,
     /// Whatever it was is over. Waits until every finger is gone.
     Done,
@@ -120,6 +124,8 @@ pub(super) struct Touch {
     tap: Option<(f64, Point, u8)>,
     aim: Point,
     under: Under,
+    /// It came in from the edge that goes back.
+    edge_in: bool,
     axes: (bool, bool),
     samples: VecDeque<(f64, Point)>,
     /// Where scrolling is reported, which must not change while the content moves away.
@@ -153,6 +159,8 @@ pub(super) struct Touch {
     /// The caret before a tap on the editor that has it.
     asked: Option<Marks>,
     active: bool,
+    /// How long scroll bars still show, on a host whose screen is touched.
+    bars: Option<f32>,
     out: i32,
 }
 
@@ -164,6 +172,7 @@ impl Default for Touch {
             fingers: vec![],
             mode: Mode::Idle,
             began: 0.,
+            edge_in: false,
             press: None,
             pressed: false,
             hold: None,
@@ -194,6 +203,7 @@ impl Default for Touch {
             grip: Point::ZERO,
             asked: None,
             active: false,
+            bars: None,
             out: 0,
         }
     }
@@ -294,9 +304,18 @@ impl TouchFeel {
     }
 }
 
+/// How long a scroll bar stays when nothing scrolls any more, and then takes to go, in ms.
+const BARS_STAY: f32 = 600.;
+const BARS_FADE: f32 = 240.;
+
 impl Touch {
+    /// How visible scroll bars are now.
+    pub fn bars(&self) -> Option<f32> {
+        Some((self.bars? / BARS_FADE).min(1.))
+    }
     pub fn needs_tick(&self) -> bool {
         self.fling.is_some()
+            || self.bars.is_some_and(|left| left > 0.)
             || self.release.is_some()
             || self.until.is_some()
             || (self.fingers.is_empty() && self.over != Point::ZERO)
@@ -532,12 +551,13 @@ impl<W: Widget> PortableHost<W> {
     /// Follows the scrolling and text selection of another system than the one this was built for.
     #[must_use]
     pub fn with_touch_feel(mut self, feel: TouchFeel) -> Self {
-        self.touch.feel = feel;
+        self.set_touch_feel(feel);
         self
     }
     /// Changes whose scrolling and text selection fingers follow.
     pub fn set_touch_feel(&mut self, feel: TouchFeel) {
         self.touch.feel = feel;
+        self.touch.bars.get_or_insert(0.);
     }
 
     /// One finger: `id` names it while it is down, `phase` is 0 down, 1 moved, 2 up, 3 taken away by
@@ -574,7 +594,7 @@ impl<W: Widget> PortableHost<W> {
 
     /// Numbers for the parts the system draws. 0: a menu for the selection is wanted 1, the
     /// magnifier 2, the text can be typed in 4, something is selected 8, the last touch was a tap on
-    /// a field and asks for the keyboard 16. 1 to 4: x, y, width and
+    /// a field and asks for the keyboard 16, going back leaves something in the app 32. 1 to 4: x, y, width and
     /// height of the selection. 5 and 6: what the magnifier shows.
     pub fn touch_info(&self, what: i32) -> f32 {
         let t = &self.touch;
@@ -607,6 +627,7 @@ impl<W: Widget> PortableHost<W> {
                     + on(marks.is_some_and(|m| m.editable), 4)
                     + on(marks.is_some_and(|m| !m.collapsed()), 8)
                     + on(t.typed, 16)
+                    + on(self.can_go_back(), 32)
             }
             1 => rect.x,
             2 => rect.y,
@@ -625,12 +646,27 @@ impl<W: Widget> PortableHost<W> {
         }
     }
 
+    /// Something scrolls: its bar shows until a moment after.
+    fn show_bars(&mut self) {
+        if let Some(left) = &mut self.touch.bars {
+            *left = BARS_STAY + BARS_FADE;
+        }
+    }
+    fn fade_bars(&mut self, dt: f32) {
+        let held = self.touch.mode == Mode::Pan && !self.touch.fingers.is_empty();
+        if let Some(left) = self.touch.bars.as_mut().filter(|left| **left > 0. && !held) {
+            *left = (*left - dt).max(0.);
+            self.dirty |= *left < BARS_FADE;
+        }
+    }
+
     /// Another way of input came in: what belongs to the finger goes.
     pub(super) fn touch_interrupted(&mut self, kind: i32) {
         if self.touch.active {
             return;
         }
         match kind {
+            4 => self.show_bars(),
             // Typing and moving by keys.
             7 | 9..=13 | 17 | 23 | 25 => {
                 self.touch.menu = false;
@@ -853,6 +889,9 @@ impl<W: Widget> PortableHost<W> {
         t.press = (!under.editor && !t.caught).then_some(t.clock + wait);
         t.hold = (!t.caught && under.slider.is_none()).then_some(t.clock + HOLD);
         t.under = under;
+        // Android has a gesture of its own for this.
+        let edge = t.feel == TouchFeel::Ios && p.x <= EDGE;
+        self.touch.edge_in = edge && self.can_go_back();
         if self.raw(id, TouchPhase::Started, p) {
             self.touch.mode = Mode::Claimed;
             return;
@@ -956,6 +995,7 @@ impl<W: Widget> PortableHost<W> {
             Mode::Direct => {
                 self.put(1, p, 0., 0.);
             }
+            Mode::Back => self.pull_page(p),
             Mode::Held => {
                 self.touch.moved |= length(sub(p, start)) > self.touch.feel.slop();
                 if self.touch.moved {
@@ -981,6 +1021,13 @@ impl<W: Widget> PortableHost<W> {
         let d = sub(p, start);
         let upright = d.y.abs() > d.x.abs();
         self.touch.hold = None;
+        if self.touch.edge_in && d.x > 0. && !upright {
+            self.cancel_press();
+            self.touch.mode = Mode::Back;
+            self.go_back(BackPhase::Began);
+            self.pull_page(p);
+            return;
+        }
         let direct = if let Some(b) = self.touch.under.slider {
             let wide = b.width > b.height * 1.25;
             let tall = b.height > b.width * 1.25;
@@ -1029,6 +1076,11 @@ impl<W: Widget> PortableHost<W> {
             self.follow(p);
         }
     }
+    fn pull_page(&mut self, p: Point) {
+        let start = self.touch.fingers.first().map_or(p.x, |f| f.start.x);
+        let part = (p.x - start) / self.host.viewport().width.max(1.);
+        self.go_back(BackPhase::Moved(part.clamp(0., 1.)));
+    }
     fn follow(&mut self, p: Point) {
         self.touch.mode = Mode::Direct;
         if !self.touch.pressed {
@@ -1064,6 +1116,7 @@ impl<W: Widget> PortableHost<W> {
             let at = self.touch.at;
             if self.put(4, at, rest.x, rest.y) {
                 self.touch.moved = true;
+                self.show_bars();
             } else if let Some(view) = self.pulls(rest) {
                 self.touch.edge = Some(view);
                 self.touch.moved = true;
@@ -1140,6 +1193,17 @@ impl<W: Widget> PortableHost<W> {
                 }
             }
             Mode::Pan => self.released(time, taken),
+            Mode::Back => {
+                let speed = self.touch.speed(time).x;
+                let far = (p.x - finger.start.x) / self.host.viewport().width.max(1.);
+                let leave = !taken && (speed > 300. || (far > 0.4 && speed > -100.));
+                let phase = if leave {
+                    BackPhase::Done
+                } else {
+                    BackPhase::Cancelled
+                };
+                self.go_back(phase);
+            }
             Mode::Direct => {
                 self.put(3, if taken { OUTSIDE } else { p }, 0., 0.);
                 self.put(1, OUTSIDE, 0., 0.);
@@ -1269,6 +1333,7 @@ impl<W: Widget> PortableHost<W> {
         if !self.touch.needs_tick() {
             return;
         }
+        self.fade_bars(dt);
         self.touch.active = true;
         self.due();
         if let Some(mut f) = self.touch.fling {
@@ -1279,6 +1344,7 @@ impl<W: Widget> PortableHost<W> {
             self.touch.fling = Some(f);
             let at = self.touch.at;
             let went = (step.x == 0. && step.y == 0.) || self.put(4, at, step.x, step.y);
+            self.show_bars();
             if !went {
                 // Into the end: what is left of the speed bends it.
                 if let Some(view) = self.pulls(f.way) {

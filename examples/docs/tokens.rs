@@ -216,7 +216,7 @@ pub fn stylesheet() -> String {
 }
 
 /// Every icon with the name used on the reference page.
-pub const ICONS: [IconName; 53] = [
+pub const ICONS: [IconName; 55] = [
     IconName::Plus,
     IconName::Minus,
     IconName::Close,
@@ -270,6 +270,8 @@ pub const ICONS: [IconName; 53] = [
     IconName::ExternalLink,
     IconName::Columns,
     IconName::Archive,
+    IconName::Chat,
+    IconName::Picture,
 ];
 
 /// Variant name as written in source. A new icon fails to compile until it is listed.
@@ -328,6 +330,8 @@ pub const fn icon_name(icon: IconName) -> &'static str {
         IconName::ExternalLink => "ExternalLink",
         IconName::Columns => "Columns",
         IconName::Archive => "Archive",
+        IconName::Chat => "Chat",
+        IconName::Picture => "Picture",
     }
 }
 

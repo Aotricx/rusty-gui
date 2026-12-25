@@ -116,6 +116,10 @@ pub enum IconName {
     Columns,
     /// Lid bar over a box with a handle slot (archive).
     Archive,
+    /// Speech bubble symbol for messages.
+    Chat,
+    /// Framed landscape symbol for pictures.
+    Picture,
 }
 
 pub(super) fn square(r: Rect, side: f32) -> Rect {
@@ -472,6 +476,31 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             for x in [9, 15] {
                 path(c, &[(x, 3), (x, 21)]);
             }
+        }
+        Chat => {
+            path(
+                c,
+                &[
+                    (8, 17),
+                    (4, 21),
+                    (4, 17),
+                    (3, 15),
+                    (3, 6),
+                    (5, 4),
+                    (19, 4),
+                    (21, 6),
+                    (21, 15),
+                    (19, 17),
+                    (8, 17),
+                ],
+            );
+            path(c, &[(8, 9), (16, 9)]);
+            path(c, &[(8, 13), (13, 13)]);
+        }
+        Picture => {
+            outline(c, 3., 4., 18., 16., 3.);
+            ring(c, 8.5, 9.5, 1.5);
+            path(c, &[(4, 18), (10, 13), (13, 16), (17, 11), (21, 15)]);
         }
         Archive => {
             outline(c, 2., 3., 20., 5., 1.5);

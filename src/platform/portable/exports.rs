@@ -211,6 +211,14 @@ macro_rules! export_portable {
                 with(|app| app.host.cursor() as i32)
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_save() -> i32 {
+                with(|app| app.save().len() as i32)
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_saved() -> *const u8 {
+                with(|app| app.saved().as_ptr())
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_destroy() {
                 APP.set(None);
                 ROUTE.set(Vec::new());

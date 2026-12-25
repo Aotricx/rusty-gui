@@ -69,7 +69,7 @@ pub mod uia;
 pub(crate) use diff::announcement_text;
 pub use diff::{AccessibilityChange, NodeChange, diff_trees};
 pub use model::{
-    AccessAction, AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue,
+    AccessAction, AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue, BackPhase,
     LivePoliteness, Semantics, Toggled, keyboard_equivalent,
 };
 pub use quality::{NameIssue, looks_like_format_hint, name_issue};

@@ -1290,7 +1290,8 @@ impl Terminal {
             );
         }
         c.pop_clip();
-        if history > 0 {
+        let ink = crate::input::marks::thumb(p.muted).filter(|_| history > 0);
+        if let Some(ink) = ink {
             let h = self.content.height;
             let thumb = (h * self.state.rows() as f32 / (history + self.state.rows()) as f32)
                 .max(t.control_heights.xs)
@@ -1300,7 +1301,7 @@ impl Terminal {
             c.fill_rounded_rect(
                 Rect::new(self.content.right() + w, y, w, thumb),
                 CornerRadii::all(t.radii.pill),
-                p.muted,
+                ink,
             );
         }
     }

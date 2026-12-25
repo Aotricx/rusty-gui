@@ -22,6 +22,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
     final Files files;
     private final SemanticTree tree;
     private final Fingers fingers;
+    final Back back;
     private final ViewConfiguration config;
     private final InputMethodManager ime;
     private float density;
@@ -47,6 +48,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
         ime = context.getSystemService(InputMethodManager.class);
         tree = new SemanticTree(this);
         fingers = new Fingers(this);
+        back = new Back(activity, this);
     }
 
     void pause() {

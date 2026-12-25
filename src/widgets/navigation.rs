@@ -5,9 +5,9 @@ use super::{
     list::{List, ListRowItem, ListVariant},
 };
 use crate::{
-    AccessAction, AccessRole, Button, Canvas, Constraints, CornerRadii, Event, EventResponse,
-    Insets, Key, LayoutNode, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
-    font,
+    AccessAction, AccessActionKind, AccessRole, BackPhase, Button, Canvas, Constraints,
+    CornerRadii, Event, EventResponse, Insets, Key, LayoutNode, Rect, Semantics, Size, Theme,
+    UiContext, Widget, WidgetId, WidgetRole, font,
 };
 
 macro_rules! heading {
@@ -545,6 +545,12 @@ impl SplitView {
     pub fn selected_index(&self) -> Option<usize> {
         self.list.selected_index()
     }
+    /// Back to the list.
+    fn leave(&mut self, ctx: &UiContext<'_>) {
+        self.detail = false;
+        self.back.handle_event(&Event::FocusLost, ctx);
+        self.layout(self.bounds, ctx);
+    }
     fn slots(&self, t: &Theme) -> [Rect; 2] {
         let r = self.pane.inset(Insets::all(t.spacing.s4));
         let title = Rect::new(
@@ -592,6 +598,9 @@ impl Widget for SplitView {
         let mut n = LayoutNode::new(self.id, "SplitView", WidgetRole::Container, r);
         self.detail &= ctx.compact;
         if self.detail {
+            let title = self.list.current().map_or("Details", |item| &item.title);
+            let goes = Semantics::new(AccessRole::Group).named(title);
+            n = n.with_semantics(goes.with_actions(&[AccessActionKind::Back]));
             let size = self.back.measure(Constraints::loose(r.size()), ctx);
             let b = Rect::new(r.x, r.y, size.width, size.height);
             n.children.push(self.back.layout(b, ctx));
@@ -653,6 +662,12 @@ impl Widget for SplitView {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if let (AccessAction::Back(phase), true) = (action, target == self.id && self.detail) {
+            if *phase == BackPhase::Done {
+                self.leave(ctx);
+            }
+            return EventResponse::HANDLED_REPAINT;
+        }
         if target == self.id {
             return crate::widget::keyboard_action(self, target, action, ctx);
         }
@@ -660,9 +675,7 @@ impl Widget for SplitView {
             let sub = child_ctx(ctx, self.id, self.back.id());
             let response = self.back.handle_accessibility_action(target, action, &sub);
             if self.back.was_clicked() {
-                self.detail = false;
-                self.back.handle_event(&Event::FocusLost, ctx);
-                self.layout(self.bounds, ctx);
+                self.leave(ctx);
             }
             return response;
         }
@@ -690,9 +703,7 @@ impl Widget for SplitView {
                         }
                     ))
             {
-                self.detail = false;
-                self.back.handle_event(&Event::FocusLost, ctx);
-                self.layout(self.bounds, ctx);
+                self.leave(ctx);
                 return EventResponse::HANDLED_REPAINT;
             }
             return response;

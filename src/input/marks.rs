@@ -63,6 +63,32 @@ pub(crate) fn with_finger<R>(handle: impl FnOnce() -> R) -> R {
     result
 }
 
+thread_local! {
+    static BARS: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// How visible scroll bars are under a finger, where they show only while something scrolls.
+/// `None` where they always stand.
+pub(crate) fn bars() -> Option<f32> {
+    BARS.get()
+}
+
+/// The colour of a thin scroll thumb, or nothing while a finger has no use for it.
+pub(crate) fn thumb(color: crate::Color) -> Option<crate::Color> {
+    match bars() {
+        Some(shown) => (shown > 0.).then(|| color.with_alpha(shown)),
+        None => Some(color),
+    }
+}
+
+/// Paints a frame with scroll bars this visible.
+pub(crate) fn with_bars<R>(shown: Option<f32>, paint: impl FnOnce() -> R) -> R {
+    let before = BARS.replace(shown);
+    let result = paint();
+    BARS.set(before);
+    result
+}
+
 /// Whether anybody asks, so that a widget can spare the work.
 pub(crate) fn wanted() -> bool {
     FOUND.get().is_some()

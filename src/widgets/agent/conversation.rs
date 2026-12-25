@@ -494,7 +494,8 @@ impl Widget for Conversation {
             self.items[i].paint(c, &ic);
         }
         // Thin scrollbar thumb.
-        if self.max_offset > 0. {
+        let ink = crate::input::marks::thumb(p.border_strong).filter(|_| self.max_offset > 0.);
+        if let Some(ink) = ink {
             let total = self.total() + 2. * Self::pad(ctx);
             let ratio = (r.height / total).clamp(0.05, 1.);
             let th = (r.height * ratio).max(t.spacing.s6);
@@ -504,7 +505,7 @@ impl Widget for Conversation {
             c.fill_rounded_rect(
                 Rect::new(r.right() - w - t.spacing.s0_5, y, w, th),
                 CornerRadii::all(w * 0.5),
-                p.border_strong,
+                ink,
             );
         }
         if !self.jump.is_empty() {

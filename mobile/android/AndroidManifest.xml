@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <application android:label="Rusty GUI" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:hardwareAccelerated="true" android:extractNativeLibs="false">
+        android:hardwareAccelerated="true" android:enableOnBackInvokedCallback="true" android:extractNativeLibs="false">
         <activity android:name=".GalleryActivity" android:exported="true"
             android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|screenLayout|uiMode|fontScale|layoutDirection|locale">

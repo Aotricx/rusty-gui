@@ -1,90 +1,10 @@
 //! What a finger does on a phone, through the surface that iOS and Android share.
 #![allow(clippy::expect_used)]
-use rusty_gui::{
-    platform::portable::{PortableHost, TouchFeel},
-    *,
-};
+#[path = "common/finger.rs"]
+mod finger;
+use finger::Finger;
+use rusty_gui::{platform::portable::TouchFeel, *};
 use std::{cell::RefCell, rc::Rc};
-
-/// A finger with a clock.
-struct Finger<W: Widget> {
-    app: PortableHost<W>,
-    now: f64,
-    at: (f32, f32),
-}
-impl<W: Widget> Finger<W> {
-    fn new(widget: W, feel: TouchFeel) -> Self {
-        let mut app = PortableHost::new(widget, Theme::default_dark()).with_touch_feel(feel);
-        app.resize(390., 600., 3., true);
-        app.frame();
-        Self {
-            app,
-            now: 1000.,
-            at: (0., 0.),
-        }
-    }
-    fn down(&mut self, x: f32, y: f32) -> i32 {
-        self.at = (x, y);
-        self.app.touch(1, 0, x, y, self.now)
-    }
-    /// Moves in steps of one frame.
-    fn drag(&mut self, dx: f32, dy: f32, frames: u16) {
-        for _ in 0..frames {
-            self.at.0 += dx / f32::from(frames);
-            self.at.1 += dy / f32::from(frames);
-            self.wait(1);
-            self.app.touch(1, 1, self.at.0, self.at.1, self.now);
-        }
-        self.app.frame();
-    }
-    fn up(&mut self) -> i32 {
-        let flags = self.app.touch(1, 2, self.at.0, self.at.1, self.now);
-        self.app.frame();
-        flags
-    }
-    fn wait(&mut self, frames: u16) {
-        for _ in 0..frames {
-            self.now += 16.;
-            self.app.event(0, 0., 0., 16., 0., 0);
-            self.app.frame();
-        }
-    }
-    fn tap(&mut self, x: f32, y: f32) {
-        self.down(x, y);
-        self.wait(2);
-        self.up();
-    }
-    /// Until nothing moves, and how long that took.
-    fn settle(&mut self) -> u16 {
-        for n in 0..600 {
-            let more = self.app.event(0, 0., 0., 16., 0., 0) & 4;
-            self.app.frame();
-            if more == 0 {
-                return n;
-            }
-        }
-        panic!("it never stands still");
-    }
-    /// The words that are drawn, with where they start.
-    fn words(&self) -> Vec<(String, f32, f32)> {
-        let data = self.app.data();
-        let word = |at: usize| data[at..at + 4].try_into().expect("four bytes");
-        let (mut all, mut at) = (vec![], 4);
-        while at < data.len() {
-            if u32::from_le_bytes(word(at)) == 3 {
-                let len = u32::from_le_bytes(word(at + 88)) as usize;
-                let text = String::from_utf8_lossy(&data[at + 96..at + 96 + len]).into_owned();
-                let [x, y] = [24, 28].map(|o| f32::from_le_bytes(word(at + o)));
-                all.push((text, x, y));
-            }
-            at += u32::from_le_bytes(word(at + 4)) as usize;
-        }
-        all
-    }
-    fn place(&self, text: &str) -> Option<f32> {
-        self.words().iter().find(|w| w.0 == text).map(|w| w.2)
-    }
-}
 
 /// A widget at the top of a page that is longer than the screen.
 struct Tall<W>(W);
@@ -210,6 +130,8 @@ fn a_thrown_list_goes_on_slows_down_and_a_touch_only_stops_it() {
         f.wait(20);
         assert_eq!(f.app.host.widget.state().offset_y, stopped, "{feel:?}");
         assert!(log.take().is_empty(), "{feel:?} clicks nothing");
+        // The scroll bar stays a moment and fades. Then nothing asks for frames.
+        f.settle();
         assert_eq!(f.settle(), 0, "{feel:?} asks for no more frames");
     }
 }

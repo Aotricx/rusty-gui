@@ -127,6 +127,7 @@ final class Surface: UIView {
             begin(at: UserDefaults.standard.string(forKey: "route") ?? "")
             rg_init(traitCollection.userInterfaceStyle == .dark ? 1 : 0,
                     UIAccessibility.isReduceMotionEnabled ? 1 : 0)
+            rg_touch_feel(0)
             initialized = true
             watchKeyboard()
             appear()
@@ -248,9 +249,7 @@ final class Surface: UIView {
 
     // Two fingers drawn as a Z leave whatever is open.
     override func accessibilityPerformEscape() -> Bool {
-        let handled = send(.keyDown, text: "Escape")
-        send(.keyUp, text: "Escape")
-        return handled
+        send(.back, a: 3)
     }
 
     // Three fingers move by most of a screen.

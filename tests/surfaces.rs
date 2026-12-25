@@ -391,7 +391,7 @@ fn responsive_details_and_split_view_back() {
     assert_eq!(n.children.len(), 1);
     click(&mut h, n.children[0].children[2].bounds.center());
     assert!(h.widget.showing_detail());
-    assert!(h.audit().is_empty());
+    assert_eq!(h.audit(), []);
     let back = h.layout().children[0].bounds.center();
     click(&mut h, back);
     assert!(!h.widget.showing_detail());

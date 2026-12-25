@@ -147,8 +147,9 @@ impl RowList {
     }
     /// Thin neutral thumb along the right edge.
     pub fn thumb(&self, c: &mut Canvas<'_>, count: usize, h: f32, t: &Theme) {
-        if let Some(r) = self.thumb_rect(count, h, t) {
-            c.fill_rounded_rect(r, CornerRadii::all(t.radii.pill), t.palette.border_strong);
+        let ink = crate::input::marks::thumb(t.palette.border_strong);
+        if let (Some(r), Some(ink)) = (self.thumb_rect(count, h, t), ink) {
+            c.fill_rounded_rect(r, CornerRadii::all(t.radii.pill), ink);
         }
     }
 }

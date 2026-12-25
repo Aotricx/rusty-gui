@@ -13,17 +13,20 @@ use std::{cell::RefCell, rc::Rc};
 
 /// A settled entrance also represents a static, initially open snapshot.
 #[derive(Debug)]
-pub(super) struct Entrance(SpringlessTransition);
+pub(super) struct Entrance(SpringlessTransition, f32);
 impl Entrance {
     pub(super) fn settled() -> Self {
-        Self(SpringlessTransition::new(
-            1.,
-            Pace::Fast,
-            Easing::EaseOutCubic,
-        ))
+        let still = SpringlessTransition::new(1., Pace::Fast, Easing::EaseOutCubic);
+        Self(still, 1.)
     }
     pub(super) fn start(pace: Pace) -> Self {
-        Self(SpringlessTransition::new(0., pace, Easing::EaseOutCubic))
+        let away = SpringlessTransition::new(0., pace, Easing::EaseOutCubic);
+        Self(away, 1.)
+    }
+    /// Goes on from `now` to where it stands, or out again.
+    fn head(&mut self, now: f32, out: bool) {
+        self.0.snap_to(now);
+        self.1 = if out { 0. } else { 1. };
     }
     pub(super) fn progress(&self, c: &UiContext<'_>) -> f32 {
         if c.theme.motion.reduced {
@@ -34,10 +37,10 @@ impl Entrance {
     }
     /// Still on its way in, so the host must keep sending ticks.
     pub(super) fn pending(&self) -> bool {
-        self.0.value() < 1.
+        self.0.value() != self.1
     }
     pub(super) fn prepare(&mut self, ctx: &UiContext<'_>) {
-        self.0.set_target(1., &ctx.theme.motion);
+        self.0.set_target(self.1, &ctx.theme.motion);
     }
     pub(super) fn advance(&mut self, event: &Event, c: &UiContext<'_>) -> EventResponse {
         let before = self.0.value();
@@ -281,11 +284,24 @@ enum Panel {
     Prompt,
 }
 
+/// A sheet that follows the pointer.
+#[derive(Clone, Copy, Debug)]
+struct Pull {
+    from: f32,
+    by: f32,
+    /// The way of the last movement, which tells a flick from a slow pull.
+    step: f32,
+}
+
 /// Modal panel. Lay out using the full viewport and share a stack with child popovers.
 pub struct Dialog {
     layer: Layer,
     slide: Entrance,
     scrim: Entrance,
+    /// A finger or mouse that pulls the panel out by its head.
+    drag: Option<Pull>,
+    /// The panel is on its way out.
+    leaving: bool,
     action_bounds: [Rect; 3],
     kind: Panel,
     size: DialogSize,
@@ -296,6 +312,10 @@ pub struct Dialog {
     dirty: bool,
     guarding: bool,
     result: Option<DialogResult>,
+    /// Own words on the two buttons.
+    words: Option<[String; 2]>,
+    /// What the main button does cannot be taken back.
+    danger: bool,
     viewport: Rect,
     bounds: Rect,
     title_box: Rect,
@@ -323,6 +343,8 @@ impl Dialog {
             layer: Layer::new(),
             slide: Entrance::settled(),
             scrim: Entrance::settled(),
+            drag: None,
+            leaving: false,
             action_bounds: [Rect::ZERO; 3],
             kind: Panel::Dialog,
             size: DialogSize::Md,
@@ -333,6 +355,8 @@ impl Dialog {
             dirty: false,
             guarding: false,
             result: None,
+            words: None,
+            danger: false,
             viewport: Rect::ZERO,
             bounds: Rect::ZERO,
             title_box: Rect::ZERO,
@@ -347,13 +371,19 @@ impl Dialog {
             handle: Rect::ZERO,
             radii: CornerRadii::ZERO,
             text_ids: std::array::from_fn(|_| WidgetId::next()),
-            actions: Self::buttons(Panel::Dialog, false),
+            actions: Self::buttons(Panel::Dialog, false, None, false),
             active: 0,
         }
     }
-    fn buttons(kind: Panel, guard: bool) -> [Button; 3] {
+    fn relabel(&mut self) {
+        let words = self.words.as_ref();
+        self.actions = Self::buttons(self.kind, self.guarding, words, self.danger);
+    }
+    fn buttons(kind: Panel, guard: bool, words: Option<&[String; 2]>, danger: bool) -> [Button; 3] {
         let (secondary, primary) = if guard {
             ("Keep editing", "Discard")
+        } else if let Some([secondary, primary]) = words {
+            (secondary.as_str(), primary.as_str())
         } else if kind == Panel::Prompt {
             ("Decline", "Allow")
         } else {
@@ -361,7 +391,7 @@ impl Dialog {
         };
         [
             Button::new(secondary),
-            Button::new(primary).with_variant(if guard {
+            Button::new(primary).with_variant(if guard || danger {
                 ButtonVariant::Danger
             } else {
                 ButtonVariant::Primary
@@ -373,6 +403,21 @@ impl Dialog {
     #[must_use]
     pub fn with_size(mut self, size: DialogSize) -> Self {
         self.size = size;
+        self
+    }
+    /// Puts own words on the buttons, such as "Keep" and "Delete". The second one is the main
+    /// button and gives [`DialogResult::Confirmed`].
+    #[must_use]
+    pub fn with_actions(mut self, cancel: impl Into<String>, confirm: impl Into<String>) -> Self {
+        self.words = Some([cancel.into(), confirm.into()]);
+        self.relabel();
+        self
+    }
+    /// Marks the main button as one that destroys something.
+    #[must_use]
+    pub fn with_danger(mut self) -> Self {
+        self.danger = true;
+        self.relabel();
         self
     }
     /// Adds supporting text below the heading.
@@ -418,7 +463,7 @@ impl Dialog {
         self.scroll = 0.;
         self.result = None;
         self.active = if self.kind == Panel::Prompt { 0 } else { 1 };
-        self.actions = Self::buttons(self.kind, false);
+        self.relabel();
         self.register();
     }
     /// Opens even on first use with motion. Merge the returned response into the host event.
@@ -445,8 +490,14 @@ impl Dialog {
         let remaining = 1. - self.slide.progress(ctx);
         let s = ctx.theme.spacing;
         match self.kind {
-            Panel::Sheet(SheetSide::Right) => Point::new(self.bounds.width * remaining, 0.),
-            Panel::Sheet(SheetSide::Bottom) => Point::new(0., self.bounds.height * remaining),
+            Panel::Sheet(SheetSide::Right) => {
+                let pulled = self.drag.map_or(0., |d| d.by);
+                Point::new(self.bounds.width * remaining + pulled, 0.)
+            }
+            Panel::Sheet(SheetSide::Bottom) => {
+                let pulled = self.drag.map_or(0., |d| d.by);
+                Point::new(0., self.bounds.height * remaining + pulled)
+            }
             Panel::Dialog => Point::new(0., s.s2 * remaining),
             Panel::Prompt => Point::new(0., s.s1_5 * remaining),
         }
@@ -480,6 +531,8 @@ impl Dialog {
         self.layer.remove();
         self.slide = Entrance::settled();
         self.scrim = Entrance::settled();
+        self.drag = None;
+        self.leaving = false;
         self.open = false;
         self.scroll = 0.;
         self.guarding = false;
@@ -497,7 +550,7 @@ impl Dialog {
     fn choose(&mut self, index: usize, ctx: &UiContext<'_>) {
         if (index == 2 && self.dirty) || (self.guarding && index == 0) {
             self.guarding = !self.guarding;
-            self.actions = Self::buttons(self.kind, self.guarding);
+            self.relabel();
             self.active = 0;
             self.scroll = 0.;
             self.layout(self.viewport, ctx);
@@ -859,8 +912,27 @@ impl Widget for Dialog {
         if !self.open {
             return EventResponse::IGNORED;
         }
-        let moving = self.slide.0.value() < 1.;
+        let moving = self.slide.0.value() < 1. || self.drag.is_some();
         let motion = self.advance(e, ctx);
+        if self.leaving {
+            if self.slide.pending() && !ctx.theme.motion.reduced {
+                return EventResponse {
+                    handled: !matches!(e, Event::Tick { .. }),
+                    ..motion
+                };
+            }
+            self.leaving = false;
+            self.choose(2, ctx);
+            if self.open {
+                self.slide.head(0., false);
+                self.scrim.head(0., false);
+            }
+            return EventResponse {
+                release_focus: !self.open,
+                request_tick: self.open,
+                ..EventResponse::HANDLED_REPAINT
+            };
+        }
         if moving && !matches!(e, Event::Tick { .. }) {
             self.position_actions(Point::ZERO, ctx);
         }
@@ -868,7 +940,7 @@ impl Widget for Dialog {
         if !self.open {
             return response;
         }
-        if moving {
+        if moving || self.drag.is_some() {
             self.position_actions(self.offset(ctx), ctx);
         }
         response.merge(motion)
@@ -922,6 +994,9 @@ impl Dialog {
                 ..EventResponse::HANDLED_REPAINT
             };
         }
+        if let Some(response) = self.pull(e, ctx) {
+            return response;
+        }
         let mut response = EventResponse::IGNORED;
         for i in 0..count {
             let button = &mut self.actions[i];
@@ -947,6 +1022,64 @@ impl Dialog {
         }
         response
     }
+    /// The part of a sheet it is pulled out by: what is above its content.
+    fn head(&self) -> Rect {
+        let b = self.bounds;
+        let bottom = self.title_box.bottom().max(self.handle.bottom());
+        Rect::new(b.x, b.y, b.width, (bottom - b.y).max(0.))
+    }
+    fn pull(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
+        let along = |p: Point| match self.kind {
+            Panel::Sheet(SheetSide::Right) => Some((p.x, self.bounds.width)),
+            Panel::Sheet(SheetSide::Bottom) => Some((p.y, self.bounds.height)),
+            _ => None,
+        };
+        match *e {
+            Event::PointerDown {
+                pos,
+                button: crate::MouseButton::Left,
+                ..
+            } if self.head().contains_half_open(pos)
+                && !self.action_bounds[2].contains_half_open(pos) =>
+            {
+                let (from, _) = along(pos)?;
+                self.drag = Some(Pull {
+                    from,
+                    by: 0.,
+                    step: 0.,
+                });
+                Some(EventResponse::HANDLED_REPAINT)
+            }
+            Event::PointerMove(pos) => {
+                let (at, _) = along(pos)?;
+                let drag = self.drag.as_mut()?;
+                let by = (at - drag.from).max(0.);
+                drag.step = by - drag.by;
+                drag.by = by;
+                Some(EventResponse::HANDLED_REPAINT)
+            }
+            Event::PointerUp { pos, .. } => {
+                let drag = self.drag.take()?;
+                let (_, size) = along(pos)?;
+                let flung = drag.step > ctx.theme.spacing.s2;
+                let out = drag.by > size * 0.3 || (flung && drag.by > ctx.theme.spacing.s6);
+                self.slide.head(1. - drag.by / size.max(1.), out);
+                self.scrim.head(1., out);
+                self.leaving = out;
+                Some(EventResponse {
+                    request_tick: true,
+                    ..EventResponse::HANDLED_REPAINT
+                })
+            }
+            Event::FocusLost => {
+                let drag = self.drag.take()?;
+                let (_, size) = along(Point::ZERO)?;
+                self.slide.head(1. - drag.by / size.max(1.), false);
+                None
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Modal drawer with a fixed header and actions.
@@ -964,6 +1097,16 @@ impl Sheet {
     pub fn with_body(mut self, body: impl Into<String>) -> Self {
         self.0.body = body.into();
         self
+    }
+    /// Puts own words on the buttons, see [`Dialog::with_actions`].
+    #[must_use]
+    pub fn with_actions(self, cancel: impl Into<String>, confirm: impl Into<String>) -> Self {
+        Self(self.0.with_actions(cancel, confirm))
+    }
+    /// Marks the main button as one that destroys something.
+    #[must_use]
+    pub fn with_danger(self) -> Self {
+        Self(self.0.with_danger())
     }
     /// Available content rectangle between header and footer.
     #[must_use]

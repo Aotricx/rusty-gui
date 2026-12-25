@@ -465,7 +465,8 @@ impl<W: Widget> Scrollable<W> {
             Step::Move { drag, to, start } => self.drag_to(drag, to, start, c),
             Step::Tap(press) => {
                 let response = press.replay(|e| self.route(e, c));
-                if self.pressed {
+                // A finger does not aim at a bar.
+                if self.pressed || crate::input::marks::finger() {
                     return response;
                 }
                 // Nothing lies below: the view moves to that place.

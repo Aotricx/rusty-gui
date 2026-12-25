@@ -26,6 +26,7 @@ macro_rules! choice {
             label: String,
             checked: bool,
             mixed: bool,
+            trailing: bool,
             $($slide: Animated<f32>,)?
         }
         impl $name {
@@ -37,6 +38,7 @@ macro_rules! choice {
                     label: label.into(),
                     checked: false,
                     mixed: false,
+                    trailing: false,
                     $($slide: fast_animation(0.),)?
                 }
             }
@@ -90,7 +92,7 @@ macro_rules! choice {
                     Kind::$kind,
                     &self.label,
                     position,
-                    self.mixed,
+                    (self.mixed, self.trailing),
                 );
             }
             fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
@@ -160,6 +162,12 @@ checked!(Checkbox);
 checked!(Switch, slide);
 
 impl Switch {
+    /// Puts the words first and the switch at the far end, as in a list of settings.
+    #[must_use]
+    pub fn with_trailing(mut self) -> Self {
+        self.trailing = true;
+        self
+    }
     /// Whether the switch is on, independent of the visual thumb position.
     #[must_use]
     pub fn is_on(&self) -> bool {
@@ -204,8 +212,12 @@ impl Radio {
 
 fn indicator_size(kind: Kind, ctx: &UiContext<'_>) -> Size {
     let h = ctx.theme.control_heights;
-    let d = h.lg * 0.5;
-    Size::new(if kind == Kind::Switch { h.md } else { d }, d)
+    let (d, wide) = if ctx.compact {
+        (h.xs, h.touch)
+    } else {
+        (h.lg * 0.5, h.md)
+    };
+    Size::new(if kind == Kind::Switch { wide } else { d }, d)
 }
 
 fn colors(state: &Control, ctx: &UiContext<'_>) -> (crate::Color, crate::Color) {
@@ -228,7 +240,7 @@ fn paint_choice(
     kind: Kind,
     text: &str,
     position: f32,
-    mixed: bool,
+    (mixed, trailing): (bool, bool),
 ) {
     let t = ctx.theme;
     let p = &t.palette;
@@ -243,6 +255,8 @@ fn paint_choice(
     let size = indicator_size(kind, ctx);
     let x = if text.is_empty() {
         r.center().x - size.width * 0.5
+    } else if trailing {
+        r.right() - size.width - t.spacing.s0_5
     } else {
         r.x + gap
     };
@@ -298,10 +312,14 @@ fn paint_choice(
         }
         _ => {}
     }
-    let start = mark.right() + gap;
+    let (start, end) = if trailing {
+        (r.x, mark.x - gap)
+    } else {
+        (mark.right() + gap, r.right() - gap)
+    };
     label(
         c,
-        Rect::new(start, r.y, r.right() - start - gap, r.height),
+        Rect::new(start, r.y, end - start, r.height),
         text,
         copy_size(ctx),
         ink,

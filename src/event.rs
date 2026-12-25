@@ -216,7 +216,8 @@ pub enum ImeEvent {
 
 impl Event {
     /// Logical window position carried by pointer-addressed events (move, press, release,
-    /// scroll, multi-click, context menu and file drop), or `None` for the rest.
+    /// scroll and its phases, pinch, turn, held finger, multi-click, context menu and file drop),
+    /// or `None` for the rest.
     #[must_use]
     pub fn pointer_position(&self) -> Option<Point> {
         match *self {
@@ -224,6 +225,11 @@ impl Event {
             | Self::PointerDown { pos, .. }
             | Self::PointerUp { pos, .. }
             | Self::Scroll { pos, .. }
+            | Self::ScrollPhase { pos, .. }
+            | Self::Magnify { pos, .. }
+            | Self::Rotate { pos, .. }
+            | Self::SmartMagnify { pos }
+            | Self::LongPress { pos }
             | Self::MultiClick { pos, .. }
             | Self::ContextMenu { pos }
             | Self::FileDrop { pos, .. } => Some(pos),

@@ -366,17 +366,36 @@ impl PromptInput {
     fn slot_row_height(ctx: &UiContext<'_>) -> f32 {
         Self::side(ctx)
     }
+    /// Whether the button stands beside the text, as on a phone, where nothing else needs the row
+    /// below it.
+    fn beside(&self, ctx: &UiContext<'_>) -> bool {
+        ctx.compact && self.slots.is_empty() && self.limit.is_none()
+    }
+    fn editor_width(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        if self.beside(ctx) {
+            (width - Self::side(ctx) - gap(ctx)).max(0.)
+        } else {
+            width
+        }
+    }
+    fn total(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        let (s2, side) = (ctx.theme.spacing.s2, Self::slot_row_height(ctx));
+        let chips = self.chips_height(width, ctx);
+        let top = if chips > 0. { chips + s2 } else { 0. };
+        let text = self.editor_height(ctx);
+        if self.beside(ctx) {
+            top + text.max(side)
+        } else {
+            top + text + s2 + side
+        }
+    }
 
     /// Height required at `width` for the current draft, chips and toolbar.
     pub fn fit(&mut self, width: f32, ctx: &UiContext<'_>) -> f32 {
         // Reflow the editor at its final width so its content height is current.
-        let s = ctx.theme.spacing;
-        let chips = self.chips_height(width, ctx);
-        let probe = Rect::new(0., 0., width, Self::side(ctx));
+        let probe = Rect::new(0., 0., self.editor_width(width, ctx), Self::side(ctx));
         self.editor.layout(probe, ctx);
-        let eh = self.editor_height(ctx);
-        let top = if chips > 0. { chips + s.s2 } else { 0. };
-        self.height = top + eh + s.s2 + Self::slot_row_height(ctx);
+        self.height = self.total(width, ctx);
         self.height
     }
 }
@@ -392,10 +411,7 @@ impl Widget for PromptInput {
         } else {
             s.s8 * 14.
         };
-        let chips = self.chips_height(width, ctx);
-        let top = if chips > 0. { chips + s.s2 } else { 0. };
-        let h = top + self.editor_height(ctx) + s.s2 + Self::slot_row_height(ctx);
-        c.constrain(Size::new(width, h))
+        c.constrain(Size::new(width, self.total(width, ctx)))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -422,16 +438,21 @@ impl Widget for PromptInput {
         }
         // Editor (auto-grow: reflow once more when the height changed).
         let mut eh = self.editor_height(ctx);
-        let mut er = Rect::new(r.x, y, r.width, eh);
+        let ew = self.editor_width(r.width, ctx);
+        let mut er = Rect::new(r.x, y, ew, eh);
         let mut enode = self.editor.layout(er, &self.item_ctx(ctx, Item::Editor));
         let want = self.editor_height(ctx);
         if (want - eh).abs() > 0.5 {
             eh = want;
-            er = Rect::new(r.x, y, r.width, eh);
+            er = Rect::new(r.x, y, ew, eh);
             enode = self.editor.layout(er, &self.item_ctx(ctx, Item::Editor));
         }
         self.editor_rect = er;
-        y = er.bottom() + s.s2;
+        y = if self.beside(ctx) {
+            er.bottom().max(y + side) - side
+        } else {
+            er.bottom() + s.s2
+        };
         // Toolbar row.
         let row_h = Self::slot_row_height(ctx);
         let send = Rect::new(r.right() - side, y, side, side);

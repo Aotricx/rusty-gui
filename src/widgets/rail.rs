@@ -5,6 +5,8 @@
 //! held until it shows what it is: once it travels it drags the thumb, and released in place it
 //! is a tap for the control below. Only a mouse on the painted line works the bar at once.
 
+use std::cell::Cell;
+
 use crate::{
     CornerRadii, Event, EventResponse, Insets, Modifiers, MouseButton, Point, Rect, UiContext,
     input::GestureConfig, layout_engine::ScrollbarGeometry,
@@ -91,6 +93,8 @@ pub(super) enum Step {
 pub(super) struct Rail {
     drag: Option<Drag>,
     press: Option<Press>,
+    /// Where the thumbs were when nothing scrolled, so that only the ones that moved show.
+    rest: Cell<[Rect; 2]>,
 }
 
 /// The visible line of a bar inside its rail `r`.
@@ -135,7 +139,8 @@ pub(super) fn covers(bars: &Bars, pos: Point, c: &UiContext<'_>) -> bool {
 impl Rail {
     /// Forgets a press or drag.
     pub(super) fn reset(&mut self) {
-        *self = Self::default();
+        self.drag = None;
+        self.press = None;
     }
 
     /// Whether a thumb is in hand.
@@ -235,6 +240,9 @@ impl Rail {
 
     /// Paints the lines of the bars. The thumb in hand is darker.
     pub(super) fn paint(&self, canvas: &mut crate::Canvas<'_>, bars: &Bars, c: &UiContext<'_>) {
+        if let Some(shown) = crate::input::marks::bars() {
+            return self.paint_moving(canvas, bars, shown, c);
+        }
         let t = c.theme;
         let thin = t.spacing.s2;
         let radius = CornerRadii::all(thin * 0.5);
@@ -254,6 +262,49 @@ impl Rail {
                 } else {
                     t.palette.muted
                 },
+            );
+        }
+    }
+
+    /// Under a finger a bar only tells the place: a thin line, and only while the view moves.
+    fn paint_moving(
+        &self,
+        canvas: &mut crate::Canvas<'_>,
+        bars: &Bars,
+        shown: f32,
+        c: &UiContext<'_>,
+    ) {
+        let now = bars.map(|bar| bar.map_or(Rect::ZERO, |b| b.thumb));
+        if shown <= 0. {
+            self.rest.set(now);
+            return;
+        }
+        let (s, before) = (c.theme.spacing, self.rest.get());
+        for (i, vertical) in [true, false].into_iter().enumerate() {
+            if now[i] == before[i] || now[i].is_empty() {
+                continue;
+            }
+            let wide = line(now[i], vertical, s.s1 + s.s0_5);
+            let (across, along) = (s.s0_5, s.s1);
+            let thumb = wide.inset(if vertical {
+                Insets {
+                    top: along,
+                    right: across,
+                    bottom: along,
+                    left: 0.,
+                }
+            } else {
+                Insets {
+                    top: 0.,
+                    right: along,
+                    bottom: across,
+                    left: along,
+                }
+            });
+            canvas.fill_rounded_rect(
+                thumb,
+                CornerRadii::all(c.theme.radii.pill),
+                c.theme.palette.muted.with_alpha(shown),
             );
         }
     }

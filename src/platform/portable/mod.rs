@@ -1,5 +1,6 @@
 //! Portable scene and input bridge for browser, Android, and UIKit hosts.
 //! The application and its drawing surfaces belong to the platform UI thread.
+mod back;
 pub(crate) mod calls;
 mod exports;
 mod scene;
@@ -290,6 +291,9 @@ pub struct PortableHost<W: Widget> {
     preference: super::motion::MotionPreference,
     reduced: fn(&mut W, bool),
     appearance: Option<fn(&mut W, Appearance) -> Theme>,
+    save: Option<fn(&mut W) -> String>,
+    restore: Option<fn(&mut W, &str)>,
+    saved: String,
     touch: touch::Touch,
     safe: Insets,
     keyboard: f32,
@@ -327,6 +331,9 @@ impl<W: Widget> PortableHost<W> {
             clip: String::new(),
             reduced: |_, _| {},
             appearance: None,
+            save: None,
+            restore: None,
+            saved: String::new(),
             touch: touch::Touch::default(),
             safe: Insets::ZERO,
             keyboard: 0.,
@@ -344,6 +351,31 @@ impl<W: Widget> PortableHost<W> {
     pub fn on_appearance(mut self, callback: fn(&mut W, Appearance) -> Theme) -> Self {
         self.appearance = Some(callback);
         self
+    }
+    /// Keeps the place of the person. A phone ends an app that nobody looks at whenever it needs the
+    /// memory, and nobody notices as long as the app opens where it was: the same page, and what
+    /// was typed but not sent. `save` puts that into words of its own, up to 64 KiB, and `restore`
+    /// gets them before the first frame of the next start.
+    ///
+    /// The system keeps them unencrypted, so leave out what is secret.
+    #[must_use]
+    pub fn on_save(mut self, save: fn(&mut W) -> String, restore: fn(&mut W, &str)) -> Self {
+        (self.save, self.restore) = (Some(save), Some(restore));
+        self
+    }
+    /// Asks the application for the words that bring it back here. Empty without
+    /// [`Self::on_save`].
+    pub fn save(&mut self) -> &str {
+        let widget = &mut self.host.widget;
+        self.saved = self.save.map(|save| save(widget)).unwrap_or_default();
+        if self.saved.len() > 64 << 10 {
+            self.saved.clear();
+        }
+        &self.saved
+    }
+    /// What [`Self::save`] answered last.
+    pub fn saved(&self) -> &[u8] {
+        self.saved.as_bytes()
     }
     /// Lets the application draw on the whole screen, under the status bar and down to the lower
     /// edge. It keeps its controls clear of them with [`safe_area`](crate::overlay::safe_area).
@@ -587,6 +619,18 @@ impl<W: Widget> PortableHost<W> {
                 self.access_dirty = true;
                 self.host.perform_accessibility_action(id, &action)
             }
+            36 => {
+                if let Some(restore) = self.restore {
+                    restore(&mut self.host.widget, &text);
+                }
+                EventResponse::HANDLED_REPAINT
+            }
+            35 => self.go_back(match a as i32 {
+                0 => BackPhase::Began,
+                1 => BackPhase::Moved(b.clamp(0., 1.)),
+                2 => BackPhase::Cancelled,
+                _ => BackPhase::Done,
+            }),
             33 => {
                 let now = Appearance {
                     dark: a != 0.,
@@ -746,8 +790,9 @@ impl<W: Widget> PortableHost<W> {
             return self.flags();
         }
         self.surround();
-        let ((scene, changed), marks) =
-            crate::input::marks::collect(|| self.host.record_with_changes());
+        let ((scene, changed), marks) = crate::input::marks::with_bars(self.touch.bars(), || {
+            crate::input::marks::collect(|| self.host.record_with_changes())
+        });
         self.touch_marks(marks);
         let view = self.host.viewport();
         let above = (self.touch).paint(view.size(), self.host.scale_factor, &self.host.theme);

@@ -6,7 +6,7 @@ enum Input: Int32 {
     case blur, focus, activate, setText, context, multiClick, reduceMotion
     case focusNode, magnify, paste, copy, cut, increment, decrement
     case wake = 28, pastePiece, answer
-    case hold = 32, appearance, select
+    case hold = 32, appearance, select, back
 }
 
 // Whether a hardware key press belongs to the text system rather than to Rust first. Control

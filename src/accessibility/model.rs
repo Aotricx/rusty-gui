@@ -252,6 +252,8 @@ pub enum AccessActionKind {
     ScrollIntoView,
     /// Open the context menu.
     ShowMenu,
+    /// Leave the page for the one before.
+    Back,
 }
 
 /// A request from assistive technology.
@@ -281,6 +283,22 @@ pub enum AccessAction {
     ScrollIntoView,
     /// Show the context menu.
     ShowMenu,
+    /// Leave the page for the one before. A phone sends this for its back gesture too, to the
+    /// innermost node that declares [`AccessActionKind::Back`].
+    Back(BackPhase),
+}
+
+/// Where a gesture that goes back stands. One without a gesture is only [`Self::Done`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BackPhase {
+    /// A finger came in from the edge.
+    Began,
+    /// How far it is, from 0 to 1. The page shows what lies behind it.
+    Moved(f32),
+    /// The finger went back. The page stays.
+    Cancelled,
+    /// Leave the page.
+    Done,
 }
 
 impl AccessAction {
@@ -299,6 +317,7 @@ impl AccessAction {
             Self::Collapse => AccessActionKind::Collapse,
             Self::ScrollIntoView => AccessActionKind::ScrollIntoView,
             Self::ShowMenu => AccessActionKind::ShowMenu,
+            Self::Back(_) => AccessActionKind::Back,
         }
     }
 }

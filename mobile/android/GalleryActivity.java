@@ -48,11 +48,6 @@ public final class GalleryActivity extends Activity {
         setContentView(root);
         host.requestFocus();
         host.appear();
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                () -> { if (!host.key(Native.KEY_DOWN, "Escape", 0)) finish(); });
-        }
     }
 
     // The page moves with the keyboard, frame by frame.
@@ -138,6 +133,6 @@ public final class GalleryActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (!host.key(Native.KEY_DOWN, "Escape", 0)) super.onBackPressed();
+        if (!host.back.go()) super.onBackPressed();
     }
 }
