@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Dictation on a phone.** In a browser the words a phone hears and then corrects stand in the text once. Each correction used to write the whole sentence again.
 - **AES-128-GCM.** `crypto::{aes128_gcm_seal, aes128_gcm_open}`, for formats that prescribe a key of 128 bits such as Web Push.
 - **A closed lid on Linux.** `platform::power::KeepAwake::acquire_lid` keeps a laptop running with its lid closed where logind allows it. macOS and Windows refuse it with the reason.
 - **Mains or battery.** `platform::power::supply` tells whether the computer runs on its battery and how much is left, on macOS, Linux and Windows.

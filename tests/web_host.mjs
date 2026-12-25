@@ -67,7 +67,10 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         rg_cursor:()=>0,
         rg_buffer(n){length=n;return 8;},
         rg_clip:()=>1<<21,rg_clip_size:()=>clip,
-        rg_event(kind,x,y,a,b,mods){events.push({kind,mods,length});length=0;return reply(kind);},
+        rg_event(kind,x,y,a,b,mods){
+            const text=new TextDecoder().decode(new Uint8Array(memory.buffer,8,length));
+            events.push({kind,mods,length,text});length=0;return reply(kind);
+        },
         ...extra
     };
     const setClip=text=>{
@@ -123,6 +126,47 @@ test('a widget copy during a press reaches the system clipboard', async t => {
     f.setClip('from a button');
     f.press('Enter');
     assert.deepEqual(f.written,['from a button']);
+});
+
+// Speech arrives as whole words, and a phone changes the last ones as it understands more.
+test('words a phone hears and then changes stand in the text once', async t => {
+    const f=await fixture(t), e=f.editor;
+    let words='';
+    const read=()=>{
+        for(const event of f.events.splice(0)){
+            if(event.kind===9)words+=event.text;
+            if(event.kind===7&&event.text==='Backspace')words=words.slice(0,-1);
+        }
+        return words;
+    };
+    const insert=(data,whole)=>{
+        let kept=true;
+        e.handlers.beforeinput({inputType:'insertText',data,cancelable:true,preventDefault(){kept=false;}});
+        if(!kept)return;
+        e.value=whole;
+        e.handlers.input({});
+    };
+    e.value='';
+    insert('Fix the','Fix the');
+    assert.equal(read(),'Fix the');
+    insert('Fix the parse','Fix the parse');
+    insert('Fix the parser','Fix the parser');
+    insert('.','Fix the parser.');
+    assert.equal(read(),'Fix the parser.');
+    // The phone takes a word back before it puts the right one there.
+    e.handlers.beforeinput({inputType:'deleteContentBackward',cancelable:true,preventDefault(){assert.fail('the phone deletes it');}});
+    e.value='Fix the ';
+    e.handlers.input({});
+    insert('parsers','Fix the parsers');
+    assert.equal(read(),'Fix the parsers');
+    // A key, a finger or leaving the page ends it: the text may be elsewhere now.
+    f.press(' ');
+    assert.equal(e.value,'');
+    insert('a','a');
+    assert.equal(read(),'Fix the parsers a');
+    insert('later words','later words');
+    f.surface.handlers.focusout({relatedTarget:null});
+    assert.equal(e.value,'');
 });
 
 test('the hidden editor never capitalises or corrects', async t => {
