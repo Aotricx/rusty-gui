@@ -342,6 +342,10 @@ impl Touch {
     }
     /// How fast the text scrolls because a handle is held at the rim of its area.
     fn rim(&self) -> f32 {
+        // A word near an edge is taken as it is. Only a finger on its way wants more of the page.
+        if !self.moved {
+            return 0.;
+        }
         let (Some((view, ..)), Some(f)) = (self.under.scrolls.first(), self.fingers.first()) else {
             return 0.;
         };
@@ -1217,10 +1221,11 @@ impl<W: Widget> PortableHost<W> {
             Mode::Held => {
                 // One that selects text by itself gets the menu for it.
                 self.touch.menu = !self.touch.moved;
+                self.dirty = true;
                 if self.touch.moved || taken {
                     self.put(3, if taken { OUTSIDE } else { p }, 0., 0.);
-                    self.put(1, OUTSIDE, 0., 0.);
                 }
+                self.put(1, OUTSIDE, 0., 0.);
             }
             Mode::Caret | Mode::Word | Mode::Handle => {
                 if mode != Mode::Caret {
@@ -1420,16 +1425,18 @@ impl<W: Widget> PortableHost<W> {
         self.raw(id, TouchPhase::Cancelled, p);
         self.cancel_press();
         self.touch.mode = Mode::Done;
-        if self.deliver(&Event::LongPress { pos: aim }) & 1 != 0 {
+        self.put(1, aim, 0., 0.);
+        // Text is selected in one way everywhere, also where a widget has its own for a held finger.
+        let words = self.host.cursor() == CursorIcon::Text;
+        if !words && self.deliver(&Event::LongPress { pos: aim }) & 1 != 0 {
             haptic(Haptic::Pickup);
             self.touch.marked = true;
             self.touch.moved = false;
             self.touch.mode = Mode::Held;
             return;
         }
-        self.put(1, aim, 0., 0.);
         let link = self.touch.under.link && self.host.cursor() == CursorIcon::Pointer;
-        let text = link || self.touch.under.editor || self.host.cursor() == CursorIcon::Text;
+        let text = link || self.touch.under.editor || words;
         let editor = self.touch.under.editor;
         if !editor && self.put(18, aim, 0., 0.) {
             haptic(Haptic::Pickup);

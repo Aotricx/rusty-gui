@@ -10,8 +10,11 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-/// Passive desktop hint. Supply the target's rectangle to layout and forward
-/// pointer moves. Focus can follow a separate control via [Self::with_target].
+/// How long a hint stays that a held finger asked for.
+const HELD_MS: f32 = 2500.;
+
+/// Passive hint for a resting pointer, the keyboard focus or a held finger. Supply the target's
+/// rectangle to layout and forward pointer moves, long presses and ticks. Focus can follow a separate control via [Self::with_target].
 pub struct Tooltip {
     entrance: Entrance,
     layer: Layer,
@@ -21,6 +24,8 @@ pub struct Tooltip {
     anchor: Rect,
     popup: Option<Rect>,
     hovered: bool,
+    /// What is left of the time after a long press.
+    held: f32,
 }
 impl Tooltip {
     /// Creates a hidden tooltip.
@@ -35,6 +40,7 @@ impl Tooltip {
             anchor: Rect::ZERO,
             popup: None,
             hovered: false,
+            held: 0.,
         }
     }
     /// Binds visibility to the focused state of this target.
@@ -62,8 +68,8 @@ impl Tooltip {
         if ctx.compact {
             self.hovered = false
         }
-        if !ctx.compact && (self.hovered || ctx.is_focus_visible(self.target.unwrap_or(self.id())))
-        {
+        let pointed = self.hovered || ctx.is_focus_visible(self.target.unwrap_or(self.id()));
+        if self.held > 0. || !ctx.compact && pointed {
             let size = self.measure(Constraints::loose(Size::new(f32::MAX, f32::MAX)), ctx);
             let popup = place(
                 self.anchor,
@@ -85,6 +91,9 @@ impl Tooltip {
 impl Widget for Tooltip {
     fn id(&self) -> WidgetId {
         self.layer.id
+    }
+    fn wants_tick(&self) -> bool {
+        self.held > 0.
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
@@ -112,9 +121,6 @@ impl Widget for Tooltip {
         .with_contrast(p.text, p.surface_overlay, false)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        if ctx.compact {
-            return;
-        }
         if let Some(r) = self.popup {
             self.entrance
                 .paint_popup(c, self.anchor, r, ctx, |c, delta| {
@@ -134,9 +140,18 @@ impl Widget for Tooltip {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let old = self.popup;
+        let pressed = matches!(e, Event::LongPress { pos } if self.anchor.contains_half_open(*pos));
         match e {
             Event::PointerMove(pos) => self.hovered = self.anchor.contains_half_open(*pos),
-            Event::FocusLost => self.hovered = false,
+            Event::FocusLost => {
+                self.hovered = false;
+                self.held = 0.;
+            }
+            Event::LongPress { .. } if pressed => self.held = HELD_MS,
+            Event::PointerDown { .. } | Event::Scroll { .. } | Event::KeyDown { .. } => {
+                self.held = 0.;
+            }
+            Event::Tick { dt_ms } => self.held = (self.held - dt_ms).max(0.),
             _ => {}
         }
         if matches!(e, Event::FocusLost) {
@@ -148,7 +163,9 @@ impl Widget for Tooltip {
             self.refresh(ctx)
         }
         let mut response = EventResponse {
+            handled: pressed,
             needs_repaint: old != self.popup,
+            request_tick: self.held > 0.,
             ..EventResponse::IGNORED
         };
         if self.is_visible() {

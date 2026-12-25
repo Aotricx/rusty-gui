@@ -282,6 +282,18 @@ fn passive_tooltip_hover_focus_and_touch() {
     c.compact = true;
     t.layout(r, &c);
     assert!(!t.is_visible());
+    // A finger holds on to it instead, and has time to read when it left.
+    let held = Event::LongPress { pos: r.center() };
+    assert!(t.handle_event(&held, &c).handled && t.is_visible());
+    t.handle_event(&Event::PointerMove(Point::new(-1., -1.)), &c);
+    t.handle_event(&Event::Tick { dt_ms: 2000. }, &c);
+    assert!(t.is_visible() && t.wants_tick());
+    t.handle_event(&Event::Tick { dt_ms: 600. }, &c);
+    assert!(!t.is_visible() && !t.wants_tick());
+    assert!(
+        !t.handle_event(&Event::LongPress { pos: Point::ZERO }, &c)
+            .handled
+    );
 }
 fn date(s: &str) -> SimpleDate {
     SimpleDate::parse_iso(s).unwrap_or_else(|| panic!("invalid fixture {s}"))

@@ -1,5 +1,7 @@
 //! The PDF view as a person uses it. The documents and the reader are the real ones, but the reader
 //! works on this thread, so nothing waits for a clock.
+#[path = "common/finger.rs"]
+mod finger;
 use rusty_gui::{
     clipboard::{Clipboard, MemoryClipboard},
     error::ClipboardError,
@@ -532,4 +534,47 @@ fn the_reader_opens_reads_draws_and_searches() {
         }
     }
     assert_eq!(found, Some(4));
+}
+
+#[test]
+fn a_held_finger_takes_a_word_drags_on_and_gets_the_menu_to_copy() {
+    let board = Board::default();
+    let view = PdfView::new(Desk::new(SAMPLE)).with_clipboard(board.clone());
+    let mut f = finger::Finger::new(view, platform::portable::TouchFeel::Ios);
+    f.wait(20);
+    let mut found = None;
+    'all: for y in (60..590).step_by(8) {
+        for x in (30..360).step_by(16) {
+            f.down(x as f32, y as f32);
+            f.wait(40);
+            if !f.app.host.widget.selected_text().is_empty() {
+                found = Some((x as f32, y as f32));
+                break 'all;
+            }
+            f.up();
+        }
+    }
+    assert!(found.is_some(), "the first page has words");
+    let (x, y) = found.expect("a word");
+    let word = f.app.host.widget.selected_text();
+    assert!(!word.contains(' '), "{word}");
+    // The finger goes on over the words beside it.
+    f.drag(150., 0., 10);
+    let more = f.app.host.widget.selected_text();
+    assert!(more.len() > word.len(), "{word}: {more}");
+    f.up();
+    assert_eq!(f.app.touch_info(0) as i32 & 1, 1, "the menu of the system");
+    f.app.event(24, 0., 0., 0., 0., 0);
+    assert_eq!(board.text(), more);
+    // The handle at the end takes it back.
+    let end = [1, 2, 3, 4].map(|n| f.app.touch_info(n));
+    f.down(end[0] + end[2], end[1] + end[3]);
+    f.wait(2);
+    f.drag(x + 20. - end[0] - end[2], y - end[1] - end[3] * 0.5, 10);
+    f.up();
+    let less = f.app.host.widget.selected_text();
+    assert!(
+        less.len() < more.len() && !less.is_empty(),
+        "{more}: {less}"
+    );
 }

@@ -1438,7 +1438,7 @@ impl PdfView {
                     ..waiting()
                 })
             }
-            Event::LongPress { pos } if view.contains_half_open(pos) => {
+            Event::LongPress { pos } if view.contains_half_open(pos) && self.on_text(pos) => {
                 self.choose(pos, Unit::Word);
                 self.pressed_link = None;
                 Some(waiting())
