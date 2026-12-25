@@ -34,7 +34,7 @@ fn public_widgets_accept_the_portable_host() {
         SegmentedControl, ProgressBar, Slider, Svg, Table, DocumentTabs, Tabs, Terminal,
         Text, TextEditor, TextBox, ThemeSelector, Themer<Text>, Checkbox, Radio, Switch, Tooltip,
         Transition, VerticalSlider, VirtualList, ControlBar, ThreadSidebar, ChangeReview,
-        AgentPointer, DesktopView, FilePreview, FileCollection, FileBrowser,
+        AgentPointer, DesktopView, FilePreview, MediaPlayer, PdfView, FileCollection, FileBrowser,
         ActionStrip, BalancedGrid, CodeEditor, CommitGraph, DiffView, RichTextEditor, TitleBar,
     );
 }

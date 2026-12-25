@@ -2845,6 +2845,13 @@ impl DiagramState {
                 self.load_image_files(paths.clone(), pt(self.to_scene(pos)));
                 HANDLED
             }
+            DropPayload::Picked(files) => {
+                if files.is_empty() {
+                    return IGNORED;
+                }
+                images::load_picked(&self.inbox, files.clone(), pt(self.to_scene(pos)));
+                HANDLED
+            }
             DropPayload::Text(text) => {
                 if self.paste_scene(text, Some(self.to_scene(pos))) {
                     HANDLED

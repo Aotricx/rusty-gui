@@ -17,6 +17,8 @@
 //! Only files with a WebP or AVIF signature reach the system, and it has to find the same format.
 //! The size in the header is checked before a pixel is decoded or allocated. Decoding blocks:
 //! call it from a worker thread.
+#[cfg(windows)]
+pub(crate) mod com;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

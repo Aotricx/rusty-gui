@@ -115,6 +115,7 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("browser", "FileBrowser"),
                 ("characters", "Companion"),
                 ("workbench", "ResponseCompare"),
+                ("media", "PDF document"),
             ] {
                 let mut host = mount(section, mode, compact);
                 if compact && matches!(section, "runs" | "desktop" | "browser") {
@@ -657,6 +658,7 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
                     "browser",
                     "characters",
                     "workbench",
+                    "media",
                 ] {
                     let mut host = mount(section, mode, compact);
                     host.width = width;
@@ -837,7 +839,7 @@ fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
         let mut host = mount("themes", mode, false);
         host.width = 1600;
         press(&mut host, "Themes");
-        for width in [1040, 1200, 1600] {
+        for width in [1100, 1200, 1600] {
             host.width = width;
             let tree = host.layout();
             let tabs = find(&tree, "Tabs").unwrap();

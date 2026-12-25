@@ -79,6 +79,8 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
+| Video and sound | `MediaPlayer` | `MediaPlayer::open("Reef", &file)` or `new(title, Player::open_address(url))`, `with_full_screen()`, `sound_only()`, `take_event()`. Decoders of the system or browser, pictures drawn as part of the widget |
+| PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(...)`, drag-resizable dividers, split/close/maximize/restore |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, responsive list/detail view |
 | Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | Backed by `layout_engine`, full focus & event routing |
@@ -194,6 +196,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
 | Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
+| Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |
 | Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
 | Standard menu roles, Dock menu, quit guard | `NativeMenuItem::role(MenuRole::Copy, app)`, `install_dock_menu(&menu)`, `MacWindowExecutor::set_close_guard(id, true)` | Roles go to AppKit or the focused editor; a guarded window receives `MenuAction(CLOSE_REQUESTED)` / `MenuAction(QUIT_REQUESTED)` instead of closing or terminating |

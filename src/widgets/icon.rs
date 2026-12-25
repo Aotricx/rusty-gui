@@ -64,6 +64,12 @@ pub enum IconName {
     MoreHorizontal,
     /// Play symbol.
     Play,
+    /// Pause symbol.
+    Pause,
+    /// Loudspeaker.
+    Volume,
+    /// Loudspeaker that is off.
+    VolumeOff,
     /// Stop symbol.
     Stop,
     /// Sparkles symbol.
@@ -306,6 +312,24 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             }
         }
         Play => path(c, &[(6, 3), (21, 12), (6, 21), (6, 3)]),
+        Pause => {
+            for x in [8, 16] {
+                path(c, &[(x, 4), (x, 20)]);
+            }
+        }
+        Volume | VolumeOff => {
+            path(
+                c,
+                &[(2, 9), (6, 9), (12, 4), (12, 20), (6, 15), (2, 15), (2, 9)],
+            );
+            if icon == VolumeOff {
+                path(c, &[(16, 9), (22, 15)]);
+                path(c, &[(16, 15), (22, 9)]);
+            } else {
+                path(c, &[(16, 9), (17, 12), (16, 15)]);
+                path(c, &[(19, 6), (21, 9), (22, 12), (21, 15), (19, 18)]);
+            }
+        }
         Stop => outline(c, 4., 4., 16., 16., 2.),
         Sparkles => {
             path(

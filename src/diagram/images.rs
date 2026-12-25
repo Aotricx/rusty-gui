@@ -2,6 +2,7 @@
 
 use super::scene::{Element, ElementKind, FileEntry};
 use crate::Point;
+use crate::files::PickedFile;
 use crate::scene::{ImageData, MAX_IMAGE_BYTES};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -158,6 +159,37 @@ pub(super) fn load_files(inbox: &Inbox, paths: Vec<PathBuf>, at: Point) {
             );
         }
     });
+}
+
+/// [`load_files`] for files without a path, as a browser drops them.
+pub(super) fn load_picked(inbox: &Inbox, files: Vec<PickedFile>, at: Point) {
+    for file in files {
+        let inbox = inbox.clone();
+        let name = file.name().to_owned();
+        let done = move |bytes: Result<Vec<u8>, &str>| {
+            let loaded = bytes.and_then(|bytes| {
+                let data = crate::image::decode(&bytes).map_err(|_| "is not a supported image")?;
+                Ok(Loaded::Picked {
+                    bytes,
+                    data: Arc::new(data),
+                    at,
+                })
+            });
+            push(
+                &inbox,
+                loaded.unwrap_or_else(|why| {
+                    Loaded::Failed(format!("{} {why}", crate::untrusted::display_text(&name)))
+                }),
+            );
+        };
+        if file.size() > MAX_FILE_BYTES {
+            done(Err("is larger than 25 MB"));
+        } else {
+            file.read_then(0, usize::MAX, move |bytes| {
+                done(bytes.map_err(|_| "could not be read"));
+            });
+        }
+    }
 }
 
 #[cfg(test)]

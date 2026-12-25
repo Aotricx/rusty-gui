@@ -88,6 +88,16 @@ size: l
 Working with AI Models
 ```
 
+## Files, media and documents
+
+Play a film or a sound, read a PDF, and move files in and out with progress and cancel. All of it works in a browser with the same code. The guide to [files, media and documents](files-and-media.md) has the examples and what each browser does differently.
+
+```demo
+route: media
+title: Files, media and documents
+size: l
+```
+
 ## Overlays and the desktop
 
 Dialogs, sheets, popovers, tooltips and menus share one layer stack, so Escape and a press outside always dismiss the top layer first. Native file dialogs, menu bars and the system tray are available on the desktop.
@@ -104,7 +114,7 @@ Overlays & Native Desktop
 
 ## Every gallery section
 
-The gallery also assembles widgets into complete screens: a composer, a file manager, a calendar, an email reader, agent runs, a change review, a crew of characters and a workbench for models. Each opens in the [live gallery](/gallery/).
+The gallery also assembles widgets into complete screens: a composer, a file manager, a calendar, an email reader, agent runs, a change review, a crew of characters, a workbench for models and a page with a film and a document. Each opens in the [live gallery](/gallery/).
 
 ```sections
 ```

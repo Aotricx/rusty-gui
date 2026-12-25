@@ -32,13 +32,16 @@ pub(super) fn render(
     let tol = 0.08 / (target.scale_factor * transform.stretch());
     let lines = path.flatten(tol);
     let contours = match stroke {
-        Some(s) => expand(lines, s, tol),
+        Some(s) => expand(lines, s, MITER, tol),
         None => lines.into_iter().map(|l| l.points).collect(),
     };
     scan(target, contours, transform, clips, fill.rule, |_| {
         fill.color
     });
 }
+
+/// How far a corner may reach out, in widths of the line.
+const MITER: f32 = 4.;
 
 fn offset(p: Point, d: Point, t: f32) -> Point {
     Point::new(p.x + d.x * t, p.y + d.y * t)
@@ -79,7 +82,7 @@ fn between(out: &mut Vec<Point>, center: Point, ray: Point, angle: f32, step: f3
 // clockwise rectangle for each segment and one wedge outside each corner: the edges they
 // share cancel. What a round pen covers is nearest to a segment, a corner or an end, so it
 // lies in one of them, tight bends and segments that double back included.
-fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
+fn expand(lines: Vec<Polyline>, style: Stroke, miter: f32, tol: f32) -> Vec<Vec<Point>> {
     use std::f32::consts::{FRAC_PI_4, PI};
     let mut out = Vec::new();
     let r = style.width * 0.5;
@@ -197,7 +200,7 @@ fn expand(lines: Vec<Polyline>, style: Stroke, tol: f32) -> Vec<Vec<Point>> {
                     between(&mut sides[outer], b, ray, angle, step);
                 }
                 // Squared miter ratio = 2 / (1 + cos(turn)).
-                LineJoin::Miter if 1. + along >= 2. / 16. => sides[outer].push(offset(
+                LineJoin::Miter if 1. + along >= 2. / (miter * miter) => sides[outer].push(offset(
                     b,
                     Point::new(side.x + other.x, side.y + other.y),
                     sign / (1. + along),
@@ -451,6 +454,38 @@ pub(crate) fn polygon_runs(
     });
 }
 
+/// The rows of a surface of `width` by `height` that contours in physical pixels cover: the first
+/// column that has something, and how much of each pixel from there is covered.
+pub(crate) fn contour_rows(
+    contours: &[Vec<Point>],
+    (width, height): (u32, u32),
+    rule: FillRule,
+    mut each: impl FnMut(u32, u32, &[f64]),
+) {
+    let mut all = Vec::new();
+    for contour in contours {
+        edges(&mut all, contour, Transform2D::IDENTITY, false);
+    }
+    all.retain(|e| e.bottom > 0. && e.top < f64::from(height));
+    rows(all, width, height, rule, 0, |y, row, span| {
+        if let Some(part) = row.get_mut(span.clone()) {
+            each(y, span.start as u32, part);
+            part.fill(0.);
+        }
+    });
+}
+
+/// The contours that a pen drawing along `lines` covers. A corner sharper than `miter` times the
+/// width is cut off.
+pub(crate) fn pen_contours(
+    lines: Vec<Polyline>,
+    pen: Stroke,
+    miter: f32,
+    tolerance: f32,
+) -> Vec<Vec<Point>> {
+    expand(lines, pen, miter, tolerance)
+}
+
 /// Sweeps the edges and gives each row that something covers, with the part of it that may have
 /// coverage. `each` leaves that part of the row at zero.
 fn rows(
@@ -607,6 +642,7 @@ mod tests {
                 join: LineJoin::Bevel,
                 ..stroke
             },
+            MITER,
             tol,
         );
         for p in lines.iter().flat_map(|l| &l.points) {

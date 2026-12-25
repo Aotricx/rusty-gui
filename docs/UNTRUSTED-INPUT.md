@@ -27,6 +27,9 @@ Outside means a network peer, a website, terminal output, a pasted or loaded fil
 | `terminal` | Bounded sequences, clusters, replies and scrollback. Programs cannot read the clipboard, or write it unless `ClipboardAccess` says so. Pasted control characters are removed. Snapshots are validated on restore. |
 | `markdown`, `richtext`, `svg`, `diagram`, `image` | Bounded parsers that never fetch, run or open anything |
 | `media` | Reads MKV, WebM, AVI, FLV and MP4 without decoding them. Sizes are checked against the file, memory follows the number of packets, and nothing named inside is opened. The copy it writes still goes to the system's decoders, which are not ours |
+| `media::Player` | A film goes to the player of the system or the browser, which is not ours, from a file or an address your app gives. Check an address that somebody else wrote before you open it |
+| `files` | Names of chosen, dropped and saved files pass `safe_file_name`. A part is never larger than asked for, and an unfinished file never stands under its final name |
+| `pdf` | Bounded parsers in Rust. No script, form action, attached file or outside address in a document is ever run, opened or fetched. A link is told to the app. Passwords stay out of `Debug` |
 | `platform::pictures` | WebP and AVIF go to the system's decoder (ImageIO, WIC, libwebp), which is not ours: opt-in, only these two formats, and the pixel size in the header is checked first |
 | Input methods on Linux | IBus and Fcitx run as the same person and see every key, as in any other program. Password fields leave them out. One that hangs is dropped after three seconds, and its keys are typed plainly. |
 | `widgets` | Links and file requests are reported to the host, never followed. An assistive or automated press reaches the named control or nothing. |

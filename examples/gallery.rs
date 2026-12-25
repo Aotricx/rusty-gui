@@ -1,4 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -51,11 +51,10 @@ impl Navigation {
         Self::Short(if narrow <= single {
             SECTIONS.len()
         } else if narrow <= slot(8, s.s3) {
-            // Fifteen sections in two even rows, or three.
+            // Two even rows.
             8
-        } else if narrow <= slot(5, s.s3) {
-            5
         } else {
+            // Four even rows.
             4
         })
     }
@@ -232,6 +231,7 @@ pub(crate) struct Samples {
     outcome: Badge,
     covered: Card,
     cover: Overlay,
+    pub(crate) media: media::Media,
 }
 impl Samples {
     fn new(theme: &Theme, selection: ThemeSelection, layers: &Layers) -> Self {
@@ -356,6 +356,7 @@ impl Samples {
             covered: host_card(),
             outcome: Badge::new("No decision yet").with_live(LivePoliteness::Polite),
             cover: cover(theme, layers),
+            media: media::Media::new(),
         }
     }
     fn controls(&mut self, focus: &mut Option<WidgetId>) {
@@ -411,14 +412,16 @@ macro_rules! linked {
     ($field:ident[$index:literal]) => {
         Item::Linked(|s| &s.$field[$index], |s| &mut s.$field[$index])
     };
-    ($field:ident) => {
-        Item::Linked(|s| &s.$field, |s| &mut s.$field)
+    ($($field:ident).+) => {
+        Item::Linked(|s| &s.$($field).+, |s| &mut s.$($field).+)
     };
 }
 #[path = "gallery/browser.rs"]
 mod browser;
 #[path = "gallery/characters.rs"]
 pub(crate) mod characters;
+#[path = "gallery/media.rs"]
+pub(crate) mod media;
 #[path = "gallery/workspace.rs"]
 mod workspace;
 // The whole file is shared with the `ai_workbench` example, which shows more states.
@@ -1072,7 +1075,7 @@ impl Panel {
                     if widget.id() == samples.selector.id() {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
-                    if matches!(item, Item::Browser(_)) {
+                    if matches!(item, Item::Browser(_)) || widget.id() == samples.media.paper.id() {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
                         c.max_height =
@@ -1271,6 +1274,7 @@ impl GalleryApp {
                 ],
                 [vec![], vec![]],
                 characters::page(),
+                [vec![], vec![]],
                 [vec![], vec![]],
             ],
             active_theme,
@@ -1609,6 +1613,7 @@ impl GalleryApp {
                 s.threads.take_toggled();
                 while s.reviews[s.review_index].take_event().is_some() {}
             }
+            15 => extra.request_tick |= s.media.go_on(),
             _ => {}
         }
         extra
@@ -1621,6 +1626,10 @@ impl Widget for GalleryApp {
     }
     fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
         c.constrain(Size::new(WIDTH as f32, HEIGHT as f32))
+    }
+    // The film and the document begin their work when their page is opened, without an event.
+    fn wants_tick(&self) -> bool {
+        self.page() == 15 && self.samples.media.wants_tick()
     }
     fn layout(&mut self, r: Rect, host: &UiContext<'_>) -> LayoutNode {
         self.sync_motion(host);
@@ -1702,6 +1711,10 @@ impl Widget for GalleryApp {
                 let sample = Item::Ambient(make(), Rect::ZERO);
                 self.pages[page][usize::from(i > 5)].push(panel("", vec![full(sample)]));
             }
+        }
+        if page == 15 && self.pages[page][0].is_empty() {
+            self.samples.media.begin();
+            self.pages[page] = media::page();
         }
         let centered = matches!(page, 5 | 8 | 9 | 10);
         let single = single || centered || page == 12;
@@ -2131,6 +2144,17 @@ impl Widget for GalleryApp {
     }
 }
 
+/// Waits until the document on the media page is there, at most five seconds.
+pub(crate) fn settle(host: &mut HeadlessHost<GalleryApp>) {
+    host.layout();
+    let start = std::time::Instant::now();
+    while host.widget.samples.media.is_reading() && start.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        host.dispatch(&Event::Tick { dt_ms: 100. });
+        host.layout();
+    }
+}
+
 /// Run the desktop gallery or save an audited two-times snapshot.
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     run("themes")
@@ -2160,7 +2184,7 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    let gallery = if circle || lively {
+    let mut gallery = if circle || lively {
         GalleryApp::launch(&section, mode, circle, lively)
     } else {
         GalleryApp::new(&section, mode)
@@ -2172,8 +2196,10 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
             .with_padding(Insets::all(0.));
         let findings = host.audit();
         assert!(findings.is_empty(), "{findings:#?}");
+        settle(&mut host);
         host.render_to_png(path)?;
     } else {
+        gallery.samples.media.plays = true;
         run_window(
             WindowConfig::desktop("rusty-gui Gallery", width, HEIGHT, theme),
             gallery,

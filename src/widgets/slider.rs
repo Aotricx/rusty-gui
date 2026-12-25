@@ -45,6 +45,49 @@ fn visible_on_track(color: Color, ctx: &UiContext<'_>) -> Color {
     }
 }
 
+/// The rail filled up to `fraction`, and the thumb.
+pub(super) fn draw<const VERTICAL: bool>(
+    c: &mut Canvas<'_>,
+    ctx: &UiContext<'_>,
+    rail: Rect,
+    fraction: f32,
+    [disabled, hot, held]: [bool; 3],
+) {
+    let t = ctx.theme;
+    let p = &t.palette;
+    let fill = if disabled { p.muted } else { p.accent };
+    track::<VERTICAL>(c, ctx, rail, fraction, visible_on_track(fill, ctx));
+    let radius = t.spacing.s2;
+    let thumb = Rect::new(
+        if VERTICAL {
+            rail.center().x
+        } else {
+            rail.x + rail.width * fraction
+        } - radius,
+        if VERTICAL {
+            rail.bottom() - rail.height * fraction
+        } else {
+            rail.center().y
+        } - radius,
+        radius * 2.,
+        radius * 2.,
+    );
+    let radii = CornerRadii::all(t.radii.pill);
+    if !disabled {
+        c.draw_elevation_shadow(thumb, radii, 1, t.mode);
+    }
+    let bg = if disabled {
+        p.bg
+    } else if held {
+        p.press
+    } else {
+        p.surface_raised
+    };
+    c.fill_rounded_rect(thumb, radii, bg);
+    let weight = if hot { t.focus_width } else { t.border_width() };
+    c.stroke_rounded_rect(thumb, radii, weight, if hot { p.text } else { p.muted });
+}
+
 /// A horizontal value control with drag capture and discrete keyboard steps.
 pub type Slider = OrientedSlider<false>;
 
@@ -165,8 +208,6 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
             .with_contrast(p.muted, p.surface, true)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let p = &t.palette;
         self.control.focus(c, ctx);
         let rail = self.rail(ctx);
         let fraction = if self.max > self.min {
@@ -174,54 +215,9 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
         } else {
             0.
         };
-        let fill = if self.is_disabled() {
-            p.muted
-        } else {
-            p.accent
-        };
-        track::<VERTICAL>(c, ctx, rail, fraction, visible_on_track(fill, ctx));
-        let radius = t.spacing.s2;
-        let thumb = Rect::new(
-            if VERTICAL {
-                rail.center().x
-            } else {
-                rail.x + rail.width * fraction
-            } - radius,
-            if VERTICAL {
-                rail.bottom() - rail.height * fraction
-            } else {
-                rail.center().y
-            } - radius,
-            radius * 2.,
-            radius * 2.,
-        );
-        let radii = CornerRadii::all(t.radii.pill);
-        if !self.is_disabled() {
-            c.draw_elevation_shadow(thumb, radii, 1, t.mode);
-        }
-        let bg = if self.is_disabled() {
-            p.bg
-        } else if self.is_pressed() {
-            p.press
-        } else {
-            p.surface_raised
-        };
-        c.fill_rounded_rect(thumb, radii, bg);
-        let weight = if self.is_hovered() || self.is_pressed() {
-            t.focus_width
-        } else {
-            t.border_width()
-        };
-        c.stroke_rounded_rect(
-            thumb,
-            radii,
-            weight,
-            if self.is_hovered() || self.is_pressed() {
-                p.text
-            } else {
-                p.muted
-            },
-        );
+        let held = self.is_pressed();
+        let hot = held || self.is_hovered();
+        draw::<VERTICAL>(c, ctx, rail, fraction, [self.is_disabled(), hot, held]);
     }
     fn handle_accessibility_action(
         &mut self,

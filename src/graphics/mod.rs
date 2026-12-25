@@ -5,7 +5,7 @@ mod transform;
 pub use path::{
     Fill, FillRule, LineCap, LineJoin, Path, PathBuilder, PathCommand, Polyline, Stroke,
 };
-pub(crate) use raster::polygon_runs;
+pub(crate) use raster::{contour_rows, pen_contours, polygon_runs};
 pub use raster::{fill_path, stroke_path};
 pub use transform::Transform2D;
 mod cache;

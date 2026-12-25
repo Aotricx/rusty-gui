@@ -189,7 +189,7 @@ Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 15-section component gallery with live theme switching
+# Launch the interactive 16-section component gallery with live theme switching
 cargo run --release --example gallery
 
 # Open a workspace page, optionally using --light, --compact, --circle or --lively
@@ -277,11 +277,11 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Inputs & Pickers:** `Button`, `IconButton`, `TextBox`, `TextEditor`, `SearchField`, `ComboBox`, `PickList` (layer-aware dropdown), `DatePicker`, `Checkbox`, `Radio`, `Switch`, `Slider`, `VerticalSlider`, `ColorPicker`, `ThemeSelector`, [`ModelPicker`](examples/model_picker.rs)
 - **Navigation & Workspace:** `Tabs`, `DocumentTabs`, `TitleBar` (custom window chrome), `SegmentedControl`, `MenuBar`, `ContextMenu`, `MenuButton`, `Scrollable`, `VirtualList` (100k+ rows), `DragList`, `DropZone`, `PaneGrid`, `SplitView`, `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `Rule`, `Space`, `Themer`, `MouseArea`, `Hover`, `Opaque`, `Sensor`, `Lazy`, `Component`
 - **Motion & Animation:** `Spring` (analytical critically damped), `Keyframe`, `AnimationTimeline`, `stagger_delay`, `Interpolate` (`f32`, `Point`, `Color`, `Size`, `Rect`, `CornerRadii`), `Animated`, `Easing`, `Pace`, `SpringlessTransition`, `Fade`, `Slide` (`SlideDirection`), `Collapse`, `Crossfade`, `Transition`, smooth `Dialog`/`Sheet`/`PromptCard` (`open_animated`), smooth `Scrollable`/`VirtualList` scrolling
-- **Content & Media:** `Text`, `RichText`, `MarkdownView`, `CodeBlock`, `Terminal`, `Card`, `Tile`, `TileStrip`, `List`, `Table`, `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState`, `Avatar`, `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details`, `Image` (PNG/JPEG/BMP/PPM/GIF), `AnimatedImage` (GIF), `QrCode`, `VectorCanvas`, `RichTextEditor`, `DiagramEditor`, `Icon`
+- **Content & Media:** `Text`, `RichText`, `MarkdownView`, `CodeBlock`, `Terminal`, `Card`, `Tile`, `TileStrip`, `List`, `Table`, `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState`, `Avatar`, `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details`, `Image` (PNG/JPEG/BMP/PPM/GIF), `AnimatedImage` (GIF), `QrCode`, `VectorCanvas`, `RichTextEditor`, `DiagramEditor`, [`MediaPlayer`](docs/site/files-and-media.md), [`PdfView`](docs/site/files-and-media.md), `Icon`
 - **Data Viz & Agent Activity:** `Sparkline`, `StatTile`, `Bars`, `Meter`, `ProgressBar`, `RingGauge`, `DualRing`, `ProgressRing`, `Heatmap`, `UptimeStrip`, `Timeline`, `Skeleton`, `SkeletonText`, `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard`
 - **Characters & Reactions:** [`Companion`](docs/site/characters.md), `CompanionBubble`, `CompanionCrew`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter`
 - **Working with AI Models:** [`ResponseCompare`](docs/site/ai-widgets.md), `TokenView`, `PromptTemplate`, `MemoryList`, `ImageGeneration`, `EvalBoard`, `HandoffGraph`, `ComputerSteps`, `RetrievalView`, `CostMeter`, `ToolCatalog`
-- **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
+- **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `files` (choose, read, save and transfer in parts, also in browsers), `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
 - **Pure-`std` Core Subsystems:** `color` (OKLCH), `theme` & `theme_presets`, `animation`, `font` & `ttf`, `paint` & `scene` & `renderer`, `graphics`, `image` & `png`, `layout_engine`, `text` & `clipboard`, `input` & `overlay`, `tree` & `runtime` (async executor + `FakeClock`), `markdown`, `terminal` (VT100 + POSIX PTY), `ipc` (JSON, HTTP/1.1, WebSocket RFC 6455, Unix JSON-RPC), `probe`
 
 ---

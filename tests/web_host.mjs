@@ -384,3 +384,27 @@ test('a painting is painted in parts, looked at and shown pixel on pixel', async
     assert.equal(canvas.width,0,'its memory is given back');
     assert.equal(env.rg_painting_light(9,7.3,3,3,4096),0);
 });
+
+test('a dropped file reaches the application and never replaces the page', async t => {
+    let taken=1;
+    const f=await fixture(t,kind=>kind===31?taken:0);
+    const drag=(name,more={})=>{
+        const e={isTrusted:true,clientX:5,clientY:6,prevented:false,preventDefault(){this.prevented=true;},
+            dataTransfer:{types:['Files'],files:[new File(['abc'],'a.txt')],getData:()=>''},...more};
+        f.surface.handlers[name](e);
+        return [e.prevented,e.dataTransfer.dropEffect];
+    };
+    assert.deepEqual(drag('dragenter'),[true,'copy']);
+    taken=0;
+    assert.deepEqual(drag('dragover'),[true,'none']);
+    assert.equal(drag('drop')[0],true);
+    assert.deepEqual(kinds(f.events),[31,31,31]);
+    const sent=new TextDecoder().decode(new Uint8Array(f.memory.buffer,8,100)).split('\0')[0];
+    assert.deepEqual(JSON.parse(sent),{files:[{file:1,name:'a.txt',size:3,type:''}],text:''});
+    // It can be read in parts from then on.
+    new Uint8Array(f.memory.buffer,8,100).fill(0);
+    f.imports.env.rg_request(9,2,1,1,2,0,0);
+    await new Promise(done=>setTimeout(done,5));
+    assert.deepEqual(f.events.map(e=>[e.kind,e.length]),[[30,2]]);
+    assert.deepEqual([...new Uint8Array(f.memory.buffer,8,2)],[98,99]);
+});
