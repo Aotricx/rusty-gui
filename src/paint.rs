@@ -2202,6 +2202,13 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Tells screen readers that the control at `rect` has the keyboard. [`Self::draw_focus_ring`]
+    /// does it already. Call this where a control shows its focus in another way, such as a filled
+    /// row, a thicker border or a line below.
+    pub fn mark_focus(&mut self, rect: Rect) {
+        crate::input::ring::note(rect);
+    }
+
     /// Draws a standard accessible focus ring outside `rect` (`offset` gap, `width` stroke).
     pub fn draw_focus_ring(
         &mut self,
@@ -2211,6 +2218,7 @@ impl<'a> Canvas<'a> {
         offset: f32,
         color: Color,
     ) {
+        self.mark_focus(rect);
         let expansion = offset + width;
         let outer = rect.inflate(expansion);
         let outer_radii = CornerRadii {

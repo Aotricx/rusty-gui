@@ -11,6 +11,7 @@ mod key_context;
 mod keymap;
 mod keystroke;
 pub(crate) mod marks;
+pub(crate) mod ring;
 pub(crate) mod physical;
 mod pointer;
 mod router;

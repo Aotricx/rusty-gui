@@ -312,7 +312,9 @@ impl HostInput {
     }
 
     /// The accessibility node with the keyboard: the text editor that would receive typing, else
-    /// what the window focused. A `layout` that hides the editor leaves the latter.
+    /// the control that shows it, else what the window focused. A screen that hands the keyboard on
+    /// to its controls draws a ring around the one that has it, so `widget` is asked to paint once
+    /// more, also after a click, when no ring shows.
     pub(crate) fn reading_focus(
         widget: &dyn Widget,
         layout: &crate::LayoutNode,
@@ -326,7 +328,34 @@ impl HostInput {
                 widget.ime_cursor_rect(ctx);
             })
         });
-        editor.filter(|&id| shows(layout, id)).or(ctx.focused)
+        let editor = editor.filter(|&id| shows(layout, id));
+        if editor.is_some() || ctx.focused.is_none() {
+            return editor;
+        }
+        let ctx = UiContext {
+            focus_visible: true,
+            ..*ctx
+        };
+        let ((), ring) = crate::input::ring::of(|| {
+            let mut scene = crate::scene::SceneBuilder::new();
+            let size = layout.bounds;
+            let mut canvas = crate::Canvas::record_scaled(
+                &mut scene,
+                size.right(),
+                size.bottom(),
+                ctx.scale_factor,
+            );
+            widget.paint(&mut canvas, &ctx);
+        });
+        Self::ringed(layout, ring).or(ctx.focused)
+    }
+
+    /// The control in `layout` that `ring` is around.
+    pub(crate) fn ringed(
+        layout: &crate::LayoutNode,
+        ring: Option<crate::Rect>,
+    ) -> Option<WidgetId> {
+        crate::AccessibilityTree::from_layout(layout, None).ringed(ring?)
     }
 
     /// Routes a text edit to the editor `target` as typing. An editor that does not have the

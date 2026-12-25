@@ -255,7 +255,7 @@ impl AccessibilityTree {
                         id = node.id.derived(index);
                     }
                     resolved.id = id;
-                    resolved.focused = false;
+                    resolved.focused = focused == Some(id);
                 }
             }
             // An overlay is drawn above everything, so no viewport around it clips it.
@@ -319,6 +319,23 @@ impl AccessibilityTree {
     #[must_use]
     pub fn find(&self, id: WidgetId) -> Option<&AccessibilityNode> {
         self.root.find(id)
+    }
+
+    /// The control a focus ring at `ring` belongs to: the innermost of those that fill most of it.
+    pub(crate) fn ringed(&self, ring: Rect) -> Option<WidgetId> {
+        let area = |r: Rect| r.width * r.height;
+        let mut best = None;
+        for node in self.iter() {
+            if node.access_role.is_structural() && !node.interactive {
+                continue;
+            }
+            let both = node.bounds.intersection(&ring).map_or(0., area);
+            let share = both / (area(node.bounds) + area(ring) - both).max(1.);
+            if share > 0.5 && best.is_none_or(|(_, most)| share > most - 0.01) {
+                best = Some((node.id, share));
+            }
+        }
+        best.map(|(id, _)| id)
     }
 
     /// Every node keyed by identity, for callers that look up many at once.
