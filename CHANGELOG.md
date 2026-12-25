@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Choosing files on an iPhone.** The menu of the system opens at the finger. It came at the top of the screen. The store of `web/files.mjs` has `pick`, which gives the chosen files themselves and can take a picture with the camera.
 - **macOS in a virtual machine** shows every frame. After a click the old picture could stay until something else on the screen changed.
 - **File dialogs on Linux** no longer wait for ever when the desktop's dialog service stops right after it answered.
 - **The free part of a screen on macOS and Windows.** `SystemScreen::work_area` leaves out the Dock, the menu bar and the taskbar there too. It was the whole screen.
