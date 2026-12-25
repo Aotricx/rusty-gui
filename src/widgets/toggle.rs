@@ -8,6 +8,7 @@ use crate::{
     AccessRole, Animated, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     Insets, LayoutNode, Point, Rect, Semantics, Size, Toggled, UiContext, Widget, WidgetId,
     WidgetRole, font,
+    platform::{Haptic, haptic},
 };
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -98,6 +99,9 @@ macro_rules! choice {
             fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
                 let (response, clicked) = self.control.handle(event, ctx);
                 if clicked {
+                    if Kind::$kind == Kind::Switch && matches!(event, Event::PointerUp { .. }) {
+                        haptic(Haptic::Selection);
+                    }
                     self.checked = Kind::$kind == Kind::Radio || self.mixed || !self.checked;
                     self.mixed = false;
                 }

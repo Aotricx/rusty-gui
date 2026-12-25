@@ -288,3 +288,27 @@ fn two_taps_between_words_select_a_word_and_not_the_space() {
     let (text, range) = f.app.document().expect("typed in");
     assert_eq!(&text[range], "alpha");
 }
+
+#[test]
+fn a_switch_and_the_end_of_a_slider_are_felt() {
+    use rusty_gui::platform::portable::set_requests;
+    thread_local!(static FELT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    set_requests(Some(|_, what, _, _, _, _| {
+        FELT.set(FELT.get() + u32::from(what == 11));
+    }));
+    let mut f = Finger::new(Switch::new("Sounds"), TouchFeel::Ios);
+    f.down(20., 20.);
+    assert_eq!(FELT.get(), 0);
+    f.up();
+    assert_eq!(FELT.take(), 1);
+
+    let slider = Slider::new(0., 100., 50.);
+    let mut f = Finger::new(Tall(slider), TouchFeel::Ios);
+    f.down(195., 22.);
+    f.drag(80., 0., 10);
+    assert_eq!(FELT.get(), 0, "not on the way");
+    f.drag(200., 0., 10);
+    f.up();
+    set_requests(None);
+    assert_eq!(FELT.take(), 1, "once at the end");
+}

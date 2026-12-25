@@ -3,7 +3,9 @@ use super::{Control, data_viz::Fill};
 use crate::{
     AccessAction, AccessRole, AccessValue, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, Insets, Key, LayoutNode, MouseButton, Rect, Semantics, Size, UiContext, Widget,
-    WidgetId, WidgetRole, widget::keyboard_action,
+    WidgetId, WidgetRole,
+    platform::{Haptic, haptic},
+    widget::keyboard_action,
 };
 
 fn track<const VERTICAL: bool>(
@@ -177,7 +179,14 @@ impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
             (pos.x - rail.x) / rail.width.max(1.)
         }
         .clamp(0., 1.);
+        let before = self.value;
         self.set_value(self.min + fraction * (self.max - self.min));
+        // The finger covers the thumb, so it feels an end, and the steps when they are few.
+        let end = self.value == self.min || self.value == self.max;
+        let few = self.max - self.min <= self.step * 20.;
+        if self.value != before && (end || few) {
+            haptic(Haptic::Selection);
+        }
     }
 }
 
