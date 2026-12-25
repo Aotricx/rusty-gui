@@ -1007,14 +1007,14 @@ fn shape_line(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, boo
                 continue;
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if needs_fallback(&text[start..end]) {
             // A flag or ZWJ sequence has one advance, irrespective of how many
             // scalar values make up its source cluster.
             if let Some(GlyphBitmap::Color { advance, .. }) =
                 native_bitmap(&text[start..end], font_size, weight, [255; 3])
             {
-                // CoreText draws this cluster, so no font file is read looking for it.
+                // The system draws this cluster, so no font file is read looking for it.
                 let advance = advance + spacing;
                 glyphs.push(ShapedGlyph {
                     cluster: start..end,
@@ -1094,7 +1094,7 @@ pub struct GlyphCacheStats {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum CacheKey {
     Mask(MaskKey),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Color {
         text: Arc<str>,
         px_tenths: u32,
@@ -1108,7 +1108,7 @@ enum CacheKey {
 #[derive(Clone)]
 pub(crate) enum GlyphBitmap {
     Mask(Arc<RasterGlyph>),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Color {
         width: u32,
         height: u32,
@@ -1129,14 +1129,14 @@ struct Cache {
 fn charge(key: &CacheKey, g: &GlyphBitmap) -> usize {
     let data = match (key, g) {
         (_, GlyphBitmap::Mask(g)) => size_of::<RasterGlyph>() + g.coverage.capacity(),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         (CacheKey::Color { text, .. }, GlyphBitmap::Color { rgba, .. }) => {
             size_of::<crate::scene::ImageData>()
                 + rgba.rgba().len()
                 + text.len()
                 + 2 * size_of::<usize>()
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         _ => unreachable!("cache key and bitmap kind disagree"),
     };
     data + 2 * size_of::<CacheKey>() + size_of::<GlyphBitmap>() + 2 * size_of::<usize>()
@@ -1220,7 +1220,7 @@ fn raster(key: MaskKey, f: &TrueTypeFont) -> Option<Arc<RasterGlyph>> {
         ))))
     })? {
         GlyphBitmap::Mask(g) => Some(g),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         GlyphBitmap::Color { .. } => None,
     }
 }
@@ -1487,6 +1487,54 @@ fn joining(cluster: &str) -> bool {
     first.is_some_and(|c| matches!(c as u32,0x590..=0x109f|0x1780..=0x18af))
 }
 
+/// Only pictures come from elsewhere here, and those stand alone.
+#[cfg(target_os = "linux")]
+fn joining(_: &str) -> bool {
+    false
+}
+
+/// Whether a line holds emoji for the color font of the system.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn needs_fallback(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
+    let mut start = 0;
+    while start < text.len() {
+        let end = crate::text::segmentation::grapheme_cluster_end(text, start);
+        if !text[start..end].is_ascii() && crate::color_font::draws(&text[start..end]) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+/// The picture of an emoji. It has colors of its own, so the ink does not matter.
+#[cfg(target_os = "linux")]
+fn native_bitmap(text: &str, px: f32, _: FontWeight, _: [u8; 3]) -> Option<GlyphBitmap> {
+    let px_tenths = (px * 10.).round() as u32;
+    let key = CacheKey::Color {
+        text: text.into(),
+        px_tenths,
+        weight: FontWeight::Regular,
+        ink: [0; 3],
+        face: None,
+    };
+    cached(key, || {
+        let emoji = crate::color_font::draw(text, px_tenths as f32 / 10.)?;
+        Some(GlyphBitmap::Color {
+            width: emoji.image.width(),
+            height: emoji.image.height(),
+            bearing_x: emoji.left,
+            bearing_y: emoji.top,
+            advance: emoji.advance,
+            rgba: Arc::new(emoji.image),
+        })
+    })
+}
+
 /// Whether a line needs CoreText shaping or a fallback outside the primary outlines.
 #[cfg(target_os = "macos")]
 #[must_use]
@@ -1543,8 +1591,8 @@ fn native_bitmap(text: &str, px: f32, weight: FontWeight, ink: [u8; 3]) -> Optio
     })
 }
 
-/// One piece of a line that needs CoreText fallback: a TrueType span or a color bitmap.
-#[cfg(target_os = "macos")]
+/// One piece of a line that needs the system: a TrueType span or a color bitmap.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) enum FallbackPiece<'a> {
     /// TrueType text span starting at logical x `x` (same origin y as the line).
     Text {
@@ -1553,7 +1601,7 @@ pub(crate) enum FallbackPiece<'a> {
         /// Logical x of the span.
         x: f32,
     },
-    /// CoreText-rasterized bitmap covering `rect` (logical pixels).
+    /// Bitmap drawn by the system covering `rect` (logical pixels).
     Bitmap {
         /// Destination rectangle.
         rect: crate::Rect,
@@ -1563,7 +1611,7 @@ pub(crate) enum FallbackPiece<'a> {
 }
 
 /// Splits a fallback line into pieces. `None` when the ordinary TrueType path should be used.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn fallback_pieces(
     text: &str,
     origin: Point,
@@ -1643,9 +1691,9 @@ pub(crate) fn fallback_pieces(
     Some(pieces)
 }
 
-/// Paints mixed CoreText and TrueType runs at the supplied canvas scale. Returns
+/// Paints mixed bitmaps and TrueType runs at the supplied canvas scale. Returns
 /// false without painting when the ordinary TrueType renderer should take over.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn draw_fallback_line(
     canvas: &mut impl crate::paint::TextSink,
     text: &str,
@@ -1721,5 +1769,30 @@ fn native_clusters_have_one_measured_advance_and_reuse_color_bitmaps() {
             (measure_text(text, 24., weight).width - advance).abs() < 0.01,
             "{text}"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn emoji_have_color_and_one_measured_advance() {
+    let weight = FontWeight::Regular;
+    // Computers without an emoji font keep the plain sign.
+    if !needs_fallback("🚀") {
+        return;
+    }
+    for text in ["🚀", "✅", "🇫🇷", "👩🏽‍💻", "❤️", "👩‍🚀"] {
+        let Some(GlyphBitmap::Color { advance, rgba, .. }) =
+            native_bitmap(text, 24., weight, [255; 3])
+        else {
+            panic!("missing bitmap {text}");
+        };
+        let colored = |p: &[u8]| {
+            let (low, high) = (p[..3].iter().min(), p[..3].iter().max());
+            p[3] > 128 && high.zip(low).is_some_and(|(high, low)| high - low > 30)
+        };
+        assert!(rgba.rgba().chunks_exact(4).any(colored), "{text}");
+        // One picture, not its parts beside each other.
+        assert!(advance < 24. * 1.5, "{text} {advance}");
+        assert!((measure_text(text, 24., weight).width - advance).abs() < 0.01);
     }
 }

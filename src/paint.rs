@@ -1274,7 +1274,7 @@ impl<'a> Raster<'a> {
         let scale = self.pixmap.scale_factor;
 
         // The mixed-font path re-enters the public drawing methods (user coordinates).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if font::draw_fallback_line(self, text, origin, font_size, weight, color, scale) {
             return;
         }
@@ -2268,7 +2268,7 @@ impl<'a> Canvas<'a> {
 
 /// The subset of drawing calls used by mixed-font text painting, implemented by both the
 /// rasterizer and [`Canvas`] so fallback glyph runs work for pixmap and recording targets.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) trait TextSink {
     /// Draws one single-font text span.
     fn draw_text(&mut self, text: &str, origin: Point, size: f32, weight: FontWeight, color: Color);
@@ -2276,7 +2276,7 @@ pub(crate) trait TextSink {
     fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl TextSink for Raster<'_> {
     fn draw_text(
         &mut self,
@@ -2293,7 +2293,7 @@ impl TextSink for Raster<'_> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl TextSink for Canvas<'_> {
     fn draw_text(
         &mut self,

@@ -1,4 +1,4 @@
-//! PNG chunk validation, filter reversal, and 8-bit sample expansion.
+//! PNG chunk validation, filter reversal, interlacing and expansion of every sample size to 8 bits.
 use super::{ImageData, ImageError::*, Result, buffer, check_size, inflate::inflate, length};
 
 fn word(bytes: &[u8]) -> Result<u32> {
@@ -60,8 +60,42 @@ fn unfilter(bytes: &mut [u8], stride: usize, channels: usize) -> Result<()> {
     Ok(())
 }
 
-/// Decodes non-interlaced, 8-bit PNG (gray, gray-alpha, RGB, RGBA or indexed),
-/// including palette and color-key transparency. Verifies chunk CRCs and Adler-32.
+/// The first column, first row, column step and row step of each interlacing pass.
+const ADAM7: [[u32; 4]; 7] = [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2],
+];
+
+/// Sample `i` of a row without its filter byte, as it was stored.
+fn sample(row: &[u8], i: usize, depth: u8) -> u16 {
+    match depth {
+        8 => row[i].into(),
+        16 => u16::from_be_bytes([row[2 * i], row[2 * i + 1]]),
+        _ => {
+            let depth = usize::from(depth);
+            let shift = 8 - depth - i * depth % 8;
+            u16::from(row[i * depth / 8] >> shift) & ((1 << depth) - 1)
+        }
+    }
+}
+
+/// A sample of `depth` bits spread over 8, to the nearest value.
+fn to_8_bits(v: u16, depth: u8) -> u8 {
+    if depth == 8 {
+        return v as u8;
+    }
+    let max = (1u32 << depth) - 1;
+    ((u32::from(v) * 255 + max / 2) / max) as u8
+}
+
+/// Decodes PNG of every color type (gray, gray-alpha, RGB, RGBA or indexed), sample size and
+/// interlacing, including palette and color-key transparency. Samples of 16 bits are rounded to
+/// 8. Verifies chunk CRCs and Adler-32.
 pub fn decode_png(bytes: &[u8]) -> Result<ImageData> {
     check_size(bytes)?;
     let mut chunks = Chunks(bytes.strip_prefix(b"\x89PNG\r\n\x1a\n").ok_or(Invalid)?);
@@ -71,10 +105,15 @@ pub fn decode_png(bytes: &[u8]) -> Result<ImageData> {
     }
     let (w, h) = (word(&header[..4])?, word(&header[4..8])?);
     let len = length(w, h)?;
-    if header[8] != 8 || header[10..] != [0, 0, 0] {
+    let (depth, kind) = (header[8], header[9]);
+    let known = match kind {
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        _ => matches!(depth, 8 | 16),
+    };
+    if !known || header[10..12] != [0, 0] || header[12] > 1 {
         return Err(Unsupported);
     }
-    let kind = header[9];
     let channels = match kind {
         0 | 3 => 1,
         2 => 3,
@@ -109,9 +148,10 @@ pub fn decode_png(bytes: &[u8]) -> Result<ImageData> {
                 if started || !alpha.is_empty() || data.is_empty() {
                     return Err(Invalid);
                 }
+                let fits = |s: &[u8]| depth == 16 || u16::from_be_bytes([s[0], s[1]]) >> depth == 0;
                 match kind {
-                    0 if data.len() == 2 && data[0] == 0 => (),
-                    2 if data.len() == 6 && data.iter().step_by(2).all(|&b| b == 0) => (),
+                    0 if data.len() == 2 && fits(data) => (),
+                    2 if data.len() == 6 && data.chunks_exact(2).all(fits) => (),
                     3 if data.len() <= palette.len() / 3 => (),
                     _ => return Err(Invalid),
                 }
@@ -135,39 +175,84 @@ pub fn decode_png(bytes: &[u8]) -> Result<ImageData> {
             _ => (),
         }
     }
-    let stride = 1 + w as usize * channels;
-    let mut raw = inflate(&compressed, stride * h as usize)?;
+    let whole = [[0, 0, 1, 1]];
+    let passes: &[[u32; 4]] = if header[12] == 1 { &ADAM7 } else { &whole };
+    // The size of a pass in pixels, and its bytes in a row with the filter byte.
+    let part = |&[x, y, dx, dy]: &[u32; 4]| {
+        let size = (
+            w.saturating_sub(x).div_ceil(dx),
+            h.saturating_sub(y).div_ceil(dy),
+        );
+        let bits = size.0 as usize * channels * usize::from(depth);
+        (size.0 as usize, size.1 as usize, 1 + bits.div_ceil(8))
+    };
+    let total = passes.iter().map(part).filter(|p| p.0 > 0);
+    let mut raw = inflate(
+        &compressed,
+        total.map(|(_, rows, stride)| stride * rows).sum(),
+    )?;
     drop(compressed);
-    unfilter(&mut raw, stride, channels)?;
+    let key: Vec<u16> = match kind {
+        3 => Vec::new(),
+        _ => alpha
+            .chunks_exact(2)
+            .map(|s| u16::from_be_bytes([s[0], s[1]]))
+            .collect(),
+    };
+    let pixel = |row: &[u8], x: usize| -> Result<[u8; 4]> {
+        let mut p = [0; 4];
+        for (i, p) in p[..channels].iter_mut().enumerate() {
+            *p = sample(row, x * channels + i, depth);
+        }
+        let shown = if !key.is_empty() && key == p[..channels] {
+            0
+        } else {
+            255
+        };
+        if kind == 3 {
+            let index = usize::from(p[0]);
+            let rgb = palette.get(index * 3..index * 3 + 3).ok_or(Invalid)?;
+            return Ok([
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                alpha.get(index).copied().unwrap_or(255),
+            ]);
+        }
+        let [a, b, c, d] = p.map(|v| to_8_bits(v, depth));
+        Ok(match kind {
+            0 => [a, a, a, shown],
+            2 => [a, b, c, shown],
+            4 => [a, a, a, b],
+            _ => [a, b, c, d],
+        })
+    };
     let mut pixels = buffer(len)?;
-    for row in raw.chunks_exact(stride) {
-        for p in row[1..].chunks_exact(channels) {
-            let rgba = match kind {
-                0 => [p[0], p[0], p[0], if alpha == [0, p[0]] { 0 } else { 255 }],
-                2 => [
-                    p[0],
-                    p[1],
-                    p[2],
-                    if alpha == [0, p[0], 0, p[1], 0, p[2]] {
-                        0
-                    } else {
-                        255
-                    },
-                ],
-                3 => {
-                    let index = usize::from(p[0]);
-                    let rgb = palette.get(index * 3..index * 3 + 3).ok_or(Invalid)?;
-                    [
-                        rgb[0],
-                        rgb[1],
-                        rgb[2],
-                        alpha.get(index).copied().unwrap_or(255),
-                    ]
+    if passes.len() > 1 {
+        pixels.resize(len, 0);
+    }
+    let mut rest = &mut raw[..];
+    for pass in passes {
+        let (columns, rows, stride) = part(pass);
+        if columns == 0 {
+            continue;
+        }
+        let (bytes, after) = rest.split_at_mut(stride * rows);
+        rest = after;
+        unfilter(bytes, stride, (channels * usize::from(depth)).div_ceil(8))?;
+        for (y, row) in bytes.chunks_exact(stride).enumerate() {
+            if passes.len() == 1 {
+                for x in 0..columns {
+                    pixels.extend_from_slice(&pixel(&row[1..], x)?);
                 }
-                4 => [p[0], p[0], p[0], p[1]],
-                _ => [p[0], p[1], p[2], p[3]],
-            };
-            pixels.extend_from_slice(&rgba);
+                continue;
+            }
+            let [x0, y0, dx, dy] = pass.map(|v| v as usize);
+            let line = (y0 + y * dy) * w as usize + x0;
+            for x in 0..columns {
+                let at = (line + x * dx) * 4;
+                pixels[at..at + 4].copy_from_slice(&pixel(&row[1..], x)?);
+            }
         }
     }
     ImageData::new(w, h, pixels).ok_or(Invalid)

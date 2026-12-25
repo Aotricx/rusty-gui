@@ -43,6 +43,184 @@ fn png_roundtrip_and_integrity() {
     small[42] ^= 1;
     assert!(decode_png(&small).is_err());
 }
+/// A PNG of the given header fields around unpacked, filtered rows.
+fn png_of(
+    size: [u32; 2],
+    depth: u8,
+    kind: u8,
+    interlaced: bool,
+    key: &[u8],
+    rows: &[u8],
+) -> Vec<u8> {
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |tag: &[u8], data: &[u8]| {
+        out.extend((data.len() as u32).to_be_bytes());
+        let body = [tag, data].concat();
+        let crc = body.iter().fold(!0u32, |crc, &b| {
+            (0..8).fold(crc ^ u32::from(b), |c, _| {
+                (c >> 1) ^ (0xedb8_8320 * (c & 1))
+            })
+        });
+        out.extend(&body);
+        out.extend((!crc).to_be_bytes());
+    };
+    let [w, h] = size.map(u32::to_be_bytes);
+    let more = [depth, kind, 0, 0, u8::from(interlaced)];
+    chunk(b"IHDR", &[&w[..], &h, &more].concat());
+    if kind == 3 {
+        chunk(b"PLTE", &[1, 2, 3, 40, 50, 60, 70, 80, 90]);
+    }
+    if !key.is_empty() {
+        chunk(b"tRNS", key);
+    }
+    let (a, b) = rows.iter().fold((1u32, 0u32), |(a, b), &v| {
+        let a = (a + u32::from(v)) % 65_521;
+        (a, (b + a) % 65_521)
+    });
+    let len = (rows.len() as u16).to_le_bytes();
+    let head = [0x78, 1, 1, len[0], len[1], !len[0], !len[1]];
+    chunk(
+        b"IDAT",
+        &[&head, rows, &(b << 16 | a).to_be_bytes()].concat(),
+    );
+    chunk(b"IEND", b"");
+    out
+}
+#[test]
+fn png_of_every_sample_size_is_read() {
+    // What picture editors and tools that shrink pictures write.
+    let gray = |v: u8| [v, v, v, 255];
+    for (depth, kind, size, key, rows, wanted) in [
+        (
+            1,
+            0,
+            [10, 1],
+            &[][..],
+            &[0, 0b1010_0000, 0b0100_0000][..],
+            { [255, 0, 255, 0, 0, 0, 0, 0, 0, 255].map(gray).concat() },
+        ),
+        (
+            2,
+            0,
+            [4, 1],
+            &[],
+            &[0, 0b0001_1011],
+            [0, 85, 170, 255].map(gray).concat(),
+        ),
+        // The second row repeats the one above it.
+        (
+            4,
+            0,
+            [2, 2],
+            &[],
+            &[0, 0x1f, 2, 0],
+            [17, 255, 17, 255].map(gray).concat(),
+        ),
+        (
+            4,
+            0,
+            [2, 1],
+            &[0, 15],
+            &[0, 0x1f],
+            vec![17, 17, 17, 255, 255, 255, 255, 0],
+        ),
+        (2, 3, [3, 1], &[255, 9], &[0, 0b0110_0000], {
+            vec![40, 50, 60, 9, 70, 80, 90, 255, 1, 2, 3, 255]
+        }),
+        (
+            16,
+            0,
+            [2, 1],
+            &[],
+            &[0, 0x80, 0x80, 0, 0x7f],
+            [128, 0].map(gray).concat(),
+        ),
+        // Only the whole sample counts as the transparent color.
+        (
+            16,
+            2,
+            [2, 1],
+            &[1, 1, 2, 2, 3, 3],
+            { &[0, 1, 1, 2, 2, 3, 3, 1, 1, 2, 2, 3, 4] },
+            vec![1, 2, 3, 0, 1, 2, 3, 255],
+        ),
+        (16, 4, [1, 1], &[], &[0, 9, 9, 40, 40], vec![9, 9, 9, 40]),
+        // Each byte adds to the one a pixel of eight bytes before it.
+        (
+            16,
+            6,
+            [2, 1],
+            &[],
+            { &[1, 1, 1, 2, 2, 3, 3, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1] },
+            vec![1, 2, 3, 4, 2, 3, 4, 5],
+        ),
+    ] {
+        let decoded = decode_png(&png_of(size, depth, kind, false, key, rows));
+        let decoded = decoded.unwrap_or_else(|e| panic!("depth {depth}, kind {kind}: {e}"));
+        assert_eq!(decoded.rgba(), wanted, "depth {depth}, kind {kind}");
+    }
+    for (depth, kind) in [(4, 2), (16, 3), (3, 0), (0, 0), (32, 6)] {
+        let refused = decode_png(&png_of([1, 1], depth, kind, false, &[], &[0; 9]));
+        assert_eq!(
+            refused,
+            Err(ImageError::Unsupported),
+            "depth {depth}, kind {kind}"
+        );
+    }
+}
+#[test]
+fn an_interlaced_png_is_put_together() {
+    // The pass each pixel of a block of 8 by 8 comes in, as the format defines it.
+    const PASS: [&[u8; 8]; 8] = [
+        b"16462646",
+        b"77777777",
+        b"56565656",
+        b"77777777",
+        b"36463646",
+        b"77777777",
+        b"56565656",
+        b"77777777",
+    ];
+    let value = |x: u32, y: u32| (y * 20 + x) as u8;
+    for (w, h) in [(1, 1), (3, 2), (4, 5), (8, 8), (19, 11)] {
+        for depth in [4, 8, 16] {
+            let mut rows = Vec::new();
+            for pass in b'1'..=b'7' {
+                for y in 0..h {
+                    let line = PASS[y as usize % 8];
+                    let there = (0..w).filter(|x| line[*x as usize % 8] == pass);
+                    let row: Vec<u8> = there.map(|x| value(x, y)).collect();
+                    if row.is_empty() {
+                        continue;
+                    }
+                    rows.push(0);
+                    match depth {
+                        4 => rows.extend(
+                            row.chunks(2)
+                                .map(|v| (v[0] % 16) << 4 | v.get(1).map_or(0, |v| v % 16)),
+                        ),
+                        8 => rows.extend(row),
+                        _ => rows.extend(row.iter().flat_map(|&v| [v, v])),
+                    }
+                }
+            }
+            let decoded = decode_png(&png_of([w, h], depth, 0, true, &[], &rows)).unwrap();
+            let found: Vec<u8> = decoded.rgba().chunks(4).map(|p| p[0]).collect();
+            let at = |(x, y)| {
+                if depth == 4 {
+                    value(x, y) % 16 * 17
+                } else {
+                    value(x, y)
+                }
+            };
+            let wanted: Vec<u8> = (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .map(at)
+                .collect();
+            assert_eq!(found, wanted, "{w} by {h}, depth {depth}");
+        }
+    }
+}
 #[test]
 fn bmp_rows_padding_and_alpha() {
     for depth in [24, 32] {
