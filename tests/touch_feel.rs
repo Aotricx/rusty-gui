@@ -81,7 +81,7 @@ impl Widget for Rows {
         EventResponse::HANDLED_REPAINT
     }
 }
-fn rows(feel: TouchFeel) -> (Finger<Scrollable<Rows>>, Log) {
+fn forty() -> (Rows, Log) {
     let log = Log::default();
     let rows = Rows {
         id: WidgetId::next(),
@@ -89,6 +89,10 @@ fn rows(feel: TouchFeel) -> (Finger<Scrollable<Rows>>, Log) {
         bounds: Rect::ZERO,
         down: None,
     };
+    (rows, log)
+}
+fn rows(feel: TouchFeel) -> (Finger<Scrollable<Rows>>, Log) {
+    let (rows, log) = forty();
     (Finger::new(Scrollable::new(rows), feel), log)
 }
 const BOTH: [TouchFeel; 2] = [TouchFeel::Ios, TouchFeel::Android];
@@ -133,6 +137,60 @@ fn a_thrown_list_goes_on_slows_down_and_a_touch_only_stops_it() {
         // The scroll bar stays a moment and fades. Then nothing asks for frames.
         f.settle();
         assert_eq!(f.settle(), 0, "{feel:?} asks for no more frames");
+    }
+}
+
+/// A list with one row of buttons under it, as the tabs of an app.
+struct Tabbed(Scrollable<Rows>, Rows);
+impl Widget for Tabbed {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        Size::new(c.max_width, c.max_height)
+    }
+    fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        let tabs = Rect::new(r.x, r.bottom() - 50., r.width, 50.);
+        let list = Rect::new(r.x, r.y, r.width, r.height - 50.);
+        let children = vec![self.0.layout(list, c), self.1.layout(tabs, c)];
+        LayoutNode::new(WidgetId::next(), "Tabbed", WidgetRole::Container, r)
+            .with_children(children)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        match e.pointer_position() {
+            Some(p) if self.1.bounds.contains(p) => self.1.handle_event(e, ctx),
+            _ => self.0.handle_event(e, ctx),
+        }
+    }
+}
+
+#[test]
+fn a_tab_beside_a_list_that_still_moves_takes_the_tap() {
+    for feel in BOTH {
+        let ((list, log), (tabs, tapped)) = (forty(), forty());
+        let mut f = Finger::new(Tabbed(Scrollable::new(list), tabs), feel);
+        f.down(100., 500.);
+        f.drag(0., -160., 8);
+        f.up();
+        f.wait(6);
+        log.take();
+        f.tap(100., f.app.host.widget.1.bounds.y + 20.);
+        f.wait(20);
+        assert_eq!(tapped.take(), ["down 0", "click 0"], "{feel:?}");
+        assert!(log.take().is_empty(), "{feel:?}");
+        // Also while the end of the list springs back.
+        f.settle();
+        f.down(100., 200.);
+        f.drag(0., 500., 4);
+        f.drag(0., 100., 1);
+        f.up();
+        f.wait(1);
+        f.tap(100., f.app.host.widget.1.bounds.y + 20.);
+        f.wait(20);
+        assert_eq!(tapped.take(), ["down 0", "click 0"], "{feel:?}");
     }
 }
 

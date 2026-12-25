@@ -868,14 +868,18 @@ impl<W: Widget> PortableHost<W> {
         t.asked = None;
         if let Some(f) = t.fling.take() {
             t.carried = mul(f.way, t.feel.speed_after(f.speed, f.elapsed));
-            t.caught = true;
+            // A button beside the list that still moves takes the tap.
+            let moving = std::mem::take(&mut t.under.scrolls);
+            let here = self.under(p).scrolls;
+            self.touch.caught = here.iter().any(|a| moving.iter().any(|b| a.0 == b.0));
             self.phase(ScrollPhase::MomentumEnded);
         } else {
             t.caught = false;
         }
         let t = &mut self.touch;
         // A finger holds on to what springs back.
-        if let Some(view) = t.edge.filter(|_| t.over != Point::ZERO) {
+        let over = t.over != Point::ZERO;
+        if let Some(view) = t.edge.filter(|view| over && view.contains(p)) {
             t.over_speed = Point::ZERO;
             t.pull = Point::new(
                 unrubber(t.over.x, view.width),
