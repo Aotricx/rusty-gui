@@ -1,5 +1,5 @@
 //! `SetThreadExecutionState`, which applies to the calling thread, so a parked thread owns it.
-use super::{Mechanism, PowerError};
+use super::{Mechanism, PowerError, Supply};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
@@ -11,6 +11,43 @@ const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn SetThreadExecutionState(flags: u32) -> u32;
+    fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
+}
+
+/// `SYSTEM_POWER_STATUS`.
+#[repr(C)]
+#[derive(Default)]
+struct SystemPowerStatus {
+    ac_line: u8,
+    battery_flag: u8,
+    battery_percent: u8,
+    system_flag: u8,
+    battery_life: u32,
+    battery_full_life: u32,
+}
+
+impl SystemPowerStatus {
+    fn read(&self) -> Option<Supply> {
+        // 255 stands for "unknown" in each field, 128 for a computer without a battery.
+        let battery = self.battery_flag != 255 && self.battery_flag & 128 == 0;
+        Some(Supply {
+            on_battery: match self.ac_line {
+                0 => true,
+                1 => false,
+                _ => return None,
+            },
+            percent: (battery && self.battery_percent <= 100).then_some(self.battery_percent),
+            battery,
+        })
+    }
+}
+
+pub(super) fn supply() -> Option<Supply> {
+    let mut status = SystemPowerStatus::default();
+    // SAFETY: the struct has the documented layout and is written once during the call.
+    (unsafe { GetSystemPowerStatus(&mut status) } != 0)
+        .then(|| status.read())
+        .flatten()
 }
 
 pub(super) struct Hold {
@@ -62,5 +99,29 @@ impl Drop for Hold {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(ac_line: u8, battery_flag: u8, battery_percent: u8) -> Option<Supply> {
+        SystemPowerStatus {
+            ac_line,
+            battery_flag,
+            battery_percent,
+            ..SystemPowerStatus::default()
+        }
+        .read()
+    }
+
+    #[test]
+    fn a_desktop_a_laptop_and_a_silent_machine_are_told_apart() {
+        let seen = |s: Option<Supply>| s.map(|s| (s.on_battery, s.percent, s.battery));
+        assert_eq!(seen(status(0, 1, 64)), Some((true, Some(64), true)));
+        assert_eq!(seen(status(1, 8, 100)), Some((false, Some(100), true)));
+        assert_eq!(seen(status(1, 128, 255)), Some((false, None, false)));
+        assert_eq!(seen(status(255, 255, 255)), None);
     }
 }

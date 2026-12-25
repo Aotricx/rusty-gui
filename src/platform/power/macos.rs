@@ -1,5 +1,5 @@
 //! IOKit power assertions.
-use super::{Mechanism, PowerError};
+use super::{Mechanism, PowerError, Supply};
 use std::ffi::c_void;
 
 pub(super) const MECHANISM: Mechanism = Mechanism::IoPmAssertion;
@@ -12,12 +12,110 @@ const ASSERTION_LEVEL_ON: u32 = 255;
 unsafe extern "C" {
     fn CFStringCreateWithBytes(alloc: Cf, bytes: *const u8, len: isize, enc: u32, ext: u8) -> Cf;
     fn CFRelease(value: Cf);
+    fn CFEqual(a: Cf, b: Cf) -> u8;
+    fn CFArrayGetCount(array: Cf) -> isize;
+    fn CFArrayGetValueAtIndex(array: Cf, index: isize) -> Cf;
+    fn CFDictionaryGetValue(dictionary: Cf, key: Cf) -> Cf;
+    fn CFGetTypeID(value: Cf) -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(number: Cf, kind: isize, out: *mut c_void) -> u8;
 }
+
+const NUMBER_SINT32: isize = 3;
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     fn IOPMAssertionCreateWithName(kind: Cf, level: u32, name: Cf, id: *mut u32) -> i32;
     fn IOPMAssertionRelease(id: u32) -> i32;
+    fn IOPSCopyPowerSourcesInfo() -> Cf;
+    fn IOPSCopyPowerSourcesList(info: Cf) -> Cf;
+    fn IOPSGetPowerSourceDescription(info: Cf, source: Cf) -> Cf;
+    fn IOPSGetProvidingPowerSourceType(info: Cf) -> Cf;
+}
+
+/// A CoreFoundation object this module owns.
+struct Owned(Cf);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: a live object from a Create or Copy call, released once.
+            unsafe { CFRelease(self.0) };
+        }
+    }
+}
+
+/// Whether two CoreFoundation values say the same. Neither has to exist.
+fn same(value: Cf, text: &str) -> bool {
+    let text = Owned(cfstr(text));
+    // SAFETY: both are live objects, checked for null first.
+    !value.is_null() && !text.0.is_null() && unsafe { CFEqual(value, text.0) } != 0
+}
+
+/// The number behind `key`, from a live dictionary.
+fn number(dictionary: Cf, key: &str) -> Option<i32> {
+    let key = Owned(cfstr(key));
+    if key.0.is_null() {
+        return None;
+    }
+    let mut out = 0i32;
+    // SAFETY: the dictionary and the key are live. The value belongs to the dictionary, is checked
+    // for its type, and is read into a matching integer.
+    unsafe {
+        let value = CFDictionaryGetValue(dictionary, key.0);
+        (!value.is_null()
+            && CFGetTypeID(value) == CFNumberGetTypeID()
+            && CFNumberGetValue(value, NUMBER_SINT32, std::ptr::from_mut(&mut out).cast()) != 0)
+            .then_some(out)
+    }
+}
+
+pub(super) fn supply() -> Option<Supply> {
+    // SAFETY: a call without arguments. The result is owned here.
+    let info = Owned(unsafe { IOPSCopyPowerSourcesInfo() });
+    if info.0.is_null() {
+        return None;
+    }
+    // SAFETY: `info` is live. The first result is borrowed from it, the second owned here.
+    let (runs_on, list) = unsafe {
+        (
+            IOPSGetProvidingPowerSourceType(info.0),
+            Owned(IOPSCopyPowerSourcesList(info.0)),
+        )
+    };
+    let mut supply = Supply {
+        on_battery: same(runs_on, "Battery Power") || same(runs_on, "UPS Power"),
+        percent: None,
+        battery: false,
+    };
+    if list.0.is_null() {
+        return Some(supply);
+    }
+    // SAFETY: `list` is a live array.
+    for index in 0..unsafe { CFArrayGetCount(list.0) } {
+        // SAFETY: the index is in range, and both objects are borrowed from live ones.
+        let source =
+            unsafe { IOPSGetPowerSourceDescription(info.0, CFArrayGetValueAtIndex(list.0, index)) };
+        if source.is_null() {
+            continue;
+        }
+        let kind = Owned(cfstr("Type"));
+        // SAFETY: a live dictionary and key.
+        let kind = unsafe { CFDictionaryGetValue(source, kind.0) };
+        if !same(kind, "InternalBattery") {
+            continue;
+        }
+        supply.battery = true;
+        let (now, full) = (
+            number(source, "Current Capacity"),
+            number(source, "Max Capacity"),
+        );
+        supply.percent = now
+            .zip(full.filter(|full| *full > 0))
+            .and_then(|(now, full)| u8::try_from(now.max(0) * 100 / full).ok())
+            .map(|percent| percent.min(100));
+    }
+    Some(supply)
 }
 
 fn cfstr(s: &str) -> Cf {

@@ -18,3 +18,7 @@ impl Hold {
         ))
     }
 }
+
+pub(super) fn supply() -> Option<super::Supply> {
+    None
+}

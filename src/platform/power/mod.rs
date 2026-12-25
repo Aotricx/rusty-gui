@@ -10,6 +10,8 @@
 //!
 //! [`KeepAwake::acquire_lid`] is a hold of its own for a closed lid. Only logind offers one.
 //!
+//! [`supply`] tells what the computer runs on: mains or its battery, and how much is left.
+//!
 //! The display may still dim and lock: only idle sleep of the system is prevented.
 //! Acquiring and releasing block briefly (a process start on Linux): keep them off the UI
 //! thread.
@@ -112,4 +114,23 @@ impl KeepAwake {
     pub fn mechanism(&self) -> Mechanism {
         imp::MECHANISM
     }
+}
+
+/// What the computer runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Supply {
+    /// Whether it runs on its battery (or a UPS) now.
+    pub on_battery: bool,
+    /// What its own battery holds, 0 to 100. `None` without a battery, as on a desktop, or when
+    /// the system does not tell.
+    pub percent: Option<u8>,
+    /// Whether it has a battery of its own, so it is a laptop.
+    pub battery: bool,
+}
+
+/// Reads what the computer runs on. `None` where the system does not say, as in a container. The
+/// reading takes well under a millisecond, so once a minute costs nothing.
+#[must_use]
+pub fn supply() -> Option<Supply> {
+    imp::supply()
 }
