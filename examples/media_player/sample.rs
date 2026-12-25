@@ -45,6 +45,7 @@ impl Still {
                 length: Some(Duration::from_secs(12)),
                 size: picture.as_ref().map(|p| (p.width(), p.height())),
                 silent: false,
+                converted: None,
             },
             picture,
         }

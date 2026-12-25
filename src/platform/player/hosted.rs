@@ -116,6 +116,7 @@ impl Playback for Element {
             length: (length > 0.).then(|| time(length)),
             size: self.size(),
             silent: false,
+            converted: None,
         }
     }
     fn picture(&mut self) -> Option<Arc<ImageData>> {

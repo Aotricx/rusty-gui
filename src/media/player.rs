@@ -9,7 +9,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     task::{Context, Poll, Waker},
     time::Duration,
@@ -46,6 +46,9 @@ pub struct PlayerStatus {
     pub size: Option<(u32, u32)>,
     /// The file has pictures and certainly no sound. Only Windows tells.
     pub silent: bool,
+    /// While it opens: percent of a film whose pictures are coded again first, because the system
+    /// has no decoder for them. See [`media`](crate::media).
+    pub converted: Option<u8>,
 }
 
 /// What a person can do with a player.
@@ -128,6 +131,15 @@ impl Wishes {
     }
 }
 
+/// A film on its way into a file the system reads.
+#[derive(Debug, Default)]
+struct Work {
+    /// Nobody waits for it any more.
+    stop: AtomicBool,
+    /// Percent.
+    done: AtomicU8,
+}
+
 type Preparing = Pin<Box<dyn Future<Output = Result<Source, String>>>>;
 enum State {
     Preparing(Preparing),
@@ -158,7 +170,7 @@ enum State {
 pub struct Player {
     state: State,
     wishes: Wishes,
-    stop: Arc<AtomicBool>,
+    work: Arc<Work>,
 }
 impl std::fmt::Debug for Player {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -169,12 +181,12 @@ impl Player {
     /// Opens a file. It starts paused.
     #[must_use]
     pub fn open(file: &PickedFile) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let ready = prepare(file.clone(), stop.clone());
+        let work = Arc::<Work>::default();
+        let ready = prepare(file.clone(), work.clone());
         Self {
             state: State::Preparing(Box::pin(ready)),
             wishes: Wishes::default(),
-            stop,
+            work,
         }
     }
     /// Opens an `http` or `https` address. The system or the browser fetches it, so whoever runs that
@@ -184,7 +196,7 @@ impl Player {
         let mut player = Self {
             state: State::Failed("This address cannot be played.".into()),
             wishes: Wishes::default(),
-            stop: Arc::default(),
+            work: Arc::default(),
         };
         // A page may name a file of its own site.
         let own = cfg!(target_arch = "wasm32") && !address.contains(':');
@@ -214,7 +226,7 @@ impl Player {
 }
 impl Drop for Player {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.work.stop.store(true, Ordering::Relaxed);
     }
 }
 impl Playback for Player {
@@ -235,7 +247,13 @@ impl Playback for Player {
     fn status(&mut self) -> PlayerStatus {
         self.go_on();
         match &mut self.state {
-            State::Preparing(_) => PlayerStatus::default(),
+            State::Preparing(_) => {
+                let percent = self.work.done.load(Ordering::Relaxed);
+                PlayerStatus {
+                    converted: (percent > 0).then_some(percent),
+                    ..PlayerStatus::default()
+                }
+            }
             State::Open(player) => player.status(),
             State::Failed(why) => PlayerStatus {
                 stage: PlayerStage::Failed(why.clone()),
@@ -258,7 +276,7 @@ impl Playback for Player {
 }
 
 /// Puts the file where the system can read it.
-async fn prepare(file: PickedFile, stop: Arc<AtomicBool>) -> Result<Source, String> {
+async fn prepare(file: PickedFile, work: Arc<Work>) -> Result<Source, String> {
     let said = |e: FileError| e.to_string();
     let file = if file.is_where_players_read() {
         file
@@ -274,13 +292,13 @@ async fn prepare(file: PickedFile, stop: Arc<AtomicBool>) -> Result<Source, Stri
         }
         copy.keep(file.media_type()).await.map_err(said)?
     };
-    fitting(file, stop).await.map(Source::File)
+    fitting(file, work).await.map(Source::File)
 }
 
 /// The file itself, or a copy the player of Apple's systems takes.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-async fn fitting(file: PickedFile, stop: Arc<AtomicBool>) -> Result<PickedFile, String> {
-    use super::{Decoders, Plan, plan, rewrap};
+async fn fitting(file: PickedFile, told: Arc<Work>) -> Result<PickedFile, String> {
+    use super::{Decoders, Plan, plan, rewrap_telling};
     let work = file.clone();
     let copy = crate::files::in_temporary_file("mov", move |out| {
         let Some(path) = work.path() else {
@@ -292,7 +310,11 @@ async fn fitting(file: PickedFile, stop: Arc<AtomicBool>) -> Result<PickedFile, 
             if what == Plan::AsIs {
                 return Ok(false);
             }
-            rewrap(&mut film, out, can, &|| stop.load(Ordering::Relaxed)).map(|_| true)
+            let tell = |done: f32| {
+                told.done.store((done * 99.) as u8, Ordering::Relaxed);
+                !told.stop.load(Ordering::Relaxed)
+            };
+            rewrap_telling(&mut film, out, can, &tell).map(|_| true)
         });
         made.map_err(|why| match why {
             MediaError::Stopped => FileError::Stopped,
@@ -306,7 +328,7 @@ async fn fitting(file: PickedFile, stop: Arc<AtomicBool>) -> Result<PickedFile, 
 }
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 #[allow(clippy::unused_async)]
-async fn fitting(file: PickedFile, _stop: Arc<AtomicBool>) -> Result<PickedFile, String> {
+async fn fitting(file: PickedFile, _: Arc<Work>) -> Result<PickedFile, String> {
     let _: Option<MediaError> = None;
     Ok(file)
 }

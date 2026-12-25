@@ -1064,6 +1064,8 @@ mod x11 {
     #[rustfmt::skip]
     mod shadow;
     #[rustfmt::skip]
+    mod sharp;
+    #[rustfmt::skip]
     mod startup;
     pub use startup::finish_startup;
 
@@ -1716,6 +1718,17 @@ mod x11 {
             (width as u32, height as u32)
         }
 
+        /// Whether the window manager is KWin (Plasma).
+        fn is_kwin(&self) -> bool {
+            // SAFETY: plain calls on a live connection.
+            unsafe {
+                let atom =
+                    |name: &std::ffi::CStr| (self.x.XInternAtom)(self.display, name.as_ptr(), 0);
+                self.longs(self.root, atom(c"_NET_SUPPORTED"))
+                    .contains(&atom(c"_KDE_NET_WM_FRAME_STRUT"))
+            }
+        }
+
         /// Whether the window manager is Mutter (GNOME) or made from it: only those tell a window
         /// at which edges it is snapped.
         fn is_mutter(&self) -> bool {
@@ -2337,7 +2350,12 @@ mod x11 {
             }
         }
 
-        fn present(&self, host: &mut Host, exposed: &mut Vec<Expose>) -> Result<(), String> {
+        fn present(
+            &self,
+            host: &mut Host,
+            exposed: &mut Vec<Expose>,
+            enlarged: Option<&mut sharp::Enlarged>,
+        ) -> Result<(), String> {
             let painted = host.dirty;
             let mut rects = if painted {
                 host.paint_damage().2
@@ -2345,7 +2363,12 @@ mod x11 {
                 Vec::new()
             };
             // Exposure loses server pixels, never the host backing store.
-            let (w, h, pixels) = host.pixels();
+            let (mut w, mut h, mut pixels) = host.pixels();
+            if let Some(enlarged) = enlarged {
+                rects = enlarged.take(pixels, &rects);
+                (w, h) = enlarged.many;
+                pixels = &mut enlarged.pixels;
+            }
             // Only a panel has a colormap of its own.
             if self.colormap != 0 && (painted || !exposed.is_empty()) {
                 self.cut_out(pixels, w);
@@ -2688,6 +2711,11 @@ mod x11 {
         exposed: Vec<Expose>,
         /// Where the window stands on the screen, until it moves.
         origin: Option<Point>,
+        /// How many pixels it has.
+        pixels: (u32, u32),
+        /// How it is drawn on a monitor that shows it smaller, see [`sharp`].
+        fit: Option<sharp::Fit>,
+        enlarged: Option<sharp::Enlarged>,
         /// How many pixels it had before its size changed just now.
         settled: Settled,
         /// The size the window manager last told without giving it.
@@ -2779,17 +2807,61 @@ mod x11 {
             }
         }
 
+        /// Draws with the pixels of the monitor below the window, or with those of X11.
+        fn suit(&mut self, screens: &[sharp::Screen]) -> Result<(), String> {
+            if screens.is_empty() && self.fit.is_none() {
+                return Ok(());
+            }
+            let window = &self.window;
+            let at = *self.origin.get_or_insert_with(|| window.origin());
+            let fit = sharp::fit(screens, (at.x as i32, at.y as i32), self.pixels);
+            if fit == self.fit {
+                return Ok(());
+            }
+            self.enlarged = None;
+            let before = self.fit.map_or(1., |f| f.shrink);
+            self.fit = fit;
+            let (w, h) = fit.map_or(self.pixels, |f| f.size);
+            let shrink = fit.map_or(1., |f| f.shrink);
+            if shrink != before {
+                self.host.set_scale(x11_scale::scale() / shrink)?;
+            }
+            self.host.resize(w, h)?;
+            self.host.invalidate();
+            Ok(())
+        }
+
+        /// Brings what changed to the window.
+        fn present(&mut self) -> Result<(), String> {
+            if self.fit.is_none() {
+                return self.window.present(&mut self.host, &mut self.exposed, None);
+            }
+            let few = self.host.size_in_pixels();
+            let many = self.pixels;
+            if !self.enlarged.as_ref().is_some_and(|e| e.fits(few, many)) {
+                self.enlarged = Some(sharp::Enlarged::new(few, many));
+                self.host.invalidate();
+            }
+            let enlarged = self.enlarged.as_mut();
+            self.window
+                .present(&mut self.host, &mut self.exposed, enlarged)
+        }
+
         /// The person changed the scale of the desktop.
         fn rescale(&mut self, scale: f32) -> Result<(), String> {
+            if let Some(fit) = self.fit.take() {
+                // As X11 has it, until the monitors are known again.
+                self.enlarged = None;
+                self.host.set_scale(self.host.scale() * fit.shrink)?;
+                self.host.resize(self.pixels.0, self.pixels.1)?;
+            }
             self.window.set_sizes();
             self.rescaled = Some(Instant::now());
             // A Wayland desktop has resized its windows by now, and any desktop decides how
             // large a maximized one is. Doing it here too would scale them twice. What it did with
             // a panel differs too much to build on.
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-            let (w, h) = self
-                .settled
-                .take(self.host.size_in_pixels(), Instant::now());
+            let (w, h) = self.settled.take(self.pixels, Instant::now());
             if self.maximized || self.fullscreen || (wayland && !self.host.is_panel()) {
                 return self.host.set_scale_in_place(scale);
             }
@@ -2817,11 +2889,12 @@ mod x11 {
                 Some((caret, false)) => {
                     let window = &self.window;
                     let origin = *self.origin.get_or_insert_with(|| window.origin());
+                    let whole = self.fit.map_or(1., |f| f.shrink);
                     Target::Field([
-                        (origin.x + caret.x) as i32,
-                        (origin.y + caret.y) as i32,
-                        caret.width.max(1.) as i32,
-                        caret.height.max(1.) as i32,
+                        (origin.x + caret.x * whole) as i32,
+                        (origin.y + caret.y * whole) as i32,
+                        (caret.width * whole).max(1.) as i32,
+                        (caret.height * whole).max(1.) as i32,
                     ])
                 }
             }
@@ -2990,6 +3063,8 @@ mod x11 {
     pub struct X11WindowExecutor {
         conn: Rc<Conn>,
         slots: Vec<Slot>,
+        /// The monitors, if one shows windows smaller than X11 has them.
+        screens: Vec<sharp::Screen>,
         wake: Arc<WakePipe>,
         typing: Typing,
         /// The X window that typing goes to.
@@ -3007,6 +3082,7 @@ mod x11 {
             let mut typing = Typing::new(Arc::new(move || poke.poke()));
             typing.connect(0);
             Ok(Self {
+                screens: sharp::screens(&conn),
                 conn,
                 slots: Vec::new(),
                 wake,
@@ -3084,6 +3160,9 @@ mod x11 {
                 closing: false,
                 exposed: Vec::new(),
                 origin: None,
+                pixels: shown,
+                fit: None,
+                enlarged: None,
                 resizable,
                 settled: Settled::default(),
                 told: None,
@@ -3205,6 +3284,9 @@ mod x11 {
                         slot.host.dispatch(Event::ScreensChanged);
                     }
                 }
+                if scale != before {
+                    self.screens = sharp::screens(&self.conn);
+                }
                 return Ok(());
             }
             // Desktops write it again for every screen and panel that comes, goes or moves.
@@ -3215,7 +3297,11 @@ mod x11 {
                     && event.property.atom == self.conn.work_area
             };
             let monitors = self.conn.monitors.as_ref();
-            if moved || monitors.is_some_and(|m| m.heard(event)) {
+            let changed = monitors.is_some_and(|m| m.heard(event));
+            if changed {
+                self.screens = sharp::screens(&self.conn);
+            }
+            if moved || changed {
                 for slot in &mut self.slots {
                     slot.host.dispatch(Event::ScreensChanged);
                 }
@@ -3265,6 +3351,8 @@ mod x11 {
                 off_screen,
                 settled,
                 told,
+                pixels,
+                fit,
                 ..
             } = slot;
             unsafe {
@@ -3274,11 +3362,14 @@ mod x11 {
                         let e = event.configure;
                         if e.width > 0 && e.height > 0 {
                             let (w, h) = clamp_surface(e.width as u32, e.height as u32);
-                            let old = host.size_in_pixels();
+                            let old = std::mem::replace(pixels, (w, h));
                             if old != (w, h) {
                                 settled.changed(old, Instant::now());
                             }
-                            host.resize(w, h)?;
+                            // Otherwise its place decides as well, see `Slot::suit`.
+                            if fit.is_none() {
+                                host.resize(w, h)?;
+                            }
                             *told = (e.header.sent != 0).then_some((w, h));
                         }
                         if let Some(adapter) = a11y {
@@ -3348,8 +3439,11 @@ mod x11 {
                         slot.a11y = None;
                     }
                 }
+                if !slot.closing {
+                    slot.suit(&self.screens)?;
+                }
                 if (slot.host.dirty || !slot.exposed.is_empty()) && !slot.closing {
-                    slot.window.present(&mut slot.host, &mut slot.exposed)?;
+                    slot.present()?;
                     painted = true;
                 }
             }

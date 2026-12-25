@@ -468,6 +468,7 @@ impl Playback for Film {
             length,
             size: self.size,
             silent: false,
+            converted: None,
         }
     }
     fn picture(&mut self) -> Option<Arc<ImageData>> {

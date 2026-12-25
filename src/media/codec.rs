@@ -19,6 +19,7 @@ pub(super) enum Pictures {
     AnnexB(super::annexb::Reader),
     /// With its `hvcC`.
     Hevc(Vec<u8>),
+    Vp8,
     Vp9,
     /// With its `av1C`.
     Av1(Vec<u8>),
@@ -26,6 +27,18 @@ pub(super) enum Pictures {
     Mpeg4(Vec<u8>),
     /// Needs nothing but its name.
     Plain([u8; 4]),
+}
+
+impl Pictures {
+    /// What a person calls those that not every computer plays.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Vp8 => "VP8",
+            Self::Vp9 => "VP9",
+            Self::Av1(_) => "AV1",
+            _ => "these pictures",
+        }
+    }
 }
 
 /// Sound.
