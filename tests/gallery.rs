@@ -913,3 +913,15 @@ fn browser_keeps_its_footer_above_the_fold() {
         }
     }
 }
+
+#[test]
+fn a_held_finger_opens_the_commands_of_the_card_below_it() {
+    let mut host = mount("fields", ThemeMode::Dark, true);
+    scroll(&mut host, 10000.);
+    let pos = bounds(&mut host, "harbor-at-dusk.png").center();
+    // What a host does with a finger that is held.
+    let held = host.dispatch(&Event::LongPress { pos }).handled;
+    let opened = held || host.dispatch(&Event::ContextMenu { pos }).handled;
+    let root = host.layout();
+    assert!(opened && find(&root, "Favorite").is_some(), "held {held}");
+}

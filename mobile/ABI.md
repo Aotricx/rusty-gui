@@ -34,6 +34,7 @@ The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 
 | 29 | Piece of a large paste | UTF-8 bytes in buffer, split anywhere. The next kind 23 appends its own buffer and pastes the whole. Over 16 MiB in pieces, the paste is dropped, so refuse it first |
 | 30 | Answer to a request | x = 1 done, 0 failed; a = its number. The buffer holds the result, or why it failed in words for a person |
 | 31 | Files or text dragged over or dropped | a = 0 entered, 1 over, 2 left, 3 dropped. After a drop the buffer holds `{"files":[{"file":number,"name":…,"size":bytes,"type":…}],"text":…}` |
+| 32 | Finger held still | At its place. Bit 1 of the answer says a widget took it; then send its moves as kind 1 and its release as kind 3, both only once it moved. When nothing takes it, it counts as kind 18 |
 
 For kinds 24 and 25, pass the Control bit in `mods` when the person typed Ctrl+C or Ctrl+X, so a terminal receives the control byte when it has nothing to copy. Pass 0 for menu and Command copies, which never type into a program.
 
