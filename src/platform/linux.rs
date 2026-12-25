@@ -1191,6 +1191,15 @@ mod x11 {
         same_screen: i32,
     }
 
+    /// `XFocusChangeEvent`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Focus {
+        header: Header,
+        mode: i32,
+        detail: i32,
+    }
+
     /// `XCrossingEvent`. Unlike the other input events it has its state at the end.
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -1265,6 +1274,7 @@ mod x11 {
         header: Header,
         input: Input,
         crossing: Crossing,
+        focus: Focus,
         expose: Expose,
         configure: Configure,
         client: Client,
@@ -2415,6 +2425,15 @@ mod x11 {
         }
     }
 
+    /// Whether a focus event only says that the pointer stands on the window while the focus moves
+    /// between others (`NotifyPointer`). A panel that never had the focus gets a pair of them when
+    /// its menu closes, and would count as left from then on.
+    fn passes_by(event: &XEvent) -> bool {
+        const POINTER: i32 = 5;
+        // SAFETY: the kind says which event it is.
+        unsafe { matches!(event.kind, FOCUS_IN | FOCUS_OUT) && event.focus.detail == POINTER }
+    }
+
     /// Tells the widgets whether typing goes to their window. A window that leaves the screen under
     /// the pointer hears that it has the focus because the pointer is there, just before it leaves
     /// or just after. So leaving counts as losing the focus, and none comes until it is back.
@@ -2994,6 +3013,9 @@ mod x11 {
             let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
                 return Ok(());
             };
+            if passes_by(event) {
+                return Ok(());
+            }
             // The text being composed belongs to the field it was typed in, so it is settled before
             // a click or another window takes the focus.
             let mut acts = Vec::new();
@@ -3403,6 +3425,26 @@ mod x11 {
                 }
                 assert_eq!(host.input.blurred, blurred, "{events:?}");
             }
+        }
+
+        #[test]
+        fn a_panel_under_the_pointer_stays_alive_when_its_menu_closes() {
+            let event = |kind, detail| XEvent {
+                focus: Focus {
+                    header: Header {
+                        kind,
+                        serial: 0,
+                        sent: 0,
+                        display: null_mut(),
+                        window: 1,
+                    },
+                    mode: 0,
+                    detail,
+                },
+            };
+            // What the server tells the panel (5, by the pointer) and the window (3) then.
+            assert!(passes_by(&event(FOCUS_IN, 5)) && passes_by(&event(FOCUS_OUT, 5)));
+            assert!(!passes_by(&event(FOCUS_IN, 3)) && !passes_by(&event(FOCUS_OUT, 3)));
         }
 
         #[test]
