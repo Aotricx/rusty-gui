@@ -1026,6 +1026,7 @@ mod windows_pty {
             info: *mut ProcessInformation,
         ) -> i32;
         fn ResumeThread(thread: Handle) -> u32;
+        fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
         fn ReadFile(
             file: Handle,
             buffer: *mut c_void,
@@ -1370,6 +1371,10 @@ mod windows_pty {
             // SAFETY: all-zero is a valid ProcessInformation.
             let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
             let job = Job::new()?;
+            // A host started in a process group of its own, as `platform::daemon` does, ignores
+            // Ctrl+C, and so would every program in the terminal: they inherit it.
+            // SAFETY: no handler and 0 is the documented way to take Ctrl+C again.
+            unsafe { SetConsoleCtrlHandler(None, 0) };
             // SAFETY: every pointer refers to a live, correctly laid out buffer.
             let ok = unsafe {
                 CreateProcessW(

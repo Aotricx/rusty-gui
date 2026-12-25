@@ -213,3 +213,22 @@ fn local_offset_is_sane_on_this_machine() {
     assert_eq!(local_utc_offset_now() % 60, 0, "offsets are whole minutes");
     assert_eq!(local_time_zone().offset_at(now), offset);
 }
+
+/// Times were in UTC on Windows, which has no `/etc/localtime`.
+#[cfg(windows)]
+#[test]
+fn local_times_are_those_of_the_windows_settings() {
+    let moments = [946_684_800, 1_152_000_000, 1_768_000_000, 1_783_000_000];
+    let list = moments.map(|at: i64| at.to_string()).join(",");
+    let script = format!(
+        "foreach ($at in {list}) {{ [TimeZoneInfo]::Local.GetUtcOffset(\
+         [DateTimeOffset]::FromUnixTimeSeconds($at)).TotalSeconds }}"
+    );
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .expect("PowerShell");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let system: Vec<i32> = text.lines().filter_map(|l| l.trim().parse().ok()).collect();
+    assert_eq!(moments.map(local_utc_offset).to_vec(), system);
+}
