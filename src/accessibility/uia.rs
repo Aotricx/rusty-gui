@@ -410,9 +410,10 @@ pub fn patterns_for(node: &AccessibilityNode) -> PatternSet {
     let range_value = matches!(node.value, Some(AccessValue::Number { .. }));
     let text_value = is_text_input(role)
         || (matches!(node.value, Some(AccessValue::Text(_))) && !toggle && !selection_item);
+    // A button is there to be pressed, also one that shows where one is, as in a sidebar.
     let invoke = node.supports(AccessActionKind::Press)
         && !toggle
-        && !selection_item
+        && (!selection_item || matches!(role, AccessRole::Button))
         && !expand_collapse
         && !range_value
         && !text_value;
