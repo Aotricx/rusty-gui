@@ -159,6 +159,21 @@ fn long_press_fires_once_at_the_deadline_and_suppresses_the_tap() {
 }
 
 #[test]
+fn a_held_finger_carries_what_the_long_press_took() {
+    let mut r = Rig::new();
+    r.down(1, p(30., 40.));
+    r.at(500);
+    assert_eq!(kinds(&r.tick()), ["long"]);
+    assert!(
+        r.mv(1, p(32., 41.)).is_empty(),
+        "a finger is never quite still"
+    );
+    assert_eq!(r.mv(1, p(90., 40.)), [Event::PointerMove(p(90., 40.))]);
+    assert_eq!(r.mv(1, p(91., 40.)), [Event::PointerMove(p(91., 40.))]);
+    assert_eq!(kinds(&r.up(1, p(95., 40.))), ["up"]);
+}
+
+#[test]
 fn long_press_due_at_release_is_delivered_before_the_release_resolves() {
     let mut r = Rig::new();
     r.down(1, p(1., 1.));

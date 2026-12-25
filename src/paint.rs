@@ -682,8 +682,8 @@ impl<'a> Raster<'a> {
         // Rows' fully covered span, `(first, end)` in pixels; empty for edge rows.
         let span = |py: u32| -> (u32, u32) {
             let dy = (py as f32 + 0.5) - cy;
-            if opaque && dy.abs() <= hy - 0.5 && hx - r_max - 0.5 >= 0.0 {
-                let reach = hx - r_max - 0.5;
+            let reach = inner_reach(dy, hx, hy, r_max, 0.5);
+            if opaque && reach >= 0.0 {
                 let f0 = ((cx - reach - 0.5).ceil().max(vis.x0 as f32) as u32).min(vis.x1);
                 let f1 = (((cx + reach - 0.5).floor() + 1.0).max(f0 as f32) as u32).min(vis.x1);
                 (f0, f1)
@@ -691,66 +691,70 @@ impl<'a> Raster<'a> {
                 (vis.x1, vis.x1)
             }
         };
-        if opaque {
-            let job = OpaqueBlit {
-                rgba,
-                src_w,
-                src_h,
-                columns: &columns,
-                x_base: vis.x0,
-                dst_y0,
-                dst_h,
-                op8,
-                opacity,
-            };
-            let width = self.pixmap.width as usize;
-            let rows = (vis.y1 - vis.y0) as usize;
-            let area = rows * (vis.x1 - vis.x0) as usize;
-            let threads = if area >= PARALLEL_BLIT_PIXELS {
-                blit_threads().min(rows)
-            } else {
-                1
-            };
-            let region =
-                &mut self.pixmap.data[vis.y0 as usize * width * 4..vis.y1 as usize * width * 4];
-            if threads <= 1 {
-                job.rows(region, width, vis.y0, &span);
-            } else {
-                let per = rows.div_ceil(threads);
-                std::thread::scope(|scope| {
-                    for (i, chunk) in region.chunks_mut(per * width * 4).enumerate() {
-                        let (job, span) = (&job, &span);
-                        let first = vis.y0 + (i * per) as u32;
-                        scope.spawn(move || job.rows(chunk, width, first, span));
-                    }
-                });
+        let job = opaque.then_some(OpaqueBlit {
+            rgba,
+            src_w,
+            src_h,
+            columns: &columns,
+            x_base: vis.x0,
+            dst_y0,
+            dst_h,
+            op8,
+            opacity,
+        });
+        let width = self.pixmap.width as usize;
+        // Whole rows of the pixmap, the first of them row `first`.
+        let paint = |region: &mut [u8], first: u32| {
+            if let Some(job) = &job {
+                job.rows(region, width, first, &span);
             }
-        }
-        for py in vis.y0..vis.y1 {
-            let fy = py as f32 + 0.5;
-            let dy = fy - cy;
-            let v = ((fy - dst_y0) / dst_h).clamp(0.0, 1.0);
-            let (f0, f1) = span(py);
-            let mut px = vis.x0;
-            while px < vis.x1 {
-                if px == f0 && f0 < f1 {
-                    // Already drawn by the opaque pass.
-                    px = f1;
-                    continue;
-                }
-                let fx = px as f32 + 0.5;
-                let dx = fx - cx;
-                let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
-                let shape_cov = (0.5 - sd_rounded_box(dx, dy, hx, hy, r)).clamp(0., 1.);
-                if shape_cov > 0.0 {
-                    let u = ((fx - dst_x0) / dst_w).clamp(0.0, 1.0);
-                    let texel = sample_bilinear(rgba, src_w, src_h, u, v);
-                    if texel.a > 0 {
-                        self.blend_pixel(px, py, texel, opacity * shape_cov);
+            for (py, row) in (first..).zip(region.chunks_exact_mut(width * 4)) {
+                let fy = py as f32 + 0.5;
+                let dy = fy - cy;
+                let v = ((fy - dst_y0) / dst_h).clamp(0.0, 1.0);
+                let (f0, f1) = span(py);
+                let mut px = vis.x0;
+                while px < vis.x1 {
+                    if px == f0 && f0 < f1 {
+                        // Already drawn by the opaque pass.
+                        px = f1;
+                        continue;
                     }
+                    let fx = px as f32 + 0.5;
+                    let dx = fx - cx;
+                    let r = select_corner_radius(dx, dy, r_tl, r_tr, r_br, r_bl);
+                    let shape_cov = (0.5 - sd_rounded_box(dx, dy, hx, hy, r)).clamp(0., 1.);
+                    if shape_cov > 0.0 {
+                        let u = ((fx - dst_x0) / dst_w).clamp(0.0, 1.0);
+                        let texel = sample_bilinear(rgba, src_w, src_h, u, v);
+                        if texel.a > 0 {
+                            let i = px as usize * 4;
+                            blend_rgba(&mut row[i..i + 4], texel, opacity * shape_cov);
+                        }
+                    }
+                    px += 1;
                 }
-                px += 1;
             }
+        };
+        let rows = (vis.y1 - vis.y0) as usize;
+        let area = rows * (vis.x1 - vis.x0) as usize;
+        let threads = if area >= PARALLEL_BLIT_PIXELS {
+            blit_threads().min(rows)
+        } else {
+            1
+        };
+        let region =
+            &mut self.pixmap.data[vis.y0 as usize * width * 4..vis.y1 as usize * width * 4];
+        if threads <= 1 {
+            paint(region, vis.y0);
+        } else {
+            let per = rows.div_ceil(threads);
+            std::thread::scope(|scope| {
+                for (i, chunk) in region.chunks_mut(per * width * 4).enumerate() {
+                    let paint = &paint;
+                    scope.spawn(move || paint(chunk, vis.y0 + (i * per) as u32));
+                }
+            });
         }
     }
 
@@ -915,19 +919,10 @@ impl<'a> Raster<'a> {
         let r_bl = (radii.bottom_left * scale).min(max_r);
 
         // The interior has zero coverage: skip it per row instead of evaluating its distance.
-        // With `m = max(r_max, sw + 1)`: for |dx| <= hx - m and |dy| <= hy - (sw + 1) (or the same
-        // with the axes swapped) the signed distance is at most -(sw + 1), past the inner edge.
         let r_max = r_tl.max(r_tr).max(r_br).max(r_bl);
-        let m = r_max.max(sw + 1.0);
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
-            let reach = if dy.abs() <= hy - m {
-                hx - (sw + 1.0)
-            } else if dy.abs() <= hy - (sw + 1.0) {
-                hx - m
-            } else {
-                -1.0
-            };
+            let reach = inner_reach(dy, hx, hy, r_max, sw + 1.0);
             let (skip0, skip1) = if reach >= 0.0 {
                 let a = ((cx - reach - 0.5).ceil().max(x0 as f32) as u32).min(x1);
                 let b = (((cx + reach - 0.5).floor() + 1.0).max(a as f32) as u32).min(x1);
@@ -1285,7 +1280,7 @@ impl<'a> Raster<'a> {
         let scale = self.pixmap.scale_factor;
 
         // The mixed-font path re-enters the public drawing methods (user coordinates).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if font::draw_fallback_line(self, text, origin, font_size, weight, color, scale) {
             return;
         }
@@ -2279,7 +2274,7 @@ impl<'a> Canvas<'a> {
 
 /// The subset of drawing calls used by mixed-font text painting, implemented by both the
 /// rasterizer and [`Canvas`] so fallback glyph runs work for pixmap and recording targets.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) trait TextSink {
     /// Draws one single-font text span.
     fn draw_text(&mut self, text: &str, origin: Point, size: f32, weight: FontWeight, color: Color);
@@ -2287,7 +2282,7 @@ pub(crate) trait TextSink {
     fn draw_shared_image(&mut self, data: &Arc<ImageData>, rect: Rect, opacity: f32);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl TextSink for Raster<'_> {
     fn draw_text(
         &mut self,
@@ -2304,7 +2299,7 @@ impl TextSink for Raster<'_> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl TextSink for Canvas<'_> {
     fn draw_text(
         &mut self,
@@ -2335,6 +2330,23 @@ fn sd_rounded_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
     };
     let inside = qx.max(qy).min(0.0);
     outside + inside - r
+}
+
+/// How far to both sides of the middle a row `dy` from the center of a rounded box is at least
+/// `depth` inside its edge. `r` is the largest of its corner radii: a box with smaller ones only
+/// reaches further. Negative where the row is nowhere that deep.
+fn inner_reach(dy: f32, hx: f32, hy: f32, r: f32, depth: f32) -> f32 {
+    let dy = dy.abs();
+    if dy > hy - depth {
+        return -1.0;
+    }
+    let into = dy - (hy - r);
+    if r <= depth || into <= 0.0 {
+        return hx - depth;
+    }
+    // Along the corner's circle, a little less so that rounding never takes an edge pixel.
+    let inner = r - depth;
+    hx - r + (inner * inner - into * into).max(0.0).sqrt() - 0.01
 }
 
 #[inline]

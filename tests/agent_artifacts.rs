@@ -791,10 +791,11 @@ fn orb_level_is_clamped_and_nan_is_silence() {
 }
 
 #[test]
-fn orb_idle_is_still_and_active_states_request_frames() {
-    let mut idle = host(Orb::new(), true, false);
+fn orb_that_rests_is_still_and_active_states_request_frames() {
+    let rested = Orb::new().with_rest_after(Some(std::time::Duration::ZERO));
+    let mut idle = host(rested, true, false);
     idle.dispatch(&nudge());
-    assert!(!idle.is_tick_armed(), "idle orb costs no frames");
+    assert!(!idle.is_tick_armed(), "a resting orb costs no frames");
     for st in [OrbState::Listening, OrbState::Thinking, OrbState::Speaking] {
         let mut h = host(Orb::new().with_state(st), true, false);
         h.dispatch(&nudge());
@@ -1036,6 +1037,7 @@ fn voice_arrow_keys_reach_every_control_and_mute_blocks_the_mic() {
     h.dispatch(&key_up(Key::Enter));
     assert!(h.widget.is_muted());
     assert_eq!(h.widget.take_events(), vec![VoiceEvent::Muted(true)]);
+    assert_eq!(h.widget.orb_state(), OrbState::Muted, "the orb says so too");
     // Muted: the mic cannot start; the level meter reads empty.
     h.dispatch(&key(Key::Home));
     h.dispatch(&key(Key::Enter));
@@ -1099,7 +1101,10 @@ fn voice_meter_and_captions_follow_inputs() {
 fn voice_reduced_motion_is_static_and_active_states_tick() {
     let mut h = host(voice(), true, false);
     h.dispatch(&nudge());
-    assert!(!h.is_tick_armed(), "idle agent: no frames");
+    for _ in 0..500 {
+        h.step_tick(33.);
+    }
+    assert!(!h.is_tick_armed(), "an idle agent rests after a while");
     h.widget.set_agent_state(OrbState::Speaking);
     h.dispatch(&nudge());
     assert!(h.is_tick_armed());

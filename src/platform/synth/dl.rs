@@ -6,10 +6,11 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 unsafe extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
 }
 
-/// An open shared library, closed on drop.
+/// An open shared library. It stays loaded until the program ends: libraries leave functions behind
+/// that others call later. `XCloseDisplay` calls into every X extension that was used on the
+/// connection, and closing libXrandr first ended the program there.
 pub(crate) struct Library(*mut c_void);
 
 // A dlopen handle may be used and closed from any thread.
@@ -38,14 +39,6 @@ impl Library {
         }
         // The caller names the symbol's own function pointer type; sizes were checked above.
         Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&ptr) })
-    }
-}
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        unsafe {
-            dlclose(self.0);
-        }
     }
 }
 

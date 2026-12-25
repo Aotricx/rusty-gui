@@ -3,7 +3,7 @@
 #[allow(unused_imports)] // the files below name these from the root of their crate
 use rusty_gui::{Key, Modifiers, input};
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use rusty_gui::{MouseButton, Point};
+use rusty_gui::{MouseButton, Pixmap, Point, Size};
 
 #[cfg(target_os = "linux")]
 use rusty_gui::platform::linux;
@@ -179,7 +179,7 @@ fn headless_x11_explains_the_fallback() {
     let config = WindowConfig::desktop("Example", 320, 200, Theme::default_dark());
     let result = run_window(config, TextBox::new());
     assert!(
-        matches!(&result, Err(e) if e.contains("HeadlessHost") && e.contains("X11")),
+        matches!(&result, Err(e) if e.contains("X11 display") && e.contains("XWayland")),
         "{result:?}"
     );
 }

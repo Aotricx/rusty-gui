@@ -30,6 +30,13 @@
   <sub><b>System Monitor Dashboard</b> — <code>cargo run --release --example dashboard</code> — live Sparkline scrub, KPIs, Meter, RingGauge, ActivityRail &amp; instant Dark/Light switching</sub>
 </p>
 
+<p align="center">
+  <a href="docs/assets/demos/friends.mp4"><img src="docs/assets/demos/friends-loop.webp" alt="The orb drags a slider from dark to light, picks a theme from a dial, and then all twenty new widgets change color together" width="100%"></a>
+</p>
+<p align="center">
+  <sub><b>Twenty new widgets, led by a living orb</b> — <a href="docs/assets/demos/friends.mp4">watch the film with sound</a> (31 s) — every widget in it is the real one, and it was <a href="scripts/film/README.md">drawn by rusty-gui itself</a></sub>
+</p>
+
 ---
 
 ## Browser and native mobile
@@ -189,7 +196,7 @@ Requires **Rust 1.85+** (no system package managers or C toolchains needed).
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 16-section component gallery with live theme switching
+# Launch the interactive 20-section component gallery with live theme switching
 cargo run --release --example gallery
 
 # Open a workspace page, optionally using --light, --compact, --circle or --lively
@@ -281,6 +288,10 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Data Viz & Agent Activity:** `Sparkline`, `StatTile`, `Bars`, `Meter`, `ProgressBar`, `RingGauge`, `DualRing`, `ProgressRing`, `Heatmap`, `UptimeStrip`, `Timeline`, `Skeleton`, `SkeletonText`, `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard`
 - **Characters & Reactions:** [`Companion`](docs/site/characters.md), `CompanionBubble`, `CompanionCrew`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter`
 - **Working with AI Models:** [`ResponseCompare`](docs/site/ai-widgets.md), `TokenView`, `PromptTemplate`, `MemoryList`, `ImageGeneration`, `EvalBoard`, `HandoffGraph`, `ComputerSteps`, `RetrievalView`, `CostMeter`, `ToolCatalog`
+- **Voice & Sound:** [`Orb`](docs/site/voice.md), `Waveform`, `SoundTrack`, `RecordButton`, `LiveCaptions`
+- **Living Figures:** [`AnimatedNumber`](docs/site/figures.md), `ActivityCalendar`, `Gauge`, `GlowFrame`
+- **Fields for More Than Text:** [`TagInput`](docs/site/fields.md), `CodeInput`, `StarRating`, `RangeSlider`, `DateRangePicker`, `CommandDial`
+- **Messages, Tours & Boards:** [`ToastStack`](docs/site/guides.md), `GuidedTour`, `Stepper`, `KanbanBoard`, `CompareSlider`
 - **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `files` (choose, read, save and transfer in parts, also in browsers), `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
 - **Pure-`std` Core Subsystems:** `color` (OKLCH), `theme` & `theme_presets`, `animation`, `font` & `ttf`, `paint` & `scene` & `renderer`, `graphics`, `image` & `png`, `layout_engine`, `text` & `clipboard`, `input` & `overlay`, `tree` & `runtime` (async executor + `FakeClock`), `markdown`, `terminal` (VT100 + POSIX PTY), `ipc` (JSON, HTTP/1.1, WebSocket RFC 6455, Unix JSON-RPC), `probe`
 
@@ -291,7 +302,7 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 | Platform | Windowing & Graphics | Status |
 |---|---|---|
 | **macOS** | Pure `extern "C"` AppKit, Metal GPU (with CPU fallback), CoreText emoji/CJK, `NSTextInputClient` IME, `NSMenu`/`NSOpenPanel`/`NSDraggingDestination`, Accessibility bridge | Native CI & offscreen Metal GPU verified |
-| **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + IBus/Fcitx input methods, dead keys and Compose + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; live X11 testing welcome |
+| **Linux** | Runtime `dlopen("libX11.so.6")` X11 windowing + IBus/Fcitx input methods, dead keys and Compose + headless CPU/PNG + POSIX PTY (compiles without `libx11-dev` installed) | Headless CI verified; used by hand on virtual X11 desktops with and without a compositor |
 | **Windows** | Pure `extern "system"` Win32 (`user32` / `gdi32` / `shell32`) GDI windowing + `WM_DROPFILES` | Native Windows CI verified; live window testing welcome |
 | **Web** | WebAssembly + Canvas 2D + accessibility DOM, semantic HTML/CSS | Node and Chrome checks |
 | **iOS** | UIKit, Core Graphics, Core Text | Simulator smoke test and unsigned arm64 device build |

@@ -18,7 +18,13 @@ impl MotionPreference {
 // All variable-length fields have 4-byte alignment. Reject truncated values,
 // unsupported encodings and unreasonable lengths without allocation.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn xsettings_reduced(mut data: &[u8]) -> Option<bool> {
+pub(super) fn xsettings_reduced(data: &[u8]) -> Option<bool> {
+    xsettings_integer(data, b"Gtk/EnableAnimations").map(|on| on == 0)
+}
+
+/// The whole number an XSETTINGS property holds for `wanted`.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "ios", test))]
+pub(super) fn xsettings_integer(mut data: &[u8], wanted: &[u8]) -> Option<i32> {
     let big = match data.first()? {
         0 => false,
         1 => true,
@@ -45,7 +51,7 @@ pub(super) fn xsettings_reduced(mut data: &[u8]) -> Option<bool> {
         let name = data.get(4..4 + len)?;
         data = data.get(8 + len.next_multiple_of(4)..)?;
         let skip = match kind {
-            0 if name == b"Gtk/EnableAnimations" => return Some(read(data)? == 0),
+            0 if name == wanted => return Some(read(data)? as i32),
             0 => 4,
             1 => 4usize.checked_add((read(data)? as usize).checked_next_multiple_of(4)?)?,
             2 => 8,

@@ -1,10 +1,11 @@
 //! Pictures for the site: every gallery section, and single widgets for the guides.
-use crate::gallery::{self, characters, workbench};
+use crate::gallery::{self, characters, fields, figures, guides, voice, workbench};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{
-    Canvas, Celebration, Companion, CompanionPeek, CompanionState, Constraints, Event,
-    EventResponse, Insets, LayoutNode, MoodMeter, MoodReason, MoodScale, Rect, SecureInput, Size,
-    Species, Theme, ThemeMode, UiContext, Widget, WidgetId, WidgetRole,
+    Canvas, Celebration, CommandDial, Companion, CompanionPeek, CompanionState, Constraints,
+    CornerRadii, Event, EventResponse, Image, Insets, LayoutNode, MoodMeter, MoodReason, MoodScale,
+    Orb, OrbSize, OrbState, OrbStyle, Point, Rect, SecureInput, Size, Species, Theme, ThemeMode,
+    UiContext, Widget, WidgetId, WidgetRole,
 };
 use std::fs;
 use std::path::Path;
@@ -60,7 +61,11 @@ impl Widget for Sheet {
         let nodes = self.cells.iter_mut().enumerate().map(|(i, w)| {
             let x = r.x + (i % columns) as f32 * (cell.width + gap);
             let y = r.y + (i / columns) as f32 * (cell.height + gap);
-            w.layout(Rect::new(x, y, cell.width, cell.height), ctx)
+            let room = Constraints::loose(Size::new(cell.width, f32::INFINITY));
+            let own = w.measure(room, ctx).height;
+            // Different ones side by side share a middle line.
+            let y = (y + (cell.height - own) * 0.5).floor();
+            w.layout(Rect::new(x, y, cell.width, own), ctx)
         });
         let nodes = nodes.collect();
         LayoutNode::new(self.id, "Samples", WidgetRole::Container, r).with_children(nodes)
@@ -154,6 +159,82 @@ fn moods() -> Box<dyn Widget> {
     )
 }
 
+/// An orb that hears a loud moment.
+fn orb(state: OrbState, style: OrbStyle, size: OrbSize) -> Orb {
+    let mut orb = Orb::new()
+        .with_state(state)
+        .with_style(style)
+        .with_size(size);
+    orb.set_bands(&voice::loud());
+    orb.set_level(0.8);
+    orb
+}
+fn orb_states() -> Box<dyn Widget> {
+    let one = |state| -> Box<dyn Widget> { Box::new(orb(state, OrbStyle::Silk, OrbSize::Md)) };
+    Sheet::boxed(140., OrbState::ALL.map(one).into())
+}
+fn orb_styles() -> Box<dyn Widget> {
+    let one = |style: OrbStyle| -> Box<dyn Widget> {
+        let orb = orb(OrbState::Speaking, style, OrbSize::Lg).with_caption(false);
+        Box::new(orb)
+    };
+    Sheet::boxed(160., OrbStyle::ALL.map(one).into())
+}
+fn waveforms() -> Box<dyn Widget> {
+    let all: [Box<dyn Widget>; 4] = [
+        Box::new(voice::bars()),
+        Box::new(voice::mirrored()),
+        Box::new(voice::line()),
+        Box::new(voice::circular()),
+    ];
+    Sheet::boxed(280., all.into())
+}
+
+/// A photo with a place for the circle of commands.
+struct Photo {
+    image: Image,
+    bounds: Rect,
+}
+impl Widget for Photo {
+    fn id(&self) -> WidgetId {
+        self.image.id()
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(c.max_width, 320.))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        self.image.layout(r, ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.image.paint(c, ctx);
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+fn dial() -> Box<dyn Widget> {
+    let Some(scene) = guides::scene(true) else {
+        return fields::dates();
+    };
+    let image = Image::new(scene)
+        .with_fit(rusty_gui::ContentFit::Cover)
+        .with_radii(CornerRadii::all(16.))
+        .with_alt("Hills at sunset");
+    let photo = Photo {
+        image,
+        bounds: Rect::ZERO,
+    };
+    let mut dial = CommandDial::new(photo, fields::commands());
+    dial.open_at(Point::new(360., 180.));
+    Box::new(dial)
+}
+fn tour() -> Box<dyn Widget> {
+    let mut tour = guides::tour();
+    tour.parts.window.start();
+    Box::new(tour)
+}
+
 /// Every widget picture by name. Most samples are the ones the gallery runs.
 fn widgets() -> Vec<(&'static str, Make)> {
     let mut all: Vec<(&'static str, Make)> = vec![
@@ -167,8 +248,27 @@ fn widgets() -> Vec<(&'static str, Make)> {
         ("reactions", || Box::new(characters::reactions())),
         ("celebration", celebrations),
         ("mood-meter", moods),
+        ("orb-states", orb_states),
+        ("orb-styles", orb_styles),
+        ("waveforms", waveforms),
+        ("command-dial", dial),
+        ("guided-tour", tour),
     ];
     all.extend(workbench::SAMPLES);
+    // The guides show these another way.
+    let other = |name: &str| {
+        name == "orb" || name.starts_with("waveform-") || all.iter().any(|known| known.0 == name)
+    };
+    let more = [
+        &voice::SAMPLES[..],
+        &figures::SAMPLES,
+        &fields::SAMPLES,
+        &guides::SAMPLES,
+    ];
+    let more: Vec<_> = (more.concat().into_iter())
+        .filter(|sample| !other(sample.0))
+        .collect();
+    all.extend(more);
     all
 }
 

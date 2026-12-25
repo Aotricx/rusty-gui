@@ -1227,7 +1227,7 @@ fn lookup_cmap_format4(data: &[u8], sub_off: usize, cp: u16) -> Option<u16> {
     Some(0)
 }
 
-fn lookup_cmap_format12(data: &[u8], sub_off: usize, cp: u32) -> Option<u16> {
+pub(crate) fn lookup_cmap_format12(data: &[u8], sub_off: usize, cp: u32) -> Option<u16> {
     let num_groups = read_u32(data, sub_off + 12)? as usize;
     let mut lo = 0usize;
     let mut hi = num_groups;

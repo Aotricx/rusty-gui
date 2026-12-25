@@ -1234,11 +1234,7 @@ pub(super) fn dispatch_live_event(view: Id, event: &Event) -> bool {
         // is key, even though ordinary keyboard and pointer input stays blocked.
         let background = matches!(event, Event::Wake | Event::User(_))
             && HOST.with_borrow(|h| h.hide_on_close.contains_key(&window.id));
-        // A tray action or Finder drag can arrive while another app is key.
-        // Deliver it without stealing focus or cancelling the pending focus restore.
-        let (resp, focus) = if input.blurred
-            && (background || matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)))
-        {
+        let (resp, focus) = if input.blurred && background {
             (
                 input.in_window(|_| widget.handle_event(event, &ctx)),
                 ctx.focused,

@@ -11,6 +11,7 @@
 //! deterministic. Only monochrome outlines
 //! are used, so color bitmap faces (`CBDT` / `sbix` emoji) that carry no
 //! outlines are skipped and the built-in vector glyph remains the last resort.
+//! On Linux `color_font` draws emoji from such a face before this chain is asked.
 //!
 //! Chinese characters are drawn in the shapes of the reader's own country when a face says whose
 //! shapes it has, see [`Han`].

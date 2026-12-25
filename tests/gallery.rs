@@ -116,6 +116,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits() {
                 ("characters", "Companion"),
                 ("workbench", "ResponseCompare"),
                 ("media", "PDF document"),
+                ("voice", "Orb"),
+                ("figures", "AnimatedNumber"),
+                ("fields", "TagInput"),
+                ("guides", "KanbanBoard"),
             ] {
                 let mut host = mount(section, mode, compact);
                 if compact && matches!(section, "runs" | "desktop" | "browser") {
@@ -418,8 +422,12 @@ fn active_theme_reaches_every_page_and_window_gutter() {
 #[test]
 fn desktop_chart_samples_fit_the_first_frame() {
     let mut h = mount("data", ThemeMode::Dark, false);
+    // A wide system font puts the sections in two rows, which moves the page down by one.
+    let tree = h.layout();
+    let tabs = find(&tree, "Tabs").unwrap();
+    let extra = tabs.bounds.height - tabs.children[0].bounds.height;
     for name in ["Sparkline", "Bars", "UptimeStrip", "Stop"] {
-        assert!(bounds(&mut h, name).bottom() < 840., "{name}");
+        assert!(bounds(&mut h, name).bottom() < 840. + extra, "{name}");
     }
     scroll(&mut h, 5000.);
     assert!(bounds(&mut h, "Heatmap").bottom() < 840.);
@@ -659,6 +667,10 @@ fn gallery_audits_phone_and_small_window_widths_in_both_densities() {
                     "characters",
                     "workbench",
                     "media",
+                    "voice",
+                    "figures",
+                    "fields",
+                    "guides",
                 ] {
                     let mut host = mount(section, mode, compact);
                     host.width = width;
@@ -807,6 +819,8 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
     for width in [320, 390, 1200] {
         let mut h = mount("desktop", ThemeMode::Dark, width < 500);
         h.width = width;
+        // The rows of sections take more of the narrowest phone.
+        h.height = 900;
         let screen = bounds(&mut h, "DesktopView");
         for _ in 0..3 {
             let scene = h.record_scene();
@@ -837,18 +851,32 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
 fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let mut host = mount("themes", mode, false);
-        host.width = 1600;
+        host.width = 2000;
         press(&mut host, "Themes");
-        for width in [1100, 1200, 1600] {
+        for width in [1200, 1400, 2000] {
             host.width = width;
             let tree = host.layout();
             let tabs = find(&tree, "Tabs").unwrap();
-            assert!(
-                tabs.children
-                    .iter()
-                    .all(|tab| tab.bounds.y == tabs.bounds.y),
-                "unneeded second row at {width}"
-            );
+            let t = &host.widget.active_theme;
+            let s = t.spacing;
+            let widest = gallery::SECTIONS
+                .iter()
+                .map(|(_, _, short)| {
+                    font::measure_text(short, t.type_scale.copy, FontWeight::Medium).width
+                })
+                .fold(0., f32::max);
+            let count = gallery::SECTIONS.len() as f32;
+            let slot = (width as f32 - 2. * s.s8 + s.s1) / count - s.s1;
+            let rows = tabs
+                .children
+                .iter()
+                .filter(|tab| tab.bounds.x == tabs.children[0].bounds.x)
+                .count();
+            if widest + 2. * (s.s1 + s.s0_5) <= slot {
+                assert_eq!(rows, 1, "unneeded second row at {width}");
+            } else {
+                assert_eq!((width, rows), (1200, 2), "a wide font needs two even rows");
+            }
             assert!(host.audit().is_empty());
         }
         key(&mut host, Key::ArrowRight);
@@ -902,4 +930,16 @@ fn browser_keeps_its_footer_above_the_fold() {
             assert!(sidebar.children.last().unwrap().bounds.bottom() <= sidebar.bounds.bottom());
         }
     }
+}
+
+#[test]
+fn a_held_finger_opens_the_commands_of_the_card_below_it() {
+    let mut host = mount("fields", ThemeMode::Dark, true);
+    scroll(&mut host, 10000.);
+    let pos = bounds(&mut host, "harbor-at-dusk.png").center();
+    // What a host does with a finger that is held.
+    let held = host.dispatch(&Event::LongPress { pos }).handled;
+    let opened = held || host.dispatch(&Event::ContextMenu { pos }).handled;
+    let root = host.layout();
+    assert!(opened && find(&root, "Favorite").is_some(), "held {held}");
 }

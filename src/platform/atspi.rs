@@ -338,7 +338,14 @@ impl Model {
     }
 
     fn extents(&self, info: &Info<'_>, coord: u32) -> (i32, i32, i32, i32) {
-        let b = info.bounds;
+        // The bus counts in pixels. Elsewhere this file is only built for its tests.
+        #[cfg(target_os = "linux")]
+        let scale = super::x11_scale::scale();
+        #[cfg(not(target_os = "linux"))]
+        let scale = 1.;
+        let pixels =
+            |b: Rect| Rect::new(b.x * scale, b.y * scale, b.width * scale, b.height * scale);
+        let b = pixels(info.bounds);
         let (mut x, mut y) = (b.x, b.y);
         match coord {
             0 => {
@@ -348,7 +355,7 @@ impl Model {
             2 => {
                 let pb = self
                     .info(info.parent)
-                    .map_or(Rect::new(0., 0., 0., 0.), |p| p.bounds);
+                    .map_or(Rect::new(0., 0., 0., 0.), |p| pixels(p.bounds));
                 x -= pb.x;
                 y -= pb.y;
             }

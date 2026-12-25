@@ -229,6 +229,12 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     function stopInertia(){
         if(inertia) {cancelAnimationFrame(inertia);inertia=0;send(6);}
     }
+    // A finger held still takes hold of what is under it, and carries it from then on.
+    function hold(d){
+        clearTimeout(d.wait);
+        if(drag!==d||d.scroll)return false;
+        return d.held??=!!(send(32,d.x,d.y)&1);
+    }
     on(canvas,'pointerdown',e=>{
         if(!e.isPrimary)return;
         e.preventDefault();stopInertia();
@@ -241,6 +247,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         drag={x,y,px:x,py:y,time:e.timeStamp,touch,slide,direct,scroll:false,vx:0,vy:0};
         if(canvas.hasPointerCapture(e.pointerId)||e.isTrusted)canvas.setPointerCapture(e.pointerId);
         if(!editing)canvas.focus({preventScroll:true});
+        // Safari on a phone says nothing about a long press.
+        if(touch&&!slide&&!direct){const d=drag;d.wait=setTimeout(()=>hold(d),550);}
         if(direct)send(2,x,y,0,0,mods(e));
         else if(!touch||slide) {
             send(2,x,y,e.button,0,mods(e));
@@ -252,7 +260,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(canvas,'pointermove',e=>{
         if(!e.isPrimary)return;
         const [x,y]=point(e);
-        if(drag?.touch&&!drag.slide) {
+        if(drag?.held) {
+            if(drag.moved||Math.hypot(x-drag.x,y-drag.y)>=7){drag.moved=true;send(1,x,y);}
+        }else if(drag?.touch&&!drag.slide) {
             const d=drag;
             if(!d.scroll) {
                 const ax=Math.abs(x-d.x), ay=Math.abs(y-d.y);
@@ -272,6 +282,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const [x,y]=point(e), d=drag;
         drag=null;
         const cancel=e.type!=='pointerup';
+        clearTimeout(d.wait);
+        if(d.held){
+            if(d.moved)send(3,cancel?-1:x,cancel?-1:y,0,0,mods(e));
+            return;
+        }
         if(d.direct && (d.scroll||cancel)){
             // Only the widget moves content during contact. Momentum can start after lift.
             send(3,cancel?-1:d.horizontal?x:d.x,cancel?-1:d.horizontal?d.y:y,0,0,mods(e));
@@ -308,6 +323,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(window,'mousedown',e=>{if(pressed)e.preventDefault();},{capture:true});
     on(canvas,'pointerleave',()=>{if(!drag)send(1,-1,-1);});
     on(canvas,'contextmenu',e=>{
+        if(drag?.wait){if(hold(drag))e.preventDefault();return;}
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
     });
     on(canvas,'wheel',e=>{

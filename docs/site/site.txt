@@ -29,6 +29,10 @@ page /docs/builders-guide/ docs/AI-GUIDE.md Builder's guide
 group Widgets
 page /docs/characters/ docs/site/characters.md Characters and reactions
 page /docs/ai-widgets/ docs/site/ai-widgets.md For AI models
+page /docs/voice/ docs/site/voice.md Voice and sound
+page /docs/figures/ docs/site/figures.md Living figures
+page /docs/fields/ docs/site/fields.md Fields for more than text
+page /docs/guides/ docs/site/guides.md Messages, tours and boards
 page /docs/files-and-media/ docs/site/files-and-media.md Files, media and documents
 
 group Design

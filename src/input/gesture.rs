@@ -8,6 +8,7 @@
 //! | quick tap | `PointerDown` + `PointerUp` (left button) |
 //! | second / third tap nearby | `PointerDown`, `MultiClick { count }`, `PointerUp` |
 //! | hold in place past [`GestureConfig::long_press`] | [`Event::LongPress`] (claimable; the host falls back to `ContextMenu`) |
+//! | moving on after a long press | `PointerMove`, then `PointerUp`: it carries what was taken |
 //! | one-finger drag past the slop | [`Event::Scroll`] deltas, then inertial scroll after release |
 //! | two-finger pinch / twist | [`Event::Magnify`] / [`Event::Rotate`] |
 //!
@@ -89,6 +90,8 @@ enum Mode {
     Pending,
     Panning,
     LongPressed,
+    /// A held finger that moves: it carries what the long press took hold of.
+    Dragging,
     /// Two fingers pinching / rotating.
     Multi,
     /// Gesture ended while fingers remain; wait for all to lift.
@@ -237,6 +240,15 @@ impl GestureRecognizer {
             TouchPhase::Moved => self.moved(id, pos, now, &mut out),
             TouchPhase::Ended => self.ended(id, pos, now, &mut out),
             TouchPhase::Cancelled => {
+                let first = self.contacts.first().is_some_and(|c| c.id == id);
+                if self.mode == Mode::Dragging && first {
+                    // Let go nowhere: what was carried returns.
+                    out.push(Event::PointerUp {
+                        pos: Point::new(-1., -1.),
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                    });
+                }
                 self.contacts.retain(|c| c.id != id);
                 self.mode = if self.contacts.is_empty() {
                     Mode::Idle
@@ -302,7 +314,8 @@ impl GestureRecognizer {
                 self.samples.clear();
                 self.samples.push_back((now, pos));
             }
-            2 => {
+            // Another finger does not take away what the first one carries.
+            2 if self.mode != Mode::Dragging => {
                 self.mode = Mode::Multi;
                 self.pinch = self.pinch_state();
             }
@@ -344,6 +357,13 @@ impl GestureRecognizer {
                     self.samples.pop_front();
                 }
             }
+            Mode::LongPressed if index == 0 => {
+                if dist(self.contacts[0].start, pos) > self.config.slop {
+                    self.mode = Mode::Dragging;
+                    out.push(Event::PointerMove(pos));
+                }
+            }
+            Mode::Dragging if index == 0 && pos != previous => out.push(Event::PointerMove(pos)),
             Mode::Multi if index < 2 => {
                 let (Some((d0, a0)), Some((d1, a1))) = (self.pinch, self.pinch_state()) else {
                     return;
@@ -383,6 +403,12 @@ impl GestureRecognizer {
                     self.tap(pos, now, out);
                 }
             }
+            Mode::Dragging if index > 0 => return,
+            Mode::Dragging => out.push(Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            }),
             Mode::Panning if self.contacts.is_empty() => {
                 let release = self.release_velocity(now);
                 if let Some((vx, vy)) = release {

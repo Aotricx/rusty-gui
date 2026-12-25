@@ -148,7 +148,7 @@ capture("after")
 controls = check_desktop(controls)
 controls = check_threads(controls)
 controls = check_browser(controls)
-for tab in ("Style", "Cards", "Data", "Layers", "Chat", "Files", "Dates", "Mail", "Runs", "Input"):
+for tab in ("Style", "Cards", "Data", "Float", "Chat", "Files", "Dates", "Mail", "Runs", "Input"):
     controls = section(tab, controls)
 search = next(n for n in controls if n.get("class") == "android.widget.EditText")
 tap(search)

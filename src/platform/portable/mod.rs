@@ -518,6 +518,7 @@ impl<W: Widget> PortableHost<W> {
                     14 => Event::FocusLost,
                     15 => Event::FocusGained,
                     18 => Event::ContextMenu { pos },
+                    32 => Event::LongPress { pos },
                     19 => Event::MultiClick {
                         pos,
                         button,
@@ -545,7 +546,11 @@ impl<W: Widget> PortableHost<W> {
                     }
                     _ => return self.flags(),
                 };
-                let response = self.host.dispatch(&event);
+                let mut response = self.host.dispatch(&event);
+                if kind == 32 && !response.handled {
+                    // As on every other system: a long press nobody takes is a right click.
+                    response = response.merge(self.host.dispatch(&Event::ContextMenu { pos }));
+                }
                 if (23..=25).contains(&kind) {
                     let content = CLIP.take().flatten();
                     if kind != 23 {

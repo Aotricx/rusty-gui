@@ -249,8 +249,12 @@ mod secret_service {
         items: Mutex<HashMap<String, StoredItem>>,
         locked: Mutex<bool>,
         prompt_dismissed: bool,
+        /// The person answers a prompt once this many stores found the keyring locked.
+        prompt_after: usize,
         /// Searches that still answer `IsLocked`, as after the keyring locks again.
         locked_searches: Mutex<u32>,
+        /// The keyring has no collection until a prompt made one.
+        bare: Mutex<bool>,
     }
 
     fn attrs_of(v: &Value) -> HashMap<String, String> {
@@ -276,33 +280,57 @@ mod secret_service {
                     Value::path("/org/freedesktop/secrets/session/s1"),
                 ]),
                 ("org.freedesktop.Secret.Service", "ReadAlias") => {
-                    FakeReply::Return(vec![Value::path(COLLECTION)])
+                    let bare = *svc.bare.lock().expect("lock");
+                    let path = if bare { "/" } else { COLLECTION };
+                    FakeReply::Return(vec![Value::path(path)])
                 }
-                ("org.freedesktop.Secret.Service", "Unlock") => {
-                    // The collection unlocks when the prompt completes (see `Prompt`).
+                ("org.freedesktop.Secret.Service", "CreateCollection") => {
+                    assert_eq!(m.body[1].as_str(), Some("default"));
                     FakeReply::Return(vec![
-                        Value::array("o", vec![]),
+                        Value::path("/"),
                         Value::path("/org/freedesktop/secrets/prompt/p1"),
                     ])
                 }
+                ("org.freedesktop.Secret.Service", "Unlock") => {
+                    // The collection unlocks when the prompt completes (see `Prompt`).
+                    let prompt = if *svc.locked.lock().expect("lock") {
+                        "/org/freedesktop/secrets/prompt/p1"
+                    } else {
+                        "/"
+                    };
+                    FakeReply::Return(vec![Value::array("o", vec![]), Value::path(prompt)])
+                }
                 ("org.freedesktop.Secret.Prompt", "Prompt") => {
                     let bus3 = bus2.clone();
+                    let svc = svc.clone();
                     let dismissed = svc.prompt_dismissed;
-                    if !dismissed {
-                        *svc.locked.lock().expect("lock") = false;
-                    }
+                    let made = std::mem::take(&mut *svc.bare.lock().expect("lock"));
+                    let result = if made {
+                        Value::path(COLLECTION)
+                    } else {
+                        Value::array("o", vec![])
+                    };
                     std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        let waiting = || {
+                            let all = bus3.received();
+                            let looked = all.iter().filter(|m| {
+                                m.body.get(1).and_then(Value::as_str) == Some("Locked")
+                            });
+                            looked.count()
+                        };
+                        while waiting() < svc.prompt_after {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        if !dismissed {
+                            *svc.locked.lock().expect("lock") = false;
+                        }
                         bus3.emit(
                             Message::signal(
                                 "/org/freedesktop/secrets/prompt/p1",
                                 "org.freedesktop.Secret.Prompt",
                                 "Completed",
                             )
-                            .with_body(vec![
-                                Value::Bool(dismissed),
-                                Value::variant(Value::array("o", vec![])),
-                            ]),
+                            .with_body(vec![Value::Bool(dismissed), Value::variant(result)]),
                         );
                     });
                     FakeReply::Return(vec![])
@@ -431,6 +459,27 @@ mod secret_service {
     }
 
     #[test]
+    fn a_keyring_without_a_collection_gets_one_with_the_first_secret() {
+        let bus = Arc::new(FakeBus::start().expect("bus"));
+        let svc = Arc::new(Service::default());
+        *svc.bare.lock().expect("lock") = true;
+        install(&bus, svc);
+        // A store with another place to fall back to is told.
+        assert!(matches!(
+            store_for(&bus).get("k"),
+            Err(KeyStoreError::Unavailable(_))
+        ));
+        let store = store_for(&bus).creating_collection();
+        store.probe().expect("the keyring is there");
+        assert_eq!(store.get("k").expect("empty"), None);
+        store.delete("k").expect("nothing to delete");
+        let asked = |m: &Message| m.member.as_deref() == Some("CreateCollection");
+        assert!(!bus.received().iter().any(asked), "only a secret asks");
+        store.set("k", "v").expect("set");
+        assert_eq!(store.get("k").expect("get").as_deref(), Some("v"));
+    }
+
+    #[test]
     fn a_dismissed_unlock_prompt_is_denied() {
         let bus = Arc::new(FakeBus::start().expect("bus"));
         let svc = Arc::new(Service {
@@ -441,6 +490,40 @@ mod secret_service {
         install(&bus, svc);
         let store = store_for(&bus);
         assert!(matches!(store.get("k"), Err(KeyStoreError::Denied(_))));
+    }
+
+    #[test]
+    fn one_answer_counts_for_every_store_that_waits() {
+        // Programs read several secrets when they start, each through a store of its own.
+        for prompt_dismissed in [true, false] {
+            let bus = Arc::new(FakeBus::start().expect("bus"));
+            let svc = Arc::new(Service {
+                prompt_dismissed,
+                prompt_after: 4,
+                ..Service::default()
+            });
+            *svc.locked.lock().expect("lock") = true;
+            install(&bus, svc);
+            let first = store_for(&bus);
+            let others: Vec<_> = (0..3)
+                .map(|_| store_for(&bus).asking_with(&first))
+                .collect();
+            let refused = std::thread::scope(|scope| {
+                let all = others.iter().chain([&first]);
+                let asked: Vec<_> = all.map(|s| scope.spawn(|| s.get("k").is_err())).collect();
+                asked
+                    .into_iter()
+                    .map(|t| t.join().expect("read"))
+                    .filter(|refused| *refused)
+                    .count()
+            });
+            assert_eq!(refused, if prompt_dismissed { 4 } else { 0 });
+            let prompts = bus.received();
+            let prompts = prompts
+                .iter()
+                .filter(|m| m.member.as_deref() == Some("Prompt"));
+            assert_eq!(prompts.count(), 1);
+        }
     }
 
     #[test]

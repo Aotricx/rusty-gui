@@ -56,7 +56,7 @@ pub use file_tree::{FileChange, FileNode, FileTree};
 pub use message::{Message, MessageRole};
 pub use message_actions::{MessageAction, MessageActionEvent, MessageActions, Rating};
 pub use model_selector::{ModelOption, ModelSelector};
-pub use orb::{Orb, OrbSize, OrbState};
+pub use orb::{Orb, OrbSize, OrbState, OrbStyle, OrbTint};
 pub use plan::{Plan, PlanStep, TaskItem, TaskList};
 pub use prompt_input::{PromptInput, Submission};
 pub use queue::{Queue, QueueItem, QueueMove, QueueSection};

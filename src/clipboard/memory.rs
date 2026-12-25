@@ -9,6 +9,7 @@ pub struct MemoryClipboard {
     text: Option<String>,
     html: Option<String>,
     image: Option<Vec<u8>>,
+    selection: Option<String>,
 }
 
 impl MemoryClipboard {
@@ -19,6 +20,7 @@ impl MemoryClipboard {
             text: None,
             html: None,
             image: None,
+            selection: None,
         }
     }
 
@@ -29,6 +31,7 @@ impl MemoryClipboard {
             text: Some(text.into()),
             html: None,
             image: None,
+            selection: None,
         }
     }
 
@@ -66,6 +69,14 @@ impl Clipboard for MemoryClipboard {
         self.write_text(text)?;
         self.html = Some(html.to_string());
         Ok(())
+    }
+
+    fn offer_selection(&mut self, text: &str) {
+        self.selection = Some(text.to_string());
+    }
+
+    fn read_selection(&mut self) -> Option<String> {
+        self.selection.clone()
     }
 
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {

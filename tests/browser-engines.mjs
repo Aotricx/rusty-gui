@@ -46,9 +46,10 @@ function respond(route) {
 async function checkLinks(page) {
     await page.setViewportSize({width: 390, height: 844});
     const sections = {
-        controls: 'Input', themes: 'Style', surfaces: 'Cards', data: 'Data', overlays: 'Layers',
+        controls: 'Input', themes: 'Style', surfaces: 'Cards', data: 'Data', overlays: 'Float',
         composers: 'Chat', files: 'Files', calendar: 'Dates', email: 'Mail', runs: 'Runs',
-        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI', media: 'Media',
+        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI', media: 'Play',
+        voice: 'Voice', figures: 'Dials', fields: 'Fields', guides: 'Tour',
     };
     async function selected(label) {
         await page.waitForSelector('#gallery[data-ready="true"]');

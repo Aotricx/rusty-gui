@@ -7,10 +7,15 @@ The recordings below come from the running examples, driven by scripted input.
 ## Films
 
 ```video
+name: friends
+kind: film
+alt: A thirty-one second film: an orb introduces itself and nineteen other new widgets, which work and change theme with the music
+caption: The new widgets. Every one is live and drawn by the crate, and the orb, the waveform and the gauge hear the sound of the film. [How the films are made](../../scripts/film/README.md).
+
 name: launch
 kind: film
 alt: A twenty-second film: animated controls, a dashboard, themes changing and a composable workspace
-caption: The launch film. [How the films are made](../../scripts/film/README.md).
+caption: The launch film.
 
 name: studio
 kind: film
@@ -70,6 +75,15 @@ alt: Tiles fill while a picture is drawn, a lighthouse appears coarse and become
 caption: `ai_workbench --widget image-generation` draws a picture in thirty steps.
 ```
 
+## Voice, figures, fields and boards
+
+Four examples show the widgets of one guide each, and the gallery has them all. `--widget <name>` opens a single one.
+
+- `voice` has an orb with a switch for every state and look, a tune that plays through the player of the system, a recorder and captions. [Guide to voice and sound](voice.md).
+- `figures` has a rolling number, a dial that follows a slider, a year of days and a card with a light round it. [Guide to living figures](figures.md).
+- `fields` has tags, a code, stars, two spans and a circle of commands. [Guide to fields for more than text](fields.md).
+- `guides` has messages, a tour, steps, a board and two pictures to compare. [Guide to messages, tours and boards](guides.md).
+
 ## Workspace, documents and terminal
 
 ```video
@@ -128,6 +142,10 @@ cargo run --release --example animations
 cargo run --release --example dashboard
 cargo run --release --example companions
 cargo run --release --example ai_workbench
+cargo run --release --example voice
+cargo run --release --example figures
+cargo run --release --example fields
+cargo run --release --example guides
 cargo run --release --example composable_workspace
 cargo run --release --example terminal
 cargo run --release --example markdown

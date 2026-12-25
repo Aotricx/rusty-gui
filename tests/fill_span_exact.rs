@@ -1,6 +1,6 @@
 //! A translucent fill over an opaque window gives, pixel for pixel, what `Color::blend_over`
 //! gives (the fast paths must not change a level).
-use rusty_gui::{Color, CornerRadii, Pixmap, Rect};
+use rusty_gui::{Color, CornerRadii, Pixmap, Rect, scene::ImageData};
 
 fn noisy(pixmap: &mut Pixmap) {
     let mut seed = 0x2545_f491_u32;
@@ -65,7 +65,8 @@ fn rounded_edges_blend_within_one_level_of_the_float_coverage() {
     }
 }
 
-/// The signed distance field and per-pixel blend of the plain, one-pixel-at-a-time fill.
+/// The signed distance field and per-pixel blend of the plain, one-pixel-at-a-time fill, or of a
+/// line of that width inside the edge.
 fn reference(
     before: &[u8],
     w: u32,
@@ -73,6 +74,7 @@ fn reference(
     rect: Rect,
     r: CornerRadii,
     color: Color,
+    line: Option<f32>,
 ) -> Vec<u8> {
     let mut out = before.to_vec();
     let (cx, cy) = (
@@ -99,7 +101,10 @@ fn reference(
         let qx = dx.abs() - hx + rad;
         let qy = dy.abs() - hy + rad;
         let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad;
-        let coverage = (0.5 - dist).clamp(0.0, 1.0);
+        let mut coverage = (0.5 - dist).clamp(0.0, 1.0);
+        if let Some(line) = line {
+            coverage = coverage.min((dist + (line * scale).max(1.0) + 0.5).clamp(0.0, 1.0));
+        }
         let src_a = (f32::from(color.a) / 255.0) * coverage;
         if src_a <= 0.0 {
             continue;
@@ -120,27 +125,29 @@ fn reference(
     out
 }
 
+/// Square, round, a full circle or pill, and corners that differ.
+const RADII: [CornerRadii; 5] = [
+    CornerRadii::ZERO,
+    CornerRadii::all(8.0),
+    CornerRadii::all(999.0),
+    CornerRadii {
+        top_left: 4.0,
+        top_right: 12.0,
+        bottom_right: 20.0,
+        bottom_left: 0.0,
+    },
+    CornerRadii {
+        top_left: 30.0,
+        top_right: 2.0,
+        bottom_right: 6.0,
+        bottom_left: 17.0,
+    },
+];
+
 #[test]
 fn rounded_fills_equal_the_pixel_by_pixel_distance_field() {
-    let radii = [
-        CornerRadii::ZERO,
-        CornerRadii::all(8.0),
-        CornerRadii::all(999.0),
-        CornerRadii {
-            top_left: 4.0,
-            top_right: 12.0,
-            bottom_right: 20.0,
-            bottom_left: 0.0,
-        },
-        CornerRadii {
-            top_left: 30.0,
-            top_right: 2.0,
-            bottom_right: 6.0,
-            bottom_left: 17.0,
-        },
-    ];
     for scale in [1.0, 2.0] {
-        for r in radii {
+        for r in RADII {
             for alpha in [255u8, 140, 14] {
                 let (w, h) = (83u32, 61u32);
                 let mut pixmap = Pixmap::new(w, h, scale);
@@ -149,7 +156,7 @@ fn rounded_fills_equal_the_pixel_by_pixel_distance_field() {
                 let rect = Rect::new(2.5, 3.25, 31.0 * scale.recip() * 2.0 + 9.0, 22.0 + 7.5);
                 let color = Color::rgba(33, 200, 120, alpha);
                 pixmap.canvas().fill_rounded_rect(rect, r, color);
-                let want = reference(&before, pixmap.width, scale, rect, r, color);
+                let want = reference(&before, pixmap.width, scale, rect, r, color, None);
                 assert_eq!(pixmap.data, want, "scale {scale} radii {r:?} alpha {alpha}");
             }
         }
@@ -194,4 +201,64 @@ fn spans_over_translucent_and_empty_pixels_equal_blend_over() {
             }
         }
     }
+}
+
+/// A stroke skips the empty inside and a picture copies whole spans, also along round corners.
+#[test]
+fn round_outlines_and_pictures_equal_the_pixel_by_pixel_distance_field() {
+    let color = Color::rgba(33, 200, 120, 255);
+    let picture = ImageData::from_solid(3, 3, color);
+    let shapes = [
+        Rect::new(2.5, 3.25, 31.0, 29.5),
+        Rect::new(1.0, 1.0, 38.0, 38.0),
+        Rect::new(4.3, 2.0, 9.4, 33.1),
+        Rect::new(-9.0, -6.0, 40.0, 40.0),
+    ];
+    for scale in [1.0, 1.5, 2.0] {
+        let mut empty = Pixmap::new(83, 83, scale);
+        noisy(&mut empty);
+        for r in RADII {
+            for rect in shapes {
+                for line in [0.5, 1.0, 2.75, 11.0] {
+                    let color = Color::rgba(33, 200, 120, 140);
+                    let mut pixmap = empty.clone();
+                    pixmap.canvas().stroke_rounded_rect(rect, r, line, color);
+                    let want =
+                        reference(&empty.data, empty.width, scale, rect, r, color, Some(line));
+                    assert!(
+                        pixmap.data == want,
+                        "line {line} scale {scale} {rect:?} {r:?}"
+                    );
+                }
+                let mut pixmap = empty.clone();
+                pixmap.canvas().draw_image(&picture, rect, rect, r, 1.0);
+                let want = reference(&empty.data, empty.width, scale, rect, r, color, None);
+                assert!(pixmap.data == want, "picture scale {scale} {rect:?} {r:?}");
+            }
+        }
+    }
+}
+
+/// Large pictures are drawn in strips at the same time. A piece is drawn alone.
+#[test]
+fn a_large_see_through_picture_looks_the_same_in_one_go_and_in_pieces() {
+    let mut texels = Pixmap::new(40, 40, 1.0);
+    noisy(&mut texels);
+    for (i, a) in texels.data.iter_mut().skip(3).step_by(4).enumerate() {
+        *a = (i * 7 % 256) as u8;
+    }
+    let picture = ImageData::new(40, 40, texels.data).expect("a picture");
+    let mut whole = Pixmap::new(700, 700, 1.0);
+    noisy(&mut whole);
+    let mut pieces = whole.clone();
+    let all = Rect::new(0.0, 0.0, 700.0, 700.0);
+    let round = CornerRadii::all(350.0);
+    whole.canvas().draw_image(&picture, all, all, round, 0.8);
+    for i in 0..7 {
+        let mut canvas = pieces.canvas();
+        canvas.push_clip(Rect::new(0.0, i as f32 * 100.0, 700.0, 100.0));
+        canvas.draw_image(&picture, all, all, round, 0.8);
+        canvas.pop_clip();
+    }
+    assert!(whole.data == pieces.data);
 }

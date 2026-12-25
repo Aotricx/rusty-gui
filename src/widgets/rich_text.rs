@@ -696,6 +696,9 @@ impl Widget for RichText {
                 }) {
                     self.activated = self.spans[i].link;
                 }
+                if !self.editor.selection.is_empty() {
+                    self.clipboard.offer_selection(self.editor.selected_text());
+                }
                 self.stop_drag();
                 handled
             }
