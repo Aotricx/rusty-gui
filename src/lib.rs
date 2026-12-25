@@ -179,6 +179,10 @@ pub use widgets::{
 pub use widgets::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
 };
+pub use widgets::{
+    CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
+    Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
+};
 // Characters and reactions.
 pub use widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

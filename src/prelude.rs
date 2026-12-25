@@ -155,6 +155,10 @@ pub use crate::widgets::{
 pub use crate::widgets::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
 };
+pub use crate::widgets::{
+    CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
+    Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
+};
 // Characters and reactions.
 pub use crate::widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

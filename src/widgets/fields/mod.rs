@@ -52,7 +52,7 @@ impl FieldFrame {
     }
 }
 /// Danger as text, readable on the surface of every theme.
-fn danger_text(t: &Theme) -> crate::Color {
+pub(super) fn danger_text(t: &Theme) -> crate::Color {
     let p = &t.palette;
     if p.danger.contrast_ratio(p.surface) >= 4.5 {
         p.danger

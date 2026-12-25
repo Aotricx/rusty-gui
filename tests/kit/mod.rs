@@ -116,7 +116,7 @@ pub fn at<T: Widget>(h: &mut Host<T>, name: &str) -> Rect {
 pub fn wait<T: Widget>(h: &mut Host<T>, ms: f32) {
     let mut left = ms;
     h.layout();
-    h.dispatch(&nudge());
+    h.dispatch(&Event::Tick { dt_ms: 0. });
     while left > 0. {
         h.step_tick(left.min(16.));
         h.layout();

@@ -305,6 +305,7 @@ pub mod file_browser;
 pub mod file_collection;
 pub mod file_preview;
 pub mod form_row;
+pub mod guides;
 pub mod icon;
 pub mod image;
 pub mod key_scope;
@@ -469,6 +470,10 @@ pub use fields::{
 };
 pub use figures::{
     ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone,
+};
+pub use guides::{
+    CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
+    Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use voice::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,

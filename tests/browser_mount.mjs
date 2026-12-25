@@ -111,6 +111,20 @@ test('touchDrag delivers one contact, cancels safely and coasts only vertical re
     contact('pointermove',120,221);
     contact('pointercancel',120,221);
     assert.deepEqual(take(),[[5,15,220],[4,15,220],[6,15,220]]);
+    // Held still, a finger takes hold and carries.
+    t.mock.timers.enable({apis:['setTimeout']});
+    contact('pointerdown',15,220);
+    t.mock.timers.tick(550);
+    contact('contextmenu',15,220);
+    contact('pointermove',18,221);
+    contact('pointermove',80,240);
+    contact('pointerup',90,240);
+    assert.deepEqual(take(),[[29,15,220],[1,80,240],[3,90,240]]);
+    contact('pointerdown',15,220);
+    contact('pointerup',15,220);
+    t.mock.timers.tick(600);
+    assert.deepEqual(take(),[[2,15,220],[3,15,220]],'a tap is no long press');
+    t.mock.timers.reset();
     standard.destroy();
     const active=await mount(root,mod,{touchDrag:true});
     contact('pointerdown',15,220);
