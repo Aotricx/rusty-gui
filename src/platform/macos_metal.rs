@@ -1404,8 +1404,8 @@ impl Rest {
     fn shows(&mut self, surface: Id) -> bool {
         let id = unsafe { IOSurfaceGetID(surface) };
         self.surfaces.retain(|known| *known != id);
-        // One more than the frames in flight can be with the compositor.
-        if self.surfaces.len() > COUNT {
+        // The layer replaces drawables now and then, and was seen to keep five.
+        if self.surfaces.len() > 2 * COUNT {
             self.surfaces.remove(0);
         }
         self.surfaces.push(id);
