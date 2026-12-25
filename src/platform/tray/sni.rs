@@ -511,14 +511,18 @@ pub(super) fn spawn(
     let _ = conn.add_match(&format!(
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{WATCHER}'"
     ));
-    register(&conn, &name).map_err(|e| match e {
-        DbusError::Remote { ref name, .. }
+    match register(&conn, &name) {
+        Ok(()) => {}
+        Err(DbusError::Remote { ref name, .. })
             if name.ends_with("ServiceUnknown") || name.ends_with("NameHasNoOwner") =>
         {
-            TrayError::Unavailable("no StatusNotifierWatcher is running (no tray host)".into())
+            if !config.wait_for_host {
+                let why = "no StatusNotifierWatcher is running (no tray host)";
+                return Err(TrayError::Unavailable(why.into()));
+            }
         }
-        other => TrayError::Os(other.to_string()),
-    })?;
+        Err(other) => return Err(TrayError::Os(other.to_string())),
+    }
     Ok(Box::new(SniBackend { conn, shared }))
 }
 

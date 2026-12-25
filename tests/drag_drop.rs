@@ -150,3 +150,46 @@ fn secondary_press_selects_the_context_row_without_dragging() {
     host.dispatch(&click(rows[0].bounds.center(), false));
     assert_eq!(host.widget.take_reordered(), None);
 }
+
+/// Keeps the drags and menu choices it receives.
+struct Receiver(WidgetId, Vec<Event>);
+
+impl Widget for Receiver {
+    fn id(&self) -> WidgetId {
+        self.0
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(300., 200.))
+    }
+    fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
+        LayoutNode::new(self.0, "Receiver", WidgetRole::Control, bounds)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, event: &Event, _: &UiContext<'_>) -> EventResponse {
+        if !matches!(event, Event::FileDrop { .. } | Event::MenuAction(_)) {
+            return EventResponse::IGNORED;
+        }
+        self.1.push(event.clone());
+        EventResponse::HANDLED_REPAINT
+    }
+}
+
+#[test]
+fn files_and_menu_choices_reach_a_window_behind_another_program() {
+    // The drag begins in the window of the other program, and so does a click on the tray icon.
+    let receiver = Receiver(WidgetId::next(), Vec::new());
+    let mut h = HeadlessHost::new(receiver, Theme::default_dark(), 300, 200, 1., false);
+    h.dispatch(&Event::FocusLost);
+    for phase in [DragPhase::Hover, DragPhase::Drop] {
+        let event = Event::FileDrop {
+            phase,
+            pos: Point::new(20., 20.),
+            payload: Some(DropPayload::Files(vec!["/a".into()])),
+        };
+        assert!(h.dispatch(&event).handled);
+    }
+    assert!(h.dispatch(&Event::MenuAction("quit".into())).handled);
+    assert_eq!(h.widget.1.len(), 3);
+    // Keys still belong to the other program.
+    assert!(!h.dispatch(&key(Key::Enter, false)).handled);
+}

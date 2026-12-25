@@ -1,4 +1,7 @@
-//! X11 clipboard text.
+//! X11 clipboard: text, HTML, pictures and copied files.
+//!
+//! `CLIPBOARD` holds what was copied; `PRIMARY` holds the text that is marked at the moment,
+//! which a click with the middle button pastes.
 //!
 //! Writing makes this process the owner of the `CLIPBOARD` selection: a thread with its own
 //! connection blocks in `XNextEvent` and answers `SelectionRequest` events until another
@@ -14,6 +17,7 @@ use crate::clipboard::Clipboard;
 use crate::error::ClipboardError;
 use crate::platform::synth::dl::dynamic_api;
 use std::ffi::{CString, c_char, c_int, c_long, c_uchar, c_ulong, c_void};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,7 +52,6 @@ const PROPERTY_DELETE: c_int = 1;
 const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
 const XA_ATOM: Atom = 4;
-const XA_STRING: Atom = 31;
 const PROP_MODE_REPLACE: c_int = 0;
 
 #[repr(C)]
@@ -207,7 +210,12 @@ impl Drop for Connection {
     }
 }
 
-/// The X11 clipboard (plain text).
+/// What copying fills.
+const CLIPBOARD: &str = "CLIPBOARD";
+/// What marking text fills, for a middle click.
+const PRIMARY: &str = "PRIMARY";
+
+/// The X11 clipboard.
 #[derive(Default)]
 pub struct X11Clipboard {
     xlib: Option<Arc<Xlib>>,
@@ -235,11 +243,19 @@ impl X11Clipboard {
         Ok(x)
     }
 
-    /// Takes the selection and serves `text` from a thread.
-    fn own(&mut self, text: &str, secret: bool) -> Result<(), ClipboardError> {
+    /// Takes the clipboard and serves `values`, each with its target, from a thread.
+    fn own(&mut self, values: Vec<(&str, Vec<u8>)>) -> Result<(), ClipboardError> {
+        self.own_as(CLIPBOARD, values)
+    }
+
+    fn own_as(
+        &mut self,
+        selection: &str,
+        values: Vec<(&str, Vec<u8>)>,
+    ) -> Result<(), ClipboardError> {
         let x = self.xlib()?;
         let conn = Connection::open(&x)?;
-        let clipboard = conn.atom("CLIPBOARD");
+        let clipboard = conn.atom(selection);
         let owned = unsafe {
             (x.XSetSelectionOwner)(conn.display, clipboard, conn.window, 0);
             (x.XFlush)(conn.display);
@@ -250,248 +266,52 @@ impl X11Clipboard {
                 "the X server refused the selection".into(),
             ));
         }
-        let text = text.to_string();
+        let offers = values
+            .into_iter()
+            .map(|(target, data)| {
+                let target = conn.atom(target);
+                let kind = if target == conn.atom("TEXT") {
+                    conn.atom("UTF8_STRING")
+                } else {
+                    target
+                };
+                Offer {
+                    target,
+                    kind,
+                    data: data.into(),
+                }
+            })
+            .collect();
         std::thread::Builder::new()
             .name("clipboard-owner".into())
-            .spawn(move || serve(conn, text, clipboard, secret))
+            .spawn(move || serve(conn, offers, clipboard))
             .map_err(|e| ClipboardError::Failed(e.to_string()))?;
         Ok(())
     }
-}
 
-/// One large value being handed to a requestor a chunk at a time.
-struct Transfer {
-    requestor: Window,
-    property: Atom,
-    kind: Atom,
-    latin1: bool,
-    sent: usize,
-}
-
-/// Transfers in progress, least recently active first.
-#[derive(Default)]
-struct Transfers(Vec<Transfer>);
-
-impl Transfers {
-    /// Adds a transfer, returning the requestor of one dropped to make room.
-    fn start(&mut self, transfer: Transfer) -> Option<Window> {
-        self.0
-            .retain(|t| (t.requestor, t.property) != (transfer.requestor, transfer.property));
-        let dropped = (self.0.len() >= MAX_TRANSFERS).then(|| self.0.remove(0).requestor);
-        self.0.push(transfer);
-        dropped
+    /// Asks the owner for the clipboard as `target`. `None` when it has nothing of the kind.
+    fn read(&mut self, target: &str) -> Result<Option<Vec<u8>>, ClipboardError> {
+        self.read_as(CLIPBOARD, target)
     }
 
-    /// The next chunk for a property the requestor has just emptied. An empty chunk ends
-    /// the transfer.
-    fn advance<'a>(
+    fn read_as(
         &mut self,
-        requestor: Window,
-        property: Atom,
-        utf8: &'a [u8],
-        latin1: &'a [u8],
-    ) -> Option<(Atom, &'a [u8])> {
-        let at = self
-            .0
-            .iter()
-            .position(|t| t.requestor == requestor && t.property == property)?;
-        let mut transfer = self.0.remove(at);
-        let data = if transfer.latin1 { latin1 } else { utf8 };
-        let end = transfer.sent.saturating_add(CHUNK).min(data.len());
-        let chunk = &data[transfer.sent.min(end)..end];
-        let kind = transfer.kind;
-        if !chunk.is_empty() {
-            transfer.sent = end;
-            self.0.push(transfer);
+        selection: &str,
+        target: &str,
+    ) -> Result<Option<Vec<u8>>, ClipboardError> {
+        let listed = self.ask(selection, "TARGETS")?.unwrap_or_default();
+        let x = self.xlib()?;
+        if !offers(&listed, Connection::open(&x)?.atom(target)) {
+            return Ok(None);
         }
-        Some((kind, chunk))
+        self.ask(selection, target)
     }
 
-    fn holds(&self, requestor: Window) -> bool {
-        self.0.iter().any(|t| t.requestor == requestor)
-    }
-
-    fn forget(&mut self, requestor: Window) {
-        self.0.retain(|t| t.requestor != requestor);
-    }
-}
-
-/// The target clipboard managers ask for before keeping a copy, and the answer that stops them.
-const SECRET_HINT: (&str, &[u8]) = ("x-kde-passwordManagerHint", b"secret");
-
-/// The targets a selection offers. Only a secret offers `hint`.
-fn offered(plain: [Atom; 4], hint: Option<Atom>) -> Vec<Atom> {
-    plain.into_iter().chain(hint).collect()
-}
-
-/// Answers requests for `text` until the selection is taken away.
-fn serve(conn: Connection, text: String, clipboard: Atom, secret: bool) {
-    let x = Arc::clone(&conn.x);
-    let utf8 = conn.atom("UTF8_STRING");
-    let targets = conn.atom("TARGETS");
-    let text_atom = conn.atom("TEXT");
-    let incr = conn.atom("INCR");
-    let hint = secret.then(|| conn.atom(SECRET_HINT.0));
-    let latin1: Vec<u8> = text
-        .chars()
-        .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
-        .collect();
-    let mut transfers = Transfers::default();
-    let mut replaced = false;
-    loop {
-        // Unfinished transfers outlive the selection, but not a requestor that has stalled.
-        if replaced && (transfers.0.is_empty() || !wait_readable(&conn, Instant::now() + LINGER)) {
-            return;
-        }
-        let mut event = Event { pad: [0; 24] };
-        unsafe { (x.XNextEvent)(conn.display, &mut event) };
-        match unsafe { event.kind } {
-            SELECTION_CLEAR => replaced = true,
-            DESTROY_NOTIFY => transfers.forget(unsafe { event.destroy.window }),
-            PROPERTY_NOTIFY if unsafe { event.property.state } == PROPERTY_DELETE => {
-                let (window, property) = unsafe { (event.property.window, event.property.atom) };
-                let Some((kind, chunk)) =
-                    transfers.advance(window, property, text.as_bytes(), &latin1)
-                else {
-                    continue;
-                };
-                unsafe {
-                    (x.XChangeProperty)(
-                        conn.display,
-                        window,
-                        property,
-                        kind,
-                        8,
-                        PROP_MODE_REPLACE,
-                        chunk.as_ptr(),
-                        chunk.len() as c_int,
-                    );
-                    if !transfers.holds(window) {
-                        (x.XSelectInput)(conn.display, window, 0);
-                    }
-                    (x.XFlush)(conn.display);
-                }
-            }
-            SELECTION_REQUEST => {
-                let req = unsafe { event.request };
-                let property = if req.property == 0 {
-                    req.target
-                } else {
-                    req.property
-                };
-                let value = if req.target == utf8 || req.target == text_atom {
-                    Some((utf8, text.as_bytes(), false))
-                } else if req.target == XA_STRING {
-                    Some((XA_STRING, latin1.as_slice(), true))
-                } else if Some(req.target) == hint {
-                    Some((req.target, SECRET_HINT.1, false))
-                } else {
-                    None
-                };
-                let mut answered = true;
-                unsafe {
-                    if req.selection != clipboard || replaced {
-                        answered = false;
-                    } else if req.target == targets {
-                        let list = offered([targets, utf8, XA_STRING, text_atom], hint);
-                        (x.XChangeProperty)(
-                            conn.display,
-                            req.requestor,
-                            property,
-                            XA_ATOM,
-                            32,
-                            PROP_MODE_REPLACE,
-                            list.as_ptr().cast(),
-                            list.len() as c_int,
-                        );
-                    } else if let Some((kind, data, latin1)) = value {
-                        if data.len() > INCR_ABOVE {
-                            // Watch before answering, so the first delete is not missed.
-                            (x.XSelectInput)(
-                                conn.display,
-                                req.requestor,
-                                PROPERTY_CHANGE_MASK | STRUCTURE_NOTIFY_MASK,
-                            );
-                            let dropped = transfers.start(Transfer {
-                                requestor: req.requestor,
-                                property,
-                                kind,
-                                latin1,
-                                sent: 0,
-                            });
-                            if let Some(window) = dropped.filter(|w| !transfers.holds(*w)) {
-                                (x.XSelectInput)(conn.display, window, 0);
-                            }
-                            // The size is a lower bound, in the long that format 32 takes.
-                            let size = data.len() as c_long;
-                            (x.XChangeProperty)(
-                                conn.display,
-                                req.requestor,
-                                property,
-                                incr,
-                                32,
-                                PROP_MODE_REPLACE,
-                                (&raw const size).cast(),
-                                1,
-                            );
-                        } else {
-                            (x.XChangeProperty)(
-                                conn.display,
-                                req.requestor,
-                                property,
-                                kind,
-                                8,
-                                PROP_MODE_REPLACE,
-                                data.as_ptr(),
-                                data.len() as c_int,
-                            );
-                        }
-                    } else {
-                        answered = false;
-                    }
-                    let mut reply = Event {
-                        notify: SelectionNotify {
-                            kind: SELECTION_NOTIFY,
-                            serial: 0,
-                            send_event: 1,
-                            display: conn.display,
-                            requestor: req.requestor,
-                            selection: req.selection,
-                            target: req.target,
-                            property: if answered { property } else { 0 },
-                            time: req.time,
-                        },
-                    };
-                    (x.XSendEvent)(conn.display, req.requestor, 0, 0, &mut reply);
-                    (x.XFlush)(conn.display);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Waits until the connection has an event, up to `deadline`.
-fn wait_readable(conn: &Connection, deadline: Instant) -> bool {
-    if unsafe { (conn.x.XPending)(conn.display) } > 0 {
-        return true;
-    }
-    let left = deadline.saturating_duration_since(Instant::now());
-    let mut fd = PollFd {
-        fd: unsafe { (conn.x.XConnectionNumber)(conn.display) },
-        events: 1,
-        revents: 0,
-    };
-    let ms = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
-    unsafe { poll((&raw mut fd).cast(), 1, ms) > 0 }
-}
-
-impl Clipboard for X11Clipboard {
-    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+    fn ask(&mut self, selection: &str, target: &str) -> Result<Option<Vec<u8>>, ClipboardError> {
         let x = self.xlib()?;
         let conn = Connection::open(&x)?;
-        let clipboard = conn.atom("CLIPBOARD");
-        let utf8 = conn.atom("UTF8_STRING");
+        let clipboard = conn.atom(selection);
+        let target = conn.atom(target);
         let incr = conn.atom("INCR");
         let prop = conn.atom("RUSTY_GUI_CLIPBOARD");
         unsafe {
@@ -499,7 +319,7 @@ impl Clipboard for X11Clipboard {
                 return Ok(None);
             }
             (x.XSelectInput)(conn.display, conn.window, PROPERTY_CHANGE_MASK);
-            (x.XConvertSelection)(conn.display, clipboard, utf8, prop, conn.window, 0);
+            (x.XConvertSelection)(conn.display, clipboard, target, prop, conn.window, 0);
             (x.XFlush)(conn.display);
         }
         let give_up = Instant::now() + READ_TIMEOUT;
@@ -556,12 +376,15 @@ impl Clipboard for X11Clipboard {
                 continue;
             }
             if !data.is_null() {
-                if format == 8 {
-                    // Xlib returns `count` bytes at `data`.
-                    bytes.extend_from_slice(unsafe {
-                        std::slice::from_raw_parts(data, count as usize)
-                    });
-                }
+                // Xlib returns `count` bytes at `data`, or as many longs for a format of 32.
+                let each = match format {
+                    8 => 1,
+                    32 => size_of::<c_ulong>(),
+                    _ => 0,
+                };
+                bytes.extend_from_slice(unsafe {
+                    std::slice::from_raw_parts(data, count as usize * each)
+                });
                 unsafe { (x.XFree)(data.cast()) };
             }
             if bytes.len() > MAX_READ {
@@ -571,15 +394,322 @@ impl Clipboard for X11Clipboard {
                 break;
             }
         }
-        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+        Ok(Some(bytes))
+    }
+}
+
+/// Whether an owner whose `TARGETS` are `listed` has `wanted`. Some answer every question with
+/// what they have, so that a copied picture would pass for text. One that lists nothing is asked
+/// all the same.
+fn offers(listed: &[u8], wanted: Atom) -> bool {
+    // Xlib hands out what the wire carries in 32 bits as longs.
+    let mut atoms = listed.chunks_exact(size_of::<Atom>());
+    listed.is_empty() || atoms.any(|atom| atom == wanted.to_ne_bytes())
+}
+
+/// `text` under every name programs ask for.
+fn text_values(text: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let latin1 = text
+        .chars()
+        .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+        .collect();
+    let utf8 = || text.as_bytes().to_vec();
+    vec![
+        ("UTF8_STRING", utf8()),
+        ("STRING", latin1),
+        ("TEXT", utf8()),
+        ("text/plain;charset=utf-8", utf8()),
+        ("text/plain", utf8()),
+    ]
+}
+
+/// One form of the content.
+struct Offer {
+    target: Atom,
+    /// The type of the answer.
+    kind: Atom,
+    data: Arc<[u8]>,
+}
+
+/// One large value being handed to a requestor a chunk at a time.
+struct Transfer {
+    requestor: Window,
+    property: Atom,
+    kind: Atom,
+    data: Arc<[u8]>,
+    sent: usize,
+}
+
+/// Transfers in progress, least recently active first.
+#[derive(Default)]
+struct Transfers(Vec<Transfer>);
+
+impl Transfers {
+    /// Adds a transfer, returning the requestor of one dropped to make room.
+    fn start(&mut self, transfer: Transfer) -> Option<Window> {
+        self.0
+            .retain(|t| (t.requestor, t.property) != (transfer.requestor, transfer.property));
+        let dropped = (self.0.len() >= MAX_TRANSFERS).then(|| self.0.remove(0).requestor);
+        self.0.push(transfer);
+        dropped
+    }
+
+    /// The next chunk for a property the requestor has just emptied. An empty chunk ends
+    /// the transfer.
+    fn advance(&mut self, requestor: Window, property: Atom) -> Option<(Atom, Vec<u8>)> {
+        let at = self
+            .0
+            .iter()
+            .position(|t| t.requestor == requestor && t.property == property)?;
+        let mut transfer = self.0.remove(at);
+        let end = transfer.sent.saturating_add(CHUNK).min(transfer.data.len());
+        let chunk = transfer.data[transfer.sent.min(end)..end].to_vec();
+        let kind = transfer.kind;
+        if !chunk.is_empty() {
+            transfer.sent = end;
+            self.0.push(transfer);
+        }
+        Some((kind, chunk))
+    }
+
+    fn holds(&self, requestor: Window) -> bool {
+        self.0.iter().any(|t| t.requestor == requestor)
+    }
+
+    fn forget(&mut self, requestor: Window) {
+        self.0.retain(|t| t.requestor != requestor);
+    }
+}
+
+/// The target clipboard managers ask for before keeping a copy, and the answer that stops them.
+const SECRET_HINT: (&str, &[u8]) = ("x-kde-passwordManagerHint", b"secret");
+
+/// The browsers of the Mozilla family write HTML as UTF-16.
+fn html(bytes: &[u8]) -> String {
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => {
+            let units: Vec<u16> = rest
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => String::from_utf8_lossy(bytes)
+            .trim_end_matches('\0')
+            .to_owned(),
+    }
+}
+
+/// Answers requests for `offers` until the selection is taken away.
+fn serve(conn: Connection, offers: Vec<Offer>, clipboard: Atom) {
+    let x = Arc::clone(&conn.x);
+    let targets = conn.atom("TARGETS");
+    let incr = conn.atom("INCR");
+    let mut transfers = Transfers::default();
+    let mut replaced = false;
+    loop {
+        // Unfinished transfers outlive the selection, but not a requestor that has stalled.
+        if replaced && (transfers.0.is_empty() || !wait_readable(&conn, Instant::now() + LINGER)) {
+            return;
+        }
+        let mut event = Event { pad: [0; 24] };
+        unsafe { (x.XNextEvent)(conn.display, &mut event) };
+        match unsafe { event.kind } {
+            SELECTION_CLEAR => replaced = true,
+            DESTROY_NOTIFY => transfers.forget(unsafe { event.destroy.window }),
+            PROPERTY_NOTIFY if unsafe { event.property.state } == PROPERTY_DELETE => {
+                let (window, property) = unsafe { (event.property.window, event.property.atom) };
+                let Some((kind, chunk)) = transfers.advance(window, property) else {
+                    continue;
+                };
+                unsafe {
+                    (x.XChangeProperty)(
+                        conn.display,
+                        window,
+                        property,
+                        kind,
+                        8,
+                        PROP_MODE_REPLACE,
+                        chunk.as_ptr(),
+                        chunk.len() as c_int,
+                    );
+                    if !transfers.holds(window) {
+                        (x.XSelectInput)(conn.display, window, 0);
+                    }
+                    (x.XFlush)(conn.display);
+                }
+            }
+            SELECTION_REQUEST => {
+                let req = unsafe { event.request };
+                let property = if req.property == 0 {
+                    req.target
+                } else {
+                    req.property
+                };
+                let value = offers.iter().find(|offer| offer.target == req.target);
+                let mut answered = true;
+                unsafe {
+                    if req.selection != clipboard || replaced {
+                        answered = false;
+                    } else if req.target == targets {
+                        let list: Vec<Atom> = std::iter::once(targets)
+                            .chain(offers.iter().map(|offer| offer.target))
+                            .collect();
+                        (x.XChangeProperty)(
+                            conn.display,
+                            req.requestor,
+                            property,
+                            XA_ATOM,
+                            32,
+                            PROP_MODE_REPLACE,
+                            list.as_ptr().cast(),
+                            list.len() as c_int,
+                        );
+                    } else if let Some(Offer { kind, data, .. }) = value {
+                        if data.len() > INCR_ABOVE {
+                            // Watch before answering, so the first delete is not missed.
+                            (x.XSelectInput)(
+                                conn.display,
+                                req.requestor,
+                                PROPERTY_CHANGE_MASK | STRUCTURE_NOTIFY_MASK,
+                            );
+                            let dropped = transfers.start(Transfer {
+                                requestor: req.requestor,
+                                property,
+                                kind: *kind,
+                                data: Arc::clone(data),
+                                sent: 0,
+                            });
+                            if let Some(window) = dropped.filter(|w| !transfers.holds(*w)) {
+                                (x.XSelectInput)(conn.display, window, 0);
+                            }
+                            // The size is a lower bound, in the long that format 32 takes.
+                            let size = data.len() as c_long;
+                            (x.XChangeProperty)(
+                                conn.display,
+                                req.requestor,
+                                property,
+                                incr,
+                                32,
+                                PROP_MODE_REPLACE,
+                                (&raw const size).cast(),
+                                1,
+                            );
+                        } else {
+                            (x.XChangeProperty)(
+                                conn.display,
+                                req.requestor,
+                                property,
+                                *kind,
+                                8,
+                                PROP_MODE_REPLACE,
+                                data.as_ptr(),
+                                data.len() as c_int,
+                            );
+                        }
+                    } else {
+                        answered = false;
+                    }
+                    let mut reply = Event {
+                        notify: SelectionNotify {
+                            kind: SELECTION_NOTIFY,
+                            serial: 0,
+                            send_event: 1,
+                            display: conn.display,
+                            requestor: req.requestor,
+                            selection: req.selection,
+                            target: req.target,
+                            property: if answered { property } else { 0 },
+                            time: req.time,
+                        },
+                    };
+                    (x.XSendEvent)(conn.display, req.requestor, 0, 0, &mut reply);
+                    (x.XFlush)(conn.display);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Waits until the connection has an event, up to `deadline`.
+fn wait_readable(conn: &Connection, deadline: Instant) -> bool {
+    if unsafe { (conn.x.XPending)(conn.display) } > 0 {
+        return true;
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    let mut fd = PollFd {
+        fd: unsafe { (conn.x.XConnectionNumber)(conn.display) },
+        events: 1,
+        revents: 0,
+    };
+    let ms = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+    unsafe { poll((&raw mut fd).cast(), 1, ms) > 0 }
+}
+
+impl Clipboard for X11Clipboard {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        let bytes = self.read("UTF8_STRING")?;
+        Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        let bytes = self.read("text/html")?.filter(|b| !b.is_empty());
+        Ok(bytes.map(|b| html(&b)))
+    }
+
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        let bytes = self.read("image/png")?;
+        Ok(bytes.filter(|b| b.starts_with(&super::PNG_SIGNATURE)))
+    }
+
+    fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
+        let bytes = self.read("text/uri-list")?.unwrap_or_default();
+        Ok(crate::platform::uri_list::parse(&bytes).0)
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        self.own(text, false)
+        self.own(text_values(text))
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        let mut values = text_values(text);
+        values.push(("text/html", html.as_bytes().to_vec()));
+        self.own(values)
+    }
+
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        if !png.starts_with(&super::PNG_SIGNATURE) {
+            return Err(ClipboardError::Failed("not a PNG picture".into()));
+        }
+        self.own(vec![("image/png", png.to_vec())])
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) -> Result<(), ClipboardError> {
+        let list = crate::platform::uri_list::write(files);
+        // File managers of the GNOME family paste only their own form, which names the action.
+        let gnome = format!("copy\n{}", list.trim_end().replace("\r\n", "\n"));
+        let names: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+        let mut values = text_values(&names.join("\n"));
+        values.push(("text/uri-list", list.into_bytes()));
+        values.push(("x-special/gnome-copied-files", gnome.into_bytes()));
+        self.own(values)
+    }
+
+    fn offer_selection(&mut self, text: &str) {
+        // Without it a middle click pastes what was marked before. That is no news.
+        let _ = self.own_as(PRIMARY, text_values(text));
+    }
+
+    fn read_selection(&mut self) -> Option<String> {
+        let bytes = self.read_as(PRIMARY, "UTF8_STRING").ok()??;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
-        self.own(text, true)
+        let mut values = text_values(text);
+        values.push((SECRET_HINT.0, SECRET_HINT.1.to_vec()));
+        self.own(values)
     }
 }
 
@@ -587,14 +717,22 @@ impl Clipboard for X11Clipboard {
 mod tests {
     use super::*;
 
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn large_text_round_trips_and_a_silent_owner_is_given_up_on() {
-        // Needs a display, such as Xvfb. One test, as both use the one selection.
+        // Needs a display, such as Xvfb.
+        let _turn = TURN.lock();
         let mut clipboard = X11Clipboard::new();
         let large = "rusty-gui ".repeat(200_000);
         if clipboard.write_text(&large).is_err() {
             return;
         }
+        assert_eq!(clipboard.read_text().ok().flatten(), Some(large.clone()));
+
+        // Marked text is apart from what was copied.
+        clipboard.offer_selection("marked");
+        assert_eq!(clipboard.read_selection().as_deref(), Some("marked"));
         assert_eq!(clipboard.read_text().ok().flatten(), Some(large));
 
         let Ok(x) = clipboard.xlib() else { return };
@@ -611,25 +749,68 @@ mod tests {
     }
 
     #[test]
-    fn only_a_secret_offers_the_password_hint() {
-        assert_eq!(offered([1, 2, 3, 4], None), [1, 2, 3, 4]);
-        assert_eq!(offered([1, 2, 3, 4], Some(9)), [1, 2, 3, 4, 9]);
+    fn pictures_files_and_html_come_back_as_they_were_copied() {
+        // Needs a display. The tests of this file take turns, as all use the one selection.
+        let _turn = TURN.lock();
+        let mut clipboard = X11Clipboard::new();
+        let mut png = crate::clipboard::PNG_SIGNATURE.to_vec();
+        png.resize(INCR_ABOVE * 2, 7);
+        if clipboard.write_image(&png).is_err() {
+            return;
+        }
+        assert_eq!(clipboard.read_image().ok().flatten(), Some(png));
+        assert_eq!(clipboard.read_text().ok().flatten(), None);
+
+        let files: Vec<PathBuf> = vec!["/tmp/a b.txt".into(), "/tmp/ü".into()];
+        assert!(clipboard.write_files(&files).is_ok());
+        assert_eq!(clipboard.read_files().ok(), Some(files));
+
+        assert!(clipboard.write_rich("plain", "<b>rich</b>").is_ok());
+        assert_eq!(clipboard.read_text().ok().flatten(), Some("plain".into()));
+        assert_eq!(
+            clipboard.read_html().ok().flatten(),
+            Some("<b>rich</b>".into())
+        );
+        assert_eq!(clipboard.read_files().ok(), Some(vec![]));
+
+        // Only a secret asks clipboard managers not to keep it.
+        assert_eq!(clipboard.read(SECRET_HINT.0).ok().flatten(), None);
+        assert!(clipboard.write_secret("hush").is_ok());
+        assert_eq!(
+            clipboard.read(SECRET_HINT.0).ok().flatten(),
+            Some(b"secret".to_vec())
+        );
+    }
+
+    #[test]
+    fn an_owner_is_only_asked_for_what_it_lists() {
+        // `xclip` with a picture gives the picture to who asks for text too.
+        let listed: Vec<u8> = [7, 9].into_iter().flat_map(Atom::to_ne_bytes).collect();
+        assert!(offers(&listed, 9));
+        assert!(!offers(&listed, 8));
+        assert!(offers(&[], 8));
+    }
+
+    #[test]
+    fn html_of_both_browser_families_is_read() {
+        assert_eq!(html(b"<i>a</i>\0"), "<i>a</i>");
+        assert_eq!(html(&[0xff, 0xfe, b'<', 0, 0xfc, 0]), "<ü");
     }
 
     #[test]
     fn transfers_are_chunked_bounded_and_forgotten() {
-        let data = vec![b'a'; CHUNK + 1];
+        let data: Arc<[u8]> = vec![b'a'; CHUNK + 1].into();
         let mut transfers = Transfers::default();
         let transfer = |requestor| Transfer {
             requestor,
             property: 1,
             kind: 2,
-            latin1: false,
+            data: Arc::clone(&data),
             sent: 0,
         };
         transfers.start(transfer(1));
         for expected in [CHUNK, 1, 0] {
-            let chunk = transfers.advance(1, 1, &data, &[]);
+            let chunk = transfers.advance(1, 1);
             assert_eq!(chunk.map(|(_, c)| c.len()), Some(expected));
         }
         assert!(!transfers.holds(1));
@@ -639,7 +820,7 @@ mod tests {
         assert_eq!(transfers.start(transfer(99)), Some(0));
         transfers.forget(99);
         assert!(!transfers.holds(99));
-        assert!(transfers.advance(99, 1, &data, &[]).is_none());
+        assert!(transfers.advance(99, 1).is_none());
     }
 
     #[test]
@@ -661,8 +842,8 @@ mod tests {
             (x.XChangeProperty)(
                 conn.display,
                 gone,
-                XA_STRING,
-                XA_STRING,
+                31, // STRING
+                31, // STRING
                 8,
                 PROP_MODE_REPLACE,
                 b"x".as_ptr(),

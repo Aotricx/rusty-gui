@@ -7,8 +7,8 @@
 use super::{KeyStore, KeyStoreError, check_key};
 use crate::platform::dbus::{Connection, DbusError, Message, Value};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const DEST: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -24,9 +24,16 @@ const PROMPT_WAIT: Duration = Duration::from_secs(120);
 
 type Connector = Arc<dyn Fn() -> Result<Connection, DbusError> + Send + Sync>;
 
+/// The stores that ask one person, one after the other. It holds when they last refused.
+type Asking = Arc<Mutex<Option<Instant>>>;
+
+/// Every store of this program on the session bus.
+static PERSON: LazyLock<Asking> = LazyLock::new(Asking::default);
+
 struct Session {
     conn: Connection,
     session: String,
+    /// Empty while the keyring has none and the store may make one.
     collection: String,
 }
 
@@ -36,6 +43,8 @@ pub struct SecretServiceStore {
     service: String,
     connector: Connector,
     state: Mutex<Option<Session>>,
+    creates: bool,
+    asking: Asking,
 }
 
 fn unavailable(e: &DbusError) -> KeyStoreError {
@@ -76,9 +85,19 @@ fn is_none_path(v: Option<&Value>) -> bool {
 }
 
 impl SecretServiceStore {
-    /// A store for `service` on the session bus.
+    /// A store for `service` on the session bus. All of them unlock the keyring with one
+    /// question: a store that waited while the person refused another one is refused too.
     pub fn new(service: &str) -> Self {
-        Self::with_connector(service, Arc::new(Connection::session))
+        let mut store = Self::with_connector(service, Arc::new(Connection::session));
+        store.asking = Arc::clone(&PERSON);
+        store
+    }
+
+    /// Shares the question for the password with `other`, as the stores of [`Self::new`] do.
+    #[must_use]
+    pub fn asking_with(mut self, other: &Self) -> Self {
+        self.asking = Arc::clone(&other.asking);
+        self
     }
 
     /// A store that obtains its bus connection from `connector` (for tests and custom buses).
@@ -87,7 +106,19 @@ impl SecretServiceStore {
             service: service.to_string(),
             connector,
             state: Mutex::new(None),
+            creates: false,
+            asking: Asking::default(),
         }
+    }
+
+    /// Makes the default collection with the first secret when the keyring has none, as after a
+    /// login that no keyring took part in. The keyring then asks the person for its password.
+    /// Until then the store is empty. Without this such a keyring is
+    /// [`KeyStoreError::Unavailable`].
+    #[must_use]
+    pub fn creating_collection(mut self) -> Self {
+        self.creates = true;
+        self
     }
 
     /// Opens a session and finds the default collection, without reading any secret.
@@ -95,22 +126,29 @@ impl SecretServiceStore {
     /// # Errors
     /// [`KeyStoreError::Unavailable`] when no Secret Service is reachable.
     pub fn probe(&self) -> Result<(), KeyStoreError> {
-        self.with_session(|_, _, _| Ok(()))
+        self.with_session(false, |_, _, _| Ok(())).map(|_| ())
     }
 
+    /// Runs `f` with an open session. `None` when there is no collection yet and `make` is false.
     fn with_session<R>(
         &self,
+        make: bool,
         f: impl Fn(&Connection, &str, &str) -> Result<R, KeyStoreError>,
-    ) -> Result<R, KeyStoreError> {
+    ) -> Result<Option<R>, KeyStoreError> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let mut retried = false;
         loop {
             if state.as_ref().is_none_or(|s| !s.conn.is_connected()) {
-                *state = Some(self.open()?);
+                *state = Some(self.open(make)?);
             }
             let Some(session) = state.as_ref() else {
                 return Err(KeyStoreError::Unavailable("no session".into()));
             };
+            if session.collection.is_empty() && !make {
+                // Another program may make it, so it is looked for again the next time.
+                *state = None;
+                return Ok(None);
+            }
             let result = f(&session.conn, &session.session, &session.collection);
             let stale = matches!(&result, Err(e) if is_stale(e));
             if stale || !session.conn.is_connected() {
@@ -120,11 +158,12 @@ impl SecretServiceStore {
                 retried = true;
                 continue;
             }
-            return result;
+            return result.map(Some);
         }
     }
 
-    fn open(&self) -> Result<Session, KeyStoreError> {
+    fn open(&self, make: bool) -> Result<Session, KeyStoreError> {
+        let since = Instant::now();
         let conn = (self.connector)().map_err(|e| unavailable(&e))?;
         let reply = conn
             .call_method(
@@ -152,6 +191,18 @@ impl SecretServiceStore {
                 CALL,
             )
             .map_err(map_err)?;
+        if is_none_path(alias.body.first()) && self.creates {
+            let collection = if make {
+                create_collection(&conn)?
+            } else {
+                String::new()
+            };
+            return Ok(Session {
+                conn,
+                session,
+                collection,
+            });
+        }
         if is_none_path(alias.body.first()) {
             return Err(KeyStoreError::Unavailable(
                 "the Secret Service has no default collection".into(),
@@ -175,25 +226,48 @@ impl SecretServiceStore {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if is_locked {
-            let unlock = conn
-                .call_method(
-                    DEST,
-                    SERVICE_PATH,
-                    SERVICE_IFACE,
-                    "Unlock",
-                    vec![Value::array("o", vec![Value::path(collection.clone())])],
-                    CALL,
-                )
-                .map_err(map_err)?;
-            if let Some(prompt) = unlock.body.get(1).and_then(Value::as_str) {
-                run_prompt(&conn, prompt)?;
-            }
+            self.unlock(&conn, &collection, since)?;
         }
         Ok(Session {
             conn,
             session,
             collection,
         })
+    }
+
+    /// Unlocks `collection`, which can ask the person for its password. Whoever refused somebody
+    /// else after `since` is not asked again.
+    fn unlock(
+        &self,
+        conn: &Connection,
+        collection: &str,
+        since: Instant,
+    ) -> Result<(), KeyStoreError> {
+        let mut refused = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
+        if refused.is_some_and(|at| at >= since) {
+            return Err(KeyStoreError::Denied(
+                "the unlock prompt was dismissed".into(),
+            ));
+        }
+        // Unlocked meanwhile, it answers without a prompt.
+        let unlock = conn
+            .call_method(
+                DEST,
+                SERVICE_PATH,
+                SERVICE_IFACE,
+                "Unlock",
+                vec![Value::array("o", vec![Value::path(collection)])],
+                CALL,
+            )
+            .map_err(map_err)?;
+        let Some(prompt) = unlock.body.get(1).and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let answer = run_prompt(conn, prompt);
+        if matches!(answer, Err(KeyStoreError::Denied(_))) {
+            *refused = Some(Instant::now());
+        }
+        answer.map(drop)
     }
 
     fn attributes(&self, key: &str) -> Value {
@@ -233,10 +307,39 @@ impl SecretServiceStore {
     }
 }
 
-/// Runs a Secret Service prompt and waits for its `Completed` signal.
-fn run_prompt(conn: &Connection, prompt: &str) -> Result<(), KeyStoreError> {
+/// Makes the default collection. The keyring asks for the password it is to have.
+fn create_collection(conn: &Connection) -> Result<String, KeyStoreError> {
+    let label = "org.freedesktop.Secret.Collection.Label";
+    let reply = conn
+        .call_method(
+            DEST,
+            SERVICE_PATH,
+            SERVICE_IFACE,
+            "CreateCollection",
+            vec![
+                Value::props(vec![(label, Value::str("Default keyring"))]),
+                Value::str("default"),
+            ],
+            CALL,
+        )
+        .map_err(map_err)?;
+    let made = |v: Option<&Value>| {
+        let path = v.and_then(Value::as_str).filter(|p| *p != "/");
+        path.map(str::to_string)
+    };
+    if let Some(path) = made(reply.body.first()) {
+        return Ok(path);
+    }
+    let prompt = reply.body.get(1).and_then(Value::as_str).unwrap_or("/");
+    let result = run_prompt(conn, prompt)?;
+    made(result.as_ref().map(|v| v.as_variant().unwrap_or(v)))
+        .ok_or_else(|| KeyStoreError::Backend("CreateCollection made no collection".into()))
+}
+
+/// Runs a Secret Service prompt and gives the result of its `Completed` signal.
+fn run_prompt(conn: &Connection, prompt: &str) -> Result<Option<Value>, KeyStoreError> {
     if prompt == "/" {
-        return Ok(());
+        return Ok(None);
     }
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
@@ -245,7 +348,7 @@ fn run_prompt(conn: &Connection, prompt: &str) -> Result<(), KeyStoreError> {
         if m.member.as_deref() == Some("Completed") && m.path.as_deref() == Some(want.as_str()) {
             let dismissed = m.body.first().and_then(Value::as_bool).unwrap_or(true);
             if let Ok(tx) = tx.lock() {
-                let _ = tx.send(dismissed);
+                let _ = tx.send((!dismissed).then(|| m.body.get(1).cloned()));
             }
         }
     }));
@@ -264,8 +367,8 @@ fn run_prompt(conn: &Connection, prompt: &str) -> Result<(), KeyStoreError> {
         )
         .map_err(map_err)?;
         match rx.recv_timeout(PROMPT_WAIT) {
-            Ok(false) => Ok(()),
-            Ok(true) => Err(KeyStoreError::Denied(
+            Ok(Some(result)) => Ok(result),
+            Ok(None) => Err(KeyStoreError::Denied(
                 "the unlock prompt was dismissed".into(),
             )),
             Err(_) => Err(KeyStoreError::Denied("the unlock prompt timed out".into())),
@@ -278,7 +381,7 @@ fn run_prompt(conn: &Connection, prompt: &str) -> Result<(), KeyStoreError> {
 impl KeyStore for SecretServiceStore {
     fn get(&self, key: &str) -> Result<Option<String>, KeyStoreError> {
         check_key(key)?;
-        self.with_session(|conn, session, collection| {
+        self.with_session(false, |conn, session, collection| {
             let Some(item) = self.find(conn, collection, key)? else {
                 return Ok(None);
             };
@@ -303,11 +406,12 @@ impl KeyStore for SecretServiceStore {
                 .map(Some)
                 .map_err(|_| KeyStoreError::Corrupt("the stored secret is not UTF-8".into()))
         })
+        .map(Option::flatten)
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), KeyStoreError> {
         check_key(key)?;
-        self.with_session(|conn, session, collection| {
+        self.with_session(true, |conn, session, collection| {
             let props = Value::props(vec![
                 (
                     "org.freedesktop.Secret.Item.Label",
@@ -339,11 +443,12 @@ impl KeyStore for SecretServiceStore {
             }
             Ok(())
         })
+        .map(|_| ())
     }
 
     fn delete(&self, key: &str) -> Result<(), KeyStoreError> {
         check_key(key)?;
-        self.with_session(|conn, _, collection| {
+        self.with_session(false, |conn, _, collection| {
             let Some(item) = self.find(conn, collection, key)? else {
                 return Ok(());
             };
@@ -355,6 +460,7 @@ impl KeyStore for SecretServiceStore {
             }
             Ok(())
         })
+        .map(|_| ())
     }
 
     fn describe(&self) -> String {

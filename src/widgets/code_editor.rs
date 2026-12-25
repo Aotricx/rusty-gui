@@ -1527,10 +1527,32 @@ impl CodeEditor {
                 self.origin = Some(self.model.primary().range());
                 repaint
             }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } if v.contains_half_open(*pos) && !self.read_only => {
+                let Some(text) = self.clipboard.borrow_mut().read_selection() else {
+                    return EventResponse::IGNORED;
+                };
+                let at = self.hit(*pos);
+                self.model.place(at, false);
+                self.model.insert(&text.replace("\r\n", "\n"));
+                self.after_edit(true);
+                EventResponse {
+                    request_focus: true,
+                    ..repaint
+                }
+            }
             Event::PointerUp {
                 button: MouseButton::Left,
                 ..
             } if self.dragging => {
+                if !self.model.primary().range().is_empty() {
+                    if let Some(text) = self.model.copy_text() {
+                        self.clipboard.borrow_mut().offer_selection(&text);
+                    }
+                }
                 self.dragging = false;
                 self.auto = None;
                 self.origin = None;

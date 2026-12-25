@@ -510,7 +510,8 @@ mod system {
 #[cfg(all(unix, not(target_os = "macos")))]
 mod system {
     use super::launch;
-    use std::{io, path::Path, process::Command};
+    use crate::platform::dbus::{Connection, Message, Value};
+    use std::{io, path::Path, process::Command, time::Duration};
 
     pub fn open(path: &Path) -> io::Result<()> {
         let mut command = Command::new("xdg-open");
@@ -518,6 +519,10 @@ mod system {
         launch(command).map(drop)
     }
     pub fn reveal(path: &Path) -> io::Result<()> {
+        // The file manager itself can show which file is meant. `xdg-open` only opens the folder.
+        if Connection::session().is_ok_and(|bus| select(&bus, path)) {
+            return Ok(());
+        }
         let dir = if path.is_dir() {
             path
         } else {
@@ -526,6 +531,25 @@ mod system {
         let mut command = Command::new("xdg-open");
         command.arg(dir);
         launch(command).map(drop)
+    }
+
+    /// Asks the file manager to show `path` selected. `false` when there is none to ask.
+    pub(super) fn select(bus: &Connection, path: &Path) -> bool {
+        let list = crate::platform::uri_list::write(&[path.to_path_buf()]);
+        let Some(uri) = list.lines().next() else {
+            return false;
+        };
+        let call = Message::method_call(
+            "org.freedesktop.FileManager1",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1",
+            "ShowItems",
+        )
+        .with_body(vec![
+            Value::array("s", vec![Value::str(uri)]),
+            Value::str(""),
+        ]);
+        bus.call(call, Duration::from_secs(5)).is_ok()
     }
 }
 
@@ -591,6 +615,31 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn the_file_manager_shows_the_file_itself() {
+        use crate::platform::dbus::{
+            Connection, Value,
+            fake::{FakeBus, FakeReply},
+        };
+        let bus = FakeBus::start().expect("bus");
+        let client = Connection::connect_address(&bus.address()).expect("client");
+        let path = Path::new("/tmp/a b.txt");
+        bus.set_handler(|_| FakeReply::Return(vec![]));
+        assert!(system::select(&client, path));
+        let asked = bus.received();
+        let call = asked
+            .iter()
+            .find(|m| m.member.as_deref() == Some("ShowItems"));
+        assert_eq!(
+            call.and_then(|m| m.body.first()?.as_array()?.first()),
+            Some(&Value::str("file:///tmp/a%20b.txt"))
+        );
+        // Without a file manager on the bus the folder is opened instead.
+        bus.set_handler(|_| FakeReply::Error("org.freedesktop.DBus.Error.X".into(), String::new()));
+        assert!(!system::select(&client, path));
+    }
 
     #[test]
     fn explorer_gets_paths_without_the_verbatim_prefix() {
