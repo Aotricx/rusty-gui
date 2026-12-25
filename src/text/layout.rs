@@ -938,9 +938,12 @@ impl TextLayout {
         Rect::new(x, line.bounds.y, caret_width.max(0.0), line.bounds.height)
     }
 
-    /// Tells a touch surface where the ends of `selection` are, for the handles a finger drags.
-    /// `origin` is where this layout starts in the window.
-    pub(crate) fn mark(
+    /// Tells a touch screen where the ends of `selection` are, as [`mark_selection`] does. Call it
+    /// while painting. `origin` is where this layout starts in the window, and `clip` the part of
+    /// the window its text shows in. An empty selection is the caret, for text that is `editable`.
+    ///
+    /// [`mark_selection`]: crate::text::mark_selection
+    pub fn mark(
         &self,
         selection: Selection,
         origin: crate::Point,
