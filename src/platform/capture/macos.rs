@@ -204,6 +204,45 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
     Ok(out)
 }
 
+/// The part of the screen at `bounds` beside the Dock and the menu bar. AppKit answers on the main
+/// thread only; elsewhere it is the whole screen.
+pub(super) fn work_area(bounds: Rect) -> Rect {
+    use crate::platform::macos::{cls, msg_id, msg_rect, msg_void, pthread_main_np, sel};
+    if unsafe { pthread_main_np() } == 0 {
+        return bounds;
+    }
+    // SAFETY: on the main thread, with classes and selectors of every macOS and a pool of our own.
+    let screens: Vec<(CgRect, CgRect)> = unsafe {
+        let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
+        let list = msg_id(cls("NSScreen"), sel("screens"));
+        let found = crate::platform::macos_native::objects(list)
+            .map(|s| (msg_rect(s, sel("frame")), msg_rect(s, sel("visibleFrame"))))
+            .collect();
+        msg_void(pool, sel("drain"));
+        found
+    };
+    // AppKit counts up from the bottom of the first screen.
+    let Some(floor) = screens.first().map(|(frame, _)| frame.size.height) else {
+        return bounds;
+    };
+    let down = |mut r: CgRect| {
+        r.origin.y = floor - r.origin.y - r.size.height;
+        to_rect(r)
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1.;
+    screens
+        .into_iter()
+        .map(|(frame, free)| (down(frame), down(free)))
+        .find(|(f, _)| {
+            near(f.x, bounds.x)
+                && near(f.y, bounds.y)
+                && near(f.width, bounds.width)
+                && near(f.height, bounds.height)
+        })
+        .and_then(|(_, free)| free.intersection(&bounds))
+        .unwrap_or(bounds)
+}
+
 pub(super) fn windows() -> Result<Vec<WindowInfo>, CaptureError> {
     // OnScreenOnly | ExcludeDesktopElements, front to back.
     let list = Owned(unsafe { CGWindowListCopyWindowInfo((1 << 0) | (1 << 4), 0) });

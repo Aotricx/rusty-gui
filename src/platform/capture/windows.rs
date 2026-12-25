@@ -127,7 +127,8 @@ fn rect_of(r: RectI) -> Rect {
     Rect::new(at.x, at.y, end.x - at.x, end.y - at.y)
 }
 
-pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
+/// Every monitor, the part of it beside the taskbar, and whether it is the first one.
+fn monitors() -> Vec<(RectI, RectI, bool)> {
     unsafe extern "system" fn collect(
         monitor: Handle,
         _: Handle,
@@ -135,7 +136,7 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
         out: isize,
     ) -> i32 {
         // SAFETY: `out` is the `Vec` passed below.
-        let list = unsafe { &mut *(out as *mut Vec<(RectI, bool)>) };
+        let list = unsafe { &mut *(out as *mut Vec<(RectI, RectI, bool)>) };
         let mut info = MonitorInfoEx {
             size: std::mem::size_of::<MonitorInfoEx>() as u32,
             monitor: RectI::default(),
@@ -144,23 +145,37 @@ pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
             device: [0; 32],
         };
         if unsafe { GetMonitorInfoW(monitor, &raw mut info) } != 0 {
-            list.push((info.monitor, info.flags & MONITORINFOF_PRIMARY != 0));
+            let primary = info.flags & MONITORINFOF_PRIMARY != 0;
+            list.push((info.monitor, info.work, primary));
         }
         1
     }
     // Before the first question about a place.
     windows_scale::scale();
-    let mut list: Vec<(RectI, bool)> = Vec::new();
+    let mut list = Vec::new();
     unsafe {
         EnumDisplayMonitors(0, std::ptr::null(), collect, (&raw mut list) as isize);
     }
+    list
+}
+
+/// The part of the screen at `bounds` beside the taskbar.
+pub(super) fn work_area(bounds: Rect) -> Rect {
+    monitors()
+        .into_iter()
+        .find(|(monitor, ..)| rect_of(*monitor) == bounds)
+        .map_or(bounds, |(_, work, _)| rect_of(work))
+}
+
+pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
+    let list = monitors();
     if list.is_empty() {
         return Err(CaptureError::Unavailable("no monitors".into()));
     }
     let mut out: Vec<DisplayInfo> = list
         .into_iter()
         .enumerate()
-        .map(|(n, (r, primary))| DisplayInfo {
+        .map(|(n, (r, _, primary))| DisplayInfo {
             id: n as u32 + 1,
             name: format!("Display {}", n + 1),
             bounds: rect_of(r),

@@ -243,14 +243,14 @@ impl SystemScreen {
         Self
     }
 
-    /// The part of `display` that its panels and docks leave free, in the points of
-    /// [`DisplayInfo::bounds`]. The whole display where the desktop does not say, and on systems
-    /// other than Linux.
+    /// The part of `display` that its panels, Dock, menu bar or taskbar leave free, in the points
+    /// of [`DisplayInfo::bounds`]. The whole display where the desktop does not say, and on macOS
+    /// away from the main thread.
     #[must_use]
     pub fn work_area(&self, display: &DisplayInfo) -> Rect {
-        #[cfg(target_os = "linux")]
-        return x11::work_area(display.bounds);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+        return backend::work_area(display.bounds);
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         display.bounds
     }
 

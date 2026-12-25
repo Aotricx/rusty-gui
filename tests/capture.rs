@@ -170,6 +170,11 @@ fn system_screen_lists_and_captures_when_permitted() {
     };
     assert!(!displays.is_empty());
     assert!(displays[0].primary && displays[0].bounds.width > 0.0 && displays[0].scale >= 1.0);
+    for d in &displays {
+        let free = screen.work_area(d);
+        assert_eq!(free.intersection(&d.bounds), Some(free));
+        assert!(free.width > 0.0 && free.height > 0.0);
+    }
     if let Ok(windows) = screen.windows() {
         for w in &windows {
             assert!(w.bounds.width >= 0.0 && !w.owner.is_empty() || w.owner_pid == 0);
