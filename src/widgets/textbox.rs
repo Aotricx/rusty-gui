@@ -750,6 +750,15 @@ impl<const M: bool> TextField<M> {
     }
 }
 
+/// Draws a line with the spaces that hang at its end.
+fn draw_line(c: &mut Canvas<'_>, layout: &TextLayout, line: usize, at: Point, color: Color) {
+    if layout.is_mixed(line) {
+        return c.draw_text_line(layout, line, at, color);
+    }
+    let text = &layout.text()[layout.lines[line].range.clone()];
+    c.draw_text(text, at, layout.font_size, layout.weight, color);
+}
+
 impl<const M: bool> Widget for TextField<M> {
     fn id(&self) -> WidgetId {
         self.id
@@ -894,7 +903,7 @@ impl<const M: bool> Widget for TextField<M> {
                 Some(hint) => {
                     for (i, line) in hint.lines.iter().enumerate() {
                         let at = Point::new(origin.x, origin.y + line.bounds.y);
-                        canvas.draw_text_line(&hint, i, at, color);
+                        draw_line(canvas, &hint, i, at, color);
                     }
                 }
                 // One that is too long ends with an ellipsis, not in the middle of a letter.
@@ -923,7 +932,7 @@ impl<const M: bool> Widget for TextField<M> {
             for i in visible.clone() {
                 let line = &layout.lines[i];
                 let at = Point::new(origin.x, origin.y + line.bounds.y);
-                canvas.draw_text_line(layout, i, at, self.text_color(ctx));
+                draw_line(canvas, layout, i, at, self.text_color(ctx));
             }
         }
         if let Some(mark) = self.composition() {

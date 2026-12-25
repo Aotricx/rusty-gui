@@ -372,12 +372,19 @@ fn host_word(
     for part in clusters.chunks(STEP) {
         let start = part[0].start;
         let before = joiner(start);
-        let mut done = 0.;
-        for cluster in part {
+        let edge = |cluster: &Range<usize>| {
             let shown = &text[start..cluster.end];
-            let now = measure(&format!("{before}{shown}{}", joiner(cluster.end)));
-            advances.push((now - done).max(0.));
-            done = now.max(done);
+            measure(&format!("{before}{shown}{}", joiner(cluster.end)))
+        };
+        let mut edges: Vec<f32> = part.iter().map(edge).collect();
+        // A letter can take less room beside the next one, but the word is as wide as it is.
+        for at in (1..edges.len()).rev() {
+            edges[at - 1] = edges[at - 1].min(edges[at]);
+        }
+        let mut done = 0.;
+        for edge in edges {
+            advances.push(edge - done);
+            done = edge;
         }
     }
     let mut glyphs: Vec<ShapedGlyph> = clusters
