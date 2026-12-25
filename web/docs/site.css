@@ -1354,9 +1354,10 @@ td code { overflow-wrap: break-word; }
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--s4);
     width: 100%;
-    height: var(--h-touch);
-    padding: 0 var(--s4);
+    min-height: var(--h-touch);
+    padding: var(--s2) var(--s4);
     border: 0;
     border-radius: inherit;
     background: none;
