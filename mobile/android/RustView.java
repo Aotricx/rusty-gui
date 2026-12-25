@@ -26,7 +26,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private final ViewConfiguration config;
     private final InputMethodManager ime;
     private float density, lastX, lastY;
-    private boolean running, closed, scheduled, editing, scrolling, dragging, down, multi, pendingEdit;
+    private boolean running, closed, scheduled, editing, scrolling, dragging, down, multi, pendingEdit, held, carried;
     private float startX, startY;
     private int button, lastScrollX, lastScrollY, background;
     private long lastFrame;
@@ -50,7 +50,9 @@ final class RustView extends View implements Choreographer.FrameCallback {
             @Override public void onLongPress(MotionEvent e) {
                 if (down && !dragging) {
                     cancelPress();
-                    send(CONTEXT, lastX, lastY, 0, 0, 0, null);
+                    // A widget may take the finger from here on. Otherwise this opens a menu.
+                    held = send(HOLD, lastX, lastY, 0, 0, 0, null);
+                    carried = false;
                 }
             }
             @Override public boolean onScroll(MotionEvent start, MotionEvent now, float dx, float dy) {
@@ -197,6 +199,8 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private void cancelPress() {
         if (down && !pendingEdit) send(UP, -1, -1, button, 0, 0, null);
         down = pendingEdit = false;
+        if (held) send(UP, -1, -1, 0, 0, 0, null);
+        held = false;
     }
     private void stopScroll() {
         fling.forceFinished(true);
@@ -248,13 +252,18 @@ final class RustView extends View implements Choreographer.FrameCallback {
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (down && dragging) send(MOVE, lastX, lastY, 0, 0, 0, null);
+                if (held && (carried || Math.hypot(lastX - startX, lastY - startY) >= 8)) {
+                    carried = true;
+                    send(MOVE, lastX, lastY, 0, 0, 0, null);
+                }
                 break;
             case MotionEvent.ACTION_UP:
                 if (down && pendingEdit) {
                     send(DOWN, startX, startY, button, 0, 0, null);
                     if (editing) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
                 }
-                if (down) send(UP, lastX, lastY, button, 0, 0, null);
+                if (down || (held && carried)) send(UP, lastX, lastY, button, 0, 0, null);
+                held = false;
                 if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) send(MOVE, -1, -1, 0, 0, 0, null);
                 down = pendingEdit = false;
                 if (fling.isFinished()) stopScroll();

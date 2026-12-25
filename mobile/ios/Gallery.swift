@@ -69,6 +69,12 @@ final class Surface: UIView {
     private var nodeRevision, elementsRevision: UInt32?
     private var cachedNodes: [Node] = []
     private var pendingEditorTaps: Int?
+    // A finger that stays still. Once a widget took it, that widget gets its moves and its release.
+    private var holding: DispatchWorkItem?
+    private var held = false
+    private var carried = false
+    // Its press has ended already, whether a widget took it or not.
+    private var released = false
     private var touchStart = CGPoint.zero
     private var previous = CGPoint.zero
     private var scrolling = false
@@ -427,6 +433,24 @@ final class Surface: UIView {
         // until UIKit resolves tap versus pan. Sliders and mouse drags remain live.
         pendingEditorTaps = !drag && hit?.editor == true ? taps : nil
         if pendingEditorTaps == nil { press(taps) }
+        holding?.cancel()
+        held = false
+        released = false
+        guard type == .direct, !drag else { return }
+        let hold = DispatchWorkItem { [weak self] in self?.holdInteraction() }
+        holding = hold
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: hold)
+    }
+
+    func holdInteraction() {
+        holding?.cancel()
+        holding = nil
+        guard !scrolling else { return }
+        if pendingEditorTaps == nil { send(.up, outside) }
+        pendingEditorTaps = nil
+        carried = false
+        released = true
+        held = send(.hold, touchStart)
     }
 
     private func press(_ taps: Int) {
@@ -441,10 +465,17 @@ final class Surface: UIView {
 
     func moveInteraction(_ point: CGPoint, time: TimeInterval) {
         if drag { send(.move, point); return }
+        if released {
+            guard held, carried || hypot(touchStart.x-point.x, touchStart.y-point.y) >= 8 else { return }
+            carried = true
+            send(.move, point)
+            return
+        }
         if !scrolling {
             guard hypot(touchStart.x-point.x, touchStart.y-point.y) >= 8 else { return }
             if pendingEditorTaps == nil { send(.up, outside) }
             pendingEditorTaps = nil
+            holding?.cancel()
             scrolling = true
             send(.beginScroll, touchStart)
         }
@@ -462,6 +493,14 @@ final class Surface: UIView {
     }
 
     func endInteraction(_ point: CGPoint, type: UITouch.TouchType, time: TimeInterval) {
+        holding?.cancel()
+        if released {
+            if held && carried { send(.up, point) }
+            if type != .indirectPointer { send(.move, outside) }
+            released = false
+            held = false
+            return
+        }
         if scrolling {
             if !UIAccessibility.isReduceMotionEnabled && time-previousTime < 0.08 &&
                 hypot(velocity.x, velocity.y) > 60 {
@@ -480,7 +519,10 @@ final class Surface: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if !scrolling && pendingEditorTaps == nil { send(.up, outside) }
+        holding?.cancel()
+        if released ? held : !scrolling && pendingEditorTaps == nil { send(.up, outside) }
+        released = false
+        held = false
         pendingEditorTaps = nil
         cancelScroll()
     }
