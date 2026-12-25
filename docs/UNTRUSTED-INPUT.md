@@ -38,6 +38,39 @@ Outside means a network peer, a website, terminal output, a pasted or loaded fil
 | `platform::safe_open` | Reveals a file that could run instead of opening it |
 | `platform::single_instance` | An owner-only socket, or a loopback port with a token |
 
+## Damaged input
+
+A damaged file or a strange server gives an error, or a picture with a hole. It never gives a panic, a hang, endless memory or a wrong memory access. This is every reader of outside data, and who writes that data in an app that uses the library:
+
+| Reader | Who feeds it |
+| --- | --- |
+| PNG, JPEG, GIF, BMP, PPM (`png`, `image`) | A picture in a message, an avatar, a file that is dropped or pasted, a picture in terminal output |
+| MKV, WebM, AVI, FLV, MP4 and VP8 frames (`media`) | A film in a message or a chosen file |
+| Captions (`media`) | A file beside a film |
+| PDF with its packed streams (`pdf`) | An attachment |
+| Fonts (`ttf`, `cff`, `shaping`, `color_font`) | A document that brings its own, a font the person installed |
+| Deflate, gzip, zip and other packed data | Inside pictures, documents and downloads |
+| JSON, HTTP, event streams, WebSocket (`net`, `ipc`) | Any server, a program on the same computer |
+| Markdown, HTML, rich text, SVG, diagrams, source code, patches | A message, a model, a pasted text, a file of a repository |
+| Terminal output and restored screens (`terminal`) | Every program that runs in it, and a remote computer |
+| Links, encoded text, the text of a QR code, dates, keystrokes | A message, a website, a settings file |
+| Lists of files (clipboard, drag and drop) | Any other program of the person |
+| Messages on the desktop bus | Any other program of the person |
+
+`tests/broken_input.rs` tries each of them, and `src/broken_input.rs` those that are not public. They start from valid samples, then cut them short, flip bits, put lengths and counts at their limits and nest deeply. A short round runs in every check. The seed is fixed and printed, and a fault is reported with the smallest input that still causes it.
+
+For a longer search, for example after changing a parser, run it with overflow checks and a memory limit:
+
+```sh
+export CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
+export RUSTY_GUI_BROKEN_SECONDS=60 RUSTY_GUI_BROKEN_SEED=7
+ulimit -v 8000000
+cargo test --release --test broken_input -- --test-threads=2
+cargo test --release --lib -- --test-threads=2 broken_input a_damaged_film
+```
+
+`RUSTY_GUI_BROKEN_KEEP=<folder>` writes each input there before it is read, which names one that ends the whole process, and `RUSTY_GUI_BROKEN_FONTS=<file>:<file>` adds whole fonts. A new reader gets a sample there. A fault becomes a test of its own beside the other tests of that reader, with the smallest input.
+
 ## Adding a capability that a website or device can reach
 
 1. **Give it a name in the host's typed list of capabilities, denied by default.** The transport must look the name up and check the member, the device and the scope before the request reaches a widget or plugin. A handler that checks for itself will eventually be copied without its check.
