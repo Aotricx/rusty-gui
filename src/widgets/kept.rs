@@ -19,6 +19,7 @@ use std::cell::{Cell, Ref, RefCell};
 /// Both are used again while all of this holds, and made anew otherwise:
 ///
 /// * its rectangle, theme, scale, compact mode, focus, fonts and language are the same;
+/// * it has no open overlay, whose place also depends on the window;
 /// * no event reached it, except ticks and pointer moves it left alone;
 /// * it is not animating ([`Widget::wants_tick`]), and was not in the frame before;
 /// * nobody called [`Self::invalidate`] or [`Self::edit`];
@@ -195,7 +196,9 @@ impl<W: Widget> Kept<W> {
         let inner = self.inner.get_mut();
         let node = inner.layout(bounds, ctx);
         reuse::count(|s| s.layouts_computed += 1);
-        if mode.enabled && !inner.wants_tick() {
+        // A menu may need to flip even when the trigger stayed put. Its layer also
+        // needs the actual hit rectangles after a move, not a translated picture.
+        if mode.enabled && !inner.wants_tick() && !node.has_overlay(false) {
             self.laid = Some(Laid {
                 seen: Seen {
                     theme: ctx.theme.clone(),

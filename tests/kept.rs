@@ -414,3 +414,41 @@ fn verification_names_a_widget_that_changed_without_a_word() {
     assert_eq!(found.len(), 2, "its layout and its drawing: {found:?}");
     assert!(found[0].detail.contains("News(0)"), "{found:?}");
 }
+
+#[test]
+fn an_open_list_in_a_kept_panel_stays_in_the_window() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut panel = Kept::new(PickList::new(["One", "Two", "Three"]));
+            let ctx = UiContext {
+                theme: &theme,
+                focused: Some(panel.id()),
+                scale_factor: 2.,
+                compact,
+                focus_visible: true,
+            };
+            let trigger = Rect::new(24., 270., 210., ctx.control_height());
+            let large = Rect::new(0., 0., 390., 640.);
+            let small = Rect::new(0., 0., 390., 360.);
+            overlay::with_window_viewport(large, || {
+                panel.layout(trigger, &ctx);
+                panel.handle_event(
+                    &Event::KeyDown {
+                        key: Key::ArrowDown,
+                        keypad: false,
+                        modifiers: Modifiers::default(),
+                    },
+                    &ctx,
+                );
+                let open = panel.layout(trigger, &ctx);
+                assert!(open.children[0].bounds.y > trigger.bottom());
+            });
+            // A software keyboard leaves the trigger in place but covers the menu.
+            overlay::with_window_viewport(small, || {
+                let open = panel.layout(trigger, &ctx);
+                assert!(open.children[0].bounds.bottom() < trigger.y);
+                assert!(probe::audit_tree(&open, small, compact).is_empty());
+            });
+        }
+    }
+}
