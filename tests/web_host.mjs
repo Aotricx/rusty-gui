@@ -547,14 +547,22 @@ test('a page can bring its own clipboard for a browser that refuses', async t =>
     assert.deepEqual([taken,f.written],[['a word'],[]]);
 });
 
-test('the menu over a terminal never sends the shell a shortcut', async t => {
-    const snapshot=new TextEncoder().encode(JSON.stringify(
-        [{id:1,role:'Terminal',label:'Shell',x:0,y:0,w:400,h:600}]));
-    const f=await phone(t,{},{snapshot,rg_access_revision:()=>0,rg_access:()=>1<<20,
-        rg_access_size:()=>snapshot.length});
-    f.info[0]=1|4|8;
+async function over(t,node,state){
+    const snapshot=new TextEncoder().encode(JSON.stringify([{id:1,label:'It',x:0,y:0,w:400,h:600,...node}]));
+    const f=await phone(t,{readClipboard:async()=>''},{snapshot,rg_access_revision:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length});
+    f.info[0]=state;
     f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
-    assert.deepEqual(f.menu().childNodes.map(n=>n.textContent),['Copy']);
+    return f.menu().childNodes.map(n=>n.textContent);
+}
+
+test('the menu over a terminal never sends the shell a shortcut', async t => {
+    assert.deepEqual(await over(t,{role:'Terminal'},1|4|8),['Copy','Paste']);
+});
+
+test('an empty field has nothing to select', async t => {
+    assert.deepEqual(await over(t,{role:'TextBox',value:''},1|4),['Paste']);
+    assert.deepEqual(await over(t,{role:'MultilineTextBox',value:'words'},1|4),['Paste','Select all']);
 });
 
 test('a pen scrolls a phone and selects beside a mouse', async t => {

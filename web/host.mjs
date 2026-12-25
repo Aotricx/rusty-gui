@@ -316,6 +316,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag!==d||d.scroll)return false;
         return d.held??=!!(send(32,d.x,d.y)&1);
     }
+    const under=(x,y)=>nodes.filter(n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
     const fingers=!touchDrag&&api.rg_touch?touches({api,surface,canvas,apple,labels,point,
         zoom:()=>[zoomX,zoomY],
         accept:result=>settle(result,0),
@@ -325,7 +326,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         read:readClipboard??(navigator.clipboard?.readText&&(()=>navigator.clipboard.readText())),
         writable:!!(writeClipboard||navigator.clipboard),
         // What a shell wrote cannot be cut, and the shortcut for all of it moves the caret there.
-        field:(x,y)=>!nodes.some(n=>n.role==='Terminal'&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h),
+        shell:(x,y)=>under(x,y).some(n=>n.role==='Terminal'),
+        empty:(x,y)=>under(x,y).some(n=>/TextBox$|SearchBox$/.test(n.role)&&!n.value),
         all:()=>{send(7,0,0,0,0,mac?8:2,'a');send(8,0,0,0,0,mac?8:2,'a');}
     }):null;
     // A pen scrolls on a phone or tablet like a finger. Beside a mouse it draws and selects.
@@ -589,7 +591,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
 // Fingers go to Rust as they are, which knows what is under them, and scrolls, holds and selects as
 // the phone does. This adds what a system draws for an application: the menu for selected text and
 // the magnifier.
-function touches({api,surface,canvas,apple,labels,point,zoom,accept,copy,cut,paste,read,writable,field,all}){
+function touches({api,surface,canvas,apple,labels,point,zoom,accept,copy,cut,paste,read,writable,shell,empty,all}){
     const down=new Set();
     let started=false, menu, glass;
     // Or Safari selects the whole picture when a finger rests on it.
@@ -624,14 +626,14 @@ function touches({api,surface,canvas,apple,labels,point,zoom,accept,copy,cut,pas
             colorScheme:dark?'dark':'light',background:'Canvas',color:'CanvasText',border:'1px solid GrayText',
             borderRadius:'12px',overflow:'hidden',boxShadow:'0 4px 16px rgb(0 0 0 / .3)',userSelect:'none'});
         const typed=state&4, some=state&8, board=writable;
-        const [x,y,w,h]=[1,2,3,4].map(n=>api.rg_touch_info(n)), edits=field(x+w/2,y+h/2);
+        const [x,y,w,h]=[1,2,3,4].map(n=>api.rg_touch_info(n)), at=[x+w/2,y+h/2], edits=!shell(...at);
         if(typed&&some&&board&&edits)button(labels.cut??'Cut',cut);
         if(some&&board)button(labels.copy??'Copy',copy);
         if(typed&&read)button(labels.paste??'Paste',async()=>{
             try{const words=await read();if(words)paste(words);}
             catch(error){console.warn('Clipboard read refused',error);}
         });
-        if(edits)button(labels.selectAll??'Select all',all,true);
+        if(edits&&(some||!empty(...at)))button(labels.selectAll??'Select all',all,true);
         menu.state=state&12;
         surface.append(menu);
     }
