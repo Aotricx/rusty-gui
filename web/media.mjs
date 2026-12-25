@@ -81,6 +81,8 @@ export function mediaStore(files, wake, page = globalThis) {
         count(one);
         one.ready = true;
         if (one.wanted) play(one);
+        // An iPhone loads no picture before the film plays, unless somebody goes to a place in it.
+        else if (element.readyState < VIDEO && !element.currentTime) element.currentTime = 0.001;
     }
     function play(one) {
         one.wanted = true;
