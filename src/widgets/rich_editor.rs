@@ -1105,8 +1105,9 @@ impl Widget for RichTextEditor {
         if self.geo_key != Some(stamp) || self.geo.is_empty() {
             self.build(ctx);
             self.geo_key = Some(stamp);
-            self.clamp_scroll();
         }
+        // Also when only the height changed: a box that grew shows its text from the start.
+        self.clamp_scroll();
         let fill = if self.reader {
             ctx.theme.palette.surface
         } else if self.disabled {

@@ -550,6 +550,37 @@ fn scrolling_clamps_and_keeps_the_caret_in_view() {
     assert!(h.widget.doc().plain_text().starts_with("!line 0"));
 }
 
+/// A box that grows with its text kept the place it had scrolled to while it was small.
+#[test]
+fn a_box_that_grew_shows_its_text_from_the_start() {
+    let long = vec!["a line"; 20].join("\n\n");
+    let mut editor = RichTextEditor::new().with_markdown(&long);
+    let theme = Theme::default_dark();
+    let host = HeadlessHost::new(RichTextEditor::new(), theme, 360, 420, 1., true);
+    let ctx = host.context();
+    let small = Rect::new(0., 0., 360., 120.);
+    editor.layout(small, &ctx);
+    let end = Event::Scroll {
+        pos: small.center(),
+        delta_x: 0.,
+        delta_y: 1.0e6,
+        modifiers: Modifiers::default(),
+    };
+    assert!(editor.handle_event(&end, &ctx).handled);
+    editor.layout(Rect::new(0., 0., 360., 4000.), &ctx);
+    editor.layout(small, &ctx);
+    let start = Event::Scroll {
+        pos: small.center(),
+        delta_x: 0.,
+        delta_y: -1.,
+        modifiers: Modifiers::default(),
+    };
+    assert!(
+        !editor.handle_event(&start, &ctx).handled,
+        "it is at its start"
+    );
+}
+
 const LINKED: &str = "Read the [docs](https://example.com/docs) first.\n\n- one\n- two";
 
 #[test]
