@@ -46,9 +46,10 @@ pub struct TagInput {
     disabled: bool,
     limit: usize,
     label: String,
-    check: Option<super::Own<dyn Fn(&str) -> bool>>,
+    check: Option<Check>,
     changed: bool,
 }
+type Check = super::Own<dyn Fn(&str) -> bool>;
 impl TagInput {
     /// A field with some tags. Empty ones and doubles are left out.
     #[must_use]

@@ -24,7 +24,7 @@ For one line of text there is `TextBox`, for one day `DatePicker`, for one choic
 
 ## TagInput
 
-Enter or a comma turns the text into a tag, and a pasted list becomes many. A tag you know is offered in gray behind the cursor. One that is there already is pointed out instead of added twice.
+Enter or a comma turns the text into a tag, and a pasted list or column of a spreadsheet becomes many. A tag you know is offered in gray behind the cursor. One that is there already is pointed out instead of added twice.
 
 ```shot
 name: widget-tag-input
@@ -49,6 +49,8 @@ if people.take_changed() {
 }
 ```
 
+- **The check** and the format of a `RangeSlider` are closures. They can `move` in what they need, such as the domain of a company or the currency of the person.
+- **Start over.** `clear()` empties the field, for example after the invitations went out.
 - **Keyboard.** Tab or Right takes the offered tag. Backspace in the empty field first chooses the last tag, then removes it. Left and Right go from tag to tag.
 - **Draft.** `draft()` is the text that is no tag yet. Look at it before you close a dialog.
 
@@ -165,7 +167,8 @@ if report.take_changed() {
 ```
 
 - **Keyboard.** The arrow keys move by a day and a week, Page Up and Page Down by a month. Enter takes a day, and Escape takes the first one back.
-- **Region.** The first day of the week and the names follow the region of the person.
+- **Region.** The first day of the week and the names follow the region of the person. `locale::current().date(range.start)` writes a day the same way for a text of your own, and `format_iso()` writes `2026-05-14`.
+- **Limits.** With a last day in the present month, the month before stands beside it, and the arrows stop at the limits. `SimpleDate::today()` is the day where the person is.
 
 ## CommandDial
 

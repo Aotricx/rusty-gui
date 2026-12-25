@@ -223,6 +223,7 @@ if let Some(to) = captions.take_seek() {
 ```
 
 - **Going back.** Press a word to hear it again. With the keyboard, Left and Right go from word to word, and Enter takes one.
+- **Pieces.** A `CaptionWord` can be a word, a phrase, or a sentence of a language without spaces. A long one goes on in the next line.
 - **Lines.** `with_lines(2)` keeps it small.
 - **Screen readers.** `with_announcements(true)` reads new sentences out. Leave it off while a voice says the same.
 

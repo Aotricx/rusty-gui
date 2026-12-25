@@ -24,7 +24,7 @@ fn broadcast() -> MediaPlayer {
 }
 ```
 
-Space or K plays and pauses, the arrows move by five seconds and change the volume, and M mutes. `take_event()` tells you when the person asks for full screen; the window or the page then does it, and `set_full_screen` tells the player.
+Space or K plays and pauses, the arrows move by five seconds and change the volume, and M mutes. `take_event()` tells you when the person asks for full screen; the window or the page then does it, and `set_full_screen` tells the player. `set_speed(1.5)` starts it the way somebody likes it, and `speed()` is what to remember. A browser starts a film by itself only when it is silent: `set_muted(true)`, then `play()`.
 
 | System | Plays |
 | --- | --- |
@@ -56,6 +56,8 @@ fn after_each_event(view: &mut PdfView) {
     }
 }
 ```
+
+`go_to(page, None)` opens a page, the first one is 0, `headings()` is the table of contents, and `set_zoom(PdfZoom::Width)` fits it.
 
 | Keys | |
 | --- | --- |
