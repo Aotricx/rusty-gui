@@ -692,6 +692,8 @@ impl Widget for FileCollection {
         }
         EventResponse {
             needs_repaint: before != (self.hover, self.pressed),
+            // Letting go of a key must not stop the clock that forgets the letters.
+            request_tick: self.typed.is_active(),
             ..EventResponse::IGNORED
         }
     }

@@ -640,6 +640,10 @@ impl Widget for FileBrowser {
     fn id(&self) -> WidgetId {
         self.id
     }
+    fn wants_tick(&self) -> bool {
+        let mut shown = self.parts.iter().filter_map(|(part, _)| self.view(*part));
+        shown.any(Widget::wants_tick)
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let unit = ctx.theme.control_heights.touch;
         c.constrain(Size::new(unit * 26., unit * 15.))

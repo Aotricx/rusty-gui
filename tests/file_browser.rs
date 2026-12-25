@@ -304,6 +304,17 @@ fn files_are_listed_as_people_count_and_going_back_returns_to_the_folder() {
         all(&h.layout(), &mut out);
         out
     };
+    // The beginning of a name goes to it. The clock goes on after the key is let go.
+    key(&mut h, Key::Character('s'));
+    let up = h.dispatch(&Event::KeyUp {
+        key: Key::Character('s'),
+        modifiers: Modifiers::default(),
+    });
+    assert!(up.request_tick && h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 1500. });
+    assert!(!h.widget.wants_tick());
+    assert!(shown(&mut h).contains(&("Scan 9.png".into(), true)));
+    key(&mut h, Key::Home);
     let first: Vec<String> = shown(&mut h).into_iter().map(|x| x.0).take(3).collect();
     assert_eq!(first, ["Week 1", "Week 2", "Week 3"]);
     // The tree beside the list has the same order.
