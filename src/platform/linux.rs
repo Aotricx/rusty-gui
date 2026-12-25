@@ -255,6 +255,13 @@ pub(in crate::platform) mod desktop {
             Ok(())
         }
 
+        /// Draws with `scale` pixels for a point in the window as large as it is.
+        pub(in crate::platform) fn set_scale_in_place(&mut self, scale: f32) -> Result<(), String> {
+            let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
+            self.set_scale(scale)?;
+            self.resize(w, h)
+        }
+
         pub(in crate::platform) fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
             if w > 0 && h > 0 && (w, h) != (self.surface.pixmap.width, self.surface.pixmap.height) {
                 self.surface = surface(w, h, self.scale())?;
@@ -738,6 +745,10 @@ pub(in crate::platform) mod desktop {
         // The system counts a window in pixels.
         host.resize(600, 300)?;
         assert_eq!(host.size(), Size::new(400., 200.));
+        // GNOME and Plasma resize a window themselves, before they tell the new scale.
+        host.set_scale_in_place(3.)?;
+        assert_eq!(host.size(), Size::new(200., 100.));
+        assert_eq!(host.paint_damage().0, 600);
         Ok(())
     }
 
@@ -2572,6 +2583,12 @@ mod x11 {
 
         /// The person changed the scale of the desktop.
         fn rescale(&mut self, scale: f32) -> Result<(), String> {
+            // A Wayland desktop has resized its windows by now, and any desktop decides how
+            // large a maximized one is. Doing it here too would scale them twice.
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+            if wayland || self.maximized || self.fullscreen {
+                return self.host.set_scale_in_place(scale);
+            }
             self.host.set_scale(scale)?;
             let size = self.host.size();
             let c = &self.window.c;

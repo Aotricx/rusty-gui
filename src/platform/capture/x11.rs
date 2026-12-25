@@ -361,15 +361,27 @@ pub(super) fn work_area(bounds: Rect) -> Rect {
     let each = c.longs(c.root, &format!("_GTK_WORKAREAS_D{desktop}"));
     let all = c.longs(c.root, "_NET_WORKAREA");
     let all = all.chunks_exact(4).nth(desktop as usize).unwrap_or(&[]);
-    beside_panels(bounds, &areas(&each), &areas(all))
+    let told = c.longs(c.root, "_NET_DESKTOP_GEOMETRY");
+    let ratio = c
+        .geometry(c.root)
+        .map_or(1., |real| late(real.width, &told));
+    beside_panels(bounds, &areas(&each, ratio), &areas(all, ratio))
+}
+
+/// Pixels for each unit the desktop counts in. After a change of the scale, KWin tells the size
+/// of the desktop and its free area in the scale before it, until the next change.
+fn late(width: f32, told: &[u64]) -> f32 {
+    told.first()
+        .filter(|told| **told > 0)
+        .map_or(1., |told| width / *told as f32)
 }
 
 /// Left, top, width and height of each area, as points.
-fn areas(values: &[u64]) -> Vec<Rect> {
+fn areas(values: &[u64], ratio: f32) -> Vec<Rect> {
     values
         .chunks_exact(4)
         .map(|v| {
-            let [x, y, w, h] = [v[0], v[1], v[2], v[3]].map(|v| v as i64 as f32);
+            let [x, y, w, h] = [v[0], v[1], v[2], v[3]].map(|v| v as i64 as f32 * ratio);
             points(Rect::new(x, y, w, h))
         })
         .collect()
@@ -545,6 +557,16 @@ mod tests {
         assert_eq!(beside_panels(left, &[], &all).height, 1154.);
         assert_eq!(beside_panels(right, &[], &all), right);
         assert_eq!(beside_panels(right, &[], &[]), right);
+    }
+
+    #[test]
+    fn the_free_area_is_right_after_a_change_of_the_scale() {
+        // What Plasma 6.8 says after a change from 150 to 100 percent.
+        let ratio = late(1920., &[2880, 1800]);
+        let free = areas(&[0, 0, 2880, 1731], ratio);
+        assert_eq!(free, areas(&[0, 0, 1920, 1154], 1.));
+        assert_eq!(late(1920., &[1920, 1200]), 1.);
+        assert_eq!(late(1920., &[]), 1.);
     }
 
     #[test]
