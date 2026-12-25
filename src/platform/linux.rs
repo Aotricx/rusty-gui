@@ -2837,11 +2837,15 @@ mod x11 {
         (a.0 - b.0).abs().max((a.1 - b.1).abs())
     }
 
-    /// Where a window pressed at `press` is held while the pointer is at `now`. Mutter only moves
-    /// it when the pointer is within 64 pixels of that place, and the pointer goes on while the
-    /// request is on its way. After a quick pull the window therefore follows from `now` on.
-    fn hold(press: (i32, i32), now: (i32, i32)) -> (i32, i32) {
-        if apart(press, now) <= 24 { press } else { now }
+    /// Where a window pressed at `press` is held while the pointer is at `now`, and how far it must
+    /// go first to have that place under the pointer. Mutter only moves a window when the pointer is
+    /// within 64 pixels of the place, and the pointer goes on while the request is on its way. After
+    /// a quick pull the window therefore catches up by itself and follows from `now` on.
+    fn hold(press: (i32, i32), now: (i32, i32)) -> ((i32, i32), Option<(i32, i32)>) {
+        if apart(press, now) <= 24 {
+            return (press, None);
+        }
+        (now, Some((now.0 - press.0, now.1 - press.1)))
     }
 
     impl Slot {
@@ -2862,7 +2866,18 @@ mod x11 {
                             let now = (input.root_x, input.root_y);
                             if apart((x, y), now) > x11_scale::pixels(3.) {
                                 self.grip = None;
-                                self.window.follow_pointer(hold((x, y), now), 8);
+                                let (at, behind) = hold((x, y), now);
+                                // The window manager gives a maximized one its place.
+                                if let Some((dx, dy)) = behind.filter(|_| !self.maximized) {
+                                    let c = &self.window.c;
+                                    (c.x.XMoveWindow)(
+                                        c.display,
+                                        self.window.id,
+                                        now.0 - input.x + dx,
+                                        now.1 - input.y + dy,
+                                    );
+                                }
+                                self.window.follow_pointer(at, 8);
                             }
                             return true;
                         }
@@ -3628,10 +3643,14 @@ mod x11 {
         fn a_quick_pull_at_the_title_bar_moves_the_window_too() {
             assert_eq!(
                 hold((700, 60), (706, 61)),
-                (700, 60),
+                ((700, 60), None),
                 "where it was pressed"
             );
-            assert_eq!(hold((700, 60), (820, 64)), (820, 64), "near the pointer");
+            assert_eq!(
+                hold((700, 60), (820, 54)),
+                ((820, 54), Some((120, -6))),
+                "under the pointer, with the window as far along"
+            );
         }
 
         #[test]
