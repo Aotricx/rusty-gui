@@ -5,6 +5,7 @@ mod exports;
 mod scene;
 use super::headless::HeadlessHost;
 use crate::{
+    accessibility::announcement_text,
     ipc::{JsonValue, to_json_string},
     *,
 };
@@ -676,6 +677,18 @@ impl<W: Widget> PortableHost<W> {
             );
             if let Some(description) = &n.description {
                 let _ = write!(s, ",\"description\":{}", quote(description.clone()));
+            }
+            let live = match n.live {
+                LivePoliteness::Off => None,
+                LivePoliteness::Polite => Some("polite"),
+                LivePoliteness::Assertive => Some("assertive"),
+            };
+            if let Some(live) = live {
+                let news = quote(announcement_text(n));
+                let _ = write!(s, ",\"live\":\"{live}\",\"news\":{news}");
+            }
+            if let Some(kind) = &n.role_description {
+                let _ = write!(s, ",\"kind\":{}", quote(kind.clone()));
             }
             for (key, value) in [("checked", n.states.checked), ("pressed", n.states.pressed)] {
                 if let Some(v) = value {

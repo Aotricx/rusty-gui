@@ -810,7 +810,11 @@ impl Widget for KanbanBoard {
                         ),
                 );
             }
-            let name = format!("{}, {} cards", lane.title, lane.cards.len());
+            let count = match lane.cards.len() {
+                1 => "1 card".to_owned(),
+                n => format!("{n} cards"),
+            };
+            let name = format!("{}, {count}", lane.title);
             nodes.push(
                 LayoutNode::new(lane.node, "KanbanColumn", WidgetRole::Surface, seen)
                     .with_contrast(p.muted, p.surface_sunken, false)

@@ -215,6 +215,28 @@ test('mirrored ranges, pressed state and terminals are described', t => {
     assert.equal(terminal.getAttribute('aria-live'),'off');
 });
 
+test('news is said once, and what stands there from the start is not', t => {
+    const {Node}=dom(t), heard=[];
+    const tree=new Node(), sync=accessibility(tree,()=>{},undefined,(...news)=>heard.push(news));
+    const status=(id,label,more)=>item(id,{role:'Status',label,news:label,live:'polite',...more});
+    sync([status(1,'Ready')]);
+    sync([status(1,'Ready'),status(2,'Message archived')]);
+    sync([status(1,'Ready',{x:4}),status(2,'Message archived')]);
+    assert.deepEqual(heard.splice(0),[['Message archived','polite']]);
+    sync([status(1,'Ready'),status(4,'Sent'),status(5,'Saved')]);
+    assert.deepEqual(heard.splice(0),[['Sent. Saved','polite']]);
+    sync([status(1,'Total',{news:'12',live:'assertive'}),item(3)]);
+    assert.deepEqual(heard,[['12','assertive']]);
+    assert.equal(tree.childNodes[0].getAttribute('aria-live'),'off');
+});
+
+test('the page has a place for news before there is any', async t => {
+    const {surface}=await fixture(t);
+    const places=surface.childNodes.filter(n=>n.getAttribute('aria-live'));
+    assert.deepEqual(places.map(n=>n.getAttribute('aria-live')),['polite','assertive']);
+    assert.ok(places.every(n=>!n.childNodes.length));
+});
+
 test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
     const f=await fixture(t,()=>0,{trustedInput:true},undefined,{

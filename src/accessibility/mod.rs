@@ -66,6 +66,7 @@ pub(crate) mod text_edit;
 mod tree;
 pub mod uia;
 
+pub(crate) use diff::announcement_text;
 pub use diff::{AccessibilityChange, NodeChange, diff_trees};
 pub use model::{
     AccessAction, AccessActionKind, AccessRole, AccessSort, AccessStates, AccessValue,

@@ -155,15 +155,14 @@ pub fn tour() -> Stage<Tour> {
             photos = photos.push_sized(photo, Sizing::new(Length::Fill, Length::Fixed(104.)));
         }
     }
+    let album = Card::new()
+        .with_title("Lisbon, spring")
+        .with_subtitle("128 photos, 3 people");
+    let card = album.id();
     let window = Column::new()
         .with_gap(12.)
         .push_sized(SearchField::new().with_placeholder("Search photos"), fill())
-        .push_sized(
-            Card::new()
-                .with_title("Lisbon, spring")
-                .with_subtitle("128 photos, 3 people"),
-            fill(),
-        )
+        .push_sized(album, fill())
         .push_sized(photos, fill())
         .push(Button::new("Share album").with_variant(ButtonVariant::Secondary));
     let steps = [
@@ -176,7 +175,7 @@ pub fn tour() -> Stage<Tour> {
             "Albums",
             "Press an album to open it. Its people see new photos at once.",
         )
-        .at("Lisbon, spring"),
+        .at_widget(card),
         TourStep::new("Show it to others", "Anyone with the link can look at it.")
             .at("Share album"),
     ];

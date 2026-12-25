@@ -1,6 +1,7 @@
 //! Messages, tours, steps, boards and compared pictures, as a person meets them.
 mod kit;
 use kit::*;
+use rusty_gui::accessibility::{AccessibilityChange, AccessibilityTree, diff_trees};
 use rusty_gui::{
     AccessAction, CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove,
     Step, Stepper, Toast, ToastEvent, ToastPlace, ToastStack, Tone, TourEnd, TourStep, prelude::*,
@@ -91,6 +92,23 @@ fn a_waiting_message_costs_one_wake_and_not_sixty_a_second() {
     let mut h = host(window([forever]), 520, 420);
     wait(&mut h, 600.);
     assert!(!h.is_tick_armed());
+}
+
+#[test]
+fn a_message_that_comes_back_from_behind_others_is_not_read_again() {
+    let tree = |h: &mut Host<Window>| AccessibilityTree::from_layout(&h.layout(), None);
+    let mut h = host(window(three()), 520, 420);
+    h.widget.push(Toast::new("Fourth").with_id("4"));
+    wait(&mut h, 600.);
+    let before = tree(&mut h);
+    h.widget.dismiss("4");
+    wait(&mut h, 600.);
+    let news = diff_trees(&before, &tree(&mut h));
+    assert!(
+        !news
+            .iter()
+            .any(|c| matches!(c, AccessibilityChange::Announcement { .. }))
+    );
 }
 
 #[test]

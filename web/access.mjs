@@ -1,16 +1,19 @@
 // Keep live DOM identities across paints so assistive focus survives updates.
 const roles = {StaticText:'', TextBox:'textbox',MultilineTextBox:'textbox',SearchBox:'searchbox',
     ListBoxOption:'option',ScrollArea:'group',Terminal:'log',Image:'img',Document:'document'};
-// `trusted` rejects synthetic events when the mount asks for trusted input only.
-export function accessibility(tree,send,trusted=()=>true) {
+// `trusted` rejects synthetic events when the mount asks for trusted input only. `say` receives what
+// a screen reader has to hear without going there: news, and whether it may interrupt.
+export function accessibility(tree,send,trusted=()=>true,say=()=>{}) {
     const live = new Map();
+    // What each live node said last. What stands there from the start is no news.
+    let news;
     function attr(el,name,value) {
         if(value==null) { if(el.hasAttribute(name))el.removeAttribute(name); }
         else if(el.getAttribute(name)!==String(value))el.setAttribute(name,value);
     }
     return function sync(nodes) {
         const keep = new Set();
-        const ordered = [];
+        const ordered = [], said = new Map(), fresh = new Map();
         for (const n of nodes) {
             keep.add(n.id);
             let el=live.get(n.id);
@@ -38,8 +41,16 @@ export function accessibility(tree,send,trusted=()=>true) {
             attr(el,'aria-valuemin',ranged?n.min:null);
             attr(el,'aria-valuemax',ranged?n.max:null);
             attr(el,'aria-valuetext',ranged&&n.value&&n.value!==String(n.now)?n.value:null);
-            // Terminal text is replaced whole, so a live log would read the screen again.
-            attr(el,'aria-live',n.role==='Terminal'?'off':null);
+            attr(el,'aria-roledescription',n.kind);
+            if(n.live){
+                const words=n.news;
+                said.set(n.id,words);
+                if(news&&words&&news.get(n.id)!==words)
+                    fresh.set(n.live,[...fresh.get(n.live)??[],words]);
+            }
+            // Browsers read only new text of a live node, not a new name, so `say` does it. Terminal
+            // text is replaced whole, so a live log would read the screen again.
+            attr(el,'aria-live',n.live||n.role==='Terminal'?'off':null);
             attr(el,'aria-multiline',n.role==='MultilineTextBox'||null);
             attr(el,'tabindex',n.interactive&&!n.disabled?-1:null);
             for (const prop of ['checked','selected','expanded','pressed']) attr(el,'aria-'+prop,n[prop]);
@@ -51,6 +62,8 @@ export function accessibility(tree,send,trusted=()=>true) {
                 Object.assign(el.style,{left:n.x+'px',top:n.y+'px',width:n.w+'px',height:n.h+'px'});
             }
         }
+        news=said;
+        for (const [how,words] of fresh) say(words.join('. '),how);
         for (const [id,el] of live) if(!keep.has(id)) { el.remove();live.delete(id); }
         // Reading order follows the snapshot, also after an insertion in the middle.
         const focused=document.activeElement;

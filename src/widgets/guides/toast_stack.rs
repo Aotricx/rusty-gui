@@ -724,7 +724,8 @@ impl<W: Widget> Widget for ToastStack<W> {
         self.aim(ctx);
         let p = &ctx.theme.palette;
         for (i, item) in self.items.iter().enumerate() {
-            if item.leaving || (i >= SHOWN && self.open.to == 0.) {
+            // One that lies hidden behind the others stays here: a node that comes back is news.
+            if item.leaving {
                 continue;
             }
             let danger = item.toast.tone == Tone::Danger;
