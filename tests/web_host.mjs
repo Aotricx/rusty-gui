@@ -491,3 +491,53 @@ test('a dropped file reaches the application and never replaces the page', async
     assert.deepEqual(f.events.map(e=>[e.kind,e.length]),[[30,2]]);
     assert.deepEqual([...new Uint8Array(f.memory.buffer,8,2)],[98,99]);
 });
+
+// What a phone does with the page: fingers reach Rust, which says when a menu is wanted.
+async function phone(t,options={}){
+    const touched=[], info=[0,100,300,40,20,0,0];
+    const f=await fixture(t,()=>1,options,'Linux armv8l',{
+        rg_touch_feel(){},rg_touch(...args){touched.push(args.slice(0,4));return 0;},
+        rg_touch_info:n=>info[n],rg_frame:()=>2,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>-1,
+        rg_editor_kind:()=>0
+    });
+    f.canvas.getContext=()=>({getImageData:()=>({data:[0,0,0,255]})});
+    const finger=(type,x,y)=>f.canvas.handlers[type]({type,isTrusted:true,pointerType:'touch',pointerId:4,
+        clientX:x,clientY:y,timeStamp:10,preventDefault(){}});
+    const menu=()=>f.surface.childNodes.find(n=>n.attributes.role==='toolbar');
+    return {...f,touched,info,finger,menu};
+}
+
+test('a finger in a phone browser selects text and its menu copies it', async t => {
+    const f=await phone(t);
+    f.finger('pointerdown',20,30);
+    f.finger('pointermove',20,60);
+    assert.deepEqual(f.touched,[[5,0,20,30],[5,1,20,60]]);
+    assert.equal(f.menu(),undefined);
+    f.info[0]=1|8;
+    f.finger('pointerup',20,60);
+    assert.deepEqual(f.menu().childNodes.map(n=>n.textContent),['Copy','Select all']);
+    f.setClip('a word');
+    f.events.length=0;
+    f.menu().childNodes[0].handlers.click();
+    assert.deepEqual(kinds(f.events),[24]);
+    assert.deepEqual(f.written,['a word']);
+    assert.deepEqual(f.touched.at(-1),[0,4,0,0],'the menu is closed');
+});
+
+test('the back button of a phone closes what is open and then leaves the page', async t => {
+    const f=await phone(t,{back:true});
+    const past=[];
+    Object.defineProperty(globalThis,'history',{configurable:true,value:{
+        pushState(){past.push(1);},back(){past.pop();window.handlers.popstate({});}}});
+    t.after(()=>delete globalThis.history);
+    const tap=()=>{f.finger('pointerdown',1,1);f.finger('pointerup',1,1);};
+    f.info[0]=32;tap();
+    assert.equal(past.length,1);
+    f.events.length=0;f.info[0]=0;
+    past.pop();window.handlers.popstate({isTrusted:true});
+    assert.deepEqual(kinds(f.events),[35]);
+    // Closed in the app itself: nothing is left that a press on back would have to pass.
+    f.info[0]=32;tap();f.info[0]=0;tap();
+    assert.equal(past.length,0);
+    assert.deepEqual(kinds(f.events),[]);
+});

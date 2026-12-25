@@ -94,7 +94,9 @@ function checkBrowser(compact){
     press('Grid view');
     assert.equal(option().h,height);
     press(image,'ListBoxOption');
-    assert(option().selected);
+    // A tap opens it. A mouse selects it first.
+    if(!compact)assert(option().selected);
+    if(compact)press('Close preview');
     if(compact && find('Open','Button').y+find('Open','Button').h>844){
         // A short viewport can put the footer below the fold. Scroll the surrounding page
         // using the breadcrumb, which lies outside the inner file viewport.

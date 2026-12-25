@@ -7,7 +7,7 @@ import { mediaStore } from './media.mjs';
 let nextHelpId=0;
 // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
 const CHUNK=1<<20, PASTE_LIMIT=16<<20;
-export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false,files}={}) {
+export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false,files,back=false,labels={}}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
     surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
@@ -42,6 +42,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     surface.append(canvas,tree,editor,help,unit,spoken.polite,spoken.assertive);
     const mac=/Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform||'');
+    const apple=mac&&globalThis.navigator.maxTouchPoints>0;
     const trusted=e=>!(trustedInput&&e?.isTrusted===false);
     const ctx=canvas.getContext('2d',{alpha:false});
     if (!ctx) throw Error('Canvas 2D unavailable');
@@ -155,7 +156,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     });
     let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let click, escapeTab=false, escapes=0, chord=0;
-    let composition=false, editing=false, drag, inertia=0;
+    let composition=false, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
         if(resting&&(flags&38)!==36)rest();
@@ -189,13 +190,17 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             }
             if(!put(bytes))return refuse(kind,bytes.length);
         }
-        flags=api.rg_event(kind,x,y,a,b,mods);
+        return settle(api.rg_event(kind,x,y,a,b,mods),kind);
+    }
+    function keep(){
+        const copied=string(api.rg_clip(),api.rg_clip_size());
+        if(copied)globalThis.navigator?.clipboard?.writeText(copied)
+            ?.catch(error=>console.warn('Clipboard write refused',error));
+    }
+    function settle(result,kind){
+        flags=result;
         // A press or key made the widget copy. The browser only allows the write right now.
-        if(flags&16){
-            const copied=string(api.rg_clip(),api.rg_clip_size());
-            globalThis.navigator?.clipboard?.writeText(copied)
-                ?.catch(error=>console.warn('Clipboard write refused',error));
-        }
+        if(flags&16)keep();
         if(kind===1)canvas.style.cursor=cursors[api.rg_cursor()]||'default';
         request();
         onActivity?.(api,send);
@@ -213,7 +218,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 sync(nodes);revision=current;
             }
             editing=!!(flags&8);
+            fingers?.follow();
             if(editing) {
+                keys(api.rg_editor_kind?.()??0);
                 editor.style.left=api.rg_caret(0)*zoomX+'px';editor.style.top=api.rg_caret(1)*zoomY+'px';
                 editor.setAttribute('aria-label',nodes.find(n=>n.focused&&/Box$/.test(n.role))?.label||'Text input');
             }
@@ -223,6 +230,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             }
         }
         flags &= ~2;
+        leaves();
         onActivity?.(api,send);
         request();
     }
@@ -233,6 +241,29 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             if(flags&4) flags=api.rg_event(0,0,0,last?Math.min(100,now-last):0,0,0);
             draw(); last=scheduled||resting?now:0;
         }catch(error){fail(error);}
+    }
+    // What the keyboard of a phone offers. Its key for a new line stays one where Enter sends.
+    let kind=-1, stale=false;
+    function keys(now){
+        if(now===kind)return;
+        kind=now;stale=true;
+        const words=now===1||now===2;
+        editor.inputMode={5:'email',6:'url',7:'decimal',8:'numeric'}[now]??'text';
+        editor.enterKeyHint=words||now===3?'enter':'done';
+        editor.autocomplete=now===8?'one-time-code':'off';
+    }
+    // The keyboard of a phone lies over the page. The application ends above it.
+    const view=globalThis.visualViewport;
+    let covered=0;
+    function keyboard(){
+        const page=document.documentElement?.clientHeight??0;
+        const over=view&&editing&&coarse.matches&&view.scale<1.05?page-view.height:0;
+        const end=over>100?surface.getBoundingClientRect().bottom-view.offsetTop-view.height:0;
+        const now=Math.round(Math.max(0,Math.min(over,end))/zoomY);
+        if(now===covered||disposed||!api.rg_insets)return;
+        covered=now;
+        flags=api.rg_insets(0,0,0,0,now);
+        draw();
     }
     let previousSize;
     function resize() {
@@ -284,7 +315,23 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag!==d||d.scroll)return false;
         return d.held??=!!(send(32,d.x,d.y)&1);
     }
+    const fingers=!touchDrag&&api.rg_touch?touches({api,surface,canvas,apple,labels,point,
+        zoom:()=>[zoomX,zoomY],
+        accept:result=>settle(result,0),
+        copy:()=>{if((send(24)&17)===1)keep();},
+        cut:()=>{if((send(25)&17)===1)keep();},
+        paste:words=>send(23,0,0,0,0,0,words),
+        all:()=>{send(7,0,0,0,0,mac?8:2,'a');send(8,0,0,0,0,mac?8:2,'a');}
+    }):null;
+    const finger=e=>fingers&&e.pointerType==='touch';
     on(canvas,'pointerdown',e=>{
+        if(finger(e)){
+            e.preventDefault();stopInertia();forget();
+            // The frame around the application is for people who come here with a key.
+            canvas.style.outline='none';
+            if(!surface.contains(document.activeElement))canvas.focus({preventScroll:true});
+            return void fingers.pass(e,0);
+        }
         if(!e.isPrimary)return;
         e.preventDefault();stopInertia();forget();
         const [x,y]=point(e);
@@ -307,6 +354,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         }
     });
     on(canvas,'pointermove',e=>{
+        if(finger(e))return void fingers.pass(e,1);
         if(!e.isPrimary)return;
         const [x,y]=point(e);
         if(drag?.held) {
@@ -327,6 +375,19 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         }else send(1,x,y);
     });
     function release(e){
+        if(finger(e)){
+            fingers.pass(e,e.type==='pointerup'?2:3);
+            draw();
+            // Only a tap on text asks for the keyboard, and only inside of it a browser opens one.
+            if(e.type==='pointerup'&&fingers.typed()){
+                // Safari changes the keys only for a field that gets the focus.
+                if(apple&&stale&&document.activeElement===editor){swap=true;editor.blur();}
+                (editing?editor:canvas).focus({preventScroll:true});
+                stale=swap=false;
+                if(editing)navigator.virtualKeyboard?.show?.();
+            }
+            return;
+        }
         if(!drag||!e.isPrimary)return;
         const [x,y]=point(e), d=drag;
         drag=null;
@@ -370,8 +431,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     let pressed=false;
     on(window,'pointerdown',e=>{pressed=e.target===canvas;},{capture:true});
     on(window,'mousedown',e=>{if(pressed)e.preventDefault();},{capture:true});
-    on(canvas,'pointerleave',()=>{if(!drag)send(1,-1,-1);});
+    on(canvas,'pointerleave',e=>{if(!drag&&!finger(e))send(1,-1,-1);});
     on(canvas,'contextmenu',e=>{
+        if(fingers&&(fingers.down()||finger(e)))return void e.preventDefault();
         if(drag?.wait){if(hold(drag))e.preventDefault();return;}
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
     });
@@ -386,6 +448,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         wheelEnd=setTimeout(()=>{wheelEnd=0;send(6,x,y);},110);
     },{passive:false});
     on(surface,'keydown',e=>{
+        canvas.style.outline='';
         if(e.isComposing||composition)return;
         forget();
         // Leave the browser's own clipboard shortcuts to raise clipboard events. On a Mac
@@ -403,6 +466,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             if(e.shiftKey&&e.target===editor)canvas.focus({preventScroll:true});
             return;
         }
+        if(e.key==='Enter'&&kind===2&&covered>0&&editing)return;
         const r=key(7,e.key,e);
         if(!/^(Shift|Control|Alt|Meta)$/.test(e.key)){
             escapes=e.key==='Escape'?escapes+1:0;
@@ -420,7 +484,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const command={deleteContentBackward:'Backspace',deleteContentForward:'Delete',insertLineBreak:'Enter',insertParagraph:'Enter'}[e.inputType];
         // What was heard is changed in the editor first.
         if(heard&&command!=='Enter')return;
-        if(command){forget();e.preventDefault();key(7,command);}
+        if(command){
+            forget();e.preventDefault();
+            // Where Enter sends, the key of a phone for a new line has to be one.
+            send(7,0,0,0,0,+(command==='Enter'&&kind===2&&covered>0),command);
+        }
         else if(e.inputType==='insertText'&&signs(e.data??'').length===1){e.preventDefault();text(e.data);}
     });
     on(editor,'input',e=>{if(!composition&&!e.isComposing)hear();});
@@ -461,8 +529,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const own=[...e.dataTransfer.types??[]].includes('Files');
         if((send(31,...point(e),3,0,0,data)&1)||own)e.preventDefault();
     });
-    on(surface,'focusin',e=>{if(!surface.contains(e.relatedTarget))send(15);});
-    on(surface,'focusout',e=>{if(!surface.contains(e.relatedTarget)){
+    on(surface,'focusin',e=>{if(!swap&&!surface.contains(e.relatedTarget))send(15);});
+    on(surface,'focusout',e=>{if(!swap&&!surface.contains(e.relatedTarget)){
         if(composition){composition=false;send(13);}
         forget();
         stopInertia();drag=null;send(14);
@@ -472,6 +540,22 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         else request();
     });
     on(window,'resize',resize);
+    if(view)for(const name of ['resize','scroll'])on(view,name,keyboard);
+    // The button or gesture of a phone that goes back closes what is open before it leaves the page.
+    // It needs an entry in the history of the page, so the page has to want it.
+    let entry=false, dropped=false;
+    function leaves(){
+        if(!back||!api.rg_touch_info||disposed)return;
+        const can=!!(api.rg_touch_info(0)&32);
+        if(can&&!entry){entry=true;history.pushState({...history.state,rustyGui:true},'');}
+        else if(!can&&entry){entry=false;dropped=true;history.back();}
+    }
+    on(window,'popstate',e=>{
+        if(dropped){dropped=false;return;}
+        if(!entry)return;
+        entry=false;
+        send(35,0,0,3);
+    });
     on(motion,'change',()=>{
         if(motion.matches)stopInertia();
         send(20,0,0,+motion.matches);
@@ -483,7 +567,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     root.replaceChildren(surface);
     function destroy(){
         if(disposed)return;
-        disposed=true;clearTimeout(wake);events.abort();observer.disconnect();clearTimeout(wheelEnd);
+        disposed=true;clearTimeout(wake);fingers?.clear();events.abort();observer.disconnect();clearTimeout(wheelEnd);
         cancelAnimationFrame(scheduled);rest();cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
         finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
@@ -491,4 +575,88 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     try {resize();observer.observe(surface);observer.observe(unit);}
     catch(error){try{destroy();}catch{}throw error;}
     return {destroy};
+}
+
+// Fingers go to Rust as they are, which knows what is under them, and scrolls, holds and selects as
+// the phone does. This adds what a system draws for an application: the menu for selected text and
+// the magnifier.
+function touches({api,surface,canvas,apple,labels,point,zoom,accept,copy,cut,paste,all}){
+    const down=new Set();
+    let started=false, menu, glass;
+    // Or Safari selects the whole picture when a finger rests on it.
+    Object.assign(canvas.style,{webkitUserSelect:'none',userSelect:'none',webkitTouchCallout:'none'});
+    function pass(e,phase){
+        // A computer without a touch screen keeps its scroll bars.
+        if(!started){started=true;api.rg_touch_feel(+!apple);}
+        if(phase===0)down.add(e.pointerId);
+        else if(!down.has(e.pointerId))return;
+        if(phase>1)down.delete(e.pointerId);
+        accept(api.rg_touch((e.pointerId+1)>>>0,phase,...point(e),e.timeStamp));
+    }
+    const tell=phase=>accept(api.rg_touch(0,phase,0,0,0));
+    function button(name,act,stay){
+        const key=document.createElement('button');
+        key.type='button';key.textContent=name;
+        Object.assign(key.style,{font:'500 15px system-ui',color:'inherit',background:'none',border:'none',
+            padding:'0 14px',minHeight:'44px',minWidth:'44px',cursor:'pointer'});
+        // The field keeps the keyboard.
+        key.addEventListener('pointerdown',e=>e.preventDefault());
+        key.addEventListener('mousedown',e=>e.preventDefault());
+        key.addEventListener('click',()=>{act();tell(stay?6:4);});
+        menu.append(key);
+    }
+    function open(state){
+        menu=document.createElement('div');
+        menu.setAttribute('role','toolbar');
+        menu.setAttribute('aria-label',labels.menu??'Selected text');
+        const [red,green,blue]=canvas.getContext('2d').getImageData(0,0,1,1).data;
+        const dark=red*.3+green*.6+blue*.1<128;
+        Object.assign(menu.style,{position:'absolute',display:'flex',zIndex:'1',whiteSpace:'nowrap',
+            colorScheme:dark?'dark':'light',background:'Canvas',color:'CanvasText',border:'1px solid GrayText',
+            borderRadius:'12px',overflow:'hidden',boxShadow:'0 4px 16px rgb(0 0 0 / .3)',userSelect:'none'});
+        const typed=state&4, some=state&8, board=globalThis.navigator?.clipboard;
+        if(typed&&some&&board)button(labels.cut??'Cut',cut);
+        if(some&&board)button(labels.copy??'Copy',copy);
+        if(typed&&board?.readText)button(labels.paste??'Paste',()=>
+            board.readText().then(paste).catch(error=>console.warn('Clipboard read refused',error)));
+        button(labels.selectAll??'Select all',all,true);
+        menu.state=state&12;
+        surface.append(menu);
+    }
+    function close(){menu?.remove();menu=null;}
+    /** After every frame. */
+    function follow(){
+        if(!started)return;
+        const state=api.rg_touch_info(0), [zx,zy]=zoom();
+        if(menu&&(!(state&1)||menu.state!==(state&12)))close();
+        if(state&1){
+            if(!menu)open(state);
+            const [x,y,w,h]=[1,2,3,4].map(n=>api.rg_touch_info(n));
+            const wide=menu.offsetWidth, tall=menu.offsetHeight, top=y*zy-tall-12;
+            // Clear of the handles, and above when there is room.
+            const at=top>=4?top:Math.min((y+h)*zy+30,surface.clientHeight-tall-4);
+            const left=Math.max(4,Math.min((x+w/2)*zx-wide/2,surface.clientWidth-wide-4));
+            Object.assign(menu.style,{left:left+'px',top:at+'px'});
+        }
+        magnify(state&2,zx,zy);
+    }
+    function magnify(on,zx,zy){
+        if(!on){glass?.remove();glass=null;return;}
+        const w=112, h=40, ratio=canvas.width/surface.clientWidth, near=1.25;
+        if(!glass){
+            glass=document.createElement('canvas');
+            Object.assign(glass,{width:w*ratio,height:h*ratio});
+            glass.setAttribute('aria-hidden','true');
+            Object.assign(glass.style,{position:'absolute',width:w+'px',height:h+'px',borderRadius:h/2+'px',
+                border:'1px solid GrayText',boxShadow:'0 4px 12px rgb(0 0 0 / .3)',pointerEvents:'none',zIndex:'1'});
+            surface.append(glass);
+        }
+        const x=api.rg_touch_info(5)*zx, y=api.rg_touch_info(6)*zy;
+        const from=[x-w/near/2,y-h/near/2,w/near,h/near].map(v=>v*ratio);
+        glass.getContext('2d').drawImage(canvas,...from,0,0,glass.width,glass.height);
+        const left=Math.max(4,Math.min(x-w/2,surface.clientWidth-w-4));
+        Object.assign(glass.style,{left:left+'px',top:Math.max(4,y-h-36)+'px'});
+    }
+    return {pass,follow,down:()=>down.size>0,typed:()=>!!(api.rg_touch_info(0)&16),
+        clear:()=>{close();glass?.remove();}};
 }

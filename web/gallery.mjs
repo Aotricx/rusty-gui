@@ -6,6 +6,7 @@ const query = new URLSearchParams(location.search);
 const section = query.get('section') ?? '';
 try {
     const host = await mount(root, new URL('./portable.wasm',import.meta.url), {
+        back:true,
         route:/^[a-z0-9_-]{1,1024}$/.test(section) ? section : '',
         dark:query.has('dark') || (!query.has('light') && matchMedia('(prefers-color-scheme: dark)').matches)
     });

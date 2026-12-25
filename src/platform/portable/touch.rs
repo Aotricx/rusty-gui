@@ -32,6 +32,8 @@ impl Default for TouchFeel {
 const OUTSIDE: Point = Point { x: -1., y: -1. };
 /// How long a quick tap stays visible as a press.
 const FLASH: f64 = 60.;
+/// A browser lets an app copy, open a page or choose a file only while it handles the tap.
+const AT_ONCE: bool = cfg!(target_arch = "wasm32");
 const DOUBLE: f64 = 300.;
 /// How far from the edge a finger comes in to go back.
 const EDGE: f32 = 24.;
@@ -1291,7 +1293,7 @@ impl<W: Widget> PortableHost<W> {
             self.press_now();
         }
         self.touch.pressed = false;
-        if editor || shown {
+        if editor || shown || AT_ONCE {
             self.put(3, aim, 0., 0.);
             self.put(1, OUTSIDE, 0., 0.);
         } else {
