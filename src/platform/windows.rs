@@ -826,6 +826,8 @@ mod win32 {
         windowed: Option<(isize, Rect)>,
         /// See [`Win32WindowExecutor::set_hide_on_close`].
         hide_on_close: bool,
+        /// A user close asks the app first, as on the other desktops.
+        guarded: bool,
         /// A widget took the pointer. The system takes it too, while a person drags an edge of
         /// the window, and that is not ours to give back.
         holds_pointer: bool,
@@ -1226,6 +1228,10 @@ mod win32 {
                 WM_CLOSE if self.hide_on_close => {
                     self.actions.push(NativeAction::Hide);
                     return Some(0);
+                }
+                WM_CLOSE if self.guarded => {
+                    self.host
+                        .dispatch(Event::MenuAction(crate::CLOSE_REQUESTED.into()));
                 }
                 WM_GETMINMAXINFO if self.host.chrome().is_custom() => {
                     // Without a frame Windows would cover the task bar and push the edges out.
@@ -1780,6 +1786,7 @@ mod win32 {
                 layered: None,
                 windowed: None,
                 hide_on_close: false,
+                guarded: false,
                 holds_pointer: false,
                 pointer_inside: false,
                 leave_asked: false,
@@ -1798,8 +1805,8 @@ mod win32 {
             }
             tint_caption(hwnd, &chrome);
             LIVE.set(LIVE.get() + 1);
+            dropping::take(hwnd, std::rc::Rc::new(dragged));
             if kind == WindowKind::Normal {
-                dropping::take(hwnd, std::rc::Rc::new(dragged));
                 // It opened on a screen with other pixels than the main one.
                 let scale = windows_scale::of(hwnd);
                 if scale != window.host.scale() {
@@ -1873,6 +1880,12 @@ mod win32 {
             open_window(settings, content)
         }
 
+        /// Sends [`crate::CLOSE_REQUESTED`] for a user close so the app can ask about unsaved work.
+        /// Hide-on-close takes precedence. [`WindowAction::Close`] always closes.
+        pub fn set_close_guard(&mut self, id: WindowId, enabled: bool) -> Result<(), WindowError> {
+            Self::with(id, |window| window.guarded = enabled)
+        }
+
         /// Keeps a window alive when the person closes it: it leaves the screen and the task bar
         /// and still receives wakes. [`WindowAction::Focus`] brings it back, and so does turning
         /// this off. An explicit [`WindowAction::Close`] still closes.
@@ -1927,7 +1940,10 @@ mod win32 {
             unsafe {
                 match action {
                     WindowAction::Close => {
-                        Self::with(id, |window| window.hide_on_close = false)?;
+                        Self::with(id, |window| {
+                            window.hide_on_close = false;
+                            window.guarded = false;
+                        })?;
                         PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     }
                     WindowAction::Resize(size) => {
@@ -2190,6 +2206,21 @@ mod win32 {
             in_a_window(|ex, id| ex.set_hide_on_close(id, true).is_ok());
         }
 
+        #[test]
+        fn closing_a_guarded_window_waits_for_the_apps_answer() {
+            in_a_window(|ex, id| {
+                let Ok(hwnd) = Win32WindowExecutor::hwnd(id) else {
+                    return false;
+                };
+                if ex.set_close_guard(id, true).is_err() {
+                    return false;
+                }
+                // SAFETY: the window is live and WM_CLOSE takes no arguments.
+                unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) };
+                Win32WindowExecutor::hwnd(id).is_ok()
+            });
+        }
+
         /// A maximized window covered the task bar, and its edges were outside of the screen.
         #[test]
         fn a_maximized_window_without_a_frame_leaves_the_task_bar_free() {
@@ -2214,7 +2245,15 @@ mod win32 {
         /// picture.
         #[test]
         fn a_window_draws_with_the_pixels_of_the_screen_it_moves_to() {
-            in_a_window(|_, id| {
+            in_a_window(|ex, id| {
+                // The suggested rectangle covers the whole window. With custom chrome that
+                // is exactly the client area whose size we compare below.
+                if ex
+                    .apply(id, WindowAction::SetChrome(WindowChrome::custom(40.)))
+                    .is_err()
+                {
+                    return false;
+                }
                 let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
                 let look = || {
                     Win32WindowExecutor::with(id, |w| (w.host.scale(), w.host.size()))
