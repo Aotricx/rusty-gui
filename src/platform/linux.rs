@@ -2833,6 +2833,17 @@ mod x11 {
         }
     }
 
+    fn apart(a: (i32, i32), b: (i32, i32)) -> i32 {
+        (a.0 - b.0).abs().max((a.1 - b.1).abs())
+    }
+
+    /// Where a window pressed at `press` is held while the pointer is at `now`. Mutter only moves
+    /// it when the pointer is within 64 pixels of that place, and the pointer goes on while the
+    /// request is on its way. After a quick pull the window therefore follows from `now` on.
+    fn hold(press: (i32, i32), now: (i32, i32)) -> (i32, i32) {
+        if apart(press, now) <= 24 { press } else { now }
+    }
+
     impl Slot {
         /// Handles what concerns the window rather than its content: its edges, its title bar in
         /// motion, closing and things dragged onto it. Returns whether the event ends here.
@@ -2848,10 +2859,10 @@ mod x11 {
                             self.grip = None;
                         }
                         if let Some((x, y)) = self.grip {
-                            let far = (input.root_x - x).abs().max((input.root_y - y).abs());
-                            if far > x11_scale::pixels(3.) {
+                            let now = (input.root_x, input.root_y);
+                            if apart((x, y), now) > x11_scale::pixels(3.) {
                                 self.grip = None;
-                                self.window.follow_pointer((x, y), 8);
+                                self.window.follow_pointer(hold((x, y), now), 8);
                             }
                             return true;
                         }
@@ -3611,6 +3622,16 @@ mod x11 {
             assert_eq!((at(2.).min_width, at(2.).min_height), (1640, 960));
             assert_eq!((at(1.).min_width, at(1.).min_height), (820, 480));
             assert_eq!(at(1.).flags, 1 << 4, "it has no largest size");
+        }
+
+        #[test]
+        fn a_quick_pull_at_the_title_bar_moves_the_window_too() {
+            assert_eq!(
+                hold((700, 60), (706, 61)),
+                (700, 60),
+                "where it was pressed"
+            );
+            assert_eq!(hold((700, 60), (820, 64)), (820, 64), "near the pointer");
         }
 
         #[test]
