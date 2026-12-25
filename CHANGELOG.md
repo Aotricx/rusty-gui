@@ -4,6 +4,7 @@
 
 - **What a program on Windows was started with.** `platform::proctable` reports the command line, the working directory and a marker variable of the current user's programs there too, and `origins()` tells where a process comes from. Programs of other users and ones run as administrator stay `None` or `Unreadable`.
 - **The first picture of a video on Windows.** `media::Player` no longer shows a black one before the real one is ready. `PlayerStatus::silent` tells there when a film has no sound.
+- **The end of an MKV film on Windows.** Its time ran on for ever, and the player never said that it was over.
 - **Local times on Windows.** `civil::local_time_zone` reads the zone and its summer time from the system there. It was always UTC.
 - **Ctrl+C in a terminal on Windows** also ends a program when the terminal belongs to a background process.
 - **The folder dialog of today on Windows**, with an address bar, search and the network. File and folder dialogs there belong to the window they were opened from.

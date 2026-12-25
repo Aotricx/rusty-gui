@@ -216,6 +216,8 @@ pub(super) struct Engine {
     /// Where it was told to go before it was ready.
     seek: Option<f64>,
     moving: bool,
+    /// It was stopped behind its end, which Windows does not notice for some MKV files.
+    over: bool,
     /// Keeps the file. Fields go in this order, so the engine ends before Media Foundation.
     _source: Source,
     _started: Started,
@@ -274,6 +276,7 @@ impl Engine {
                 begun: false,
                 seek: None,
                 moving: false,
+                over: false,
                 _source: source.clone(),
                 _started: started,
                 _scope: scope,
@@ -302,6 +305,7 @@ impl Engine {
         // SAFETY: `SetCurrentTime`.
         unsafe { self.engine.method::<SetNumber>(17)(self.engine.0, to) };
         self.moving = true;
+        self.over = false;
     }
     /// Takes the picture that is due.
     fn look(&mut self) {
@@ -391,7 +395,12 @@ impl Playback for Engine {
         unsafe {
             match command {
                 // `Play` starts from the beginning after the end.
-                PlayerCommand::Play => drop(self.engine.method::<Do>(32)(self.engine.0)),
+                PlayerCommand::Play => {
+                    if self.over {
+                        self.go_to(0.);
+                    }
+                    self.engine.method::<Do>(32)(self.engine.0);
+                }
                 PlayerCommand::Pause => drop(self.engine.method::<Do>(33)(self.engine.0)),
                 PlayerCommand::Seek(to) if self.ask(14) & 0xffff > 0 => {
                     self.go_to(to.as_secs_f64());
@@ -442,8 +451,14 @@ impl Playback for Engine {
                 self.go_to(to);
             }
             let length = self.engine.method::<AskNumber>(19)(self.engine.0);
-            let (paused, ended) = (self.ask(20) != 0, self.ask(27) != 0);
+            let (paused, mut ended) = (self.ask(20) != 0, self.ask(27) != 0);
             let seeking = self.ask(15) != 0;
+            // Sound may end a little after the pictures.
+            if !paused && !ended && !seeking && length > 0. && self.at() > length + 0.5 {
+                self.engine.method::<Do>(33)(self.engine.0);
+                self.over = true;
+            }
+            ended |= self.over;
             self.moving &= seeking;
             if ready >= 2 {
                 self.look();
@@ -458,7 +473,8 @@ impl Playback for Engine {
                     || ready < 2
                     || (!paused && !ended && ready < 3)
                     || (self.size.is_some() && self.picture.is_none()),
-                at: Duration::try_from_secs_f64(self.at()).unwrap_or_default(),
+                at: Duration::try_from_secs_f64(if self.over { length } else { self.at() })
+                    .unwrap_or_default(),
                 length: Duration::try_from_secs_f64(length)
                     .ok()
                     .filter(|d| !d.is_zero()),
