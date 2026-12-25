@@ -19,7 +19,7 @@ fn cached_layout_equals_uncached_layout() {
             (WrapMode::Glyph, Some(60.)),
         ] {
             for weight in [FontWeight::Regular, FontWeight::SemiBold] {
-                let want = TextLayout::layout(text, 14., weight, wrap, limit);
+                let want = TextLayout::layout(text, 14., weight, wrap, limit).aligned();
                 let a = cache.layout(text, 14., weight, wrap, limit, 2.);
                 let b = cache.layout(text, 14., weight, wrap, limit, 2.);
                 assert_eq!(*a, want);

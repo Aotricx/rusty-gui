@@ -231,7 +231,7 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 | Animation discovered in layout | `fn wants_tick(&self) -> bool` on `Widget` (default `false`); hosts poll it after every layout pass; containers forward to children |
 | Pointer timestamp and kind | `event.pointer_info()` inside `handle_event` -> `PointerInfo { time_ms, kind: Mouse \| Touch \| Pen }`; tests: `HeadlessHost::dispatch_pointer(&ev, info)` |
 | Clipboard images | `clipboard.read_image()` / `write_image(&png_bytes)` |
-| Own hit-testing and selection on styled text | `TextLayout::styled(text, size, weight, wrap, limit, &[StyleRun::new(range, weight)])`, `hit_test`, `caret_rect`, `selection_rects`, `selection_on_lines` |
+| Own hit-testing and selection on styled text | `TextLayout::styled(text, size, weight, wrap, limit, &[StyleRun::new(range, weight)])`, `hit_test`, `caret_rect`, `selection_rects`, `selection_on_lines`, `pieces`. See [scripts from right to left](#hebrew-arabic-and-other-scripts-from-the-right) |
 | Search highlights / external selection | `RichText::with_highlights([Highlight::new(range).active()])`, `set_selection(range)`, `plain_text()`, `text_layout()` |
 
 ### Overlays & Native Desktop
@@ -480,6 +480,18 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 ## Input methods
 
 A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.
+
+## Hebrew, Arabic and other scripts from the right
+
+Every widget that shows or edits text orders mixed directions, joins Arabic letters and places vowel marks. There is nothing to switch on. A paragraph begins on the side of its first letter: `שלום Ada` on the right, `Ada שלום` on the left. Labels of buttons, tabs and rows stay where the widget puts them, and code and terminals always begin on the left. The layout of the interface is not mirrored. See `examples/right_to_left.rs`.
+
+A string always holds the text in the order it is read and written. That is what you store, search, copy and give to a screen reader. Only the drawing has another order, so three things are different in a widget of your own:
+
+- **Draw a line whole.** `Canvas::draw_text` and `draw_text_wrapped` do the rest. Do not cut a text and draw the parts next to each other. For parts in several colors, take `layout.pieces(line, range)`: each piece has its own `text` to draw, its `x` and its `width`.
+- **A range can be seen in several places.** `selection_rects`, `selection_on_lines` and `pieces` return all of them. Do not calculate one box from the `x` of two bytes.
+- **Two places for one caret.** Between two directions the caret stands at the end of one word or at the beginning of the other. Keep the whole `TextPosition` with its `affinity`, as `EditorState` does. Its `Movement::Left` and `Right` follow the eyes.
+
+`TextLayout::aligned()` puts the lines of a wrapped text on the side of their paragraph, and `align_to(width)` does it for another width. Draw such a line with `Canvas::draw_text_line`. `rusty_gui::text::bidi` has the algorithm itself.
 
 ## Desktop services (`rusty_gui::platform`)
 

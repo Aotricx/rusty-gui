@@ -292,9 +292,11 @@ impl KanbanBoard {
         let key = Wrap::new(room, t);
         if slot.words.as_ref().is_none_or(|w| w.0 != key) {
             let (copy, label) = (t.type_scale.copy, t.type_scale.label);
-            let title = TextLayout::wrapped(&slot.card.title, copy, FontWeight::Medium, room);
-            let text = (!slot.card.text.is_empty())
-                .then(|| TextLayout::wrapped(&slot.card.text, label, FontWeight::Regular, room));
+            let title =
+                TextLayout::wrapped(&slot.card.title, copy, FontWeight::Medium, room).aligned();
+            let text = (!slot.card.text.is_empty()).then(|| {
+                TextLayout::wrapped(&slot.card.text, label, FontWeight::Regular, room).aligned()
+            });
             slot.words = Some((key, title, text));
         }
         slot.height = Self::tall(slot, ctx);
@@ -571,16 +573,12 @@ impl KanbanBoard {
             let parts = [(Some(title), 3, p.text), (text.as_ref(), 2, p.muted)];
             for (words, most, ink) in parts {
                 let Some(words) = words else { continue };
-                let (size, weight) = (words.font_size, words.weight);
-                let high = font::line_height(size);
+                let high = font::line_height(words.font_size);
                 for i in 0..words.lines.len().min(most) {
-                    let line = words.line_text(i);
                     if i + 1 == most && words.lines.len() > most {
-                        let row = Rect::new(x, y, room, high);
-                        let rest = format!("{line}\u{2026}");
-                        line_label(c, row, &rest, size, weight, ink, false);
+                        crate::widgets::cut_line(c, Rect::new(x, y, room, high), words, i, ink);
                     } else {
-                        c.draw_text(line, Point::new(x, y), size, weight, ink);
+                        c.draw_text_line(words, i, Point::new(x, y), ink);
                     }
                     y += high;
                 }

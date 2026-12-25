@@ -737,6 +737,9 @@ impl Glyphs {
         scale: f32,
     ) -> Option<()> {
         let shaped = font::shape_truetype_line(text, run.font_size, scale, run.weight)?;
+        if crate::text::bidi::has_rtl(text) {
+            return self.placed(list, used, i, &shaped, origin, run, scale);
+        }
         for (ch, sg) in text.chars().zip(shaped) {
             let g = &sg.raster;
             if g.width == 0 || g.height == 0 {
@@ -753,6 +756,48 @@ impl Glyphs {
             let region = self.atlas.insert(key, g.width, g.height, &g.coverage)?;
             // A single scene larger than the budget must replay on the CPU,
             // never draw earlier instances with a recycled page.
+            let generation = used[region.page].get_or_insert(region.generation);
+            if *generation != region.generation {
+                return None;
+            }
+            i.bounds = [
+                (origin.x * scale + sg.x_px).round() + g.offset_x as f32,
+                (origin.y * scale + sg.baseline_y_px).round() + g.offset_y as f32,
+                g.width as f32,
+                g.height as f32,
+            ];
+            i.uv = region.uv;
+            list.push(Kind::Glyph(region.page), i);
+        }
+        Some(())
+    }
+
+    /// [`Self::glyphs`] for glyphs that do not stand for one letter each.
+    #[allow(clippy::too_many_arguments)]
+    fn placed(
+        &mut self,
+        list: &mut DrawList,
+        used: &mut [Option<u64>; MAX_PAGES],
+        mut i: Instance,
+        glyphs: &[font::RasterPlacement],
+        origin: Point,
+        run: &crate::scene::TextRun,
+        scale: f32,
+    ) -> Option<()> {
+        for sg in glyphs {
+            let g = &sg.raster;
+            if g.width == 0 || g.height == 0 {
+                continue;
+            }
+            let key = GlyphKey {
+                face: sg.picture,
+                // No letter has this number.
+                glyph: u32::MAX,
+                physical_size: ((run.font_size * scale).max(1.) * 10.).round() as u32,
+                weight: run.weight,
+                subpixel_bin: 0,
+            };
+            let region = self.atlas.insert(key, g.width, g.height, &g.coverage)?;
             let generation = used[region.page].get_or_insert(region.generation);
             if *generation != region.generation {
                 return None;
@@ -1034,6 +1079,11 @@ impl Glyphs {
                                         run,
                                         scale,
                                     )?,
+                                    font::FallbackPiece::Glyphs(placed) => {
+                                        self.placed(
+                                            &mut list, used, i, &placed, origin, run, scale,
+                                        )?;
+                                    }
                                     font::FallbackPiece::Bitmap { rect, data } => {
                                         let key = std::sync::Arc::as_ptr(&data) as usize;
                                         let index = if let Some(&index) = images.get(&key) {

@@ -19,7 +19,7 @@ use crate::richtext::{
     prosemirror,
 };
 use crate::scene::ImageData;
-use crate::text::{StyleRun, TextLayout, TextPosition, WrapMode};
+use crate::text::{Affinity, Direction, StyleRun, TextLayout, TextPosition, WrapMode, bidi};
 use crate::widget::{LayerEntry, LayerKind, LayerStack};
 use crate::{
     AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets,
@@ -61,6 +61,8 @@ struct Geo {
     layout: Option<TextLayout>,
     /// Number shown for a numbered item.
     number: usize,
+    /// Whether the block runs from right to left, with its marker on the right.
+    rtl: bool,
     image: Option<Rect>,
 }
 
@@ -97,6 +99,8 @@ pub struct RichTextEditor {
     blink_ms: f32,
     dragging: bool,
     goal_x: Option<f32>,
+    /// Which letter the caret belongs to at a place where two directions meet.
+    side: (Pos, Affinity),
     preedit: Option<(String, Option<Range<usize>>)>,
     suggest: Option<Suggest>,
     popup: Rect,
@@ -142,6 +146,7 @@ impl RichTextEditor {
             blink_ms: 0.,
             dragging: false,
             goal_x: None,
+            side: (Pos::default(), Affinity::Downstream),
             preedit: None,
             suggest: None,
             popup: Rect::ZERO,
@@ -388,6 +393,7 @@ impl RichTextEditor {
         let mut y = 0.;
         let mut counters = [0usize; 6];
         let mut prev: Option<&Block> = None;
+        let mut side = Direction::LeftToRight;
         let mut out = Vec::with_capacity(doc.blocks.len());
         for (i, block) in doc.blocks.iter().enumerate() {
             if let Some(p) = prev {
@@ -441,6 +447,7 @@ impl RichTextEditor {
                 layout: None,
                 number: counters[block.indent as usize],
                 image: None,
+                rtl: false,
             };
             if block.kind.has_text() {
                 let mut at = 0;
@@ -509,11 +516,24 @@ impl RichTextEditor {
                         &styles,
                     )
                 };
-                let layout = if mono {
+                let mut layout = if mono {
                     font::with_text_style(FontRole::Mono, FontStyle::Normal, build)
                 } else {
                     build()
                 };
+                // Code starts on the left. A block without letters goes on like the one before.
+                if !mono {
+                    side = bidi::strong(&geo.text).unwrap_or(side);
+                    layout.begin_from(side);
+                    layout.align_to(text_w);
+                }
+                if !mono && side.is_rtl() {
+                    geo.rtl = true;
+                    geo.text_x = 0.;
+                    if !layout.has_rtl() {
+                        geo.text_x = text_w - layout.size.width;
+                    }
+                }
                 let text_h = layout.size.height.max(font::line_height(size));
                 let mut h = text_h;
                 if block.kind.is_list() && matches!(block.kind, BlockKind::Task { .. }) {
@@ -589,7 +609,13 @@ impl RichTextEditor {
         ) {
             off = pos.offset + p.1.as_ref().map_or(p.0.len(), |r| r.end.min(p.0.len()));
         }
-        let r = layout.caret_rect(TextPosition::at(off.min(layout.text().len())), width);
+        let affinity = if self.side.0 == pos {
+            self.side.1
+        } else {
+            Affinity::Downstream
+        };
+        let at = TextPosition::new(off.min(layout.text().len()), affinity);
+        let r = layout.caret_rect(at, width);
         Some(Rect::new(
             g.text_x + r.x,
             g.y + g.top + r.y,
@@ -598,8 +624,11 @@ impl RichTextEditor {
         ))
     }
     fn pos_at(&self, p: Point) -> Pos {
+        self.place_at(p).0
+    }
+    fn place_at(&self, p: Point) -> (Pos, Affinity) {
         let Some(mut at) = self.geo.len().checked_sub(1) else {
-            return Pos::default();
+            return Default::default();
         };
         for (i, g) in self.geo.iter().enumerate() {
             let next = self
@@ -613,15 +642,76 @@ impl RichTextEditor {
         }
         let g = &self.geo[at];
         let Some(layout) = &g.layout else {
-            return Pos::new(at, 0);
+            return (Pos::new(at, 0), Affinity::Downstream);
         };
         let q = Point::new(p.x - g.text_x, (p.y - g.y - g.top).max(0.));
-        let byte = layout.hit_test(q).byte;
-        Pos::new(
-            at,
-            self.undisp(at, byte)
-                .min(self.editor.doc().blocks.get(at).map_or(0, Block::len)),
-        )
+        let found = layout.hit_test(q);
+        // The end of a wrapped line is the start of the next one here.
+        let affinity = if layout.has_rtl() {
+            found.affinity
+        } else {
+            Affinity::Downstream
+        };
+        (self.pos_in(at, found.byte), affinity)
+    }
+    /// The place of a byte of the text shown for `block`.
+    fn pos_in(&self, block: usize, byte: usize) -> Pos {
+        let len = self.editor.doc().blocks.get(block).map_or(0, Block::len);
+        Pos::new(block, self.undisp(block, byte).min(len))
+    }
+    fn runs_left(&self, block: usize) -> bool {
+        self.geo.get(block).is_some_and(|g| g.rtl)
+    }
+    /// Moves one letter to the left or right as the eyes see it.
+    fn step(&mut self, right: bool, extend: bool) {
+        let sel = self.editor.selection();
+        let rtl = self.runs_left(sel.head.block);
+        let onward = right != rtl;
+        if !extend && !sel.is_collapsed() {
+            let (start, end) = (sel.start(), sel.end());
+            let layout = self.geo.get(start.block).and_then(|g| g.layout.as_ref());
+            let place = |pos: Pos, affinity| {
+                let byte = self.disp(pos.block, pos.offset);
+                layout.map(|l| l.caret_rect(TextPosition::new(byte, affinity), 0.))
+            };
+            let from = place(start, Affinity::Downstream);
+            let to = place(end, Affinity::Upstream);
+            let to_end = match (from, to) {
+                (Some(a), Some(b)) if start.block == end.block && a.y == b.y => {
+                    right == (b.x >= a.x)
+                }
+                _ => onward,
+            };
+            if to_end {
+                self.side = (end, Affinity::Upstream);
+            }
+            return self.editor.step(to_end, false);
+        }
+        let head = sel.head;
+        let affinity = if self.side.0 == head {
+            self.side.1
+        } else {
+            Affinity::Downstream
+        };
+        let from = TextPosition::new(self.disp(head.block, head.offset), affinity);
+        let layout = self.geo.get(head.block).and_then(|g| g.layout.as_ref());
+        match layout.and_then(|l| l.step(from, right)) {
+            Some(to) if to != from => {
+                let pos = self.pos_in(head.block, to.byte);
+                self.side = (pos, to.affinity);
+                self.editor.move_to(pos, extend);
+            }
+            // Over the edge, to the block before or after.
+            Some(_) => {
+                let blocks = &self.editor.doc().blocks;
+                let edge = if onward { blocks[head.block].len() } else { 0 };
+                if (onward && head.block + 1 < blocks.len()) || (!onward && head.block > 0) {
+                    self.editor.move_to(Pos::new(head.block, edge), extend);
+                    self.editor.step(onward, extend);
+                }
+            }
+            None => self.editor.step(onward, extend),
+        }
     }
     fn reveal(&mut self, ctx: &UiContext<'_>) {
         let width = ctx.theme.focus_width * 0.75;
@@ -786,7 +876,8 @@ impl RichTextEditor {
         } else if y > self.content_h {
             self.editor.doc().end()
         } else {
-            self.pos_at(Point::new(gx, y))
+            self.side = self.place_at(Point::new(gx, y));
+            self.side.0
         };
         let keep = self.goal_x;
         self.editor.move_to(pos, extend);
@@ -899,13 +990,20 @@ impl RichTextEditor {
             Key::Backspace => e.backspace(),
             Key::Delete if m.alt || m.ctrl => e.delete_word_forward(),
             Key::Delete => e.delete_forward(),
-            Key::ArrowLeft if m.alt || (m.ctrl && !m.meta) => e.step_word(false, m.shift),
-            Key::ArrowRight if m.alt || (m.ctrl && !m.meta) => e.step_word(true, m.shift),
+            Key::ArrowLeft | Key::ArrowRight if m.alt || (m.ctrl && !m.meta) => {
+                let rtl = self.runs_left(self.editor.selection().head.block);
+                let onward = (key == Key::ArrowRight) != rtl;
+                self.editor.step_word(onward, m.shift);
+                if rtl && onward {
+                    self.side = (self.editor.selection().head, Affinity::Upstream);
+                }
+            }
             Key::ArrowLeft | Key::Home if m.meta || key == Key::Home => {
                 let p = if primary && key == Key::Home {
                     Pos::default()
                 } else {
-                    self.line_edge(true)
+                    let rtl = self.runs_left(self.editor.selection().head.block);
+                    self.line_edge(key == Key::Home || !rtl)
                 };
                 self.editor.move_to(p, m.shift);
             }
@@ -913,12 +1011,13 @@ impl RichTextEditor {
                 let p = if primary && key == Key::End {
                     self.editor.doc().end()
                 } else {
-                    self.line_edge(false)
+                    let rtl = self.runs_left(self.editor.selection().head.block);
+                    self.line_edge(key == Key::ArrowRight && rtl)
                 };
                 self.editor.move_to(p, m.shift);
             }
-            Key::ArrowLeft => e.step(false, m.shift),
-            Key::ArrowRight => e.step(true, m.shift),
+            Key::ArrowLeft => self.step(false, m.shift),
+            Key::ArrowRight => self.step(true, m.shift),
             Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown => {
                 let down = matches!(key, Key::ArrowDown | Key::PageDown);
                 if m.meta && matches!(key, Key::ArrowUp | Key::ArrowDown) {
@@ -1101,12 +1200,13 @@ impl Widget for RichTextEditor {
             // Block chrome.
             match &block.kind {
                 BlockKind::Quote => {
-                    let bar = Rect::new(
-                        row.x + t.spacing.s0_5,
-                        row.y,
-                        t.spacing.s0_5 * 1.5,
-                        row.height,
-                    );
+                    let wide = t.spacing.s0_5 * 1.5;
+                    let x = if g.rtl {
+                        row.right() - t.spacing.s0_5 - wide
+                    } else {
+                        row.x + t.spacing.s0_5
+                    };
+                    let bar = Rect::new(x, row.y, wide, row.height);
                     c.fill_rounded_rect(bar, CornerRadii::all(t.spacing.s0_5), p.border_strong);
                 }
                 BlockKind::Code { .. } => {
@@ -1171,20 +1271,27 @@ impl Widget for RichTextEditor {
                     .layout
                     .as_ref()
                     .map_or(g.height, |l| l.lines[0].bounds.height);
-                let cx = row.x + lead + t.spacing.s6 * 0.5;
+                let cx = if g.rtl {
+                    row.right() - lead - t.spacing.s6 * 0.5
+                } else {
+                    row.x + lead + t.spacing.s6 * 0.5
+                };
                 match &block.kind {
                     BlockKind::Bullet => {
                         c.fill_circle(Point::new(cx, row.y + line_h * 0.5), g.size * 0.15, p.text)
                     }
                     BlockKind::Numbered => {
-                        let label = format!("{}.", g.number);
+                        let mut label = format!("{}.", g.number);
                         let m = font::measure_text(&label, g.size, FontWeight::Regular);
+                        let x = if g.rtl {
+                            label = bidi::on_side(&label, Direction::RightToLeft);
+                            row.right() - lead - t.spacing.s6 + t.spacing.s1_5
+                        } else {
+                            row.x + lead + t.spacing.s6 - t.spacing.s1_5 - m.width
+                        };
                         c.draw_text(
                             &label,
-                            Point::new(
-                                row.x + lead + t.spacing.s6 - t.spacing.s1_5 - m.width,
-                                row.y + (line_h - m.height) * 0.5,
-                            ),
+                            Point::new(x, row.y + (line_h - m.height) * 0.5),
                             g.size,
                             FontWeight::Regular,
                             ink(p.muted, fill, t),
@@ -1267,61 +1374,61 @@ impl Widget for RichTextEditor {
                         continue;
                     }
                     let m = &seg.marks;
-                    let x0 = layout.x_for_byte(li, s);
-                    let x1 = layout.x_for_byte(li, e);
-                    let pad = if m.code && s == seg.range.start {
-                        t.spacing.s1
-                    } else {
-                        0.
-                    };
-                    let rect = Rect::new(
-                        origin.x + x0,
-                        origin.y + line.bounds.y,
-                        x1 - x0,
-                        line.bounds.height,
-                    );
-                    let mut bg = text_fill;
-                    if m.code {
-                        bg = self.inset_fill(t);
-                        c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
-                    } else if m.mention.is_some() {
-                        bg = p.accent_soft;
-                        c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
-                    }
-                    let fg = if m.link.is_some() || m.mention.is_some() {
-                        ink(p.accent_text, bg, t)
-                    } else {
-                        ink(p.text, bg, t)
-                    };
-                    let text = &layout.text()[s..e];
-                    let pt = Point::new(rect.x + pad, rect.y);
-                    let (role, slant) = style(m);
-                    c.draw_text_styled(text, pt, g.size, weight_of(m), fg, (role, slant));
-                    let thick = t.focus_width * 0.5;
-                    if m.underline || m.link.is_some() || seg.preedit {
-                        c.fill_rect(
-                            Rect::new(rect.x, rect.bottom() - thick - 1., rect.width, thick),
-                            fg,
+                    for piece in layout.pieces(li, s..e) {
+                        let pad = if m.code {
+                            piece.inset(&seg.range, t.spacing.s1)
+                        } else {
+                            0.
+                        };
+                        let rect = Rect::new(
+                            origin.x + piece.x,
+                            origin.y + line.bounds.y,
+                            piece.width,
+                            line.bounds.height,
                         );
-                    }
-                    if m.strike {
-                        c.fill_rect(Rect::new(rect.x, rect.center().y, rect.width, thick), fg);
+                        let mut bg = text_fill;
+                        if m.code {
+                            bg = self.inset_fill(t);
+                            c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
+                        } else if m.mention.is_some() {
+                            bg = p.accent_soft;
+                            c.fill_rounded_rect(rect, CornerRadii::all(t.radii.xs), bg);
+                        }
+                        let fg = if m.link.is_some() || m.mention.is_some() {
+                            ink(p.accent_text, bg, t)
+                        } else {
+                            ink(p.text, bg, t)
+                        };
+                        let pt = Point::new(rect.x + pad, rect.y);
+                        let (role, slant) = style(m);
+                        c.draw_text_styled(
+                            &piece.text,
+                            pt,
+                            g.size,
+                            weight_of(m),
+                            fg,
+                            (role, slant),
+                        );
+                        let thick = t.focus_width * 0.5;
+                        if m.underline || m.link.is_some() || seg.preedit {
+                            c.fill_rect(
+                                Rect::new(rect.x, rect.bottom() - thick - 1., rect.width, thick),
+                                fg,
+                            );
+                        }
+                        if m.strike {
+                            c.fill_rect(Rect::new(rect.x, rect.center().y, rect.width, thick), fg);
+                        }
                     }
                 }
             }
             if let BlockKind::Task { checked: true } = block.kind {
                 // Done items read as done by shape too: a rule through the text.
                 for line in &layout.lines {
-                    let w = layout.x_for_byte(
-                        layout.line_index_for_position(TextPosition::at(line.range.start)),
-                        line.range.end,
-                    ) - layout.x_for_byte(
-                        layout.line_index_for_position(TextPosition::at(line.range.start)),
-                        line.range.start,
-                    );
+                    let w = line.bounds.width;
                     c.fill_rect(
                         Rect::new(
-                            origin.x,
+                            origin.x + line.bounds.x,
                             origin.y + line.bounds.center().y,
                             w.max(0.),
                             t.focus_width * 0.5,
@@ -1431,14 +1538,21 @@ impl Widget for RichTextEditor {
                 response.request_focus = true;
                 self.cancel_preedit();
                 let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
-                let at = self.pos_at(local);
+                self.side = self.place_at(local);
+                let at = self.side.0;
                 let g = &self.geo[at.block];
                 // Task checkbox: the marker column of a task row.
                 let doc = self.editor.doc();
                 if let BlockKind::Task { .. } = doc.blocks[at.block].kind {
                     let lead = doc.blocks[at.block].indent as f32 * ctx.theme.spacing.s5;
+                    let middle = lead + ctx.theme.spacing.s6 * 0.5;
+                    let middle = if g.rtl {
+                        self.content.width - middle
+                    } else {
+                        middle
+                    };
                     let zone = Rect::new(
-                        lead + ctx.theme.spacing.s6 * 0.5 - Self::target(ctx) * 0.5,
+                        middle - Self::target(ctx) * 0.5,
                         g.y,
                         Self::target(ctx),
                         Self::target(ctx).min(g.height),
@@ -1446,7 +1560,7 @@ impl Widget for RichTextEditor {
                     if zone.contains_half_open(local) {
                         self.editor.toggle_task(at.block);
                         self.goal_x = None;
-                        self.after_edit(ctx);
+                        self.after_edit(true, ctx);
                         return response;
                     }
                 }
@@ -1478,8 +1592,8 @@ impl Widget for RichTextEditor {
             Event::PointerMove(pos) => {
                 let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
                 if self.dragging {
-                    let at = self.pos_at(local);
-                    self.editor.move_to(at, true);
+                    self.side = self.place_at(local);
+                    self.editor.move_to(self.side.0, true);
                     self.reveal(ctx);
                 } else {
                     let over = self.bounds.contains_half_open(*pos);
@@ -1512,7 +1626,7 @@ impl Widget for RichTextEditor {
                 self.editor.move_to(at, false);
                 self.editor.insert_text(&text);
                 self.goal_x = None;
-                self.after_edit(ctx);
+                self.after_edit(true, ctx);
                 response.request_focus = true;
             }
             Event::PointerUp {
@@ -1612,7 +1726,7 @@ impl Widget for RichTextEditor {
             self.preedit.clone(),
         );
         if after != before {
-            self.after_edit(ctx);
+            self.after_edit(after.0 != before.0, ctx);
         }
         self.blink_ms = 0.;
         response.request_tick = self.wants_blink(focused || response.request_focus, ctx);
@@ -1669,17 +1783,11 @@ impl RichTextEditor {
                 else {
                     continue;
                 };
-                let rects = layout.lines.iter().enumerate().filter_map(|(i, line)| {
-                    let (a, b) = (start.max(line.range.start), end.min(line.range.end));
-                    (a < b).then(|| {
-                        let x = layout.x_for_byte(i, a);
-                        Rect::new(
-                            g.text_x + x,
-                            g.y + g.top + line.bounds.y,
-                            layout.x_for_byte(i, b) - x,
-                            line.bounds.height,
-                        )
-                    })
+                let rects = layout.lines.iter().enumerate().flat_map(|(i, line)| {
+                    let y = g.y + g.top + line.bounds.y;
+                    let place = |x, w| Rect::new(g.text_x + x, y, w, line.bounds.height);
+                    let pieces = layout.pieces(i, start..end).into_iter();
+                    pieces.map(move |p| place(p.x, p.width)).collect::<Vec<_>>()
                 });
                 match links.last_mut() {
                     Some(last) if joined == Some(start) && last.url == url => {
@@ -1873,9 +1981,15 @@ impl RichTextEditor {
         }
         true
     }
-    fn after_edit(&mut self, ctx: &UiContext<'_>) {
+    fn after_edit(&mut self, edited: bool, ctx: &UiContext<'_>) {
         self.layout_rev += 1;
         self.build(ctx);
+        let head = self.editor.selection().head;
+        let layout = self.geo.get(head.block).and_then(|g| g.layout.as_ref());
+        if edited && layout.is_some_and(TextLayout::has_rtl) {
+            // The caret stays with the letter that was typed.
+            self.side = (head, Affinity::Upstream);
+        }
         self.geo_key = Some(self.geo_stamp(ctx));
         self.clamp_scroll();
         self.refresh_suggestions();
